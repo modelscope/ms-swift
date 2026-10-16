@@ -411,7 +411,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - extra_eval_args: 额外评测参数，json 字符串。默认为 None。
 - eval_sampler_backend: [v5] `predict_with_generate` 使用的引擎，可选为 `transformers`（进程内），`vllm`，`sglang`（部署同卡引擎并同步权重，仅 ray 模式）。默认为 `transformers`。
 - early_stop_interval: 早停间隔：`metric_for_best_model` 在这么多个周期（基于 `save_steps`）内没有提升则终止训练。默认为 None。
-- callbacks: 自定义 trainer callback 的名称。默认为 `[]`。
+- callbacks: 自定义 trainer callback 的名称。默认为 `[]`。 v4 脚本的 GPU/NPU 采集配置见[训练性能采集（v4）](./profiling.mdx)。
 
 ## 分布式参数
 
