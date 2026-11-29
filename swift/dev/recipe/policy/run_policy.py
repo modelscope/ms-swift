@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Callable, Optional
 
 from twinkle.perf import span as perf_span
 
+from swift.dev.builder.streaming import effective_colocate
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
-from swift.dev.recipe.batching import balance_lanes, balance_update
+from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from
 from swift.dev.recipe.chord import chord_forward_backward, expert_batches, load_chord_features
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import fit_rollout
@@ -22,7 +23,6 @@ from swift.dev.recipe.utils import (
     _log_line,
     build_save_knobs,
     collect,
-    effective_colocate,
     filter_perf_actors,
     finalize_rl_resources,
     initialize_rl_devices,
@@ -546,13 +546,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
     if features:
         size = rl.chord_sft_per_device_train_batch_size * dp
         chord_fn = expert_batches(features, size, offset=state.micro_step * size).__next__
-    batching = {"micro_batch_size": train.per_device_train_batch_size, "micro_batch_order": train.micro_batch_order}
-    if train.dynamic_batching:
-        batching.update(
-            dynamic_batching=True,
-            max_tokens_per_micro_batch=train.max_tokens_per_micro_batch,
-            packing_algorithm=train.packing_algorithm,
-        )
+    # The model's MicroBatchConfig pops these off the forward kwargs; the derivation lives in one
+    # place so no config field is validated here and then never forwarded.
+    batching = micro_batch_config_from(train)
     completion_log = None
     if rl.log_completions or state.tracker.logs_prompts:
         from swift.dev.builder.streaming import CONTROL_GROUP
@@ -592,17 +588,19 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
             if source in summary:
                 advantage_summary[key] = summary[source]
+        # Matched by prefix: the estimator emits one ``unscored_<lane>_rows`` per lane (orm / prm /
+        # baseline / env ...), and a fixed list here silently dropped every lane it did not name.
+        for key, value in summary.items():
+            if key.startswith("unscored_"):
+                advantage_summary[key] = value
         if resources.critic is not None:
+            # The critic estimator reports flags per row instead of per-lane counts.
             advantage_summary["unscored_orm_rows"] = sum(summary.get("unscored_flags") or ())
             reward_metric.reset()
             reward_metric.accumulate(
                 rewards={"total": list(summary.get("reward_totals") or ())},
                 completion_lengths=list(kept.get("response_lengths") or ()),
             )
-        else:
-            for key in ("unscored_orm_rows", "unscored_baseline_rows", "unscored_prm_rows"):
-                if key in summary:
-                    advantage_summary[key] = summary[key]
         correction.update(summary.get("rollout_correction") or {})
         _train_mini_batches(
             state,

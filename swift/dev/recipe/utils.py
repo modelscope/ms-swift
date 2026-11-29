@@ -1288,20 +1288,6 @@ def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: s
     return budget
 
 
-def effective_colocate(rollout_config: "RolloutConfig", resource_plan: Optional[Any]) -> bool:
-    """Whether trainer and sampler ACTUALLY share devices -- the placement, not the request.
-
-    ``sampler_mode='colocate'`` is a request an estimate/adaptive plan may override: the estimator
-    places the sampler on disjoint ranks whenever the memory budget says it must. The weight-sync
-    engine (IPC is colocate-only: its endpoint is each peer's own GPU UUID), the sleep/offload
-    dance, and the stream batch shape all follow the APPLIED plan, so reading the request alone
-    hands a disaggregated run the colocate machinery and the two peers never meet.
-    """
-    if resource_plan is not None:
-        return set(resource_plan.sampler.ranks).issubset(set(resource_plan.trainer.ranks))
-    return rollout_config.sampler_mode == "colocate"
-
-
 def plan_device_groups(
     nproc_per_node: int, sampler_mode: Optional[str], sampler_world_size: int, auxiliary: Sequence[Tuple[str, int]]
 ) -> Tuple[List[Tuple[str, List[int]]], bool]:
@@ -1354,31 +1340,6 @@ def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, A
     from twinkle import DeviceMesh
 
     return DeviceMesh.from_spec(spec)
-
-
-def _allocation_nproc_per_node(rank_span: int) -> int:
-    """The per-node device stride for a flat physical rank space (ResourceManager contract).
-
-    Ranks map to (node, device) via ``rank // stride`` / ``rank % stride``, and each node's
-    placement group reserves ``stride`` devices. When the whole allocation fits on one node,
-    the span itself is the stride (minimal reservation, all ranks on node 0). Once the span
-    exceeds one node's devices the stride must be the PHYSICAL per-node device count -- passing
-    the global span made every multi-node plan (and any plan whose disjoint auxiliary ranks
-    overflow the visible devices) fail the node filter with a misleading "available: 0".
-    """
-    if rank_span <= 0:
-        return 0
-    from twinkle import Platform
-
-    device_module = Platform.get_platform().device_module()
-    per_node = device_module.device_count() if device_module is not None else 0
-    if per_node <= 0:
-        raise ValueError(
-            f"the device plan spans {rank_span} physical ranks, but this process sees no "
-            "accelerator devices; set CUDA_VISIBLE_DEVICES (or the platform equivalent) to the "
-            "run's devices before initializing."
-        )
-    return min(rank_span, per_node)
 
 
 def initialize_rl_devices(
@@ -1520,7 +1481,6 @@ def initialize_rl_devices(
         )
         if not shared:
             allocated.update(rank_set)
-    total = max(allocated) + 1 if allocated else 0
     # The throughput denominator is the physical allocation, not the sum of
     # overlapping trainer/sampler worker counts or the currently active replicas.
     template.performance_device_groups = [(name, list(ranks)) for name, ranks in groups]
@@ -1540,7 +1500,6 @@ def initialize_rl_devices(
     os.environ.setdefault("NCCL_CUMEM_ENABLE", "0")
     twinkle.initialize(
         mode="ray",
-        nproc_per_node=_allocation_nproc_per_node(total),
         extra_torch_kwargs={
             "seed": train_config.seed,
             "full_determinism": train_config.full_determinism,
@@ -1865,7 +1824,6 @@ def initialize_supervised_twinkle(
             next_rank += world_size
         twinkle.initialize(
             mode="ray",
-            nproc_per_node=_allocation_nproc_per_node(next_rank),
             extra_torch_kwargs=extra_torch_kwargs,
             # --ray_exp_name names this Ray run (the cluster/worker-name prefix); a local run has no
             # Ray experiment to name, so it is read only here. None keeps twinkle's default.

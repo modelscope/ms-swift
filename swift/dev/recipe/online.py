@@ -32,6 +32,7 @@ def build_policy_stream(
     distributed_config: DistributedConfig,
     resource_plan: Optional[RLResourcePlan],
     *,
+    colocate: bool,
     lend: bool = True,
 ) -> tuple[WeightSync, Optional[ClusterAdapter]]:
     """Build the weight channel and optional adaptive adapter without changing rollout ownership."""
@@ -42,7 +43,7 @@ def build_policy_stream(
 
         engine = RemoteWeightSync(model, sampler)
     else:
-        engine = build_checkpoint_manager(model, sampler, rollout_config, remote=True, resource_plan=resource_plan)
+        engine = build_checkpoint_manager(model, sampler, rollout_config, remote=True, colocate=colocate)
     adapter = None
     if resource_plan is not None and rollout_config.resource_mode == "adaptive":
         adapter = build_cluster_adapter(

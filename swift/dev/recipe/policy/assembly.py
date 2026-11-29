@@ -16,7 +16,6 @@ from swift.dev.recipe.utils import (
     TEACHER_GROUP,
     auxiliary_mesh,
     build_rl_sampler,
-    effective_colocate,
     resolve_reward_scorers,
     single_teacher_id,
 )
@@ -56,8 +55,9 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple[str, Optional[st
     if teacher and not rl._teacher_use_disable_adapter:
         requests.append((TEACHER_GROUP, rl.teacher_parallel_spec))
     requests.extend((f"reward_{i}", reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
-    if split_channel(list(reward.prm))[1]:
-        requests.append(("prm_0", reward.prm_parallel_spec))
+    # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
+    for index in range(len(split_channel(list(reward.prm))[1])):
+        requests.append((f"prm_{index}", reward.prm_parallel_spec))
     return requests
 
 
@@ -117,6 +117,7 @@ def build_advantage(
 
 def build_critic(configs: RecipeConfigs, template: Template, max_steps: int) -> TrainingModel:
     from swift.dev.builder import build_model
+    from swift.dev.builder.model import derive_model_config
     from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.loss import configure_ppo_value_loss, configure_ppo_value_metric
     from swift.dev.processor import InputProcessor, input_processor_kwargs
@@ -124,10 +125,11 @@ def build_critic(configs: RecipeConfigs, template: Template, max_steps: int) -> 
 
     rl = configs.rl
     assert rl is not None and configs.reward is not None
-    value_config = copy.deepcopy(configs.model)
-    value_config.task_type, value_config.num_labels = "seq_cls", 1
     orm_models = split_channel(list(configs.reward.orm))[1]
-    value_config.model = orm_models[0] if orm_models else configs.model.model
+    # The critic keeps the policy's checkpoint when no ORM model seeds it: the copy then keeps the
+    # policy's portable id too (repointing it at the resolved snapshot dir would match no family).
+    value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
+    value_config.task_type, value_config.num_labels = "seq_cls", 1
     if configs.distributed.mode == "remote":
         from peft import LoraConfig
 
@@ -185,7 +187,13 @@ def build_policy_objects(
     from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
 
     from swift.dev.builder import build_dp_mesh, build_ref_model
-    from swift.dev.builder.streaming import CONTROL_GROUP, build_rollout, inflight_rows, rollout_sampling_params
+    from swift.dev.builder.streaming import (
+        CONTROL_GROUP,
+        build_rollout,
+        effective_colocate,
+        inflight_rows,
+        rollout_sampling_params,
+    )
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.reward.prm import build_prm_segment
     from swift.dev.utils.scoring import PrivilegedView
@@ -231,7 +239,7 @@ def build_policy_objects(
         template_config=configs.template,
     )
     engine, adapter = build_policy_stream(
-        model, sampler, rollout_config, configs.distributed, resource_plan, lend=critic is None
+        model, sampler, rollout_config, configs.distributed, resource_plan, colocate=colocate, lend=critic is None
     )
     params = rollout_sampling_params(rl.max_completion_length, configs.generation)
     if rl.score_centering:

@@ -8,6 +8,7 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.supervised import run_supervised
 from swift.dev.utils.logger import get_logger
+from twinkle.processor.tasks import get_task_spec
 
 if TYPE_CHECKING:
     from swift.dev.config import (
@@ -35,14 +36,6 @@ RERANKER_TASK_TYPES = ("reranker", "generative_reranker")
 DECISION_TASK = "decision"
 
 
-#: Training tasks whose inputs are encoded inside forward (the embedding InputProcessor produces
-#: input_ids there, not in collate) or organized per RECORD (decision readout). The forward-only
-#: micro-batch planner reads input_ids before encoding exists, so these must submit the whole unit
-#: as one forward (micro_batch_size=None) -- the training-side counterpart of the eval loop's
-#: _WHOLE_BATCH_EVAL_TASKS. Reranker/SFT collate already yields input_ids and keep micro-batching.
-_WHOLE_BATCH_TRAIN_TASKS = ("embedding", "decision")
-
-
 def _require_task_type(recipe: str, model_config: "ModelConfig", task: str) -> None:
     resolved = model_config.task_type or task
     if resolved != task:
@@ -56,15 +49,14 @@ def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
     The dataloader already yields ``list[InputFeature]``, so this passes through ``inputs``
     plus the forward ``task``. ``micro_batch_size`` counts original examples or packing units;
     the backend splits the submitted inputs internally, with no accumulation across calls.
-    ``micro_batch_size=None`` submits the whole unit as one forward -- the only supported mode
-    for readout tasks (decision), whose labels/decision_meta are organized per RECORD and
-    cannot be split at sample level by the forward-only micro-batcher, and for embedding, whose
-    input_ids are produced inside forward rather than in collate.
+    ``micro_batch_size=None`` submits the whole unit as one forward: whether a task needs that
+    (decision readout, embedding) is the task's own declaration, read from twinkle's task
+    registry (``TaskSpec.micro_batchable``) rather than a list kept here.
     """
 
     def micro_step_kwargs(unit, *, micro_batch_size: Optional[int]):
         kwargs = {"inputs": unit, "task": task, "gradient_accumulation_steps": 1}
-        if micro_batch_size is not None and task not in _WHOLE_BATCH_TRAIN_TASKS:
+        if micro_batch_size is not None and get_task_spec(task).micro_batchable:
             kwargs["micro_batch_size"] = micro_batch_size
         return kwargs
 
@@ -95,8 +87,8 @@ def run_sft(
     """
     from swift.dev.loss import configure_loss, liger_fused_ce_enabled
 
-    # Fused-linear-CE pairs a loss choice with the loop's forward task (one predicate feeds both):
-    # configure_loss selects Liger's kernel, forward_task='fused_lm_ce' skips the lm_head GEMM.
+    # Liger's fused-linear-CE is a loss choice, nothing more: the loss declares ``fused_lm_head``
+    # and twinkle's forward skips the lm_head GEMM whenever that loss is the only logits consumer.
     fused_ce = liger_fused_ce_enabled(train_config)
 
     def sft_loss(model) -> None:

@@ -10,7 +10,7 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.worker import DistillWorker
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import DistillResources
-from swift.dev.recipe.utils import TEACHER_GROUP, auxiliary_mesh, build_rl_sampler, effective_colocate, teacher_group
+from swift.dev.recipe.utils import TEACHER_GROUP, auxiliary_mesh, build_rl_sampler, teacher_group
 from swift.dev.template.conventions import PROMPT_INPUT_KEYS
 from swift.dev.utils.logger import get_logger
 
@@ -136,6 +136,7 @@ def initialize_distill_cluster(
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import (
         CONTROL_GROUP,
+        effective_colocate,
         build_rollout,
         inflight_rows,
     )
@@ -177,7 +178,9 @@ def initialize_distill_cluster(
     )
     from swift.dev.recipe.online import build_policy_stream
 
-    engine, adapter = build_policy_stream(model, sampler, rollout_config, distributed_config, resource_plan)
+    engine, adapter = build_policy_stream(
+        model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate
+    )
     params = distill_sampling_params(rl_config, generation_config)
     # One rollout for every on-policy generation (distillation rolls out single-turn); under ray
     # it is an actor on the CPU rollout group, remotely a plain in-process object over the
