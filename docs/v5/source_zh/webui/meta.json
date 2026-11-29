@@ -1,4 +1,4 @@
 {
   "title": "TrainBench",
-  "pages": ["index", "quick-start", "features", "benchmarks"]
+  "pages": ["quick-start", "features", "benchmarks"]
 }
