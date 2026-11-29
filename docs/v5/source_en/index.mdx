@@ -5,7 +5,7 @@ description: Train, infer, run Agentic workflows and use remote compute with SWI
 
 SWIFT trains, serves and deploys language and multimodal models. v5 moves common capabilities into [twinkle](https://github.com/modelscope/twinkle): SWIFT owns model / data adaptation, configuration and algorithm recipes; twinkle supplies models, data, sampling, distributed execution and server / client capabilities.
 
-The design principle is “write single-machine code, train at any scale.” Ray manages distributed execution; CLI and Python APIs share configuration and components. Harnesses integrate with Agentic RL, while Transformers, Megatron and remote training reuse the same interface. ModelScope services provide remote model compute, and WebUI combines tasks, automated research and workflow orchestration.
+The design principle is “write single-machine code, train at any scale.” Ray manages distributed execution; CLI and Python APIs share configuration and components. Harnesses integrate with Agentic RL, while Transformers, Megatron and remote training reuse the same interface. ModelScope services provide remote model compute, and TrainBench combines tasks, automated research and workflow orchestration.
 
 ## Get started
 
@@ -23,6 +23,6 @@ The design principle is “write single-machine code, train at any scale.” Ray
 - [Agentic Training](./training/agentic.mdx): tools, environments, multi-turn rollouts and rewards.
 - [Performance and Regression](./performance.mdx): timing, training curves and reproduction.
 
-## Articles, WebUI and services
+## Articles, TrainBench and services
 
-[Offline Distillation](/en/blog/offline-distillation) and [Online RL](/en/blog/online-rl) explain algorithms and implementation flows. [WebUI](/en/webui/quick-start) covers setup and tasks; [Benchmarks](/en/webui/benchmarks) describes research evaluation. [Tinker](/en/services/tinker) and [ModelScope](/en/services/modelscope) cover remote service access.
+[Offline Distillation](/en/blog/offline-distillation) and [Online RL](/en/blog/online-rl) explain algorithms and implementation flows. [TrainBench](/en/webui/quick-start) covers setup and tasks; [Benchmarks](/en/webui/benchmarks) describes research evaluation. [Tinker](/en/services/tinker) and [ModelScope](/en/services/modelscope) cover remote service access.

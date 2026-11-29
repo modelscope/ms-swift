@@ -1,0 +1,76 @@
+---
+title: TrainBench 功能
+description: 训练，推理，部署，量化，评测与模型配置的基本功能，AutoResearch 的工具与机制，拖拽编排，以及每个页面可用的 AI 小助手。
+---
+
+TrainBench 的页面分为三组：任务页（训练，评测，导出，部署，脚本）承担单次作业的创建与监控；研究页与编排页承担多步流程（AutoResearch 会话，组件画布）；对话，模型，插件与设置页提供模型接入与 agent 能力。所有页面的参数语义与 SWIFT 命令行一致，AI 小助手在每个页面可用。安装与首个任务见[快速启动](./quick-start.mdx)。
+
+## 基本功能
+
+| 功能 | 页面 | 使用方式 | 可配置项 |
+|---|---|---|---|
+| 训练 | 训练 | 表单或代码两种形态创建 SFT，DPO，GRPO，PPO，蒸馏等任务；详情页实时日志，loss / lr 曲线；多选任务进入对比页 | 模型，数据集，tuner（LoRA / 全参），并行规格（dp / fsdp / tp / pp / ep），显存估算，运行位置，输出目录，checkpoint 保留策略，插件 |
+| 推理 | 对话 | 选择模型配置中的端点对话，流式输出；对比模式将同一轮输入发给多个模型并排显示 | 采样参数，历史上下文，工具调用，会话级审批开关 |
+| 部署 | 部署 | 启动 attached `swift deploy` 子进程，就绪后端点自动登记到模型配置 | 底座模型，adapter（`name=path` 多个），`merge_lora` 现场合并，端口，GPU 数 |
+| 量化 | 导出 | `swift export` 一次完成 LoRA 合并，量化与推送 Hub 的组合 | `quant_method`（AWQ / GPTQ / BNB），`quant_bits`，合并后目录，Hub 目标 |
+| 评测 | 评测 | 对模型配置中的端点以 `--eval_url` 运行 `swift eval`，或以本地直评模式加载底座与 adapter 评测，结果落 `results.jsonl` | 评测集与 `limit`，被测模型，本地直评的底座 / adapter / GPU，生成参数 |
+| 模型配置 | 模型 | 登记 API 服务与本地部署的访问方式，供对话，评测与研究页选择 | `baseUrl`，`apiKey`（前端掩码），模型 ID，默认模型 |
+
+训练表单内置三项规划工具。并行规划器按 DeviceGroup 调节 `parallel_spec`，维度词表按后端过滤（transformers 为 dp / fsdp / ep / ul，megatron 为全套），同步给出卡间拓扑与每卡显存估算；在线 RL 的 GPU 规划器管理 actor 与 sampler 两组的放置形态（colocate 时间分片或 `disaggregated` 独立分片）；显存估算按权重，梯度，优化器状态的字节公式加激活经验系数计算，用于规划，不替代真实分配。
+
+运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数，提交多机训练；`remote` 填 twinkle-server 地址与 api key，任务以 `--mode remote` 在服务端执行，本机无 GPU 也可训练。设置页可保存 twinkle-server 的全局默认端点，任务级参数优先。
+
+五类任务共用创建，列表，详情的操作方式，状态保存在 `SWIFT_WEBUI_HOME` 下的文件中，关闭浏览器不终止任务。每个任务目录含 `run.sh`，可脱离页面重放。
+
+## AutoResearch
+
+AutoResearch 把围绕一个训练问题的实验循环交给 agent：访谈目标，设计数据与训练方案，发起训练，评测，对照阈值迭代，达标或预算耗尽后总结。研究会话保存目标，评测计划，预算与每轮迭代记录，可跨轮次继续。
+
+### 工具列表
+
+研究模式在对话页挂载以下工具，执行面走 TrainBench 的任务执行器，与手动页面共享同一训练路径：
+
+| 工具 | 作用 |
+|---|---|
+| `create_research` / `update_research` | 落研究会话；每轮记 note 并维护 `iterations` 数组（index / dataVersion / trainTaskId / score） |
+| `start_train` | 启动一轮训练，弹一次审批；合并会话快照与调用参数，剥除 `output_dir` 等属地键避免重复 flag；支持 `resume_from_checkpoint` 续跑 |
+| `list_checkpoints` / `prune_checkpoints` | 列出任务输出目录下的断点；清理旧版本 |
+| `list_challengers` / `install_challenger` | 查看与安装 Challenger 数据生成组件（错误驱动，原始数据派生，judge 打分） |
+| `deploy_checkpoint` / `export_checkpoint` | 将最佳 checkpoint 部署为可对话服务，或固化后推送 Hub |
+| `list_tasks` / `read_task_log` | 读取任务状态与日志，用于失败归因 |
+
+### Skills 与机制
+
+agent 的行为约束来自注入研究模式的 `AUTORESEARCH_GUIDE`，核心是访谈四步：目标与数据现状；达标标准量化为机械可执行的 metric（冻结的 held-out 评测数据，判分方式，阈值，方向）；评测时机三选一（`during` 训练自带评测，`parallel` 有空卡时并行评，`checkpoint` 训完后对最新 checkpoint 评）；预算与决策规则。领域知识由 `read_skill` 读取 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 的七份文档（CLI 参数，组件，自定义数据，插件，Ray，服务端与客户端，recipe 入口），排障结论写入工作空间的 `EXPERIMENTS.md`，该文件头部常驻注入上下文。
+
+运行机制是事件驱动。研究会话创建后 agent 回合结束进入挂起，TrainBench 的 watcher 每 2 秒检查任务状态跃迁（训练完成按评测计划起评，失败推事件并附日志尾，任务失联引导断点续训），事件进入对话页的唤醒队列，自动触发下一回合；审批卡等待用户点击，用户不在时停在该处。迭代账本与事件流分别存储，事件被消费后历史仍可在研究页查看。
+
+Challenger 组件带三条护栏：生成组件不得读取评测集目录；新数据必须落新版本目录；数据须通过行级校验才进入训练。
+
+### 脚本页面与实验页面
+
+脚本页运行工作空间内的 Python 脚本：来源为已有路径（单文件，或按 `main.py` / `run.py` / `__main__.py` 找入口的目录）或直接粘贴代码。执行是后台任务，不限时长，实时日志，随时停止。agent 通过 `run_script`，`read_script_log`，`stop_script` 操作同一执行器，数据预处理，探针与自建判分脚本都在此运行；脚本完成事件同样进入唤醒队列。
+
+实验页面即研究页的详情，两个 Tab：迭代账本列出每轮的数据版本，训练任务与分数；事件流按时间列出状态跃迁与 agent 结论。评测计划（模式，metric，阈值）与预算显示在元信息条，研究的停止只断开 watcher 关联，不杀正在运行的训练。
+
+### 本地与远程
+
+研究循环内的训练由 `start_train` 提交，参数与训练页同一表单，`local` / `cluster` / `remote` 三种运行位置均可；评测对应两种：evalscope 基准由平台在训练完成后自动起评，对模型配置中的端点以 `--eval_url` 运行或本地直评底座与 adapter；自建判分（`metric_kind=custom`）时训练完成事件把评测交还 agent，由脚本页的判分脚本产出分数写回迭代账本。
+
+## 拖拽编排
+
+编排页是 swift.dev 组件面之上的画布。节点来自与代码 API 同一份注册表（30 个组件，20 个通道）：模型，数据集，采样器，rollout，loss，scorer，advantage，train_step，weight_sync，checkpoint，merge，quantize，deploy，eval 等；端口按数据类型校验，非法连线在编辑期被拒。资源变量（模型，采样器）默认经作用域隐式传递，只有数据流线与必要的顺序线需要显式连接。
+
+预设画布覆盖 GRPO（LoRA，全参，同步批式三种形态），PPO，RFT，OPSD，SFT（LoRA 与全参），DPO，以及试探性的 RSI 自博弈，TCPO 与 PSC；新建时选预设再改参数，不从零画。画布产出的配置与表单产出的相同，每次运行有独立目录与定义快照，运行结果在输出预览面板按需读取。
+
+运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（twinkle-server 地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+
+## AI 小助手
+
+小助手在每个页面可用，形态分三种。
+
+对话页的 agent 对话带完整工具面：工作空间工具（`run_script`，`write_file`，`edit_file`，`read_file`，`list_dir`，`grep`，`shell`）；知识工具（`read_skill` 读技能文档，`web_search` 检索网络，`read_swift_source` 读框架源码）；平台工具（`list_tasks`，`start_train_batch`，`read_task_log`，`stop_task`，`delete_task`，`rename_task`，`search_models`，`dataset_profile`，`env_info`，`list_catalog`）。技能来自 ms-swift 的 `skills/swift-usage` 与 modelscope-skills，构建时同步，源仓库是编辑位置。工具调用受会话级审批控制，审批卡可勾选总是允许同名命令；脚本类工具在工作空间内不弹审批，预算与调研面由指引约束。
+
+训练，评测，导出，部署，脚本五类页面的新建页与列表，详情页内嵌页面助手，可读写当前表单：`set_form_fields` 按参数区的全部字段出修改卡片，逐条应用或提交时自动应用；`submit_form` 走审批卡。配置模式下助手只读技能文档与 CLI 参数说明，不读源码，回复保持简短。
+
+编排页与对话页研究模式各有专用工具面，见上文两节。任务页助手与对话页助手共用同一消息渲染，思考过程与工具调用折叠显示。

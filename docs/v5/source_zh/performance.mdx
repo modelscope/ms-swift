@@ -1,43 +1,131 @@
 ---
 title: 性能与训练回归
-description: v4，v5-ray 与 remote 的速度，loss / reward 曲线，稳定性和复现协议。
+description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A10B GRPO 的 reward 轨迹和速度。
 ---
 
-性能比较需要同时回答两个问题：同一训练任务的运行速度，训练结果是否保持一致。本页使用 `perf_bench_20261124` 已完成的实验记录，比较 v4 legacy，v5-ray 和 v5-remote；与站点[性能图表](/zh/performance)共用一份结果快照。
+本页只给测试结果，共三组：
 
-## 比较协议
+- 速度与 v4 回归对比：`perf_bench_20261124`，硬件 8 × NVIDIA H20 96GB。v4 指 legacy 训练路径；ray 与 remote 指当前版本的两种运行形态（本机 Ray 集群，twinkle-server 远程服务）。
+- 稳定性：fast 全量回归（2026-11-21 收口）与 examples/v5 全量冒烟（`examples_smoke_20261124`）。
+- 大规模 GRPO：Qwen3.5-122B-A10B 50 步训练的 reward 轨迹与每步耗时。
 
-硬件为 8 × NVIDIA H20 96GB。每条运行使用的卡数，trainer / sampler 放置和分片方式分别记录，不把机器总卡数当作每个实验的用卡数。
+## 速度
 
-SFT 使用 Qwen3.5-4B 与 Qwen3.5-35B-A3B，self-cognition 数据，LoRA rank 8 / alpha 32，有效 batch 16，BF16 与 FlashAttention 2，记录 30 次 optimizer 更新。对齐数据顺序，seed，初始化 adapter，学习率，scheduler 和整数 warmup_steps。remote 的有效 batch 按服务端分发核算，ga16 对齐结果不与 ga8 对照混排。
+稳态 step 指 optimizer step 之间的墙钟均值：SFT 取 steps 6–30，GRPO 取 steps 6–15。
 
-GRPO 使用 NuminaMath-TIR 和数学正确性奖励，记录 15 次更新。除模型与 optimizer 设置外，还需对齐 num_generations，温度，输出长度，采样引擎，奖励与权重同步频率。v4 对照采用 colocate，v5 采用 disaggregated；35B v5 使用 FSDP2 与 attention-only LoRA，不能据此声称完全相同的资源布局。
+| 任务 | v4 | ray | remote |
+|---|---|---|---|
+| 4B SFT，LoRA r8，2 卡 DP，30 步 | 4.957 ± 0.117 s/it，总 145.5 s | 4.480 ± 0.500 s/it，总 151.4 s，119 tokens/s | 未跑 |
+| 35B-A3B SFT，LoRA r8，2 卡 DP，30 步 | 6.90 ± 0.10 s/it，总 214.8 s | 6.56 ± 0.57 s/it | 11.36 ± 0.79 s/it |
+| 35B-A3B GRPO，4 卡，15 步 | 40.9 s/步（colocate 全周期，613.4 s / 15） | 19.92 ± 5.61 s/步 | 27.08 ± 6.22 s/步 |
+| 35B-A3B router replay，4 卡，15 步 | 不支持 | 23.77 ± 6.04 s/步（R2） | 41.8 s/步（R3，服务端计算段） |
+| 4B GRPO，15 步 | 26.71 s/步（colocate 全周期，400.6 s / 15） | 1.12 s/步（trainer 计算段） | 2.25 ± 0.61 s/步（trainer 计算段） |
+| JEV-9B decision，30 步 | 约 7.09 s/步（212.8 s / 30） | 4.25 ± 0.43 s/步 | 无逐步记录，总墙钟约 305 s |
 
-## 计时口径
+读数：
 
-- **稳态 step**：SFT 取 steps 6–30，排除首次加载与预热。
-- **全周期平均**：包含采样，训练等整个过程，部分记录以 runtime / 更新次数给出。
-- **trainer / server compute**：只包含指定计算段，不等于客户端观察到的整个更新周期。
-- **总墙钟**：可能包含模型加载，数据准备，保存与请求等待，单独呈现。
+- SFT 速度 v4 与 ray 同量级：4B 比值 0.90，35B 比值 0.95（ray / v4）。remote 为 ray 的 1.65 倍，来自 HTTP 往返与服务端分片开销，loss 对齐不受影响（见下节）。
+- 35B GRPO：ray 19.92 s/步，remote 27.08 s/步（1.36 倍）。v4 colocate 40.9 s/步是 sampler 与 trainer 同卡的 rollout 加训练全周期，ray 与 remote 为 sampler（TP2）与 trainer（FSDP2）分卡的放置，放置不同，只作对照不计算加速倍数。
+- 4B GRPO 的 ray 与 remote 数字是 trainer 计算段，rollout 在 sampler 卡上并行，与 v4 的全周期数字不能相除。
+- ray 的 elapsed 按整秒记录，逐步入差含 ±1 s 量化噪声，因此 std 偏大；总墙钟更可靠。35B 首次从网络挂载读取权重约 85 分钟，page cache 预热后约 15 s，不计入稳态。
 
-v5 部分 elapsed 指标按整秒记录，逐步差值有量化噪声。35B 模型首次从网络挂载读取约 85 分钟，page cache 预热后的读取明显更短；启动与 I/O 不能混入稳态训练加速结论。缺失的 tokens/s 和 remote 逐步时间显示"未记录"，不估算或补零。
+## 与 v4 的回归对比
 
-4B GRPO 的 v4 全周期约 26.71 s/update，而 v5-ray 的 1.12 s 与历史 remote 的 2.25 s 是 trainer compute 段，二者不能相除得出二十多倍加速的结论。remote 最新奖励重跑与旧计时不是同一运行，图表明确区分来源。
+### SFT loss 偏差（30 步，逐步 loss 相对差）
 
-## 结果与曲线
+| 模型 | 对比 | 中位偏差 | 最大偏差 | 终点差 |
+|---|---|---|---|---|
+| 4B | v4 vs ray | 1.186% | 4.003%（step 25） | 3.877% |
+| 4B | v4 vs remote（ga16） | 0.959% | 3.167% | 3.014% |
+| 4B | ray vs remote（ga16） | 0.516% | 1.825% | 0.898% |
+| 4B | ray vs ray 同配置复跑 | 0.000% | 0.000% | 0.000% |
+| 35B-A3B | v4 vs ray | 1.001% | 3.416%（step 30） | 3.416% |
+| 35B-A3B | v4 vs remote（ga16） | 0.736% | 3.782%（step 10） | 2.308% |
+| 35B-A3B | ray vs remote（ga16） | 1.424% | 3.344%（step 9） | 1.071% |
+
+判据：首步紧配，终点差小于 5%，无单调发散。七组对比全部满足：首步差均小于 0.3%，前 8 步偏差小于 0.62%，step 9 起 bf16 归约顺序差异经训练轨迹累积放大到 1–4%，非单调。35B 终点 loss 为 v4 0.9306，ray 0.9624，remote 0.9520。4B ray 同配置复跑 30/30 步 loss 逐字相等，说明 1–4% 的偏差全部来自跨实现的数值差异，不是运行内部的非确定性。remote 的 ga8（有效 batch 约 8）逐步偏离达 68.5%，是有效 batch 未对齐所致，ga16 后对齐。
+
+### GRPO reward（15 步，早段 steps 1–5 均值 → 晚段 steps 11–15 均值）
+
+| 模型 | 形态 | reward 早 → 晚 | grad_norm 范围 |
+|---|---|---|---|
+| 4B | v4 colocate | 0.775 → 0.775 | [0, 0.2216] |
+| 4B | ray | 0.50 → 0.96 | 有限 |
+| 4B | remote | 0.475 → 0.875 | [0.0032, 0.2539] |
+| 35B-A3B | v4 colocate | 0.8 → 0.8 | [0, 0.032] |
+| 35B-A3B | ray | 0.5625 → 0.95 | [0.0004, 0.0439] |
+| 35B-A3B | remote | 0.5875 → 0.9875 | [0.0007, 0.0449] |
+| 35B-A3B router replay | ray（R2） | 0.5875 → 0.975 | [0.0006, 0.0469] |
+| 35B-A3B router replay | remote（R3） | 0.625 → 1.0 | [0.0005, 0.0511] |
+
+八条链 reward 均升至 1.0 附近的平台，grad_norm 全程有限，15 次更新全部完成。每步只有 2 条 prompt，逐步 reward 方差高（v4 colocate 多步触 1.0 并含一步 0），因此判趋势不判逐步重合。v4 colocate 起点即高位（0.775 与 0.8），ray 与 remote 从 0.5–0.6 起步升到同一平台，趋势一致。35B remote 的 approx_kl 在 [0.001, 0.0023]，ratio_oob_low 在 [0.0047, 0.0127]。4B remote 一行是 sympy 奖励挂起修复后的全 15 步重跑结果。
 
 <PerformanceSnapshot lang="zh" />
 
-SFT 的本机 v4 与 v5-ray 稳态时间同量级；35B remote 记录更慢，需结合 HTTP，排队与服务端分片解释。不同放置或计时口径不计算统一加速倍数。
+### 其他对比
 
-4B SFT 的 v4-ray 终点差为 3.877%，v4-remote ga16 为 3.014%，ray-remote 为 0.898%；35B 对应为 3.416%，2.308%，1.071%。它们满足该批"首步紧配，终点差小于 5%，没有单调系统发散"的回归判据。4B v5-ray 同配置复跑 30/30 步 loss 相等；这是该运行的确定性证据，不推广为所有硬件或采样任务逐位一致。
+- JEV-9B decision（30 步，监督 scoring loss）：v4 1.0614 → 0.000249，ray 1.1061 → 0.0000，remote 1.1056 → 0.0001，三形态首步紧配且均收敛。
+- router replay 的生效门：tiny Qwen3-MoE R2 真训后 lora_B 非零；dense 模型 R2，R3 无路由导出，non-GRPO 加 replay，remote 加 R2，CHORD 加 replay 五种非法组合均被拒绝并报错。
+- replay 与 recompute 的稳定性对照为 null 结果：attention-only LoRA 冻结 router 与 expert，路由不漂移，两者 approx_kl，ratio，grad，reward 持平。
 
-GRPO 根据 reward 趋势，稳定平台与有限梯度判断。4B remote 最新重跑前后五步 reward 均值为 0.475→0.875，35B ray 为 0.5625→0.95，remote 为 0.5875→0.9875。小 prompt 数导致逐步高方差，不要求三条随机轨迹逐位重合，训练 reward 也不作为独立任务能力分数。
+对比过程中修复并复验通过的缺陷：GRPO / GKD / async 的 fp32 vision 塔与 FlashAttention 冲突（frozen_tower autocast）；PPO 全参 fp32 critic 前向到 FlashAttention（计算精度 autocast）；KTO 对 0 维 tensor 调 len；sympy 奖励无界挂起（持久子进程加硬超时）；35B trainer fp32 主权重 OOM（FSDP2 分片）；35B sampler TP1 KV cache 不足（TP2）；legacy_alias 示例 lr 1e-4 梯度爆炸（改 2e-5）。
 
-JEV decision 保留专用模型 `autotrust/JEV-9B`，三形态监督 loss 均下降；remote 仅记录总墙钟，没有逐步稳态时间。Router replay 的 R2 ray 与 R3 remote 是不同路由记录机制，分开展示；现有 attention-only LoRA 对照没有证明 replay 比 recompute 更稳定，不据此给出普遍稳定性提升结论。
+## 稳定性
+
+### fast 全量回归
+
+2026-11-21 收口：1135 项全部勾选通过，过程中记录的 126 个缺陷全部修复闭环。
+
+### examples/v5 全量冒烟
+
+2026-11-24，8 × H20 96GB，版本 ms-swift 5b698580f / twinkle ef5e9afdc / mcore-bridge 577c55ad。每个示例跑 2–6 步并触发 checkpoint 保存，判据为 EXIT=0，checkpoint 真实落盘，loss 与 grad_norm 有限，reward 通道有值。
+
+| 域 | 通过 | 失败 | 环境阻塞 |
+|---|---|---|---|
+| train，shell 入口 | 30 | 0 | 1（flash_attention_3 未安装） |
+| train，组件级 py 入口 | 15 | 9 | 0 |
+| RL，shell 入口 | 14 | 2（rft 崩溃，agentic 挂起） | 1（openenv 未安装） |
+| RL，组件级 py 入口 | 7 | 2（rft 崩溃，agentic 无日志） | 4 项待重跑 |
+| infer | 9 | 1（sample） | 1（sglang 未安装） |
+| deploy | 5 | 3（embedding，reward_model，seq_cls） | 1（sglang 未安装） |
+| export | 4 | 1（convert） | 7（量化依赖未安装，push_to_hub 无 token） |
+| eval | 3 | 0 | 0 |
+| server | 1 | 0 | 0 |
+| models | 2（qwen3_5，paddle_ocr 训练） | 2（qwen3_omni，paddle_ocr 推理） | 5（权重未缓存或依赖未安装） |
+
+shell 入口的训练链 loss 与 grad_norm 均在正常范围（例如 lora 2.41 → 1.94，grad 11.8 → 6.5；embedding 0.60 → 0.16；megatron tp_pp 2.53 → 1.82；megatron moe 3.83 → 2.60）。冒烟中修复并复验通过：liger 的 VisionMLP 映射，muon 的 ndim 判断，deploy embedding 的 `_roll_labels` 偏移，RL 族的 fp32 vision 修复（见上节），opsd 与 router_replay 的显存预算，legacy_alias 的 lr。每卡峰值显存已写进对应脚本页头的 `MEASURED` 行。
+
+未修复项：
+
+- RFT：`ReferenceCountingAssertionError`，ObjectRef 被引用计数提前删除，shell 与 py 入口均在 1–2 步后崩溃。
+- deploy embedding，reward_model，seq_cls：pooling 模型 404 路由，signal 只能在主线程调用，encode 路径文本输入类型错误。
+- 组件级 py 入口 7 项 tuner=full 不支持（NotImplementedError）：full，base_to_chat，muon，galore，reranker，seq_cls，pretrain；对应 shell 入口均通过。
+- infer sample：PRM 需要独立 DeviceGroup，命令行无法分配。
+- models qwen3_omni（训练 target_modules 正则，推理 vLLM 初始化）与 paddle_ocr 推理（vLLM `spatial_merge_size` AttributeError）。
+- RL agentic shell 入口 2 分钟无 step。
+- export convert：to_mcore 精度测试设备不一致，to_hf 缺 `--model` 参数。
+- grpo/async 冒烟记录到 133 步，远超预期的 2–3 步，max_steps 未按预期生效，待核。
+
+## Qwen3.5-122B-A10B GRPO 50 步
+
+奖励为 MathAccuracy，学习率 5e-5（两个参数组），共 50 次更新，policy_version 1 → 50 每步同步，dropped_stale 与 no_slot 全程为 0。
+
+速度：首步含启动 27.8 分钟，总时长 436.5 分钟。每步耗时均值 500.4 s，稳态（step 5 起）492.7 s，最短 444 s，最长 594 s。trainer_idle_ratio 均值 0.355。
+
+reward 轨迹（每 5 步均值）：
+
+| steps | 1–5 | 6–10 | 11–15 | 16–20 | 21–25 | 26–30 | 31–35 | 36–40 | 41–45 | 46–50 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| reward | 0.180 | 0.598 | 0.738 | 0.840 | 0.850 | 0.896 | 0.952 | 0.844 | 0.829 | 0.820 |
+
+首步 0.057，末步 0.932，峰值 0.984；前 5 步均值 0.180，后 5 步均值 0.820。step 31–35 达到峰值后回落到 0.82–0.89，同期 completion_length 从 8094 降到 2875 token，每步可训练 token 从 155 万降到 55 万。
+
+训练指标全程平稳：grad_norm 0–0.021，approx_kl 3.2e-4–1.1e-3，clip_ratio 不超过 4.5e-4，reward_std 均值 0.357，零优势行占比 0.763。
 
 ## 复现与来源
 
-[实验协议](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/PERF_BENCH_20261124.md)，[起始版本](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/version_lock.json)，[结果目录](https://github.com/tastelikefeet/swift5-regression-exps/tree/main/perf_bench_20261124/results)与[运行脚本和日志](https://github.com/tastelikefeet/swift5-regression-exps/tree/main/perf_bench_20261124)记录模型，设备，batch，精度，采样放置和版本。图表来源链接锁定结果仓 commit，逐步曲线使用相应 JSONL，而不是从论文图片估读。
+- 速度与 v4 回归对比：[实验协议](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/PERF_BENCH_20261124.md)，[起始版本](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/version_lock.json)，[速度表](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/results/speed_table.md)，[回归判词](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/results/regression_verdict.md)，[运行日志](https://github.com/tastelikefeet/swift5-regression-exps/tree/main/perf_bench_20261124/runs)。
+- 稳定性：[fast 回归基线](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/BASELINE.md)，[examples 冒烟任务书](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/EXAMPLES_SMOKE_20261124.md)，[冒烟逐项判词](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/examples_smoke_20261124/QUEUE.md)。
+- 122B GRPO：[逐步 metrics](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/Qwen/Qwen3.5-122B-A10Bmetrics.jsonl)。
 
-复现实验时固定这些条件，为各形态准备正确的依赖和资源；命令入口见 [CLI](./interfaces/cli.mdx)，[远程训练](./interfaces/server-client.mdx)和 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。本批是训练行为与计时回归，不是 WebUI AutoResearch 榜单；自动研究的评测规则见 [Benchmarks](/zh/webui/benchmarks)。
+复现入口见 [CLI](./interfaces/cli.mdx)，[远程训练](./interfaces/server-client.mdx)和 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。本页是训练速度，回归与稳定性结果，不是 TrainBench AutoResearch 榜单；自动研究的评测规则见 [Benchmarks](/zh/webui/benchmarks)。

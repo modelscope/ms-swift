@@ -52,10 +52,10 @@ pip install 'ms-swift>=5.0.0'
 - `swift eval --eval_url` 与 `--eval_api_key` 评测任意 OpenAI 兼容服务，`--result_jsonl` 保存逐样本明细。
 - `swift merge` 成为独立命令；`--replace_if_exists` 替代导出时的 `--exist_ok`；`--weight_transform_parallel_size` 按并行度切分转换后的权重。
 
-### 远程服务与 WebUI
+### 远程服务与 TrainBench
 
 - twinkle-server 提供多租户的远程训练，推理与 checkpoint 管理；[ModelScope](/zh/services/modelscope)与 [Tinker](/zh/services/tinker)是托管形态。
-- WebUI 重写为训练任务，自动研究（autoresearch）与工作流编排三部分，见 [WebUI 快速启动](/zh/webui/quick-start)。工作流编排在节点画布上进行：从左侧面板拖入模型，数据集，训练，评测，LoRA 合并，部署等节点，按数据流连线构成图，点击节点即运行其全部上游节点并停在该节点，每个节点的输出可在页面上查看；节点背后是同一套 Config 与 builder，没有现成 recipe 的算法也可以用节点组合出来。
+- TrainBench 重写为训练任务，自动研究（autoresearch）与工作流编排三部分，见 [TrainBench 快速启动](/zh/webui/quick-start)。工作流编排在节点画布上进行：从左侧面板拖入模型，数据集，训练，评测，LoRA 合并，部署等节点，按数据流连线构成图，点击节点即运行其全部上游节点并停在该节点，每个节点的输出可在页面上查看；节点背后是同一套 Config 与 builder，没有现成 recipe 的算法也可以用节点组合出来。
 - 自动研究（autoresearch）把一次调优实验交给模型驱动：在对话页里由模型与用户将目标收敛为三个可机械判定的要素——冻结的评测集，metric 与阈值，达标/放弃规则；之后模型自动发起训练，评测与用 Challenger 组件从原始数据或错误样本生成新数据，训练完成，失败等事件自动唤醒模型决定下一步，占用 GPU 的操作需用户审批；每次尝试记入迭代账本，与事件流一起在研究页查看。
 
 ## Break Change

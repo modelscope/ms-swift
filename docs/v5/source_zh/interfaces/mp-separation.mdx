@@ -1,17 +1,17 @@
 ---
 title: 组件与 MP 分离
-description: 理解 Mechanism / Policy separation，代码组件与 WebUI 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
+description: 理解 Mechanism / Policy separation，代码组件与 TrainBench 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
 ---
 
-SWIFT 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 WebUI 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，SWIFT 负责模型与数据适配，配置解析和常用训练流程的组装。
+SWIFT 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 TrainBench 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，SWIFT 负责模型与数据适配，配置解析和常用训练流程的组装。
 
-本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 WebUI 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，remote 三种执行方式下同一份代码需要修改的配置。
+本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，remote 三种执行方式下同一份代码需要修改的配置。
 
 本文中的 MP **不是 model parallelism**，也不是 pipeline parallelism；Policy 是软件设计中的决策逻辑，不仅指强化学习里的 policy model。训练器与采样器分离是一个应用场景，但不是 M/P 分离的全部含义。
 
 ![SWIFT 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
 
-蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 WebUI 画布共用 SWIFT 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
+蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 SWIFT 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
 
 ## 原理与边界
 
@@ -39,7 +39,7 @@ twinkle 执行机制：设备放置，并行，远程调用，传输，权重同
 | CLI / Config | 解析参数，处理默认值，校验组合。 | 模型，数据，训练超参数与并行配置。 |
 | SWIFT Builders | 将配置转换为模型，模板，数据等组件。 | 组件适配，插件注册和构建方式。 |
 | SWIFT Recipe | 组装组件，定义训练目标，组织更新和保存流程。 | 新算法，数据节奏，目标组合与训练循环。 |
-| WebUI session | 读取组件注册表，校验画布连线，按节点依赖调度执行。 | 画布上的组件选择与连线。 |
+| TrainBench session | 读取组件注册表，校验画布连线，按节点依赖调度执行。 | 画布上的组件选择与连线。 |
 | twinkle 组件与基础设施 | 提供统一操作及其本地，分布式执行。 | 可复用组件，并行实现，传输或执行后端。 |
 
 twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执行，数据分发和结果收集等信息，运行时通过 `twinkle.initialize` 配置执行方式。领域操作仍定义在组件自身，例如模型的 `forward_backward` 和采样器的 `sample`；recipe 调用这些操作，不管理 actor 通信细节。
@@ -48,23 +48,23 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 ## 组件
 
-组件分两类。代码组件是 Python 对象，在脚本里直接构建与调用；WebUI 拖拽组件是画布上的节点，每个节点对应一个代码组件或一段 recipe 逻辑，通过连线将输出端口连接到下游节点的输入端口。两类组件的输入输出一致，画布保存后也可以导出为代码。
+组件分两类。代码组件是 Python 对象，在脚本里直接构建与调用；TrainBench 拖拽组件是画布上的节点，每个节点对应一个代码组件或一段 recipe 逻辑，通过连线将输出端口连接到下游节点的输入端口。两类组件的输入输出一致，画布保存后也可以导出为代码。
 
 组件之间传递的数据结构如下表，下文两张组件表的输入输出列均使用表中的名称。名称指单个元素，成批传递时写作 `list[名称]`；类型为 dict 时列出重要 key。只列训练主链使用的字段，完整定义见链接的源码。`trajectory` 是 TypedDict，运行时为 dict：数据集原始行，编码后的行与采样结果是同一形态，区别只在字段填充到哪个阶段。
 
 | 名称 | 类型 | 重要 key | 说明 |
 |---|---|---|---|
-| `trajectory` | [Trajectory](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/trajectory.py)，TypedDict，继承 [InputFeature](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/input_feature.py) | 原始行：`messages`，`tools`，`user_data`（标签列，如 `solution`），`images` / `videos` / `audios`。编码后追加：`input_ids`，`labels`，`attention_mask`，`position_ids`。采样后追加：`response_token_ids`，`response_positions`，`rollout_logps`，`turns`，`stop_reason`。评分后追加 `rewards`；优势估计后追加 `advantages`，`returns`，`ref_logps`，`old_logps`（响应帧字段长度恒等于响应 token 数）。身份：`episode_id`，`group_key`（同一 prompt 的一次生成组），`policy_version`。 | 全链路统一的样本结构，成批传递为 `list[trajectory]`；WebUI 上显示为 `list[trajectory]` |
-| `score` | `dict`，与 `trajectory` 逐行对齐，结构见 [advantage/base.py](https://github.com/modelscope/twinkle/blob/main/src/twinkle/advantage/base.py) 的 `_call` | `rewards.orm`（评分器名到分数），`rewards.baseline`，`prm_segments`（可选，分段过程分） | driver 随 `list[trajectory]` 一并交付，Advantage 读取；WebUI 上显示为 `list[score]`，`select` 与 `advantage` 节点的可选输入 |
+| `trajectory` | [Trajectory](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/trajectory.py)，TypedDict，继承 [InputFeature](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/input_feature.py) | 原始行：`messages`，`tools`，`user_data`（标签列，如 `solution`），`images` / `videos` / `audios`。编码后追加：`input_ids`，`labels`，`attention_mask`，`position_ids`。采样后追加：`response_token_ids`，`response_positions`，`rollout_logps`，`turns`，`stop_reason`。评分后追加 `rewards`；优势估计后追加 `advantages`，`returns`，`ref_logps`，`old_logps`（响应帧字段长度恒等于响应 token 数）。身份：`episode_id`，`group_key`（同一 prompt 的一次生成组），`policy_version`。 | 全链路统一的样本结构，成批传递为 `list[trajectory]`；TrainBench 上显示为 `list[trajectory]` |
+| `score` | `dict`，与 `trajectory` 逐行对齐，结构见 [advantage/base.py](https://github.com/modelscope/twinkle/blob/main/src/twinkle/advantage/base.py) 的 `_call` | `rewards.orm`（评分器名到分数），`rewards.baseline`，`prm_segments`（可选，分段过程分） | driver 随 `list[trajectory]` 一并交付，Advantage 读取；TrainBench 上显示为 `list[score]`，`select` 与 `advantage` 节点的可选输入 |
 | `model_output` / `reference_output` / `teacher_output` / `old_policy_output` / `value_output` | [ModelOutput](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/output.py)，TypedDict，值为 tensor 或 list | `logits`，`logps`（每个 token 的 log 概率），`values`（critic 的逐 token 值），`loss`，`num_tokens`，`embeddings`。`output_frame='response'` 时附带 `episode_ids`，`response_token_ids`，`field_frames`（标记每个字段是响应帧，整序列还是逐行） | 模型前向结果，只含 `output_fields` 请求的字段。五个名称同一类型，按角色区分：`model_output` 为前向结果，`reference_output` 为参考策略的 logps（KL 用），`teacher_output` 为教师模型输出（蒸馏用），`old_policy_output` 为更新前策略的 logps，`value_output` 为 critic 的逐 token 值（gae 用） |
 | `loss_output` | [LossOutput](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/output.py)，TypedDict | `loss`（标量 tensor），`num_tokens`（loss 的归一化分母），`channel_loss`（按通道拆分的 loss 分量，用于日志） | Loss 的返回值 |
 | `sample_response` | [SampleResponse](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/sampling.py)，dataclass | `sequences`：`SampledSequence` 列表，每条含 `tokens`，`logprobs`，`decoded`，`stop_reason`，`new_input_feature`（prompt 与生成的回答拼接后的单个 `trajectory`）；`prompt_token_ids`，`prompt_logprobs` | Sampler 的返回值，每条 prompt 一个，成批为 `list[sample_response]` |
-| `metric` | `dict` | `values`（指标名到 float 或 None），`invalid_count`（非有限值数量） | 指标摘要；代码中 `calculate_metric()` 的返回值，WebUI 上显示为 `metric` |
-| `step` | `dict` | `model_id`，`micro_step`（已确认的 backward 微步数），`global_step`（已确认的 optimizer 总步数），`optimizer_steps`（本次完成数），`batch_id`，`consumed` | 一次 train_step 的完成回执；WebUI 上显示为 `step` |
-| `sync` | `dict` | `parameter_version`（实际同步的参数版本），`receivers`（接收方 id 列表），`confirmed`（各接收方的完成结果） | 一次权重同步的完成回执；WebUI 上显示为 `sync` |
-| `artifact` | `dict` | `path`（产物路径或发布 URI），`format`，`manifest`（可选） | 写出的模型，训练快照或报告；代码中 `model.save()` 返回 `path`，WebUI 上显示为 `artifact` |
+| `metric` | `dict` | `values`（指标名到 float 或 None），`invalid_count`（非有限值数量） | 指标摘要；代码中 `calculate_metric()` 的返回值，TrainBench 上显示为 `metric` |
+| `step` | `dict` | `model_id`，`micro_step`（已确认的 backward 微步数），`global_step`（已确认的 optimizer 总步数），`optimizer_steps`（本次完成数），`batch_id`，`consumed` | 一次 train_step 的完成回执；TrainBench 上显示为 `step` |
+| `sync` | `dict` | `parameter_version`（实际同步的参数版本），`receivers`（接收方 id 列表），`confirmed`（各接收方的完成结果） | 一次权重同步的完成回执；TrainBench 上显示为 `sync` |
+| `artifact` | `dict` | `path`（产物路径或发布 URI），`format`，`manifest`（可选） | 写出的模型，训练快照或报告；代码中 `model.save()` 返回 `path`，TrainBench 上显示为 `artifact` |
 | `dataset_meta` | [DatasetMeta](https://github.com/modelscope/twinkle/blob/main/src/twinkle/dataset/base.py)，dataclass | `dataset_id`（`ms://`，`hf://` 标识或本地路径），`subset_name`，`split`，`data_slice`，`data`（内存中的行列表或列 dict） | 数据集描述，`Dataset` 的构造参数 |
-| `then` / `after` / `source` | 无载荷 | 无 | WebUI 控制端口：表示前序节点已完成；`source` 是常驻游标的控制句柄，连接该端口不触发取数 |
+| `then` / `after` / `source` | 无载荷 | 无 | TrainBench 控制端口：表示前序节点已完成；`source` 是常驻游标的控制句柄，连接该端口不触发取数 |
 
 ### 代码组件
 
@@ -93,7 +93,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | 算法 | Reward | `__call__(trajectories, **kwargs)` | 规则评分函数，内置 math，format，gsm8k 等；自定义时继承 `RewardRule`。 | `list[trajectory]`，读取 `messages` 与标签列 | `list[float]`，driver 写入 `score` 的 `rewards.orm[评分器名]` |
 | 算法 | Advantage | `__call__(trajs, scores=..., ref_out=..., value_out=...)` | 优势估计：grpo，gae，rloo，remax，gpg 等；自定义时继承 `GRPOAdvantage` 覆写 `_per_sequence`。 | `trajs`：`list[trajectory]`；`scores`：driver 交付的 `list[score]`；`ref_out`（KL 用的参考 logps），`teacher_out`，`old_out`（更新前策略的 logps），`value_out`（gae 的 critic 值）：均为 `output_frame='response'` 的 `model_output`，可选 | `list[trajectory]` 的副本，写入 `advantages`（gae 另写 `returns`）；以及日志 dict |
 
-### WebUI 拖拽组件
+### TrainBench 拖拽组件
 
 画布将上表的组件注册为可拖拽的节点。每个节点声明固定的输入端口与输出端口，拖线时前端只提示合法端口，后端用同一份注册表校验，因此画布上可构成的图均可运行。下表输入输出列的名称就是画布上端口显示的名称，与上表数据结构同名：轨迹口显示 `list[trajectory]`，评分口显示 `list[score]`，指标口显示 `metric`，前向口按角色显示 `model_output`，`reference_output`，`teacher_output`，`old_policy_output`，`value_output`。载荷契约见 [swift/dev/webui/schema.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/webui/schema.py) 的 `CHANNEL_SCHEMAS`。节点分四组：
 
@@ -383,7 +383,7 @@ DistributedConfig(
 ## 不同扩展类型的实现位置
 
 - **仅修改实验参数**：使用 CLI 或 Config，不修改底层组件。
-- **组合现有组件**：在 WebUI 画布上连线，或用 `code_component` 节点接入一段自定义计算。
+- **组合现有组件**：在 TrainBench 画布上连线，或用 `code_component` 节点接入一段自定义计算。
 - **新增奖励，loss，模板或其他已支持的扩展点**：实现插件，通过注册名选择。
 - **修改算法或训练步骤**：按上文方式在自定义循环中组合组件，复用数据，日志和保存能力。
 - **多个算法都需要的执行能力**：实现为可复用组件或 twinkle 机制，避免各 recipe 重复实现。

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 900" role="img" aria-labelledby="title desc">
 <title id="title">SWIFT 组件化与 M/P 分离架构</title>
-<desc id="desc">三种入口共用 SWIFT 层：命令行，Python 与 WebUI 画布都经过 Config，Builders 与 Recipe。SWIFT 调用 twinkle 组件，组件把分布式执行交给 twinkle infra。infra 有三种形态：local 进程，Ray worker，remote 经 twinkle-server。WebUI 画布读同一份组件注册表，拖拽组件并按通道类型连线，运行时仍落到同一套 builders。</desc>
+<desc id="desc">三种入口共用 SWIFT 层：命令行，Python 与 TrainBench 画布都经过 Config，Builders 与 Recipe。SWIFT 调用 twinkle 组件，组件把分布式执行交给 twinkle infra。infra 有三种形态：local 进程，Ray worker，remote 经 twinkle-server。TrainBench 画布读同一份组件注册表，拖拽组件并按通道类型连线，运行时仍落到同一套 builders。</desc>
 <defs>
 <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfdff"/><stop offset="1" stop-color="#eef3f9"/></linearGradient>
 <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#1d3557" flood-opacity="0.10"/></filter>
@@ -23,7 +23,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK
 <text class="zh" x="48" y="118">入口</text>
 <rect class="card" x="40" y="132" width="384" height="76" rx="10"/><text class="ct" x="60" y="160">命令行</text><text class="cs" x="60" y="186">swift sft / grpo / infer 等命令</text>
 <rect class="card" x="448" y="132" width="384" height="76" rx="10"/><text class="ct" x="468" y="160">Python</text><text class="cs" x="468" y="186">Config + recipe，或组件组装与自定义循环</text>
-<rect class="card" x="856" y="132" width="384" height="76" rx="10"/><text class="ct" x="876" y="160">WebUI 画布</text><text class="cs" x="876" y="186">拖拽组件，按通道类型连线，点击节点运行</text>
+<rect class="card" x="856" y="132" width="384" height="76" rx="10"/><text class="ct" x="876" y="160">TrainBench 画布</text><text class="cs" x="876" y="186">拖拽组件，按通道类型连线，点击节点运行</text>
 
 <!-- SWIFT 层 -->
 <rect x="40" y="236" width="1200" height="40" rx="10" fill="#3b6fd8"/>
@@ -32,7 +32,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK
 <rect class="card" x="60" y="292" width="268" height="80" rx="8"/><text class="ct" x="76" y="318">Config</text><text class="cs" x="76" y="342">模型，数据，训练，分布式的旋钮</text><text class="cs" x="76" y="360">默认值与组合校验</text>
 <rect class="card" x="348" y="292" width="268" height="80" rx="8"/><text class="ct" x="364" y="318">Builders</text><text class="cs" x="364" y="342">模型族识别，模板，数据集</text><text class="cs" x="364" y="360">插件注册与组件构建</text>
 <rect class="card" x="636" y="292" width="268" height="80" rx="8"/><text class="ct" x="652" y="318">Recipe</text><text class="cs" x="652" y="342">组装组件，定义目标</text><text class="cs" x="652" y="360">训练循环，日志，保存与恢复</text>
-<rect class="card" x="924" y="292" width="296" height="80" rx="8"/><text class="ct" x="940" y="318">WebUI session</text><text class="cs" x="940" y="342">读组件注册表，校验连线</text><text class="cs" x="940" y="360">按节点依赖调度组件执行</text>
+<rect class="card" x="924" y="292" width="296" height="80" rx="8"/><text class="ct" x="940" y="318">TrainBench session</text><text class="cs" x="940" y="342">读组件注册表，校验连线</text><text class="cs" x="940" y="360">按节点依赖调度组件执行</text>
 <path class="c" d="M232 208V292"/><path class="c" d="M640 208V292"/><path class="c" d="M1048 208V292"/>
 
 <!-- twinkle 组件 -->

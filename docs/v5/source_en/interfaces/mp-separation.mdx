@@ -11,7 +11,7 @@ MP here is **not model parallelism** or pipeline parallelism. Policy means decis
 
 <ArchitectureDiagram src="/images/v5/mp-separation.en.svg" alt="SWIFT, twinkle and execution infrastructure" />
 
-Blue arrows carry configuration and control, green arrows training data, and dashed arrows weight synchronization. CLI, Python and WebUI share SWIFT Config / builders / recipes; twinkle components delegate execution to infrastructure. Remote mode accesses components through the twinkle-server boundary without replacing the client's algorithm loop.
+Blue arrows carry configuration and control, green arrows training data, and dashed arrows weight synchronization. CLI, Python and TrainBench share SWIFT Config / builders / recipes; twinkle components delegate execution to infrastructure. Remote mode accesses components through the twinkle-server boundary without replacing the client's algorithm loop.
 
 ## Principles and boundaries
 

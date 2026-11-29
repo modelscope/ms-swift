@@ -5,7 +5,7 @@ description: 使用 SWIFT 与 twinkle 进行训练，推理，Agentic 和远程�
 
 SWIFT 是大语言模型与多模态模型的训练，推理和部署框架，通用能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：SWIFT 负责模型和数据适配，配置及算法 recipe，twinkle 提供模型，数据，采样，分布式执行和服务端 / 客户端能力。
 
-设计原则是"写单机代码，训任意规模"。Ray 管理并行执行，命令行和 Python API 共用配置与组件；harness 接入 Agentic RL，Transformers，Megatron 与远程训练复用同一使用接口。ModelScope 服务提供远端模型算力，WebUI 将训练任务，自动研究和工作流编排放在一个工作台中。
+设计原则是"写单机代码，训任意规模"。Ray 管理并行执行，命令行和 Python API 共用配置与组件；harness 接入 Agentic RL，Transformers，Megatron 与远程训练复用同一使用接口。ModelScope 服务提供远端模型算力，TrainBench 将训练任务，自动研究和工作流编排放在一个工作台中。
 
 ## 开始使用
 
@@ -23,6 +23,6 @@ SWIFT 是大语言模型与多模态模型的训练，推理和部署框架，�
 - [Agentic 训练](./training/agentic.mdx)：工具，环境，多轮 rollout 与奖励。
 - [性能与回归](./performance.mdx)：真实计时，训练曲线与复现协议。
 
-## 博客 / WebUI 与服务
+## 博客 / TrainBench 与服务
 
-[离线蒸馏](/zh/blog/offline-distillation)与[在线 RL](/zh/blog/online-rl)介绍算法和实现数据流。[WebUI](/zh/webui/quick-start)提供首个任务与功能说明，[Benchmarks](/zh/webui/benchmarks)说明自动研究评测方法。[Tinker](/zh/services/tinker)与 [ModelScope](/zh/services/modelscope)说明远程训练服务的接入。
+[离线蒸馏](/zh/blog/offline-distillation)与[在线 RL](/zh/blog/online-rl)介绍算法和实现数据流。[TrainBench](/zh/webui/quick-start)提供首个任务与功能说明，[Benchmarks](/zh/webui/benchmarks)说明自动研究评测方法。[Tinker](/zh/services/tinker)与 [ModelScope](/zh/services/modelscope)说明远程训练服务的接入。

@@ -1,0 +1,94 @@
+---
+title: TrainBench 快速启动
+description: 安装 TrainBench，启动工作台，创建首个训练任务并查看日志与曲线。
+---
+
+TrainBench 是 SWIFT 与 twinkle 的网页工作台。训练，评测，导出，部署与脚本任务在同一程序内创建与监控，对话，AutoResearch 与拖拽编排在同一界面内完成。页面与任务执行服务由同一程序提供，任务在运行 TrainBench 的机器，Ray 集群或远程 twinkle-server 上执行，浏览器本身不执行 GPU 计算。
+
+**为什么使用 TrainBench？**
+
+- **任务全生命周期**：train / eval / export / deploy / script 五类任务共用创建，列表，详情的操作方式，详情页提供实时日志，loss / lr 曲线与跨运行比较。
+- **同一份 SWIFT 接口**：表单产出的参数与命令行参数一一对应，任务目录内的 `run.sh` 可脱离页面重放。
+- **本地与远程同一表单**：运行位置为 `local`（本机选卡），`cluster`（Ray 集群地址）或 `remote`（twinkle-server 地址），切换运行位置不改变其余参数。
+- **AutoResearch**：在对话中定义研究目标与达标 metric，agent 迭代数据与训练方案，过程记录在研究会话中。
+- **拖拽编排**：画布节点即 swift.dev 注册的组件，预设覆盖 GRPO，PPO，SFT，DPO 等算法。
+- **页面助手**：每个页面内的 AI 助手可读写当前表单，查阅文档与技能，启动任务。
+
+## 环境安装
+
+先在执行训练的 Python 环境安装 SWIFT，再安装 TrainBench：
+
+```bash
+pip install 'ms-swift>=5.0.0'
+npm install -g @modelscope/trainbench
+trainbench
+```
+
+`TrainBench` 先确认当前 Python 环境提供 `ms-swift >= 5.0`，再绑定端口并打印访问地址。浏览器打开输出的 URL 即可，不需要另起后端；命令行 `swift` 与 TrainBench 应使用同一 Python 环境。完整环境要求见[安装文档](../get-started/installation.mdx)。
+
+从源码运行需要 Node.js 18 或更高版本：
+
+```bash
+git clone https://github.com/modelscope/trainbench.git
+cd trainbench/webui
+npm install
+npm run dev
+```
+
+开发服务器同时提供 API 与页面。具备任务执行权限的工作台不应直接暴露给不可信网络。
+
+## 首个训练任务
+
+1. 进入训练页，新建任务，模型选 `Qwen/Qwen3.5-4B`，tuner 选 LoRA。
+2. 数据集填 `swift/self-cognition#600`，BF16，`flash_attention_2`，最大长度 2048，学习率 `1e-4`，3 epoch；单卡 batch 1，梯度累积 8。
+3. 运行位置选本机卡。表单内的显存估算用于规划，不替代真实分配。
+4. 提交后在任务详情查看启动命令，实时日志与 loss / lr 曲线。
+5. 训练结束后 checkpoint 位于任务输出目录，可在导出页合并或量化，在部署页启动 `swift deploy`，就绪后端点登记到模型配置，对话页即可选择。
+
+表单与下列命令等价：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --attn_impl flash_attention_2 \
+    --task_type causal_lm \
+    --torch_dtype bfloat16 \
+    --dataset 'swift/self-cognition#600' \
+    --tuner lora --lora_rank 8 --lora_alpha 32 --target_modules all-linear \
+    --num_train_epochs 3 \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 8 \
+    --learning_rate 1e-4 \
+    --max_length 2048
+```
+
+更多命令行示例见 [SWIFT 快速启动](../get-started/quick-start.mdx) 与 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。
+
+## 远程训练
+
+运行位置选 `remote` 并填写 twinkle-server 地址后，任务以 `--mode remote` 提交，训练在服务端执行，本机不需要 GPU；`cluster` 以 Ray 集群地址提交多机训练。服务端的部署方式见[服务端与客户端](../interfaces/server-client.mdx)。
+
+## 页面一览
+
+| 页面 | 作用 |
+|---|---|
+| 训练 | SFT，DPO，GRPO，PPO，蒸馏等训练任务的创建，日志，曲线与比较 |
+| 评测 | 对已配置的模型端点或本地 checkpoint 运行 evalscope 基准或自定义评测集 |
+| 导出 | LoRA 合并，AWQ / GPTQ / BNB 量化，推送 Hub 的组合 |
+| 部署 | 启动 attached `swift deploy`，支持挂载多个 adapter |
+| 脚本 | 运行工作空间内的 Python 脚本或多文件入口，后台执行，实时日志 |
+| 对话 | 与模型配置中的端点对话，agent 工具调用，多模型并排比较 |
+| 研究 | AutoResearch 会话列表，迭代账本与事件流 |
+| 编排 | 拖拽画布组合组件并运行 |
+| 模型 | API 服务与本地部署的端点配置 |
+| 插件 | `--external_plugins` 来源登记 |
+| 设置 | twinkle-server 默认端点，外观与语言 |
+
+任务状态保存在 `SWIFT_WEBUI_HOME`（默认 `~/.swift/webui`）下的文件中，关闭浏览器不终止任务。各页面的详细功能见[功能介绍](./features.mdx)。
+
+## 了解更多
+
+- [功能介绍](./features.mdx)：基本功能，AutoResearch，拖拽编排与页面助手。
+- [AutoResearch 测试与榜单](./benchmarks.mdx)：评测协议与收录规则。
+- [组件与 MP 分离](../interfaces/mp-separation.mdx)：画布节点对应的代码组件。

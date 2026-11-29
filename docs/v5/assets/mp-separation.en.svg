@@ -9,7 +9,7 @@
 <rect width="1000" height="680" rx="16" fill="#fff"/>
 <text x="40" y="38" font-size="23">SWIFT v5: Mechanism / Policy separation</text>
 <rect class="box" x="40" y="65" width="175" height="50" rx="8"/><text x="66" y="97">CLI / Python</text>
-<rect class="box" x="260" y="65" width="175" height="50" rx="8"/><text x="301" y="97">WebUI</text>
+<rect class="box" x="260" y="65" width="175" height="50" rx="8"/><text x="307" y="97">TrainBench</text>
 <rect class="box" x="40" y="155" width="395" height="70" rx="8"/><text x="65" y="185">SWIFT Config → builders → recipe</text><text x="65" y="210">Adaptation, objectives, updates, saving</text>
 <path class="ctrl" d="M128 115V155"/><path class="ctrl" d="M348 115V155"/>
 <rect x="25" y="260" width="610" height="215" rx="12" fill="#f5f9fc" stroke="#9bb7d0"/><text x="45" y="290">twinkle reusable components</text>
