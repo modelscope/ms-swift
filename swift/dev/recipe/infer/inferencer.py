@@ -384,6 +384,17 @@ class Inferencer(Recipe):
             stats["num_generated_tokens"] = num_generated_tokens
             stats["tokens/s"] = round(num_generated_tokens / runtime, 1) if runtime > 0 else 0.0
         logger.info(f"run_infer stats: {stats}")
+        # A run that answered nothing is a failure, not an empty success. The rollout tolerates a
+        # failed episode (one bad sample must not sink the batch), so a dead sampler used to end
+        # here as zero prompts with EXIT 0 and no result file. Prompts a prior run already wrote (a
+        # resume) are not owed an answer.
+        owed = len(rows) - max(0, getattr(writer, "_resume_from", -1))
+        if num_prompts == 0 and owed > 0:
+            raise RuntimeError(
+                f"run_infer produced no result: none of the {owed} prompt(s) it owed an answer to was "
+                "answered (see the 'episode ... skipped' warnings above). Check the sampler / "
+                f"infer_url and the dataset. Stats: {stats}"
+            )
         if infer_config.metric:
             if output_format != "all":
                 logger.warning(
@@ -588,7 +599,7 @@ class Inferencer(Recipe):
         backend) takes the transformers forward, honoured as a plain fallback with a log line,
         not an error. Row assembly is shared, label from the row's ``label`` column.
         """
-        from swift.dev.builder import build_template_spec
+        from swift.dev.builder import build_template_spec, to_trajectory
         from swift.dev.recipe.infer.sglang_decision import (
             decision_via_sglang,
             is_sglang_decision_template,

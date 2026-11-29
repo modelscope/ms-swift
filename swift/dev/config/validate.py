@@ -274,6 +274,21 @@ def _check_remote_mode(
         )
     if rl_config is not None:
         _check_remote_rl(rl_config, rollout_config, checkpoint_config, tuner_config)
+    # A served auxiliary (reference / teacher / reward) is ANOTHER handle on the server, which owns
+    # its layout: build_ref_model ignores the spec under remote, and the reward builder would turn
+    # the frozen model into a LOCAL ray actor. Either way the knob does not do what it says.
+    auxiliary_layouts = [
+        (f"rl_config.{name}", getattr(rl_config, name, None))
+        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec")
+    ] + [(f"reward_config.{name}", getattr(reward_config, name, None))
+         for name in ("orm_parallel_spec", "prm_parallel_spec")]
+    spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)
+    if spelled:
+        raise ValueError(
+            f"--mode remote does not support {spelled}: a served auxiliary (reference / teacher / "
+            "reward) is another handle on the server, which owns its parallel layout. Remove them "
+            "under --mode remote, or run mode=ray."
+        )
     # backend under remote names the SERVER-side model app's engine (hf or megatron): both are
     # legal, because configure_optimizer's two branches are already descriptions that cross HTTP
     # ('AdamW' for the transformers app, 'MegatronOptimizer' + its kwargs for the megatron one).
@@ -583,7 +598,7 @@ def _check_policy_recipe(
     _check_reference_sync(cfg, distributed_config)
     _check_chord(cfg)
     _check_router_replay(cfg)
-    _check_sampling_replay(cfg, rollout_config)
+    _check_sampling_replay(cfg, rollout_config, distributed_config)
     _check_score_centering(cfg, train_config, rollout_config)
     _check_segments(cfg, rollout_config, reward_config)
     _check_prm(cfg, reward_config)
@@ -1459,15 +1474,32 @@ def _check_score_centering(
         )
 
 
-def _check_sampling_replay(cfg: "RLConfig", rollout_config: Optional["RolloutConfig"] = None) -> None:
+def _check_sampling_replay(
+    cfg: "RLConfig", rollout_config: Optional["RolloutConfig"] = None,
+    distributed_config: Optional["DistributedConfig"] = None,
+) -> None:
     """Reject sampling-replay combinations dev cannot honour, so the knob is never silently dropped.
 
-    GRPO-only, no loss-side KL (beta must be 0 unless folded into the reward), no multi-turn.
+    GRPO-only, no loss-side KL (beta must be 0 unless folded into the reward), no multi-turn, no
+    context parallelism.
     """
     if not cfg.enable_sampling_replay:
         return
     if cfg.rl_type not in POLICY_RL_TYPES:
         raise ValueError("enable_sampling_replay requires the shared policy forward path.")
+    if distributed_config is not None:
+        cp = _context_parallel_size(distributed_config)
+        if cp > 1:
+            # twinkle raises the same inside the first training forward; refuse it here, before a
+            # cluster is up, instead of after the first rollout.
+            raise ValueError(
+                f"enable_sampling_replay does not support context parallelism (width {cp} from "
+                f"context_parallel_size={distributed_config.context_parallel_size} / "
+                f"parallel_spec={distributed_config.parallel_spec!r}): the replay aligns each token's "
+                "sampling mask with the training forward, which the CP split redistributes across "
+                "ranks. Set context_parallel_size=1 and drop the cp axis of parallel_spec, or disable "
+                "enable_sampling_replay."
+            )
     calculate_kl = cfg.calculate_KL is not False
     loss_beta = (
         cfg.beta
@@ -2044,14 +2076,9 @@ def _check_megatron_fsdp(distributed_config: "DistributedConfig", is_megatron: b
             "shards to update them from."
         )
 
-    if distributed_config.context_parallel_size > 1:
-        # megatron asserts the same pairing on its own CLI ('Hybrid context parallelism not supported
-        # with Megatron FSDP').
-        raise ValueError(
-            "DistributedConfig.use_megatron_fsdp is incompatible with context_parallel_size="
-            f"{distributed_config.context_parallel_size}. Megatron-FSDP does not support context "
-            "parallelism; use the default DDP wrapper for a CP run."
-        )
+    # Megatron-FSDP with context parallelism is NOT refused here: megatron asserts that pairing only
+    # for hybrid CP (training/arguments.py), so an ordinary CP run stays legal. The e2e gate is
+    # gap_20261129/QUEUE.md N1; a failure under cp > 1 is a bug to fix, not a refusal to restore.
 
     model_parallel = max(distributed_config.tensor_model_parallel_size, distributed_config.pipeline_model_parallel_size)
     if model_parallel > 1:
@@ -2114,7 +2141,7 @@ def _check_enable_kernel(
 
 def _check_cp_partition_mode(distributed_config: "DistributedConfig", is_megatron: bool) -> None:
     """Reject a CP layout only the checkpoint-repartition path honours (training always splits zigzag)."""
-    if not is_megatron or distributed_config.context_parallel_size <= 1:
+    if not is_megatron or _context_parallel_size(distributed_config) <= 1:
         return
     if distributed_config.cp_partition_mode != "zigzag":
         raise NotImplementedError(
@@ -2840,6 +2867,23 @@ _MEGATRON_PARALLEL_SIZES = (
 )
 
 
+def _context_parallel_size(distributed_config: "DistributedConfig") -> int:
+    """The context-parallel width the run will actually have.
+
+    Two knobs spell it: ``context_parallel_size`` (Megatron's size fields) and the ``cp`` axis of
+    ``parallel_spec`` (the DeviceMesh string, parsed at build time and never written back to the size
+    fields). Every CP gate reads this one: a gate that reads only the size field lets
+    ``--parallel_spec dp1cp2`` walk past it.
+    """
+    cp = distributed_config.context_parallel_size or 1
+    spec = distributed_config.parallel_spec
+    if spec:
+        from twinkle.utils.device_mesh import DeviceMesh
+
+        cp = max(cp, int(DeviceMesh.parse_spec(spec).get("cp_size") or 1))
+    return cp
+
+
 def _check_backend_specific(
     model_config: "ModelConfig",
     dataset_config: "DatasetConfig",
@@ -2859,6 +2903,16 @@ def _check_backend_specific(
     offending = _MEGATRON_ONLY if not is_megatron else _HF_ONLY
     wrong_backend = "transformers" if not is_megatron else "megatron"
     right_backend = "megatron" if not is_megatron else "transformers"
+
+    # The size-field table below cannot see a CP spelled through parallel_spec.
+    cp = _context_parallel_size(distributed_config)
+    if not is_megatron and cp > 1 and distributed_config.context_parallel_size <= 1:
+        raise ValueError(
+            f"parallel_spec={distributed_config.parallel_spec!r} implies context_parallel_size={cp}, which "
+            f"is only implemented by the megatron backend, but the transformers backend runs with all "
+            "Megatron parallel sizes == 1. Drop the cp axis from parallel_spec, or switch "
+            "DistributedConfig.backend."
+        )
 
     for holder_name, attr, off_value in offending:
         holder = holders[holder_name]

@@ -163,3 +163,27 @@ def test_fallback_guard_rejects_wrong_error_and_mode(tmp_path, monkeypatch):
                                            'reuse_dataset_if_exists', ValueError('unrelated')) is None
     assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
                                            'force_redownload', _cache_miss_error(hashed)) is None
+
+
+def test_fallback_rescues_the_half_built_leaf_residue(tmp_path, monkeypatch):
+    """The ``half_leaf`` layout: a plain-name residue whose ``0.0.0/master/`` has no
+    ``dataset_info.json``. datasets opens that missing file BEFORE its cache-miss ``ValueError``, so
+    the reload fails with ``FileNotFoundError`` -- the same cache miss, and it must be rescued like
+    one (6/6 datasets hit this shape, COMBO/C10). Any OTHER missing file stays a real error."""
+    from swift.dev.utils import hub
+    cache, hashed = _build_hashed_cache(tmp_path)
+    _point_cache(monkeypatch, cache)
+    residue = cache / 'default' / '0.0.0' / 'master'
+    residue.mkdir(parents=True)
+    (residue / 'data-train.arrow').write_bytes(b'')  # a half-written shard, no dataset_info.json
+
+    missing_info = FileNotFoundError(2, 'No such file or directory', str(residue / 'dataset_info.json'))
+    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
+                                         'reuse_dataset_if_exists', missing_info)
+    assert ds is not None and ds.num_rows == 5
+
+    other_file = FileNotFoundError(2, 'No such file or directory', str(residue / 'data-train.arrow'))
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
+                                           'reuse_dataset_if_exists', other_file) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
+                                           'force_redownload', missing_info) is None

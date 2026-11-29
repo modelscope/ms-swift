@@ -188,7 +188,7 @@ def build_server_config(
 
     sampler_engine_args = _sampler_engine_args(
         backend, engine_args, adapter_mapping, deploy_config, _enable_lora, model_config=model_config)
-    device_group, device_mesh, nproc = _device_spec(distributed_config)
+    device_group, device_mesh, nproc = _device_spec(distributed_config, sampler_engine_args)
     template_spec = resolve_twinkle_template(template_config, model_config)
 
     route_prefix = deploy_config.route_prefix
@@ -447,7 +447,7 @@ def _sampler_engine_args(
     return resolved
 
 
-def _device_spec(distributed_config: DistributedConfig) -> tuple:
+def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Dict[str, Any]] = None) -> tuple:
     """``(device_group, device_mesh, nproc_per_node)`` dicts for the sampler deployment.
 
     ``ranks=nproc`` gives tensor parallelism across all allocated GPUs by default (Ray sets
@@ -455,15 +455,35 @@ def _device_spec(distributed_config: DistributedConfig) -> tuple:
     comes from the shared DP-mesh builder, 1 unless data parallelism was requested. The device types
     come from the platform probe (NPU clusters address ``npu`` devices); the mesh dict needs none --
     DeviceMesh fills its own device_type the same way on the worker side.
+
+    ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline), the same number the RL
+    path sizes its sampler group with (``recipe/utils.py``): one engine worker spans exactly that
+    many GPUs, and twinkle refuses a sampler group whose width disagrees with the engine's
+    ``tensor_parallel_size``. ``ranks`` must tile by it: one worker per ``width`` ranks.
     """
     from twinkle import Platform
 
     nproc = distributed_config.nproc_per_node or 1
+    engine_args = engine_args or {}
+    tp = int(engine_args.get("tensor_parallel_size") or 1)
+    pp = int(engine_args.get("pipeline_parallel_size") or 1)
+    width = tp * pp
+    if width > 1 and nproc % width:
+        raise ValueError(
+            f"deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs "
+            f"nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans "
+            f"{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it."
+        )
     from swift.dev.builder import build_parallel_mesh
 
     mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
     dp_size = int(getattr(mesh, "data_world_size", 1)) if mesh is not None else 1
-    device_group = {"name": "sampler", "ranks": nproc, "device_type": Platform.get_platform().__name__}
+    device_group = {
+        "name": "sampler",
+        "ranks": nproc,
+        "device_type": Platform.get_platform().__name__,
+        "gpus_per_worker": width,
+    }
     device_mesh = {"dp_size": dp_size}
     return device_group, device_mesh, nproc
 

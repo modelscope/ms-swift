@@ -600,7 +600,13 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             name,
             save_knobs,
             consumed_train_samples=state.global_step,
-            component_states={"training": {"micro_step": state.micro_step}},
+            component_states={
+                "training": {"micro_step": state.micro_step},
+                # The prompt stream is a real dataloader, so it can restore its read position
+                # exactly as the offline family does. Without it the resumed run replays prompts
+                # from the dataset head while global_step keeps advancing.
+                "dataloader": dataloader.get_state(),
+            },
             is_final=is_final,
             requantize_source=configs.model.model
             if resources.critic is None and not has_adapter(configs.tuner)
@@ -641,6 +647,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             distributed_config=configs.distributed,
             megatron_config=configs.megatron,
             tuner_config=configs.tuner,
+            dataloader=dataloader,
         )
         if resources.critic is not None:
             options = dict(resume_only_model=checkpoint.resume_only_model)

@@ -200,17 +200,31 @@ def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
     return config_dir_name, latest.parent.name, latest.name
 
 
+def _is_cache_miss(exc: BaseException) -> bool:
+    """Whether a failed reload means "the cache is there, this reload cannot name it".
+
+    datasets' Cache reader answers a plain-name reload of a hashed build in one of two ways: it
+    filters every candidate out (``ValueError: Couldn't find cache for ...``), or, when a half-built
+    plain-name residue sits beside the complete hashed build, it opens the residue's missing
+    ``dataset_info.json`` first and raises ``FileNotFoundError``. Both are the same cache miss. Any
+    other missing file is a real error and is never read as one.
+    """
+    if isinstance(exc, ValueError):
+        return str(exc).startswith("Couldn't find cache for")
+    return (isinstance(exc, FileNotFoundError)
+            and os.path.basename(getattr(exc, 'filename', '') or '') == 'dataset_info.json')
+
+
 def _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, exc):
     """Read a fully-built modelscope cache that datasets' Cache reader rejects (hashed config id).
 
-    Guarded: only the exact upstream cache-miss error, only ``reuse_dataset_if_exists``. When several
-    hashed builds share one config name, the most recent build is used and a warning names the chosen
-    one -- mirroring upstream's own "get most recent" rule in
+    Guarded: only the upstream cache-miss errors (``_is_cache_miss``), only ``reuse_dataset_if_exists``.
+    When several hashed builds share one config name, the most recent build is used and a warning
+    names the chosen one -- mirroring upstream's own "get most recent" rule in
     ``datasets.packaged_modules.cache.cache._find_hash_in_cache`` (see ``_resolve_hashed_cache_config``).
     Returns ``None`` when not applicable so the caller re-raises the original error untouched.
     """
-    if (download_mode != 'reuse_dataset_if_exists' or not isinstance(exc, ValueError)
-            or not str(exc).startswith("Couldn't find cache for")):
+    if download_mode != 'reuse_dataset_if_exists' or not _is_cache_miss(exc):
         return None
     resolved = _resolve_hashed_cache_config(dataset_id, subset_name)
     if resolved is None:
