@@ -47,11 +47,21 @@ def test_agent_parser_round_trips_its_own_rendering(name, separator):
     assert parser.parse_errors(text) == []
 
 
-def test_plain_reply_is_not_a_call():
-    parser = AgentToolParser(agent_template_map["hermes"]())
-    assert parser.parse("Sunny today.") == []
+@pytest.mark.parametrize("name", ["hermes", "llama3", "llama4"])
+def test_plain_reply_is_not_a_call(name):
+    """S05-1: a reply with no tool-call protocol parses to nothing, on every parser. The llama
+    parsers had ``tool_call_start="{"``: a plain sentence carrying a brace was read as a malformed call
+    (empty parse, a parse error), because the parser mistakes "marker seen, no call parsed" for corruption.
+
+    Kills: the brace heuristic back (``parse_errors`` non-empty for the example sentence).
+    Reverse: restore ``tool_call_start = "{"`` on the llama agent -> the last two assertions go red.
+    """
+    parser = AgentToolParser(agent_template_map[name]())
+    for text in ("Sunny today.", "The example {x: 1} is not a call."):
+        assert parser.parse(text) == []
+        assert parser.parse_errors(text) == []
     assert parser.clean("Sunny today.\n") == "Sunny today."
-    assert parser.parse_errors("Sunny today.") == []
+    assert parser.clean("The example {x: 1} is not a call.") == "The example {x: 1} is not a call."
 
 
 def test_opened_but_unparseable_call_is_an_error():
@@ -66,6 +76,7 @@ def test_llama_call_start_ignores_earlier_braces_and_tolerates_spacing():
     text = 'The example {x: 1} is not a call.\n{ "name": "get_weather", "parameters": {"city": "Paris"} }'
     assert _parsed(parser, text) == [("get_weather", {"city": "Paris"})]
     assert parser.clean(text) == "The example {x: 1} is not a call."
+    assert parser.parse_errors(text) == []  # S05-1: the prose brace before the real call is not an error
 
 
 def test_llama_accepts_legacy_python_literals():

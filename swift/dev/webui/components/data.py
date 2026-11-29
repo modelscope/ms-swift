@@ -17,6 +17,11 @@ from typing import Any, Dict, List, Optional
 
 from ..component import ComponentError, IteratorComponent, StageComponent, slot_values
 
+#: The RLConfig fields the streaming driver reads -- the same two the recipes hand their rollout
+#: (``num_generations`` sizes a group, ``max_completion_length`` caps the sampling budget). Every
+#: other field configures the training-side loss, which this node does not build.
+_DRIVER_RL_FIELDS = frozenset({'num_generations', 'max_completion_length'})
+
 
 class DataloaderComponent(IteratorComponent):
     """for batch in dataloader -- advanced on demand, cursor preserved.
@@ -24,7 +29,9 @@ class DataloaderComponent(IteratorComponent):
     ``source`` picks the dataset's face: ``prompts`` iterates the prompt
     view (assistant tail stripped -- the generation side's input), ``rows``
     iterates the full training rows (the supervised side's input). Both are
-    the same resident dataset resource, one loader per face."""
+    the same resident dataset resource, one loader per face. ``shuffle`` and
+    ``drop_last`` are the loader's own; the prompts face keeps its partial
+    tail batch (a dropped batch would be dropped prompts)."""
 
     type = 'dataloader'
 
@@ -33,7 +40,15 @@ class DataloaderComponent(IteratorComponent):
         dataset = inputs.get('data')
         if not isinstance(dataset, dict) or 'prompts' not in dataset:
             raise ComponentError(f'{self.node_id}: dataloader needs a wired dataset')
+        from .resources import _coerce
+
         face = str(self.params.get('source', 'prompts') or 'prompts')
+        shuffle = _coerce(self.params.get('shuffle', True), bool, self.node_id, 'shuffle')
+        drop_last = _coerce(self.params.get('drop_last', False), bool, self.node_id, 'drop_last')
+        if drop_last and face == 'prompts':
+            raise ComponentError(
+                f'{self.node_id}: drop_last applies to source=rows; the prompts face keeps its partial '
+                'tail batch so no prompt is dropped')
         if face == 'rows':
             from twinkle.dataset import Dataset, DatasetMeta
             from twinkle.dataloader import DataLoader
@@ -44,12 +59,15 @@ class DataloaderComponent(IteratorComponent):
                 Dataset(DatasetMeta(data=rows)),
                 batch_size=int(self.params.get('batch_size', '8') or 8),
                 data_seed=int(self.params.get('seed', '42') or 42),
-                num_workers=int(self.params.get('num_workers', '0') or 0))
+                num_workers=int(self.params.get('num_workers', '0') or 0),
+                shuffle=shuffle,
+                drop_last=drop_last)
         elif face == 'prompts':
             self.obj = build_prompt_dataloader(
                 dataset['prompts'], dataset.get('extras') or [],
                 seed=int(self.params.get('seed', '42') or 42),
-                batch_size=int(self.params.get('batch_size', '8') or 8))
+                batch_size=int(self.params.get('batch_size', '8') or 8),
+                shuffle=shuffle)
         else:
             raise ComponentError(f'{self.node_id}: unknown source face {face!r} (prompts|rows)')
         self._iterator = iter(self.obj)
@@ -119,10 +137,8 @@ class StreamingDriverComponent(IteratorComponent):
 
     def _build_driver(self, inputs: Dict[str, Any]) -> None:
         import math
-        from dataclasses import asdict
 
-        from swift.dev.builder.sampler import to_sampling_params
-        from swift.dev.builder.streaming import build_rollout, build_streaming_driver
+        from swift.dev.builder.streaming import build_rollout, build_streaming_driver, rollout_sampling_params
         from .resources import _configs, _fill
         engines = slot_values(inputs.get('engine'))
         episode = inputs.get('episode')
@@ -147,19 +163,27 @@ class StreamingDriverComponent(IteratorComponent):
         # The panel's scalar knobs are the REAL Config fields' convenience face
         # (dict params win; the scalars fill their Config's field when unset).
         rl_kv = dict(self.params.get('rl_config') or {})
+        dead = set(rl_kv) - _DRIVER_RL_FIELDS
+        if dead:
+            raise ComponentError(
+                f'{self.node_id}: streaming_driver reads only {sorted(_DRIVER_RL_FIELDS)} from rl_config; '
+                f'{sorted(dead)} configure the training-side loss. Set them on the training side.')
+        # Without an rl_config there is no RL budget: the rollout samples under generation_config alone.
+        rl_given = bool(rl_kv)
         rl_kv.setdefault('num_generations', self.params.get('num_generations', 8))
         rollout_kv = dict(self.params.get('rollout_config') or {})
         rollout_kv.setdefault('async_mode', self.params.get('async_mode', 'none'))
         rollout_kv.setdefault('max_staleness', self.params.get('max_staleness', 1))
         gen_kv = dict(self.params.get('generation_config') or {})
         rollout_config = _fill(config_pkg.RolloutConfig, rollout_kv, self.node_id)
-        num_generations = _fill(config_pkg.RLConfig, rl_kv, self.node_id).num_generations
+        rl_config = _fill(config_pkg.RLConfig, rl_kv, self.node_id)
+        num_generations = rl_config.num_generations
         self._owned_rollout = None
         if episode is not None:
-            if gen_kv:
+            if gen_kv or 'max_completion_length' in rl_kv:
                 raise ComponentError(
-                    f'{self.node_id}: a wired episode samples with its own generation_config; '
-                    'set it on the rollout node')
+                    f'{self.node_id}: a wired episode samples with its own generation_config (completion '
+                    'budget included); set it on the rollout node')
             rollout = episode
         else:
             # The rollout encodes episodes with a template held HERE: under a
@@ -176,7 +200,10 @@ class StreamingDriverComponent(IteratorComponent):
             from ..placement import NUMERIC_GROUP
             rollout = self._owned_rollout = build_rollout(
                 engines[0], template, rollout_config, remote_group=NUMERIC_GROUP,
-                sampling_params=asdict(to_sampling_params(gen_config)))
+                # The recipes' expression: the completion budget over the generation knobs (no budget
+                # without an rl_config leaves the key out, which is what to_sampling_params gave).
+                sampling_params=rollout_sampling_params(
+                    rl_config.max_completion_length if rl_given else None, gen_config))
         # One batch is whole groups and whole optimizer updates; max_steps counts
         # optimizer steps, the driver counts batches. The click budget is NOT
         # passed here: a click must never make the driver terminate.

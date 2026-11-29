@@ -19,11 +19,9 @@ REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'device_map',
     # use_vllm is retired: a rollout always rides a weight-syncable sampler engine (--rollout_sampler).
     'use_vllm',
-    # Template knobs not consumed: loss scale is --loss_scale, thinking-block handling --enable_thinking.
-    'is_binary_loss_scale', 'template_backend', 'preserve_thinking', 'disable_ignore_empty_think',
     # No dev consumer: the eval budget is max_new_tokens/num_beams (--eval_generation_config for
     # in-training eval), the attention-backend pick folds onto --attn_impl, the rest are builtin.
-    'generation_max_length', 'generation_num_beams', 'norm_bbox', 'log_interval',
+    'generation_max_length', 'generation_num_beams', 'log_interval',
     # AdaLoRA is retired pending its rank-allocation schedule getting a runtime hook: tuner='adalora'
     # silently degraded to a fixed-rank LoRA, so both the tuner value and its schedule knobs refuse.
     'adalora_target_r', 'adalora_init_r', 'adalora_tinit', 'adalora_tfinal', 'adalora_deltaT',
@@ -56,7 +54,6 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
                 '--rollout_sampler (vllm/sglang) instead, or drop --use_vllm',
     'generation_max_length': 'use --max_new_tokens, or --eval_generation_config for in-training eval',
     'generation_num_beams': 'use --num_beams, or --eval_generation_config for in-training eval',
-    'norm_bbox': 'bounding-box coordinate normalization follows the template; drop --norm_bbox',
     'log_interval': 'log and throughput cadence is builtin and not configurable; drop --log_interval',
     'adalora_target_r': 'adaptive-rank LoRA is retired; use plain --tuner lora (its rank is fixed by --lora_rank)',
     'merge_lora': 'this command merges the adapter implicitly; drop --merge_lora',
@@ -75,10 +72,6 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
     'eval_metric': 'metrics are configured on the optimizer status; drop --eval_metric',
     'average_tokens_across_devices': 'the loss is already averaged over real tokens across the whole global batch',
     'use_logits_to_keep': 'memory-efficient loss computation is always enabled',
-    'is_binary_loss_scale': 'the loss scale is configured through --loss_scale; drop --is_binary_loss_scale',
-    'template_backend': 'the template backend is picked automatically (jinja only as a fallback); drop --template_backend',
-    'preserve_thinking': 'thinking-block handling is configured through --enable_thinking; drop --preserve_thinking',
-    'disable_ignore_empty_think': 'empty-think handling is not configurable; drop --disable_ignore_empty_think',
     'seq_kd': 'sequence-level knowledge distillation is expressed through the GKD objective; drop --seq_kd',
     'save_missing_weights': 'conversion always saves missing weights; drop --save_missing_weights',
 }

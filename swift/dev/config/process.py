@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
-from .rl_config import POLICY_RL_TYPES, PREFERENCE_RL_TYPES
+from .rl_config import POLICY_RL_TYPES, RL_TYPES_DROPPING_REF_AT_BETA_ZERO, RL_TYPES_USING_REF_MODEL
 
 if TYPE_CHECKING:
     from swift.dev.config import (
@@ -635,7 +635,7 @@ def _derive_rl_ref_model(
 ) -> None:
     """Point the reference model at the policy model when the algorithm needs one and none was given.
 
-    Full-param DPO/KTO/PPO/GRPO default ref_model to `model` (legacy :289-297); GRPO beta=0 needs none.
+    RL_TYPES_USING_REF_MODEL default ref_model to `model`; the beta=0 algorithms need none then.
     """
     if rl_config is None:
         return
@@ -643,9 +643,9 @@ def _derive_rl_ref_model(
         rl_config.ref_adapters = [rl_config.ref_adapters]
     rl_type = getattr(rl_config, "rl_type", None)
     tuner = getattr(tuner_config, "tuner", "full") if tuner_config is not None else "full"
-    if rl_type in ("grpo", "real") and rl_config.beta == 0.0:
+    if rl_type in RL_TYPES_DROPPING_REF_AT_BETA_ZERO and rl_config.beta == 0.0:
         rl_config.ref_model = None
-    elif rl_type in POLICY_RL_TYPES | PREFERENCE_RL_TYPES and (tuner == "full" or rl_config.ref_adapters):
+    elif rl_type in RL_TYPES_USING_REF_MODEL and (tuner == "full" or rl_config.ref_adapters):
         rl_config.ref_model = rl_config.ref_model or model_config.model
         rl_config.ref_model_type = rl_config.ref_model_type or model_config.model_type
         rl_config.ref_model_revision = rl_config.ref_model_revision or model_config.model_revision

@@ -381,10 +381,13 @@ def _encode(raw: Any, template: Any, *, mode: Literal['lazy', 'eager', 'stream']
 def _pack(dataset: Any, template: Any, *, streaming: bool, packing_length: Optional[int], packing_strategy: str,
           num_proc: int, strict: bool, multiprocessing_context: Optional[str] = None, data_seed: int = 0) -> Any:
     """Pack an encoded dataset for efficient training (map-style or iterable)."""
-    from swift.dev.dataset import IterablePackingDataset, PackingDataset
+    from swift.dev.dataset import IterablePackingDataset, packing_dataset_class
 
     length = packing_length or template.max_length
-    cls = IterablePackingDataset if streaming else PackingDataset
+    # Rows an earlier pass already encoded (a cached dataset, the 'split' strategy) carry no messages to
+    # encode again: their pack is planned off the stored `lengths` column (the streaming packer passes
+    # such rows through for the same reason).
+    cls = IterablePackingDataset if streaming else packing_dataset_class(dataset)
     # data_seed is the streaming protocol's (set_data_seed on a state restore); the map-style
     # PackingDataset forwards **kwargs to SwiftDataset, whose signature is closed, so it must
     # not receive it -- map-style resume rides SampleIndex.epoch instead.

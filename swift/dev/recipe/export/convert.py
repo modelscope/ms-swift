@@ -76,6 +76,13 @@ class CheckpointConverter(BaseWeightTransform):
         if not self.model_config.model:
             raise ValueError('ModelConfig.model is required: the HF model/config is what defines the '
                              'target architecture for both conversion directions.')
+        # Every mcore-reading direction (to_hf, a reshard, an mcore LoRA merge) loads this checkpoint.
+        if self.convert_config.mcore_model is None and (
+            self.convert_config.to_hf or self.convert_config.mcore_adapter is not None
+        ):
+            raise ValueError(
+                'ConvertConfig.mcore_model is required to read an mcore checkpoint: pass --mcore_model '
+                'with --to_hf (or with --mcore_adapter for an mcore LoRA merge).')
 
     def skip(self, output_dir: str) -> bool:
         """Refuse to overwrite an existing export unless ``exist_ok`` (legacy FileExistsError guard).
@@ -140,8 +147,6 @@ class CheckpointConverter(BaseWeightTransform):
 
         strategy = self._build_strategy(processor, source_args)
         models = strategy.create_megatron_model(load_weights=False)
-        if self.convert_config.mcore_model is None:
-            raise ValueError('Please specify `ConvertConfig.mcore_model`.')
         parallel_meta = self._parallel_meta(strategy, source_args)
         load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
         if self.convert_config.mcore_adapter is not None:

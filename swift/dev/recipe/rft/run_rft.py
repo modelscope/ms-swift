@@ -84,7 +84,7 @@ class RFTState:
         self.next_round = next_round
 
 
-def _rft_kept_per_prompt(rl_config: "RLConfig", num_samples: int) -> int:
+def rft_kept_per_prompt(rl_config: "RLConfig", num_samples: int) -> int:
     """Upper bound on completions RFT keeps PER PROMPT -- the budget's effective ``num_generations``.
 
     Mirrors :meth:`RFTSelector._select_keep` from config alone (no rewards exist yet, since the
@@ -244,7 +244,7 @@ def _reown_kept_payloads(payloads):
     return RayHelper.reown(payloads)
 
 
-def _sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, dataloader, num_samples, window):
+def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, dataloader, num_samples, window):
     """Generate and score one round, returning the kept trajectories (this process's own refs) and
     their row lengths.
 
@@ -312,7 +312,7 @@ def _sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, 
     return kept_trajs, kept_lengths
 
 
-def _train_selected_samples(cluster, state, trajs, lengths, train_batch_size, save_steps):
+def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, save_steps):
     """Train full GA groups, dropping the tail; defer saves to the round boundary."""
     from swift.dev.utils.scoring import copy_inputs
 
@@ -440,7 +440,7 @@ def run_rft(
         train_config.max_steps,
         rollout_step_budget(
             num_prompts=len(prompts),
-            num_generations=_rft_kept_per_prompt(rl_config, num_samples),
+            num_generations=rft_kept_per_prompt(rl_config, num_samples),
             train_batch_size=train_batch_size,
             gradient_accumulation_steps=train_config.gradient_accumulation_steps,
             num_train_epochs=rl_config.rft_iterations,
@@ -538,12 +538,12 @@ def run_rft(
         for round_index in range(start_round, rl_config.rft_iterations):
             if state.reached_max():
                 break
-            kept_trajs, kept_lengths = _sample_and_select(
+            kept_trajs, kept_lengths = sample_and_select(
                 cluster, configs, selector, dataloader, num_samples, generation_batch_size
             )
-            # kept_trajs are THIS process's own object refs (re-owned in _sample_and_select); they
+            # kept_trajs are THIS process's own object refs (re-owned in sample_and_select); they
             # are released when the name is rebound next round, so this round's payloads never leak.
-            round_save_due = _train_selected_samples(
+            round_save_due = train_selected_samples(
                 cluster, state, kept_trajs, kept_lengths, train_batch_size, save_steps
             )
             # Commit the round only after its SFT pass has completed (or max_steps deliberately

@@ -9,6 +9,12 @@
 # that keeps the policy fluent without a reference anchor). Cheaper per step than DPO (one fewer
 # model forward); beta still scales the contrastive term.
 #
+# NOTE on the objective: the CPO paper's preference term is a DPO-style margin against a reference
+# policy, -log sigmoid(beta * ((logp_c - logp_ref_c) - (logp_r - logp_ref_r))). This implementation
+# (like TRL and legacy ms-swift) is the reference-free variant of that term, -log sigmoid(beta *
+# (logp_c - logp_r)) with sequence-summed logps, plus cpo_alpha * NLL(chosen); no reference model is
+# built for rl_type cpo.
+#
 # What this file exposes: rl_type/beta/cpo_alpha -> RLConfig; the preference interleave -> the
 # PreferenceBatchEncoder seam (no reference forward for this type); the update -> the loop below.
 #
@@ -35,6 +41,7 @@ from swift.dev.config import (
     TrainConfig,
     TunerConfig,
 )
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
 from swift.dev.recipe.utils import (
@@ -84,12 +91,14 @@ def main() -> None:
 
     # ASSEMBLY: like the SFT cluster, plus the CPO loss configured from rl_config. There is NO
     # reference model for this type (cluster.reference is None) -- that is what makes it cheaper.
-    cluster = build_preference_objects(
-        recipe='run_dpo', model_config=model_config, template_config=template_config,
-        dataset_config=dataset_config, train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rl_config=rl_config, reward_config=RewardConfig(),
-        tuner_config=tuner_config, logging_config=logging_config, quantize_config=quantize_config,
-        megatron_config=None, moe_config=None, output_dir=output_dir)
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
@@ -97,9 +106,9 @@ def main() -> None:
     # into 2B sequences. CPO is reference-free, so the encoder skips the ref_logps forward; the
     # loss reads the policy logps alone (plus the chosen CE term weighted by cpo_alpha).
     encoder = PreferenceBatchEncoder(
-        model, cluster.template, rl_type=rl_config.rl_type, reference=cluster.reference,
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
-        data_parallel_size=model.device_mesh.data_world_size)
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
 
     # STEP CADENCE + CHECKPOINT components: identical to the SFT example (see train/lora/train.py
     # for the per-line commentary); the preference loop differs only in the encoder seam above.

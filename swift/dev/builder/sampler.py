@@ -99,11 +99,19 @@ _POOLING_TASK_MAP = {
 _GENERATIVE_TASK_TYPES = ("causal_lm", "generative_reranker")
 
 
-def build_engine_args(backend: str, infer_config: "InferConfig", rollout_config: "RolloutConfig") -> Dict[str, Any]:
-    """Map inference and rollout Config fields to sampler engine arguments."""
+def build_engine_args(
+    backend: str, infer_config: Optional["InferConfig"], rollout_config: "RolloutConfig"
+) -> Dict[str, Any]:
+    """Map inference and rollout Config fields to sampler engine arguments.
+
+    ``infer_config`` is None for a command that has none (an RL rollout, a judge); the transformers
+    engine then keeps its own batch ceiling.
+    """
     if backend == "pt":
         backend = "transformers"
     if backend == "transformers":
+        if infer_config is None:
+            return {}
         return {"max_batch_size": infer_config.max_batch_size}
     prefix = f"{backend}_"
     #: Not engine args: ``engine_kwargs`` is merged verbatim below, and the LoRA knobs are owned by
@@ -425,13 +433,18 @@ def apply_generation_baseline(generation_config: Optional[GenerationConfig], mod
 
 
 def to_sampling_params(generation_config: Optional[GenerationConfig] = None, **overrides) -> Any:
-    """GenerationConfig -> twinkle SamplingParams.
+    """GenerationConfig -> twinkle SamplingParams (the mapping itself is :func:`sampling_params_dict`)."""
+    from twinkle.data_format import SamplingParams
+
+    return SamplingParams(**sampling_params_dict(generation_config, **overrides))
+
+
+def sampling_params_dict(generation_config: Optional[GenerationConfig] = None, **overrides) -> Dict[str, Any]:
+    """GenerationConfig -> the set sampling knobs as a dict, under twinkle ``SamplingParams`` names.
 
     Only set fields are carried (twinkle's defaults stand); names map max_new_tokens -> max_tokens,
     stop_words -> stop, logprobs+top_logprobs -> one int (vLLM semantics). ``overrides`` win.
     """
-    from twinkle.data_format import SamplingParams
-
     params: Dict[str, Any] = {}
     if generation_config is not None:
         _reject_unsupported(generation_config)
@@ -452,7 +465,7 @@ def to_sampling_params(generation_config: Optional[GenerationConfig] = None, **o
         if generation_config.logprobs:
             params["logprobs"] = generation_config.top_logprobs or 0
     params.update(overrides)
-    return SamplingParams(**params)
+    return params
 
 
 def _reject_unsupported(generation_config: GenerationConfig) -> None:

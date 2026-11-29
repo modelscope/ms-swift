@@ -806,10 +806,13 @@ class DeepseekVL2Template(DeepseekVLTemplate):
         return {"inputs_embeds": inputs_embeds}
 
 
+# The opener is declared once, as ``response_opener``: the base renders it before every assistant
+# turn, so a prompt that also ends with it would render the opener twice.
 register_template(
     DeepseekV2_5TemplateMeta(
         MLLMTemplateType.deepseek_vl2,
-        prompt=["<|User|>: {{QUERY}}\n\n<|Assistant|>:"],
+        prompt=["<|User|>: {{QUERY}}\n\n"],
+        response_opener=["<|Assistant|>:"],
         template_cls=DeepseekVL2Template,
     )
 )
@@ -817,7 +820,8 @@ register_template(
 register_template(
     DeepseekVLTemplateMeta(
         MLLMTemplateType.deepseek_janus_pro,
-        prompt=["<|User|>: {{QUERY}}\n\n<|Assistant|>:"],
+        prompt=["<|User|>: {{QUERY}}\n\n"],
+        response_opener=["<|Assistant|>:"],
         template_cls=DeepseekJanus,
     )
 )

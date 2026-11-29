@@ -22,6 +22,38 @@ import pytest
 from datasets import Dataset as HfDataset
 
 
+def test_arrow_store_honours_streaming(tmp_path):
+    """S15-3: ``--streaming`` over a local ``save_to_disk`` store returned a table; the next pass then
+    hit ``None >= 2`` on ``num_proc`` and crashed. Streaming is the load's contract, so the loader turns the
+    materialised table into a stream.
+
+    Kills: the conversion dropped (an ``HfDataset`` comes back). Reverse: return the table as read -> red.
+    """
+    from types import SimpleNamespace
+
+    from datasets import IterableDataset
+
+    from swift.dev.dataset.loader.base import DatasetInfo, DatasetLoader
+
+    store = tmp_path / 'store'
+    HfDataset.from_list([{'messages': [{'role': 'user', 'content': f'q{i}'}]} for i in range(3)]).save_to_disk(
+        str(store))
+
+    class _StoreOnly(DatasetLoader):
+
+        def load_from_hub(self, *args, **kwargs):
+            raise AssertionError('a save_to_disk directory is read through the storage layer')
+
+    loader = _StoreOnly(DatasetInfo(dataset=str(store), source='path'))
+    subset = SimpleNamespace(subset='main')
+
+    streamed = loader.build_dataset(subset, 'train', streaming=True)
+    assert isinstance(streamed, IterableDataset)
+    assert [row['messages'][0]['content'] for row in streamed] == ['q0', 'q1', 'q2']
+    # without the flag the same store is still a table
+    assert isinstance(loader.build_dataset(subset, 'train'), HfDataset)
+
+
 # --- S3-13: import_cls lazy 'module:attr' spec ------------------------------------------------
 
 

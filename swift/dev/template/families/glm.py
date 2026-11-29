@@ -737,7 +737,8 @@ class GLMEdgeVTemplate(Template):
 register_template(
     ChatGLM4TemplateMeta(
         MLLMTemplateType.glm_edge_v,
-        prompt=["<|user|>\\n{{QUERY}}\\n<|assistant|>\\n"],
+        prompt=["<|user|>\\n{{QUERY}}\\n"],
+        response_opener=["<|assistant|>\\n"],
         chat_sep=["\\n"],
         system_prefix=["<|system|>\\n{{SYSTEM}}\\n"],
         suffix=["<|endoftext|>"],

@@ -144,8 +144,10 @@ class TestEncode:
 
 class TestPack:
 
-    @patch('swift.dev.dataset.PackingDataset')
+    @patch('swift.dev.dataset.EncodedPackingDataset')
     def test_static_packing(self, MockPacking):
+        """S16-1: rows that are already encoded are packed by ``EncodedPackingDataset`` -- the plain
+        ``PackingDataset`` would re-encode them, find no ``messages`` and pack nothing."""
         from swift.dev.builder.dataset import _pack
         mock_instance = MagicMock()
         MockPacking.return_value = mock_instance
@@ -162,6 +164,61 @@ class TestPack:
         MockPacking.assert_called_once()
         assert MockPacking.call_args[1]['packing_length'] == 256
         assert result == mock_instance
+
+    def test_static_packing_keeps_every_pre_encoded_row(self):
+        """S16-1: a cached / split dataset reaches packing already encoded. ``PackingDataset`` measured
+        every row through ``template.encode``, which needs ``messages``; none survived, the pack came out
+        empty and training ran on nothing.
+
+        Kills: the encoded-aware class bypassed (zero packs). Reverse: construct a ``PackingDataset`` over
+        ``make_encoded_dataset`` -> its measuring pass fails on the missing ``messages``.
+        """
+        from swift.dev.dataset import EncodedPackingDataset
+
+        dataset = make_encoded_dataset(3, max_len=100)
+        template = make_mock_template(max_length=4096)
+        template.encode.side_effect = AssertionError('an already-encoded row must not be encoded again')
+        packed = EncodedPackingDataset(
+            template, dataset, num_proc=1, packing_length=4096, packing_strategy='binpack', strict=False)
+        members = [idx for pack in packed.packed_idx for idx in pack]
+        assert sorted(members) == [0, 1, 2]  # row count is conserved: nothing dropped, nothing duplicated
+        assert len(packed) >= 1
+        lengths = [int(n) for n in dataset['lengths']]
+        for i, plan in enumerate(packed.packed_idx):
+            served = packed[i]
+            assert [row['input_ids'] for row in served] == [[1, 2, 3]] * len(plan)  # served as stored
+            assert packed.packed_length[i] == sum(lengths[j] for j in plan)  # pack length = sum of members
+
+    def test_streaming_packer_passes_pre_encoded_rows_through(self):
+        """S16-1 (streaming): ``IterablePackingDataset``'s worker encodes every row it reads; a cached /
+        split dataset arrives already encoded (no ``messages``), so every row failed to encode and the
+        stream packed nothing. The worker now serves such a row as stored.
+
+        Kills: the pass-through removed (the encoded row is handed to ``template.encode``). Reverse: drop
+        the ``is_pre_encoded`` branch -> ``template.encode`` is called twice and the count assertion fails.
+        """
+        import queue as _queue
+
+        from swift.dev.dataset import IterablePackingDataset
+
+        encoded = {'input_ids': [1, 2, 3], 'labels': [1, 2, 3], 'lengths': 3}
+        plain = {'messages': [{'role': 'user', 'content': 'hi'}]}
+        worker = IterablePackingDataset.__new__(IterablePackingDataset)  # the loop reads only these four
+        worker.template = MagicMock()
+        worker.template.max_length = 64
+        worker.template.encode.side_effect = [
+            {'input_ids': [4, 5], 'labels': [4, 5], 'length': 2}, RuntimeError('stop the worker loop')]
+        worker.strict = True
+        worker._in_queue, worker._out_queue = _queue.Queue(), _queue.Queue()
+        for i, row in enumerate((encoded, plain, plain)):
+            worker._in_queue.put((i, row))
+        with pytest.raises(RuntimeError, match='stop the worker loop'):
+            worker._processor()
+        assert worker.template.encode.call_count == 1  # only the row that still carries messages
+        assert worker.template.encode.call_args[0][0] == plain
+        served = [worker._out_queue.get() for _ in range(2)]
+        assert (0, encoded) in served
+        assert (1, {'input_ids': [4, 5], 'labels': [4, 5], 'length': 2}) in served
 
     @patch('swift.dev.dataset.IterablePackingDataset')
     def test_streaming_packing(self, MockIterPacking):

@@ -1,4 +1,9 @@
-"""GRPO submits optimizer batches; Twinkle owns their micro-batches."""
+"""GRPO submits optimizer batches; Twinkle owns their micro-batches.
+
+7ba131edd folded grpo/ppo/real into swift.dev.recipe.policy.run_policy; the GRPO replay contract
+pinned here now lives in its shared ``train_mini_batches`` (repeats became an explicit keyword,
+resolved by the entry through ``policy_replay_count``).
+"""
 
 import importlib
 from types import SimpleNamespace
@@ -6,12 +11,13 @@ from types import SimpleNamespace
 import pytest
 
 from swift.dev.config import RLConfig
+from swift.dev.config.process import policy_replay_count
 from swift.dev.recipe.utils import (
     rollout_step_budget,
     training_progress,
 )
 
-grpo = importlib.import_module("swift.dev.recipe.grpo.run_grpo")
+policy = importlib.import_module("swift.dev.recipe.policy.run_policy")
 
 
 class RecordingModel:
@@ -53,7 +59,7 @@ def make_state(ga=4, dp=2, max_steps=100):
 
     state.record = record
     state.step_tail = lambda save=None: save(str(state.global_step)) if save else None
-    # The rollout statistics methods _train_mini_batches calls; the micro-batch harness
+    # The rollout statistics methods train_mini_batches calls; the micro-batch harness
     # never sets up metrics, so they only need to exist and be harmless.
     from swift.dev.recipe.utils import RolloutStepState
 
@@ -104,14 +110,18 @@ def train(
             row.encoded["input_ids"] *= length
     row_lengths = list(lengths) if lengths is not None else [1] * count
     state.padding_free = padding_free
-    return grpo._train_mini_batches(
+    config = config or RLConfig(rl_type="grpo")
+    return policy.train_mini_batches(
         state,
-        config or RLConfig(rl_type="grpo"),
+        config,
         rows,
         row_lengths,
         train_batch_size=2 * state.model.device_mesh.data_world_size,
         batching_kwargs=batching_kwargs,
         temperature=0.8,
+        # run_policy resolves the replay count at the entry and hands it in explicitly; mirror
+        # that derivation so the harness exercises the same count the recipe would pass.
+        repeats=policy_replay_count(config),
         chord_fn=chord_fn,
         ema_manager=ema,
         save=state.saved.append,

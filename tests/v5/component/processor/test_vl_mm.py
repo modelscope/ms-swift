@@ -6,7 +6,8 @@ trained on); the InputProcessor must batch media through the family's `_data_col
 (concatenated, not padded) and derive mRoPE position ids per row -- matching legacy's batch computation on
 every real token, for padded AND packed batches. CP/SP splitting is the Model's job (out of scope).
 
-Marked slow: needs the Qwen2.5-VL processor/config (no weights) + image processing. Run with -m slow.
+Needs only the Qwen2.5-VL processor/config (no weights) + image processing, so the encode / collate cases
+run in the PR tier; the engine round-trip stays ``slow``.
 """
 
 import copy
@@ -58,7 +59,6 @@ def vl():
     return dev, legacy
 
 
-@pytest.mark.slow
 def test_vl_train_encode_matches_legacy_bit_exact(vl):
     """input_ids token-strict, pixel_values / image_grid_thw maxdiff 0; labels = legacy shifted."""
     dev, legacy = vl
@@ -71,7 +71,6 @@ def test_vl_train_encode_matches_legacy_bit_exact(vl):
     assert list(de["labels"]) == list(le["labels"][1:]) + [-100]
 
 
-@pytest.mark.slow
 def test_vl_template_prepares_positions_and_discovers_media(vl):
     dev, _ = vl
     row = dev.encode(_sample(1))
@@ -87,7 +86,6 @@ def _collate(dev, samples, padding_free):
     return ip.collate_fn(ip.prepare_inputs([copy.deepcopy(s) for s in samples]))[0]
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("padding_free", [False, True])
 def test_vl_batch_matches_legacy_collator(vl, padding_free):
     """dev processor == legacy _data_collator on media (concat) and mRoPE positions (real tokens).
@@ -165,7 +163,6 @@ def test_native_engine_encode_agrees_with_the_full_render(template_type, model_i
     dev._check_engine_placeholders(list(engine), MediaBundle(images=MediaBundle.from_sources(encoded).images))
 
 
-@pytest.mark.slow
 def test_vl_encode_prompt_checks_one_placeholder_per_image(vl):
     from swift.dev.template import MediaBundle
 
@@ -178,7 +175,6 @@ def test_vl_encode_prompt_checks_one_placeholder_per_image(vl):
         )
 
 
-@pytest.mark.slow
 def test_vl_single_row_keeps_the_batch_axis(vl):
     """twinkle hands a lone row to the model uncollated; HF reads a 2-D ``[4, L]`` as 4 rows of text
     positions, so the per-row mRoPE positions must already be ``[4, 1, L]``."""

@@ -11,8 +11,9 @@ from tqdm import tqdm
 
 from swift.dev.utils import get_logger, is_dist, is_master, split_list
 from .base import SwiftDataset
+from .encoded_dataset import EncodedDataset
 
-__all__ = ["IterablePackingDataset", "PackingDataset"]
+__all__ = ["EncodedPackingDataset", "IterablePackingDataset", "PackingDataset"]
 
 logger = get_logger()
 
@@ -218,6 +219,30 @@ class PackingDataset(SwiftDataset):
         return len(self.packed_idx)
 
 
+def is_pre_encoded(columns) -> bool:
+    """Whether rows carry what an earlier pass already encoded: ``input_ids`` plus the recorded ``lengths``.
+
+    ``columns`` is a dataset's ``column_names`` or one streaming row's keys -- the one spelling of
+    the check the map-style and the streaming packer both make.
+    """
+    return {'input_ids', 'lengths'} <= set(columns)
+
+
+def packing_dataset_class(dataset) -> type:
+    """The map-style packer for ``dataset``: over rows an earlier pass already encoded (a cached dataset,
+    ``truncation_strategy='split'``) the EncodedPackingDataset, else the encoding PackingDataset."""
+    return EncodedPackingDataset if is_pre_encoded(getattr(dataset, 'column_names', ())) else PackingDataset
+
+
+class EncodedPackingDataset(PackingDataset, EncodedDataset):
+    """Packing over rows an earlier pass already encoded (a cached dataset, ``truncation_strategy='split'``).
+
+    The plan is PackingDataset's. Each member is served the EncodedDataset way: its stored ``lengths``
+    entry is the measure, and the row is returned as it is -- it no longer carries the messages
+    encoding would need, so the base would mark every row unusable and pack nothing.
+    """
+
+
 class IterablePackingDataset(IterableDataset):
     """A streaming dataset that packs as rows arrive.
 
@@ -284,6 +309,11 @@ class IterablePackingDataset(IterableDataset):
 
         while True:
             i, data = self._in_queue.get()
+            if is_pre_encoded(data):
+                # Rows an earlier pass already encoded (a cached dataset): served as is, like the
+                # EncodedPackingDataset serves them -- there are no messages left to encode.
+                self._out_queue.put((i, data))
+                continue
             encoded_data = {}
             try:
                 encoded_data = self.template.encode(data, return_length=True)

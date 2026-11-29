@@ -768,9 +768,23 @@ class ApiEndpointComponent(ResourceComponent):
 
         base_url = self.params.get("base_url", "") or None
         model = self.params.get("model", "") or "unknown"
-        # Local compatible endpoints take any placeholder key; the SDK refuses
-        # to construct without one. No request is sent at build time.
-        self.obj = OpenAI(model=model, base_url=base_url, api_key="EMPTY")
+        # Credentials never ride the graph: the key is read from the environment
+        # variable api_key_env names (the sandbox's rule). A local compatible
+        # endpoint takes any placeholder key, but the SDK refuses to construct
+        # without one. No request is sent at build time.
+        api_key_env = str(self.params.get("api_key_env") or "")
+        api_key = "EMPTY"
+        if api_key_env:
+            api_key = os.environ.get(api_key_env)
+            if not api_key:
+                raise ComponentError(
+                    f"{self.node_id}: api key env var {api_key_env!r} is unset; "
+                    "export it before building the endpoint"
+                )
+        timeout = self.params.get("timeout")
+        self.obj = OpenAI(
+            model=model, base_url=base_url, api_key=api_key,
+            **({"timeout": float(timeout)} if timeout not in (None, "") else {}))
         return self.obj
 
 

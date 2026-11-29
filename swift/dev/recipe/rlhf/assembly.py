@@ -3,7 +3,9 @@
 from __future__ import annotations
 from typing import TYPE_CHECKING, Optional
 
+from swift.dev.config import PREFERENCE_RL_TYPES
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.rl_config import RL_TYPES_USING_REF_MODEL
 from swift.dev.recipe.utils import REF_GROUP
 from swift.dev.utils.logger import get_logger
 
@@ -22,8 +24,9 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: rl_types that consult a frozen reference model (the rest build their own baseline in the loss).
-_REF_TYPES = frozenset({"dpo", "kto"})
+#: preference algorithms that consult a frozen reference model (the rest build their own baseline in
+#: the loss). The declaration is RL_TYPES_USING_REF_MODEL's, narrowed to what this recipe runs.
+_REF_TYPES = RL_TYPES_USING_REF_MODEL & PREFERENCE_RL_TYPES
 
 
 def _reference_needs_group(rl_config: "RLConfig", tuner_config: Optional["TunerConfig"]) -> bool:

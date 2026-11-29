@@ -140,7 +140,8 @@ DATALOADER = D('dataloader', '数据加载器', 'Iterator', '常驻游标、epoc
               doc='prompts=提示面（剥掉末轮 assistant，生成侧用）；rows=完整训练行（监督训练用）'),
             Q('shuffle', '打乱', True, type='bool'), Q('seed', '随机种子', 42, type='int', minimum=0),
             Q('num_workers', '加载进程数', 0, type='int', minimum=0),
-            Q('drop_last', '丢弃尾批', False, type='bool')), surface='runtime')
+            Q('drop_last', '丢弃尾批', False, type='bool',
+              doc='仅 source=rows 生效；prompts 面保留不完整尾批，不丢提示')), surface='runtime')
 STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准入、滞后、背压和批次确认控制面；接线评分器时逐 episode 打分，交付合并具名列。',
     ports_in=(P('prompts', 'SOURCE', '提示流来源（dataloader 的 source 控制口；原生 loader 在其上）', control=True),
               P('engine', 'SAMPLER', '具名采样资源', many=True, optional=True),
@@ -158,7 +159,8 @@ STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准�
             Q('max_staleness', '最大滞后', 1, type='int', minimum=0),
             Q('num_generations', '组宽', 8, type='int', minimum=1),
             Q('generation_config', '生成配置', {}, type='dict'),
-            Q('rl_config', 'RL 配置', {}, type='dict'),
+            Q('rl_config', 'RL 配置', {}, type='dict',
+              doc='只读 num_generations 与 max_completion_length（补全上限）；其余字段属于训练侧损失，这里拒绝'),
             Q('rollout_config', 'Rollout 配置', {}, type='dict'),
             Q('train_batch_size', '训练批大小', 8, type='int', minimum=1),
             Q('gradient_accumulation_steps', '梯度累积', 1, type='int', minimum=1),
@@ -291,7 +293,9 @@ WEIGHT_SYNC = D('weight_sync', '权重同步', 'Stage', '经原生分桶传输�
               P('after', 'CTRL', '完成依赖', optional=True)),
     ports_out=(P('sync', 'SYNC', '完成确认', ('outcome',)), P('then', 'CTRL', '同步已完成')),
     params=(Q('cadence', '同步间隔', 1, type='int', minimum=1, phase='call'),
-            Q('sync_config', '原生同步配置', {}, type='dict')), effects=('sync',), surface='runtime')
+            Q('sync_config', '原生同步配置', {}, type='dict',
+              doc='同步引擎构造器的真实字段（sync_backend、rpc_timeout 等）；未知名构造期拒绝')),
+    effects=('sync',), surface='runtime')
 WEIGHT_AVERAGE = D('weight_average', '参数平均', 'Stage', 'source/target 的 copy 或 EMA；目标角色不写死，原生设备间传输。',
     ports_in=(P('source', 'MODEL', '来源模型；未接线时沿连线共享的作用域唯一解析', scope=True),
               P('target', 'MODEL', '目标模型', access='write'),
@@ -300,15 +304,21 @@ WEIGHT_AVERAGE = D('weight_average', '参数平均', 'Stage', 'source/target 的
     params=(Q('mode', '方式', 'ema', options=('copy', 'ema'), phase='call'),
             Q('alpha', 'EMA 系数', 0.9, type='float', minimum=0, maximum=1, phase='call')), effects=('sync',),
     surface='runtime')
+#: Where the checkpoint stage writes by default, and what it names the save. The webui presets point
+#: their merge nodes at this path: keep one spelling (the default name is not 'checkpoint-final',
+#: which is what the recipes name their LAST save).
+CHECKPOINT_DEFAULT_OUTPUT_DIR = 'output/checkpoints'
+CHECKPOINT_DEFAULT_NAME = 'checkpoint'
+
 CHECKPOINT = D('checkpoint', '保存检查点', 'Stage', '实际模型导出与完整训练快照分 profile；完整快照仅在安全边界保存。',
     ports_in=(P('model', 'MODEL', '快照模型；未接线时沿连线共享的作用域唯一解析', scope=True),
               P('step', 'STEP', '训练状态来源', ('step',), optional=True),
               P('source', 'SOURCE', '循环游标来源', optional=True, control=True),
               P('after', 'CTRL', '完成依赖', optional=True)),
     ports_out=(P('artifact', 'ARTIFACT', '实际写出产物', profile_param='profile'),),
-    params=(Q('name', '保存名', 'checkpoint', phase='call'),
+    params=(Q('name', '保存名', CHECKPOINT_DEFAULT_NAME, phase='call'),
             Q('profile', '保存内容', 'model', options=('model', 'training'), phase='call'),
-            Q('output_dir', '输出目录', 'output/checkpoints', phase='call'),
+            Q('output_dir', '输出目录', CHECKPOINT_DEFAULT_OUTPUT_DIR, phase='call'),
             Q('cadence', '保存间隔', 1, type='int', minimum=1, phase='call')),
     required_when=(('profile', 'training', ('step', 'source')),), effects=('save',), surface='runtime')
 

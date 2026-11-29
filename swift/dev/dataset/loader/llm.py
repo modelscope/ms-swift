@@ -41,7 +41,10 @@ class Gsm8kGRPOPreprocessor(Preprocessor):
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.standardise(row)
-        solution = self.pick_response(row['response'])
+        # Picked through the converter (the one that owns `pick_response`), and written back so the
+        # assistant turn and the reward's reference are the same answer even when the pick is random.
+        solution = self.converter.pick_response(row.get('response'))
+        row['response'] = solution
         converted = super().preprocess(row)
         if converted is None or solution is None:
             return converted

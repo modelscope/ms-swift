@@ -41,6 +41,7 @@ from swift.dev.config import (
     TrainConfig,
     TunerConfig,
 )
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
 from swift.dev.recipe.utils import (
@@ -92,12 +93,14 @@ def main() -> None:
     # ASSEMBLY: like the SFT cluster, plus the preference-specific pieces -- the loss configured
     # from rl_config (DPO loss with beta), and cluster.reference: the frozen initial policy the
     # DPO ratio is measured against (with LoRA it is the policy itself with the adapter disabled).
-    cluster = build_preference_objects(
-        recipe='run_dpo', model_config=model_config, template_config=template_config,
-        dataset_config=dataset_config, train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rl_config=rl_config, reward_config=RewardConfig(),
-        tuner_config=tuner_config, logging_config=logging_config, quantize_config=quantize_config,
-        megatron_config=None, moe_config=None, output_dir=output_dir)
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
@@ -105,9 +108,9 @@ def main() -> None:
     # into forward kwargs -- chosen/rejected interleaved into 2B sequences, plus ref_logps from a
     # reference forward_only when the objective needs them (DPO does; cpo/orpo/simpo do not).
     encoder = PreferenceBatchEncoder(
-        model, cluster.template, rl_type=rl_config.rl_type, reference=cluster.reference,
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
-        data_parallel_size=model.device_mesh.data_world_size)
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
 
     # STEP CADENCE + CHECKPOINT components: identical to the SFT example (see train/lora/train.py
     # for the per-line commentary); the preference loop differs only in the encoder seam above.

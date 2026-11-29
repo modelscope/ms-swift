@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def _train_rows(
+def train_distill_rows(
     cluster: DistillResources,
     state: StepState,
     trajs: List[Any],
@@ -114,7 +114,7 @@ def _train_rows(
     return optimizer_steps
 
 
-def _train_loop(
+def fit_distill(
     cluster: DistillResources,
     configs: RecipeConfigs,
     driver: "StreamingDriver",
@@ -147,7 +147,7 @@ def _train_loop(
                 return True
             rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(batch_size)]
             dataset_offset = (dataset_offset + batch_size) % len(dataset_rows)
-            _train_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=save)
+            train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=save)
         return False
 
     from swift.dev.recipe.online import fit_rollout
@@ -156,7 +156,7 @@ def _train_loop(
         lengths = [
             p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
         ]
-        _train_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=save)
+        train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=save)
 
     fit_rollout(
         state,
@@ -356,7 +356,7 @@ def run_distill(
     # segment 5: ONE visible loop (every placement and lmbda rides the stream).
     state.handler.on_train_begin()
     try:
-        _train_loop(
+        fit_distill(
             cluster,
             configs,
             driver,

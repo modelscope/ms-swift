@@ -313,7 +313,6 @@ def test_dev_template_package_import_boundary():  # noqa: C901
     assert used == set(deferred), f"deferred-import allow-list out of sync: used={sorted(used)}"
 
 
-@pytest.mark.slow
 def test_template_from_spec_works_in_fresh_process_without_prior_build():
     code = (
         "from swift.dev.builder import build_template_spec; "
@@ -326,7 +325,6 @@ def test_template_from_spec_works_in_fresh_process_without_prior_build():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-@pytest.mark.slow
 def test_template_spec_rebuilds_processor_through_dev_loader(processor):
     from swift.dev.builder import build_template, build_template_from_spec
     from swift.dev.config import TemplateConfig
@@ -338,7 +336,6 @@ def test_template_spec_rebuilds_processor_through_dev_loader(processor):
     assert rebuilt.encode(sample, intent=INFER)["input_ids"] == template.encode(sample, intent=INFER)["input_ids"]
 
 
-@pytest.mark.slow
 def test_qwen35_template_spec_rebuilds_without_processor_state_kwargs():
     from swift.dev.builder import build_template, build_template_from_spec
     from swift.dev.config import TemplateConfig

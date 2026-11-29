@@ -1,6 +1,6 @@
 export USE_SWIFT_V5=0
 # 2 * 80GiB
-# For inference code, refer to: examples/infer/demo_embedding.py
+# For inference code, refer to: examples/v4/infer/demo_embedding.py
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \

@@ -22,6 +22,30 @@ from typing import Any, Dict, List
 import pytest
 from datasets import Dataset as HfDataset
 
+
+def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
+    """S15-1: ``Gsm8kGRPOPreprocessor.preprocess`` called ``self.pick_response``, a method of the converter,
+    not of the preprocessor. Every row raised AttributeError, ``strict=False`` dropped it, and the grpo view
+    of gsm8k loaded as an empty dataset.
+
+    Kills: the wrong receiver back (the three rows vanish: ``len == 0``); the assistant turn and the reward's
+    reference disagreeing. Reverse: call ``self.pick_response`` again -> red.
+    """
+    from swift.dev.dataset.loader.llm import Gsm8kGRPOPreprocessor
+
+    rows = [{'query': '1+1?', 'answer': '#### 2'}, {'query': '2+2?', 'answer': '#### 4'},
+            {'query': '3+3?', 'answer': '#### 6'}]
+    raw = HfDataset.from_list(rows)
+    converted = Gsm8kGRPOPreprocessor()(raw, num_proc=1, load_from_cache_file=False)
+    assert len(converted) == 3, 'every row must survive: the reference answer is what the reward reads'
+    for row, source in zip(converted, rows):
+        expected = source['answer'].split('####')[-1].strip()
+        assistant = row['messages'][-1]['content']
+        assert assistant.endswith(expected)  # the assistant turn is the worked solution
+        user_data = dict(row['user_data'])
+        assert user_data['solution'] == assistant  # and the reward's reference is the SAME answer
+        assert row['messages'][0]['content'].startswith(source['query'])
+
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 

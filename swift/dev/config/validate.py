@@ -10,6 +10,8 @@ from .rl_config import (
     ONLINE_RL_TYPES,
     POLICY_RL_TYPES,
     PREFERENCE_RL_TYPES,
+    RL_TYPES_DROPPING_REF_AT_BETA_ZERO,
+    RL_TYPES_USING_REF_MODEL,
     STREAMING_RL_TYPES,
 )
 
@@ -3096,12 +3098,6 @@ def _check_save_total_limit(checkpoint_config: Optional["CheckpointConfig"], is_
         )
 
 
-# rl_type -> whether it trains against a separate reference model. CPO/ORPO fold the reference into
-# their own loss and LoRA uses the adapter-disabled base as reference, so neither takes a ref_model
-# -- except LoRA under sync_ref_model, which builds a separate frozen reference (see assembly).
-_RL_USES_REF_MODEL = ("dpo", "kto", "ppo", "grpo")
-
-
 def _check_rl_ref_model(
     tuner_config: Optional["TunerConfig"], rl_config: Optional["RLConfig"]
 ) -> None:
@@ -3113,22 +3109,26 @@ def _check_rl_ref_model(
         return
     rl_type = getattr(rl_config, "rl_type", None)
     tuner = getattr(tuner_config, "tuner", "full") if tuner_config is not None else "full"
-    uses_ref = rl_type in _RL_USES_REF_MODEL and (
-        tuner == "full" or bool(rl_config.ref_adapters) or rl_config.sync_ref_model
+    # LoRA under sync_ref_model builds a separate frozen reference too (see assembly); that stream is a
+    # policy-recipe mechanism (_check_reference_sync), so it makes no reference for a preference recipe.
+    uses_ref = rl_type in RL_TYPES_USING_REF_MODEL and (
+        tuner == "full" or bool(rl_config.ref_adapters)
+        or (rl_config.sync_ref_model and rl_type in POLICY_RL_TYPES)
     )
     if rl_config.ref_model is None:
         if rl_config.ref_adapters:
             raise ValueError("ref_adapters requires a reference model; call process_configs or set ref_model.")
         return
-    # grpo with beta=0 drops the KL term, so even a ref-using algorithm needs no reference then.
-    if rl_type == "grpo" and rl_config.beta == 0.0:
+    # A beta=0 policy algorithm drops its KL term, so it needs no reference even under full tuning.
+    if rl_type in RL_TYPES_DROPPING_REF_AT_BETA_ZERO and rl_config.beta == 0.0:
         uses_ref = False
     if not uses_ref:
         raise ValueError(
             f"RLConfig.ref_model={rl_config.ref_model!r} is not used by rl_type={rl_type!r}"
-            f" with tuner={tuner!r}: CPO/ORPO fold the reference into their loss and LoRA "
-            "uses the adapter-disabled base as the reference, so no separate ref_model is loaded. "
-            "Remove it."
+            f" with tuner={tuner!r}: a separate reference is loaded only by "
+            f"{sorted(RL_TYPES_USING_REF_MODEL)} under full-parameter tuning (or with --ref_adapters / "
+            "--sync_ref_model); the remaining algorithms fold it into their loss, and LoRA uses the "
+            "adapter-disabled base as the reference. Remove it."
         )
 
 

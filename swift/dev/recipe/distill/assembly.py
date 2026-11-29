@@ -65,24 +65,18 @@ def distill_dataset_rows(template: Any, raw_rows: Sequence[Dict[str, Any]]) -> L
 def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str, Any]:
     """SamplingParams dict for the on-policy distillation rollout (shared by gkd/opsd/mopd).
 
-    The rollout uses ``sampling_temperature``, NOT the distillation ``distill_temperature``: those
-    are separate roles. ``sampling_temperature=None`` falls back to ``distill_temperature`` so
-    pre-split runs are byte-identical; setting it decouples how hot the student samples from how
-    softly the divergence scores.
+    The generation knobs map exactly as in every other rollout (:func:`rollout_sampling_params`).
+    Only the temperature has a role of its own here: the student samples at ``sampling_temperature``,
+    NOT at the distillation ``distill_temperature`` -- those are separate roles -- and an unset
+    ``sampling_temperature`` falls back to ``distill_temperature`` (the pre-split behaviour).
+    ``GenerationConfig.temperature`` is overridden either way: no distillation path reads it.
     """
+    from swift.dev.builder.streaming import rollout_sampling_params
+
     sampling_temperature = rl_config.sampling_temperature
     if sampling_temperature is None:
         sampling_temperature = rl_config.distill_temperature
-    params: Dict[str, Any] = {
-        "max_tokens": rl_config.max_completion_length,
-        "temperature": sampling_temperature,
-    }
-    if generation_config is not None:
-        if generation_config.top_p is not None:
-            params["top_p"] = generation_config.top_p
-        if generation_config.top_k is not None:
-            params["top_k"] = generation_config.top_k
-    return params
+    return rollout_sampling_params(rl_config.max_completion_length, generation_config, temperature=sampling_temperature)
 
 
 def distill_group_requests(rl_config: "RLConfig") -> List[Tuple[str, Optional[str]]]:

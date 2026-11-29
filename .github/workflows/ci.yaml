@@ -95,7 +95,11 @@ jobs:
       # renders the literal `true` as pytest's argument. The PR tier names ``tests/v5`` instead of
       # relying on ``-m "not slow"``: a marker deselects after collection, and collecting the legacy
       # tree imports it -- 54 files assign CUDA_VISIBLE_DEVICES at import time.
+      # SWIFT_UT_STRICT_SKIP (tests/v5/conftest.py) fails the PR tier on any whole-file or
+      # model-not-available skip: a case that silently skipped is a case the PR was not tested for.
       - run: pytest ${{ github.event_name == 'schedule' && '' || 'tests/v5 -m "not slow"' }}
+        env:
+          SWIFT_UT_STRICT_SKIP: ${{ github.event_name == 'schedule' && '' || '1' }}
       # The container is root, the runner is not: leave the workspace deletable or the next run
       # fails in checkout. This is what citest.yaml's ResetFileMode step was working around.
       - if: always()

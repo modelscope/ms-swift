@@ -396,6 +396,89 @@ def test_to_sampling_params_maps_and_rejects():
         to_sampling_params(GenerationConfig(structured_outputs_regex='[0-9]+'))
 
 
+def test_rollout_sampling_params_shares_the_infer_mapping():
+    """X03-1: the rollout's sampling knobs were a second, hand-kept copy of the mapping -- it dropped
+    repetition_penalty, logprobs and top_k=0 -> -1, and never ran the unsupported-knob refusals.
+
+    Kills: the two paths diverging again (a knob reaches infer but not RL rollout; num_beams / regex accepted
+    in RL and rejected in infer). Reverse: give ``rollout_sampling_params`` its own dict again -> the
+    repetition_penalty / top_k / logprobs rows and the two refusals go red.
+    """
+    from swift.dev.builder.sampler import sampling_params_dict
+    from swift.dev.builder.streaming import rollout_sampling_params
+    from swift.dev.config import GenerationConfig
+
+    gen = GenerationConfig(
+        max_new_tokens=64, temperature=0.7, top_k=0, top_p=0.9, repetition_penalty=1.1,
+        stop_words=['<|end|>'], logprobs=True, top_logprobs=5)
+    expected = {
+        'max_tokens': 64, 'temperature': 0.7, 'top_k': -1, 'top_p': 0.9, 'repetition_penalty': 1.1,
+        'stop': ['<|end|>'], 'logprobs': 5}
+    assert rollout_sampling_params(64, gen) == expected == sampling_params_dict(gen, max_tokens=64)
+    assert 'max_tokens' not in rollout_sampling_params(None, gen)  # no budget: the key stays out
+    for rejected in (GenerationConfig(num_beams=2), GenerationConfig(structured_outputs_regex='[0-9]+')):
+        with pytest.raises(ValueError):
+            rollout_sampling_params(64, rejected)
+
+
+def test_rollout_sampling_params_takes_the_overrides_a_role_passes():
+    """X03-1 / E02-3: the distillation rollout hands the mapping its own sampling temperature
+    (``rollout_sampling_params(..., temperature=...)``). The first cut of the shared mapping closed the
+    signature, so gkd / opsd / mopd died at assembly with a TypeError -- two fixes of this batch meeting
+    at one call site.
+
+    Kills: the ``**overrides`` gone (TypeError at the call), or an override losing to the generation knob.
+    Reverse: drop ``**overrides`` -> the call raises TypeError; swap the merge order -> temperature is 0.7.
+    """
+    from swift.dev.builder.streaming import rollout_sampling_params
+    from swift.dev.config import GenerationConfig
+
+    gen = GenerationConfig(temperature=0.7, top_p=0.9)
+    params = rollout_sampling_params(32, gen, temperature=0.3)
+    assert params['temperature'] == 0.3 and params['top_p'] == 0.9 and params['max_tokens'] == 32
+
+
+def test_distill_sampling_params_reads_its_own_temperature():
+    """X03-2: ``distill_sampling_params`` is the one place the distillation sampling temperature is
+    decided (``sampling_temperature``, else the distillation ``distill_temperature``; never
+    ``GenerationConfig.temperature``), and it reaches the sampler through the shared rollout mapping.
+
+    Kills: the override dropped (the student samples at the generation knob's temperature, 0.7 here), or
+    the fallback to ``distill_temperature`` lost. Reverse: return
+    ``rollout_sampling_params(rl.max_completion_length, gen)`` -> the first assertion reads 0.7.
+    """
+    from types import SimpleNamespace
+
+    from swift.dev.builder.sampler import sampling_params_dict
+    from swift.dev.config import GenerationConfig
+    from swift.dev.recipe.distill.assembly import distill_sampling_params
+
+    gen = GenerationConfig(temperature=0.7, top_k=0)
+    explicit = distill_sampling_params(
+        SimpleNamespace(sampling_temperature=0.3, distill_temperature=1.0, max_completion_length=64), gen)
+    assert explicit['temperature'] == 0.3 and explicit['top_k'] == -1 and explicit['max_tokens'] == 64
+    fallback = distill_sampling_params(
+        SimpleNamespace(sampling_temperature=None, distill_temperature=1.0, max_completion_length=64), gen)
+    assert fallback['temperature'] == 1.0
+    assert fallback == sampling_params_dict(gen, max_tokens=64, temperature=1.0)
+
+
+def test_engine_args_for_a_command_without_an_infer_config():
+    """S14-1: an RL rollout and a stand-alone judge call ``build_engine_args('transformers', None, ...)``;
+    it read ``infer_config.max_batch_size`` and died on None. No InferConfig means no batch ceiling: the
+    engine keeps its own default.
+
+    Kills: the None branch dropped (AttributeError). Reverse: read ``infer_config.max_batch_size`` before
+    the None check -> the call raises AttributeError.
+    """
+    from swift.dev.builder.sampler import build_engine_args
+    from swift.dev.config import InferConfig, RolloutConfig
+
+    assert build_engine_args('transformers', None, RolloutConfig()) == {}
+    assert build_engine_args('pt', InferConfig(model='m'), RolloutConfig()) == {
+        'max_batch_size': InferConfig(model='m').max_batch_size}
+
+
 def test_sampled_texts_groups_per_input():
     from swift.dev.builder.sampler import sampled_texts
 

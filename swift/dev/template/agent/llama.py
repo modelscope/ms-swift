@@ -11,7 +11,10 @@ from .protocol import Function
 
 
 class Llama3AgentTemplate(BaseAgentTemplate):
-    tool_call_start = "{"
+    # The call body is a bare JSON object, so the family declares no start marker: a lone ``{`` is
+    # ordinary prose in a plain reply and must not be read as a malformed call. ``find_tool_call_start``
+    # below locates a real call by its shape instead.
+    tool_call_start = None
     eom_token = "<|eom_id|>"
     start_token = "<|start_header_id|>"
     end_token = "<|end_header_id|>"

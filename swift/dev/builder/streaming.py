@@ -36,21 +36,16 @@ def inflight_rows(rollout_config: Any, batch_size: int, num_generations: int) ->
     return rows + rows // max(1, num_generations)
 
 
-def rollout_sampling_params(max_tokens: Optional[int], generation_config: Any = None) -> Dict[str, Any]:
-    """The rollout's sampling knobs as a dict: ``max_tokens`` plus the set temperature / top_p / top_k
-    and the user's ``stop_words`` (an excluded string stop by default -- the sampler trims the decoded
-    text, the sampled token ids stay complete)."""
-    params: Dict[str, Any] = {}
-    if max_tokens is not None:
-        params['max_tokens'] = max_tokens
-    for key in ('temperature', 'top_p', 'top_k'):
-        value = getattr(generation_config, key, None)
-        if value is not None:
-            params[key] = value
-    stop_words = getattr(generation_config, 'stop_words', None)
-    if stop_words:
-        params['stop'] = list(stop_words)
-    return params
+def rollout_sampling_params(max_tokens: Optional[int], generation_config: Any = None,
+                            **overrides: Any) -> Dict[str, Any]:
+    """The rollout's sampling knobs: the algorithm's completion budget (``max_tokens``) over the
+    generation knobs, mapped exactly as every other sampling path maps them
+    (:func:`swift.dev.builder.sampler.sampling_params_dict`). An unset budget leaves the key out;
+    ``overrides`` (a role's own temperature, say) win over the generation knobs."""
+    from .sampler import sampling_params_dict
+
+    budget = {'max_tokens': max_tokens} if max_tokens is not None else {}
+    return sampling_params_dict(generation_config, **{**budget, **overrides})
 
 
 def offload_kwargs(rollout_config: Any) -> Dict[str, Any]:

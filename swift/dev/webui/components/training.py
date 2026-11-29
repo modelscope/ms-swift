@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 
 from ..component import ComponentError, StageComponent, slot_values
 from ..numeric import deref
+from ..registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -413,6 +414,10 @@ class WeightSyncStage(StageComponent):
         (``RemoteWeightSync``: save a sampler-serving checkpoint, stamp the returned
         ``twinkle://`` URI onto the client sampler) -- the same face the recipes drive their
         remote engines with, so this stage's call sites are mode-blind.
+
+        ``sync_config`` names the engine constructor's own fields (sync_backend,
+        rpc_timeout, ...), read when the engine is built; an unknown name is
+        refused there. A remote pair has no local engine to configure.
         """
         managers = getattr(self, '_managers', None)
         if managers is None:
@@ -421,11 +426,19 @@ class WeightSyncStage(StageComponent):
         if manager is None:
             from swift.dev.builder.remote import RemoteModel, RemoteWeightSync
 
+            sync_config = dict(self.params.get('sync_config') or {})
             if isinstance(model, RemoteModel):
+                if sync_config:
+                    raise ComponentError(
+                        f'{self.node_id}: sync_config does not apply to a remote model: its sync is the '
+                        "server's own store hand-off, with no local engine to configure")
                 manager = RemoteWeightSync(model, target)
             else:
                 from twinkle.checkpoint_engine import CheckpointEngineManager
-                manager = CheckpointEngineManager(model=model, sampler=target)
+
+                from .resources import _reject_unknown_kwargs
+                _reject_unknown_kwargs(CheckpointEngineManager, sync_config, self.node_id, 'weight_sync sync_config')
+                manager = CheckpointEngineManager(model=model, sampler=target, **sync_config)
             managers[(id(model), id(target))] = manager
         return manager
 
@@ -505,7 +518,7 @@ class CheckpointStage(StageComponent):
         save = getattr(model, 'save_checkpoint', None) or getattr(model, 'save', None)
         if not callable(save):
             raise ComponentError(f'{self.node_id}: model exposes no save surface')
-        name = str(self.params.get('name') or 'checkpoint')
+        name = str(self.params.get('name') or CHECKPOINT_DEFAULT_NAME)
         # profile='training' means the checkpoint must be resumable: carry the
         # optimizer state. Default 'model' keeps the weights-only save (small,
         # deploy-oriented) that profiles without training semantics expect.
@@ -532,7 +545,7 @@ class CheckpointStage(StageComponent):
             logger.info(f'{self.node_id}: remote checkpoint saved as {twinkle_path} '
                         f'(server dir {checkpoint_dir})')
             return {'artifact': artifact}
-        output_dir = str(self.params.get('output_dir') or os.path.join('output', 'checkpoints'))
+        output_dir = str(self.params.get('output_dir') or CHECKPOINT_DEFAULT_OUTPUT_DIR)
         os.makedirs(output_dir, exist_ok=True)
         path = save(name, output_dir=output_dir, save_optimizer=save_optimizer)
         path = str(path or os.path.join(output_dir, name))

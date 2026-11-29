@@ -671,15 +671,10 @@ swift sft \
 
 更多参数含义可以在[命令行参数文档](../interfaces/cli.mdx)中查询。
 
-### 🏋️ NPU模型Patch开关
+### NPU模型Patch
 
-ms-swift 在 NPU 环境下默认会启用模型层 patch，以适配部分 Transformers 模型在昇腾 NPU 上的算子和兼容性需求。通常不需要关闭；如果怀疑某个模型的 loss 异常，forward 报错与 NPU 模型 patch 有关，需要临时切回 Transformers 原生实现做对比，可以设置：
-
-```shell
-swift sft ... --enable_npu_model_patch false
-```
-
-## 💾 模型保存，Merge LoRA 和断点续训
+ms-swift 在 NPU 环境下自动启用模型层 patch，以适配部分 Transformers 模型在昇腾 NPU 上的算子和兼容性需求。开关跟随平台：在 NPU 上开启，在其他硬件上关闭，没有对应的命令行参数（旧版 `--enable_npu_model_patch` 已移除；外部设置的 `SWIFT_ENABLE_NPU_MODEL_PATCH` 与平台不符时会被覆盖并打印告警）。
+## 模型保存，Merge LoRA 和断点续训
 
 训练时通过 `--output_dir` 指定输出目录，通过 `--save_steps` 控制 checkpoint 保存间隔，通过 `--save_total_limit` 控制最多保留多少个 checkpoint。LoRA 训练结束后，checkpoint 目录中会保存 adapter 权重，训练参数和 trainer 状态；常见目录形态如下：
 
@@ -820,9 +815,8 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
 
 ### ❓ Q3: NPU 模型 Patch 需要手动关闭吗？
 
-通常不需要。ms-swift 会在 NPU 环境下默认启用模型层 patch，以适配部分 Transformers 模型在昇腾 NPU 上的算子和兼容性需求。只有在排查 loss 异常，forward 报错，且怀疑问题来自 NPU patch 时，才建议临时加上 `--enable_npu_model_patch false` 和原生 Transformers 行为做对比。
-
-### ❓ Q4: 使用 vLLM-Ascend 部署或 RL rollout 时需要注意什么？
+不需要，也没有对应的命令行参数：开关由平台自动决定（旧版 `--enable_npu_model_patch` 已移除）。排查 loss 异常或 forward 报错时，不能通过关闭 patch 与 Transformers 原生行为做对比。
+### Q4: 使用 vLLM-Ascend 部署或 RL rollout 时需要注意什么？
 
 请安装本文推荐的 `vllm` 与 `vllm-ascend` 版本，并优先使用兼容性表中已经验证过的模型和算法组合。当前 `sglang` 推理引擎未在 NPU 场景下完成支持验证，如果需要 NPU 上的高性能推理或 RL rollout，建议优先使用 `vllm-ascend`。
 

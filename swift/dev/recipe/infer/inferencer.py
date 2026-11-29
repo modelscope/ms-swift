@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # The infer entry point: a sampling path and a forward-pass path, split inside __call__.
 from __future__ import annotations
+import contextlib
 import copy
 import functools
 import hashlib
@@ -46,6 +47,14 @@ _ROW_INDEX = "_infer_row_index"
 #: default ``max_logprobs`` of both vLLM and sglang and comfortably covers the two tokens a trained
 #: reranker puts its mass on.
 _GENERATIVE_RERANKER_TOP_LOGPROBS = 20
+
+#: The single refusal for ``--mode remote`` on ``swift infer``. Both the dataset path
+#: (``Inferencer.__call__``) and the interactive REPL gate (``cli.infer._guard_interactive``) raise
+#: this exact text, so the wording cannot drift between the two entry points.
+REMOTE_MODE_REFUSAL = (
+    '--mode remote does not apply to swift infer: remote generation is an OpenAI call '
+    'against a `swift deploy` server (/chat/completions for text, /infer for token ids and '
+    'logprobs). Drop --mode remote and use a local sampler, or call the server directly.')
 
 
 class Inferencer(Recipe):
@@ -123,11 +132,7 @@ class Inferencer(Recipe):
         if distributed_config is not None and distributed_config.mode == "remote":
             # Every infer path samples or forwards through an engine built in this process; a served
             # engine is reached through the server's OpenAI API instead, not through swift infer.
-            raise ValueError(
-                "--mode remote does not apply to swift infer: remote generation is an OpenAI call "
-                "against a `swift deploy` server (/chat/completions for text, /infer for token ids and "
-                "logprobs). Drop --mode remote and use a local sampler, or call the server directly."
-            )
+            raise ValueError(REMOTE_MODE_REFUSAL)
 
         # A pooling task or a generative_reranker never samples: one plain forward pass, one value
         # per row (see _forward_pass). Split before the sampling-side validation below, which reads
@@ -270,7 +275,7 @@ class Inferencer(Recipe):
                     quantize_config=self.quantize_config,
                 )
 
-        orm_funcs, prm_funcs = _build_scorers(
+        orm_funcs, prm_funcs, scorer_names = _build_scorers(
             infer_config,
             reward_config,
             orm_plan,
@@ -288,6 +293,7 @@ class Inferencer(Recipe):
         from swift.dev.utils.scoring import build_reward_weights
 
         self._scorers = [*orm_funcs, *prm_funcs]
+        self._scorer_names = scorer_names
         self._orm_count = len(orm_funcs)
         self._orm_weights = build_reward_weights(getattr(reward_config, "orm_weights", None), len(orm_funcs)).tolist()
         self._prm_weights = build_reward_weights(getattr(reward_config, "prm_weights", None), len(prm_funcs)).tolist()
@@ -582,7 +588,7 @@ class Inferencer(Recipe):
         backend) takes the transformers forward, honoured as a plain fallback with a log line,
         not an error. Row assembly is shared, label from the row's ``label`` column.
         """
-        from swift.dev.builder import to_trajectory
+        from swift.dev.builder import build_template_spec
         from swift.dev.recipe.infer.sglang_decision import (
             decision_via_sglang,
             is_sglang_decision_template,
@@ -592,7 +598,10 @@ class Inferencer(Recipe):
         reranker_use_activation = self.infer_config.reranker_use_activation
 
         if task_type == "decision":
-            if self.backend == "sglang" and is_sglang_decision_template(self.template_config.template):
+            # Route on the resolved family (an unset --template falls back to the loader's default),
+            # the same name the template is built under.
+            decision_family = build_template_spec(self.template_config, self.model_config).template_type
+            if self.backend == "sglang" and is_sglang_decision_template(decision_family):
                 per_row = decision_via_sglang(
                     self.model_config,
                     self.template_config,
@@ -708,14 +717,31 @@ class Inferencer(Recipe):
         """
         scores = [0.0] * len(matrix)
         total = len(self._scorers)
+        # The kind rides in the tuple, not derived from `start`: a PRM-only config has _orm_count == 0,
+        # so its PRM block also starts at 0 and an index-derived label would misname it "ORM".
         blocks = (
-            (0, self._orm_count, self._orm_weights, self.infer_config.orm_channel_weight),
-            (self._orm_count, total, self._prm_weights, 1.0),
+            ('ORM', 0, self._orm_count, self._orm_weights, self.infer_config.orm_channel_weight),
+            ('PRM', self._orm_count, total, self._prm_weights, 1.0),
         )
-        for start, end, weights, scale in blocks:
+        for kind, start, end, weights, scale in blocks:
             if start == end:
                 continue
             channel = [[row[index] for index in range(start, end)] for row in matrix]
+            # Skipping an occasional unparseable verdict is right; skipping a scorer that produced
+            # nothing at all is not -- the sum would silently report the OTHER scorers' score as if
+            # the configured scorer had contributed, which is indistinguishable from it scoring 0.
+            # Check EACH scorer column, not the channel as a whole: with --prm a,b a dead `a` beside a
+            # live `b` must still raise (naming `a`), not let `b`'s values mask `a`'s silence. A column
+            # is dead only when EVERY candidate is None/NaN, so one unparseable row stays a skip.
+            for offset in range(end - start):
+                if all(row[offset] is None or row[offset] != row[offset] for row in channel):
+                    scorer = self._scorers[start + offset]
+                    names = getattr(self, '_scorer_names', None)
+                    name = names[start + offset] if names else getattr(scorer, 'name', type(scorer).__name__)
+                    raise ValueError(
+                        f'The {kind} scorer {name!r} produced no usable score for any of the {len(channel)} '
+                        'candidates (all None/NaN). It would silently contribute 0 to the combined score. '
+                        'Fix the scorer, or drop it from --orm/--prm.')
             # nan-aware weighted sum: an unparseable verdict (None) scores 0 for that scorer
             # rather than poisoning the whole candidate.
             weighted = [
@@ -844,8 +870,12 @@ def _build_scorers(
     engine_args: Optional[Dict[str, Any]],
     distributed_config: Optional["DistributedConfig"],
     quantize_config: Optional["QuantizeConfig"],
-) -> Tuple[List[Any], List[Any]]:
-    """Build both channels' scorers from their resolved plans -> ``(orm_funcs, prm_funcs)``.
+) -> Tuple[List[Any], List[Any], List[str]]:
+    """Build both channels' scorers from their resolved plans -> ``(orm_funcs, prm_funcs, names)``.
+
+    ``names`` is the per-column display name in matrix order (rule name, or the model spec's
+    ``display_name``). The refusal in ``_combined`` needs it: every rule scorer is a
+    ``FunctionWorker``, so a class-name fallback cannot say WHICH of ``--orm a,b`` died.
 
     Each channel's rules become reward callables and its (at most one) model spec becomes its
     scorer -- a scalar seq_cls RM scored by forward, a generative judge (reusing the sampler or
@@ -896,7 +926,7 @@ def _build_scorers(
             f"run_infer: orm={orm_names} (x{infer_config.orm_channel_weight}) prm={prm_names}, "
             f"normalize={infer_config.normalize_rewards}"
         )
-    return orm_funcs, prm_funcs
+    return orm_funcs, prm_funcs, [*orm_names, *prm_names]
 
 
 def _min_max(scores: List[float]) -> List[float]:
@@ -1539,6 +1569,7 @@ def _sigmoid(score: float) -> float:
     return exp / (1.0 + exp)
 
 
+@contextlib.contextmanager
 def _forward_sampler(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",

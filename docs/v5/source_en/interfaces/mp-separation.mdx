@@ -130,13 +130,14 @@ This example disables version suffixes and writes to `output/mp-sft`; use a diff
 
 ## Reuse components and change the loop
 
-To change update steps, use `build_supervised_objects` to retain configuration validation, template encoding, data loading, and model construction while taking control of the loop.
+To change update steps, use `build_offline_objects` to retain configuration validation, template encoding, data loading, and model construction while taking control of the loop.
 
 This partial assembly example reuses the configurations above. Put the imports and `sft_loss` definition at module level, and put the `cluster` construction and loop inside `main()`, replacing the `run_sft` call and the subsequent `history` print. It only illustrates one training epoch, without complete logging, evaluation, resumption, or saving:
 
 ```python
 from swift.dev.loss import configure_loss
-from swift.dev.recipe.sft.assembly import build_supervised_objects
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.utils import grouped_training_batches
 
 
@@ -144,16 +145,18 @@ def sft_loss(model):
     configure_loss(model, loss_type='cross_entropy')
 
 
-cluster = build_supervised_objects(
+cluster = build_offline_objects(
+    RecipeConfigs(
+        model=model_config,
+        template=template_config,
+        dataset=dataset_config,
+        train=train_config,
+        distributed=distributed_config,
+        checkpoint=checkpoint_config,
+        tuner=tuner_config,
+        logging=logging_config,
+    ),
     recipe='run_sft',
-    model_config=model_config,
-    template_config=template_config,
-    dataset_config=dataset_config,
-    train_config=train_config,
-    distributed_config=distributed_config,
-    checkpoint_config=checkpoint_config,
-    tuner_config=tuner_config,
-    logging_config=logging_config,
     configure_loss=sft_loss,
     output_dir=output_dir,
 )
@@ -176,7 +179,7 @@ for group, _ in grouped_training_batches(
 Key steps:
 
 1. `configure_loss` attaches the objective to the constructed model before optimizer configuration. Changing the loss does not require another distributed forward implementation in the loop.
-2. `build_supervised_objects` returns handles such as the model, dataloader, and template, plus the training budget. The loop drives these already adapted objects.
+2. `build_offline_objects` returns handles such as the model, dataloader, and template, plus the training budget. The loop drives these already adapted objects.
 3. `grouped_training_batches` combines dataloader batches into the inputs for one update. Since grouping is already done at the input level, `gradient_accumulation_steps=1` in model calls avoids accumulating the same group again.
 4. `forward_backward` performs forward and backward; `clip_grad_and_step` clips gradients and updates the optimizer. The model component handles micro-batching, parallel execution, and gradient processing.
 

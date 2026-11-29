@@ -11,6 +11,13 @@ F_DIVERGENCE_TYPE = Literal["reverse_kl", "forward_kl", "js_divergence", "alpha_
 POLICY_RL_TYPES = frozenset({"grpo", "ppo", "real"})
 DISTILL_RL_TYPES = frozenset({"gkd", "opsd", "mopd"})
 PREFERENCE_RL_TYPES = frozenset({"dpo", "kto", "cpo", "orpo", "simpo", "rm"})
+#: Algorithms that train against a separate reference model. The others either fold the reference into
+#: their own loss (CPO/ORPO/SimPO) or, under LoRA, use the adapter-disabled base as the reference.
+#: process (defaulting) and validate (refusing an unused --ref_model) read this one declaration.
+RL_TYPES_USING_REF_MODEL = POLICY_RL_TYPES | frozenset({"dpo", "kto"})
+#: Of those, the ones whose only use of the reference is the KL term: beta=0 drops it, so no reference
+#: is loaded even under full-parameter tuning.
+RL_TYPES_DROPPING_REF_AT_BETA_ZERO = ("grpo", "real")
 #: Rollout + weight publish.
 ONLINE_RL_TYPES = POLICY_RL_TYPES | DISTILL_RL_TYPES | frozenset({"rft"})
 #: Online recipes that read the streaming resource plan (RFT's round loop does not).

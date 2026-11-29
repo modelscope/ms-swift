@@ -9,7 +9,7 @@ export USE_SWIFT_V5=0
 #
 # Evaluation uses the Transformers implementation.
 # Before training, measure baseline CER and save predictions:
-# python examples/models/nemotron_transcribe/evaluate_fleurs.py \
+# python examples/v4/models/nemotron_transcribe/evaluate_fleurs.py \
 #   --model nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B --output baseline.jsonl
 # After training, run the same command with --model pointing to the merged
 # checkpoint, --base_model to the transformed checkpoint metadata and --output

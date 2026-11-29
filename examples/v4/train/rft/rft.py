@@ -189,7 +189,8 @@ def replace_math_dataset():
     if os.path.exists(os.path.join(user_dir, '.cache', 'opencompass', 'data', 'math', 'math.json')):
         os.remove(os.path.join(user_dir, '.cache', 'opencompass', 'data', 'math', 'math.json'))
     shutil.copy(
-        os.path.join('examples', 'train', 'rft', 'math.json'),
+        # math.json sits next to this script (the folder moved to examples/v4/).
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'math.json'),
         os.path.join(user_dir, '.cache', 'opencompass', 'data', 'math', 'math.json'))
 
 

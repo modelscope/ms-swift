@@ -15,6 +15,8 @@ from swift.dev.config import (
     TemplateConfig,
     TrainConfig,
 )
+from swift.dev.config.process import policy_replay_count
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
 from swift.dev.recipe.sft.run_sft import _supervised_micro_kwargs
 from swift.dev.recipe.supervised import run_supervised
@@ -98,16 +100,16 @@ def test_offline_entry_submits_full_and_short_updates(tmp_path, preference, mode
         forward = _supervised_micro_kwargs("causal_lm")
     history = run_supervised(
         cluster,
-        ModelConfig(model="unused"),
-        TemplateConfig(),
-        DatasetConfig(),
-        TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=4, max_steps=2),
-        DistributedConfig(mode=mode),
-        CheckpointConfig(save_steps=1),
-        None,
-        None,
-        None,
-        None,
+        # 7ba131edd unified the offline entries on RecipeConfigs: run_supervised now takes the
+        # cluster plus ONE configs dataclass instead of the ten-config positional prefix.
+        RecipeConfigs(
+            model=ModelConfig(model="unused"),
+            template=TemplateConfig(),
+            dataset=DatasetConfig(),
+            train=TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=4, max_steps=2),
+            distributed=DistributedConfig(mode=mode),
+            checkpoint=CheckpointConfig(save_steps=1),
+        ),
         micro_step_fn=forward,
         output_dir=str(tmp_path),
         _save_final=False,
@@ -279,11 +281,11 @@ def test_preference_auxiliary_forwards_use_per_call_micro_batch_size(rl_type, sh
 
 
 def test_ppo_updates_policy_and_critic_with_aligned_auxiliary_data():
-    recipe = import_module("swift.dev.recipe.ppo.run_ppo")
+    recipe = import_module("swift.dev.recipe.policy.run_policy")
     policy, critic = Model(2), Model(2)
     progress = state(policy)
-    # The GAE anchors ride each trajectory as response-framed fields (cluster.advantage writes them
-    # there before the batch is handed in), so the call takes the trajectories plus one length each.
+    # The GAE anchors ride each trajectory as response-framed fields (the advantage estimator writes
+    # them there before the batch is handed in), so the call takes the trajectories plus one length each.
     samples = [
         SimpleNamespace(
             encoded={"input_ids": [i]},
@@ -294,15 +296,17 @@ def test_ppo_updates_policy_and_critic_with_aligned_auxiliary_data():
         )
         for i in range(44)
     ]
+    config = RLConfig(rl_type="ppo", num_ppo_epochs=1)
     assert (
-        recipe._train_ppo_batch(
-            SimpleNamespace(model=policy, value_model=critic),
+        recipe.train_mini_batches(
             progress,
-            RLConfig(rl_type="ppo", num_ppo_epochs=1),
+            config,
             samples,
             [1] * 44,
             train_batch_size=4,
             temperature=0.7,
+            repeats=policy_replay_count(config),
+            critic=critic,
             ema_manager=None,
             save=None,
         )
@@ -319,7 +323,7 @@ def test_ppo_updates_policy_and_critic_with_aligned_auxiliary_data():
 
 @pytest.mark.parametrize("count,replays", [(0, 2), (12, 2), (28, 2), (44, 3)])
 def test_ppo_continuous_replay_keeps_all_signals_aligned(count, replays):
-    recipe = import_module("swift.dev.recipe.ppo.run_ppo")
+    recipe = import_module("swift.dev.recipe.policy.run_policy")
     policy, critic = Model(2), Model(2)
     progress = state(policy)
     offsets = {"advantages": 100.0, "returns": 200.0, "old_values": 300.0, "old_logps": 400.0}
@@ -328,14 +332,16 @@ def test_ppo_continuous_replay_keeps_all_signals_aligned(count, replays):
                         **{field: [offset + i] for field, offset in offsets.items()})
         for i in range(count)
     ]
-    steps = recipe._train_ppo_batch(
-        SimpleNamespace(model=policy, value_model=critic),
+    config = RLConfig(rl_type="ppo", num_ppo_epochs=replays)
+    steps = recipe.train_mini_batches(
         progress,
-        RLConfig(rl_type="ppo", num_ppo_epochs=replays),
+        config,
         samples,
         [1] * count,
         train_batch_size=4,
         temperature=0.7,
+        repeats=policy_replay_count(config),
+        critic=critic,
         ema_manager=None,
         save=None,
     )
@@ -373,7 +379,7 @@ def test_distillation_submits_one_teacher_signal_batch_per_update():
         forward_kwargs=lambda rows, use_student: {"teacher_logits": tuple(rows)}
     )
     assert (
-        recipe._train_rows(
+        recipe.train_distill_rows(
             SimpleNamespace(model=model, worker=worker), progress, list(range(44)), None, True,
             train_batch_size=4, save=None
         )
@@ -401,14 +407,19 @@ def test_distill_entry_budgets_updates_across_prompt_loader_batches(monkeypatch,
     # 6d82dd8ac widened prompt_rows_from_dataset to (dataset_config, system=None) and run_distill
     # now passes system=template_config.system; the fake mirrors that signature.
     monkeypatch.setattr(recipe, "prompt_rows_from_dataset", lambda config, system=None: ([], prompts, [{}] * 5))
-    monkeypatch.setattr(recipe, "initialize_rl_devices", lambda **kwargs: (None, None, None))
+    # 7ba131edd: initialize_rl_devices takes the RecipeConfigs positional first, then keywords.
+    monkeypatch.setattr(recipe, "initialize_rl_devices", lambda *args, **kwargs: (None, None, None))
     monkeypatch.setattr(recipe, "distill_dataset_rows", lambda *args: [object()])
-    monkeypatch.setattr("swift.dev.builder.build_dp_mesh", lambda *args: SimpleNamespace(data_world_size=1))
+    # 7ba131edd: the DP size is resolved through resolve_rl_dp_size (build_dp_mesh is no longer
+    # called on this path); one rank keeps the hand-computed budget below unchanged.
+    monkeypatch.setattr("swift.dev.builder.resolve_rl_dp_size", lambda *args: 1)
 
     class BudgetCaptured(Exception):
         pass
 
-    def initialize(**kwargs):
+    def initialize(*args, **kwargs):
+        # 7ba131edd: initialize_distill_cluster takes the RecipeConfigs positional first; the
+        # budget contract pinned here is the max_steps keyword, unchanged.
         assert kwargs["max_steps"] == expected
         raise BudgetCaptured
 
@@ -430,7 +441,7 @@ def test_rft_keeps_round_saves_deferred_when_dropping_the_tail():
     recipe = import_module("swift.dev.recipe.rft.run_rft")
     progress = state()
     samples = [SimpleNamespace(encoded={"input_ids": [i]}) for i in range(47)]
-    due = recipe._train_selected_samples(SimpleNamespace(model=progress.model), progress, samples, [1] * 47, 4, 2)
+    due = recipe.train_selected_samples(SimpleNamespace(model=progress.model), progress, samples, [1] * 47, 4, 2)
     assert due is True
     assert [len(call["inputs"]) for call in progress.model.calls] == [16, 16]
     assert [call["micro_batch_size"] for call in progress.model.calls] == [2, 2]
@@ -445,24 +456,26 @@ def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, co
     worker = SimpleNamespace(forward_kwargs=lambda rows, use_student: {"teacher_logits": tuple(rows)})
     cluster = SimpleNamespace(model=progress.model, value_model=Model(2), worker=worker)
     if recipe_name == "ppo":
-        recipe = import_module("swift.dev.recipe.ppo.run_ppo")
-        recipe._train_ppo_batch(
-            cluster,
+        recipe = import_module("swift.dev.recipe.policy.run_policy")
+        config = RLConfig(rl_type="ppo", num_ppo_epochs=1)
+        recipe.train_mini_batches(
             progress,
-            RLConfig(rl_type="ppo", num_ppo_epochs=1),
+            config,
             rows,
             [1] * count,
             train_batch_size=4,
             temperature=1.0,
+            repeats=policy_replay_count(config),
+            critic=cluster.value_model,
             ema_manager=None,
             save=None,
         )
     elif recipe_name == "distill":
         recipe = import_module("swift.dev.recipe.distill.run_distill")
-        recipe._train_rows(cluster, progress, rows, [1] * count, True, train_batch_size=4, save=None)
+        recipe.train_distill_rows(cluster, progress, rows, [1] * count, True, train_batch_size=4, save=None)
     else:
         recipe = import_module("swift.dev.recipe.rft.run_rft")
-        recipe._train_selected_samples(cluster, progress, rows, [1] * count, 4, 0)
+        recipe.train_selected_samples(cluster, progress, rows, [1] * count, 4, 0)
     expected_sizes = [16] * (count // 16)
     assert [len(call["inputs"]) for call in progress.model.calls] == expected_sizes
     assert progress.model.steps == progress.global_step == len(expected_sizes)
@@ -479,24 +492,43 @@ def test_unsized_dataloader_submits_its_short_ga_tail():
 
 
 def test_online_recipe_positional_prefix_is_identical():
-    # Every online recipe is dispatched positionally by the CLI/assembly with the same config
-    # prefix. A comment or line-continuation that swallows or reorders one config parameter leaves
-    # ast.parse and import green (the name still binds, just to the wrong slot) -- only a signature
-    # cross-check catches it. Pin the first eight positional parameters across all six recipes.
+    # Every eight-positional online recipe is dispatched positionally by the CLI/assembly with the
+    # same config prefix. A comment or line-continuation that swallows or reorders one config
+    # parameter leaves ast.parse and import green (the name still binds, just to the wrong slot) --
+    # only a signature cross-check catches it. Pin the first eight positional parameters across the
+    # four recipes of that family (7ba131edd moved grpo/ppo/real to the single-configs policy entry,
+    # whose own contract is pinned right below).
     import inspect
 
     from swift.dev.recipe.distill.run_distill import run_gkd, run_mopd, run_opsd
-    from swift.dev.recipe.grpo.run_grpo import run_grpo
-    from swift.dev.recipe.ppo.run_ppo import run_ppo
     from swift.dev.recipe.rft.run_rft import run_rft
 
     expected = [
         'model_config', 'template_config', 'dataset_config', 'train_config',
         'distributed_config', 'checkpoint_config', 'rollout_config', 'rl_config',
     ]
-    for fn in (run_grpo, run_ppo, run_rft, run_gkd, run_opsd, run_mopd):
+    for fn in (run_rft, run_gkd, run_opsd, run_mopd):
         params = list(inspect.signature(fn).parameters.values())
         positional = [p.name for p in params
                       if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
         assert positional[:len(expected)] == expected, (
             f'{fn.__name__} positional prefix drifted: {positional[:len(expected)]} != {expected}')
+
+
+def test_policy_recipe_positional_contract_is_one_configs_dataclass():
+    # The policy family's equivalent pin: run_policy takes ONE RecipeConfigs positional (the CLI
+    # builds it from the parsed mapping), then a keyword-only output_dir/_save_final tail. A drift
+    # back toward positional configs -- or a swallowed parameter -- breaks the CLI's policy branch.
+    import inspect
+
+    from swift.dev.recipe.configs import RecipeConfigs
+    from swift.dev.recipe.policy.run_policy import run_policy
+
+    params = list(inspect.signature(run_policy, eval_str=True).parameters.values())
+    positional = [p for p in params
+                  if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]
+    assert [p.name for p in positional] == ['configs']
+    assert positional[0].annotation is RecipeConfigs
+    tail = params[len(positional):]
+    assert [p.name for p in tail] == ['output_dir', '_save_final']
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in tail)

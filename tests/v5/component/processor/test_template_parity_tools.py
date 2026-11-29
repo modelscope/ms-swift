@@ -54,7 +54,6 @@ def _tokenizer(model_id):
     return tok
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize('template, model_id', PAIRS)
 def test_tool_schema_renders_like_the_model_jinja(template, model_id):
     """S18-44: dev's rendered ids with a tools schema equal ``apply_chat_template(tools=...)``."""
@@ -74,7 +73,6 @@ def test_tool_schema_renders_like_the_model_jinja(template, model_id):
         f'but the model jinja renders\n  {tok.decode(reference)!r}')
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize('template, model_id', PAIRS)
 def test_tool_call_turn_round_trips_into_the_prompt(template, model_id):
     """S18-46: an assistant tool-call turn in the history renders like the model jinja -- the

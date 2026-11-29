@@ -1,8 +1,9 @@
 """Regression test: refactored SFT loss == legacy HF shifted CE (step-1, exact in fp32).
 
 Freezes the alignment result. Uses step-1 loss on a fixed batch (no optimizer
-compounding) so the check is deterministic and bit-exact in fp32. Skips when the
-local model or a CUDA device is unavailable, so it is CI-safe.
+compounding) so the check is deterministic and bit-exact in fp32. The heavy tests are
+``slow`` + ``accel(1)`` and take the shared ``text_model_path`` fixture, so they skip on a box
+without an accelerator instead of failing (daily tier).
 
 Label conventions under test:
 - legacy path: aligned labels (labels[i] == input_ids[i]) + HF INTERNAL shift at loss
@@ -10,15 +11,7 @@ Label conventions under test:
 - dev path: dev Template shifts labels to next-token at ENCODE time, twinkle forward
   computes no-shift logps. The two must produce the same loss.
 """
-import os
-
 import pytest
-
-MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
-
-# Heavy tests (real weights + GPU) are gated per-test; the lightweight configure_loss
-# unit tests below always run (they guard the product-path default).
-requires_model = pytest.mark.skipif(not os.path.exists(MODEL), reason='local Qwen2.5-0.5B not available')
 
 MESSAGES = [
     {
@@ -32,8 +25,10 @@ MESSAGES = [
 ]
 
 
-@requires_model
-def test_sft_loss_matches_legacy_hf_step1():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_sft_loss_matches_legacy_hf_step1(text_model_path):
+    model_path = text_model_path
     import torch
     import torch.nn.functional as F
 
@@ -43,7 +38,7 @@ def test_sft_loss_matches_legacy_hf_step1():
     from swift.model import get_model_processor
     from swift.template import get_template
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
 
     # legacy template: aligned labels (no encode-time shift)
     legacy_tpl = get_template(proc, template_type='qwen2_5', max_length=512)
@@ -60,7 +55,7 @@ def test_sft_loss_matches_legacy_hf_step1():
 
     # legacy: HF shifted CE token-mean on ALIGNED labels
     from transformers import AutoModelForCausalLM
-    hf = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32).eval().cuda()
+    hf = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.float32).eval().cuda()
     ids = torch.tensor(legacy_feat['input_ids']).unsqueeze(0).cuda()
     labs = torch.tensor(legacy_feat['labels']).unsqueeze(0).cuda()
     with torch.no_grad():
@@ -75,7 +70,7 @@ def test_sft_loss_matches_legacy_hf_step1():
     from swift.dev.loss import CrossEntropyLoss
     from swift.dev.model import TransformersModel
     from swift.dev.processor import InputProcessor
-    model = TransformersModel(model_id=MODEL, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
+    model = TransformersModel(model_id=model_path, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
     model.set_loss(CrossEntropyLoss(reduction='mean'))  # scalar comparison: single-sample mean matches legacy
     model.set_processor(InputProcessor())
     model.forward_only(inputs=[dict(dev_feat)])
@@ -84,8 +79,10 @@ def test_sft_loss_matches_legacy_hf_step1():
     assert abs(legacy - dev) < 1e-3, f'legacy={legacy:.6f} dev={dev:.6f}'
 
 
-@requires_model
-def test_ga_equivalence_sum_reduction():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_ga_equivalence_sum_reduction(text_model_path):
+    model_path = text_model_path
     """GA=2/bs=1 accumulated grad == GA=1/bs=2 single-batch grad (reduction='sum').
 
     With sum loss + twinkle's num_tokens normalization (clip_grad_norm divides by
@@ -103,7 +100,7 @@ def test_ga_equivalence_sum_reduction():
     from swift.dev.processor import InputProcessor
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     tpl = _dev_template(proc, max_length=512)
     tpl.set_mode('train')
     # Use two samples (may differ in length; sum reduction handles it correctly)
@@ -129,7 +126,7 @@ def test_ga_equivalence_sum_reduction():
     ]
 
     def get_grads(mode):
-        m = TransformersModel(model_id=MODEL, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
+        m = TransformersModel(model_id=model_path, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
         m.set_loss(CrossEntropyLoss(reduction='sum'))
         m.set_processor(InputProcessor())
         m.set_optimizer('SGD', lr=1e-3)
@@ -444,8 +441,10 @@ def test_small_data_large_ga_yields_zero_steps():
 # ----------------------------------------------------------------------
 
 
-@requires_model
-def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_path):
+    model_path = text_model_path
     import torch
 
     if not torch.cuda.is_available():
@@ -464,7 +463,7 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
 
     def make_dl():
@@ -500,7 +499,7 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
         return m
 
     def fresh_model():
-        return build_from(MODEL)
+        return build_from(model_path)
 
     def params(m):
         raw = m.strategy.unwrap_model(m.model)
@@ -607,8 +606,10 @@ def _TinyTunerCfg():
 # save_optimizer refusal is asserted, the window is completed, and the boundary
 # checkpoint must resume bit-identically (twinkle 2a75ee17 / ad08e5b1 contract).
 # ----------------------------------------------------------------------
-@requires_model
-def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, text_model_path):
+    model_path = text_model_path
     import torch
 
     if not torch.cuda.is_available():
@@ -626,7 +627,7 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
 
     def make_dl():
@@ -661,12 +662,12 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
         return {n: p.detach().float().cpu().clone() for n, p in raw.named_parameters() if 'lora_' in n}
 
     # reference: seed A, uninterrupted 6 micro-steps (=> 3 optimizer steps, one per complete window).
-    ref = build_lora(MODEL, tuner_seed=0)
+    ref = build_lora(model_path, tuner_seed=0)
     _drive_micro(ref, make_dl(), n_micro=6, ga=ga)
     ref_p = lora_params(ref)
 
     # phase1: seed A, 3 micro-steps (odd phase, mid 2nd GA window).
-    a = build_lora(MODEL, tuner_seed=0)
+    a = build_lora(model_path, tuner_seed=0)
     dl_a = make_dl()
     it_a = iter(dl_a)
     _drive_micro(a, dl_a, n_micro=3, ga=ga, it=it_a)
@@ -688,7 +689,7 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
 
     # phase2: DIFFERENT seed (999). Resume must overwrite the phase2 random init with the
     # saved adapter weights, so this seed must NOT affect the resumed trajectory.
-    b = build_lora(MODEL, tuner_seed=999)
+    b = build_lora(model_path, tuner_seed=999)
     state = b.resume_from_checkpoint(ckpt, adapter_name='default')
     dl_b = make_dl()
     dl_b.skip_consumed_samples(state['consumed_train_samples'])
@@ -716,8 +717,10 @@ _GRPO_SEQ_LEN = 12
 _GRPO_PROMPT_LEN = 4
 
 
-@requires_model
-def test_grpo_ga_equivalence_equal_seq_strong_signal():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_grpo_ga_equivalence_equal_seq_strong_signal(text_model_path):
+    model_path = text_model_path
     import torch
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -728,7 +731,7 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal():
 
     torch.manual_seed(0)
     device = 'cuda'
-    model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32).to(device)
+    model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.float32).to(device)
     model.train()
     loss_fn = GRPOLoss(epsilon=0.2, beta=0.0)
     V = model.config.vocab_size

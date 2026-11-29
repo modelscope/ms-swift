@@ -60,7 +60,7 @@ def _check_policy_value_step_alignment(global_step: int, value_state: Optional[d
         raise ValueError("PPO policy and value checkpoints contain different completed-step counts.")
 
 
-def _save_value_checkpoint(
+def save_value_checkpoint(
     model: TrainingModel,
     checkpoint_dir: str,
     checkpoint: CheckpointConfig,
@@ -128,7 +128,7 @@ def _prepare_routing_replay(
     return list(collect(routing(trajs, out))[0])
 
 
-def _train_mini_batches(
+def train_mini_batches(
     state: RolloutStepState,
     rl_config: RLConfig,
     trajs: list,
@@ -195,7 +195,7 @@ def _train_mini_batches(
     return steps
 
 
-def _prepare_policy_batch(
+def prepare_policy_batch(
     resources: PolicyResources,
     configs: RecipeConfigs,
     state: RolloutStepState,
@@ -291,7 +291,12 @@ def _prepare_policy_batch(
     return targets, lengths, summary, facts
 
 
-def _record_reward_metric(batch_facts, *, orm_weights, reward_metric):
+def record_reward_metric(batch_facts, *, orm_weights, reward_metric):
+    """Fold one batch's ORM score column into ``reward_metric`` (reset, then accumulate).
+
+    ``orm_weights`` weighs the scorers (``None``: equal); an unparseable verdict (``None`` / nan)
+    is dropped from its column and from the weighted ``total``.
+    """
     import torch
 
     from swift.dev.utils.scoring import build_reward_weights
@@ -366,8 +371,116 @@ def _policy_log_line(record: dict, loss: float) -> str:
     return line
 
 
+class PolicyUpdate:
+    """What ``fit_rollout`` hands each delivered rollout batch to: the default policy update.
+
+    Calling it with the driver's ``(rows, facts)`` runs the whole update for that batch. Every step
+    it chains is public, so a hand-written loop keeps the ones it wants and replaces the others:
+    :func:`record_reward_metric`, :func:`prepare_policy_batch`, :func:`train_mini_batches`. One
+    instance lives for the whole run: it carries what the logged ``advantage/`` and
+    ``rollout_correction/`` metrics read between steps (:meth:`extra_metrics`).
+    """
+
+    def __init__(
+        self,
+        resources: PolicyResources,
+        configs: RecipeConfigs,
+        state: RolloutStepState,
+        *,
+        train_batch_size: int,
+        repeats: int,
+        batching: dict,
+        output_dir: str = "output",
+        ema=None,
+        save: Optional[Callable] = None,
+        chord_fn: Optional[Callable] = None,
+        completion_log=None,
+    ):
+        from twinkle.metric import CompletionRewardMetric
+
+        rl = configs.rl
+        assert rl is not None
+        self.resources, self.configs, self.state = resources, configs, state
+        self.train_batch_size, self.repeats, self.batching = train_batch_size, repeats, batching
+        #: The reference's EMA handle (``sync_ref_model``), or ``None``.
+        self.ema = ema
+        #: The run's checkpoint closure, handed to every optimizer step's tail.
+        self.save = save
+        self.chord_fn = chord_fn
+        self.completion_log = completion_log
+        self.completions_path = (
+            os.path.join(local_run_dir(output_dir), "completions.jsonl") if rl.log_completions else None
+        )
+        self.reward_metric = CompletionRewardMetric()
+        #: The policy-version span of each batch trained so far (``partial_ratio`` and friends).
+        self.versions: list[int] = []
+        #: What the last advantage call reported, logged under ``advantage/``.
+        self.advantage_summary: dict = {}
+        #: The rollout-side importance-sampling correction, logged under ``rollout_correction/``.
+        self.correction: dict = {}
+
+    def extra_metrics(self, driver: Optional[StreamingDriver] = None) -> dict:
+        """The metrics only this update knows: reward, advantage, correction, driver idleness."""
+        return _policy_extra_metrics(
+            self.resources.critic, driver, self.reward_metric, self.versions, self.advantage_summary, self.correction
+        )
+
+    def __call__(self, rows, facts) -> None:
+        state, resources, rl = self.state, self.resources, self.configs.rl
+        self.versions[:] = facts.get("version_spans") or []
+        with perf_span("_logging"):
+            if self.completion_log is not None:
+                logged = self.completion_log(
+                    rows,
+                    step=state.global_step + 1,
+                    scores=facts.get("scores"),
+                    path=self.completions_path,
+                )
+                if state.tracker.logs_prompts:
+                    state.tracker.log_prompts(logged, state.global_step + 1)
+        reward = self.configs.reward
+        record_reward_metric(
+            facts, orm_weights=reward.orm_weights if reward is not None else None, reward_metric=self.reward_metric
+        )
+        targets, lengths, summary, kept = prepare_policy_batch(
+            self.resources, self.configs, state, rows, facts, train_batch_size=self.train_batch_size, batching=self.batching
+        )
+        self.advantage_summary.clear()
+        for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
+            if source in summary:
+                self.advantage_summary[key] = summary[source]
+        # Matched by prefix: the estimator emits one ``unscored_<lane>_rows`` per lane (orm / prm /
+        # baseline / env ...), and a fixed list here silently dropped every lane it did not name.
+        for key, value in summary.items():
+            if key.startswith("unscored_"):
+                self.advantage_summary[key] = value
+        if resources.critic is not None:
+            # The critic estimator reports flags per row instead of per-lane counts.
+            self.advantage_summary["unscored_orm_rows"] = sum(summary.get("unscored_flags") or ())
+            self.reward_metric.reset()
+            self.reward_metric.accumulate(
+                rewards={"total": list(summary.get("reward_totals") or ())},
+                completion_lengths=list(kept.get("response_lengths") or ()),
+            )
+        self.correction.update(summary.get("rollout_correction") or {})
+        train_mini_batches(
+            state,
+            rl,
+            targets,
+            lengths,
+            train_batch_size=self.train_batch_size,
+            temperature=float(resources.sampling_params.get("temperature", 1.0)),
+            repeats=self.repeats,
+            batching_kwargs=self.batching,
+            critic=resources.critic,
+            chord_fn=self.chord_fn,
+            ema_manager=self.ema,
+            save=self.save,
+            group_size=rl.num_generations if rl.rl_type == "real" else 1,
+        )
+
+
 def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_final: bool = True) -> list[dict]:
-    from twinkle.metric import CompletionRewardMetric
     from twinkle.perf import Perf
 
     from swift.dev.builder import build_prompt_dataloader, is_megatron_backend, resolve_rl_dp_size
@@ -378,8 +491,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
 
         configs.reward = RewardConfig()
     rl, rollout, train = configs.rl, configs.rollout, configs.train
-    checkpoint, reward = configs.checkpoint, configs.reward
-    assert rl is not None and rollout is not None and checkpoint is not None and reward is not None
+    checkpoint = configs.checkpoint
+    assert rl is not None and rollout is not None and checkpoint is not None
     normalize_rl_type(rl)
     repeats = policy_replay_count(rl)
     prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
@@ -444,11 +557,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         num_train_epochs=epochs,
         max_steps=math.ceil(max_steps / steps_per_batch),
     )
-    reward_metric = CompletionRewardMetric()
-    versions, advantage_summary, correction = [], {}, {}
-
     def extra_metrics():
-        return _policy_extra_metrics(resources.critic, driver, reward_metric, versions, advantage_summary, correction)
+        # Late-bound on purpose: the update is built once the loop's last pieces (batching, save, ema,
+        # the completion log) exist, and the state first reads this when a step is recorded.
+        return update.extra_metrics(driver)
 
     state = RolloutStepState(
         resources.model,
@@ -502,7 +614,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                     consumed_train_samples=state.global_step,
                 )
             else:
-                _save_value_checkpoint(
+                save_value_checkpoint(
                     resources.critic,
                     path,
                     checkpoint,
@@ -568,55 +680,19 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             )
         )
 
-    def train_batch(rows, facts):
-        versions[:] = facts.get("version_spans") or []
-        with perf_span("_logging"):
-            if completion_log is not None:
-                logged = completion_log(
-                    rows,
-                    step=state.global_step + 1,
-                    scores=facts.get("scores"),
-                    path=os.path.join(local_run_dir(output_dir), "completions.jsonl") if rl.log_completions else None,
-                )
-                if state.tracker.logs_prompts:
-                    state.tracker.log_prompts(logged, state.global_step + 1)
-        _record_reward_metric(facts, orm_weights=reward.orm_weights, reward_metric=reward_metric)
-        targets, lengths, summary, kept = _prepare_policy_batch(
-            resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching
-        )
-        advantage_summary.clear()
-        for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
-            if source in summary:
-                advantage_summary[key] = summary[source]
-        # Matched by prefix: the estimator emits one ``unscored_<lane>_rows`` per lane (orm / prm /
-        # baseline / env ...), and a fixed list here silently dropped every lane it did not name.
-        for key, value in summary.items():
-            if key.startswith("unscored_"):
-                advantage_summary[key] = value
-        if resources.critic is not None:
-            # The critic estimator reports flags per row instead of per-lane counts.
-            advantage_summary["unscored_orm_rows"] = sum(summary.get("unscored_flags") or ())
-            reward_metric.reset()
-            reward_metric.accumulate(
-                rewards={"total": list(summary.get("reward_totals") or ())},
-                completion_lengths=list(kept.get("response_lengths") or ()),
-            )
-        correction.update(summary.get("rollout_correction") or {})
-        _train_mini_batches(
-            state,
-            rl,
-            targets,
-            lengths,
-            train_batch_size=train_batch_size,
-            temperature=float(resources.sampling_params.get("temperature", 1.0)),
-            repeats=repeats,
-            batching_kwargs=batching,
-            critic=resources.critic,
-            chord_fn=chord_fn,
-            ema_manager=ema,
-            save=save,
-            group_size=rl.num_generations if rl.rl_type == "real" else 1,
-        )
+    update = PolicyUpdate(
+        resources,
+        configs,
+        state,
+        train_batch_size=train_batch_size,
+        repeats=repeats,
+        batching=batching,
+        output_dir=output_dir,
+        ema=ema,
+        save=save,
+        chord_fn=chord_fn,
+        completion_log=completion_log,
+    )
 
     state.handler.on_train_begin()
     try:
@@ -629,7 +705,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 rollout,
                 colocate=resources.colocate,
                 companion_models=() if resources.critic is None else (resources.critic,),
-                train_batch=train_batch,
+                train_batch=update,
                 sync_every=rollout.parameter_sync_step if resources.critic is None else None,
             )
         state.handler.on_train_end()

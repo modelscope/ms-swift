@@ -184,9 +184,10 @@ def decision_via_sglang(
     way SGLang's /v1/systemone route does, and softmaxes the returned per-option
     logits into ``decode_decision``'s per-record prediction shape.
     """
-    from swift.dev.builder import build_template, load_model_processor
+    from swift.dev.builder import build_template, build_template_spec, load_model_processor
 
-    family = str(template_config.template or '')
+    # The family the template resolves to (an unset --template falls back to the loader's default).
+    family = build_template_spec(template_config, model_config).template_type
     if family not in SGLANG_DECISION_TEMPLATES:
         raise ValueError(
             f'template {family!r} has no SGLang decision head; only '

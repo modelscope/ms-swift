@@ -39,14 +39,20 @@ from .preprocessor import (  # noqa: F401  (re-exported like the dev-side packag
     MeasurePreprocessor,
     Preprocessor,
 )
-from .packing import IterablePackingDataset, PackingDataset
+from .packing import (
+    EncodedPackingDataset,
+    IterablePackingDataset,
+    PackingDataset,
+    packing_dataset_class,
+)
 
 # Register the dataset_info.json families at import, mirroring the dev-side package init.
 register_dataset_info()
 
 __all__ = [
     'DATASET_MAPPING', 'DATASET_TYPE', 'DatasetInfo', 'DatasetLoader', 'SubsetMeta', 'Preprocessor',
-    'SwiftDataset', 'EncodedDataset', 'LazyLLMDataset', 'PackingDataset', 'IterablePackingDataset',
+    'SwiftDataset', 'EncodedDataset', 'LazyLLMDataset', 'PackingDataset', 'EncodedPackingDataset', 'IterablePackingDataset',
+    'packing_dataset_class',
     'CORE_STORE_FIELDS', 'KNOWN_STORE_FIELDS', 'DatasetStorage', 'STORAGE_MAPPING',
     'register_storage', 'detect_storage_format', 'store_path', 'validate_store_fields',
     'validate_store_format', 'write_dataset_store', 'load_dataset_store',

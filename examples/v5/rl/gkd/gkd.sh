@@ -39,9 +39,10 @@
 # GKD-only loss knobs (OPSD/MOPD read none of these; --beta in particular is REJECTED there, not ignored):
 #   * --beta (default 0.5) is the JSD mixture weight: beta=0 -> forward KL (mean-seeking), beta=1 -> reverse KL
 #     (mode-seeking), beta=0.5 -> symmetric JSD. Shown explicitly below for discoverability.
-#   * --temperature (default 0.9) softens the teacher/student logits inside the divergence. It is the
-#     DISTILLATION temperature, kept apart from --sampling_temperature (how hot the student ROLLS OUT);
-#     sampling_temperature defaults to temperature when unset.
+#   * --distill_temperature (default 0.9) softens the teacher/student logits inside the divergence. It is
+#     the DISTILLATION temperature, kept apart from --sampling_temperature (how hot the student ROLLS OUT);
+#     sampling_temperature defaults to distill_temperature when unset. (--temperature is NOT read by a
+#     distillation run.)
 #   * --gkd_logits_topk (unset here) scores only the teacher's top-k logits instead of the full vocab, trading a
 #     little fidelity for a large memory cut on big-vocab teachers.
 #   * --sft_alpha (unset here, 0) adds a supervised cross-entropy term on the OFF-policy dataset rounds only
@@ -104,7 +105,7 @@ swift rl \
     --torch_dtype bfloat16 \
     --lmbda 0.5 \
     --beta 0.5 \
-    --temperature 1.0 \
+    --distill_temperature 1.0 \
     --num_generations 1 \
     --nproc_per_node 2 \
     --vllm_mode colocate \

@@ -218,7 +218,8 @@ from swift.dev.config import (
     CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig, QuantizeConfig,
     TemplateConfig, TrainConfig, TunerConfig,
 )
-from swift.dev.recipe.sft.assembly import build_supervised_objects
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.utils import (
     StepState, build_save_knobs, grouped_training_batches, save_final_checkpoint, save_training_step,
 )
@@ -235,11 +236,12 @@ checkpoint_config = CheckpointConfig(output_dir='output/migrated-python')
 logging_config = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
 
 # 组装：twinkle 初始化 -> 模型 -> LoRA -> loss -> 优化器 -> 数据集，校验在其中完成。
-cluster = build_supervised_objects(
-    recipe='run_sft', model_config=model_config, template_config=template_config,
-    dataset_config=dataset_config, train_config=train_config, distributed_config=distributed_config,
-    checkpoint_config=checkpoint_config, tuner_config=tuner_config, logging_config=logging_config,
-    quantize_config=QuantizeConfig(), configure_loss=lambda model: configure_loss(model, loss_type='cross_entropy'),
+cluster = build_offline_objects(
+    RecipeConfigs(
+        model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+        distributed=distributed_config, checkpoint=checkpoint_config, tuner=tuner_config,
+        logging=logging_config, quantize=QuantizeConfig()),
+    recipe='run_sft', configure_loss=lambda model: configure_loss(model, loss_type='cross_entropy'),
     output_dir=checkpoint_config.output_dir)
 model, dataloader = cluster.model, cluster.dataloader
 

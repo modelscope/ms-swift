@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 PPO at the COMPONENT level -- the code twin of ppo.sh, with the whole training process exposed.
+# STATUS: imports and call signatures verified against the live code by static resolution; not
+# smoke-run. Config values mirror the sibling .sh.
+# v5 PPO with the whole training process exposed -- the code twin of ppo.sh.
 #
 # PPO (Proximal Policy Optimization) trains TWO models against a reward model:
 #   * the POLICY generates answers (vLLM sampler) and is updated with the clipped surrogate objective
@@ -13,19 +13,28 @@
 # smoothing over the critic's pre-update values. num_ppo_epochs=4 replays each rollout batch that
 # many times (the clipping is what keeps the replays stable).
 #
-# THE FIVE SEGMENTS mirror run_ppo: prompts -> devices -> cluster (policy + critic + reference +
-# reward channel, every actor explicit) -> dataloader + driver -> the loop:
-#   critic values + reference logps -> ONE GAE advantage call -> policy step + critic step (same
-#   update) -> weight sync every parameter_sync_step batches.
+# THE FIVE SEGMENTS are the ones run_policy walks for the critic family; each is a call you can edit:
+#   1. prompts   -- prompt_rows_from_dataset;
+#   2. devices   -- initialize_rl_devices(RecipeConfigs): the critic shares the policy's device group
+#                   (both MUST slice the data at the same width), the reward MODEL holds its own;
+#   3. cluster   -- build_policy_objects: policy + critic (resources.critic) + reference + the reward
+#                   model scorer + the GAE advantage estimator + the weight engine;
+#   4. driver    -- build_prompt_dataloader + build_policy_driver;
+#   5. the loop   -- written out below. One batch: critic values + reference logps + the GAE call
+#                   (prepare_policy_batch), then policy step + critic step inside the SAME optimizer
+#                   step, replayed num_ppo_epochs times (train_mini_batches). The critic is a
+#                   companion of the colocate handover: it is offloaded before each weight
+#                   publication and reloaded with the policy.
+#
+# CUSTOMISING: the loop body is ordinary code over public functions, as in ../grpo/grpo.py.
 #
 # RAY MODE: mode='ray', nproc_per_node=2 mirrors ppo.sh's trainer ranks; the reward MODEL (--orm is
 # a model id here, not a rule) holds its OWN extra GPU -- 3 cards total, as ppo.sh's CUDA list shows.
 # Colocate time-shares the trainer GPUs with the sampler AND offloads the critic across each sync.
-# SIMPLIFIED vs the recipe: no EMA reference sync, no rollout throughput accounting, no resume /
-# perf profiling; the critic checkpoint here rides the ordinary save (the recipe nests a
-# step-aligned value_model dir inside each policy checkpoint -- see run_ppo._save_value_checkpoint).
-# Kept: the GAE call, both clipped losses, the temperature-scaled reference logps, the colocate
-# handover, the replay count and the sync cadence.
+# SIMPLIFIED vs the recipe: no EMA reference sync, no rollout throughput accounting, no resume / perf
+# profiling. Kept: the GAE call, both clipped losses, the temperature-scaled reference logps, the
+# critic's checkpoint (a step-aligned value_model dir inside each policy checkpoint), the replay
+# count and the sync cadence.
 #
 # Run: CUDA_VISIBLE_DEVICES=<3 free cards> /usr/local/bin/python examples/v5/rl/ppo/ppo.py
 # Convergence signal: train/total_reward climbing; the critic's explained_variance rising (the
@@ -33,9 +42,11 @@
 
 import math
 
+from twinkle.metric import CompletionRewardMetric
+
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import offload_kwargs
+from swift.dev.builder.streaming import effective_colocate
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
@@ -51,17 +62,22 @@ from swift.dev.config import (
     TrainConfig,
     TunerConfig,
 )
-from swift.dev.recipe.batching import balance_lanes, balance_update
-from swift.dev.recipe.offload import sleep_for_rollout
-from swift.dev.recipe.ppo.assembly import build_ppo_driver, initialize_ppo_cluster, ppo_group_requests
+from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.recipe.batching import micro_batch_config_from
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import (
+    prepare_policy_batch,
+    save_value_checkpoint,
+    train_mini_batches,
+)
 from swift.dev.recipe.utils import (
     RolloutStepState,
     build_save_knobs,
     close_driver_preserving_error,
-    effective_colocate,
     finalize_rl_resources,
     initialize_rl_devices,
-    optimizer_batch_slices,
     prompt_rows_from_dataset,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
@@ -71,233 +87,206 @@ from swift.dev.recipe.utils import (
     snapshot_initial_adapter,
     stream_batch_size,
 )
-from twinkle.metric import CompletionRewardMetric
 # MEASURED: not run — FAIL: process exited during NCCL init (2026-11-24)
 
 
-def build_configs() -> dict:
+def build_configs() -> RecipeConfigs:
     """The run as typed Config objects -- the same knob values as ppo.sh."""
-    return {
-        'model_config': ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
-        'template_config': TemplateConfig(max_length=2048),
-        'dataset_config': DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#20000']),
-        'train_config': TrainConfig(
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+        template=TemplateConfig(max_length=2048),
+        dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#20000']),
+        train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-5, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
-        'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
-        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        'generation_config': GenerationConfig(temperature=0.7),
+        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        checkpoint=CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        generation=GenerationConfig(temperature=0.7),
         # THE ALGORITHM KNOBS: num_generations = samples per prompt (PPO has no group contract --
         # GAE scores each trajectory on its own); num_ppo_epochs = batch replays; cliprange /
         # cliprange_value = the policy / value clipping; gamma/lam = GAE discount/trace; kl_coef =
         # the per-token KL penalty against the reference (beta is not used by PPO).
-        'rl_config': RLConfig(
+        rl=RLConfig(
             rl_type='ppo', num_generations=2, num_ppo_epochs=4,
             cliprange=0.2, cliprange_value=0.2, gamma=1.0, lam=0.95, kl_coef=0.05,
             max_completion_length=512),
         # THE ROLLOUT KNOBS: colocate shares the trainer GPUs with the sampler (lower utilization
         # than GRPO here -- the critic also lives on these cards); parameter_sync_step publishes
         # the policy every N batches.
-        'rollout_config': RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm',
-                                        vllm_gpu_memory_utilization=0.4),
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.4),
         # THE REWARD CHANNEL: a MODEL id (not a rule) -- a frozen scorer on its own GPU group; the
         # critic's value head is initialized from this same base (first orm model id).
-        'reward_config': RewardConfig(orm=['Qwen/Qwen3.5-4B']),
-        'quantize_config': QuantizeConfig(),
-    }
+        reward=RewardConfig(orm=['Qwen/Qwen3.5-4B']),
+        quantize=QuantizeConfig(),
+    )
 
 
 def main() -> None:
-    cfg = build_configs()
-    model_config, template_config = cfg['model_config'], cfg['template_config']
-    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
-    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
-    rollout_config, rl_config = cfg['rollout_config'], cfg['rl_config']
-    reward_config, tuner_config = cfg['reward_config'], cfg['tuner_config']
-    logging_config, generation_config = cfg['logging_config'], cfg['generation_config']
-    quantize_config = cfg['quantize_config']
+    configs = build_configs()
+    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
+    checkpoint_config = configs.checkpoint
     output_dir = checkpoint_config.output_dir
     ga = train_config.gradient_accumulation_steps
+    # The same two derivations run_policy starts with: the estimator default (ppo -> gae, which is
+    # what builds the critic) and the replay count (PPO spells it num_ppo_epochs).
+    normalize_rl_type(rl_config)
+    repeats = policy_replay_count(rl_config)
 
-    # SEGMENT 1 -- PROMPTS.
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
+    # SEGMENT 1 -- PROMPTS: read the raw rows; the resource estimator below sizes device groups off
+    # the prompt lengths, and the prompt dataloader streams these messages to the rollout driver.
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
 
-    # SEGMENT 2 -- DEVICES: ppo_group_requests declares the frozen reward-model group(s); the critic
-    # shares the policy's 'model' group (policy and critic MUST slice_dp at the same data width).
+    # SEGMENT 2 -- DEVICES: validation, the template, twinkle initialize (Ray), and the device-group
+    # plan for every actor. group_requests declares the frozen reference group and the reward-MODEL
+    # group(s); the critic shares the policy's group.
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=reward_config, tuner_config=tuner_config, logging_config=logging_config,
-        quantize_config=quantize_config, megatron_config=None, moe_config=None,
-        output_dir=output_dir, prompt_rows=prompt_rows,
-        group_requests=(lambda: ppo_group_requests(
-            rl_config, reward_config, distributed_config, tuner_config)))
+        configs, output_dir=output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs))
 
     # BATCH GEOMETRY: num_ppo_epochs replays feed the budget (each rollout batch trains that many
-    # passes); the derivation is run_ppo's, kept visible.
-    dp_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size)
-    train_batch_size = train_config.per_device_train_batch_size * dp_size
+    # passes); the derivation is run_policy's, kept visible.
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train_config.per_device_train_batch_size * dp
     generation_batch_size = resolve_generation_batch_size(
         rollout_config.generation_batch_size, num_prompts=len(prompts),
-        num_generations=rl_config.num_generations, num_iterations=rl_config.num_ppo_epochs,
+        num_generations=rl_config.num_generations, num_iterations=repeats,
         train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
     colocate = effective_colocate(rollout_config, resource_plan)
     batch_size = stream_batch_size(
         colocate=colocate, generation_batch_size=generation_batch_size,
-        num_generations=max(1, rl_config.num_generations), train_batch_size=train_batch_size,
+        num_generations=rl_config.num_generations, train_batch_size=train_batch_size,
         gradient_accumulation_steps=ga)
-    num_train_epochs = math.ceil(train_config.num_train_epochs)
+    epochs = math.ceil(train_config.num_train_epochs)
     budget = rollout_step_budget(
         num_prompts=len(prompts), num_generations=rl_config.num_generations,
         train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
-        num_train_epochs=num_train_epochs, generation_batch_size=generation_batch_size,
-        num_iterations=rl_config.num_ppo_epochs, stream_batch_rows=batch_size)
+        num_train_epochs=epochs, generation_batch_size=generation_batch_size, num_iterations=repeats,
+        stream_batch_rows=batch_size)
     max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='ppo-example')
 
-    # SEGMENT 3 -- THE CLUSTER: every actor PPO trains with. model = policy; value_model = the
-    # trainable critic (seq_cls num_labels=1, LoRA head over the reward base); reference = frozen
-    # initial policy for the KL penalty (LoRA: the policy with its adapter disabled); orm_scorers =
-    # the frozen reward model; advantage = the GAE estimator handle; engine = weight publication.
-    cluster = initialize_ppo_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=reward_config, tuner_config=tuner_config, max_steps=max_steps,
-        batch_size=batch_size, quantize_config=quantize_config, megatron_config=None, moe_config=None,
-        generation_config=generation_config, resource_plan=resource_plan,
-        auxiliary_meshes=auxiliary_meshes)
+    # SEGMENT 3 -- THE CLUSTER: every actor PPO trains with. resources.model = the policy;
+    # resources.critic = the trainable critic (seq_cls num_labels=1, LoRA head over the reward base,
+    # built because the estimator is gae); resources.reference = the frozen initial policy for the KL
+    # penalty (LoRA: the policy with its adapter disabled); orm_scorers = the frozen reward model;
+    # resources.advantage = the GAE estimator handle; resources.engine = weight publication.
+    resources = build_policy_objects(
+        configs, template, max_steps=max_steps, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
+    critic = resources.critic
+    assert critic is not None, 'the gae estimator builds the critic'
 
-    # SEGMENT 4 -- DATALOADER + DRIVER + STEP CADENCE.
+    # SEGMENT 4 -- DATALOADER + DRIVER: the prompt stream feeds twinkle's StreamingDriver, which
+    # generates num_generations completions per prompt on the sampler and scores them with the reward
+    # model. batch_facts carries the light metadata (lengths, scores) -- the trajectories stay as
+    # references.
     dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    steps_per_batch = max(1, batch_size * max(1, rl_config.num_ppo_epochs) // (train_batch_size * ga))
-    driver = build_ppo_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config, reward_config=reward_config,
-        prompt_dataloader=dataloader, batch_size=batch_size, num_train_epochs=num_train_epochs,
-        max_steps=math.ceil(max_steps / steps_per_batch))
+        prompts, extras, seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
+    steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
+
+    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The reward aggregate is the
+    # RL-specific extra metric (train/total_reward is the convergence signal, not the loss).
     reward_metric = CompletionRewardMetric()
     state = RolloutStepState(
-        cluster.model, train_config, padding_free=template_config.padding_free,
+        resources.model, train_config, padding_free=configs.template.padding_free,
         dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
         output_dir=output_dir, save_steps=checkpoint_config.save_steps,
-        extra_metrics_fn=reward_metric.calculate, extra_metrics_granularity='iteration')
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+        extra_metrics_fn=reward_metric.calculate)
+    save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
                                   output_dir=output_dir)
 
     def save(name: str, is_final: bool = False) -> str:
         state.publish_state()
-        return save_training_step(cluster.model, state.handler, name, save_knobs,
-                                  consumed_train_samples=state.global_step, is_final=is_final)
+        path = save_training_step(
+            resources.model, state.handler, name, save_knobs, consumed_train_samples=state.global_step,
+            component_states={'training': {'micro_step': state.micro_step}}, is_final=is_final)
+        # The critic rides along in a step-aligned value_model dir inside the policy checkpoint, so a
+        # resume restores both at the same optimizer step.
+        save_value_checkpoint(
+            critic, path, checkpoint_config, state.global_step,
+            async_save=checkpoint_config.async_save and not is_final)
+        return path
 
-    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
+    snapshot_initial_adapter(resources.model, save_knobs.initial_adapter_dir)
 
-    # SEGMENT 5 -- THE VISIBLE LOOP.
-    temperature = float(cluster.sampling_params.get('temperature', 1.0))
-    micro_batch_size = max(1, train_batch_size // dp_size)
-    batching = {'micro_batch_size': micro_batch_size}
+    # SEGMENT 5 -- THE LOOP. The critic is a companion of the colocate handover: it lives on the
+    # trainer cards, so every weight publication offloads it first and every handover reloads it.
+    companions = (critic,)
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    # The model's micro-batching options in one place (micro_batch_size = per_device, the order, the
+    # dynamic-batching fields): prepare_policy_batch and train_mini_batches both take this dict.
+    batching = micro_batch_config_from(train_config)
     sync_every = rollout_config.parameter_sync_step
-    ref_shared = cluster.reference is cluster.model
     lent = False
 
-    def sync() -> None:
-        # WEIGHT PUBLICATION: push the policy weights to the sampler. Under colocate the sync wakes the
-        # sampler and takes the GPUs (the critic shares the trainer cards, so it is offloaded first; the sync
-        # itself leaves the policy offloaded).
+    def mark_lent() -> None:
         nonlocal lent
-        if cluster.colocate:
-            cluster.value_model.offload_to_cpu(**offload_kwargs(rollout_config))
-        cluster.engine.sync_weights()
-        lent = cluster.colocate
+        lent = True
+
+    def sync() -> None:
+        # WEIGHT PUBLICATION: offload the critic, then push the policy weights to the sampler. Under
+        # colocate the publication wakes the sampler and it takes the GPUs; the trainers stay
+        # offloaded until reclaim(). The critic never enters a publication -- the sampler only ever
+        # generates with the policy.
+        publish_policy(
+            resources.engine, rollout_config, colocate=resources.colocate,
+            companion_models=companions, on_lend=mark_lent)
 
     def reclaim() -> None:
-        # COLOCATE HANDOVER: sleep the sampler (offload its weights/KV), reload the trainer.
+        # COLOCATE HANDOVER: sleep the sampler (its weights and KV cache leave the GPUs), reload the
+        # policy and the critic for the update.
         nonlocal lent
         if lent:
-            sleep_for_rollout(cluster.sampler, rollout_config.sleep_level)
-            cluster.model.reload_to_gpu()
-            cluster.value_model.reload_to_gpu()
+            reclaim_training_devices(
+                resources.model, resources.sampler, rollout_config, companion_models=companions)
             lent = False
 
     batches = 0
     state.handler.on_train_begin()
     try:
         try:
-            sync()  # initial publication: the sampler must start from the policy's weights
-            for trajs, batch_facts in driver:
+            sync()  # INITIAL PUBLICATION: the sampler must start from the policy's weights (a
+            # resumed / LoRA-initialised policy differs from what the engine loaded).
+            for rows, facts in driver:
                 reclaim()
-                # NONEMPTY-RESPONSE RULE (in the worker, on the real rows): drop rows with no response
-                # tokens; the kept indices slice the row-aligned score column to what actually trains.
-                trajs, kept_facts = cluster.traj_filter.select(
-                    trajs, where=lambda traj: bool(traj.get('response_token_ids')))
-                if not trajs:
-                    raise RuntimeError('the pulled batch has no response tokens to train on.')
-                scores = [batch_facts['scores'][index] for index in kept_facts['indices']]
-                lengths = [p + r for p, r in zip(kept_facts.get('prompt_lengths') or (),
-                                                 kept_facts.get('response_lengths') or ())]
-                # DP LANE BALANCING: GAE is per-sample (no group contract), so whole rows may move
-                # freely across ranks; lane_restore puts results back into the caller's order (the
-                # critic's rank-local token mean is order-sensitive and trains the original order).
-                lane_trajs, lane_order, lane_restore = balance_lanes(
-                    state, trajs, lengths, group_size=1, micro_batch_kwargs=batching)
-                lane_scores = scores if lane_order is None else [scores[index] for index in lane_order]
-                # CRITIC VALUES + REFERENCE LOGPS: two whole-batch response-framed forwards. The
-                # reference logps are taken at the SAMPLING temperature (the ratio math compares
-                # T-scaled logps; a T=1 forward would skew every KL term).
-                values_out = cluster.value_model.forward_only(
-                    inputs=lane_trajs, output_frame='response', output_fields=('values',),
-                    task='value', **batching)
-                ref_out = cluster.reference.forward_only(
-                    inputs=lane_trajs, output_frame='response', output_fields=('logps',),
-                    temperature=temperature, **batching,
-                    **({'disable_lora': True} if ref_shared else {}))
-                # THE GAE CALL (the heart of PPO): token rewards = ORM score on the last token minus
-                # kl_coef * KL; GAE over the pre-update critic values (gamma/lam); the rows come back
-                # carrying advantages / returns / old_logps / old_values -- every anchor the clipped
-                # losses read. Swap gamma/lam/kl_coef in RLConfig to change the estimator's behavior.
-                trajs, gae_summary = cluster.advantage(
-                    lane_trajs, ref_out=ref_out, value_out=values_out, scores=lane_scores)
-                if lane_restore is not None:
-                    trajs = [trajs[position] for position in lane_restore]
+
+                # UPDATE STEP 1 -- SIGNAL LANES -> GAE: rows without response tokens are dropped
+                # first (the kept indices slice the score column to what actually trains); the rows
+                # are balanced across ranks (GAE is per-sample, so single rows may move; the critic
+                # trains the original order); the critic scores the lane once (task='value') and the
+                # frozen reference once with temperature-scaled logps (the ratio math compares
+                # T-scaled logps; a T=1 forward would skew every KL term); then THE GAE CALL: token
+                # rewards = ORM score on the last token minus kl_coef * KL, generalized over the
+                # pre-update critic values (gamma/lam). The rows come back carrying advantages /
+                # returns / old_logps / old_values -- every anchor the clipped losses read.
+                targets, lengths, summary, kept = prepare_policy_batch(
+                    resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
+
+                # UPDATE STEP 2 -- REWARD METRIC: the GAE estimator reports the reward totals it used
+                # in its summary (the critic's scores are not an ORM score column).
                 reward_metric.reset()
                 reward_metric.accumulate(
-                    rewards={'total': list(gae_summary.get('reward_totals') or ())},
-                    completion_lengths=list(kept_facts.get('response_lengths') or ()))
-                # TRAIN BOTH MODELS: num_ppo_epochs replays of the batch; each update steps the policy
-                # (clipped surrogate over advantages/old_logps) THEN the critic (clipped value loss over
-                # returns/old_values, task='value') within the SAME optimizer step. The anchors stay
-                # fixed across replays -- that is PPO's batch re-use.
-                total_samples = len(trajs) * max(1, rl_config.num_ppo_epochs)
-                for lo, hi in optimizer_batch_slices(total_samples, train_batch_size, ga):
-                    if state.reached_max() or state.should_stop():
-                        break
-                    indices = [index % len(trajs) for index in range(lo, hi)]
-                    update, balance_metrics = balance_update(
-                        state, [trajs[index] for index in indices], [lengths[index] for index in indices],
-                        micro_batch_kwargs=batching)
-                    state.micro_step += (hi - lo) // train_batch_size
-                    state.handler.on_step_begin()
-                    cluster.model.forward_backward(
-                        inputs=update, gradient_accumulation_steps=1, temperature=temperature, **batching)
-                    state.handler.on_pre_optimizer_step()
-                    cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm,
-                                                     gradient_accumulation_steps=1)
-                    # The critic trains the ORIGINAL order (its rank-local token mean is not
-                    # permutation-invariant, unlike the policy's seq-mean-token-mean loss).
-                    cluster.value_model.forward_backward(
-                        inputs=[trajs[index] for index in indices], gradient_accumulation_steps=1,
-                        task='value', **batching)
-                    cluster.value_model.clip_grad_and_step(max_grad_norm=state.max_grad_norm,
-                                                           gradient_accumulation_steps=1)
-                    state.handler.on_optimizer_step()
-                    state.record(extra_metrics=balance_metrics)
-                    state.step_tail(save=save)
-                # WEIGHT PUBLICATION every sync_every batches (the critic never enters a publish --
-                # the sampler only ever generates with the policy).
+                    rewards={'total': list(summary.get('reward_totals') or ())},
+                    completion_lengths=list(kept.get('response_lengths') or ()))
+
+                # UPDATE STEP 3 -- TRAIN BOTH MODELS: ``repeats`` (num_ppo_epochs) replays of the
+                # batch; each optimizer update steps the policy (clipped surrogate over
+                # advantages / old_logps) THEN the critic (clipped value loss over returns /
+                # old_values, task='value') within the SAME optimizer step. The anchors stay fixed
+                # across replays -- that is PPO's batch re-use.
+                train_mini_batches(
+                    state, rl_config, targets, lengths, train_batch_size=train_batch_size,
+                    temperature=temperature, repeats=repeats, batching_kwargs=batching,
+                    critic=critic, save=save)
+
+                # WEIGHT PUBLICATION every sync_every batches: push the updated policy weights to the
+                # sampler so the next rollouts are generated by the new policy (on-policy freshness).
                 batches += 1
                 if batches % sync_every == 0 and not (state.reached_max() or state.should_stop()):
                     sync()
@@ -305,17 +294,33 @@ def main() -> None:
                     break
         finally:
             # TEARDOWN in fixed order: close the driver first, then return the lent devices so the
-            # final save below finds the model resident; a cleanup error must not mask an in-flight
+            # final save below finds both models resident; a cleanup error must not mask an in-flight
             # training exception.
             state.stream_stats = close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()
-        save_final_checkpoint(cluster.model, save, enabled=True)
+        critic.wait_async_saves()
+        save_final_checkpoint(resources.model, save, enabled=True)
     finally:
+        # TEARDOWN: finalize_rl_resources closes the driver, the weight engine, the rollout, the
+        # models, the sampler and the tracker; the recipe's remaining actors (the frozen reference,
+        # the reward scorers, the estimator / trajectory workers) are handed to it by their close().
+        owned = (
+            ("reference", resources.reference),
+            ("advantage", resources.advantage),
+            *((f"orm_scorers[{index}]", scorer) for index, scorer in enumerate(resources.orm_scorers)),
+            ("traj_update", resources.traj_update),
+            ("traj_filter", resources.traj_filter),
+        )
         finalize_rl_resources(
-            state, cluster, remote_run=False, driver=driver, recipe='PPO-example',
-            finish=lambda: state.finish_rollout_metrics(stream_stats=state.stream_stats,
-                                                        status='loop_completed'))
+            state, model=resources.model, sampler=resources.sampler, engine=resources.engine,
+            rollout=resources.rollout, remote_run=False, driver=driver, recipe='PPO-example',
+            value_model=critic,
+            auxiliary_closers=[
+                (label, id(actor), close)
+                for label, actor in owned
+                if actor is not None and callable(close := getattr(actor, "close", None))
+            ])
     print(f'PPO finished: {state.global_step} optimizer steps; '
           f'last reward={state.history[-1].get("train/total_reward") if state.history else None}')
 

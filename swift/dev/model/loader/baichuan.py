@@ -20,6 +20,9 @@ class BaichuanM1Loader(ModelLoader):
     architectures = ["BaichuanM1ForCausalLM"]
     template = "baichuan_m1"
     requires = ["transformers>=4.48"]
+    # The checkpoint ships its own ``modeling_baichuan`` (the rotary embedding patched in
+    # ``build_model`` is read from it), so config / processor / model all load through remote code.
+    trust_remote_code = True
     models = [("baichuan-inc/Baichuan-M1-14B-Instruct", "baichuan-inc/Baichuan-M1-14B-Instruct")]
 
     def build_model(self, model_dir, config, processor, **kwargs):

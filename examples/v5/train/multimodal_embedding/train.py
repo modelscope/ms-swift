@@ -30,7 +30,8 @@ from swift.dev.config import (
     TrainConfig,
     TunerConfig,
 )
-from swift.dev.recipe.sft.assembly import build_supervised_objects
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
@@ -81,12 +82,14 @@ def main() -> None:
 
     # ASSEMBLY: configs -> objects in the recipe's locked order (twinkle initialize -> model ->
     # tuner -> loss -> optimizer -> dataset/dataloader); validation runs inside.
-    cluster = build_supervised_objects(
-        recipe='run_embedding', model_config=model_config, template_config=template_config,
-        dataset_config=dataset_config, train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, tuner_config=tuner_config, logging_config=logging_config,
-        quantize_config=quantize_config, configure_loss=objective, output_dir=output_dir,
-        task='embedding', configure_metric=configure_embedding_metric)
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_embedding', configure_loss=objective, output_dir=output_dir,
+        configure_metric=configure_embedding_metric),
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 

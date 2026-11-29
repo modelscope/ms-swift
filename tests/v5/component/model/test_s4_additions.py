@@ -93,12 +93,51 @@ def test_mamba_declares_its_version_gate():
     assert get_model_loader('mamba').requires == ['transformers>=4.39.0']
 
 
-@pytest.mark.parametrize('model_type', ['deepseek', 'chatglm4'])
+@pytest.mark.parametrize('model_type', ['deepseek', 'chatglm4', 'baichuan_m1'])
 def test_remote_code_families_declare_trust_remote_code(model_type):
     """S4-08: checkpoints whose code lives beside the config declare trust_remote_code; plain
-    families stay False so a user's --trust_remote_code decision is never silently overridden."""
+    families stay False so a user's --trust_remote_code decision is never silently overridden.
+    S06-1: ``baichuan_m1`` reads its rotary embedding out of the checkpoint's own module and did not."""
     assert get_model_loader(model_type).trust_remote_code is True
     assert get_model_loader('qwen2').trust_remote_code is False
+
+
+def test_dynamic_module_loaders_declare_trust_remote_code():
+    """S06-1 (exhaustive half): every ``@register_model`` class that calls ``get_class_from_dynamic_module``
+    executes the checkpoint's own code, so it must declare ``trust_remote_code = True`` -- the base then
+    defaults the flag on for its config / processor / model loads.
+
+    Kills: a new remote-code family registered without the declaration. Reverse: delete the line from
+    ``baichuan.py`` -> the single flagged family carries ``None`` and the assertion fails.
+    """
+    import ast
+    import pathlib
+
+    import swift.dev.model.loader as loader_pkg
+
+    flagged = []
+    for path in sorted(pathlib.Path(loader_pkg.__file__).parent.glob('*.py')):
+        for cls in (n for n in ast.parse(path.read_text()).body if isinstance(n, ast.ClassDef)):
+            registered = any(
+                isinstance(d, ast.Name) and d.id == 'register_model'
+                or isinstance(d, ast.Attribute) and d.attr == 'register_model' for d in cls.decorator_list)
+            # ``get_class_from_dynamic_module(...)`` however it is spelled: a bare name, or ``transformers.``/
+            # ``swift.dev.utils.`` in front of it
+            uses_dynamic_module = any(
+                isinstance(n, ast.Call) and (
+                    isinstance(n.func, ast.Name) and n.func.id == 'get_class_from_dynamic_module'
+                    or isinstance(n.func, ast.Attribute) and n.func.attr == 'get_class_from_dynamic_module')
+                for n in ast.walk(cls))
+            if not (registered and uses_dynamic_module):
+                continue
+            declared = [
+                n.value.value if isinstance(n.value, ast.Constant) else getattr(n.value, 'value', None)
+                for n in cls.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == 'trust_remote_code' for t in n.targets)]
+            flagged.append((path.stem, cls.name, declared[0] if declared else None))
+    assert flagged, 'no loader loads remote code dynamically any more: this test lost its subject'
+    assert ('baichuan', 'BaichuanM1Loader', True) in flagged, flagged
+    assert all(trust is True for *_, trust in flagged), flagged
 
 
 @pytest.mark.parametrize(('model_type', 'expected'), [('qwen2', None), ('deepseek', True)])

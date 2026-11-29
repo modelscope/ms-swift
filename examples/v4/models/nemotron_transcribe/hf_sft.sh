@@ -5,7 +5,7 @@ export USE_SWIFT_V5=0
 # pip install mamba-ssm causal-conv1d>=1.2.0
 #
 # FLEURS Cantonese is downloaded from ModelScope. Evaluate the base model first:
-# python examples/models/nemotron_transcribe/evaluate_fleurs.py \
+# python examples/v4/models/nemotron_transcribe/evaluate_fleurs.py \
 #   --model ${MODEL:-nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B} \
 #   --output baseline.jsonl
 # Then run the same command on the exported adapter/merged checkpoint.

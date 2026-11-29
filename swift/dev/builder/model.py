@@ -485,6 +485,14 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
     return DeviceMesh.from_sizes(world_size=world, dp_size=world, ulysses_size=sequence_parallel_size)
 
 
+#: ModelConfig fields the remote CLIENT itself reads: the served model's id, the family key that picks
+#: the readout head, and num_labels for seq_cls / reranker. Every other field (dtype, context length,
+#: attention impl, rope scaling, added tokens, initial weights, ...) describes the server's build and
+#: would never reach the engine from here; build_model refuses it instead of dropping it silently.
+#: Declared as the consumed set, so a field added to ModelConfig is covered without touching this.
+_REMOTE_CLIENT_MODEL_FIELDS = frozenset({'model', 'model_type', 'num_labels'})
+
+
 def build_model(
     model_config: ModelConfig,
     distributed_config: DistributedConfig,
@@ -519,6 +527,13 @@ def build_model(
         from .remote import build_remote_model
         from swift.dev.config.validate import _changed_fields
 
+        every_model_field = {f.name for f in dataclasses.fields(ModelConfig)}
+        server_owned = sorted((every_model_field - _REMOTE_CLIENT_MODEL_FIELDS).intersection(_changed_fields(model_config)))
+        if server_owned:
+            raise ValueError(
+                f'--mode remote ignores {server_owned} of the model config: the server owns the served '
+                f'model (everything but {sorted(_REMOTE_CLIENT_MODEL_FIELDS)}). Configure them on the '
+                'server deployment, or run mode=local/ray.')
         if quantize_config is not None and quantize_config.quant_method is None:
             quantize_config = None
         for name, value in (('quantize_config', quantize_config),
