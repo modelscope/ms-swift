@@ -1,9 +1,9 @@
 ---
-title: Docker 镜像
+title: 🐳 Docker 镜像
 description: 使用 ModelScope 镜像准备 CUDA，训练与服务环境。
 ---
 
-## 镜像来源
+## 📦 镜像来源
 
 SWIFT 镜像由 ModelScope 仓库的 [docker 目录](https://github.com/modelscope/modelscope/tree/master/docker) 构建，`build_image.py` 负责拼接标签，Dockerfile 按平台拆分：`Dockerfile.ubuntu` / `Dockerfile.ubuntu_base` 为 NVIDIA GPU 基础镜像，`Dockerfile.amd`，`ascend/`，`Metax/` 分别对应 AMD，昇腾，沐曦。镜像预装 CUDA，PyTorch，vLLM，ModelScope 与 SWIFT，标签依次包含这些组件的版本。
 
@@ -16,7 +16,7 @@ modelscope-registry.cn-beijing.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu
 modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu22.04-cuda13.0.3-py312-torch2.14.0-vllm0.33.0-modelscope1.40.3-swift5.0.0
 ```
 
-## 启动容器
+## 📦 启动容器
 
 宿主机应安装 NVIDIA 驱动，Docker 和 NVIDIA Container Toolkit。下面将模型缓存与训练输出挂载到宿主机目录：
 
@@ -33,7 +33,7 @@ docker run --gpus all --ipc=host -it \
 
 镜像已自带 SWIFT 及相关依赖，直接运行[快速启动](./quick-start.mdx)的 SFT 或 GRPO 示例。采样器，数学奖励及其他任务依赖按对应示例安装。
 
-## 主要软件包
+## 📦 主要软件包
 
 | 软件 | 版本 |
 |---|---|

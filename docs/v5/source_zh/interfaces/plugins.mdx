@@ -1,5 +1,5 @@
 ---
-title: 插件
+title: 🔌 插件
 description: 奖励，过程奖励分段，回调，参数分组，工具，harness，采样器，模型，对话模板，Agent 模板，数据集，格式转换器，存储格式，loss_scale 策略与 loss 的注册与加载方式。
 ---
 
@@ -7,7 +7,7 @@ description: 奖励，过程奖励分段，回调，参数分组，工具，harn
 
 加载顺序是：`--external_plugins` 导入 Python 文件并执行其中的注册 → Config 用注册名选择 → builder 构造对象或可序列化规则 → recipe 使用组件。Ray worker 启动时会重新导入已配置的外部源；多机运行时，每台机器都必须能访问插件代码及其依赖。
 
-## 扩展点一览
+## 🧩 扩展点一览
 
 所有扩展点都在同一个 `--external_plugins` 文件里注册，区别只在用哪张注册表：前七个用 `PluginRegistry.register(kind, name)`，其余用各自的注册函数或映射表。
 
@@ -31,7 +31,7 @@ description: 奖励，过程奖励分段，回调，参数分组，工具，harn
 
 以下名字表是固定的，不能通过插件扩展：optimizer（`--optim`），lr_scheduler（`--lr_scheduler`），tuner（`--tuner`），量化方法（`--quant_method`）和评测指标。optimizer 的参数分组可以通过 `param_groups` 插件改。
 
-## 自定义奖励
+## 🏅 自定义奖励
 
 奖励规则是 `RewardRule` 子类。`__call__` 接收轨迹列表，返回与输入等长，同顺序的分数列表；每个轨迹是一个字典，`self.completion(t)` 取回复文本，`self.column(t, 'solution')` 取数据集的额外列。字段结构见[自定义数据集](./custom-dataset.mdx)。
 
@@ -95,7 +95,7 @@ CUDA_VISIBLE_DEVICES=0,1 swift rl \
 | `soft_overlong` | 在惩罚区间内给线性负奖励，超过上限固定为 -1 | `response_token_ids`；`soft_max_length`，`soft_cache_length` |
 | `code_execution` | 执行回复中的代码，得分为通过的测试用例比例 | `test_cases` + `language`，或 `verification_info`；`code_language`，`code_timeout`，`code_max_concurrency`，`code_memory_limit_gb`，`code_sandbox_template` |
 
-## 过程奖励分段
+## 🏅 过程奖励分段
 
 过程奖励模型（PRM）按步骤打分，`prm_scorer` 决定轨迹在哪里切分步骤。`build()` 返回 `(sample, traj) -> bool` 的判断函数，返回 `True` 表示该位置结束一个步骤；返回 `None` 表示不分段。
 
@@ -132,7 +132,7 @@ class StepFormat(RewardRule):
 
 分段只决定何时对中间轨迹评分，不代替 PRM 模型；PRM 模型同样由 `--prm` 传入。
 
-## 训练回调
+## 🧩 训练回调
 
 回调是 `TrainCallback` 子类，只覆盖需要的事件，其余保持默认空实现。加入同一个插件文件：
 
@@ -174,7 +174,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 内置回调：`early_stop` 在监控指标连续若干次评估没有提升后停止训练；`perf_log` 按 `logging_steps` 窗口记录吞吐；`graceful_exit` 把 SIGTERM/SIGINT 变成完成当前 step，保存 checkpoint 后退出。签名以 [callbacks/base.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/callback/base.py) 为准。
 
-## Optimizer 参数分组
+## 🧩 Optimizer 参数分组
 
 ```python
 from swift.dev.builder.optimizer_plugins import ParamGroupsPlugin
@@ -189,7 +189,7 @@ class NoDecayEmbeddings(ParamGroupsPlugin):
 
 通过 `--param_groups_plugins no_decay_embeddings` 选择。插件返回可序列化规则，不读取 driver 代理上的模型参数；twinkle 在持有真实模型的 worker 上匹配参数。内置的多模态分组和 LoRA+ 规则先匹配，第一条匹配的规则生效，因此插件只会认领内置规则没有匹配到的参数。规则语法见 [build_param_groups_spec](https://github.com/modelscope/ms-swift/blob/main/swift/dev/builder/optimizer.py)。
 
-## 工具与 harness
+## 🧩 工具与 harness
 
 `ToolPlugin.build()` 返回 twinkle `Tool` 实例列表，每个 episode 可调用，rollout 按 episode 复制。`--tools sandbox` 使用沙箱环境自己的 `run_command`，`write_file`，`read_file`，并绑定到每个 episode 的 session，不从全局共享工作目录执行模型生成的命令。
 
@@ -216,11 +216,11 @@ class MyAgent(HarnessPlugin):
         return MyCliAgent(...)
 ```
 
-## 采样器
+## 🧩 采样器
 
 `--sampler` 选择推理与 rollout 的采样引擎：`vllm`，`sglang`，`transformers`（别名 `pt`），以及`openai`：不启动本地服务，直接使用标准 OpenAI 服务的地址（见[命令行参数](./cli.mdx)）。自定义采样器继承 `Sampler`类，以源文件路径或类传入，例如 `--sampler ./my_sampler.py`；引擎参数经 `--engine_kwargs` 原样传入。`sampler` kind 在首次解析时才声明，插件文件导入时它还不存在，所以自定义采样器不要用 `@PluginRegistry.register('sampler', ...)`，直接传路径。
 
-## loss
+## 🧮 loss
 
 `--loss` 对预训练，SFT，Embedding，Reranker，决策四类监督任务生效；序列分类和在线 RL 不设 `--loss`，前者由 `problem_type` 决定目标，后者由 `--rl_type` 决定。各任务的内置名：
 
@@ -263,7 +263,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 `register_loss` 同时把类挂到 `twinkle.loss` 命名空间，所以 `--mode ray` 的 worker 重新导入插件后能按类名解析到它；`--mode remote` 时服务端也必须能导入同一插件文件。
 
-## 自定义 loss_scale 策略
+## 🧮 自定义 loss_scale 策略
 
 loss_scale 决定每个 token 的损失权重，详见[自定义数据集](./custom-dataset.mdx#监督微调)。策略是 `LossScale` 子类，`get_loss_scale(context, **kwargs)` 把一段回复文本拆成若干片段并返回各片段的权重：
 
@@ -284,7 +284,7 @@ loss_scale_map['keyword'] = KeywordLossScale
 
 通过 `--loss_scale keyword` 使用，也可以与基础策略和其他策略用 `+` 串联，例如 `last_round+hermes+keyword`，各策略依次处理前一个的输出，权重相乘。内置策略：`base`，`ignore_empty_think`，`react`，`hermes`，`qwen`，`agentflan`，`alpha_umi`。
 
-## Agent 模板
+## 📝 Agent 模板
 
 Agent 模板把 `tools`，`tool_call`，`tool_response` 消息渲染成模型自己的工具调用格式，`--agent_template` 选择；不设置时用模型 `TemplateMeta` 声明的默认值。自定义模板是 `BaseAgentTemplate` 子类：`_format_tools` 把 tools 与 system 合成完整 system，`_format_tool_calls` 把连续 `tool_call` 渲染为 assistant 文本，`_format_tool_responses` 渲染工具返回，`get_toolcall` 从模型输出解析工具名和参数（推理与部署用）。注册即写入映射表：
 
@@ -301,7 +301,7 @@ agent_template_map['my_agent'] = MyAgentTemplate
 
 内置名：`react_en`，`react_zh`，`qwen_en`，`qwen_zh`，`qwen_en_parallel`，`qwen_zh_parallel`，`qwen3_coder`，`qwen3`，`qwen3_5`，`hermes`，`hunyuan_hermes`，`hy_v3`，`hy_v3_preview`，`toolbench`，`chatglm4`，`glm4`，`glm4_5`，`glm4_7`，`glm5_1`，`glm_ocr`，`llama3`，`llama4`，`deepseek_v3_1`，`deepseek_v4`，`minimax_m2`，`minimax_m3`，`seed_oss`，`gemma4`，`react_grpo`，`mistral`，`youtu`，`kimi_k25`，`kimi_k3`，`minicpm5`。
 
-## 数据格式转换器与存储格式
+## 📚 数据格式转换器与存储格式
 
 格式转换器按列名识别原始数据并改写为标准 `messages`。`@register_format` 装饰的 `FormatConverter` 子类声明 `format_name` 与检测优先级 `priority`，实现 `detect(columns)` 与 `convert(row)`；在 `DatasetLoader` 子类上设 `format_name` 固定使用它，否则按优先级自动检测。内置与识别规则见[自定义数据集](./custom-dataset.mdx)。
 
@@ -323,7 +323,7 @@ class MyStorage(DatasetStorage):
         ...
 ```
 
-## 模型与对话模板
+## 📝 模型与对话模板
 
 自定义模型家族是 `@register_model` 装饰的 `ModelLoader` 子类，在类上声明 `model_type`，覆盖的 checkpoint `models`，使用的模板 `template` 和 transformers 类 `model_cls`；AutoModel 路径不够时覆盖 `build_config`，`build_processor`，`build_model`。自定义对话模板用 `register_template` 注册 `TemplateMeta`，`prefix`，`prompt`，`chat_sep` 描述对话格式。模型与模板都要在 `swift.model` 和 `swift.dev.template` 两个注册表各注册一次，两者互不派生。完整示例见 [examples/v5/train/custom/model_template](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/custom/model_template)：
 
@@ -371,7 +371,7 @@ swift sft --model Qwen/Qwen2.5-0.5B-Instruct \
     --output_dir output/custom-model
 ```
 
-## 加载与复用
+## 🧩 加载与复用
 
 `--external_plugins` 接受本地 `.py` 文件，本地目录以及 `hf://` / `ms://` 插件 id，目录和远端源的解析由 twinkle 的 `load_module` 统一完成，SWIFT 不另建加载器。插件导入会执行代码，只加载可信来源并固定版本。
 

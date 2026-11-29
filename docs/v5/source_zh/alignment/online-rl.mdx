@@ -1,5 +1,5 @@
 ---
-title: 在线学习
+title: 🎯 在线学习
 description: 使用 GRPO 完成采样，奖励与策略更新，配置共卡，分离式采样和异步训练。
 ---
 
@@ -7,7 +7,7 @@ description: 使用 GRPO 完成采样，奖励与策略更新，配置共卡，�
 
 SWIFT 提供 GRPO，PPO，RFT 及 GKD/OPSD/MOPD 等在线训练流程。本文以 GRPO 数学任务为例，介绍数据准备，奖励函数，训练命令和采样调度。
 
-## GRPO 原理
+## 🎯 GRPO 原理
 
 GRPO（Group Relative Policy Optimization）对同一个 prompt 采样多个回答，通过组内奖励的相对差异估计 advantage，不需要额外训练 value model。
 
@@ -42,7 +42,7 @@ A_i = (R_i - mean(R)) / (std(R) + ε)
 
 如果同组回答奖励完全相同，组相对 advantage 为零，这组数据没有奖励区分带来的学习信号。因此，奖励设计，问题难度和回答多样性会直接影响训练效果。
 
-## 环境安装
+## 📦 环境安装
 
 先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT。在线训练还需安装采样与奖励依赖：
 
@@ -54,7 +54,7 @@ vLLM 负责在线生成采样，Ray 随 twinkle 自动安装；math-verify 用�
 
 本地在线训练使用 Ray 管理训练器与采样器。`--mode remote` 则连接已部署的 twinkle-server，由服务端管理模型资源；本文命令使用本地 Ray，不需要单独启动旧版 v4 rollout server。
 
-## 数据准备
+## 📚 数据准备
 
 GRPO 至少需要 prompt；奖励函数需要的参考答案，测试用例等字段应随数据一起提供。数学正确性奖励 `accuracy` 默认读取 `solution`。
 
@@ -89,9 +89,9 @@ with open('prompts.jsonl', 'w', encoding='utf-8') as f:
 
 下面的训练命令使用这个 `prompts.jsonl`。已有自定义数据时，可跳过下载和转换，只需保证奖励函数能读取对应的参考字段。
 
-## 训练样例
+## 💡 训练样例
 
-### 双卡分离式采样
+### 🎲 双卡分离式采样
 
 本例使用 LoRA，训练器和 vLLM 采样器各使用一张 GPU：
 
@@ -164,7 +164,7 @@ swift rl \
 
 一个生成 batch 可以供多次优化器更新使用，`generation_batch_size` 不等于训练 batch size。省略它时，框架根据训练 batch，梯度累积，`num_generations` 和 `num_iterations` 推导生成批量；初次调整资源时建议显式设置。
 
-### 单卡共卡
+### 🏋️ 单卡共卡
 
 只有一张 GPU 时，可以将上面的命令改为单卡，并替换或添加以下参数：
 
@@ -191,9 +191,9 @@ CUDA_VISIBLE_DEVICES=0
 
 本地 CLI 默认采用 `disaggregated`。显式指定 `colocate` 后，采样器的并行规模不能超过训练器拥有的 GPU 数。
 
-## 奖励函数
+## 🏅 奖励函数
 
-### 内置奖励与模型奖励
+### 🏅 内置奖励与模型奖励
 
 `--orm accuracy` 适用于有参考答案的数学任务。其他注册奖励包括 `repetition`，`soft_overlong` 和 `code_execution`；它们各有数据和参数要求，仅替换奖励名称不等于完成配置。例如代码执行奖励需要数据中的测试用例以及相应的执行环境。
 
@@ -201,7 +201,7 @@ CUDA_VISIBLE_DEVICES=0
 
 GRPO 还可使用 `--prm` 过程奖励通道。它对回答的中间步骤打分，并通过 `--prm_orm_mix` 与结果奖励融合；需要另外配置步骤划分和适用的打分器。
 
-### 自定义奖励
+### 🏅 自定义奖励
 
 将以下代码保存为 `my_reward.py`：
 
@@ -230,7 +230,7 @@ class LengthBonus(RewardRule):
 
 上面的长度奖励仅用于演示接口，长度不等于正确性。使用多个奖励时，应检查各通道的量纲，权重和实际输出，防止模型通过无意义的冗长回答获取高分。插件是可执行 Python 代码，只加载可信文件。
 
-## 同步与异步训练
+## ⏱️ 同步与异步训练
 
 GPU 放置与同步程度分别由 `sampler_mode` 和 `async_mode` 控制：
 
@@ -264,7 +264,7 @@ GPU 放置与同步程度分别由 `sampler_mode` 和 `async_mode` 控制：
 - GKD/OPSD/MOPD 的异步训练要求 `lmbda=1`，并使用 `one_step_off`；RFT 不使用这套异步设置。
 - `--async_generate` 为旧参数名，新配置使用 `--async_mode`。
 
-## 观察结果与保存
+## 📉 观察结果与保存
 
 重点观察：
 
@@ -287,7 +287,7 @@ checkpoint 由 `save_steps`，`save_total_limit` 控制，正常结束时保存 
 | 训练或生成显存不足 | 分别检查训练 micro-batch/编码长度和采样并发/生成长度/KV cache 预算。 |
 | 异步配置被拒绝 | 是否为分离式采样，GRPO 是否配置 off-policy 校正，是否启用互斥功能。 |
 
-## 其他在线训练流程
+## 🎯 其他在线训练流程
 
 | `rl_type` | 用途 |
 |---|---|

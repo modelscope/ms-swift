@@ -1,52 +1,46 @@
 ---
-title: 支持的模型和数据集
+title: 🤖 支持的模型和数据集
 description: 选择模型与数据来源，理解模型类型，模板和任务的对应关系。
 ---
 
-## 模型
+## 🤖 模型
 
 ms-swift 支持纯文本大模型，多模态大模型和任务专用模型的训练，推理与部署。模型家族包括 Qwen，DeepSeek，Llama，InternLM，GLM 等；多模态模型可以处理文本，图像，视频或音频，具体输入取决于模型自身的能力。
 
-使用其他模型进行训练时，修改 `--model`。模型可以是 ModelScope / Hugging Face 的模型 ID，也可以是本地模型目录。
+使用其他模型进行训练时，修改 `--model`。模型可以是 ModelScope / Hugging Face 的模型 ID，也可以是本地模型目录：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift infer \
+CUDA_VISIBLE_DEVICES=0 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --model_type qwen3_5 \
-    --template qwen3_5 \
-    --sampler transformers \
-    --torch_dtype bfloat16 \
-    --attn_impl flash_attention_2 \
-    --max_new_tokens 512
+    --dataset 'swift/self-cognition#600' \
+    --max_length 2048 \
+    --output_dir output/sft
 ```
 
-### 模型 / 任务与模板
+### 🤖 模型 / 任务与模板
 
 - `model`：模型权重的 ID 或本地路径。
-- `model_type`：SWIFT 的模型家族标识，决定加载和适配方式。通常可自动识别；本地自定义目录或歧义模型可以显式指定。
-- `template`：对话编码模板，决定角色，分隔符，工具调用和多模态输入的编码。
+- `model_type`：SWIFT 的模型家族标识，决定加载和适配方式。通常按模型 ID 自动识别；本地自定义目录或歧义模型可以显式指定。
+- `template`：对话编码模板，决定角色，分隔符，工具调用和多模态输入的编码，同样默认自动识别。
 - `task_type`：任务类型，如 `causal_lm`，`seq_cls`，`embedding`，`reranker`，`generative_reranker`，`decision`。
 
-模型名称，Transformers config 的 `model_type` 和 SWIFT 注册名不应混用。例如本文模型的 SWIFT 注册名与模板名均为 `qwen3_5`。任务专用模型须使用相应任务及输入格式，不能仅改名称就当作普通对话模型使用。
+需要显式指定时，在上面的命令中追加 `--model_type qwen3_5 --template qwen3_5`。模型名称，Transformers config 的 `model_type` 和 SWIFT 注册名不应混用，例如本文模型的 SWIFT 注册名与模板名均为 `qwen3_5`。任务专用模型须使用相应任务及输入格式，不能仅改名称就当作普通对话模型使用。
 
-### 下载来源
+### 🤖 下载来源
 
-默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 时，指定 `--use_hf true`：
+默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 时，在同一条训练命令上指定 `--use_hf true`，模型 ID 与数据集 ID 随之按 Hugging Face 解析：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift infer \
+CUDA_VISIBLE_DEVICES=0 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --sampler transformers \
-    --use_hf true \
-    --max_new_tokens 512
+    --dataset <Hugging Face 数据集 ID> \
+    --use_hf true
 ```
 
-SWIFT CLI 的 `--model` 使用不带 scheme 的 ID。`ms://`，`hf://` 是 twinkle 某些 API 的资源表示方式，不应加在这条 CLI 参数前。
-
-缓存和下载由对应 hub 管理。ModelScope 缓存可通过 `MODELSCOPE_CACHE` 配置；本地已有权重时直接传入模型目录。
+缓存和下载由对应 hub 管理。ModelScope 缓存可通过 `MODELSCOPE_CACHE` 配置；本地已有权重时直接传入模型目录。CLI 的 `--model` 使用不带 scheme 的 ID；`ms://`，`hf://` 是 twinkle 某些 API 的资源表示方式，不写在这条参数前。
 
 {/* BEGIN AUTO-GENERATED: models */}
-### 模型列表
+### 🤖 模型列表
 
 共 247 个模型系列，976 个模型，其中 292 个支持 Megatron 训练。
 
@@ -59,7 +53,7 @@ SWIFT CLI 的 `--model` 使用不带 scheme 的 ID。`ms://`，`hf://` 是 twink
 - Tags: 模型的 tags（取值见文末的 Tags 说明）
 - HF Model ID: HuggingFace 模型 id（链接）
 
-#### 大语言模型 (587)
+#### 📄 大语言模型 (587)
 
 | Model ID | Model Type | Default Template | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | -------- | ---------------- | ---- | ----------- |
@@ -651,7 +645,7 @@ SWIFT CLI 的 `--model` 使用不带 scheme 的 ID。`ms://`，`hf://` 是 twink
 |[Fengshenbang/Ziya2-13B-Base](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Base)|ziya|ziya|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Base](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Base)|
 |[Fengshenbang/Ziya2-13B-Chat](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Chat)|ziya|ziya|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Chat](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Chat)|
 
-#### 多模态大模型 (389)
+#### 🖼️ 多模态大模型 (389)
 
 | Model ID | Model Type | Default Template | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | -------- | ---------------- | ---- | ----------- |
@@ -1046,7 +1040,7 @@ SWIFT CLI 的 `--model` 使用不带 scheme 的 ID。`ms://`，`hf://` 是 twink
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
 {/* END AUTO-GENERATED: models */}
 
-## 数据集
+## 📚 数据集
 
 SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用数据集。内置 ID 和预处理定义见[数据集注册表](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset)。
 
@@ -1062,7 +1056,7 @@ SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用�
 
 `#600` 表示采样 600 条数据，不是训练步数。`--val_dataset` 指定验证数据；没有单独验证集时可用 `--split_dataset_ratio` 从训练数据中划分。
 
-### 示例数据
+### 📚 示例数据
 
 | 数据 | 用途 | 输入与目标 |
 | --- | --- | --- |
@@ -1073,7 +1067,7 @@ SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用�
 `--model_name`，`--model_author` 只在相关数据预处理读取这些字段时生效。它们不会自动修改所有数据中的回答。
 
 {/* BEGIN AUTO-GENERATED: datasets */}
-### 数据集列表
+### 📚 数据集列表
 
 共 216 个数据集。
 
@@ -1306,14 +1300,14 @@ SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用�
 {/* END AUTO-GENERATED: datasets */}
 
 {/* BEGIN AUTO-GENERATED: tags */}
-### Tags 说明
+### 📚 Tags 说明
 
 `tags` 取自受控词表（单一真源：`swift/dev/utils/tags.py`）。注册模型或数据集时使用词表之外的 tag 会直接报错，因此下表列出的即当前允许的全部 tag：
 
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
 
-## 自定义格式
+## 📚 自定义格式
 
 自定义数据集的接入方法有三种，对预处理函数的控制能力逐渐加强，但接入难度逐步增加：
 
@@ -1337,7 +1331,7 @@ SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用�
 
 完整格式，列映射与注册示例见[自定义数据集](../interfaces/custom-dataset.mdx)，模板参数见[模板](../interfaces/template.mdx)。
 
-## 使用建议
+## 📖 使用建议
 
 - 模型必须具有任务需要的输入模态和输出头；模型支持视觉不意味着纯文本训练需要插入占位图片。
 - 先固定模型，模板与数据预处理，再改变采样器或并行策略；它们属于不同配置维度。

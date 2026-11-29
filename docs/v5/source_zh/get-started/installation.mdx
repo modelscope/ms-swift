@@ -1,11 +1,11 @@
 ---
-title: 环境安装与硬件支持
+title: 📦 环境安装与硬件支持
 description: 按训练，服务端和客户端场景安装 SWIFT，查看镜像，支持的硬件与运行环境版本。
 ---
 
-## Wheel 包安装
+## 📦 Wheel 包安装
 
-### 本地训练
+### 🏋️ 本地训练
 
 ```bash
 pip install 'ms-swift>=5.0.0'
@@ -19,7 +19,7 @@ pip install uv
 uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 ```
 
-### 部署SaaS化训练服务
+### 🌐 部署SaaS化训练服务
 
 ![ms-swift 与 twinkle 的依赖关系](../../assets/package-dependencies.zh.svg)
 
@@ -31,7 +31,7 @@ pip install twinkle-server ms-swift>=5.0.0
 
 完整部署步骤见[远程训练与 twinkle-server](../interfaces/server-client.mdx)。
 
-### 客户端远程训练
+### 📡 客户端远程训练
 
 在提交训练任务的机器上安装，客户端不需要本地 GPU：
 
@@ -42,7 +42,7 @@ pip install twinkle-client
 pip install ms-swift>=5.0.0
 ```
 
-## 源码安装
+## 📦 源码安装
 
 使用开发分支或需要修改代码时，克隆仓库后在同一个 Python 环境中安装：
 
@@ -53,7 +53,7 @@ pip install -e .
 uv pip install -e . --torch-backend=auto  # 使用 uv
 ```
 
-## 支持的硬件
+## 🧰 支持的硬件
 
 | 硬件 | 说明 | 参考 |
 |---|---|---|
@@ -67,7 +67,7 @@ uv pip install -e . --torch-backend=auto  # 使用 uv
 | CPU | 可用于兼容模型的本地推理或小规模训练 | — |
 
 
-## 支持的模型框架
+## ✅ 支持的模型框架
 
 前三种由 `--backend` 选择，不填即 transformers；sentence_transformers 没有开关，只在 `embedding` 任务下自动选中。
 
@@ -83,11 +83,11 @@ uv pip install -e . --torch-backend=auto  # 使用 uv
 
 unsloth 不支持训练中评估。
 
-## 支持的采样器
+## ✅ 支持的采样器
 
 采样器后端有 `vllm`，`sglang`，`transformers` 三种。下表只列 swift 侧的限制，模型能否运行还取决于引擎本身是否支持。
 
-### 任务类型
+### ✅ 任务类型
 
 | 任务类型 | vllm | sglang | transformers |
 |---|---|---|---|
@@ -96,7 +96,7 @@ unsloth 不支持训练中评估。
 | `embedding`，`seq_cls`，`reranker` | 支持 | 支持 | 不支持 |
 | `decision` | 不支持 | 仅 `kev`，`clef`，不支持 `--adapters` | 不支持 |
 
-### 训练支持
+### ✅ 训练支持
 
 | 能力 | vllm | sglang | transformers |
 |---|---|---|---|

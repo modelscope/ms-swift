@@ -1,5 +1,5 @@
 ---
-title: 组件与 MP 分离
+title: 🧩 组件与 MP 分离
 description: 理解 Mechanism / Policy separation，代码组件与 TrainBench 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
 ---
 
@@ -13,7 +13,7 @@ SWIFT 的命令行不是唯一使用入口。用户可以直接调用训练 reci
 
 蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 SWIFT 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
 
-## 原理与边界
+## 📐 原理与边界
 
 同一个训练流程包含两类不同的问题：
 
@@ -46,7 +46,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 分离的目的不是免除算法作者对分布式约束的理解，而是避免在每个算法中重复实现 Ray actor，GPU 放置和权重传输。
 
-## 组件
+## 🧩 组件
 
 组件分两类。代码组件是 Python 对象，在脚本里直接构建与调用；TrainBench 拖拽组件是画布上的节点，每个节点对应一个代码组件或一段 recipe 逻辑，通过连线将输出端口连接到下游节点的输入端口。两类组件的输入输出一致，画布保存后也可以导出为代码。
 
@@ -66,7 +66,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | `dataset_meta` | [DatasetMeta](https://github.com/modelscope/twinkle/blob/main/src/twinkle/dataset/base.py)，dataclass | `dataset_id`（`ms://`，`hf://` 标识或本地路径），`subset_name`，`split`，`data_slice`，`data`（内存中的行列表或列 dict） | 数据集描述，`Dataset` 的构造参数 |
 | `then` / `after` / `source` | 无载荷 | 无 | TrainBench 控制端口：表示前序节点已完成；`source` 是常驻游标的控制句柄，连接该端口不触发取数 |
 
-### 代码组件
+### 🧩 代码组件
 
 | 类别 | 组件 | 接口 | 作用 | 输入 | 输出 |
 |---|---|---|---|---|---|
@@ -93,7 +93,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | 算法 | Reward | `__call__(trajectories, **kwargs)` | 规则评分函数，内置 math，format，gsm8k 等；自定义时继承 `RewardRule`。 | `list[trajectory]`，读取 `messages` 与标签列 | `list[float]`，driver 写入 `score` 的 `rewards.orm[评分器名]` |
 | 算法 | Advantage | `__call__(trajs, scores=..., ref_out=..., value_out=...)` | 优势估计：grpo，gae，rloo，remax，gpg 等；自定义时继承 `GRPOAdvantage` 覆写 `_per_sequence`。 | `trajs`：`list[trajectory]`；`scores`：driver 交付的 `list[score]`；`ref_out`（KL 用的参考 logps），`teacher_out`，`old_out`（更新前策略的 logps），`value_out`（gae 的 critic 值）：均为 `output_frame='response'` 的 `model_output`，可选 | `list[trajectory]` 的副本，写入 `advantages`（gae 另写 `returns`）；以及日志 dict |
 
-### TrainBench 拖拽组件
+### 🧩 TrainBench 拖拽组件
 
 画布将上表的组件注册为可拖拽的节点。每个节点声明固定的输入端口与输出端口，拖线时前端只提示合法端口，后端用同一份注册表校验，因此画布上可构成的图均可运行。下表输入输出列的名称就是画布上端口显示的名称，与上表数据结构同名：轨迹口显示 `list[trajectory]`，评分口显示 `list[score]`，指标口显示 `metric`，前向口按角色显示 `model_output`，`reference_output`，`teacher_output`，`old_policy_output`，`value_output`。载荷契约见 [swift/dev/webui/schema.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/webui/schema.py) 的 `CHANNEL_SCHEMAS`。节点分四组：
 
@@ -140,7 +140,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 画布提供 GRPO（LoRA），全参 GRPO，同步批式 GRPO，PPO，RFT，OPSD，SFT，全参 SFT，DPO，TCPO，PSC，RSI 预设图。载入后可以增删节点或修改连线，等价于修改下文脚本中的某个组件或某行调用。
 
-## 组件化的 GRPO 训练
+## 🎯 组件化的 GRPO 训练
 
 下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo_component.py`。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo_component.py`：
 
@@ -353,7 +353,7 @@ if __name__ == '__main__':
 
 该脚本未包含 recipe 中的 DP 负载均衡，动态采样，轨迹过滤，周期日志，保存与恢复。需要这些能力时复用 `swift/dev/recipe/policy/run_policy.py` 中的对应函数，或调用 `run_policy(configs)`。
 
-## local，ray，remote：同一份代码仅修改一处配置
+## 🌍 local，ray，remote：同一份代码仅修改一处配置
 
 上面的脚本只有一处与执行方式有关：`DistributedConfig(mode=...)`。三种形态下其余代码完全相同：
 
@@ -380,7 +380,7 @@ DistributedConfig(
 
 三端一致的原因在于组件接口与执行方式无关：`forward_backward`，`sample`，`sync_weights` 在三种形态下签名相同，区别只在组件内部如何分发。因此自定义组件也须遵守同一规则：跨进程或服务边界的组件配置只传可序列化的规格，注册名或可导入的类名，不依赖客户端对远端模型内部对象的直接访问；自定义插件必须在执行侧可加载，客户端进程内的 monkey patch 不构成远端组件实现。远程接口有独立的能力边界，本机可用的参数组合不表示服务端同样支持，非法组合由配置校验拒绝。
 
-## 不同扩展类型的实现位置
+## 🌍 不同扩展类型的实现位置
 
 - **仅修改实验参数**：使用 CLI 或 Config，不修改底层组件。
 - **组合现有组件**：在 TrainBench 画布上连线，或用 `code_component` 节点接入一段自定义计算。

@@ -1,5 +1,5 @@
 ---
-title: 快速启动
+title: ⚡ 快速启动
 description: 了解 swift 的基本使用方法
 ---
 
@@ -16,7 +16,7 @@ SWIFT 是魔搭社区提供的一站式大模型训练框架。swift 致力于�
 - **硬件支持**：丰富的硬件支持，除NVIDIA GPU外，还支持AMD GPU，昇腾 NPU，昆仑芯 XPU，平头哥，沐曦，Apple MPS 等生态
 - **训练即服务**：在算力集群部署一个 API 化的训练服务，使用者可远端连接，本地无需显卡即可训练大模型，适合希望开放训练服务的个人和厂商
 
-## 环境安装与样例
+## 📦 环境安装与样例
 
 在 SWIFT 的架构体系中涉及到以下python包：
 
@@ -28,7 +28,7 @@ SaaS 功能：
 - twinkle-server: 服务化训练框架，可以将 swift 所有支持的训练类型和模型转换为远端 HTTP 训练模式
 - twinkle-client: 远程训练SDK，原生完整支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类训练方案
 
-### 本地训练
+### 🏋️ 本地训练
 
 在训练机器上安装 SWIFT：
 
@@ -205,7 +205,7 @@ if __name__ == '__main__':
     main()
 ```
 
-### 部署训练服务
+### 🌐 部署训练服务
 
 ```bash
 pip install twinkle-server ms-swift
@@ -274,7 +274,7 @@ CUDA_VISIBLE_DEVICES=0,1 ray start --head --num-gpus=2
 TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-server launch --config server_config.yaml
 ```
 
-### 客户端远程训练
+### 📡 客户端远程训练
 
 客户端需要 `twinkle-client` 连接服务，以及 `ms-swift` 提供的数据集，模板配置和奖励函数：
 
@@ -367,7 +367,7 @@ python client_grpo.py
 
 twinkle-server 也支持 tinker 语法，详见 tinker cookbook（待补充链接）。
 
-## 了解更多
+## 🚀 了解更多
 
 - [在线学习](/zh/blog/online-rl)：GRPO 原理，奖励与采样调度。
 - [组件与 MP 分离](../interfaces/mp-separation.mdx)：复用组件和修改训练循环。

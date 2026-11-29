@@ -1,0 +1,4 @@
+{
+  "title": "🧩 接口与组件",
+  "pages": ["index", "cli", "custom-dataset", "template", "plugins", "mp-separation", "server-client"]
+}

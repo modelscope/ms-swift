@@ -1,5 +1,5 @@
 ---
-title: 性能与训练回归
+title: 📊 性能与训练回归
 description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A10B GRPO 的 reward 轨迹和速度。
 ---
 
@@ -9,7 +9,7 @@ description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A
 - 稳定性：fast 全量回归（2026-11-21 收口）与 examples/v5 全量冒烟（`examples_smoke_20261124`）。
 - 大规模 GRPO：Qwen3.5-122B-A10B 50 步训练的 reward 轨迹与每步耗时。
 
-## 速度
+## ⚡ 速度
 
 稳态 step 指 optimizer step 之间的墙钟均值：SFT 取 steps 6–30，GRPO 取 steps 6–15。
 
@@ -29,9 +29,9 @@ description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A
 - 4B GRPO 的 ray 与 remote 数字是 trainer 计算段，rollout 在 sampler 卡上并行，与 v4 的全周期数字不能相除。
 - ray 的 elapsed 按整秒记录，逐步入差含 ±1 s 量化噪声，因此 std 偏大；总墙钟更可靠。35B 首次从网络挂载读取权重约 85 分钟，page cache 预热后约 15 s，不计入稳态。
 
-## 与 v4 的回归对比
+## 📊 与 v4 的回归对比
 
-### SFT loss 偏差（30 步，逐步 loss 相对差）
+### 📉 SFT loss 偏差（30 步，逐步 loss 相对差）
 
 | 模型 | 对比 | 中位偏差 | 最大偏差 | 终点差 |
 |---|---|---|---|---|
@@ -47,7 +47,7 @@ description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A
 
 **七组对比的中位偏差均不超过 1.5%，终点差均不超过 4%，处于 bf16 训练噪声范围内：Swift5 的训练结果与 v4 稳定对齐。**
 
-### GRPO reward（15 步，早段 steps 1–5 均值 → 晚段 steps 11–15 均值）
+### 🎯 GRPO reward（15 步，早段 steps 1–5 均值 → 晚段 steps 11–15 均值）
 
 | 模型 | 形态 | reward 早 → 晚 | grad_norm 范围 |
 |---|---|---|---|
@@ -64,7 +64,7 @@ description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A
 
 <PerformanceSnapshot lang="zh" />
 
-### 其他对比
+### 📊 其他对比
 
 - JEV-9B decision（30 步，监督 scoring loss）：v4 1.0614 → 0.000249，ray 1.1061 → 0.0000，remote 1.1056 → 0.0001，三形态首步紧配且均收敛。
 - router replay 的生效门：tiny Qwen3-MoE R2 真训后 lora_B 非零；dense 模型 R2，R3 无路由导出，non-GRPO 加 replay，remote 加 R2，CHORD 加 replay 五种非法组合均被拒绝并报错。
@@ -72,13 +72,13 @@ description: 速度，与 v4 的回归对比，稳定性，以及 Qwen3.5-122B-A
 
 对比过程中修复并复验通过的缺陷：GRPO / GKD / async 的 fp32 vision 塔与 FlashAttention 冲突（frozen_tower autocast）；PPO 全参 fp32 critic 前向到 FlashAttention（计算精度 autocast）；KTO 对 0 维 tensor 调 len；sympy 奖励无界挂起（持久子进程加硬超时）；35B trainer fp32 主权重 OOM（FSDP2 分片）；35B sampler TP1 KV cache 不足（TP2）；legacy_alias 示例 lr 1e-4 梯度爆炸（改 2e-5）。
 
-## 稳定性
+## 🛡️ 稳定性
 
-### fast 全量回归
+### 📊 fast 全量回归
 
 2026-11-21 收口：1135 项全部勾选通过，过程中记录的 126 个缺陷全部修复闭环。
 
-### examples/v5 全量冒烟
+### 📊 examples/v5 全量冒烟
 
 2026-11-24，8 × H20 96GB，版本 ms-swift 5b698580f / twinkle ef5e9afdc / mcore-bridge 577c55ad。每个示例跑 2–6 步并触发 checkpoint 保存，判据为 EXIT=0，checkpoint 真实落盘，loss 与 grad_norm 有限，reward 通道有值。
 
@@ -108,7 +108,7 @@ shell 入口的训练链 loss 与 grad_norm 均在正常范围（例如 lora 2.4
 - export convert：to_mcore 精度测试设备不一致，to_hf 缺 `--model` 参数。
 - grpo/async 冒烟记录到 133 步，远超预期的 2–3 步，max_steps 未按预期生效，待核。
 
-## Qwen3.5-122B-A10B GRPO 50 步
+## 🎯 Qwen3.5-122B-A10B GRPO 50 步
 
 奖励为 MathAccuracy，学习率 5e-5（两个参数组），共 50 次更新，policy_version 1 → 50 每步同步，dropped_stale 与 no_slot 全程为 0。
 
@@ -124,10 +124,6 @@ reward 轨迹（每 5 步均值）：
 
 训练指标全程平稳：grad_norm 0–0.021，approx_kl 3.2e-4–1.1e-3，clip_ratio 不超过 4.5e-4，reward_std 均值 0.357，零优势行占比 0.763。
 
-## 复现与来源
-
-- 速度与 v4 回归对比：[实验协议](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/PERF_BENCH_20261124.md)，[起始版本](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/version_lock.json)，[速度表](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/results/speed_table.md)，[回归判词](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/perf_bench_20261124/results/regression_verdict.md)，[运行日志](https://github.com/tastelikefeet/swift5-regression-exps/tree/main/perf_bench_20261124/runs)。
-- 稳定性：[fast 回归基线](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/BASELINE.md)，[examples 冒烟任务书](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/EXAMPLES_SMOKE_20261124.md)，[冒烟逐项判词](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/examples_smoke_20261124/QUEUE.md)。
-- 122B GRPO：[逐步 metrics](https://github.com/tastelikefeet/swift5-regression-exps/blob/main/Qwen/Qwen3.5-122B-A10Bmetrics.jsonl)。
+## 🔁 复现
 
 复现入口见 [CLI](./interfaces/cli.mdx)，[远程训练](./interfaces/server-client.mdx)和 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。本页是训练速度，回归与稳定性结果，不是 TrainBench AutoResearch 榜单；自动研究的评测规则见 [Benchmarks](/zh/webui/benchmarks)。

@@ -1,11 +1,11 @@
 ---
-title: TrainBench 功能
+title: 🧩 TrainBench 功能
 description: 训练，推理，部署，量化，评测与模型配置的基本功能，AutoResearch 的工具与机制，拖拽编排，以及每个页面可用的 AI 小助手。
 ---
 
 TrainBench 的页面分为三组：任务页（训练，评测，导出，部署，脚本）承担单次作业的创建与监控；研究页与编排页承担多步流程（AutoResearch 会话，组件画布）；对话，模型，插件与设置页提供模型接入与 agent 能力。所有页面的参数语义与 SWIFT 命令行一致，AI 小助手在每个页面可用。安装与首个任务见[快速启动](./quick-start.mdx)。
 
-## 基本功能
+## 🖥️ 基本功能
 
 | 功能 | 页面 | 使用方式 | 可配置项 |
 |---|---|---|---|
@@ -22,11 +22,11 @@ TrainBench 的页面分为三组：任务页（训练，评测，导出，部署
 
 五类任务共用创建，列表，详情的操作方式，状态保存在 `SWIFT_WEBUI_HOME` 下的文件中，关闭浏览器不终止任务。每个任务目录含 `run.sh`，可脱离页面重放。
 
-## AutoResearch
+## 🤖 AutoResearch
 
 AutoResearch 把围绕一个训练问题的实验循环交给 agent：访谈目标，设计数据与训练方案，发起训练，评测，对照阈值迭代，达标或预算耗尽后总结。研究会话保存目标，评测计划，预算与每轮迭代记录，可跨轮次继续。
 
-### 工具列表
+### 🧩 工具列表
 
 研究模式在对话页挂载以下工具，执行面走 TrainBench 的任务执行器，与手动页面共享同一训练路径：
 
@@ -39,7 +39,7 @@ AutoResearch 把围绕一个训练问题的实验循环交给 agent：访谈目�
 | `deploy_checkpoint` / `export_checkpoint` | 将最佳 checkpoint 部署为可对话服务，或固化后推送 Hub |
 | `list_tasks` / `read_task_log` | 读取任务状态与日志，用于失败归因 |
 
-### Skills 与机制
+### 📐 Skills 与机制
 
 agent 的行为约束来自注入研究模式的 `AUTORESEARCH_GUIDE`，核心是访谈四步：目标与数据现状；达标标准量化为机械可执行的 metric（冻结的 held-out 评测数据，判分方式，阈值，方向）；评测时机三选一（`during` 训练自带评测，`parallel` 有空卡时并行评，`checkpoint` 训完后对最新 checkpoint 评）；预算与决策规则。领域知识由 `read_skill` 读取 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 的七份文档（CLI 参数，组件，自定义数据，插件，Ray，服务端与客户端，recipe 入口），排障结论写入工作空间的 `EXPERIMENTS.md`，该文件头部常驻注入上下文。
 
@@ -47,17 +47,17 @@ agent 的行为约束来自注入研究模式的 `AUTORESEARCH_GUIDE`，核心�
 
 Challenger 组件带三条护栏：生成组件不得读取评测集目录；新数据必须落新版本目录；数据须通过行级校验才进入训练。
 
-### 脚本页面与实验页面
+### 🪟 脚本页面与实验页面
 
 脚本页运行工作空间内的 Python 脚本：来源为已有路径（单文件，或按 `main.py` / `run.py` / `__main__.py` 找入口的目录）或直接粘贴代码。执行是后台任务，不限时长，实时日志，随时停止。agent 通过 `run_script`，`read_script_log`，`stop_script` 操作同一执行器，数据预处理，探针与自建判分脚本都在此运行；脚本完成事件同样进入唤醒队列。
 
 实验页面即研究页的详情，两个 Tab：迭代账本列出每轮的数据版本，训练任务与分数；事件流按时间列出状态跃迁与 agent 结论。评测计划（模式，metric，阈值）与预算显示在元信息条，研究的停止只断开 watcher 关联，不杀正在运行的训练。
 
-### 本地与远程
+### 🌍 本地与远程
 
 研究循环内的训练由 `start_train` 提交，参数与训练页同一表单，`local` / `cluster` / `remote` 三种运行位置均可；评测对应两种：evalscope 基准由平台在训练完成后自动起评，对模型配置中的端点以 `--eval_url` 运行或本地直评底座与 adapter；自建判分（`metric_kind=custom`）时训练完成事件把评测交还 agent，由脚本页的判分脚本产出分数写回迭代账本。
 
-## 拖拽编排
+## 🖱️ 拖拽编排
 
 编排页是 swift.dev 组件面之上的画布。节点来自与代码 API 同一份注册表（30 个组件，20 个通道）：模型，数据集，采样器，rollout，loss，scorer，advantage，train_step，weight_sync，checkpoint，merge，quantize，deploy，eval 等；端口按数据类型校验，非法连线在编辑期被拒。资源变量（模型，采样器）默认经作用域隐式传递，只有数据流线与必要的顺序线需要显式连接。
 
@@ -65,7 +65,7 @@ Challenger 组件带三条护栏：生成组件不得读取评测集目录；新
 
 运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（twinkle-server 地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
-## AI 小助手
+## 🤖 AI 小助手
 
 小助手在每个页面可用，形态分三种。
 

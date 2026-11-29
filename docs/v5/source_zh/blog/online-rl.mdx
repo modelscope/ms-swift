@@ -1,15 +1,15 @@
 ---
-title: 在线强化学习：GRPO 原理 / 变体 / 训推一致性 / 工程实践
+title: 🎯 在线强化学习：GRPO 原理 / 变体 / 训推一致性 / 工程实践
 description: GRPO 的目标函数与已知偏置，DAPO / GSPO / CISPO 等变体的改动点，训推不一致的重要性采样校正与 MoE 路由回放，以及一组训练回归的曲线与故障记录。
 ---
 
-## 背景
+## 📖 背景
 
 PPO 形式的 RLHF 需要同时维护策略模型，参考模型，奖励模型与价值模型四份权重；价值模型的训练对超参数敏感，显存与调参成本高。2024 到 2025 年 DPO 等离线方法通过固定偏好对上的回归规避了在线 RL。[DeepSeekMath](https://arxiv.org/abs/2402.03300) 提出的 GRPO 去掉了价值模型，用规则可验证的奖励替代奖励模型，将 RL 训练的硬件门槛降低到数张卡；[R1](https://arxiv.org/abs/2501.12948) 在此基础上验证了在线训练的收益：模型在自身采样分布上学习，训练信号覆盖从错误中恢复的路径，离线数据只提供固定的正确路径。
 
 本文前半部分说明算法：GRPO 目标函数的构成与已知偏置，2025 年各变体的改动点，训推不一致的重要性采样校正，MoE 的路由回放。后半部分给出训练回归中的实测曲线与故障记录。
 
-## GRPO 原理
+## 🎯 GRPO 原理
 
 GRPO 对每个 prompt 采样 G 条回答，奖励为 R_1 到 R_G，以组内其他回答的平均奖励作为价值基线，advantage 为
 
@@ -34,7 +34,7 @@ std 归一化引入长度偏置。回答的 loss 按 1/|o_i| 对 token 求平均
 
 β 决定模型相对参考策略的偏移空间。β 过大时模型更新缓慢，过小时模型漂移到奖励函数的缺陷中。R1 在训练前期使用 β 约束，后期去掉 β；GSPO 默认 β 为 0，由序列级 ratio 裁剪承担约束。
 
-## 变体
+## 🎯 变体
 
 GRPO 之后的变体大多只修改一项，按修改点归类：
 
@@ -56,7 +56,7 @@ CISPO 的 detach：标准 PPO 裁剪在 ratio 超界时截断梯度，MiniMax �
 
 上述改动相互正交。实现中将它们拆为独立开关：loss 归一化方式，裁剪上下界，是否丢弃零方差组，ratio 粒度，超长处理。阅读新变体时先确认其修改了这五项中的哪一项。
 
-## 训推不一致与重要性采样校正
+## 🧪 训推不一致与重要性采样校正
 
 GRPO 假设采样策略与训练策略为同一模型。使用 vLLM 采样后该假设不成立：权重完全同步，但算子实现与精度不同，`π_vLLM(y|x) ≠ π_θ(y|x)`。差异在单个 token 上很小，在长序列上逐 token 累积。
 
@@ -73,7 +73,7 @@ GRPO 假设采样策略与训练策略为同一模型。使用 vLLM 采样后该
 
 是否开启校正参考两个指标：`rollout_correction/k3_kl`（训练策略与采样策略之间的 KL），`is_weight_mean` 与 `ess`（重要性权重的均值与有效样本数）。下文 122B 同步训练中 k3_kl 全程在 4.6e-4 到 6.8e-4 之间，grad_norm 无尖峰，该量级不需要校正。经验阈值为 1e-3：k3_kl 持续高于该值，或开启校正后 ess 低于样本数的三分之一，需要处理。
 
-## MoE 路由回放
+## 🔁 MoE 路由回放
 
 MoE 模型的训推不一致有额外来源：专家路由。router 对每个 token 计算 softmax 并选择 top-k 专家；router logits 处于临界值附近时，bf16 下训练引擎与推理引擎的数值差异会翻转专家选择。同一 token 经由不同专家得到完全不同的 hidden state，差异远大于 dense 模型。
 
@@ -81,11 +81,11 @@ MoE 模型的训推不一致有额外来源：专家路由。router 对每个 to
 
 实测给出适用边界。35B-A3B 模型仅训练 attention 层的 LoRA，专家权重与 router 权重不变时，R2 回放与重新计算路由的结果无差异，路由回放为无效开销。R2 有效的场景是专家或 router 参与训练（全参或 all-linear LoRA）。同一模型 R2 训练 15 步，reward 从 0.59 升到 0.975，grad_norm 在 0.0006 到 0.047 之间，回放本身不影响训练稳定性。
 
-## 训练曲线
+## 📈 训练曲线
 
 以下数据来自 4 卡与 8 卡 H20 上的训练回归。
 
-### 122B-A10B 50 步
+### 🎯 122B-A10B 50 步
 
 Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步总耗时 436.5 分钟，稳态每步 492.7 秒（最小 444，最大 594）。reward 与 completion_length 每 5 步的均值：
 
@@ -98,33 +98,33 @@ Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步�
 
 稳定性指标：`approx_kl` 全程 3.2e-4 到 1.1e-3，`clip_ratio` 峰值 4.5e-4，ratio 超出裁剪区间的 token 比例低于千分之一，grad_norm 不超过 0.021。各项均在安全区间，lr 5e-5 适用于该规模的 LoRA 训练。`trainer_idle_ratio` 均值 0.355，trainer 三分之一的时间在等待采样，是采样与训练分卡时的典型比例；缩短该比例需要增加采样卡或开启异步。
 
-### 小规模训练的方差
+### 🎯 小规模训练的方差
 
 4B 与 35B-A3B 在 4 卡上训练 GRPO，每步 2 个 prompt，reward 从 0.5 到 0.96，中间大幅波动。该波动来自 2 个 prompt 16 条回答的抽样方差，不是收敛；同配置重新执行，前 10 步曲线形状不同。小规模训练需要观察三项：reward 的多步滑动均值是否有上升趋势，completion_length 是否异常缩短或增长，grad_norm 是否有尖峰。单步 reward 的绝对值不含信息量。
 
-## 故障记录
+## 🎯 故障记录
 
-### 精度与 attention kernel
+### 🐞 精度与 attention kernel
 
 PPO 全参训练时，critic 以 fp32 master 权重执行 forward_only，该路径未经 autocast，fp32 的 query 与 key 直接进入 FlashAttention，报错 `FlashAttention only support fp16 and bf16`。修复方式为在全参 fp32 的 forward 上加 bf16 autocast，LoRA 的 PeftModel 跳过该处理以避免权重漂移。同类问题：vision tower 冻结后以 fp32 前向，同样不兼容 FlashAttention，用相同的 autocast 处理。
 
 cuDNN 的 SDPA 在 bf16 backward 下产生过 NaN，替换为 flash_attention_2 后消失。排查顺序：固定数据与 seed，再替换 attention 实现二分定位。
 
-### 奖励函数超时
+### 🐞 奖励函数超时
 
 数学验证器中 sympy 在化简某个表达式时陷入无界循环。超时保护使用 `signal.alarm`，奖励函数在 Ray worker 中执行，signal 只能在主线程使用，超时未生效，整批 rollout 停滞 24 分钟。修复方式为将验证放入持久子进程，以墙钟时间设置硬超时，超时后奖励记 0 并记录日志。奖励函数的执行时间需要有上限，且上限在奖励进程之外强制执行。
 
-### MoE 的 LoRA 目标与显存预算
+### 🐞 MoE 的 LoRA 目标与显存预算
 
 35B-A3B MoE 使用 all-linear LoRA 时，PEFT 将打包为三维张量的专家层也包装进 adapter，adapter 体积增长到 97GB，采样侧同步权重时 NCCL 死锁。attention-only LoRA 无该问题。MoE 模型的 LoRA 目标模块应显式列出，不使用 all-linear。
 
 显存预算两次不足。采样侧 TP1 加 0.6 显存利用率，30B 专家权重占满单卡后 KV cache 无剩余空间，vLLM 报 `No available memory for the cache blocks`，改为 TP2 加 0.85 后通过。训练侧 GRPO 将 fp32 master 权重常驻显存，35B 约 140GB，超过单卡 95GB，改为 FSDP2 分片后每卡约 70GB。两次均为框架在启动时明确拒绝不可行配置，属于正确行为。RL 训练前先计算权重，优化器状态，梯度，激活，KV cache 各自的显存占用。
 
-### 学习率与梯度爆炸
+### 🐞 学习率与梯度爆炸
 
 在线蒸馏使用 k3 估计量时，采样 token 上的代理梯度形式为 `exp(teacher_logp - student_logp) - 1`。教师与学生在某个 token 上的 logp 差为 10 时，该项为 22026。一个示例脚本使用 lr 1e-4，第 2 步 grad_norm 为 13323；改为 2e-5，其余不变，4 步 grad_norm 为 2.61，5.86，1.80，1.52。k3 形式的 loss 对 lr 的容忍区间比 GKD 的 JSD 形式更窄，指数项放大了教师与学生分歧大的 token。
 
-## 部署形态与每步耗时
+## 🌐 部署形态与每步耗时
 
 GRPO 每步耗时由采样，训练，权重同步三部分构成，部署形态决定三者的重叠方式。
 
@@ -132,7 +132,7 @@ GRPO 每步耗时由采样，训练，权重同步三部分构成，部署形态
 
 常见的统计错误是用 trainer 的纯计算时间对比另一系统的全周期时间。4B 上 trainer compute 每步 1.12 秒，一个共卡实现的全周期 26.7 秒，直接相除得到 24 倍。两个数字口径不同。对比时统一为全周期或纯计算段，并注明是否包含采样与同步。
 
-## 异步与数据新鲜度
+## ⏱️ 异步与数据新鲜度
 
 同步训练中采样完成后训练才开始，采样卡在训练阶段空闲，训练卡在采样阶段空闲。异步使两者重叠，代价是训练数据来自旧版本权重。
 
@@ -140,7 +140,7 @@ one_step_off 提前一个 batch 采样，版本差固定为 1。fully_async 持�
 
 判断异步收益的指标：`policy_version`（训练数据的权重版本号），`version_span_mean`（一个 batch 内版本号的平均跨度），`partial_ratio`（因超时不完整的 batch 比例），`dropped_stale`（因版本过旧被丢弃的数据量）。122B 同步训练中 `policy_version` 从 1 到 50 每步加一，`version_span_mean`，`partial_ratio`，`dropped_stale`，`no_slot` 全程为 0，是同步模式的正常形态。开启异步后 `version_span_mean` 超过 2 或 `dropped_stale` 增长，说明采样速度低于训练消费速度，异步的加速被数据陈旧抵消。
 
-## 监控指标与评估
+## 📏 监控指标与评估
 
 奖励：reward 的滑动均值，各奖励分项，`reward_std`，`frac_reward_zero_std`。最后一项偏高说明 prompt 难度分布与当前模型不匹配。
 
@@ -154,7 +154,7 @@ one_step_off 提前一个 batch 采样，版本差固定为 1。fully_async 持�
 
 以下代码来自 [examples/v5/rl/grpo/grpo_component.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/grpo/grpo_component.py)。脚本把 rollout，打分，advantage，更新四个阶段写在一个循环里，每个阶段对应一个可替换的组件：loss 是 `model.set_loss` 选中的 twinkle Loss，advantage 是 `GRPOAdvantage` 实例，奖励是 `RewardConfig(orm=[...])` 列出的规则名，更新是 `forward_backward` 加 `clip_grad_and_step`，放置由 `RolloutConfig.sampler_mode` 与 `DistributedConfig.mode` 决定。
 
-### 配置
+### 🛠️ 配置
 
 ```python
 from swift.dev.config import (
@@ -196,7 +196,7 @@ def build_configs() -> RecipeConfigs:
 
 配置项与前文经验的对应：`sampler_mode` 对应部署形态一节，共卡与分卡的每步耗时差异由该项切换；`vllm_gpu_memory_utilization` 与 `nproc_per_node` 对应显存预算一节，采样侧 TP 与利用率，训练侧分片方式由此决定；`target_modules` 对应 MoE 一节；`attn_impl` 对应 attention kernel 一节；`num_generations=8` 与 `max_completion_length` 对应动态采样与长度监控两节的指标口径。
 
-### 训练循环
+### 🎯 训练循环
 
 ```python
 from swift.dev.builder import build_prompt_dataloader
@@ -248,7 +248,7 @@ for rows, facts in driver:                      # 1. rollout + 打分：facts['s
 
 循环与指标的对应：`facts['scores']` 是奖励分项的来源；`summary['zero_advantage_rows']` 即 `advantage/zero_rows`，全对或全错的组在其中计数；`summary['rollout_correction']` 即 `rollout_correction/*` 指标的来源；`reference` 为 `None` 时 beta 必须为 0，否则 KL 项没有输入；`publish_policy` 是每步耗时中的权重同步段，异步模式下 `version_span_mean` 等指标由 driver 在产出 batch 时记录。122B 训练中 `trainer_idle_ratio` 为 0.355，对应 `for rows, facts in driver` 等待采样返回的时间。
 
-### 变体开关
+### 🎯 变体开关
 
 变体之间的改动相互正交，组件级写法是替换 loss 类或 advantage 估计器，循环不变。`set_loss` 接受注册名与构造参数，参数经 Ray 传到持有模型的 worker。等价的配置级写法是 `RLConfig(loss_type=..., epsilon_high=...)`：
 
@@ -273,7 +273,7 @@ model.set_loss('dr_grpo', epsilon=0.2, beta=0.0, max_completion_length=rl.max_co
 
 自定义聚合方式的写法：继承 `GRPOLoss` 覆盖 `_aggregate_loss` 或 `_compute_per_token_loss`，用 `@register_loss('my_grpo')` 注册后 `model.set_loss('my_grpo', **kwargs)` 选中；advantage 的组内基线在 `GRPOAdvantage._per_sequence` 中，覆盖该方法即替换基线。
 
-### 奖励规则与超时
+### 🏅 奖励规则与超时
 
 奖励规则继承 `RewardRule`，`__call__` 接收一批轨迹，返回等长的 float 列表；`self.completion(traj)` 取最新的 assistant 消息的文本。注册后以名字进入 `RewardConfig(orm=[...])`，或直接把类对象放入列表：
 
@@ -305,6 +305,6 @@ class BoxedAccuracy(RewardRule):
 
 `_HardTimeoutMathScorer` 的结构对应故障记录中的超时问题：验证在 `mp.get_context('spawn')` 启动的子进程中执行，父进程通过 `Pipe` 发送 `(completion, gold)` 后 `_conn.poll(self._timeout)` 等待结果，超时则 `_kill_worker` 终止子进程并在下次调用时重建，该条记 0 分并写 warning 日志。`signal.alarm` 在 Ray worker 的非主线程中不触发，不能用于该场景。
 
-## 参考
+## 🔗 参考
 
 训练脚本见 [examples/v5/rl/grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo)，耗时与回归数据见[性能说明](../performance.mdx)，离线路径的对照见[离线蒸馏](./offline-distillation.mdx)。

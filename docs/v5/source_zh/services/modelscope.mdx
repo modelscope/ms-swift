@@ -1,11 +1,11 @@
 ---
-title: ModelScope 服务
+title: 🛰️ ModelScope 服务
 description: ModelScope 提供的模型 Hub，托管 twinkle 训练服务与 API 推理，以及 Tinker 与 Twinkle 两种客户端语法的接入方式。
 ---
 
 [ModelScope](https://www.modelscope.cn/) 提供 SWIFT 默认的模型与数据集 Hub，并提供两类运行时服务：托管在 ModelScope 集群上的 twinkle 训练服务（训练即服务），以及面向已开放模型的 API 推理。两类服务的地址，凭据与用途不同：训练服务的入口是 twinkle-server 的 gateway，凭据是平台 access token；API 推理的入口是 OpenAI 兼容的生成接口，不提供训练原语。
 
-## 服务构成
+## 🌐 服务构成
 
 | 服务 | 地址 | 凭据 | 用途 |
 | --- | --- | --- | --- |
@@ -13,7 +13,7 @@ description: ModelScope 提供的模型 Hub，托管 twinkle 训练服务与 API
 | 托管 twinkle 训练服务 | `https://www.modelscope.cn/twinkle` | 平台 access token | LoRA 训练，保存 checkpoint，采样 |
 | API 推理 | `https://api-inference.modelscope.cn/v1` | 平台 access token | OpenAI 兼容的 chat，embedding 等生成接口 |
 
-## 托管 twinkle 训练服务的机制
+## 📐 托管 twinkle 训练服务的机制
 
 托管训练服务是一组由 ModelScope 运营的 twinkle-server 实例。服务端的组成与自建部署一致：gateway 处理认证，限流与会话；model 应用持有基座权重，执行前向反向，参数更新与保存，并以命名 LoRA adapter 的形式让多个用户共享同一份基座；sampler 应用持有采样引擎，按 adapter 加载权重后生成；checkpoint 由服务端存储管理，返回 `twinkle://` URI。架构与配置说明见[服务端与客户端](../interfaces/server-client.mdx)。
 
@@ -24,9 +24,9 @@ description: ModelScope 提供的模型 Hub，托管 twinkle 训练服务与 API
 - 支持预训练与 SFT（含 Agentic 训练），GRPO / RLOO 等自采样 RL，以及 GKD / On-policy 蒸馏；蒸馏需要教师与学生两个模型时，教师模型由开发者自行准备。
 - loss 在服务端执行，不接受客户端自定义；需要的 loss 组件可上传到 ModelScope 并联系维护者加入白名单。
 
-## 使用方式
+## 📖 使用方式
 
-### 获取凭据
+### 🌐 获取凭据
 
 注册 ModelScope 账号后，在 [access token 页面](https://www.modelscope.cn/my/access/token) 创建 token，并通过环境变量传入。`twinkle-client` 提供 `init_tinker_client` 与 `input_feature_to_datum`，`twinkle` 提供客户端的数据集，模板与 DataLoader；二者须与本文示例的版本匹配。token 等同于账号凭据，不写入示例，不提交到仓库，不出现在分享的日志中。
 
@@ -35,7 +35,7 @@ pip install twinkle-client twinkle
 export MODELSCOPE_TOKEN=<平台 access token>
 ```
 
-### 查询开放模型
+### 🤖 查询开放模型
 
 ```python
 import os
@@ -54,7 +54,7 @@ for item in service.get_server_capabilities().supported_models:
 
 查询成功说明账号，凭据与网络均可用。从返回列表中选择具备训练权限的模型后，再创建训练句柄。
 
-### 训练，保存与采样
+### 🎲 训练，保存与采样
 
 下面的脚本用 `swift/self-cognition` 数据训练一个改变模型自我认知的 LoRA。数据在客户端用 twinkle 的 `Dataset` 与模板编码，`input_feature_to_datum` 把编码结果转为 Tinker 的 `Datum`，训练循环按 Tinker SDK 的接口编写：
 
@@ -123,7 +123,7 @@ rest_client.publish_checkpoint_from_tinker_path(result.path).result()
 
 发布要求初始化 `ServiceClient` 时使用有效的 ModelScope token 作为 `api_key`。完整可改写的脚本见 [cookbook/client/tinker](https://github.com/modelscope/twinkle/tree/main/cookbook/client/tinker)，平台的官方说明见 [Train-as-a-Service](https://github.com/modelscope/twinkle/blob/main/docs/source_en/Usage%20Guide/Train-as-a-Service.md)。
 
-### GRPO：采样，奖励与 importance_sampling 更新
+### 🎯 GRPO：采样，奖励与 importance_sampling 更新
 
 GRPO 需要服务端同时提供 model 与 sampler 两类应用：训练句柄 `save_weights_and_get_sampling_client` 把当前 adapter 同步到 sampler 并返回采样句柄，采样结果在客户端计算奖励与 advantage，再以 `importance_sampling` 作为 loss 名提交更新。兼容层的 `importance_sampling` 即 twinkle 的 GRPO loss，Datum 需携带采样时的 `logprobs` 与按组归一化的 `advantages`。下面的循环以 GSM8K 为例，每个 prompt 采样 4 条回答：
 
@@ -197,7 +197,7 @@ result = training_client.save_state('gsm8k-grpo-final').result()
 
 每步先保存权重再采样，采样使用的就是当前策略。奖励函数来自 `twinkle.reward`，自定义奖励只需实现同样的 `__call__(trajectories) -> List[float]` 接口；`GRPOAdvantage(scale='group')` 按 prompt 组减去均值并除以标准差。`importance_sampling` 在兼容层中的裁剪与 KL 默认值见 [Tinker 训练服务](./tinker.mdx)。完整脚本见 [short_math_grpo.py](https://github.com/modelscope/twinkle/blob/main/cookbook/client/tinker/short_math_grpo.py)，其中另含简短奖励与指标记录。
 
-## Tinker 与 Twinkle 两种客户端语法
+## 📡 Tinker 与 Twinkle 两种客户端语法
 
 twinkle-server 同时接受两种客户端协议，托管服务当前以 Tinker 兼容接口开放。两种语法连接的是同一组服务端原语，差别在于训练逻辑由谁描述：Tinker 语法把 loss 名与 Datum 直接交给 `forward_backward`，训练循环中的每一步由客户端显式发出；Twinkle 语法把模板，processor，loss 与 optimizer 以类名注册到远端模型句柄上，`forward_backward` 只接收 batch，`clip_grad_and_step` 一次完成裁剪，更新，清零与学习率调度。
 
@@ -213,7 +213,7 @@ twinkle-server 同时接受两种客户端协议，托管服务当前以 Tinker 
 
 Tinker 语法的兼容范围见 [Tinker 训练服务](./tinker.mdx)。`swift sft --mode remote --server_base_url <地址>` 是第三种入口：命令行与 recipe 在客户端运行，模型计算发往同一服务端，Twinkle 语法的完整示例，断点续训流程与 CLI 用法见[服务端与客户端](../interfaces/server-client.mdx)。
 
-## API 推理
+## 🌐 API 推理
 
 API 推理入口 `https://api-inference.modelscope.cn/v1` 与训练服务是两个不同的地址，提供 OpenAI 兼容的生成接口，不提供 `forward_backward` 等训练原语，也不能作为 `--server_base_url` 传给 `swift sft --mode remote`。调用方式与 OpenAI SDK 一致，模型 ID 使用平台实际开放的模型：
 
@@ -234,6 +234,6 @@ print(response.choices[0].message.content)
 
 此例需要 `pip install openai`。`MODELSCOPE_INFERENCE_MODEL` 设置为平台开放的模型 ID，Hub 上的任意模型不等于都可通过 API 推理调用。规则与额度见 [API 推理说明](https://www.modelscope.cn/docs/model-service/API-Inference/intro)。TrainBench 的模型配置页使用同一地址与 token。
 
-## 使用前确认
+## ⚠️ 使用前确认
 
 确认账号权限，模型许可，费用或体验额度，数据保留与隐私规则，网络访问以及最大请求规模。平台调整模型与资源时，以能力查询与官方公告为准。示例只说明接口形态，不包含对服务调用或计费的授权；实际训练或生成前由使用者确认预算。托管服务未对账号开放，能力列表不含所需模型或容量不足时，可以自行部署 [twinkle-server](../interfaces/server-client.mdx)。

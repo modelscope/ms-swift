@@ -1,5 +1,5 @@
 ---
-title: 自定义数据集
+title: 📚 自定义数据集
 description: 直接传入文件，声明 dataset_info.json 或自定义预处理器接入训练数据，以及各任务的标准数据格式。
 ---
 
@@ -11,7 +11,7 @@ description: 直接传入文件，声明 dataset_info.json 或自定义预处理
 
 数据流为：原始文件或 Hub 数据集 → 预处理器将原始字段转换为标准格式（非标准列名由格式转换器按列名识别并改写） → 校验 `messages` 与附加列 → [模板编码](./template.mdx) → batch。预处理器负责字段与样本结构，模板负责模型所需的 token，媒体输入和 loss mask；不要在预处理器里手工拼接模型专用特殊 token。
 
-## 直接传入数据
+## 📚 直接传入数据
 
 将以下两行保存为 `train.jsonl`。JSONL 每行是独立 JSON 对象，不在文件外层添加数组：
 
@@ -37,7 +37,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 读取格式：`.jsonl` 和 `.json` 直接按行读取；`.csv`，`.parquet`，`.txt` 等交给 `datasets` 的 builder 读取，CSV 的空单元格保留为空字符串而不是 NaN；数据集目录（含 Hub snapshot）按 Arrow 读取。读取器的实现见 [storage](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset/storage)，常用格式不需要单独注册。
 
-## 标准数据格式
+## 📚 标准数据格式
 
 标准行以 `messages` 为核心，其他列按任务附加。下表是各任务对标准行的要求：
 
@@ -60,7 +60,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 - 未识别的列不会被删除，会随样本透传给奖励函数，metric 等下游组件。
 - **消息顺序**：不要求 user/assistant 严格交替。开头可以连续写多条 system 消息，编码时按顺序合并成一条（空行分隔）；system 只能出现在开头，出现在中间会报错。一轮由若干条 user/tool 消息加一条 assistant 回复组成：连续多条 user 消息，tool 结果后紧跟 user 消息，都按官方模板各自渲染为一个对话轮，不合并。连续多条 assistant 消息视为同一条回复，内容拼接。末尾停在 user/tool 消息而没有回复时，按推理 prompt 渲染。
 
-### 预训练
+### 📖 预训练
 
 `messages` 只含一条 assistant 消息，整段文本参与损失计算：
 
@@ -69,7 +69,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 {"messages": [{"role": "assistant", "content": "教练我要打篮球"}]}
 ```
 
-### 监督微调
+### 🏋️ 监督微调
 
 ```jsonl
 {"messages": [{"role": "system", "content": "你是一个有用无害的助手"}, {"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "明天天气晴朗"}]}
@@ -172,7 +172,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "channel": "math"}
 ```
 
-### 多模态
+### 🖼️ 多模态
 
 多模态数据沿用上述格式，只是消息的 `content` 从字符串变为 OpenAI 的 content parts 列表：文本用 `{"type": "text", "text": ...}`，图片，视频，音频分别用 `{"type": "image_url", "image_url": {"url": ...}}`，`video_url`，`audio_url`，`url` 为本地路径或 URL，推荐绝对路径。媒体在 `content` 中的位置就是它插入对话的位置，编码时替换为模型的媒体 token。模型必须支持相应模态。
 
@@ -188,7 +188,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 - 媒体路径必须对实际执行编码的进程可见。远程训练中，客户端本地的路径不会自动变成服务端可读的路径。
 - 偏好，序列分类，Embedding 等任务的 `messages`，`rejected_messages`，`positive_messages` 里同样可以写 content parts。
 
-### 偏好数据（DPO / ORPO / CPO / SimPO / RM）
+### 🎯 偏好数据（DPO / ORPO / CPO / SimPO / RM）
 
 `messages` 为正例对话，`rejected_messages` 为负例对话，是一条完整对话，和 `messages` 一样可以写 content parts。负例不继承正例的任何列，`system`，工具和媒体都要写在 `rejected_messages` 里；工具集与正例不同时再加 `rejected_tools`：
 
@@ -205,7 +205,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 - RM 训练可额外提供 `margin` 列（浮点数），作为该偏好对的间隔。
 - 检查正负例最终编码结果的方法见[模板文档](./template.mdx)：构建模板后执行 `template.set_mode('rlhf')`，再 `encode` 样本，分别解码 `chosen_labels` 和 `rejected_labels`。
 
-### KTO
+### 🎯 KTO
 
 `label` 为布尔值或 0/1 整数，表示该回复是正例还是负例；`rejected_messages` 可选：
 
@@ -214,7 +214,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "label": true}
 ```
 
-### PPO / GRPO
+### 🎯 PPO / GRPO
 
 只提供 prompt：`messages` 以 user 消息结尾。末尾如果带 assistant 回复会被自动去掉，只保留到最后一条 user 消息；去掉的回复不作为参考答案使用，参考答案应放在额外列。因此 SFT 格式的数据可以直接复用：
 
@@ -270,11 +270,11 @@ class MyReward(RewardRule):
 
 参考答案不应拼入用户输入。奖励的注册方式，异步写法和奖励模型见[插件文档](./plugins.mdx)。
 
-### GKD
+### 🎯 GKD
 
 数据格式与监督微调相同，`messages` 含完整的教师回复。`--lmbda` 是每个 batch 使用学生在线生成结果（on-policy）的概率，其余 batch 使用数据集中的回复（off-policy），因此数据集中的回复不会被删除。
 
-### 序列分类
+### 🏷️ 序列分类
 
 `label` 为标量或列表，由 `--task_type seq_cls` 与模型头决定：
 
@@ -288,7 +288,7 @@ class MyReward(RewardRule):
 
 依次为单标签，多标签，单回归和多回归任务；多标签 `label` 为类别索引列表，多回归 `label` 为浮点数列表。
 
-### Embedding
+### 🧭 Embedding
 
 `messages` 为锚点，`positive_messages` 为正例，`negative_messages` 为难负例；正例和负例都是**会话列表**，每个元素是一条完整对话。`label` 可选，作为锚点与正例的相似度分数（默认 1.0），每个负例的分数为 0.0。训练只使用第一个正例：
 
@@ -299,7 +299,7 @@ class MyReward(RewardRule):
 
 InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此不提供 `negative_messages` 也能训练。示例见 [examples/v5/train/embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding)。
 
-### Reranker
+### 📊 Reranker
 
 `messages` 为查询，`positive_messages` 和 `negative_messages` 为候选文档，至少提供一种；每个候选是一条完整对话，编码时拼在查询之后，正例标签为 1，负例为 0。查询的 system 作为整条输入的指令：
 
@@ -309,7 +309,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 
 示例见 [examples/v5/train/reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker)。
 
-### grounding
+### 📍 grounding
 
 物体检测，定位等任务有两种写法。
 
@@ -332,7 +332,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 
 使用统一格式时，图像缩放与坐标由模板一并处理，可以配合 `--max_pixels` 或样本级 `chat_template_kwargs.max_pixels`。
 
-### Agent
+### 🤖 Agent
 
 ```jsonl
 {"tools": [{"type": "function", "function": {"name": "realtime_aqi", "description": "获取实时空气质量。", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "城市名，例如：上海"}}, "required": ["city"]}}}], "messages": [{"role": "user", "content": "北京和上海今天的天气情况"}, {"role": "tool_call", "content": {"name": "realtime_aqi", "arguments": {"city": "北京"}}}, {"role": "tool_call", "content": {"name": "realtime_aqi", "arguments": {"city": "上海"}}}, {"role": "tool_response", "content": "{\"city\": \"北京\", \"aqi\": \"10\"}"}, {"role": "tool_response", "content": "{\"city\": \"上海\", \"aqi\": \"72\"}"}, {"role": "assistant", "content": "根据天气预报工具，北京今天的空气质量指数为 10，属于良好水平；上海今天的空气质量指数为 72，属于轻度污染水平。"}]}
@@ -343,7 +343,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 - `tool_response` 与 `tool` 等价，由 agent_template 转换格式；训练时不计算损失，作用等同于 user 消息。
 - 也可以直接把数据处理为只含 system，user，assistant 的 `messages`；agent_template 的作用只是把 `tools`，`tool_call`，`tool_response` 自动映射成这种形式。更多见 [Agentic 训练](../training/agentic.mdx)。
 
-## 兼容常见格式
+## 🔁 兼容常见格式
 
 数据不是上述标准格式时，格式转换器会在预处理时自动转换。转换器只根据列名决定格式，再按每一行内容的形状改写，内置四种，按检测优先级从高到低：
 
@@ -423,7 +423,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 
 内置数据集和多数示例仍采用这种写法。base64 同样用 data URI；偏好数据负例的媒体用 `rejected_images` 指定，它只在 `rejected_response` 写法下生效，因为 `rejected_messages` 不会继承顶层列。单数的 `image`，`video`，`audio` 列名会自动映射为复数。
 
-### 列名映射
+### 📚 列名映射
 
 列名映射通过 `--columns` 显式指定，方向始终是"原始列名 → 标准列名"：
 
@@ -437,7 +437,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 映射规则：同一列名在两处都有定义时以 `--columns` 为准；多个列名映射到同一个标准名时取先声明者（顺序为媒体单数别名，转换器内置别名，`--columns`）；行内已有标准列名时，别名不覆盖。单数的 `image`，`video`，`audio` 列在任何格式下都会映射为 `images`，`videos`，`audios`。
 
-## dataset_info.json
+## 📚 dataset_info.json
 
 在同一目录保存 `data.jsonl` 和 `dataset_info.json`：
 
@@ -483,7 +483,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 内置注册表见 [dataset_info.json](https://github.com/modelscope/ms-swift/blob/main/swift/dev/dataset/loader/dataset_info.json)，字段含义相同。
 
-## 自定义预处理
+## 📚 自定义预处理
 
 字段结构特殊，需要逐行计算时，继承 `Preprocessor` 重写 `preprocess`，并用 `register_dataset` 注册加载器。保存为 `custom_data.py`：
 

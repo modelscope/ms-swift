@@ -1,9 +1,9 @@
 ---
-title: 命令行参数
+title: ⌨️ 命令行参数
 description: SWIFT 的命令，参数分组，默认值与环境变量。
 ---
 
-## 命令
+## ⌨️ 命令
 
 每个命令对应一组 Config，命令行参数就是这些 Config 的字段；SWIFT 负责解析，校验并组装组件。
 
@@ -33,7 +33,7 @@ swift export --help
 swift merge --help
 ```
 
-## 参数写法
+## 🛠️ 参数写法
 
 - 列表传多个值，例如 `--dataset train.jsonl extra.jsonl`。
 - 布尔值显式传入，例如 `--packing true`，`--gradient_checkpointing false`。
@@ -68,7 +68,7 @@ ENV:
 
 保存为 `sft.yaml` 后运行 `swift sft sft.yaml`。`ENV` 段写入环境变量（已存在的环境变量优先）。yaml/json 与命令行可以混用：yaml 放不常改的参数，命令行放常改的参数。
 
-## 模型参数
+## ⚙️ 模型参数
 
 - 🔥model: 模型 id 或模型本地路径。默认为None。`--mode remote` 时填服务端提供的模型名。
 - 🔥model_type: 模型类型。**相同的模型架构，模型加载过程和模板定义为一个 `model_type`**。默认为None，根据 `--model` 的后缀和 config.json 中的 architectures 自动选择。
@@ -109,7 +109,7 @@ ENV:
 - fp8_amax_history_len: `delayed` 方案的 amax 历史长度。默认为1024。
 - fp8_amax_compute_algo: amax 的计算方式，可选为 `most_recent`，`max`。默认为 `max`。
 
-## 数据参数
+## ⚙️ 数据参数
 
 - 🔥dataset: 数据集 id 或路径的 list。默认为 `[]`。每个数据集的格式为 `'数据集id或路径:子数据集#采样数量'`，其中子数据集和采样数量可选。本地数据集支持 jsonl，csv，json，文件夹等；hub 上的开源数据集可以 `git clone` 到本地后离线使用。自定义数据集格式见[自定义数据集](./custom-dataset.mdx)。
   - 子数据集: 仅当 dataset 为 id 或文件夹时生效。默认为注册时指定的唯一子数据集，否则为 `default`；用 `/` 选择多个（`id:subset1/subset2`），用 `all` 选择全部。
@@ -168,7 +168,7 @@ ENV:
 - dataloader_prefetch_factor: 每个工作进程预加载的批次数。默认为None，自动选择。
 - dataloader_drop_last: 是否丢弃最后一个不完整的 batch。默认为False。
 
-## 模板参数
+## 📝 模板参数
 
 这些参数作用于编码，不等于采样器配置。详见[模板](./template.mdx)。
 
@@ -202,7 +202,7 @@ ENV:
 - preserve_thinking: 是否保留历史轮次的思考内容。默认为None：思考模型推理和训练时为 False，只保留最后一轮；训练时 `loss_scale` 基本策略不为 `last_round` 则为 True。
 - add_non_thinking_prefix: 训练时是否为不以 `'<think>'` 开头的 assistant 回复增加非思考前缀，使内置数据集可以训练混合思考模型。默认为True。
 
-## 微调参数
+## ⚙️ 微调参数
 
 - 🔥tuner: 可选为 `lora`，`full`，`trainable_tokens`。默认为 `lora`。QLoRA，DoRA，rsLoRA 是 LoRA 的开关，不是独立的 tuner。
 - 🔥adapters: adapter 的 id/path 的 list。默认为 `[]`。通常用于推理/部署命令：`swift infer --model <model_id_or_path> --adapters <adapter_id_or_path>`；也用于继续训练，与 `resume_from_checkpoint` 的区别是**只读取 adapter 权重**，不加载优化器和随机种子，不跳过已训练的数据。
@@ -228,7 +228,7 @@ ENV:
 - lorap_emb_lr: [v5] LoRA+ 中 embedding 的学习率。默认为1e-6。
 - trainable_token_indices: [v5] `trainable_tokens` 训练的 embedding 行，是学习新特殊 token 的常用方式。默认为None。
 
-## 训练参数
+## ⚙️ 训练参数
 
 - 🔥learning_rate: 学习率。默认为1e-5；LoRA 训练通常设置为1e-4。
   - 提示：设置 `min_lr` 需配合 `--lr_scheduler cosine_with_min_lr`（transformers）或 Megatron 的 `min_lr`。
@@ -356,7 +356,7 @@ ENV:
 - early_stop_interval: 早停间隔：`metric_for_best_model` 在这么多个周期（基于 `save_steps`）内没有提升则终止训练。默认为None。
 - callbacks: 自定义 trainer callback 的名称。默认为 `[]`。
 
-## 分布式参数
+## ⚙️ 分布式参数
 
 - 🔥mode: 运行方式，可选为 `local`，`ray`，`remote`。默认为 `local`。
   - `remote`：训练/推理进程运行在 twinkle-server 中，本进程是单进程的 twinkle_client 驱动，`--model` 填服务端模型名，`--backend` 指定服务端引擎。
@@ -412,7 +412,7 @@ ENV:
 
 本地多进程训练通过启动器运行，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml`；Ray 模式通过 `--mode ray --nproc_per_node 2` 配置训练组。远程部署见[服务端与客户端](./server-client.mdx)。
 
-## Megatron 参数
+## ⚙️ Megatron 参数
 
 仅 `--backend megatron` 生效。
 
@@ -443,7 +443,7 @@ ENV:
 - sequence_packing_scheduler: `dp_balanced` 平衡各 DP rank 的 token 数，`default_dynamic_cp` 按 batch 动态调整 CP 切分。默认为None，保持 Megatron 静态行为。
 - megatron_extra_kwargs: 直接传给 Megatron 参数命名空间的额外参数，json 对象或文件。默认为None。
 
-## MoE 参数
+## 🧠 MoE 参数
 
 仅 Megatron 后端的 MoE 模型生效；并行大小见分布式参数。
 
@@ -461,7 +461,7 @@ ENV:
 - moe_layer_recompute: [v5] 反向时重计算整个 MoE 层。默认为False。
 - moe_enable_deepep: 启用 DeepEP（需单独安装）。默认为False。
 
-## 量化参数
+## 🧮 量化参数
 
 加载模型时的量化参数，含义见 [transformers 量化文档](https://huggingface.co/docs/transformers/main/en/main_classes/quantization)。`swift export` 的 gptq/awq 量化见导出参数。
 
@@ -474,7 +474,7 @@ ENV:
 - bnb_4bit_use_double_quant: 是否使用双重量化。默认为True。
 - bnb_4bit_quant_storage: bnb 的量化存储类型。默认为None。
 
-## 生成参数
+## ✨ 生成参数
 
 参考 [generation_config](https://huggingface.co/docs/transformers/main_classes/text_generation#transformers.GenerationConfig)。
 
@@ -492,7 +492,7 @@ ENV:
 - structured_outputs_regex: 结构化输出（引导解码）的正则表达式，仅在 vLLM/SGLang 采样器下生效。默认为None。
 - generation_config: [v5] generation_config.json 的路径或目录，作为基线配置，上面的字段会覆盖它。默认为None。
 
-## 强化学习参数
+## 🎯 强化学习参数
 
 `swift rl` 使用。除本节外还接受训练，采样，奖励参数。
 
@@ -527,7 +527,7 @@ ENV:
   - ref_model_mixup_alpha: 更新时模型与先前参考模型的混合系数，更新公式为`ref = mixup_alpha * model + (1 - mixup_alpha) * ref_prev`，默认为0.6。
 - reference_parallel_spec: [v5] 参考模型的并行规格。默认为None。
 
-### PPO参数
+### 🎯 PPO参数
 
 参数含义可以参考[这里](https://huggingface.co/docs/trl/main/en/ppo_trainer)。
 
@@ -541,7 +541,7 @@ ENV:
 - lam: 默认为0.95。
 - lam_alpha: [v5] 默认为None。
 
-### GRPO参数
+### 🎯 GRPO参数
 
 - num_generations: 每个prompt采样的数量，论文中的G值，generation_batch_size必须能被num_generations整除。默认为8。
 - generation_batch_size: 每轮rollout的prompt数量，见采样参数。
@@ -594,7 +594,7 @@ ENV:
 - router_replay_mode: MoE模型训练时路由器的回放模式，可选为'disabled'，'R2'，'R3'。默认为'disabled'。
 - enable_sampling_replay: [v5] 是否启用采样回放。默认为False。
 
-### CHORD参数
+### 🎯 CHORD参数
 
 - chord_sft_dataset: CHORD使用的SFT数据集列表，格式同dataset。默认为`[]`。
 - chord_sft_per_device_train_batch_size: CHORD中SFT数据的每设备批次大小。默认为None，与per_device_train_batch_size相同。
@@ -604,7 +604,7 @@ ENV:
 - chord_mu_peak: mu的峰值。默认为None。
 - chord_mu_valley: mu的谷值。默认为None。
 
-### GKD参数
+### 🎯 GKD参数
 
 - lmbda: 控制学生数据比例的参数（即策略内学生生成输出所占的比例）。若为0，则不使用学生生成数据。默认为0.5。
 - sft_alpha: GKD中加入sft_loss的权重，最后的loss为`gkd_loss + sft_alpha * sft_loss`。默认为0。
@@ -612,7 +612,7 @@ ENV:
 - distill_temperature: [v5] 蒸馏温度，默认为0.9。
 - sampling_temperature: [v5] 学生采样的温度。默认为None。
 
-### 教师模型参数
+### ⚙️ 教师模型参数
 
 teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用。
 
@@ -627,7 +627,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - auxiliary_placement: [v5] 辅助模型（参考模型，教师模型，奖励模型）的放置方式：'pack'将多个辅助模型放到同一组GPU上，'spread'将它们分散到不同GPU上。默认为'pack'。
 - opsd_reverse: [v5] opsd算法中是否反转教师与学生的角色。默认为True。
 
-### RFT参数
+### 🎯 RFT参数
 
 - rft_num_samples: [v5] 每个prompt采样的数量。默认为None，使用num_generations。
 - rft_select: [v5] 筛选策略，可选为'best_of_n'（保留奖励最高的样本），'threshold'（保留奖励高于阈值的样本），'top_k'（保留奖励最高的k个样本）。默认为'best_of_n'。
@@ -636,7 +636,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - rft_iterations: [v5] 迭代次数，每次迭代用上一轮筛选出的样本训练后再采样。默认为1。
 - rft_max_samples_per_prompt: [v5] 每个prompt最终保留的样本数上限。默认为None，不限制。
 
-## 奖励参数
+## 🏅 奖励参数
 
 `swift rl` 使用。orm（结果奖励模型）和prm（过程奖励模型）两组参数结构相同。
 
@@ -662,7 +662,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - env_reward_weight: [v5] 环境奖励（多轮交互中沙箱返回的奖励）的权重。默认为1.0。
 - judge_template: [v5] 使用模型作为裁判（LLM-as-a-judge）时的template。默认为None。
 
-### cosine奖励参数
+### 🏅 cosine奖励参数
 
 - cosine_min_len_value_wrong: 生成错误答案时，最小长度对应的奖励值。默认为-0.5。
 - cosine_max_len_value_wrong: 生成错误答案时，最大长度对应的奖励值。默认为0.0。
@@ -670,17 +670,17 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - cosine_max_len_value_correct: 生成正确答案时，最大长度对应的奖励值。默认为0.5。
 - cosine_max_len: 生成文本的最大长度，默认等于max_completion_length。
 
-### repetition奖励参数
+### 🏅 repetition奖励参数
 
 - repetition_n_grams: 用于检测重复的n-gram大小。默认为3。
 - repetition_max_penalty: 最大惩罚值，用于控制惩罚的强度。默认为-1.0。
 
-### soft overlong奖励参数
+### 🏅 soft overlong奖励参数
 
 - soft_max_length: 论文中的L_max，模型的最大生成长度，默认等于max_completion_length。
 - soft_cache_length: 论文中的L_cache，控制长度惩罚区间，区间为[soft_max_length - soft_cache_length, soft_max_length]。默认为None。
 
-### code_execution奖励参数
+### 🏅 code_execution奖励参数
 
 - code_language: [v5] 代码语言，默认为'python'。
 - code_timeout: [v5] 代码执行超时时间，单位为秒。默认为10。
@@ -688,11 +688,11 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - code_memory_limit_gb: [v5] 每次执行的内存上限（GB）。默认为2.0。
 - code_sandbox_template: [v5] 执行代码使用的沙箱模板。默认为None。
 
-## 采样参数
+## 🎲 采样参数
 
 `swift rl`，`swift infer`，`swift deploy`，`swift eval` 使用。vLLM参数含义可以查看[vLLM文档](https://docs.vllm.ai/en/latest/serving/engine_args.html)，SGLang参数含义可以查看[SGLang文档](https://docs.sglang.ai/backend/server_arguments.html)。
 
-### vLLM参数
+### ⚙️ vLLM参数
 
 - 🔥vllm_gpu_memory_utilization: GPU内存比例，取值范围为0到1。默认为0.9。
 - 🔥vllm_tensor_parallel_size: tp并行数。默认为1。
@@ -712,7 +712,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - vllm_reasoning_parser: 推理解析器类型，用于思考模型的思维链内容解析，仅用于`swift deploy`。可选的种类参考[vLLM文档](https://docs.vllm.ai/en/latest/features/reasoning_outputs.html#streaming-chat-completions)。默认为None。
 - vllm_engine_kwargs: vLLM的额外参数，json字符串。默认为None。
 
-### SGLang参数
+### ⚙️ SGLang参数
 
 - 🔥sglang_tp_size: tp数。默认为1。
 - sglang_pp_size: pp数。默认为1。
@@ -731,7 +731,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - sglang_speculative_eagle_topk: EAGLE2算法中每步从草稿模型采样的token数量。默认为None。
 - sglang_speculative_num_draft_tokens: 推测解码中从草稿模型采样的token数量。默认为None。
 
-### 调度与资源参数
+### ⏱️ 调度与资源参数
 
 - sampler_mode: 训练进程与采样进程的GPU放置方式：'colocate'共用同一组GPU，'disaggregated'使用不相交的GPU。默认为None，即disaggregated。
 - rollout_sampler: [v5] 独立采样进程使用的推理引擎，可选为'vllm'，'sglang'。默认为'vllm'。
@@ -753,7 +753,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - rollout_num_workers: [v5] rollout使用的Ray CPU副本数，episode按id路由到各副本。默认为1。
 - generation_batch_size: 每轮rollout的prompt数量。默认为None，由训练批次推导，使每轮采样恰好填满整数个优化步。
 
-### 多轮与沙箱参数
+### ⚙️ 多轮与沙箱参数
 
 - tools: [v5] 多轮rollout可调用的工具列表，从'tool'插件中选择。默认为`[]`。
 - 🔥max_turns: 多轮训练的最大轮数。设置后开启多轮训练。默认为None，单轮。
@@ -773,7 +773,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - segment_policy: [v5] 上下文压缩边界的处理方式：'drop'只保留最后一段可训练，每个episode一行；'collect'把每一段都作为独立的训练行，同一episode的多行共享同一结果，优势按episode计算一次后广播。默认为'drop'。
 - harness: [v5] 运行外部agent程序的'harness'插件名（codex，ms_agent，或通过`--external_plugins`注册的自定义插件）。默认为None，使用内置的工具调用循环。
 
-## 推理参数
+## 🚀 推理参数
 
 `swift infer` 使用。除本节外还接受模型，数据，模板，微调，采样，生成，保存参数。
 
@@ -810,7 +810,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - multi_round: [v5] 交互式对话中是否保留多轮历史。默认为True。
 - merge_lora: 推理前将LoRA权重合并进基座模型。默认为False。
 
-## 部署参数
+## 🌐 部署参数
 
 `swift deploy` 使用。除本节外还接受模型，数据，模板，微调，采样，生成，推理参数。
 
@@ -833,7 +833,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - detach: [v5] 启动服务后在后台运行。默认为False。
 - stop: [v5] 停止由`swift deploy`启动的后台服务。默认为False。
 
-## 评测参数
+## 📏 评测参数
 
 `swift eval` 使用。除本节外还接受模型，数据，模板，微调，采样，生成，推理参数。
 
@@ -848,7 +848,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - eval_url: 评测的OpenAI兼容服务地址，例如`http://127.0.0.1:8100/v1`。设置后不启动本地推理服务，`--model`作为请求中的模型名。默认为None，本地部署评测。
 - eval_api_key: [v5] eval_url服务需要的api_key。默认为None。
 
-## 导出参数
+## 📤 导出参数
 
 `swift export` 使用。除本节外还接受模型，数据，模板，微调，量化，分布式，Megatron，MoE参数。
 
@@ -872,7 +872,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - test_convert_dtype: 精度测试使用的dtype，可选为'float16'，'bfloat16'，'float32'。默认为'float32'。
 - commit_message: `--push_to_hub`时的提交信息，默认为'update files'。
 
-## 合并参数
+## 🔀 合并参数
 
 `swift merge` 使用。除本节外还接受模型，数据，模板，微调，保存参数。
 
@@ -880,7 +880,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - replace_if_exists: [v5] output_dir已存在时是否覆盖。默认为False。
 - weight_transform_parallel_size: [v5] 见运行参数。
 
-## 保存参数
+## 💾 保存参数
 
 `swift pt/sft/rl/export` 使用。
 
@@ -912,7 +912,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - load_data_args: 是否额外读取args.json中的数据参数，用于推理训练时切分的验证集，例如`swift infer --adapters <ckpt> --load_data_args true --stream true --max_new_tokens 512`。默认为False。
 - trust_remote_plugins: 是否允许加载不在白名单中的插件。默认为False。
 
-## 日志参数
+## 📝 日志参数
 
 - report_to: 训练指标上报的后端列表，可选为'tensorboard'，'swanlab'，'wandb'，'none'。默认为`['tensorboard']`。
 - logging_dir: 日志目录。默认为None，使用output_dir下的runs目录。
@@ -924,7 +924,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - tensorboard_dir: tensorboard日志目录。默认为None。
 - tensorboard_queue_size: tensorboard写入队列大小，默认为50。
 
-### SWANLAB
+### ⚙️ SWANLAB
 
 - swanlab_token: SwanLab的api-key，也可以用环境变量SWANLAB_API_KEY指定。默认为None。
 - swanlab_project: swanlab的project，默认为'ms-swift'。
@@ -940,23 +940,23 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - swanlab_receiver_email: 收件人邮箱。默认为None。
 - swanlab_email_language: 邮件语言。默认为'zh'。
 
-### WANDB
+### ⚙️ WANDB
 
 - wandb_project: wandb的project，默认为'ms-swift'。
 - wandb_exp_name: 实验名，默认为None。
 - wandb_log_unique_prompts: 是否只记录不重复的prompt。默认为None。
 
-## 运行参数
+## ▶️ 运行参数
 
 - seed: 全局随机种子，默认为42。与控制数据集随机的data_seed互不影响。
 - weight_transform_parallel_size: [v5] 权重转换（`--to_hf`/`--to_mcore`）时的并行数。默认为1。
 - external_plugins: 外部plugin.py文件列表，这些文件会被额外import。可以传入自定义模型，对话模板，数据集，奖励函数，harness注册的.py文件路径，参考[插件文档](./plugins.mdx)。默认为`[]`。
 
-## 环境变量
+## 🧰 环境变量
 
 环境变量可以在启动命令前设置，也可以写在YAML/JSON配置文件的ENV段中。
 
-### 启动与设备
+### ▶️ 启动与设备
 
 - CUDA_VISIBLE_DEVICES: 控制使用哪些GPU卡，默认使用所有卡。
 - ASCEND_RT_VISIBLE_DEVICES: 控制使用哪些NPU卡，只对昇腾卡生效，默认使用所有卡。
@@ -970,7 +970,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - OMP_NUM_THREADS: 每个进程的CPU线程数，多进程训练时建议设置为1，避免线程争用。
 - SWIFT_SINGLE_DEVICE_MODE: 单设备模式，可选为'0'或'1'。设置为'1'时每个进程只能看到一个设备。默认为'0'。
 
-### 下载与缓存
+### ⚙️ 下载与缓存
 
 - USE_HF: 模型与数据集从HuggingFace下载，可选为'0'或'1'。默认为'0'，使用ModelScope。
 - USE_HF_TRANSFER: 使用hf_transfer加速HuggingFace下载，需要安装hf_transfer。默认为'0'。
@@ -981,7 +981,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - MODELSCOPE_API_TOKEN: ModelScope的访问令牌，用于下载私有模型或推送模型，查看[这里](https://modelscope.cn/my/myaccesstoken)。
 - SWIFT_TIMEOUT: 多模态数据集中图像，视频，音频URL的下载超时时间，单位为秒，默认为20。
 
-### 日志与调试
+### 📝 日志与调试
 
 - LOG_LEVEL: 日志级别，默认为'INFO'，可设置为'WARNING'，'ERROR'等。
 - LOG_ONLY_MASTER: 只在主进程输出日志，其他进程只输出ERROR，便于排查只在非主进程出现的问题。默认为True。
@@ -990,11 +990,11 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - TWINKLE_PERF: 设置为'1'时输出twinkle各阶段的耗时统计。默认为'0'。
 - OPENAI_API_KEY: 调用OpenAI兼容的模型服务（例如LLM-as-a-judge）时使用的api_key。
 
-### 安全
+### 🔒 安全
 
 - SWIFT_TRUST_REMOTE_PLUGINS: 设置为'1'时允许加载不在白名单中的插件，等价于`--trust_remote_plugins true`。默认为'0'。
 
-### 模型特定
+### ⚙️ 模型特定
 
 多模态输入的分辨率与帧数优先通过`--vision_process_kwargs`设置，下面的环境变量用于覆盖模型预处理的全局默认值。
 
@@ -1006,7 +1006,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - THINKING_BUDGET / SEED_USE_THINKING / SEED_USE_BUDGET_INTERVAL: Seed系列思考模型的思考token预算，是否开启思考，预算区间。
 - GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: 生成式reranker输出Yes/No verdict使用的token，默认为'Yes'与'No'。
 
-### twinkle
+### 📡 twinkle
 
 twinkle服务端与客户端的连接配置，使用方式见[服务端与客户端](./server-client.mdx)。
 

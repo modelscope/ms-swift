@@ -1,11 +1,11 @@
 ---
-title: 沐曦 MetaX GPU 支持
+title: 🌒 沐曦 MetaX GPU 支持
 description: 沐曦 MetaX GPU 的环境准备，镜像与训练脚本。
 ---
 
-## 1. 在 Metax 平台上使用 Swift
+## 🖥️ 1. 在 Metax 平台上使用 Swift
 镜像可以自行构建，也可直接拉取预构建镜像。本文以拉取预构建镜像为例，说明在 Metax 上使用 ms-swift 的步骤。
-### 1.1. 启动 ms-swift 容器
+### 📦 1.1. 启动 ms-swift 容器
 ```bash
 docker pull mx-devops-acr-cn-shanghai.cr.volces.com/opensource/public-ai-release/maca/ms-swift:3.10.3-maca.ai3.3.0.16-torch2.6-py310-ubuntu22.04-amd64
 # 可根据需要调整 --privileged 参数，并仅挂载特定的 GPU 卡。
@@ -19,15 +19,15 @@ docker run  -it --net=host --uts=host --ipc=host --privileged=true --group-add v
     --name swift_test \
     mx-devops-acr-cn-shanghai.cr.volces.com/opensource/public-ai-release/maca/ms-swift:3.10.3-maca.ai3.3.0.16-torch2.6-py310-ubuntu22.04-amd64
 ```
-## 2. 环境检查
-### 2.1. 检查 Metax GPU 是否可用
+## 🔍 2. 环境检查
+### 🧰 2.1. 检查 Metax GPU 是否可用
 得益于与 CUDA 的兼容性，我们可以像使用 NVIDIA GPU 一样检查 Metax 设备是否可用：
 ```python
 import torch
 print(torch.cuda.is_available())
 # True
 ```
-### 2.2. 检查 GPU 之间的 P2P 连接拓扑
+### 🧰 2.2. 检查 GPU 之间的 P2P 连接拓扑
 ```bash
 mx-smi topo -m
 # output
@@ -57,7 +57,7 @@ Legend:
   ETH  = Connection traversing Eth
   NA   = Connection type is unknown
 ```
-### 2.3. 查看 GPU 状态
+### 🧰 2.3. 查看 GPU 状态
 ```bash
 mx-smi
 # output
@@ -106,10 +106,10 @@ Attached GPUs                                     : 8
 +---------------------------------------------------------------------------------+
 ```
 
-## 3. 运行示例
+## 💡 3. 运行示例
 我们支持直接使用社区版 Swift，同时在镜像中 /workspace 目录下提供了经过更多优化的版本。强烈建议优先使用该目录下的软件包。
 
-### 3.1. 运行 Swift 示例
+### 💡 3.1. 运行 Swift 示例
 在大多数场景下，可直接运行 Swift 的训练示例：
 ```bash
 # We assume that the ms-swift code is under /workspace
@@ -147,7 +147,7 @@ Train: 100%|██████████████████████�
 [INFO:swift] End time of running main: 2026-02-11 14:34:09.521336
 
 ```
-### 3.2. 使用 Megatron-LM 作为 Swift 后端
+### 📄 3.2. 使用 Megatron-LM 作为 Swift 后端
 若希望使用 Megatron-LM 作为 Swift 的后端，需设置 `MEGATRON_LM_PATH` 环境变量：
 
 ```bash
@@ -156,7 +156,7 @@ cd /workspace/ms-swift
 bash examples/megatron/pretrain.sh
 ```
 
-### 3.3. 使用其他版本的 ms-swift
+### 📄 3.3. 使用其他版本的 ms-swift
 Metax 平台要求使用与 Maca 兼容的软件包。例如，编译可能依赖 torch2.8，因此需使用 torch2.8+maca3.3.x.x 版本。
 
 默认情况下，安装会覆盖环境中已有的 PyTorch。因此，建议使用 --no-deps 参数进行安装：
@@ -179,10 +179,10 @@ import torch
 torch.cuda.is_available()
 ```
 
-### 3.4. Metax 与 NVIDIA CUDA 的差异
+### 🖥️ 3.4. Metax 与 NVIDIA CUDA 的差异
 Metax 在大部分接口上与 NVIDIA 对齐，但在某些软件行为和环境变量上存在差异。
 
-#### 3.4.1. MACA_MPS_MODE
+#### 🛠️ 3.4.1. MACA_MPS_MODE
 默认情况下，MACA 不允许多个进程共享同一块 GPU。如果 GPU 已被占用，则无法启动新进程。
 
 如需启用类似 MPS（Multi-Process Service）的功能，需设置：`MACA_MPS_MODE=1`
@@ -192,7 +192,7 @@ export MACA_MPS_MODE=1
 cd /workspace/ms-swift/
 bash examples/train/full/train.sh
 ```
-#### 3.4.2. MCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME & MCCL_IB_HCA
+#### 🛠️ 3.4.2. MCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME & MCCL_IB_HCA
 在多节点训练时，建议设置以下环境变量以确保节点间通信正常：
 > MCCL_SOCKET_IFNAME：用于 MCCL 通信的网络接口
 > GLOO_SOCKET_IFNAME：用于 GLOO 通信的网络接口

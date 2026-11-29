@@ -1,5 +1,5 @@
 ---
-title: 摩尔线程 MUSA GPU 支持
+title: 🧵 摩尔线程 MUSA GPU 支持
 description: 摩尔线程 MUSA GPU 的环境准备与训练脚本。
 ---
 
@@ -7,9 +7,9 @@ ms-swift 通过 [torch_musa](https://github.com/MooreThreads/torch_musa) 与 [to
 
 本文以 **Qwen3.5-4B** 为例，演示在 MTT S5000 上使用 ms-swift 进行 LoRA 与全参数微调，推理和 LoRA 合并。
 
-## 1. 环境配置
+## 🧰 1. 环境配置
 
-### 1.1 基础环境
+### 🧰 1.1 基础环境
 
 拉取摩尔线程训练镜像（已包含 torch_musa，DeepSpeed，flash-attention，MT-TransformerEngine 等组件），并参照以下命令启动容器：
 
@@ -42,7 +42,7 @@ docker exec -it ${CONTAINER_NAME} /bin/bash
 | peft | 0.18.1 |
 | deepspeed | 0.19.3（镜像内置 MUSA 版本） |
 
-### 1.2 安装 ms-swift
+### 📦 1.2 安装 ms-swift
 
 Qwen3.5 需要 `transformers>=5.2.0`，而镜像内置的 transformers 版本较低（4.57）。为了不破坏镜像中其他组件（vLLM，sglang 等）依赖的环境，建议创建一个继承系统包的虚拟环境，在其中安装 ms-swift：
 
@@ -58,7 +58,7 @@ python -m pip install -e . -r requirements/musa.txt qwen_vl_utils decord
 python -m pip install peft==0.18.1
 ```
 
-### 1.3 环境检查
+### 🔍 1.3 环境检查
 
 - 确认 torch_musa 正确识别 GPU：
 
@@ -91,14 +91,14 @@ ID   Name                 |PCIe                |%GPU  Mem
 ...
 ```
 
-## 2. 运行示例
+## 💡 2. 运行示例
 
 说明：
 - 使用 `MUSA_VISIBLE_DEVICES` 指定可见的 GPU；多卡训练时设置 `NPROC_PER_NODE`，swift 会自动通过 torchrun 拉起多进程。
 - 下文中的 `--model Qwen/Qwen3.5-4B` 会自动从 ModelScope 下载模型，也可以替换为本地模型目录。
 - 数据集沿用 ms-swift 示例中的 alpaca 中英文数据与自我认知数据，`--model_author`/`--model_name` 用于自我认知训练。
 
-### 2.1 单卡 LoRA 微调 Qwen3.5-4B
+### 🏋️ 2.1 单卡 LoRA 微调 Qwen3.5-4B
 
 ```bash
 PYTORCH_MUSA_ALLOC_CONF='expandable_segments:True' \
@@ -140,7 +140,7 @@ swift sft \
 ```
 单卡显存占用约 15GiB，1 个 epoch（94 step）耗时约 9 分钟。
 
-### 2.2 多卡全参数微调 Qwen3.5-4B（DeepSpeed ZeRO-3）
+### 🏋️ 2.2 多卡全参数微调 Qwen3.5-4B（DeepSpeed ZeRO-3）
 
 镜像中内置了适配 MUSA 的 DeepSpeed，可直接使用 `--deepspeed zero3`：
 
@@ -188,7 +188,7 @@ swift sft \
 
 4 卡 ZeRO-3 每卡显存占用约 26.5GiB，1 个 epoch（93 step）耗时约 7 分钟。如需使用 8 卡，设置 `NPROC_PER_NODE=8` 与 `MUSA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7` 即可。
 
-### 2.3 推理与 LoRA 合并
+### 🚀 2.3 推理与 LoRA 合并
 
 使用 LoRA 权重进行推理（transformers 后端）：
 
