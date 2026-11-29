@@ -193,7 +193,9 @@ class SeedTemplateMeta(TemplateMeta):
     stop_words: List[Word] = field(default_factory=lambda: ['<seed:eos>'])
 
 
-register_template(SeedTemplateMeta(LLMTemplateType.seed_oss, default_system=None, template_cls=SeedTemplate))
+register_template(
+    SeedTemplateMeta(
+        LLMTemplateType.seed_oss, default_system=None, template_cls=SeedTemplate, agent_template='seed_oss'))
 
 SAIL_VL_DEFAULT_SYSTEM = '你是由抖音内容理解组开发的多模态大模型，英文名叫UniVL, 是一个有用无害的人工智能助手。'
 
