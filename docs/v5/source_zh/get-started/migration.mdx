@@ -1,9 +1,9 @@
 ---
-title: v5 快速迁移
-description: v5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
+title: Swift5 快速迁移
+description: Swift5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
 ---
 
-SWIFT v5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift deploy`，`swift eval`，`swift export` 等任务入口，把模型，数据，采样，分布式执行和服务端能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：SWIFT 负责模型与数据适配，配置和算法 recipe，twinkle 提供训练循环，采样，Ray 执行与 twinkle-server。命令行从 `swift.arguments` 的单体参数换成了 `swift.dev.config` 下按职责拆分的 Config dataclass，本文按"多了什么"和"变了什么"两部分对照 v4。
+Swift5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift deploy`，`swift eval`，`swift export` 等任务入口，把模型，数据，采样，分布式执行和服务端能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：SWIFT 负责模型与数据适配，配置和算法 recipe，twinkle 提供训练循环，采样，Ray 执行与 twinkle-server。命令行从 `swift.arguments` 的单体参数换成了 `swift.dev.config` 下按职责拆分的 Config dataclass，本文按"多了什么"和"变了什么"两部分对照 v4。
 
 ## 安装
 
@@ -11,9 +11,9 @@ SWIFT v5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift d
 pip install 'ms-swift>=5.0.0'
 ```
 
-依赖按[环境安装](./installation.mdx)准备。v5 的 Python API 位于 `swift.dev`；设置 `USE_SWIFT_V5=0` 可以回到旧的命令行实现，用于逐步迁移。
+依赖按[环境安装](./installation.mdx)准备。Swift5 的 Python API 位于 `swift.dev`；设置 `USE_SWIFT_V5=0` 可以回到旧的命令行实现，用于逐步迁移。
 
-## v5 新特性
+## Swift5 新特性
 
 ### 训练
 
@@ -62,7 +62,7 @@ pip install 'ms-swift>=5.0.0'
 
 ### 命令
 
-| v4 | v5 | 说明 |
+| v4 | Swift5 | 说明 |
 | --- | --- | --- |
 | `swift rlhf` | `swift rl` | `rlhf` 仍是兼容别名 |
 | `swift merge-lora` | `swift merge` | 旧名报错并提示新命令 |
@@ -79,7 +79,7 @@ swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler_engine lm
     --prm_model AI-ModelScope/GRM-llama3.2-3B-rewardmodel-ft --orm_model math
 ```
 
-v5 写法：
+Swift5 写法：
 
 ```bash
 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
@@ -91,7 +91,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 
 下表左列在解析时自动折叠为右列；新命令请直接写右列。
 
-| v4 | v5 |
+| v4 | Swift5 |
 | --- | --- |
 | `--rlhf_type` | `--rl_type` |
 | `--loss_type`（pt/sft 等监督任务） | `--loss`（`swift rl` 仍用 `--loss_type`） |
@@ -177,7 +177,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 - `--callbacks` 填写 `callback` kind 的注册名，不再指向 `swift/callbacks/mapping.py`。
 - `--loss_type` 自定义损失改为 `@register_loss`；`--loss_scale` 自定义策略注册到 `loss_scale` kind。
 - Python 入口从 `swift.llm` 的 `*Arguments` 与 `*Main` 换成 `swift.dev.config` 的 Config dataclass 与 `swift.dev.recipe` 的 `run_*`；再往下可以直接组合 twinkle 组件，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
-- checkpoint 由 twinkle 的 checkpoint engine 读写，`--resume_from_checkpoint` 恢复的是 v5 自己写入的目录；v4 的 checkpoint 只能通过 `--model`/`--adapters` 加载权重后重新开始。
+- checkpoint 由 twinkle 的 checkpoint engine 读写，`--resume_from_checkpoint` 恢复的是 Swift5 自己写入的目录；v4 的 checkpoint 只能通过 `--model`/`--adapters` 加载权重后重新开始。
 
 ## 迁移示例
 
@@ -207,7 +207,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 ## 从命令行转成 Python
 
-v5 Config 字段对应命令行参数。用 Config 构造出模型，数据，优化器等对象后，训练循环写在调用方，与 `examples/v5/train/lora/train.py` 相同：
+Swift5 Config 字段对应命令行参数。用 Config 构造出模型，数据，优化器等对象后，训练循环写在调用方，与 `examples/v5/train/lora/train.py` 相同：
 
 ```python
 import math
@@ -285,4 +285,4 @@ save_final_checkpoint(model, save, enabled=True)
 - `--sampler_mode disaggregated` 为采样器分配独立 GPU；`colocate` 使用共享 GPU 的阶段调度。
 - `--mode remote` 连接已部署的 twinkle-server，模型与计算留在服务端；服务端放置来自服务配置。
 
-迁移效果应比较 loss/reward，grad_norm，有效更新次数和 checkpoint，而不只确认命令退出成功。已完成的 v4，v5 与 remote 对比见[性能测试与榜单](../performance.mdx)。
+迁移效果应比较 loss/reward，grad_norm，有效更新次数和 checkpoint，而不只确认命令退出成功。已完成的 v4，Swift5 与 remote 对比见[性能测试与榜单](../performance.mdx)。

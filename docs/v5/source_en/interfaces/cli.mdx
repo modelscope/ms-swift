@@ -149,7 +149,7 @@ For local multi-process supervision, use the launcher, for example `NPROC_PER_NO
 - `orm`, `prm`: reward rules, plugins, or models; weights align with each channel's entries.
 - `async_mode`: `none`; choices `one_step_off`, `fully_async`.
 - `max_turns`, `max_trajectory_tokens`: multi-turn and total trajectory-token limits.
-- `tools`, `sandbox_kind`: tools and environment; see [Agentic Training](../training/agentic.mdx).
+- `tools`, `sandbox_kind`: tools and environment; see [Agentic Training](/en/blog/agentic).
 
 Offline inference uses `sampler`, default `transformers`. `temperature`, `top_k`, `top_p`, `repetition_penalty`, and `max_new_tokens` configure decoding. `vllm_*` and `sglang_*` configure engines: `--vllm_tensor_parallel_size 2` changes sampler TP, not training-model TP.
 

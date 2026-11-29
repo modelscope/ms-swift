@@ -1,4 +1,4 @@
 {
   "title": "Engineering notes",
-  "pages": ["index", "training-choice", "sft", "offline-distillation", "online-rl", "twinkle-server", "async-rl"]
+  "pages": ["offline-distillation", "online-rl", "agentic"]
 }

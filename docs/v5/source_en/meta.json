@@ -1,3 +1,8 @@
 {
-  "pages": ["index", "get-started", "interfaces", "training", "performance"]
+  "pages": [
+    "index",
+    "get-started",
+    "interfaces",
+    "performance"
+  ]
 }
