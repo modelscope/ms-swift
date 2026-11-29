@@ -1,6 +1,6 @@
 ---
 title: 环境安装与硬件支持
-description: 按训练，服务端和客户端场景安装 SWIFT v5，查看镜像，支持的硬件与运行环境版本。
+description: 按训练，服务端和客户端场景安装 SWIFT，查看镜像，支持的硬件与运行环境版本。
 ---
 
 ## Wheel 包安装
@@ -21,7 +21,7 @@ uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 
 ### 部署SaaS化训练服务
 
-<ArchitectureDiagram src="/images/v5/package-dependencies.zh.svg" alt="ms-swift 与 twinkle 的依赖关系" />
+![ms-swift 与 twinkle 的依赖关系](../../assets/package-dependencies.zh.svg)
 
 在提供 GPU 算力的机器上安装。服务端负责模型，采样器与资源配置，客户端通过它提交训练操作；使用 `swift deploy` 启动服务时需要同机安装 `ms-swift`：
 

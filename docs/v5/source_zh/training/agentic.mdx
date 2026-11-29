@@ -7,7 +7,7 @@ Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务—�
 
 ## 组件与数据流
 
-<ArchitectureDiagram src="/images/v5/agentic-rollout.zh.svg" alt="多轮 rollout 的组件与数据流" />
+![多轮 rollout 的组件与数据流](../../assets/agentic-rollout.zh.svg)
 
 - **Policy**：训练器持有的模型；每个 episode 的每一轮都由 sampler 用当前权重生成。
 - **Tool**：有名称，参数 schema 和执行接口。工具分两类：共享工具（calculator，搜索 API 等）放在 `ToolManager` 里，每个 episode 拷贝一份；环境工具（`run_command` / `write_file` / `read_file`）绑定到该 episode 的 env session，模型只能在 episode 自己的工作区里操作。
