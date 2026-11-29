@@ -154,6 +154,7 @@ def _twinkle_pool(logits, masks):
 
 def test_defect123_token_level_multiclass_pooled_by_twinkle_then_reduced():
     import torch
+
     from swift.dev.reward.scorer import RewardModel
 
     torch.manual_seed(0)
@@ -168,6 +169,7 @@ def test_defect123_token_level_multiclass_pooled_by_twinkle_then_reduced():
 
 def test_unpooled_token_level_logits_are_refused():
     import torch
+
     from swift.dev.reward.scorer import RewardModel
 
     rm = RewardModel(_StubTokenModel(torch.randn(2, 5, 2)), _RowsTemplate())
@@ -177,6 +179,7 @@ def test_unpooled_token_level_logits_are_refused():
 
 def test_defect123_pooled_sequence_rm_path_unchanged():
     import torch
+
     from swift.dev.reward.scorer import RewardModel
 
     logits = torch.tensor([[0.25], [0.75], [1.5]])
@@ -188,6 +191,7 @@ def test_defect123_twinkle_pooled_multiclass_reduces_to_positive_class():
     """T5: twinkle's _postprocess_seq_cls pools [B,T,C] -> [B,C] BEFORE score sees it; a C>1 head
     must still yield ONE score per row (the positive-class softmax probability), not C logits."""
     import torch
+
     from swift.dev.reward.scorer import RewardModel
 
     torch.manual_seed(1)
@@ -230,7 +234,7 @@ class _FrozenModel:
 
 def _write_adapter(tmp_path, *, with_head):
     import json
-
+    import torch
     from safetensors.torch import save_file
 
     adapter = tmp_path / 'adapter'
@@ -258,7 +262,8 @@ def test_attached_head_adapter_goes_through_the_adapter_channel_with_its_trained
     assert kind == 'add' and name == 'reward_adapter'
     assert kwargs == {'is_trainable': False, 'task': 'seq_cls', 'num_labels': 3}
     assert config.target_modules == ['q_proj']  # read off the weights, not re-expanded all-linear
-    assert model.calls[1][0] == 'load' and model.calls[1][2] == {'adapter_name': 'reward_adapter', 'load_optimizer': False}
+    assert model.calls[1][0] == 'load'
+    assert model.calls[1][2] == {'adapter_name': 'reward_adapter', 'load_optimizer': False}
     assert model.calls[2] == ('template', {'adapter_name': 'reward_adapter'})
     assert not any(call[0] == 'processor' for call in model.calls)  # host forward: no explicit position_ids
 
@@ -284,6 +289,7 @@ def test_plain_frozen_adapter_keeps_the_legacy_path(tmp_path):
 
 def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_path):
     pytest.importorskip('peft')
+    import torch
     import transformers
     from peft import LoraConfig, get_peft_model
     from safetensors.torch import save_file
@@ -311,9 +317,16 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     get_peft_model(
         transformers.Qwen2ForCausalLM(config),
         LoraConfig(task_type='CAUSAL_LM', r=4, lora_alpha=8, target_modules=['q_proj'])).save_pretrained(adapter)
-    # The trained head saved beside the LoRA weights, in the key form twinkle's head state uses.
+    # The trained head saved beside the LoRA weights, in the key form twinkle's head state uses:
+    # _task_head_state snapshots EVERY named parameter of the SeqClsHead, whose classifier is a
+    # standard nn.Linear (weight AND bias; twinkle 8df05ac8 "feat(tasks): standard Linear task
+    # heads", src/twinkle/module/head.py); the restore _restore_task_head_state (twinkle a055740f
+    # "refactor(head): one attached-head lifecycle on TrainableModel", src/twinkle/model/base.py)
+    # refuses a partial key set, so a weight-only file is not a valid head checkpoint.
     head_weight = torch.arange(32, dtype=torch.float32).view(2, 16)
-    save_file({'task_head.classifier.weight': head_weight}, str(adapter / 'task_head.safetensors'))
+    head_bias = torch.tensor([0.5, -0.25])
+    save_file({'task_head.classifier.weight': head_weight, 'task_head.classifier.bias': head_bias},
+              str(adapter / 'task_head.safetensors'))
 
     loader = _resolve_model_loader(ModelConfig(model=str(base), model_type='qwen2_5'))
     model = TransformersModel(model_id=str(base), model_loader=loader, mixed_precision='no')
@@ -323,3 +336,4 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     assert head is not None and head.classifier.weight.shape == (2, 16)
     # The values read back from disk, not the random init a freshly built Linear carries.
     assert torch.equal(head.classifier.weight.detach().cpu(), head_weight)
+    assert torch.equal(head.classifier.bias.detach().cpu(), head_bias)

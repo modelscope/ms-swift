@@ -140,25 +140,28 @@ def test_sampled_turn_obeys_raise_max_length_strategy():
         _Contract(max_length=4).append_completion(_prompt(), [10, 11, 12])
 
 
-@pytest.mark.parametrize(
-    ("strategy", "expected_ids", "expected_labels"),
-    [
-        ("right", [1, 2, 3, 4], [IGNORE, 3, 4, IGNORE]),
-        ("left", [2, 3, 4, 5], [3, 4, 5, IGNORE]),
-    ],
-)
-def test_post_pipeline_truncates_an_append(strategy, expected_ids, expected_labels):
+@pytest.mark.parametrize("strategy", ["right", "left"])
+def test_post_pipeline_refuses_to_truncate_an_append(strategy):
+    """d0dbaee86: an appended completion is NEVER truncated -- the banked ids are what the sampler
+    produced and labels/logps align to them position by position. left/right therefore raise
+    MaxLengthError exactly like twinkle's base finalize (the rollout treats it as 'unfit'),
+    instead of silently cutting the rollout to max_length."""
     contract = _Contract(max_length=4, truncation_strategy=strategy)
-    result = contract.finalize_appended_features(
-        [
-            {
-                "input_ids": [1, 2, 3, 4, 5],
-                "labels": [IGNORE, IGNORE, 3, 4, 5],
-            }
-        ]
-    )[0]
-    assert result["input_ids"] == expected_ids
-    assert result["labels"] == expected_labels
+    with pytest.raises(MaxLengthError, match=r"row\(5\) is larger than the max_length\(4\)"):
+        contract.finalize_appended_features(
+            [
+                {
+                    "input_ids": [1, 2, 3, 4, 5],
+                    "labels": [IGNORE, IGNORE, 3, 4, 5],
+                }
+            ]
+        )
+    # control: a row that fits passes through untouched apart from the standard next-token
+    # label shift (refresh_row) and the attention fields.
+    fitting = {"input_ids": [1, 2, 3, 4], "labels": [IGNORE, IGNORE, 3, 4]}
+    result = contract.finalize_appended_features([fitting])[0]
+    assert result["input_ids"] == [1, 2, 3, 4]
+    assert result["labels"] == [IGNORE, 3, 4, IGNORE]
     assert result["attention_mask"] == [1, 1, 1, 1]
 
 

@@ -20,7 +20,7 @@ Corner cases (RL_PLAN section 5 rows; row 4 belongs to ``test_infeasible_combos`
 
 Rows 1 / 2a / 3 drive the real ``run_rl`` lifecycle (a real Ray session, a real LoRA policy on the tiny
 Qwen2.5, real checkpoints read back from disk), gated ``slow`` + ``accel(1)``. Row 2b exercises the extracted
-pure guard ``_check_policy_value_step_alignment`` (run_ppo.py) directly -- it reads only the completed-step
+pure guard ``_check_policy_value_step_alignment`` (run_policy.py) directly -- it reads only the completed-step
 count, so it needs no GPU -- the real atomic policy+value checkpoint it protects is proven e2e in
 ``test_algorithms_e2e``.
 
@@ -214,7 +214,7 @@ def test_ppo_resume_rejects_policy_value_step_mismatch():
     between the two writes leaves them a step apart; resuming such a pair would train a policy whose rollout
     history no longer matches its critic's value baseline. The flat run body restores ``global_step`` from
     the policy state (``resume_training``), reloads the critic state, and cross-checks the two through the
-    pure guard ``_check_policy_value_step_alignment`` (run_ppo.py) -- so a direct call exercises the exact
+    pure guard ``_check_policy_value_step_alignment`` (run_policy.py) -- so a direct call exercises the exact
     invariant with no GPU / Ray build (the same faithful-unit pattern ``test_infeasible_combos`` uses for
     ``MegatronModel``). The real atomic policy+value save this protects is proven e2e in
     ``test_algorithms_e2e::test_ppo_e2e_policy_and_value_atomic``.
@@ -222,7 +222,7 @@ def test_ppo_resume_rejects_policy_value_step_mismatch():
     Reverse-verify: delete the mismatch check inside ``_check_policy_value_step_alignment`` and the (5, 3)
     pair is accepted -> ``pytest.raises`` goes red; restore -> refused again.
     """
-    from swift.dev.recipe.ppo.run_ppo import _check_policy_value_step_alignment
+    from swift.dev.recipe.policy.run_policy import _check_policy_value_step_alignment
 
     # A pair a step apart (policy at 5, critic at 3) is refused.
     with pytest.raises(ValueError, match='different completed-step counts'):

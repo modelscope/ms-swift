@@ -163,7 +163,9 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     dist = DistributedConfig(mode='ray', nproc_per_node=2)
     _initialize_for_sampling(dist, [('orm', 2, 1), ('prm', 2, 1)])
     assert captured['mode'] == 'ray'
-    assert captured['nproc_per_node'] == 6  # 2 sampler + 2 + 2, not 2*(1+2)
+    # d0dbaee86: the disjoint groups ARE the layout -- initialize no longer receives a uniform
+    # nproc_per_node that could contradict them.
+    assert captured['nproc_per_node'] is None
     assert captured['groups'] == [
         (SAMPLER_GROUP, [0, 1], 1),
         ('orm', [2, 3], 1),
@@ -173,11 +175,11 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     # a channel wider than the sampler takes a wider block with its own gpus_per_worker
     _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [('prm', 4, 2)])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1), ('prm', [1, 2, 3, 4], 2)]
-    assert captured['nproc_per_node'] == 5
+    assert captured['nproc_per_node'] is None
 
     # no reward groups -> just the sampler
     _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [])
-    assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)] and captured['nproc_per_node'] == 1
+    assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)] and captured['nproc_per_node'] is None
 
     # ray without nproc_per_node cannot size the sampler group
     with pytest.raises(ValueError, match='nproc_per_node is required'):

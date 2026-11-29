@@ -158,12 +158,13 @@ def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
 
     path = tmp_path / "a.wav"
     keys = []
-    for content in (b"\x01" * 64, b"\x02" * 64):
+    for index, content in enumerate((b"\x01" * 64, b"\x02" * 64)):
         path.write_bytes(content)
         # The memo is keyed on (path, mtime_ns, size): a same-size rewrite inside the filesystem's
-        # mtime granularity is the one case it cannot see, so move the stamp explicitly here.
-        stamp = path.stat()
-        os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1_000_000_000))
+        # mtime granularity is the one case it cannot see. Stamp an EXPLICIT, distinct mtime per
+        # content: a relative bump is not enough on kernels whose write timestamps advance in
+        # coarse ticks -- both rewrites can land in one tick and collide on the same triple.
+        os.utime(path, ns=(path.stat().st_atime_ns, 1_500_000_000_000_000_000 + index * 1_000_000_000))
         keys.append((_prompt_key(MESSAGES, {"audios": [str(path)]}),
                      _prompt_key(MESSAGES, {"audios": [str(path)]})))
     assert keys[0][0] == keys[0][1] and keys[1][0] == keys[1][1]

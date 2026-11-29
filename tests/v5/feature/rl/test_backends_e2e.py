@@ -196,7 +196,7 @@ def test_megatron_grpo_online_rollout_and_weight_sync(tiny_qwen2_5, rl_data, tmp
     Post-conditions beyond the universal ones: the history carries the GRPO policy-gradient fingerprint
     (``train/approx_kl`` / ``train/clip_ratio`` -- absent if GRPO degraded to a non-rollout loop) and ``lora_B``
     moved (a non-zero group-relative advantage back-propagated through the megatron policy). This is a
-    COLOCATE run, which ``run_grpo`` rides on the SAME unified ``StreamingDriver`` as disaggregated (the
+    COLOCATE run, which ``run_policy`` rides on the SAME unified ``StreamingDriver`` as disaggregated (the
     earlier driver-less ``_colocate_loop`` was unified away), strictly on-policy with a measured ZERO version
     skew (``version_span_mean == 0``); the in-place pause/resume publish is unconditional every window
     (78a1a1c55 retired the ``weight_sync_strategy`` / ``allow_partial_rollout`` knobs), and the measurable

@@ -485,6 +485,13 @@ def _decision_template_names():
     )
 
 
+def _decision_refusal_match(template):
+    """Each decision family's own refusal text: most name the missing extra_kwargs fields;
+    H2O (8fa7187dc) names the empty `questions` list it read out of them. Branching on the
+    template keeps a generic `questions` mention from satisfying H2O's pin."""
+    return r"H2O expects exactly one question" if template == "h2o" else r"extra_kwargs"
+
+
 def test_decision_templates_refuse_a_dialogue_sample():
     """A decision template reads a record, not a chat: it must say so instead of guessing.
 
@@ -511,7 +518,8 @@ def test_decision_templates_refuse_a_dialogue_sample():
         except Exception:  # noqa: BLE001 -- no usable representative; the matrix test records it
             continue
         messages, _, _ = _CASE_SPECS["train_basic"]
-        with pytest.raises(ValueError, match="extra_kwargs"):
+        # Pin each family's refusal to its own text (see _decision_refusal_match).
+        with pytest.raises(ValueError, match=_decision_refusal_match(template)):
             dev_template.encode({"messages": _to_plain(messages)}, intent=TRAIN)
         checked.append(template)
     assert checked, "no decision template was exercised: the fail-loudly rule lost its coverage"

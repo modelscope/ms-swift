@@ -2086,7 +2086,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
             system = template_meta.default_system
 
         if tools:
-            system = self.agent_template._format_tools(tools, system, inputs.messages[0])
+            # A split-projection prefix can be the folded system head alone (no non-system
+            # message yet), so pass None instead of indexing an empty list (17-F-1 split path).
+            # Contract: _format_tools must tolerate user_message=None and return a system-only
+            # prefix; most implementations ignore the argument, but some (e.g. llama) fold the
+            # tool descriptions into that user turn when it is present.
+            first_message = inputs.messages[0] if inputs.messages else None
+            system = self.agent_template._format_tools(tools, system, first_message)
         return system
 
     def _non_thinking_prefix_start(self, messages) -> int:

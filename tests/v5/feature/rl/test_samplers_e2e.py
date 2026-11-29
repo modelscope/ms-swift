@@ -16,7 +16,7 @@ each carrying ``sequences[*].tokens``):
 | 1 | vLLM greedy determinism + temperature reaches the engine | one prompt; greedy ``temperature=0`` called twice vs hot ``temperature=1.5`` ``num_samples=4`` | greedy: the two calls return IDENTICAL token sequences; hot: the 4 draws are NOT all identical | sampling_params swallowed by the engine (a fixed default temperature would make greedy non-reproducible or hot collapse); degenerate/empty generation. (greedy uses two ``num_samples=1`` calls, not ``n=4`` in one: vLLM forbids ``n>1`` under greedy) |
 | 2 | transformers in-process generate | a Trajectory row, ``max_tokens>0`` | one ``SampleResponse`` per input, each with a non-empty generated token sequence | the TransformersModel-only in-place generate verb broken/removed (basic principle 1's one allowed backend difference) |
 
-Case 3 (the former "weight publication fires every window" on a colocate GRPO run) is GONE: ``run_grpo`` now
+Case 3 (the former "weight publication fires every window" on a colocate GRPO run) is GONE: ``run_policy`` now
 builds the SAME unified ``StreamingDriver`` for colocate and disaggregated (the earlier driver-less
 ``_colocate_loop`` was unified away), and the in-place pause/resume publish is UNCONDITIONAL every window
 (78a1a1c55 retired the ``weight_sync_strategy`` / ``allow_partial_rollout`` knobs). A colocate run is strictly
@@ -124,7 +124,7 @@ def test_transformers_in_process_generate_runs(tiny_qwen2_5):
     refuses by design -- ``test_infeasible_combos.py`` case 1). This asserts the positive half: a transformers
     model generates on the weights it already holds, inside its own worker, with no second model copy and no
     weight sync (a ``TransformersEngine`` is wrapped around the live weights per call). It is NOT the RL rollout
-    main path -- an in-process TransformersSampler cannot be weight-synced, so ``run_grpo`` refuses it as an
+    main path -- an in-process TransformersSampler cannot be weight-synced, so ``run_policy`` refuses it as an
     online sampler (``test_infeasible_combos.py`` case 2); this test pins that the verb itself works, so the
     refusal is a policy choice about the rollout path, not a broken capability.
     """

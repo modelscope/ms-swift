@@ -159,13 +159,14 @@ _TWINKLE_SETTERS = re.compile(r'\.(set_loss|set_template|set_processor|set_optim
 #: rather than by the file, so a new misroute anywhere -- including in these same two files -- is
 #: still caught; the local counterparts pass CLASS objects and are scanned normally.
 _CLIENT_NAME_SETTERS = {
-    "builders/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
-        'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle.',
+    "builder/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
+        'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle '
+        '(6e0b5cbbf renamed builders/ -> builder/).',
     "webui/components/training.py:model.add_metric('LossMetric', is_training=True, loss_key=loss_key)":
         'the isinstance(model, RemoteModel) branch: RemoteModel delegates add_metric to the '
         'twinkle_client handle, whose setter is name-typed (the keyed LossMetric crosses HTTP '
         'as its name beside the scalar loss_key).',
-    "recipe/utils.py:sampler.set_template('SwiftTemplate', template_spec=spec)":
+    'recipe/utils.py:sampler.set_template("SwiftTemplate", template_spec=spec)':
         'Under --mode remote, sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
         'declared (template_cls: str) and posts the name to the server, which rebuilds the dev '
         "Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name "

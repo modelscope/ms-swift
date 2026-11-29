@@ -267,7 +267,10 @@ class InputProcessor(TwinkleInputProcessor):
         max_negative = int(os.environ.get("MAX_NEGATIVE_SAMPLES", 7))
         flat: List[InputFeature] = []
         for row in rows:
-            metadata = set(row.get('_trajectory_columns', ()))
+            # The marker is itself a list (of column names), so it must drop out with the columns it
+            # names: left in, it is indexed by candidate index below and overruns on any query with
+            # more candidates than the marker has entries.
+            metadata = set(row.get('_trajectory_columns', ())) | {'_trajectory_columns'}
             row = {key: value for key, value in row.items() if key not in metadata}
             labels = list(row.pop("labels", []))
             positive_num = int(sum(labels))

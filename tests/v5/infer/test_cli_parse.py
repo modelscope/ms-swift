@@ -335,17 +335,19 @@ def test_build_engine_args_transformers_uses_max_batch_size():
 
 def test_validate_tools_require_max_turns():
     """Naming a tool without max_turns is a single-turn rollout with no turn to call it in: rejected.
-    Multi-turn rollout is supported by grpo/ppo -- both build the shared MultiTurnRollout mechanism
-    (PPO's GAE recurses continuously over the multi-turn sequence); the other algorithms are refused."""
+    Multi-turn rollout is supported by the shared policy recipes (grpo/ppo/real, POLICY_RL_TYPES
+    since 7ba131edd) -- they build the shared MultiTurnRollout mechanism (PPO's GAE recurses
+    continuously over the multi-turn sequence); the other algorithms are refused."""
     from swift.dev.config import RLConfig
     from swift.dev.config.validate import _check_rollout_tools
     with pytest.raises(ValueError, match='requires a multi-turn rollout'):
         _check_rollout_tools(RolloutConfig(tools=['sandbox']), RLConfig(rl_type='grpo'))
-    with pytest.raises(ValueError, match='grpo/ppo'):
+    with pytest.raises(ValueError, match=r"policy recipes \['grpo', 'ppo', 'real'\], but rl_type='dpo'"):
         _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='dpo'))
-    # with max_turns set (on the RolloutConfig itself now) the same tools pass on grpo and ppo
+    # with max_turns set (on the RolloutConfig itself now) the same tools pass on every policy recipe
     _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='grpo'))
     _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='ppo'))
+    _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='real'))
 
 
 def test_validate_sandbox_num_envs_positive():

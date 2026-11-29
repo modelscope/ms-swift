@@ -83,17 +83,18 @@ def _explicit(config, *names):
 
 
 def test_rlhf_advanced_grpo_only_gates():
-    """S2-27: chord/advantage_reweight/sdar/dynamic_sample are GRPO-only; sync_ref_model needs
-    grpo or ppo (the only reference-bearing algorithms)."""
-    with pytest.raises(ValueError, match='GRPO-only'):
+    """S2-27: chord/advantage_reweight/sdar/dynamic_sample/sync_ref_model are implemented only by
+    the shared policy recipes (grpo/ppo/real since 7ba131edd); other families are refused naming
+    the knob."""
+    with pytest.raises(ValueError, match=r"\['chord_sft_dataset'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', chord_sft_dataset='d'))
-    with pytest.raises(ValueError, match='GRPO-only'):
+    with pytest.raises(ValueError, match=r"\['advantage_reweight'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', advantage_reweight='rlsd'))
-    with pytest.raises(ValueError, match='GRPO-only'):
+    with pytest.raises(ValueError, match=r"\['sdar_loss_coef'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='kto', sdar_loss_coef=0.1))
-    with pytest.raises(ValueError, match='GRPO-only'):
+    with pytest.raises(ValueError, match=r"\['dynamic_sample'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', dynamic_sample=True))
-    with pytest.raises(ValueError, match='grpo or ppo'):
+    with pytest.raises(ValueError, match=r"\['sync_ref_model'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', sync_ref_model=True))
     # a GRPO run with none of the knobs passes the gate (the later reward-channel guard needs a
     # channel; the deeper checks run on their own below)
@@ -201,26 +202,27 @@ def test_dynamic_sampling_requires_orm_and_variance():
 
 def test_reference_sync_bounds_and_parallel_spec():
     """S2-33: EMA sync needs beta>0, steps>=1, mixup in (0,1], and an explicit reference spec
-    matching the policy's sharding."""
+    matching the policy's sharding. 245dd5dd4 dropped the unused train_config parameter."""
     with pytest.raises(ValueError, match='beta > 0'):
-        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.0), TrainConfig())
+        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.0))
     with pytest.raises(ValueError, match='ref_model_sync_steps'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                        ref_model_sync_steps=0), TrainConfig())
+                                        ref_model_sync_steps=0))
     with pytest.raises(ValueError, match='ref_model_mixup_alpha'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                        ref_model_mixup_alpha=0.0), TrainConfig())
+                                        ref_model_mixup_alpha=0.0))
     distributed = DistributedConfig(backend='megatron', parallel_spec={'tp': 2})
     with pytest.raises(ValueError, match='parallel_spec'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                       reference_parallel_spec={'tp': 4}), TrainConfig(), distributed)
+                                       reference_parallel_spec={'tp': 4}), distributed)
     _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                   reference_parallel_spec={'tp': 2}), TrainConfig(), distributed)
+                                   reference_parallel_spec={'tp': 2}), distributed)
 
 
 def test_chord_router_replay_and_sampling_replay():
     """S2-34: CHORD's schedule fields must all be explicit and ordered; router/sampling replay
-    are GRPO-only; sampling replay forbids a loss-side KL and multi-turn."""
+    need the shared policy forward path (grpo/ppo/real since 7ba131edd); sampling replay forbids a
+    loss-side KL and multi-turn."""
     with pytest.raises(ValueError, match='explicit CHORD schedule fields'):
         _check_chord(RLConfig(rl_type='grpo', chord_sft_dataset='d'))
     with pytest.raises(ValueError, match='chord_mu_valley'):
@@ -237,7 +239,7 @@ def test_chord_router_replay_and_sampling_replay():
     with pytest.raises(ValueError, match='CHORD'):
         _check_router_replay(RLConfig(rl_type='grpo', router_replay_mode='R2', chord_sft_dataset=['d']))
 
-    with pytest.raises(ValueError, match='enable_sampling_replay is GRPO-only'):
+    with pytest.raises(ValueError, match='enable_sampling_replay requires the shared policy forward path'):
         _check_sampling_replay(RLConfig(rl_type='dpo', enable_sampling_replay=True))
     with pytest.raises(ValueError, match='beta must be 0'):
         _check_sampling_replay(RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.04,
@@ -370,13 +372,15 @@ def test_auxiliary_adapters_and_channel_companions():
 
 def test_multi_turn_and_rollout_basics():
     """S2-38: bounds live in validate_multi_turn_config (pinned in the infer suite); here the
-    grpo/ppo multi-turn gate and the sandbox guard run through validate_rollout_config. PPO shares
-    the MultiTurnRollout mechanism (continuous GAE + turn_spans/loss_scale mask), so it is accepted
-    alongside GRPO; the other scalar algorithms are still refused."""
-    with pytest.raises(ValueError, match='grpo/ppo'):
+    policy-recipe multi-turn gate and the sandbox guard run through validate_rollout_config. PPO
+    shares the MultiTurnRollout mechanism (continuous GAE + turn_spans/loss_scale mask), so it is
+    accepted alongside GRPO, and REAL joined the policy family in 7ba131edd; the other scalar
+    algorithms are still refused."""
+    with pytest.raises(ValueError, match=r"supported by the policy recipes \['grpo', 'ppo', 'real'\]"):
         validate_rollout_config(RolloutConfig(max_turns=4), RLConfig(rl_type='dpo'))
     validate_rollout_config(RolloutConfig(max_turns=4, sampler_mode='colocate'), RLConfig(rl_type='grpo'))
     validate_rollout_config(RolloutConfig(max_turns=4, sampler_mode='colocate'), RLConfig(rl_type='ppo'))
+    validate_rollout_config(RolloutConfig(max_turns=4, sampler_mode='colocate'), RLConfig(rl_type='real'))
     validate_rollout_config(RolloutConfig(max_turns=4))  # sampling (TUI): exempt
     with pytest.raises(ValueError, match='sandbox_num_envs'):
         validate_rollout_config(RolloutConfig(sandbox_num_envs=0))
@@ -393,9 +397,10 @@ def test_resource_mode_and_async_gates(monkeypatch):
     with pytest.raises(ValueError, match='does not read'):
         validate_rollout_config(rollout, RLConfig(rl_type='grpo'))
 
-    # a non-online recipe with estimate: refused
+    # a non-online recipe with estimate: refused (7ba131edd: the streaming online family now
+    # includes real)
     rollout = RolloutConfig(resource_mode='estimate')
-    with pytest.raises(ValueError, match='grpo/ppo/gkd/opsd/mopd'):
+    with pytest.raises(ValueError, match='implemented only by the streaming online recipes'):
         validate_rollout_config(rollout, RLConfig(rl_type='dpo'))
 
     # async with a non-online type / colocate / remax / dynamic-sample
@@ -768,27 +773,28 @@ def test_save_total_limit_bounds():
 def test_rlhf_reference_and_layout_gates():
     """S2-55: a ref model passed to an algorithm that never loads one is refused; ref_adapters
     without a ref model is refused; padding_free/packing is wired for every RLHF type including
-    ppo/opsd/mopd (4b38e51e8); an unwired algorithm is still refused; RL requires right padding."""
+    ppo/opsd/mopd (4b38e51e8); an unwired algorithm is still refused; RL requires right padding.
+    245dd5dd4 dropped the unused model_config parameter from _check_rl_ref_model."""
     with pytest.raises(ValueError, match='ref_adapters requires'):
-        _check_rl_ref_model(ModelConfig(), None, RLConfig(rl_type='dpo', ref_adapters=['a']))
+        _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_adapters=['a']))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(ModelConfig(), TunerConfig(tuner='lora'),
+        _check_rl_ref_model(TunerConfig(tuner='lora'),
                               RLConfig(rl_type='cpo', ref_model='m'))
-    _check_rl_ref_model(ModelConfig(), None, RLConfig(rl_type='dpo', ref_model='m'))
+    _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_model='m'))
 
     # defect79 (4fc6255b8): LoRA + sync_ref_model + explicit ref_model is the legal separate-frozen-
     # reference lane; without the sync term in uses_ref the gate rejected it (the defect itself).
     # PLAN: syncref-legal pass / stray-ref (no sync) refused / beta0 drops uses_ref even under sync.
     lora = TunerConfig(tuner='lora')
-    _check_rl_ref_model(ModelConfig(), lora,
+    _check_rl_ref_model(lora,
                         RLConfig(rl_type='grpo', beta=0.04, sync_ref_model=True, ref_model='m'))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(ModelConfig(), lora,
+        _check_rl_ref_model(lora,
                             RLConfig(rl_type='grpo', beta=0.04, ref_model='m'))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(ModelConfig(), lora,
+        _check_rl_ref_model(lora,
                             RLConfig(rl_type='grpo', beta=0.0, sync_ref_model=True, ref_model='m'))
-    _check_rl_ref_model(ModelConfig(), lora,
+    _check_rl_ref_model(lora,
                         RLConfig(rl_type='grpo', beta=0.04, ref_adapters=['a'], ref_model='m'))
 
     # 4b38e51e8 (enable PPO and distillation packing): ppo/opsd/mopd now implement the variable-length

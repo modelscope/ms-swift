@@ -113,3 +113,104 @@ def test_reverse_old_zero_turn_assert_crashes(monkeypatch):
     monkeypatch.setattr(Template, '_swift_encode', _old_guard)
     with pytest.raises(AssertionError, match='inputs.messages'):
         truncated.encode(row, intent=TRAIN)
+
+
+# R2: the same system-only span-recovery prefix reaches Template._get_system with tools set,
+# which passes user_message=None to the agent template's _format_tools. Llama3AgentTemplate
+# (and Llama4AgentTemplate, which inherits it) asserted user_message is not None, turning the
+# A2 IndexError fix into an AssertionError on the llama family.
+
+
+LLAMA_MODEL = 'LLM-Research/Meta-Llama-3-8B-Instruct'
+
+
+def _llama_templates():
+    from swift.dev.builder import build_template
+    from swift.dev.config import TemplateConfig
+    from swift.model import get_model_processor
+    from tests.v5.tiny import TinyModel
+
+    _, proc = get_model_processor(TinyModel.tokenizer_dir(LLAMA_MODEL), load_model=False)
+    truncated = build_template(
+        TemplateConfig(template='llama3', max_length=64, truncation_strategy='left'), proc)
+    full = build_template(TemplateConfig(template='llama3', max_length=None), proc)
+    return truncated, full
+
+
+def _llama_row():
+    system = ('You are a meticulous assistant. ' * 12).strip()
+    tools = [{
+        'type': 'function',
+        'function': {
+            'name': 'get_weather',
+            'description': 'Get the current weather for a city',
+            'parameters': {
+                'type': 'object',
+                'properties': {'city': {'type': 'string', 'description': 'city name'}},
+                'required': ['city'],
+            },
+        },
+    }]
+    return {
+        'messages': [
+            {'role': 'system', 'content': system},
+            {'role': 'user', 'content': 'What is 2+2?'},
+            {'role': 'assistant', 'content': 'It is 4.'},
+        ],
+        'tools': tools,
+    }, system, tools
+
+
+def test_llama_system_only_prefix_survives_left_truncation_with_tools():
+    from swift.dev.template import TRAIN
+
+    truncated, full = _llama_templates()
+    row, _, _ = _llama_row()
+    full_ids = list(full.encode(row, intent=TRAIN)['input_ids'])
+    assert len(full_ids) > 64, 'fixture must exceed max_length so truncation actually slices'
+
+    # pre-fix: AssertionError in Llama3AgentTemplate._format_tools via the span-recovery
+    # re-encode of the system-only head (Template._get_system passes user_message=None).
+    enc = truncated.encode(row, intent=TRAIN)
+    ids = list(enc['input_ids'])
+    assert len(ids) <= 64
+    assert ids == full_ids[-64:], 'left truncation must keep the tail of the untruncated render'
+    labels = list(enc['labels'])
+    supervised = [i for i, v in enumerate(labels) if v != -100]
+    assert supervised, 'truncation must keep some supervised (assistant) positions'
+    for i in supervised[:-1]:
+        assert labels[i] == ids[i + 1], f'label shift broken at {i}'
+
+
+@pytest.mark.parametrize('agent_name', ['llama3', 'llama4'])
+def test_llama_format_tools_none_returns_system_line(agent_name):
+    from swift.dev.template.agent import agent_template_map
+
+    _, _, tools = _llama_row()
+    agent = agent_template_map[agent_name]()
+    assert agent._format_tools(tools, 'SYS', None) == 'Environment: ipython\nSYS'
+    assert agent._format_tools(tools, None, None) == 'Environment: ipython\n'
+    # The normal path is unchanged: the tool descriptions fold into the user turn.
+    message = {'role': 'user', 'content': 'What is 2+2?'}
+    assert agent._format_tools(tools, 'SYS', message) == 'Environment: ipython\nSYS'
+    assert message['content'].endswith('What is 2+2?')
+    assert 'get_weather' in message['content']
+
+
+def test_reverse_old_llama_none_assert_crashes(monkeypatch):
+    """Single-point reverse: re-impose the pre-fix ``assert user_message is not None`` at the
+    llama _format_tools boundary. The tool-bearing span-recovery prefix must then crash."""
+    from swift.dev.template import TRAIN
+    from swift.dev.template.agent.llama import Llama3AgentTemplate
+
+    truncated, full = _llama_templates()
+    row, _, _ = _llama_row()
+    original = Llama3AgentTemplate._format_tools
+
+    def _old_guard(self, tools, system=None, user_message=None):
+        assert user_message is not None
+        return original(self, tools, system, user_message)
+
+    monkeypatch.setattr(Llama3AgentTemplate, '_format_tools', _old_guard)
+    with pytest.raises(AssertionError):
+        truncated.encode(row, intent=TRAIN)

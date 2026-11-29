@@ -1,9 +1,10 @@
 """defect124: the three task_forward SFT recipes thread the Megatron Configs through to assembly
 and the loop (they used to pin None, so --backend megatron could never reach the worker build).
 
-CPU-only: build_supervised_objects / run_supervised are captured, never executed -- the contract
-under test is the FORWARDING, not the training. Reverse-verified: re-pinning None in any recipe
-turns its threading case RED.
+CPU-only: build_offline_objects / run_supervised are captured, never executed -- the contract
+under test is the FORWARDING, not the training. Since 7ba131edd the configs travel inside one
+RecipeConfigs object (megatron/moe fields) handed to both stages. Reverse-verified: re-pinning
+None in any recipe turns its threading case RED.
 """
 from importlib import import_module
 from types import SimpleNamespace
@@ -46,21 +47,22 @@ def test_recipe_threads_megatron_configs(monkeypatch, recipe, task_type, model_k
     mc, mo = MegatronConfig(), MoEConfig()
     seen = {}
 
-    def fake_build(**kwargs):
-        seen['build'] = kwargs
+    def fake_build(configs, **kwargs):
+        seen['build_configs'] = configs
         return SimpleNamespace(forward_task=task_type)
 
-    def fake_loop(*args, **kwargs):
-        seen['loop_args'] = args
+    def fake_loop(cluster, configs, **kwargs):
+        seen['loop_configs'] = configs
         return []
 
-    monkeypatch.setattr(mod, 'build_supervised_objects', fake_build)
+    monkeypatch.setattr(mod, 'build_offline_objects', fake_build)
     monkeypatch.setattr(mod, 'run_supervised', fake_loop)
     getattr(mod, recipe)(**_configs(task_type, **model_kw), megatron_config=mc, moe_config=mo)
-    assert seen['build']['megatron_config'] is mc
-    assert seen['build']['moe_config'] is mo
-    # run_supervised's 11th positional is megatron_config (manual_gc and friends read it there).
-    assert seen['loop_args'][10] is mc
+    assert seen['build_configs'].megatron is mc
+    assert seen['build_configs'].moe is mo
+    # The loop reads manual_gc and friends off the SAME RecipeConfigs it is handed.
+    assert seen['loop_configs'] is seen['build_configs']
+    assert seen['loop_configs'].megatron is mc
 
 
 @pytest.mark.parametrize('recipe,task_type,model_kw', [
@@ -71,17 +73,18 @@ def test_recipe_threads_megatron_configs(monkeypatch, recipe, task_type, model_k
 def test_recipe_defaults_keep_the_hf_path_none(monkeypatch, recipe, task_type, model_kw):
     seen = {}
 
-    def fake_build(**kwargs):
-        seen['build'] = kwargs
+    def fake_build(configs, **kwargs):
+        seen['build_configs'] = configs
         return SimpleNamespace(forward_task=task_type)
 
-    def fake_loop(*args, **kwargs):
-        seen['loop_args'] = args
+    def fake_loop(cluster, configs, **kwargs):
+        seen['loop_configs'] = configs
         return []
 
-    monkeypatch.setattr(mod, 'build_supervised_objects', fake_build)
+    monkeypatch.setattr(mod, 'build_offline_objects', fake_build)
     monkeypatch.setattr(mod, 'run_supervised', fake_loop)
     getattr(mod, recipe)(**_configs(task_type, **model_kw))
-    assert seen['build']['megatron_config'] is None
-    assert seen['build']['moe_config'] is None
-    assert seen['loop_args'][10] is None
+    assert seen['build_configs'].megatron is None
+    assert seen['build_configs'].moe is None
+    assert seen['loop_configs'] is seen['build_configs']
+    assert seen['loop_configs'].megatron is None

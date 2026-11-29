@@ -18,7 +18,16 @@ the disable-adapter form.
 """
 import pytest
 
-from swift.dev.config import ModelConfig, RLConfig, TunerConfig, DistributedConfig
+from swift.dev.config import (
+    DatasetConfig,
+    DistributedConfig,
+    ModelConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import DISTILL_SIGNALS, _build_teachers, distill_group_requests
 
 # --- row 11: signal forms ---------------------------------------------------------------------
@@ -67,18 +76,26 @@ def _stub_teachers(monkeypatch):
 
 
 def _build(rl_config, model='POLICY', tuner='lora'):
+    # 7ba131edd unified the policy/offline recipe layer: _build_teachers now takes ONE RecipeConfigs
+    # dataclass (configs.model / configs.rl / configs.tuner / configs.distributed) instead of the
+    # per-config keyword prefix. The decision logic, build_ref_model kwargs and guard messages are
+    # unchanged, so every assertion below still pins the same contract.
+    configs = RecipeConfigs(
+        model=ModelConfig(model='student'),
+        template=TemplateConfig(),
+        dataset=DatasetConfig(),
+        train=TrainConfig(),
+        # _build_teachers reads configs.distributed unconditionally: every production caller passes
+        # a real config, and the GKD offload branch reads .mode to refuse the combination with
+        # mode='remote'. The default (mode='local') is the non-remote path these cases are about.
+        distributed=DistributedConfig(),
+        tuner=(TunerConfig(tuner=tuner) if tuner else None),
+        rl=rl_config,
+    )
     return _build_teachers(
+        configs,
         model=model,
-        model_config=ModelConfig(model='student'),
         template=None,
-        rl_config=rl_config,
-        tuner_config=(TunerConfig(tuner=tuner) if tuner else None),
-        # _build_teachers declares distributed_config as a required DistributedConfig, not an
-        # Optional one: every production caller passes a real config, and the GKD offload branch
-        # reads .mode to refuse the combination with mode='remote'. Passing None here would only
-        # exercise an AttributeError, so the helper supplies the default (mode='local'), which is
-        # the non-remote path these cases are about.
-        distributed_config=DistributedConfig(),
         signal=DISTILL_SIGNALS[rl_config.rl_type],
         auxiliary_meshes=None,
     )
@@ -111,7 +128,7 @@ def test_build_teachers_separate_frozen_teacher_passes_spec_and_adapters(monkeyp
         teacher_model_revision='v1',
     )
     teachers, options = _build(cfg)
-    assert len(calls) == 1 and teachers == [f"ref[teacher-id#]"]
+    assert len(calls) == 1 and teachers == ["ref[teacher-id#]"]
     call = calls[0]
     assert call['name'] == 'teacher' and call['model_id'] == 'teacher-id'
     assert call['adapters'] == ('ad1', ) and call['parallel_spec'] == 'tp2'

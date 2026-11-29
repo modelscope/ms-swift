@@ -16,7 +16,7 @@ GREATER than ``max_staleness`` (the in-flight staleness gate missing, so only th
 a version pin released early.
 
 A COLOCATE run is the synchronous 0-rung: a colocated sampler cannot overlap with the trainer (one device,
-time-shared), so generation and training alternate, never concurrent. ``run_grpo`` builds the SAME
+time-shared), so generation and training alternate, never concurrent. ``run_policy`` builds the SAME
 ``StreamingDriver`` for colocate and disaggregated (the earlier driver-less ``_colocate_loop`` was unified
 away), so the driver telemetry IS present -- but the run is strictly on-policy, expressed as a measured ZERO
 version skew (``version_span_mean == 0`` and ``max_partial_span == 0`` on every step) rather than as the absence
@@ -74,7 +74,7 @@ def test_sync_colocate_is_on_policy_zero_skew(tiny_qwen2_5, rl_data, tmp_path, a
     """Row 1: a colocate ``async_mode='none'`` run is the synchronous 0-rung -- strictly on-policy (zero skew).
 
     A colocated sampler time-shares ONE device with the trainer, so generation and training cannot overlap.
-    ``run_grpo`` now builds the SAME ``StreamingDriver`` for colocate and disaggregated (the earlier
+    ``run_policy`` now builds the SAME ``StreamingDriver`` for colocate and disaggregated (the earlier
     driver-less ``_colocate_loop`` was unified away), so the driver telemetry IS present on this path -- the
     strictly-on-policy guarantee is no longer "no driver, no version face" but a measured ZERO version skew:
         ``version_span_mean`` and ``max_partial_span`` are 0 on EVERY step (no sample is trained against a

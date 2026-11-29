@@ -123,6 +123,12 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
     """Reject interactive REPL runs it cannot drive: a non-generative task_type only scores a forward
     pass, and dp>1 would open competing REPLs (torchrun) or shard the batch (DP>1 sampler)."""
     from swift.dev.builder import is_pooling_task
+    # The REPL builds its own sampler and never enters Inferencer.__call__, so the dataset path's
+    # remote refusal does not cover it: without this gate --mode remote silently chats with a LOCAL
+    # engine while the named server is ignored.
+    if distributed_config is not None and distributed_config.mode == 'remote':
+        from swift.dev.recipe.infer.inferencer import REMOTE_MODE_REFUSAL
+        raise ValueError(REMOTE_MODE_REFUSAL)
     task_type = task_type or 'causal_lm'
     if is_pooling_task(task_type) or task_type in ("generative_reranker", "decision"):
         raise ValueError(

@@ -93,7 +93,7 @@ class PrecisionAndShuffleTests(unittest.TestCase):
 
         PLAN
         | case | input | expected | failure it kills |
-        | ast_guard×4 | run_{grpo,ppo,rft,distill}.py build_prompt_dataloader call | seed kwarg is dataset_config.data_seed | run seed leaking into data order (seed!=data_seed reshuffles prompts, confounding seed-vs-data reproducibility) |
+        | ast_guard×3 | run_{policy,rft,distill}.py build_prompt_dataloader call | seed kwarg is dataset-config data_seed | run seed leaking into data order (seed!=data_seed reshuffles prompts, confounding seed-vs-data reproducibility) |
         | behavior_seed_controls_order | builder seed 42 vs 43, shuffle=True | different row order | dead shuffle seed |
         Reverse-verify: revert any call site to train_config.seed -> the guard turns RED.
         """
@@ -101,10 +101,17 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from pathlib import Path
 
         recipes = {
-            'grpo': 'swift/dev/recipe/grpo/run_grpo.py',
-            'ppo': 'swift/dev/recipe/ppo/run_ppo.py',
+            'policy': 'swift/dev/recipe/policy/run_policy.py',
             'rft': 'swift/dev/recipe/rft/run_rft.py',
             'distill': 'swift/dev/recipe/distill/run_distill.py',
+        }
+        # 7ba131edd folded grpo/ppo/real into run_policy(configs: RecipeConfigs): the policy entry
+        # reads the dataset config off the single dataclass, so its seed expression is
+        # configs.dataset.data_seed; the eight-positional family still names dataset_config directly.
+        expected_seed = {
+            'policy': 'configs.dataset.data_seed',
+            'rft': 'dataset_config.data_seed',
+            'distill': 'dataset_config.data_seed',
         }
         root = Path(__file__).resolve().parents[4]
         for name, rel in recipes.items():
@@ -116,11 +123,9 @@ class PrecisionAndShuffleTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1, f'{rel}: expected exactly one build_prompt_dataloader call')
                 seed_kw = next((kw for kw in calls[0].keywords if kw.arg == 'seed'), None)
                 self.assertIsNotNone(seed_kw, f'{rel}: build_prompt_dataloader call has no seed kwarg')
-                self.assertIsInstance(seed_kw.value, ast.Attribute, f'{rel}: seed must be a config attribute')
-                self.assertIsInstance(seed_kw.value.value, ast.Name)
-                self.assertEqual((seed_kw.value.value.id, seed_kw.value.attr), ('dataset_config', 'data_seed'),
-                                 f'{rel}: prompt shuffle seed must be dataset_config.data_seed, '
-                                 f'got {ast.dump(seed_kw.value)}')
+                self.assertEqual(ast.unparse(seed_kw.value), expected_seed[name],
+                                 f'{rel}: prompt shuffle seed must be {expected_seed[name]}, '
+                                 f'got {ast.unparse(seed_kw.value)}')
 
 
 if __name__ == '__main__':

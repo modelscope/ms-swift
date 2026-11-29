@@ -99,7 +99,7 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
     # (the run trains, version_span_mean==0, policy_version advances >=2) ALSO holds under a colocate run, so on
     # their own they do not prove this run really took the disaggregated (separate-GPU, NCCL) path rather
     # than silently degrading to colocate. Pin the placement from the RESOLVED config -- the same
-    # ``plan_device_groups`` run_grpo calls, fed this run's own nproc and its derived sampler world size
+    # ``plan_device_groups`` run_policy calls, fed this run's own nproc and its derived sampler world size
     # -- and require the trainer/sampler groups to be DISJOINT with ``colocate=False``. (The real NCCL
     # transport itself is evidenced at runtime by the driver logs: a 2-rank ``ncclCommInitRankConfig`` and
     # ``Rank 0 send weights done`` / ``receive_weights done: rank=1`` per window, absent for a colocate run
