@@ -1,17 +1,17 @@
 ---
 title: 组件与 MP 分离
-description: 理解 Mechanism / Policy separation，使用 Python 复用组件，组装训练流程与修改训练循环。
+description: 理解 Mechanism / Policy separation，代码组件与 WebUI 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
 ---
 
-SWIFT v5 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件，编写自己的训练流程。底层组件由 twinkle 提供，SWIFT 负责模型与数据适配，配置解析和常用训练流程的组装。
+SWIFT 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 WebUI 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，SWIFT 负责模型与数据适配，配置解析和常用训练流程的组装。
 
-本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。
+本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 WebUI 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，remote 三种执行方式下同一份代码需要修改的配置。
 
 本文中的 MP **不是 model parallelism**，也不是 pipeline parallelism；Policy 是软件设计中的决策逻辑，不仅指强化学习里的 policy model。训练器与采样器分离是一个应用场景，但不是 M/P 分离的全部含义。
 
-<ArchitectureDiagram src="/images/v5/mp-separation.zh.svg" alt="SWIFT，twinkle 与执行基础设施" />
+![SWIFT 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
 
-蓝色箭头表示配置与控制流，绿色表示训练数据流，虚线表示权重同步。CLI，Python 和 WebUI 共用 SWIFT Config / builders / recipe；twinkle 组件将计算交给 infra。远程模式通过 twinkle-server 边界访问同类组件，server 不取代客户端的算法循环。
+蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 WebUI 画布共用 SWIFT 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
 
 ## 原理与边界
 
@@ -20,7 +20,7 @@ SWIFT v5 的命令行不是唯一使用入口。用户可以直接调用训练 r
 - **Policy**：选择什么目标，如何准备样本，先采样还是先更新，怎样计算 advantage，什么时候记录指标或保存模型。
 - **Mechanism**：模型在哪些设备与进程上执行，张量如何分片，调用如何跨进程传输，权重如何同步，checkpoint 如何读写。
 
-例如 GRPO 决定"对同一个 prompt 生成多个回答，根据相对奖励更新模型"，这是算法决策；将训练模型和采样器放到不同 GPU，并把更新后的权重传过去，是执行机制。
+例如 GRPO 决定"对同一个 prompt 生成多个回答，根据相对奖励更新模型"，这是算法决策；将训练模型和采样器放到不同 GPU，并将更新后的权重同步到采样器，是执行机制。
 
 ```text
 配置与数据
@@ -32,198 +32,358 @@ twinkle 组件：模型，数据，采样器，loss，reward，advantage
 twinkle 执行机制：设备放置，并行，远程调用，传输，权重同步与存储
 ```
 
-组件并不等于 Policy，也不等于基础设施。模型，loss，reward 等组件提供可复用能力；recipe 通过配置和调用顺序决定如何组合它们，组件内部则将分布式执行委托给相应机制。
+组件并不等于 Policy，也不等于基础设施。模型，loss，reward 等组件提供可复用能力；recipe 通过配置和调用顺序决定如何组合这些组件，组件内部则将分布式执行委托给相应机制。
 
 | 层次 | 职责 | 用户通常修改的内容 |
 |---|---|---|
 | CLI / Config | 解析参数，处理默认值，校验组合。 | 模型，数据，训练超参数与并行配置。 |
 | SWIFT Builders | 将配置转换为模型，模板，数据等组件。 | 组件适配，插件注册和构建方式。 |
 | SWIFT Recipe | 组装组件，定义训练目标，组织更新和保存流程。 | 新算法，数据节奏，目标组合与训练循环。 |
+| WebUI session | 读取组件注册表，校验画布连线，按节点依赖调度执行。 | 画布上的组件选择与连线。 |
 | twinkle 组件与基础设施 | 提供统一操作及其本地，分布式执行。 | 可复用组件，并行实现，传输或执行后端。 |
 
-twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执行，数据分发和结果收集等信息，运行时通过 `twinkle.initialize` 配置执行方式。领域操作仍定义在组件自身，例如模型的 `forward_backward` 和采样器的 `sample`；recipe 调用这些操作，不直接管理 actor 通信。
+twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执行，数据分发和结果收集等信息，运行时通过 `twinkle.initialize` 配置执行方式。领域操作仍定义在组件自身，例如模型的 `forward_backward` 和采样器的 `sample`；recipe 调用这些操作，不管理 actor 通信细节。
 
-分离的目的不是让算法作者完全不用理解分布式约束，而是避免在每个算法中重复实现 Ray actor，GPU 放置和权重传输。
+分离的目的不是免除算法作者对分布式约束的理解，而是避免在每个算法中重复实现 Ray actor，GPU 放置和权重传输。
 
-## 选择使用层次
+## 组件
 
-| 方式 | 适用场景 | 需要自己负责的内容 |
-|---|---|---|
-| 命令行 | 现有任务，只需调整参数。 | 数据准备与实验配置。 |
-| Config + Recipe | 在 Python 中启动现有任务，与其他代码集成。 | 配置对象和调用入口。 |
-| 组件组装 + 自定义循环 | 修改训练步骤，目标或组件组合。 | 算法循环，指标，恢复，评估和保存的完整行为。 |
-| 直接使用 twinkle | 不需要 SWIFT 的模型/数据适配或 recipe。 | 组件构建，编码协议与完整训练编排。 |
+组件分两类。代码组件是 Python 对象，在脚本里直接构建与调用；WebUI 拖拽组件是画布上的节点，每个节点对应一个代码组件或一段 recipe 逻辑，通过连线将输出端口连接到下游节点的输入端口。两类组件的输入输出一致，画布保存后也可以导出为代码。
 
-从命令行转到 Python，不一定需要重写训练循环；只有现有 recipe 无法表达需求时，才需要进一步使用组件层。
+组件之间传递的数据结构如下表，下文两张组件表的输入输出列均使用表中的名称。名称指单个元素，成批传递时写作 `list[名称]`；类型为 dict 时列出重要 key。只列训练主链使用的字段，完整定义见链接的源码。`trajectory` 是 TypedDict，运行时为 dict：数据集原始行，编码后的行与采样结果是同一形态，区别只在字段填充到哪个阶段。
 
-## 使用 Python 调用现有流程
+| 名称 | 类型 | 重要 key | 说明 |
+|---|---|---|---|
+| `trajectory` | [Trajectory](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/trajectory.py)，TypedDict，继承 [InputFeature](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/input_feature.py) | 原始行：`messages`，`tools`，`user_data`（标签列，如 `solution`），`images` / `videos` / `audios`。编码后追加：`input_ids`，`labels`，`attention_mask`，`position_ids`。采样后追加：`response_token_ids`，`response_positions`，`rollout_logps`，`turns`，`stop_reason`。评分后追加 `rewards`；优势估计后追加 `advantages`，`returns`，`ref_logps`，`old_logps`（响应帧字段长度恒等于响应 token 数）。身份：`episode_id`，`group_key`（同一 prompt 的一次生成组），`policy_version`。 | 全链路统一的样本结构，成批传递为 `list[trajectory]`；WebUI 上显示为 `list[trajectory]` |
+| `score` | `dict`，与 `trajectory` 逐行对齐，结构见 [advantage/base.py](https://github.com/modelscope/twinkle/blob/main/src/twinkle/advantage/base.py) 的 `_call` | `rewards.orm`（评分器名到分数），`rewards.baseline`，`prm_segments`（可选，分段过程分） | driver 随 `list[trajectory]` 一并交付，Advantage 读取；WebUI 上显示为 `list[score]`，`select` 与 `advantage` 节点的可选输入 |
+| `model_output` / `reference_output` / `teacher_output` / `old_policy_output` / `value_output` | [ModelOutput](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/output.py)，TypedDict，值为 tensor 或 list | `logits`，`logps`（每个 token 的 log 概率），`values`（critic 的逐 token 值），`loss`，`num_tokens`，`embeddings`。`output_frame='response'` 时附带 `episode_ids`，`response_token_ids`，`field_frames`（标记每个字段是响应帧，整序列还是逐行） | 模型前向结果，只含 `output_fields` 请求的字段。五个名称同一类型，按角色区分：`model_output` 为前向结果，`reference_output` 为参考策略的 logps（KL 用），`teacher_output` 为教师模型输出（蒸馏用），`old_policy_output` 为更新前策略的 logps，`value_output` 为 critic 的逐 token 值（gae 用） |
+| `loss_output` | [LossOutput](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/output.py)，TypedDict | `loss`（标量 tensor），`num_tokens`（loss 的归一化分母），`channel_loss`（按通道拆分的 loss 分量，用于日志） | Loss 的返回值 |
+| `sample_response` | [SampleResponse](https://github.com/modelscope/twinkle/blob/main/src/twinkle/data_format/sampling.py)，dataclass | `sequences`：`SampledSequence` 列表，每条含 `tokens`，`logprobs`，`decoded`，`stop_reason`，`new_input_feature`（prompt 与生成的回答拼接后的单个 `trajectory`）；`prompt_token_ids`，`prompt_logprobs` | Sampler 的返回值，每条 prompt 一个，成批为 `list[sample_response]` |
+| `metric` | `dict` | `values`（指标名到 float 或 None），`invalid_count`（非有限值数量） | 指标摘要；代码中 `calculate_metric()` 的返回值，WebUI 上显示为 `metric` |
+| `step` | `dict` | `model_id`，`micro_step`（已确认的 backward 微步数），`global_step`（已确认的 optimizer 总步数），`optimizer_steps`（本次完成数），`batch_id`，`consumed` | 一次 train_step 的完成回执；WebUI 上显示为 `step` |
+| `sync` | `dict` | `parameter_version`（实际同步的参数版本），`receivers`（接收方 id 列表），`confirmed`（各接收方的完成结果） | 一次权重同步的完成回执；WebUI 上显示为 `sync` |
+| `artifact` | `dict` | `path`（产物路径或发布 URI），`format`，`manifest`（可选） | 写出的模型，训练快照或报告；代码中 `model.save()` 返回 `path`，WebUI 上显示为 `artifact` |
+| `dataset_meta` | [DatasetMeta](https://github.com/modelscope/twinkle/blob/main/src/twinkle/dataset/base.py)，dataclass | `dataset_id`（`ms://`，`hf://` 标识或本地路径），`subset_name`，`split`，`data_slice`，`data`（内存中的行列表或列 dict） | 数据集描述，`Dataset` 的构造参数 |
+| `then` / `after` / `source` | 无载荷 | 无 | WebUI 控制端口：表示前序节点已完成；`source` 是常驻游标的控制句柄，连接该端口不触发取数 |
 
-下面是一个完整的 LoRA SFT 启动脚本。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，将代码保存为 `sft.py`，再运行 `CUDA_VISIBLE_DEVICES=0 python sft.py`：
+### 代码组件
+
+| 类别 | 组件 | 接口 | 作用 | 输入 | 输出 |
+|---|---|---|---|---|---|
+| 数据 | Dataset / PackingDataset | `Dataset(DatasetMeta(...))` | 从 ModelScope 或 HuggingFace 加载数据集。PackingDataset 将多条短样本拼接为一条以提高 GPU 利用率。 | `dataset_meta` | 原始行阶段的 `list[trajectory]`（含 `messages` 等列），支持下标访问与 `len()` |
+| 数据 | Dataset / PackingDataset | `set_template(template, **kwargs)` | 绑定模板，`encode` 按该模板渲染。 | Template 实例，类名或注册名，构造参数 | 无返回，模板绑定到数据集实例 |
+| 数据 | Dataset / PackingDataset | `map(preprocessor)` | 挂载预处理器，执行行级 ETL。 | Preprocessor 实例，类名或可调用 | 无返回，`__getitem__` 返回的 `trajectory` 已应用该变换 |
+| 数据 | Dataset / PackingDataset | `encode(add_generation_prompt=False)` | 按模板编码全部行。 | `add_generation_prompt`：末尾是否追加 assistant 起始 token，生成任务设 True | 无返回，每行追加 `input_ids`，`labels`，`attention_mask`，`position_ids` |
+| 数据 | Template | `encode(sample, add_generation_prompt=None)` | 按模型的对话模板渲染 messages 并分词。 | 单个 `trajectory` 的 `messages`，或 chosen / rejected 对；`add_generation_prompt` 含义同上，None 表示按编码用途推断 | 单个 `trajectory` 的 token 字段（`input_ids`，`labels`，`attention_mask`，`position_ids`） |
+| 数据 | Preprocessor | `__call__(rows)` | 行级 ETL，内置 SelfCognitionProcessor，AlpacaProcessor 等，也可通过继承自定义。 | 原始行阶段的 `list[trajectory]` | `list[trajectory]`，列可增加或删除 |
+| 数据 | DataLoader | `__iter__` / `__len__` / `set_epoch(epoch)` | 按 DeviceMesh 切分与分发数据，处理 shuffle，seed 与加载进程数。 | Dataset，`batch_size`，`collate_fn`（默认右侧 padding 并转为 tensor） | 每次 `__next__` 交付 `list[trajectory]` 的一个 batch，只含当前数据并行 rank 的分片 |
+| 模型 | Model | `set_loss(loss_cls, **kwargs)` | 设置训练目标。TransformersModel 与 MegatronModel 接口一致。 | 注册名（如 `'grpo'`），Loss 类或可调用；kwargs 是构造参数，如 `epsilon`，`beta` | 无返回，`forward_backward` 调用该 loss |
+| 模型 | Model | `set_optimizer(optimizer_cls, lr, weight_decay)` / `set_lr_scheduler(scheduler_cls, **kwargs)` | 设置优化器与学习率调度。 | 优化器类名或类，`lr`，`weight_decay`；调度器类名或类，`warmup_ratio` 等构造参数；`adapter_name` 选参数组，默认 LoRA 参数 | 无返回，`clip_grad_and_step` 使用二者更新参数 |
+| 模型 | Model | `add_adapter_to_model(adapter_name, config_or_dir, task=...)` | 添加 LoRA adapter 与任务头。 | adapter 名；LoRA 配置 dict 或 checkpoint 目录；`task` 为任务头类型 | 无返回，模型带 LoRA 参数参与前向与保存 |
+| 模型 | Model | `forward_only(inputs=..., output_fields=..., output_frame=...)` | 只前向，不累积梯度。 | `inputs`：`list[trajectory]`；`output_fields`：要返回的字段，如 `('logps',)`，`('values',)`，`('logits',)`；`output_frame='response'`：token 级字段按响应帧返回，每条样本一个 list，否则返回整序列 tensor | `model_output`，只含请求的字段 |
+| 模型 | Model | `forward_backward(inputs=..., micro_batch_size=..., gradient_accumulation_steps=...)` | 前向与反向，模型内部按 micro-batch 切分并累积梯度。 | `inputs`：`list[trajectory]`，训练目标字段（`advantages`，`ref_logps` 等）已由 Advantage 写入；`micro_batch_size`：每次前向的行数；`gradient_accumulation_steps`：梯度累积份数 | `model_output`（`loss`，`num_tokens`，`channel_loss`）；梯度累积在模型内 |
+| 模型 | Model | `clip_grad_and_step(max_grad_norm, gradient_accumulation_steps)` | 梯度裁剪，优化器更新，学习率调度。 | `max_grad_norm`：梯度范数上限；`norm_type`：范数类型，默认 2；`gradient_accumulation_steps`：梯度除以该份数后更新 | 无返回；优化器前进一步，学习率调度前进一步 |
+| 模型 | Model | `calculate_metric(is_training)` | 汇总累计的训练指标。 | `is_training`：True 取训练指标，False 取评估指标 | `metric`，含 loss，grad_norm，学习率 |
+| 模型 | Model | `save(name, output_dir)` / `load(name, output_dir)` | 保存与加载。 | checkpoint 名与输出目录 | `save` 返回 `artifact` 的 `path`（产物目录），`load` 无返回 |
+| 模型 | Loss | `__call__(inputs, outputs, **kwargs)` | 训练目标。`model.set_loss` 接注册名，类或可调用对象；注册表含 cross_entropy，grpo，ppo，dpo 等。 | `inputs`：当前 micro-batch 的 `list[trajectory]`；`outputs`：同一批的 `model_output`（`logps` 等） | `loss_output` |
+| 模型 | Metric | `accumulate(inputs, outputs)` / `calculate()` | 训练指标累计与汇总，例如 GRPOMetric。 | `accumulate` 收 `list[trajectory]` 与 `model_output` | `calculate()` 返回 `metric`；`reset()` 清零 |
+| 生成 | Sampler | `sample(inputs, sampling_params, adapter_name, num_samples=1)` | 常驻生成引擎：vLLMSampler，SGLangSampler，TransformersSampler；支持按 adapter 加载 LoRA。 | `inputs`：prompt 已编码的 `list[trajectory]`；`sampling_params`：temperature，max_tokens 等；`adapter_name`；`num_samples`：每条采样数 | `list[sample_response]`，每条的 `sequences` 含 `num_samples` 条 |
+| 生成 | Rollout | `__call__(trajectories)` / `step(traj, episode_id)` | 在环境 lease 内通过 sampler 与 tools 多轮生成 episode。 | 带工具与环境配置的 `list[trajectory]` | `__call__` 返回 `list[trajectory]`：`messages` 追加完整多轮，`response_token_ids`，`rollout_logps`，`turns`，`stop_reason` 已写入；`step` 推进一轮，返回该轮行与 RolloutStatus |
+| 生成 | CheckpointEngineManager | `sync_weights(merge_and_sync=True)` | 将训练后的权重同步到 sampler。 | `merge_and_sync`：True 将 LoRA 合并进基座后同步整体权重；False 首次同步基座，之后只同步 LoRA 权重 | 无返回；sampler 权重更新，`policy_version` 前移 |
+| 算法 | Reward | `__call__(trajectories, **kwargs)` | 规则评分函数，内置 math，format，gsm8k 等；自定义时继承 `RewardRule`。 | `list[trajectory]`，读取 `messages` 与标签列 | `list[float]`，driver 写入 `score` 的 `rewards.orm[评分器名]` |
+| 算法 | Advantage | `__call__(trajs, scores=..., ref_out=..., value_out=...)` | 优势估计：grpo，gae，rloo，remax，gpg 等；自定义时继承 `GRPOAdvantage` 覆写 `_per_sequence`。 | `trajs`：`list[trajectory]`；`scores`：driver 交付的 `list[score]`；`ref_out`（KL 用的参考 logps），`teacher_out`，`old_out`（更新前策略的 logps），`value_out`（gae 的 critic 值）：均为 `output_frame='response'` 的 `model_output`，可选 | `list[trajectory]` 的副本，写入 `advantages`（gae 另写 `returns`）；以及日志 dict |
+
+### WebUI 拖拽组件
+
+画布将上表的组件注册为可拖拽的节点。每个节点声明固定的输入端口与输出端口，拖线时前端只提示合法端口，后端用同一份注册表校验，因此画布上可构成的图均可运行。下表输入输出列的名称就是画布上端口显示的名称，与上表数据结构同名：轨迹口显示 `list[trajectory]`，评分口显示 `list[score]`，指标口显示 `metric`，前向口按角色显示 `model_output`，`reference_output`，`teacher_output`，`old_policy_output`，`value_output`。载荷契约见 [swift/dev/webui/schema.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/webui/schema.py) 的 `CHANNEL_SCHEMAS`。节点分四组：
+
+| 组 | 节点 | 作用 | 输入端口 | 输出端口 |
+|---|---|---|---|---|
+| 资源 | model | 唯一的参数化函数；选 lora 或 full，选 hf，megatron 或 unsloth 后端，声明占卡数与并行规格。 | `artifact`（可选，权重来源） | `model` |
+| 资源 | dataset | 原始数据来源与预处理配置。 | 无 | `data` |
+| 资源 | sampler | 常驻生成引擎，engine 选 vllm，sglang 或 torch。 | 无 | `sampler` |
+| 资源 | rollout | 多轮生成器，绑定工具与环境，max_turns 限制轮数。 | `sampler`，`tools`（可选），`env`（可选） | `rollout` |
+| 资源 | sandbox_env | 沙箱环境池，kind 选 local，agentenv，openenv 或 openenv_client。 | 无 | `env` |
+| 资源 | toolset | 工具插件来源。 | 无 | `tools` |
+| 资源 | api_endpoint | 外部 API 连接，凭据只从环境变量读取。 | 无 | `endpoint` |
+| 算法 | loss | 损失对象。kind 选注册名（grpo，ppo，dpo 等），或通过 code 自定义公式。 | 无 | `loss` |
+| 算法 | scorer | 评分器。kind 选注册名（math，format 等），或通过 code 自定义评分。 | 无 | `scorer` |
+| 算法 | group_rule | 完整组准入规则，例如零方差组重采。 | 无 | `rule` |
+| 算法 | code_component | 自定义组件，自行声明入口名，端口与副作用。 | 自声明 | 自声明 |
+| 算法 | challenger | 自动出题器，一次产出同批的出题与解题两路轨迹。 | `backend`，`solver_rollout`（可选），`env`，`api`（可选） | `list[trajectory]`（questions 与 answers 两路），`source` |
+| 算法 | generate | 仅生成 episode，不评分也不筛选。 | `list[trajectory]`，`engine` 或 `episode` | `list[trajectory]` |
+| 算法 | score | 对连接的每个评分器计算分数，分数写回 `trajectory` 的 `rewards`。 | `list[trajectory]`，`scorers` | `list[trajectory]`，`list[score]`，`metric` |
+| 算法 | model_forward | 一次独立前向，outputs 声明要 logps，values，logits 还是 embeddings。 | `model`，`list[trajectory]` | `model_output` |
+| 算法 | privileged_view | 按行内 teacher_prompt 重编码出教师视图，策略主 `trajectory` 不回写。 | `list[trajectory]` | `list[trajectory]` |
+| 算法 | advantage | 优势估计，estimator 选 grpo，gae，rloo 等；gae 必须接 `value_output`。 | `list[trajectory]`，`list[score]`（可选），`reference_output`，`teacher_output`，`old_policy_output`，`value_output`（均可选） | `list[trajectory]`，`metric` |
+| 算法 | select | 样本筛选，规则选 threshold，top_k 或 best_of_n；成对与完整组不拆散。 | `list[trajectory]`，`list[score]`（可选），`model_output`（可选） | `list[trajectory]`，`list[score]`，`model_output`，`metric` |
+| 算法 | train_step | 执行 forward_backward 与 optimizer step，配置优化器，学习率，调度器，梯度累积与裁剪。 | `model`，`loss`，`list[trajectory]`，`reference_output`，`teacher_output`，`model_output`（均可选，`model_output` 为 lanes 路），`after`（可选） | `step`，`model`，`metric`，`then` |
+| 运行 | dataloader | 常驻游标，管理 epoch 与随机种子。source 选 prompts（移除末轮 assistant 消息，供生成侧使用）或 rows（完整训练行）。 | `data`，`after`（可选） | `list[trajectory]`，`source` |
+| 运行 | streaming_driver | 流式采样的控制面：采样准入，最大滞后，背压与批次确认。连接 scorers 时逐 episode 评分。 | `prompts`，`engine`（可选），`episode`（可选），`scorers`（可选），`groups`（可选），`after`（可选） | `list[trajectory]`，`source` |
+| 运行 | weight_sync | 将训练后的权重同步到 sampler，cadence 设同步间隔，同步完成后才确认。 | `model`，`targets`，`source`（可选），`step`（可选），`after`（可选） | `sync`，`then` |
+| 运行 | weight_average | 两个模型间的 copy 或 EMA。 | `source`，`target`，`step` | `sync` |
+| 运行 | checkpoint | 保存模型权重（profile=model）或完整训练快照（profile=training，需接 step 与 source）。 | `model`，`step`（可选），`source`（可选），`after`（可选） | `artifact` |
+| 产物 | merge | 将 LoRA 合并进基础权重。 | `artifact`（model） | `artifact`（model） |
+| 产物 | quantize | 量化权重，可连接校准数据集。 | `artifact`（model），`calib`（可选） | `artifact`（model） |
+| 产物 | infer | 从权重构建推理引擎并进行批量推理。 | `model` 或 `artifact`，`data` | `list[trajectory]`，`artifact`（可选） |
+| 产物 | eval | 评测，使用 sampler 或 endpoint。 | `sampler` 或 `endpoint`，`data` | `metric`，`artifact`（可选） |
+| 产物 | deploy | 启动服务并等待就绪。 | `artifact`（model） | `endpoint` |
+| 产物 | hub_push | 发布到 ModelScope 或 HuggingFace。 | `artifact`（model） | `artifact`（publication） |
+
+连线的规则只有三条：
+
+- 资源端口（`model`，`sampler`，`rollout`，`rule`，`env`，`tools`，`endpoint`）沿连线共享给下游。上游只有一个同类资源时不连线也会自动解析，连线用于消歧或标记角色。
+- 数据端口（`data`，`list[trajectory]`，`list[score]`，`model_output`，`metric`，`step`，`sync`，`artifact`）必须连线，这些连线构成算法本身。其中 `list[trajectory]` 里的每个 `trajectory` 为同一对象沿流程逐步填充字段：raw → encoded → rollout（响应 token 与采样 logps）→ scored（`rewards`）→ train_ready（`advantages`，`returns`）。
+- 控制端口（`then`，`source`）仅在两个节点之间没有数据边表达先后关系时使用，表示"完成后再继续"。
+
+运行语义：点击任意节点，运行该节点的全部前序节点，无依赖的节点并行执行（例如模型与数据集同时构建），有依赖的节点按连线顺序执行，直到被点击的节点。资源组节点在会话内构建一次，再次点击不会重建模型或数据集。运行完成的节点可查看实际输出，例如 streaming_driver 交付的轨迹，advantage 写回的优势值，train_step 的训练回执。
+
+画布提供 GRPO（LoRA），全参 GRPO，同步批式 GRPO，PPO，RFT，OPSD，SFT，全参 SFT，DPO，TCPO，PSC，RSI 预设图。载入后可以增删节点或修改连线，等价于修改下文脚本中的某个组件或某行调用。
+
+## 组件化的 GRPO 训练
+
+下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo_component.py`。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo_component.py`：
 
 ```python
+import math
+
+from twinkle.advantage import GRPOAdvantage
+
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.builder.streaming import CONTROL_GROUP
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
+    GenerationConfig,
     LoggingConfig,
     ModelConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
     TemplateConfig,
     TrainConfig,
     TunerConfig,
 )
-from swift.dev.recipe.sft.run_sft import run_sft
+from swift.dev.config.process import policy_replay_count
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.utils import (
+    effective_colocate,
+    initialize_rl_devices,
+    optimizer_batch_slices,
+    prompt_rows_from_dataset,
+    resolve_generation_batch_size,
+    stream_batch_size,
+)
+from swift.dev.utils.naming import register_loss
+from swift.dev.utils.scoring import copy_inputs
+
+OUTPUT_DIR = 'output/grpo-component'
 
 
-def main():
-    output_dir = 'output/mp-sft'
-    model_config = ModelConfig(
-        model='Qwen/Qwen3.5-4B',
-        model_type='qwen3_5',
-        task_type='causal_lm',
-        torch_dtype='bfloat16',
-        attn_impl='flash_attention_2',
-    )
-    template_config = TemplateConfig(template='qwen3_5', max_length=2048)
-    dataset_config = DatasetConfig(
-        dataset=['swift/self-cognition#600'],
-        model_name=['swift-robot'],
-        model_author=['swift'],
-    )
-    train_config = TrainConfig(
-        num_train_epochs=3,
-        per_device_train_batch_size=1,
-        gradient_accumulation_steps=8,
-        learning_rate=1e-4,
-        lr_scheduler='cosine',
-        warmup_ratio=0.05,
-    )
-    distributed_config = DistributedConfig(mode='local', backend='hf', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(
-        output_dir=output_dir, add_version=False, save_steps=100, save_total_limit=2,
-    )
-    tuner_config = TunerConfig(
-        tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear'],
-    )
-    logging_config = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
+# 定制点 1：自定义 loss。twinkle 的 Loss 读取 micro-batch 的 list[trajectory] 与 model_output，返回 loss_output
+# （loss 标量与 num_tokens）。继承一个已注册的 loss 并用 register_loss 按名字注册，
+# 在 ray 与 remote 下组件在另一个进程构建，只能传递类名与构造参数。
+# from twinkle.loss import GRPOLoss
+# @register_loss('my_grpo')
+# class MyGRPOLoss(GRPOLoss):
+#     ...  # 修改聚合或裁剪逻辑；构造参数经 set_loss 传入
 
-    history = run_sft(
-        model_config=model_config,
-        template_config=template_config,
-        dataset_config=dataset_config,
-        train_config=train_config,
-        distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config,
-        tuner_config=tuner_config,
-        logging_config=logging_config,
-        output_dir=output_dir,
+# 定制点 2：自定义 advantage。估计器是普通子类，`_per_sequence` 是组内基线，
+# 覆写该方法即修改每条样本优势的计算方式。
+# class MyAdvantage(GRPOAdvantage):
+#     def _per_sequence(self, rewards, num_generations=1, scale='group', **kwargs):
+#         ...
+
+
+def build_configs() -> RecipeConfigs:
+    """与 grpo.sh 相同的参数，写成类型化的 Config 对象。"""
+    return RecipeConfigs(
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        template=TemplateConfig(
+            template='qwen3_5', max_length=3072,
+            system='You are a helpful math assistant. Please reason step by step, and put your final answer within \\boxed{}.',
+        ),
+        dataset=DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#5000']),
+        # per_device_train_batch_size x gradient_accumulation_steps x dp = 一次 optimizer update 的样本数。
+        # 此处要求 max_steps > 0：学习率调度与下文循环均读取该值。
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
+            warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True,
+        ),
+        # 执行方式唯一的开关：'ray'（本机，训练模型与采样器是 Ray actor）或 'remote'
+        # （twinkle-server 持有两者，另加 server_base_url / server_api_key）。在线 RL 不能用 'local'。
+        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=100, save_total_limit=2),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        # 算法参数：一组 = 每个 prompt 采样 num_generations 条；beta 是对参考模型的 KL 权重；
+        # epsilon 是 GRPO loss 的裁剪范围。
+        rl=RLConfig(
+            rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
+            max_completion_length=2048,
+        ),
+        # 定制点 3：自定义 reward。orm 列表可混合规则注册名（accuracy，format 等），RewardRule 子类，或奖励模型 id。
+        reward=RewardConfig(orm=['accuracy']),
+        # colocate：训练模型与采样器共卡，按阶段切换；disaggregated：二者各使用独立 GPU。
+        # mode='remote' 要求 disaggregated（或不填）。
+        rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+        generation=GenerationConfig(temperature=1.0),
     )
-    print(f'Training records: {len(history)}')
+
+
+def main() -> None:
+    configs = build_configs()
+    train, rl, rollout = configs.train, configs.rl, configs.rollout
+    max_grad_norm = resolve_max_grad_norm(train)
+
+    # 数据：数据集的 prompt 行（剥掉末轮 assistant）与 reward 规则要读的标签列（这里是 solution）。
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+
+    # 设备：启动运行时，估算训练模型，采样器与参考模型的放置，构建模板。'ray' 下本进程不占 GPU。
+    template, resource_plan, meshes = initialize_rl_devices(
+        configs,
+        output_dir=OUTPUT_DIR,
+        prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs),
+    )
+
+    # 批次尺寸：dp 来自放置结果；一次交付 = 够整数次 optimizer update 的样本数。
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size, ga = train.per_device_train_batch_size * dp, train.gradient_accumulation_steps
+    repeats = policy_replay_count(rl)
+    generation_batch_size = resolve_generation_batch_size(
+        rollout.generation_batch_size,
+        num_prompts=len(prompts), num_generations=rl.num_generations, num_iterations=repeats,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+    )
+    batch_size = stream_batch_size(
+        colocate=effective_colocate(rollout, resource_plan),
+        generation_batch_size=generation_batch_size, num_generations=rl.num_generations,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+    )
+    steps_per_batch = max(1, batch_size * repeats // (train_batch_size * ga))
+
+    # 组件：训练模型（已设置 loss，优化器与学习率调度），采样器，rollout，权重同步引擎，
+    # 参考模型，评分器与 advantage 估计器，全部由上述 Config 构建。
+    resources = build_policy_objects(
+        configs, template, max_steps=train.max_steps, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=meshes,
+    )
+    model, sampler, reference, advantage = resources.model, resources.sampler, resources.reference, resources.advantage
+    colocate = resources.colocate
+
+    # 定制点 1（续）：替换 build_policy_objects 按 RLConfig 设置的 loss。传入注册名与构造参数，
+    # 无论模型放置在哪个进程都能到达 worker。
+    # model.set_loss('my_grpo', epsilon=rl.epsilon, beta=rl.beta)
+    # model.set_loss('GRPOLoss', epsilon=rl.epsilon, beta=rl.beta, loss_type='bnpo')  # twinkle 内置变体
+
+    # 定制点 2（续）：替换按 advantage_estimator 构建的估计器。估计器在 ray 下运行于控制 worker，
+    # 因此需要传入 CONTROL_GROUP。
+    # advantage = MyAdvantage(num_generations=rl.num_generations, scale_rewards='group', beta=rl.beta,
+    #                          remote_group=CONTROL_GROUP)
+    # advantage = GRPOAdvantage(num_generations=rl.num_generations, scale_rewards='none', remote_group=CONTROL_GROUP)
+
+    # 数据流：prompt dataloader → streaming driver。driver 每次迭代采样一批轨迹并完成 orm 打分，
+    # 返回 (rows, facts)。
+    dataloader = build_prompt_dataloader(
+        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        batch_size=generation_batch_size,
+    )
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=math.ceil(train.num_train_epochs), max_steps=math.ceil(train.max_steps / steps_per_batch),
+    )
+
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    micro_batch_size = train.per_device_train_batch_size
+    global_step = 0
+    publish_policy(resources.engine, rollout, colocate=colocate)  # 训练前同步初始权重到采样器
+    try:
+        for rows, facts in driver:
+            if colocate:
+                # 共卡：前向之前将显存从采样器交还给训练模型。
+                reclaim_training_devices(model, sampler, rollout)
+            # 参考模型 logps：loss 中的 KL 项读取该值。LoRA 且没有单独 ref_model 时，
+            # 参考模型即禁用 adapter 的训练模型自身。
+            ref_out = None
+            if reference is not None:
+                ref_out = reference.forward_only(
+                    inputs=copy_inputs(rows), output_frame='response', output_fields=('logps',),
+                    temperature=temperature, micro_batch_size=micro_batch_size,
+                    **({'disable_lora': True} if reference is model else {}),
+                )
+            # 优势估计：scores → 每条样本的 advantage，写在 rows 的副本上。
+            targets, summary = advantage(rows, ref_out=ref_out, scores=facts['scores'], global_step=global_step)
+            # 更新：以 train_batch_size x ga 的整数窗口执行 optimizer update。
+            # 定制点 4：修改更新节奏在此处，例如修改切分方式，或在 clip_grad_and_step 前后插入逻辑。
+            for lo, hi in optimizer_batch_slices(len(targets), train_batch_size, ga):
+                model.forward_backward(
+                    inputs=copy_inputs(targets[lo:hi]), gradient_accumulation_steps=ga,
+                    micro_batch_size=micro_batch_size, temperature=temperature,
+                )
+                model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga)
+                global_step += 1
+                if train.max_steps > 0 and global_step >= train.max_steps:
+                    break
+            # 同步：将更新后的权重推送到采样器，下一轮 rollout 使用新权重。
+            publish_policy(resources.engine, rollout, colocate=colocate)
+            print(f'step {global_step}: {summary}')
+            if train.max_steps > 0 and global_step >= train.max_steps:
+                break
+        ckpt_dir = model.save('checkpoint-final', output_dir=OUTPUT_DIR)
+    finally:
+        driver.close()
+    print(f'GRPO finished: {global_step} optimizer steps; checkpoint at {ckpt_dir}')
 
 
 if __name__ == '__main__':
     main()
 ```
 
-配置对象分别描述模型，模板，数据，优化，执行方式和 checkpoint 等内容，字段名对应命令行参数。`run_sft` 负责构建组件并调用完整的监督训练流程，返回训练指标记录列表。
+四个定制点对应四类常见修改：
 
-示例显式关闭运行目录的版本后缀，输出写入 `output/mp-sft`；重复实验时请使用不同目录。这个 Python 写法仍复用 recipe 的评估，保存和恢复逻辑，并不是一个独立实现的简化训练器。
+1. **换 loss**：使用 twinkle 内置变体时修改 `RLConfig(loss_type=...)`；自定义 loss 时继承 `GRPOLoss`，用 `register_loss` 注册，再 `model.set_loss('my_grpo', ...)` 替换。
+2. **换 advantage**：`advantage_estimator` 选择内置估计器 rloo，remax，gpg 等；自定义时继承 `GRPOAdvantage` 覆写 `_per_sequence`，构造后赋给 `advantage`。仅修改归一化方式时无需定义类，直接构造 `GRPOAdvantage(scale_rewards='none', ...)`。
+3. **换 reward**：`RewardConfig(orm=[...])` 接受规则名，`RewardRule` 子类或奖励模型 id；多个 reward 的权重用 `orm_weights`。注册方式为 `@PluginRegistry.register('reward', 'my_reward')`。
+4. **改更新节奏**：循环中 `optimizer_batch_slices` 决定一次 optimizer update 使用的行数，`clip_grad_and_step` 前后是插入自定义逻辑的位置。
 
-## 复用组件，修改训练循环
+该脚本未包含 recipe 中的 DP 负载均衡，动态采样，轨迹过滤，周期日志，保存与恢复。需要这些能力时复用 `swift/dev/recipe/policy/run_policy.py` 中的对应函数，或调用 `run_policy(configs)`。
 
-当需要改变更新步骤时，可以使用 `build_supervised_objects` 保留配置校验，模板编码，数据加载和模型构建，只接管循环。
+## local，ray，remote：同一份代码仅修改一处配置
 
-以下是局部组装示例，配置变量沿用上一个脚本。将 import 和 `sft_loss` 定义放在文件顶层，将 `cluster` 构建和循环放入 `main()`，替换 `run_sft` 调用及其后的 `history` 输出。它只展示一轮训练，不包含完整的日志，评估，恢复和保存逻辑：
+上面的脚本只有一处与执行方式有关：`DistributedConfig(mode=...)`。三种形态下其余代码完全相同：
 
 ```python
-from swift.dev.loss import configure_loss
-from swift.dev.recipe.sft.assembly import build_supervised_objects
-from swift.dev.recipe.utils import grouped_training_batches
+# local：当前进程持有 GPU。单卡直接使用 python 启动，多卡使用 torchrun --nproc_per_node=2 启动。
+DistributedConfig(mode='local', backend='hf', nproc_per_node=2)
 
+# ray：训练模型与采样器是 Ray actor，当前进程仅执行调度。nproc_per_node 必填，不从环境变量读取。
+DistributedConfig(mode='ray', backend='hf', nproc_per_node=2)
 
-def sft_loss(model):
-    configure_loss(model, loss_type='cross_entropy')
-
-
-cluster = build_supervised_objects(
-    recipe='run_sft',
-    model_config=model_config,
-    template_config=template_config,
-    dataset_config=dataset_config,
-    train_config=train_config,
-    distributed_config=distributed_config,
-    checkpoint_config=checkpoint_config,
-    tuner_config=tuner_config,
-    logging_config=logging_config,
-    configure_loss=sft_loss,
-    output_dir=output_dir,
+# remote：twinkle-server 持有模型与采样器，当前进程是单进程 driver，不设置 nproc_per_node。
+DistributedConfig(
+    mode='remote', backend='hf',
+    server_base_url='http://127.0.0.1:8000',  # gateway 根地址，不带 /api/v1
+    server_api_key='<服务端签发的 token>',  # 未启用认证时可省略
 )
-
-for group, _ in grouped_training_batches(
-    cluster.dataloader, train_config.gradient_accumulation_steps,
-):
-    cluster.model.forward_backward(
-        inputs=group,
-        task=cluster.forward_task,
-        micro_batch_size=train_config.per_device_train_batch_size,
-        gradient_accumulation_steps=1,
-    )
-    cluster.model.clip_grad_and_step(
-        max_grad_norm=train_config.max_grad_norm,
-        gradient_accumulation_steps=1,
-    )
 ```
 
-关键步骤：
+直接运行时的改动清单：
 
-1. `configure_loss` 为构建后的模型设置训练目标，在优化器配置前执行。修改 loss 不需要在循环中实现另一套分布式 forward。
-2. `build_supervised_objects` 返回模型，dataloader，template 等句柄和训练预算，循环使用这些已经适配好的对象。
-3. `grouped_training_batches` 将多个 dataloader batch 组成一次更新的输入。输入层已完成分组，因此模型调用中的 `gradient_accumulation_steps=1` 避免再次累积同一组。
-4. `forward_backward` 执行前向与反向，`clip_grad_and_step` 执行梯度裁剪与优化器更新。实际的 micro-batch 切分，并行执行与梯度处理由模型组件完成。
+- **local → ray**：只修改 `mode='ray'`，设置 `nproc_per_node` 与 `CUDA_VISIBLE_DEVICES`。安装 Ray 依赖后用 `python` 启动，不使用 torchrun。
+- **ray → remote**：修改 `mode='remote'`，设置 `server_base_url` 与 `server_api_key`，去掉 `nproc_per_node`。在线 RL 另有两处：`RolloutConfig(sampler_mode='disaggregated')` 或不填（服务端采样器独占设备，没有共卡时的设备释放与回收流程）；`rollout_sampler` 保持默认的 `vllm`（服务端采样接口目前只有 vLLM）。服务端先按[远程训练与 twinkle-server](./server-client.mdx)启动，客户端需要 `ms-swift`，两端的 `twinkle` 与 `twinkle-client` 版本要匹配。
+- **remote / ray → local**：仅适用于不含在线采样的训练。SFT，DPO 这类训练与推理可以 `mode='local'`；GRPO，PPO 等在线 RL 只在 ray 与 remote 下运行，`mode='local'` 在校验阶段被拒绝。
 
-完整的组件级示例位于源码的 `examples/v5/train/lora/train.py`。它展示了训练步骤，日志和保存，但仍有明确的简化范围；需要 recipe 的恢复，周期评估或最佳模型管理时，应继续复用相应实现，而不是认为短循环已包含这些行为。
+三端一致的原因在于组件接口与执行方式无关：`forward_backward`，`sample`，`sync_weights` 在三种形态下签名相同，区别只在组件内部如何分发。因此自定义组件也须遵守同一规则：跨进程或服务边界的组件配置只传可序列化的规格，注册名或可导入的类名，不依赖客户端对远端模型内部对象的直接访问；自定义插件必须在执行侧可加载，客户端进程内的 monkey patch 不构成远端组件实现。远程接口有独立的能力边界，本机可用的参数组合不表示服务端同样支持，非法组合由配置校验拒绝。
 
-## 改变执行方式
+## 不同扩展类型的实现位置
 
-### 本地与 Ray
-
-上面的 recipe 使用 `mode='local'`。安装 Ray 依赖后，可以将执行配置替换为：
-
-```python
-distributed_config = DistributedConfig(mode='ray', backend='hf', nproc_per_node=1)
-```
-
-在 Ray 模式下，模型执行放到 worker，调用方通过组件句柄组织训练；算法层仍调用 `forward_backward` 和 `clip_grad_and_step`。增加训练 GPU 或使用分片时，需要配套调整 `nproc_per_node`，`parallel_spec` 等配置，并检查 batch size 和硬件资源。
-
-这不表示任意配置都可以互换。所选模型，训练后端和并行方式必须具备对应能力，非法组合由配置校验拒绝；切换执行方式时也需要正确安装依赖。
-
-### 在线采样放置
-
-对于在线训练，`sampler_mode` 描述共卡或分离式放置，`async_mode` 描述同步程度。它们不改变"采样，评分，更新"的算法基本结构，但会影响资源占用和采样数据的滞后程度。
-
-```text
-colocate：训练器与采样器共享 GPU，按阶段切换
-disaggregated：训练器与采样器使用不同 GPU，可以按异步配置重叠执行
-```
-
-具体命令和互斥条件见[在线学习](/zh/blog/online-rl)。M/P 分离让各算法复用放置与同步机制，而不是把 GPU 切换代码复制进每个训练循环。
-
-### 远程服务
-
-`mode='remote'` 下，SWIFT 通过 twinkle_client 构建服务端模型与采样器的句柄。监督训练的数据和模板处理仍可在客户端完成，模型操作通过服务接口执行。网关地址等连接参数由执行配置提供，服务端负责资源管理。
-
-跨进程或服务边界的组件配置应使用可序列化规格，注册名或可导入的类名，不要依赖客户端对远端模型内部对象的直接访问。自定义插件必须在执行侧可加载；不能把客户端的临时 monkey patch 当作远端组件实现。
-
-远程接口有独立的能力边界，例如当前在线远程采样使用 vLLM 服务接口。某个参数在本地可用，并不意味着服务端自动支持同样的组合。
-
-## 直接使用 twinkle
-
-twinkle 可以独立于 SWIFT 使用。用户可以直接构建 `TransformersModel`，dataloader，sampler，loss 和 reward 等对象，控制其初始化与调用顺序，不需要先通过 `swift sft`。
-
-区别在于：SWIFT builders 提供模型族识别，聊天模板，数据格式和任务适配；直接使用 twinkle 时，这些输入协议和组件配置由调用者准备。独立示例位于 twinkle 源码的 `cookbook/transformers/` 和 `cookbook/rl/grpo/`，应按其中的模型与依赖要求使用。
-
-## 扩展时放在哪里
-
-- **只改实验参数**：使用 CLI 或 Config，不修改底层组件。
-- **新增奖励，模板或其他已支持的扩展点**：实现插件，通过注册名选择；奖励接口示例见[在线学习](/zh/blog/online-rl)。
-- **修改算法或训练步骤**：在 recipe/自定义循环中组合组件，复用数据，日志和保存能力。
+- **仅修改实验参数**：使用 CLI 或 Config，不修改底层组件。
+- **组合现有组件**：在 WebUI 画布上连线，或用 `code_component` 节点接入一段自定义计算。
+- **新增奖励，loss，模板或其他已支持的扩展点**：实现插件，通过注册名选择。
+- **修改算法或训练步骤**：按上文方式在自定义循环中组合组件，复用数据，日志和保存能力。
 - **多个算法都需要的执行能力**：实现为可复用组件或 twinkle 机制，避免各 recipe 重复实现。
