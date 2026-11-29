@@ -59,7 +59,7 @@ class DataloaderComponent(IteratorComponent):
     def take_batch(self) -> Any:
         batch = next(self._iterator)
         # The batch port projects the LAST delivered batch (the same live-view
-        # contract the streaming driver's traj lane follows), so consumers
+        # contract the streaming driver's trajectory lane follows), so consumers
         # wired to it read batch data, not the resident loader object.
         self._current = batch
         return batch
@@ -219,13 +219,13 @@ class StreamingDriverComponent(IteratorComponent):
                 transform = self._score_update = TrajectoryUpdate(
                     remote_group=NUMERIC_GROUP, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
             rows, _summary = transform.update(rows, updates=scores, merge_fields=('rewards',))
-        # The traj port projects the LAST delivered batch: downstream stages
+        # The trajectory port projects the LAST delivered batch: downstream stages
         # wired to this port read batch data, not the control-plane object.
         self._current = rows
         return rows
 
     def port_value(self, key: str) -> Any:
-        """The iterator's lanes: traj = the last delivered batch, source =
+        """The iterator's lanes: trajectory = the last delivered batch, source =
         this control handle (for ports that name the driver itself)."""
         if key == 'source':
             return self
@@ -390,7 +390,7 @@ class GenerateStage(StageComponent):
         trajs = transform.expand_prompts(
             rows, num_generations=int(self.params.get('num_generations', 8)), sampling_params=params)
         rollout = episode if episode is not None else self._rollout_for(engine)
-        return {'traj': rollout(trajs)}
+        return {'trajectory': rollout(trajs)}
 
     def _rollout_for(self, engine: Any) -> Any:
         """One resident episode engine per wired sampler."""
@@ -446,14 +446,14 @@ class ScoreStage(StageComponent):
         scorers = inputs.get('scorers')
         if not scorers:
             raise ComponentError(f'{self.node_id}: score needs wired scorers (one per column)')
-        samples = inputs.get('traj')
+        samples = inputs.get('trajectory')
         if not isinstance(samples, list):
             samples = batch if isinstance(batch, list) else []
         if not samples:
             # Refuse an empty/None batch rather than delegate: twinkle's score() raises a plain
             # ValueError on empty input, but the stage contract is a ComponentError naming the
-            # unwired traj port (an empty score batch is indistinguishable from a drained one).
-            raise ComponentError(f'{self.node_id}: score needs a wired traj batch')
+            # unwired trajectory port (an empty score batch is indistinguishable from a drained one).
+            raise ComponentError(f'{self.node_id}: score needs a wired trajectory batch')
         transform = getattr(self, '_score_transform', None)
         if transform is None:
             import uuid
@@ -472,7 +472,7 @@ class ScoreStage(StageComponent):
             if 'scores for' in msg:
                 msg = f'{msg} -- a scorer scores every row'
             raise ComponentError(f'{self.node_id}: {msg}') from e
-        return {'traj': trajs, 'scores': scores, 'metric': metric}
+        return {'trajectory': trajs, 'score': scores, 'metric': metric}
 
     def release(self) -> None:
         transform = getattr(self, '_score_transform', None)
@@ -504,8 +504,8 @@ class SelectStage(StageComponent):
             samples, mode=str(self.params.get('select') or 'threshold'),
             num_generations=int(self.params.get('num_generations') or 8),
             top_k=int(self.params.get('top_k') or 1), threshold=float(self.params.get('threshold') or 0.0),
-            signals=tuple(inputs.get('signals') or ()), scores=inputs.get('scores'))
-        output = {'batch': rows, 'scores': scores, 'metric': metric}
+            signals=tuple(inputs.get('signals') or ()), scores=inputs.get('score'))
+        output = {'batch': rows, 'score': scores, 'metric': metric}
         if inputs.get('signals'):
             output['signals'] = signals
         return output

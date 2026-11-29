@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .descriptor import KIND_ALLOWS, KIND_CATEGORIES, ComponentDescriptor, ParamSpec, PortSpec
 
-REGISTRY_VERSION = 5
+REGISTRY_VERSION = 6
 ADVANTAGE_OPTIONS = ('grpo', 'grpo_passk', 'gae', 'rloo', 'remax', 'gpg', 'opo',
                      'reinforce_plus_plus', 'reinforce_pp_baseline')
 # Every name here must be resolvable by twinkle's torch_loss_mapping -- the loss component's
@@ -148,7 +148,7 @@ STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准�
               P('scorers', 'SCORER', '准入前评分绑定：组规则与交付列共用同一 scorer 身份', many=True, optional=True),
               P('groups', 'GROUP_RULE', '完整组规则', optional=True),
               P('after', 'CTRL', '下一批反馈', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '当前轨迹（评分器接线时携带具名评分列）', ('rollout', 'scored')),
+    ports_out=(P('trajectory', 'TRAJ', '当前轨迹（评分器接线时携带具名评分列）', ('rollout', 'scored')),
                P('source', 'SOURCE', '批次确认控制', control=True)),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与采样器一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
@@ -183,7 +183,7 @@ GENERATE = D('generate', '批量生成', 'Stage', '仅生成 episode，评分与
     ports_in=(P('prompts', 'DATA', '原始提示批次', ('batch',)),
               P('engine', 'SAMPLER', '生成引擎', optional=True),
               P('episode', 'ROLLOUT', '多轮引擎', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '生成轨迹', ('rollout',)),),
+    ports_out=(P('trajectory', 'TRAJ', '生成轨迹', ('rollout',)),),
     params=(Q('num_generations', '组宽', 8, type='int', minimum=1, phase='call'),
             Q('generation_config', '生成参数', {}, type='dict', phase='call'),
             Q('tokenizer', '裸采样器的 Tokenizer 来源', '',
@@ -192,15 +192,15 @@ GENERATE = D('generate', '批量生成', 'Stage', '仅生成 episode，评分与
             Q('template_config', '裸采样器的编码配置', {}, type='dict')),
     execution='remote', exclusive_inputs=(('engine', 'episode'),), surface='algorithm')
 SCORE = D('score', '评分', 'Stage', '对接线的具名评分器打分，具名列写回轨迹；缺失不截断也不补零。',
-    ports_in=(P('traj', 'TRAJ', '待评分轨迹', ('rollout', 'scored')),
+    ports_in=(P('trajectory', 'TRAJ', '待评分轨迹', ('rollout', 'scored')),
               P('scorers', 'SCORER', '具名评分器', many=True)),
-    ports_out=(P('traj', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
-               P('scores', 'DATA', '与轨迹逐行对齐的评分事实', ('scores',)),
+    ports_out=(P('trajectory', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+               P('score', 'DATA', '与轨迹逐行对齐的评分事实', ('scores',)),
                P('metric', 'METRIC', '本批评分摘要', ('summary',))),
     params=(), surface='algorithm')
 MODEL_FORWARD = D('model_forward', '模型前向', 'Stage', '按显式字段集合的一次独立前向；输出是完整 ModelOutput，logps/values 走响应 frame。',
     ports_in=(P('model', 'MODEL', '前向模型'),
-              P('traj', 'TRAJ', '前向数据；内部按 tokenizer 参数编码', accepted_kinds=('DATA', 'BATCH'))),
+              P('trajectory', 'TRAJ', '前向数据；内部按 tokenizer 参数编码', accepted_kinds=('DATA', 'BATCH'))),
     ports_out=(P('out', 'MODEL_OUTPUT', '完整前向结果；字段由 outputs 参数声明'),),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与模型一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
@@ -214,21 +214,21 @@ MODEL_FORWARD = D('model_forward', '模型前向', 'Stage', '按显式字段集�
             Q('micro_batch_size', '前向微批大小', 1, type='int', minimum=1, phase='call')),
     execution='remote', surface='algorithm')
 PRIVILEGED_VIEW = D('privileged_view', '特权提示', 'Stage', '按行内 teacher_prompt 重编码教师视图；无该列的行原样传递，策略主轨迹不回写。',
-    ports_in=(P('traj', 'TRAJ', '携带 teacher_prompt 列的轨迹', ('rollout', 'scored')),),
-    ports_out=(P('traj', 'TRAJ', '教师前向视图', ('rollout', 'scored')),),
+    ports_in=(P('trajectory', 'TRAJ', '携带 teacher_prompt 列的轨迹', ('rollout', 'scored')),),
+    ports_out=(P('trajectory', 'TRAJ', '教师前向视图', ('rollout', 'scored')),),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与教师一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
               doc='tokenizer 加载所需的身份字段（如本地目录的 model_type）'),
             Q('template_config', '编码配置', {}, type='dict')),
     execution='remote', surface='algorithm')
 ADVANTAGE = D('advantage', '优势估计', 'Stage', '轨迹与前向 lane 进、训练目标列回轨迹；不持模型、不执行前向。',
-    ports_in=(P('traj', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
-              P('scores', 'DATA', '显式评分事实；旧图由数据组件提取', ('scores',), optional=True),
+    ports_in=(P('trajectory', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+              P('score', 'DATA', '显式评分事实；旧图由数据组件提取', ('scores',), optional=True),
               P('ref_out', 'MODEL_OUTPUT', '参考前向（kl_in_reward/损失所需）', optional=True),
               P('teacher_out', 'MODEL_OUTPUT', '教师前向（重加权/SDAR）', optional=True),
               P('old_out', 'MODEL_OUTPUT', '更新前策略前向（重要性采样/诊断）', optional=True),
               P('value_out', 'MODEL_OUTPUT', '更新前 critic 前向（gae）', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '携带训练目标列的轨迹', ('train_ready',)),
+    ports_out=(P('trajectory', 'TRAJ', '携带训练目标列的轨迹', ('train_ready',)),
                P('metric', 'METRIC', '估计摘要', ('summary',))),
     params=(Q('estimator', '估计器', 'grpo', options=ADVANTAGE_OPTIONS, phase='call'),
             Q('num_generations', '分组宽度', 8, type='int', minimum=1, phase='call',
@@ -239,10 +239,10 @@ ADVANTAGE = D('advantage', '优势估计', 'Stage', '轨迹与前向 lane 进、
     execution='remote', surface='algorithm')
 SELECT = D('select', '样本筛选', 'Stage', '一次选择索引应用全部对齐载荷；成对与完整组不拆散，奖励随轨迹保留。',
     ports_in=(P('batch', 'TRAJ', '原始对齐数据', optional=False, accepted_kinds=('DATA', 'BATCH')),
-              P('scores', 'DATA', '与原始轨迹对齐的评分事实', ('scores',), optional=True),
+              P('score', 'DATA', '与原始轨迹对齐的评分事实', ('scores',), optional=True),
               P('signals', 'MODEL_OUTPUT', '具名同步筛选输入', many=True, optional=True)),
     ports_out=(P('batch', 'TRAJ', '同一次选择后的数据', mirror_input='batch'),
-               P('scores', 'DATA', '同一次选择后的评分事实', ('scores',)),
+               P('score', 'DATA', '同一次选择后的评分事实', ('scores',)),
                P('signals', 'MODEL_OUTPUT', '逐 slot 同步输出', optional=True, mirror_input='signals'),
                P('metric', 'METRIC', '选择摘要（保留/丢弃计数）', ('summary',))),
     params=(Q('select', '选择规则', 'threshold', options=('threshold', 'top_k', 'best_of_n'), phase='call'),

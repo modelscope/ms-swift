@@ -57,7 +57,7 @@ class ModelForwardStage(StageComponent):
                 dict(self.params.get('template_config') or {}), self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
         if data is None:
-            raise ComponentError(f'{self.node_id}: model_forward needs a wired traj input')
+            raise ComponentError(f'{self.node_id}: model_forward needs a wired trajectory input')
         return encode_rows(self._template, data)
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
@@ -67,10 +67,10 @@ class ModelForwardStage(StageComponent):
         forward = getattr(model, 'forward_only', None)
         if not callable(forward):
             raise ComponentError(f'{self.node_id}: model exposes no forward_only()')
-        # Port-first: the wired traj lane is the data THIS forward scores; the positional
+        # Port-first: the wired trajectory lane is the data THIS forward scores; the positional
         # batch is the frame SOURCE's batch. Encoding the positional one silently scores
         # the wrong rows with no shape alarm.
-        data = inputs.get('traj')
+        data = inputs.get('trajectory')
         data = deref(data) if data is not None else batch
         features = self._features(data)
         if not isinstance(features, list):
@@ -142,10 +142,10 @@ class PrivilegedViewStage(StageComponent):
         return view
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
-        data = inputs.get('traj') if inputs.get('traj') is not None else batch
+        data = inputs.get('trajectory') if inputs.get('trajectory') is not None else batch
         if data is None:
-            raise ComponentError(f'{self.node_id}: privileged_view needs a wired traj input')
-        return {'traj': self._view()(data)}
+            raise ComponentError(f'{self.node_id}: privileged_view needs a wired trajectory input')
+        return {'trajectory': self._view()(data)}
 
     def release(self) -> None:
         """Kill the view's remote workers: the session calls this on
@@ -207,15 +207,15 @@ class AdvantageStage(StageComponent):
             pass
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
-        trajs = inputs.get('traj') if inputs.get('traj') is not None else batch
+        trajs = inputs.get('trajectory') if inputs.get('trajectory') is not None else batch
         if trajs is None:
-            raise ComponentError(f'{self.node_id}: advantage needs a wired traj batch')
+            raise ComponentError(f'{self.node_id}: advantage needs a wired trajectory batch')
         estimator = getattr(self, '_estimator_instance', None)
         if estimator is None:
             estimator = self._estimator_instance = self._estimator()
         # The estimator resolves data at its compute boundary; only its summary is materialized here.
         new_trajs, summary = estimator(
-            trajs, scores=inputs.get('scores'),
+            trajs, scores=inputs.get('score'),
             ref_out=inputs.get('ref_out'), teacher_out=inputs.get('teacher_out'),
             old_out=inputs.get('old_out'), value_out=inputs.get('value_out'))
         # The summary's nested scalar dicts (rollout_correction's train-vs-sampler
@@ -230,4 +230,4 @@ class AdvantageStage(StageComponent):
             elif isinstance(value, (int, float)) and not isinstance(value, bool):
                 values[key] = float(value)
         metric = {'values': values, 'invalid_count': 0}
-        return {'traj': new_trajs, 'metric': metric}
+        return {'trajectory': new_trajs, 'metric': metric}
