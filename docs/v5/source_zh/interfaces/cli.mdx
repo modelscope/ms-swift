@@ -334,7 +334,6 @@ ENV:
   - 注意：`trainable_parameters`，`trainable_parameters_regex` 的优先级高于 `freeze_parameters`，`freeze_parameters_regex`，`freeze_parameters_ratio`。
 - tf32: 是否允许 matmul/conv 使用 tf32。默认为None，保持 torch 默认。
 - torch_empty_cache_steps: 每隔多少步清空一次 CUDA cache，缓解显存碎片。默认为None。
-- use_cache: 模型的 KV cache，训练时关闭。默认为False。
 - label_smoothing_factor: 标签平滑系数，0 为关闭。默认为0.0。
 - calculate_per_token_loss: 是否按整个 global batch 的真实 token 数求平均（而非按 micro-batch），对 packing/padding_free 有影响。默认为None，取 Megatron 默认。
 - apply_wd_to_qk_layernorm: 是否对 q/k layernorm 参数也施加 weight decay。默认为False。

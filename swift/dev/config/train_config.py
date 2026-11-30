@@ -175,8 +175,6 @@ class TrainConfig:
     tf32: Optional[bool] = None  # allow tf32 on matmuls/convs; None leaves torch's default alone
     # Empty the CUDA cache every N steps: headroom against fragmentation at a sync cost.
     torch_empty_cache_steps: Optional[int] = None
-    # The model's KV cache: off during training, only useful when the run generates.
-    use_cache: bool = False
 
     # === Loss ===
     label_smoothing_factor: float = 0.0  # probability mass off the target token; 0 disables

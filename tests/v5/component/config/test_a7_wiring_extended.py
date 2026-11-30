@@ -12,7 +12,6 @@ Covered:
   * RewardConfig orm_*/prm_* companions -> resolve_channel (f-string getattr dispatch).
   * GATE_ONLY findings: TrainConfig galore_optim_per_parameter / galore_with_embedding rejected.
   * GenerationConfig unsupported knobs rejected (num_beams>1, structured_outputs_regex, lone top_logprobs).
-  * DEAD finding regression guard: TrainConfig.use_cache has no reader in the training-wiring core.
 """
 
 from pathlib import Path
@@ -149,24 +148,3 @@ def test_galore_unsupported_gate(field):
 def test_generation_unsupported_gate(kwargs):
     with pytest.raises(ValueError):
         sampling_params_dict(GenerationConfig(**kwargs))
-
-
-def test_use_cache_dead_knob_finding():
-    """A7 DEAD finding (registered in VERDICT.md): TrainConfig.use_cache has no behavioral reader.
-
-    Narrow durable guard: the training-wiring core (model/optimizer builders + the supervised/offline
-    loops) must not reference use_cache. Today the only `use_cache` reads in swift/dev are on HF model
-    configs / forward kwargs, never on TrainConfig -- so the declared knob is inert. If a future fix
-    wires it into these modules, this guard alerts and the VERDICT finding should be revisited.
-    """
-    assert "use_cache" in TrainConfig.__dataclass_fields__
-    core = [
-        "builder/model.py",
-        "builder/optimizer.py",
-        "recipe/supervised.py",
-        "recipe/offline.py",
-        "recipe/sft/run_sft.py",
-    ]
-    for rel in core:
-        text = (DEV / rel).read_text(encoding="utf-8")
-        assert "use_cache" not in text, f"{rel} now references use_cache -- revisit A7 DEAD finding"

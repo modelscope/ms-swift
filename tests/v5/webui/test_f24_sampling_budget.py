@@ -20,9 +20,6 @@ from pathlib import Path
 
 import pytest
 
-# CPU-only: the transformers engine loads with device_map='cpu'; keep GPUs out of the PR tier.
-os.environ["CUDA_VISIBLE_DEVICES"] = ""
-
 import swift.dev.builder.streaming as streaming
 from swift.dev.builder.sampler import build_sampler
 from swift.dev.config import ModelConfig
@@ -31,6 +28,19 @@ from swift.dev.webui.components.data import DataloaderComponent, StreamingDriver
 from swift.dev.webui.components.resources import DatasetComponent, build_template_from
 from swift.dev.webui.components.training import WeightSyncStage
 from tests.v5.tiny import TinyData, TinyModel
+
+
+@pytest.fixture(autouse=True)
+def _cpu_only():
+    # CPU-only: the transformers engine loads with device_map='cpu'. Scoped to this module's tests
+    # and restored after -- a module-level assignment leaked into every later test of the run.
+    previous = os.environ.get("CUDA_VISIBLE_DEVICES")
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    yield
+    if previous is None:
+        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+    else:
+        os.environ["CUDA_VISIBLE_DEVICES"] = previous
 
 
 def _tokenizer_dir():

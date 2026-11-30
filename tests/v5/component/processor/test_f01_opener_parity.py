@@ -11,9 +11,8 @@ results/H/f_template_data/VERDICT.md): their representative processors cannot lo
 transformers 5.16.1 / Python 3.12 (deepseek_vl2, deepseek_janus_pro) or the hub record is gone with
 an empty cache (sail_vl2). They are skipped with the measured reason -- a skip is not a pass.
 
-The glm_edge_v literal ``\\n`` token divergence from the official jinja is a SEPARATE, already
-registered product defect (h01_fix_parity/VERDICT.md:109, x5 fd=1); it is pinned here as a strict
-xfail citing that registration, not re-discovered.
+glm_edge_v also gets a token-level parity check against the official jinja: its registration
+spelled the wire newlines as a literal backslash-n (h01_fix_parity/VERDICT.md:109, x5 fd=1).
 """
 
 import pytest
@@ -57,13 +56,7 @@ def test_opener_appears_exactly_once(tpl):
     assert decoded.count(OPENERS[tpl]) == 1, f"{tpl}: opener {OPENERS[tpl]!r} not rendered exactly once"
 
 
-@pytest.mark.xfail(
-    reason="registered product defect: glm_edge_v emits literal '\\n' (backslash-n) where the official "
-    "jinja uses real newlines; h01_fix_parity/VERDICT.md:109 (x5, fd=1). Strict so a fix XPASSes "
-    "and prompts updating the registration.",
-    strict=True,
-)
-def test_glm_edge_v_token_parity_is_registered_defect():
+def test_glm_edge_v_tokens_match_the_official_jinja():
     dev, tokenizer, renderer, skip = _setup_template("glm_edge_v")
     assert skip is None, f"glm_edge_v representative unexpectedly unavailable: {skip}"
     encoded = dev.encode({"messages": MSG}, intent=INFER)

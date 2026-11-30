@@ -8,6 +8,7 @@ re-checked against the live tree. FSDP x CP acceptance and liger x trainable_tok
 pinned as the user rulings (N1-N3 debt / ADJUDICATION §Z.1), NOT as defects.
 """
 import dataclasses
+import os
 
 import pytest
 
@@ -15,7 +16,8 @@ from swift.dev.cli.rl import parse_rl_configs
 from swift.dev.cli.sft import parse_sft_configs
 from swift.dev.config import process_and_validate_configs
 
-MODEL = '/mnt/workspace/.cache/modelscope/hub/models/Qwen--Qwen3-0.6B/snapshots/master'
+MODEL = os.path.join(os.environ.get('MODELSCOPE_CACHE', os.path.expanduser('~/.cache/modelscope/hub')),
+                     'models', 'Qwen--Qwen3-0.6B', 'snapshots', 'master')
 SFT = ['--model', MODEL, '--load_args', 'false', '--dataset', 'd']
 RL = ['--model', 'm', '--load_args', 'false', '--dataset', 'd']
 REMOTE = ['--mode', 'remote', '--server_base_url', 'http://127.0.0.1:8000']

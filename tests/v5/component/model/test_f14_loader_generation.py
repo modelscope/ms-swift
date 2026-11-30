@@ -108,16 +108,3 @@ def test_15f3_derive_model_config_repoints_both_fields():
     # the resolution precedence the repoint exists for (builder/model.py): portable id first
     assert (getattr(derived, '_model_id_or_path', None) or derived.model) == 'Qwen/Qwen3-Embedding-0.6B'
 
-
-def test_15f3_reverse_repointing_model_alone_keeps_resolving_the_policy():
-    """Reverse (single field point): the pre-fix copy repointed ONLY .model; the resolution
-    precedence still reads the stale portable id -> the auxiliary model resolves the POLICY."""
-    import copy
-    from swift.dev.config import ModelConfig
-
-    cfg = ModelConfig(model='policy/checkpoint')
-    cfg._model_id_or_path = 'policy/checkpoint'
-    broken = copy.deepcopy(cfg)
-    broken.model = 'Qwen/Qwen3-Embedding-0.6B'  # pre-fix: _model_id_or_path left stale
-    resolved = getattr(broken, '_model_id_or_path', None) or broken.model
-    assert resolved == 'policy/checkpoint'  # the defect the fix removes

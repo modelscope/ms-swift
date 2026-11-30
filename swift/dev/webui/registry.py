@@ -322,8 +322,8 @@ CHECKPOINT = D('checkpoint', '保存检查点', 'Stage', '实际模型导出与�
             Q('cadence', '保存间隔', 1, type='int', minimum=1, phase='call')),
     required_when=(('profile', 'training', ('step', 'source')),), effects=('save',), surface='runtime')
 
-MERGE = D('merge', '权重合并', 'Task', '复用实体 Merger，输出真实模型产物。',
-    ports_in=(P('artifact', 'ARTIFACT', '原权重', ('model',)),), ports_out=(P('model', 'ARTIFACT', '合并权重', ('model',)),),
+MERGE = D('merge', '权重合并', 'Task', '复用实体 Merger：把 adapter checkpoint 折进其底座模型（同 swift export --merge_lora），输出真实模型产物。',
+    ports_in=(P('artifact', 'ARTIFACT', '待合并的 adapter checkpoint（--adapters）', ('model',)),), ports_out=(P('model', 'ARTIFACT', '合并权重', ('model',)),),
     params=(Q('output_dir', '输出目录', 'output/merged'), Q('merge_config', '合并配置', {}, type='dict')), effects=('save',),
     surface='artifact')
 QUANTIZE = D('quantize', '权重量化', 'Task', '复用实体 ModelQuantizer，校准来源明确。',

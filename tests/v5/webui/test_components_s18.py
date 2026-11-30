@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """S18-1: a parameter the webui node declares must reach the object it configures (or be refused)."""
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -114,20 +115,72 @@ def test_checkpoint_default_location_is_one_spelling_shared_with_the_presets(tmp
 
     class _Model:
 
+        model_id = 'org/base'
+
         def save(self, name, output_dir=None, save_optimizer=False):
             path = Path(output_dir) / name
             path.mkdir(parents=True, exist_ok=True)
             return str(path)
 
     monkeypatch.chdir(tmp_path)
-    CheckpointStage('ck', {}).invoke({'model': _Model()}, [])
+    artifact = CheckpointStage('ck', {}).invoke({'model': _Model()}, [])['artifact']
     assert (tmp_path / CHECKPOINT_DEFAULT_OUTPUT_DIR / CHECKPOINT_DEFAULT_NAME).is_dir()
     assert CHECKPOINT_DEFAULT_OUTPUT_DIR == 'output/checkpoints' and CHECKPOINT_DEFAULT_NAME == 'checkpoint'
+    # the artifact names the model it was saved from (the base a merge folds the adapter into)
+    assert artifact['model_id'] == 'org/base'
+    # a handle that exposes no origin records none: the consumer refuses instead of guessing
+    bare = SimpleNamespace(save=lambda name, output_dir=None, save_optimizer=False: str(tmp_path))
+    assert 'model_id' not in CheckpointStage('ck', {}).invoke({'model': bare}, [])['artifact']
 
-    # the frontend presets derive their merge nodes' adapter path from the same declaration (registry.json,
-    # exported from the registry) instead of spelling it by hand
+    # the frontend presets spell no path for the merge: it reads the wired checkpoint artifact
     presets = Path(__file__).resolve().parents[4] / 'ms-webui' / 'webui' / 'src' / 'pages' / 'workflow' / 'presets.ts'
     if presets.is_file():  # not a skip: a sibling checkout is not something this test may stay silent about
         text = presets.read_text()
         assert 'output/checkpoints' not in text, 'presets.ts spells the checkpoint path by hand again'
-        assert text.count('MERGE_ADAPTERS') >= 8 and "from './registry.json'" in text
+        assert "'merge_config'" not in text, 'presets.ts spells the merge inputs by hand again'
+        assert text.count("', 'merge', X[") == 7, 'a preset lost or gained its merge node'
+
+
+def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, tmp_path):
+    """P14: the merge node read its wired ARTIFACT as the BASE model, while every preset wires the
+    checkpoint stage's adapter directory there -- the merge loaded an adapter directory as a base.
+    The rule is the CLI's (`swift export --model <base> --adapters <checkpoint>`): the wired artifact
+    is ``--adapters``, and ``--model`` is the base the checkpoint records.
+
+    PLAN (case | input | expected | failure it kills):
+    wired        | artifact {path, model_id}                 | model = model_id, adapters = [path] | the adapter directory read as the base
+    listed       | merge_config.adapters = 'a, b', model = m | those; the artifact ignored        | a hand-listed merge overruled by the wiring
+    no base      | artifact without model_id                 | ComponentError naming merge_config.model | merging into a guessed base
+    no adapters  | no artifact, no merge_config.adapters     | ComponentError                      | a merge with nothing to fold
+    Reverse: base_path = artifact['path'] -> the first case's model assertion fails.
+    """
+    from swift.dev.recipe.export import merge_lora
+    from swift.dev.webui.components.tasks import MergeTask
+
+    calls = []
+
+    class _Merger:
+
+        def __init__(self, model_config, tuner_config, output_dir=None, **kwargs):
+            calls.append((model_config.model, list(tuner_config.adapters), kwargs))
+
+        def run(self, output_dir):
+            os.makedirs(output_dir)
+            return output_dir
+
+    monkeypatch.setattr(merge_lora, 'Merger', _Merger)
+    out_dir = tmp_path / 'merged'
+    artifact = {'path': 'ckpt/dir', 'format': 'native', 'model_id': 'org/base'}
+
+    out = MergeTask('m', {'output_dir': str(out_dir)}).run({'artifact': artifact})
+    assert calls == [('org/base', ['ckpt/dir'], {})]
+    assert out == {'model': {'path': str(out_dir), 'format': 'model'}}
+
+    listed = {'output_dir': str(out_dir), 'merge_config': {'adapters': 'a, b', 'model': 'other/base'}}
+    MergeTask('m', listed).run({'artifact': artifact})
+    assert calls[-1] == ('other/base', ['a', 'b'], {})
+
+    with pytest.raises(ComponentError, match='merge_config.model'):
+        MergeTask('m', {'output_dir': str(out_dir)}).run({'artifact': {'path': 'ckpt/dir'}})
+    with pytest.raises(ComponentError, match='adapters'):
+        MergeTask('m', {'output_dir': str(out_dir)}).run({})
