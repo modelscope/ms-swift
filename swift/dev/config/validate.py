@@ -262,15 +262,22 @@ def _check_remote_mode(
     # twinkle_client unconditionally appends '/api/v1' to the base (unless it already ends with
     # it), so the gateway must be deployed with --route_prefix /api/v1 and the base URL carries
     # no path. Anything else (/v1, a doubled /v1/api/v1, ...) answers every request with 404.
+    # Exception: the public twinkle namespace gateways (webui's default endpoint) are served
+    # UNDER a path prefix — https://www.modelscope.cn/twinkle (+ .ai mirror) already routes
+    # <prefix>/api/v1/* to the gateway, so client's appended /api/v1 lands correctly. A bare
+    # base without the prefix would 404 there. Keep rejecting any other path: those are
+    # almost always a mis-pasted full API root and would double up to /<path>/api/v1.
     from urllib.parse import urlparse
 
-    _base_path = urlparse(distributed_config.server_base_url).path.rstrip("/")
-    if _base_path and _base_path != "/api/v1":
+    _parsed_base = urlparse(distributed_config.server_base_url)
+    _base_path = _parsed_base.path.rstrip("/")
+    _public_ns = {_parsed_base.hostname or ""} <= {"www.modelscope.cn", "modelscope.ai"} and _base_path == "/twinkle"
+    if _base_path and _base_path != "/api/v1" and not _public_ns:
         raise ValueError(
             f"--server_base_url {distributed_config.server_base_url!r} carries path {_base_path!r}: "
             "twinkle_client appends '/api/v1' to the base, so a remote gateway must be deployed "
             "with --route_prefix /api/v1 and the base URL should carry no path (or exactly "
-            "'/api/v1')."
+            "'/api/v1'; the public modelscope /twinkle namespace is also accepted as-is)."
         )
     if rl_config is not None:
         _check_remote_rl(rl_config, rollout_config, checkpoint_config, tuner_config)
