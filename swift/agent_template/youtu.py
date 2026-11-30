@@ -69,4 +69,6 @@ For tool call returns, you MUST use the following format:
         for message in tool_call_messages:
             tool_call = self._parse_tool_call(message['content'])
             tool_calls.append(f'<tool_call>{json.dumps(tool_call, ensure_ascii=False)}</tool_call>')
-        return ''.join(tool_calls)
+        # The official template renders the first call bare and prefixes every following call
+        # with '\n'.
+        return '\n'.join(tool_calls)
