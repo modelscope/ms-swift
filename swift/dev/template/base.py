@@ -321,6 +321,63 @@ class Template(ProcessorMixin, TwinkleTemplate):
             enable_thinking = self.enable_thinking
         return self._normalize_enable_thinking(enable_thinking)
 
+    def _resolve_thinking_default_from_jinja(self) -> None:
+        """Take the thinking default from the checkpoint's own chat jinja where the family asks for it.
+
+        :attr:`TemplateMeta.detect_thinking_default_from_jinja` marks a family whose official default
+        differs by checkpoint size, so no single registered boolean matches them all. The shipped
+        jinja is the authority then; an explicit ``enable_thinking`` from the caller always wins, and
+        an inconclusive probe leaves the registered default in charge.
+        """
+        if (
+            not self.template_meta.detect_thinking_default_from_jinja
+            or self._explicit_enable_thinking
+            or not self.use_chat_template
+            or self.template_meta.force_thinking
+        ):
+            return
+        detected = self._detect_jinja_thinking_default()
+        if detected is None or detected == self.enable_thinking:
+            return
+        logger.info(
+            f"{self.template_meta.template_type}: the checkpoint's jinja defaults enable_thinking to "
+            f"{detected}; overriding the registered family default {self.enable_thinking}."
+        )
+        self.enable_thinking = detected
+        self.template_meta.default_enable_thinking = detected
+
+    def _detect_jinja_thinking_default(self) -> Optional[bool]:
+        """Which explicit switch the checkpoint's own jinja reproduces when handed none.
+
+        Renders a minimal generation prompt three ways (no switch / True / False) through the shipped
+        jinja; the default render has to equal exactly one explicit side. Returns None when the
+        checkpoint ships no jinja or the probe is inconclusive.
+        """
+        tokenizer = self.tokenizer
+        if getattr(tokenizer, "chat_template", None) is None:
+            return None
+        messages = [{"role": "user", "content": "Hi"}]
+        try:
+            renders = {}
+            for switch in (None, True, False):
+                kwargs = {} if switch is None else {self.jinja_enable_thinking_key: switch}
+                renders[switch] = tokenizer.apply_chat_template(
+                    messages, tokenize=False, add_generation_prompt=True, **kwargs
+                )
+        except Exception as exc:  # noqa: BLE001 -- an unrenderable probe keeps the registered default
+            logger.warning(
+                f"{self.template_meta.template_type}: could not probe the checkpoint jinja for its "
+                f"thinking default ({type(exc).__name__}: {exc}); keeping "
+                f"enable_thinking={self.enable_thinking}."
+            )
+            return None
+        default, on, off = renders[None], renders[True], renders[False]
+        if default == on and default != off:
+            return True
+        if default == off and default != on:
+            return False
+        return None
+
     def _explicit_non_thinking(self, inputs=None) -> bool:
         """Whether thinking was explicitly disabled; defaults are not explicit requests."""
         enable_thinking = self._get_chat_template_arg("enable_thinking", inputs, self.jinja_enable_thinking_key)
@@ -406,6 +463,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         self._init_placeholder_tokens()
         self.template_meta.init(self.tokenizer)
         self.init_env_args()
+        self._resolve_thinking_default_from_jinja()
 
     def _init_placeholder_tokens(self):
         self.placeholder_tokens = list(self.placeholder_tokens)
@@ -1529,10 +1587,29 @@ class Template(ProcessorMixin, TwinkleTemplate):
         logprobs = [None] * len(preds)
         return preds, logprobs
 
+    def _decode_takes_spaces_kwarg(self) -> bool:
+        """Whether this tokenizer's ``decode`` accepts HF's ``spaces_between_special_tokens``.
+
+        The tekken backend (``MistralCommonBackend``) documents that it accepts **no** extra
+        kwargs and raises on any it is given, while still exposing ``**kwargs`` in its signature
+        -- so the signature cannot tell the two apart. Injecting the HF-only decoding kwarg
+        unconditionally made every Mistral tekken reload sampling fail at decode.
+        """
+        cached = getattr(self, "_decode_spaces_kwarg", None)
+        if cached is None:
+            try:
+                from transformers.tokenization_mistral_common import MistralCommonBackend
+            except ImportError:
+                cached = True
+            else:
+                cached = not isinstance(self.tokenizer, MistralCommonBackend)
+            self._decode_spaces_kwarg = cached
+        return cached
+
     def decode_generate_ids(
         self, generate_ids: List[int], *, is_finished: bool = True, first_token=True, template_inputs=None, **kwargs
     ) -> Any:
-        if kwargs.get("spaces_between_special_tokens") is None:
+        if kwargs.get("spaces_between_special_tokens") is None and self._decode_takes_spaces_kwarg():
             kwargs["spaces_between_special_tokens"] = False
         generate_ids = self.skip_stop_tokens(generate_ids, is_finished)
         response = self.tokenizer.decode(generate_ids, **kwargs)

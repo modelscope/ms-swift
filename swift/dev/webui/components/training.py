@@ -16,10 +16,11 @@ Contract highlights (see the plan's training and publish sections):
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ..component import ComponentError, StageComponent, slot_values
 from ..numeric import deref
@@ -502,14 +503,38 @@ class WeightAverageStage(StageComponent):
         return manager
 
 
+def _saved_base_model(path: str) -> Optional[str]:
+    """The base an adapter checkpoint folds into, read off the checkpoint's own records.
+
+    Only local directories can be read: a remote save reports a ``twinkle://`` URI whose files
+    live on the server, so there is nothing to open here.
+    """
+    if not path or '://' in path or not os.path.isdir(path):
+        return None
+    adapter_config = os.path.join(path, "adapter_config.json")
+    if os.path.isfile(adapter_config):
+        try:
+            with open(adapter_config) as f:
+                base = json.load(f).get("base_model_name_or_path")
+            if base:
+                return str(base)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def _checkpoint_artifact(path: str, model: Any) -> Dict[str, Any]:
     """The saved checkpoint as an ARTIFACT value: its path, and the base an adapter in it folds into.
 
-    ``model_id`` is the origin the model loaded (what the recipes record as ``args.json``'s
-    ``model``); ``None`` when the handle does not expose it, and the consumer then refuses.
+    ``model_id`` is the origin the model loaded. The handle attribute cannot be the sole source:
+    the training models do set it in ``__init__`` (twinkle ``TransformersModel`` / ``MegatronModel``),
+    but under ray the driver-side handle never runs ``__init__``, so reading it there yields None
+    and every ckpt->merge chain refused with "the wired ARTIFACT records none" -- even though an
+    adapter checkpoint on disk names its own base (PEFT's ``base_model_name_or_path``). Fall back
+    to that record. Only adapters are merged, so only the adapter record is read.
     """
     artifact: Dict[str, Any] = {'path': path, 'format': 'native'}
-    model_id = getattr(model, 'model_id', None)
+    model_id = getattr(model, "model_id", None) or _saved_base_model(path)
     if model_id:
         artifact['model_id'] = str(model_id)
     return artifact

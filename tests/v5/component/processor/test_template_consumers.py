@@ -135,6 +135,10 @@ def test_wire_tokens_emit_the_token_id_only_where_the_text_path_splits_it():
     def render(tokenizer):
         template = object.__new__(Template)
         template.template_meta = SimpleNamespace(wire_tokens=("<s>", "[INST]"))
+        # ProcessorMixin's canonical attribute is `processor`; the tokenizer setter reads it
+        # ("Please use `self.processor` for assignment"), so an __new__-built instance must
+        # carry it before the setter runs (text template: processor IS the tokenizer).
+        template.processor = tokenizer
         template.tokenizer = tokenizer
         contexts, types = [], []
         template._concat_context_list(pieces, contexts, types, query="[INST]")

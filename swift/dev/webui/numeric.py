@@ -29,7 +29,10 @@ from .placement import NUMERIC_GROUP
 
 
 def _resolve(value: Any):
-    """The payload behind ``value``, or None when it is not a reference of either kind.
+    """``(is_reference, payload)``: the payload behind ``value`` when it is a reference of
+    either kind, otherwise ``value`` ITSELF (a non-reference passes through -- returning a
+    ``None`` sentinel here made ``deref``'s loop overwrite every plain or freshly resolved
+    container with ``None``).
 
     Two reference kinds reach this module: a ``ray.ObjectRef`` (what ``ray.put`` and a stash channel
     hand out -- it carries NO ``result`` attribute, so it resolves through ``ray.get``) and a
@@ -39,7 +42,7 @@ def _resolve(value: Any):
         return True, _ray_get(value)
     if not isinstance(value, (list, tuple, dict)) and hasattr(value, "result"):
         return True, value.result()
-    return False, None
+    return False, value
 
 
 def deref(value: Any) -> Any:

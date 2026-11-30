@@ -23,7 +23,7 @@ _WEBUI = Path(__file__).resolve().parents[3] / 'web-ui-v5' / 'webui'
 
 @pytest.fixture(scope='module')
 def declarations():
-    """The 12 presets as v4 declaration dicts, off the real TS source."""
+    """The frontend presets as v4 declaration dicts, off the real TS source."""
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         bundle = f'{tmp}/presets_bundle.mjs'
@@ -69,12 +69,14 @@ def test_a_v4_declaration_is_refused_until_it_is_explicitly_upgraded(declaration
 class TestPresetContracts:
     """Every preset upgrades to the current registry version and keeps the core wiring."""
 
-    def test_twelve_presets_dump(self, declarations):
+    def test_ten_presets_dump(self, declarations):
         # opd_mt retired with the backend's signal_combine removal (23f91fa4f); opsd is standalone.
-        assert len(declarations) == 12
+        # tcpo/psc retired with the frontend's 19e3831: neither is a v5 rl_type (RLConfig.rl_type's
+        # Literal has no such value), so those presets advertised runs the CLI cannot start.
+        assert len(declarations) == 10
 
     def test_every_preset_builds_as_v4(self, built):  # S20-59
-        assert len(built) == 12
+        assert len(built) == 10
 
     def test_grpo_prompt_stream_comes_from_the_dataloader(self, built):  # S20-60
         graph = built['grpo']
@@ -100,8 +102,8 @@ class TestPresetContracts:
         # left dangling trains on nothing while looking healthy. Pin the single-teacher edge.
         assert built['opsd'].inputs_of('o_train')['teacher'].source == 'o_tsig1'
 
-    @pytest.mark.parametrize('key,score_id', [
-        ('tcpo', 't_score'), ('psc', 's_score'), ('rsi', 'i_score')])
+    # tcpo/psc left with the presets that advertised them (see test_ten_presets_dump).
+    @pytest.mark.parametrize('key,score_id', [('rsi', 'i_score')])
     def test_challenger_presets_score_through_scorers(self, built, key, score_id):  # S20-63
         scorers = built[key].inputs_of(score_id)['scorers']
         assert isinstance(scorers, list) and len(scorers) == 1

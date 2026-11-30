@@ -230,6 +230,78 @@ def test_one_template_class_backs_every_family():
     assert all(issubclass(meta.template_cls, Template) for meta in TEMPLATE_MAPPING.values())
 
 
+def test_only_qwen3_5_takes_its_thinking_default_from_the_checkpoint_jinja():
+    """The jinja probe is a ``Template`` facility switched on per family by
+    ``TemplateMeta.detect_thinking_default_from_jinja``, not a ``template_type`` check inside a family
+    class: the classes that inherit ``Qwen3_5Template`` (qwen3_8, ovis_ocr2) must not inherit the switch.
+    PLAN: TemplateMeta default -> False | qwen3_5 registered -> True | every other family -> False.
+    Reverse control: flag the ``TemplateMeta`` default, ``ovis_ocr2`` or ``qwen3_8`` -> red.
+    """
+    from swift.dev.template.meta import TemplateMeta
+    from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
+
+    _ensure_registered()
+    assert TemplateMeta('probe').detect_thinking_default_from_jinja is False
+    flagged = {name for name, meta in TEMPLATE_MAPPING.items() if meta.detect_thinking_default_from_jinja}
+    assert flagged == {'qwen3_5'}, flagged
+
+
+class _JinjaTokenizer:
+    """A tokenizer whose chat template renders by the ``enable_thinking`` switch it is handed."""
+
+    chat_template = 'jinja'
+
+    def __init__(self, default_side):
+        self.default_side = default_side  # what the template renders when handed no switch
+
+    def apply_chat_template(self, messages, tokenize, add_generation_prompt, **kwargs):
+        assert tokenize is False and add_generation_prompt is True
+        side = {True: 'on', False: 'off'}.get(kwargs.get('enable_thinking'), self.default_side)
+        return {'on': 'P<think>', 'off': 'P</think>'}[side]
+
+
+def _template_probing_the_jinja(default_side, *, explicit=False):
+    from swift.dev.template.base import Template
+    from swift.dev.template.meta import TemplateMeta
+
+    template = object.__new__(Template)
+    template.template_meta = TemplateMeta('probe', detect_thinking_default_from_jinja=True)
+    template._explicit_enable_thinking = explicit
+    template.use_chat_template = True
+    template.enable_thinking = False  # the registered default
+    template.processor = _JinjaTokenizer(default_side)
+    return template
+
+
+@pytest.mark.parametrize(
+    'default_side,explicit,expected',
+    [
+        # case | expected | failure it kills
+        # jinja defaults ON | default moves to True | a size-dependent default frozen at the registration
+        ('on', False, True),
+        # jinja defaults OFF, same as the registration | unchanged | an override where there is nothing to override
+        ('off', False, False),
+        # jinja defaults ON but the caller passed enable_thinking | caller wins | the probe silently discarding an explicit choice
+        ('on', True, False),
+    ],
+)
+def test_checkpoint_jinja_settles_the_thinking_default_unless_the_caller_did(default_side, explicit, expected):
+    template = _template_probing_the_jinja(default_side, explicit=explicit)
+    template._resolve_thinking_default_from_jinja()
+    assert template.enable_thinking is expected
+    assert template.template_meta.default_enable_thinking is expected
+
+
+def test_unflagged_family_never_probes_the_jinja():
+    from swift.dev.template.meta import TemplateMeta
+
+    template = _template_probing_the_jinja('on')
+    template.template_meta = TemplateMeta('probe')
+    template.processor = None  # a probe here would blow up on the tokenizer
+    template._resolve_thinking_default_from_jinja()
+    assert template.enable_thinking is False
+
+
 def test_dev_template_package_import_boundary():  # noqa: C901
     import ast
     from pathlib import Path
