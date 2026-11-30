@@ -40,13 +40,13 @@
 
 | software  | version         |
 | --------- | --------------- |
-| Python    | >= 3.10, < 3.12 |
+| Python    | >= 3.10, < 3.13 |
 | CANN      | >= 8.5.1        |
 | torch     | >= 2.7.1        |
 | torch_npu | >= 2.7.1.post4  |
 
 基础环境准备请参照 [Ascend PyTorch 安装文档](https://gitcode.com/Ascend/pytorch)。本文示例实验环境为 8 * 昇腾910B3 64G。
-vLLM-Ascend 需要与 CANN、torch 和 torch_npu 按整套兼容矩阵安装，详情请参阅 [vLLM-Ascend 0.23.0 安装文档](https://docs.vllm.ai/projects/ascend/en/v0.23.0/installation.html)。
+vLLM-Ascend 需要与 CANN、torch 和 torch_npu 按整套兼容矩阵安装，详情请参阅 [vLLM-Ascend 0.30.0 安装文档](https://docs.vllm.ai/projects/ascend/en/v0.30.0/getting_started/installation.html)。
 
 | 一级特性 | 特性                | 进展     |
 | -------- | ------------------- | -------- |
@@ -231,7 +231,7 @@ pip install -e .
 ```shell
 # 安装匹配的 PyTorch/TorchNPU 运行时
 pip install torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0
-pip install torch_npu==2.10.0.post4 decorator \
+pip install torch_npu==2.10.0.post7 decorator \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
 # 如果你想要使用 deepspeed（控制显存占用，训练速度会有一定下降）
 pip install deepspeed
@@ -239,12 +239,25 @@ pip install deepspeed
 # 如果需要使用 evaluation 功能，请安装以下包
 pip install evalscope[opencompass]
 
-# 如果需要使用 vllm-ascend 进行推理，请安装以下包（更多版本请参考 [vLLM-Ascend 官网](https://docs.vllm.ai/projects/ascend/en/latest/installation.html)）
-pip install vllm==0.23.0
-pip install vllm-ascend==0.23.0 \
+# 可选：vLLM-Ascend 0.30.0 正式版源码安装；先准备下述完整配套环境。
+git clone --branch v0.30.0 --depth 1 https://github.com/vllm-project/vllm.git
+cd vllm
+VLLM_TARGET_DEVICE=empty pip install -e .
+cd ..
+git clone --branch v0.30.0 https://github.com/vllm-project/vllm-ascend.git
+cd vllm-ascend
+git submodule update --init --recursive
+pip install -e . \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi/variant \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
+cd ..
 ```
+
+vLLM-Ascend 0.30.0 使用 Python 3.12、CANN 9.2.1、torch 2.10.0、torch_npu 2.10.0.post7、Triton-Ascend 3.6.0.post2，以及匹配设备的 FLA-NPU v26.9.1-release，版本配套以[正式版 release](https://github.com/vllm-project/vllm-ascend/releases/tag/v0.30.0)为准。本次验证的 NNAL 为 9.2.0；运行前同时加载对应 CANN 和 NNAL 环境，不能只在旧栈中升级两个 vLLM 包。上述源码路线不修改 vLLM 或 vLLM-Ascend，Swift 的兼容修复在运行时注入。MegatronAdaptor 的导入可能初始化 NPU，Swift 因此会在导入它之前注册 vLLM 自定义 OPP，避免 rollout 首次调用算子时报 tiling 函数缺失。
+
+NPU 上 PP>1 的 GRPO 参考模型和旧策略前向会在已有 PP 通信组中收发形状与激活，避免与默认 world 组上的其他通信混用；GPU 继续使用 MCore 原有辅助函数。
+
+Triton-Ascend 3.6.0.post2 固定 NumPy 1.26.4、SciPy 1.13.1 和 decorator 5.1.1。当前 Swift 的 librosa 依赖可选择 `librosa==0.11.0` 与该栈配套，避免无版本限制安装 librosa 1.x 时升级 NumPy。官方组件之间仍有 FastAPI/Starlette、OpenCV/NumPy 的声明冲突，需要保留 `pip check` 的实际结果；短程运行成功不代表所有依赖声明均满足。
 
 ### 环境信息自查
 
@@ -764,14 +777,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max
 ```
 
 ### 使用vLLM-ascend进行部署
-使用pypi进行安装：
-```shell
-# 请以 vLLM-Ascend 官方兼容矩阵为准；以下为本文推荐版本。
-pip install vllm==0.23.0
-pip install vllm-ascend==0.23.0 \
-  --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi/variant \
-  --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
-```
+复用上方已安装的 vLLM-Ascend 0.30.0 正式版环境，无需再次安装。部署前先确认 CANN/NNAL 已激活。
 原始模型：
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \

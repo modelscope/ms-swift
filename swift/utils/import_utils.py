@@ -8,6 +8,24 @@ from types import ModuleType
 from typing import Any
 
 
+def _bootstrap_vllm_ascend_custom_opp_env() -> None:
+    """Expose wheel-bundled custom OPPs before torch-npu initializes CANN."""
+    spec = importlib.util.find_spec('vllm_ascend')
+    if spec is None or spec.origin is None:
+        return
+
+    vendor_path = os.path.join(os.path.dirname(spec.origin), '_cann_ops_custom', 'vendors', 'custom_transformer')
+    if not os.path.isdir(vendor_path):
+        return
+
+    current_paths = [path for path in os.environ.get('ASCEND_CUSTOM_OPP_PATH', '').split(':') if path]
+    if vendor_path in current_paths:
+        return
+    os.environ['ASCEND_CUSTOM_OPP_PATH'] = ':'.join([vendor_path, *current_paths])
+    from .logger import get_logger
+    get_logger().info('Registered the vLLM-Ascend custom OPP path before NPU initialization.')
+
+
 def is_vllm_available():
     return importlib.util.find_spec('vllm') is not None
 

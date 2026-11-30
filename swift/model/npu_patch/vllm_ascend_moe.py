@@ -15,6 +15,7 @@ specific MoE paths they need.
 from __future__ import annotations
 
 import inspect
+import sys
 import torch
 
 from swift.utils.logger import get_logger
@@ -62,7 +63,8 @@ def _patch_vllm_ascend_device_op_nonquant_routing() -> None:
         origin_source = inspect.getsource(origin_routing)
     except (OSError, TypeError):
         origin_source = ''
-    if 'npu_moe_init_routing_v2' in origin_source and 'quant_mode == -1' in origin_source:
+    if 'npu_moe_init_routing_v2' in origin_source and ('quant_mode == -1' in origin_source
+                                                       or 'npu_moe_init_routing_custom' not in origin_source):
         return
     origin_signature = inspect.signature(origin_routing)
     routing_defaults = {
@@ -195,8 +197,53 @@ def _patch_vllm_ascend_moe_sleep_layout(worker_cls=None) -> None:
     worker_cls.wake_up = wake_up
 
 
+def _patch_vllm_ascend_moe_factory_bindings() -> None:
+    """Refresh model aliases captured before Ascend replaced the MoE factory."""
+    factory_patch = sys.modules.get('vllm_ascend.patch.platform.patch_fused_moe')
+    original = getattr(factory_patch, '_original_FusedMoE', None)
+    replacement = getattr(factory_patch, '_ascend_FusedMoE', None)
+    if original is None or replacement is None:
+        return
+    for name, module in tuple(sys.modules.items()):
+        if name.startswith('vllm.model_executor.models.') and getattr(module, 'FusedMoE', None) is original:
+            module.FusedMoE = replacement
+
+
+def _patch_vllm_ascend_worker_config(platform_cls=None) -> None:
+    """Install Swift patches in spawned workers after native platform selection."""
+    if platform_cls is None:
+        from vllm.model_executor.layers import fused_moe
+
+        # vLLM 0.30 renamed the factory export; 0.23 still exports a class.
+        factory = getattr(fused_moe, 'FusedMoE', None)
+        if factory is None:
+            factory = getattr(fused_moe, 'FusedMoEFactory', None)
+        if not inspect.isfunction(factory):
+            return
+        from vllm_ascend.platform import NPUPlatform
+        platform_cls = NPUPlatform
+    origin = platform_cls.check_and_update_config.__func__
+    if getattr(origin, '_swift_npu_worker_patched', False):
+        return
+
+    def check_and_update_config(cls, vllm_config):
+        parallel_config = vllm_config.parallel_config
+        use_default_worker = parallel_config.worker_cls == 'auto'
+        result = origin(cls, vllm_config)
+        # Native selection also sets communication defaults and handles 310P
+        # and Xlite. Preserve all of that before replacing only the default.
+        if use_default_worker and parallel_config.worker_cls == 'vllm_ascend.worker.worker.NPUWorker':
+            parallel_config.worker_cls = 'swift.model.npu_patch.vllm_ascend_worker.SwiftNPUWorker'
+        return result
+
+    check_and_update_config._swift_npu_worker_patched = True
+    platform_cls.check_and_update_config = classmethod(check_and_update_config)
+
+
 def patch_vllm_ascend_moe_runtime() -> None:
     """Apply MoE runtime patches that are independent of GRPO weight sync."""
+    _patch_vllm_ascend_worker_config()
+    _patch_vllm_ascend_moe_factory_bindings()
     _patch_vllm_ascend_device_op_nonquant_routing()
     _patch_vllm_ascend_moe_sleep_layout()
 
@@ -251,6 +298,18 @@ def expand_fused_moe_expert_names_for_vllm_ascend(name: str):
     """
     gate_up_suffix = '.mlp.experts.gate_up_proj'
     down_suffix = '.mlp.experts.down_proj'
+    if not name.endswith((gate_up_suffix, down_suffix)):
+        return None
+    try:
+        from vllm.model_executor.layers.fused_moe.routed_experts import RoutedExperts
+        native_loader_source = ''.join(inspect.getsource(RoutedExperts.load_weights).split())
+    except (ImportError, AttributeError, OSError, TypeError):
+        native_loader_source = ''
+    if 'get_expert_mapping(include_fused=True)' in native_loader_source:
+        # The new owner accepts the original fused tensor and splits gate/up
+        # itself. Sending a legacy half tensor makes it split a second time.
+        return None
+
     if name.endswith(gate_up_suffix):
         prefix = name[:-len('gate_up_proj')]
         return [
@@ -279,6 +338,42 @@ def expand_fused_moe_expert_weight_for_vllm_ascend(name: str, param):
     if name.endswith('.mlp.experts.down_proj'):
         return [(expanded_names[0], param)]
     return None
+
+
+def iter_vllm_ascend_checkpoint_weights(weights, param_names=None):
+    """Convert legacy 3D expert sync anchors to native checkpoint tensors.
+
+    Swift's fallback loader accepts a whole expert stack under expert 0's
+    name. The 0.23 model-level checkpoint loader instead needs each expert's
+    2D tensor, with LoRA's base_layer suffix after the projection name.
+    New RoutedExperts fused checkpoint names pass through unchanged.
+    """
+    for name, weight in weights:
+        prefix, separator, local_name = name.partition('.mlp.experts.')
+        local_name = local_name.replace('base_layer.', '')
+        projections = {'0.gate_proj.weight', '0.up_proj.weight', '0.down_proj.weight'}
+        if not separator or weight.ndim != 3:
+            yield name, weight
+            continue
+        prefix += separator
+        if local_name in {'gate_up_proj', 'down_proj'}:
+            # Nested PEFT wrappers also prevent the earlier state-dict
+            # expansion from recognizing the unwrapped fused suffix.
+            stacks = expand_fused_moe_expert_weight_for_vllm_ascend(prefix + local_name, weight)
+            if stacks is None:
+                yield name, weight
+                continue
+        elif local_name in projections:
+            stacks = [(prefix + local_name, weight)]
+        else:
+            yield name, weight
+            continue
+        wrapped = param_names is not None and prefix + 'base_layer.w13_weight' in param_names
+        suffix = 'base_layer.weight' if wrapped else 'weight'
+        for checkpoint_name, stack in stacks:
+            projection = checkpoint_name.split('.')[-2]
+            for expert_id, expert_weight in enumerate(stack.unbind()):
+                yield f'{prefix}{expert_id}.{projection}.{suffix}', expert_weight
 
 
 def patch_vllm_ascend_moe_expert_weight_loader(experts,
@@ -367,7 +462,11 @@ def patch_vllm_ascend_moe_expert_weight_loader(experts,
                       and param.data.shape[-1] != loaded_expert_sample.shape[0]):
                     param.data = param.data.transpose(1, 2).contiguous()
 
-            tp_rank = experts.tp_rank
+            tp_rank = getattr(experts, 'tp_rank', None)
+            if tp_rank is None:
+                # RoutedExperts owns the parameters in vLLM 0.26; its
+                # tensor-parallel rank lives on the shared MoE config.
+                tp_rank = experts.moe_config.tp_rank
 
             def copy_preprocessed_expert(local_expert_id: int, loaded_expert_weight) -> bool:
                 """Copy expert weights into the pre-process vLLM-Ascend layout."""
@@ -455,6 +554,7 @@ def patch_vllm_ascend_moe_expert_weight_loader(experts,
 __all__ = [
     'expand_fused_moe_expert_names_for_vllm_ascend',
     'expand_fused_moe_expert_weight_for_vllm_ascend',
+    'iter_vllm_ascend_checkpoint_weights',
     'patch_vllm_ascend_moe_expert_weight_loader',
     'patch_vllm_ascend_moe_runtime',
 ]

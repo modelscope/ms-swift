@@ -399,10 +399,6 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             raise ImportError('vLLM is not available and `use_vllm` is set to True. '
                               'Please install vLLM with `pip install vllm -U` to use it.')
 
-        if is_torch_npu_available():
-            from swift.model.npu_patch.vllm_ascend import validate_vllm_ascend_lora_training
-            validate_vllm_ascend_lora_training(self.model, args)
-
         if not self.vllm_version_ge_0_10_2 and getattr(self.args, 'rollout_importance_sampling_mode', None) is not None:
             raise ValueError('rollout_importance_sampling_mode is not supported in vLLM version < 0.10.2, '
                              'please update vLLM to 0.10.2 or later.')
@@ -728,6 +724,13 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 'peft_config': asdict(peft_config),
                 'lora_tensors': lora_params,
             }
+            if hasattr(TensorLoRARequest, 'is_3d_lora_weight'):
+                # PEFT stacks expert parameters even when the base checkpoint
+                # uses individual 2D experts. Tell vLLM the adapter's format,
+                # rather than deriving it from the base model's format.
+                req_kw['is_3d_lora_weight'] = any(
+                    type(module).__name__ == 'ParamWrapper' and getattr(module, 'num_experts', 1) > 1
+                    for module in self.model.modules())
             if vllm_supports_lora_load_inplace():
                 req_kw['load_inplace'] = True
             lora_request = TensorLoRARequest(**req_kw)
@@ -1023,10 +1026,15 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
 
         state_dicts = iter_state_dicts()
         if ascend_reload_runner is not None:
+            from swift.model.npu_patch.vllm_ascend_moe import iter_vllm_ascend_checkpoint_weights
+            vllm_param_names = self._get_vllm_param_names_for_mapping() if self.rollout_enable_lora else None
 
             def iter_weights():
                 for state_dict in state_dicts:
-                    yield from state_dict.items()
+                    weight_iterator = state_dict.items()
+                    if vllm_param_names:
+                        weight_iterator = add_base_layer_suffix_by_param_names(weight_iterator, vllm_param_names)
+                    yield from iter_vllm_ascend_checkpoint_weights(weight_iterator, vllm_param_names)
 
             weights = iter_weights()
             try:

@@ -403,10 +403,6 @@ class MegatronRolloutMixin(BaseRolloutTrainerMixin):
         if args.rlhf_type == 'gkd' and args.lmbda == 0:
             return
 
-        if is_torch_npu_available():
-            from swift.model.npu_patch.vllm_ascend import validate_vllm_ascend_megatron_lora_training
-            validate_vllm_ascend_megatron_lora_training(self.unwrapped_models, args)
-
         if not is_vllm_available():
             raise ImportError('vLLM is not available and `use_vllm` is set to True. '
                               'Please install vLLM with `pip install vllm -U` to use it.')

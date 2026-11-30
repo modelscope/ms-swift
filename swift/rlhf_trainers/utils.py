@@ -1167,6 +1167,11 @@ def patch_vllm_moe_model_weight_loader(model, *, load_preprocessed_weight: bool 
             continue
 
         experts = getattr(mlp, 'experts', None)
+        if is_torch_npu_available():
+            # vLLM 0.26 separates MoERunner from the module owning expert
+            # parameters and quant_method. Patch the actual owner so server
+            # reload prepares checkpoint layout before its post-load pass.
+            experts = getattr(experts, 'routed_experts', experts)
         if not experts or not hasattr(experts, 'weight_loader'):
             continue
 
@@ -1400,6 +1405,10 @@ def patch_vllm_load_adapter():
                     expected_lora_modules,
                     **lora_request_kwargs,
                 )
+            if hasattr(lora, 'is_3d_lora_weight'):
+                # Preserve the upstream request metadata on the tensor-loader
+                # path too, so mixed MoE adapters take the native converter.
+                lora.is_3d_lora_weight = getattr(lora_request, 'is_3d_lora_weight', False)
         except Exception as e:
             raise e
         if hasattr(self.lora_config, 'lora_extra_vocab_size'):
@@ -1425,6 +1434,7 @@ def expand_vllm_param_name_aliases(param_names: set[str]) -> set[str]:
     stacked_mappings = [
         (re.compile(r'\bqkv_proj\b'), ('q_proj', 'k_proj', 'v_proj', 'q', 'k', 'v')),
         (re.compile(r'\bgate_up_proj\b'), ('gate_proj', 'up_proj')),
+        (re.compile(r'\bin_proj_qkvz\b'), ('in_proj_qkv', 'in_proj_z')),
         (re.compile(r'\bin_proj_ba\b'), ('in_proj_b', 'in_proj_a')),
         (re.compile(r'\blanguage_model\.model\b'), ('model.language_model', )),
         (re.compile(r'^visual\.'), ('model.visual.', )),
@@ -1470,7 +1480,10 @@ def add_base_layer_suffix_by_param_names(weight_iterator: Iterable[Tuple[str, An
         # See vllm_lora_uses_raw_param_names: the wrapper forwards load_weights itself, so the
         # *.base_layer.* suffix must be dropped instead of added.
         for name, tensor in weight_iterator:
-            yield name.replace('.base_layer.', '.'), tensor
+            # PEFT target_parameters can nest adjacent base_layer wrappers.
+            while '.base_layer.' in name:
+                name = name.replace('.base_layer.', '.')
+            yield name, tensor
         return
     for name, tensor in weight_iterator:
         if '.base_layer.' in name or '.' not in name:
