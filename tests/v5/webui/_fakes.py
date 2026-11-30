@@ -74,11 +74,11 @@ def base_declaration():
         node('driver', 'streaming_driver', {'tokenizer': 'tiny/test'}),
         node('score', 'score'),
         node('adv', 'advantage'),
-        node('fwd_q', 'model_forward', {'tokenizer': MODEL_ID, 'outputs': ['logps']}),
-        node('train', 'train_step', {'tokenizer': MODEL_ID}),
+        node('fwd_q', 'model_forward', {'outputs': ['logps']}),
+        node('train', 'train_step', {}),
         node('sync', 'weight_sync'),
         node('chall', 'challenger', {'seed': 'seed task', 'tokenizer': MODEL_ID}),
-        node('train_q', 'train_step', {'tokenizer': MODEL_ID}),
+        node('train_q', 'train_step', {}),
     ]
     edges = [
         edge('e2', 'ds', 'data', 'loader', 'data'),
@@ -129,7 +129,7 @@ def with_second_model(declaration):
     result = copy.deepcopy(declaration)
     result['nodes'] += [
         node('policy2', 'model', {'model': MODEL_ID, 'freeze': True}),
-        node('fwd', 'model_forward', {'tokenizer': MODEL_ID, 'outputs': ['logps']}),
+        node('fwd', 'model_forward', {'outputs': ['logps']}),
     ]
     result['edges'] += [
         edge('e17', 'policy2', 'model', 'fwd', 'model'),

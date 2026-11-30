@@ -25,7 +25,7 @@ _GRID_LO, _GRID_HI, _GRID_STEPS = 0.05, 10.0, 50
 _GOLDEN_RATIO = (5**0.5 - 1) / 2  # ~0.618
 _GOLDEN_ITERS = 30
 
-__all__ = ["TemperatureCalibrationCallback"]
+__all__ = ["TemperatureCalibrationCallback", "calibrate_temperature"]
 
 
 def _clamp_temperature(t: float) -> float:
@@ -206,24 +206,34 @@ class TemperatureCalibrationCallback(TrainCallback):
         if state.training_failed:
             logger.info("temperature_calibration: training failed; keeping the loaded/factory temperatures.")
             return
+        self.calibrate()
+
+    def calibrate(self) -> Optional[Dict[str, Any]]:
+        """The fit-and-write itself, independent of the callback lifecycle.
+
+        Shared by ``on_train_end`` and callers that own no training loop (the webui calibration task):
+        collects the bound eval batches, fits the two-stage temperatures, writes them through the
+        mode-blind face and reports. Returns the applied temperatures (plus the out-of-fold metrics
+        when enough records existed) or ``None`` when nothing was fitted.
+        """
         if self._model is None:
-            return
+            return None
         global_t, served = self._served()
         if served is None:
             logger.info("temperature_calibration: head has no temperature buffer, skipping.")
-            return
+            return None
         if self._eval_batches is None:
             logger.info(
                 "temperature_calibration: no eval batches bound (no eval dataset?), skipping; "
                 "temperature stays at its loaded/factory value."
             )
-            return
+            return None
 
-        logger.info(f"temperature_calibration: collecting logits on eval set (loss={self.loss_name})...")
+        logger.info("temperature_calibration: collecting logits on eval set (loss={})...".format(self.loss_name))
         collected = self._collect_eval(served)
         if not collected:
             logger.info("temperature_calibration: no questions collected from eval set, skipping.")
-            return
+            return None
         # Every process fits the same collected CPU tensors and calls the same collective
         # write. Returning early on nonzero ranks would leave their buffers stale (or hang PP).
 
@@ -232,7 +242,7 @@ class TemperatureCalibrationCallback(TrainCallback):
             logger.info(
                 f"temperature_calibration: only {len(all_items)} questions (< {self.min_items}), skipping calibration."
             )
-            return
+            return None
 
         n_kinds = len(KIND_NAMES)
 
@@ -257,6 +267,7 @@ class TemperatureCalibrationCallback(TrainCallback):
 
         head_clamped = _clamp_temperature(head_t)
         cv_metrics = self._cross_validated_metrics(all_items, has_global=global_t is not None)
+        report: Dict[str, Any] = {'head_temperature': head_clamped, 'cv': cv_metrics}
         # With a global buffer the kind buffers hold RELATIVE temperatures and the global factor
         # carries the head T; without one each kind buffer must hold the absolute value.
         has_global = global_t is not None
@@ -281,7 +292,7 @@ class TemperatureCalibrationCallback(TrainCallback):
         }
 
         if not self._is_main_process():
-            return
+            return report
 
         by_kind_report: Dict[int, Dict] = {}
         for kind in fitted_kinds:
@@ -305,7 +316,7 @@ class TemperatureCalibrationCallback(TrainCallback):
         logger.info(f"temperature_calibration done (loss={self.loss_name}, head_T={head_t:.3f}): {'; '.join(parts)}")
         if cv_metrics is None:
             logger.info('temperature_calibration: insufficient records for out-of-fold metrics.')
-            return
+            return report
         logger.info(
             f"temperature_calibration CV (out-of-fold): accuracy={cv_metrics['accuracy']:.4f}, "
             f"ece={cv_metrics['ece']:.4f}, brier={cv_metrics['brier']:.4f}, "
@@ -320,6 +331,7 @@ class TemperatureCalibrationCallback(TrainCallback):
                 f"brier {base['brier']:.4f} -> {cv_metrics['brier']:.4f}, "
                 f"nll {base['nll']:.4f} -> {cv_metrics['nll']:.4f}"
             )
+        return report
 
     # -- collection ---------------------------------------------------------
 
@@ -581,3 +593,22 @@ class TemperatureCalibrationCallback(TrainCallback):
             "brier": float(np.mean(briers)) if briers else 0.0,
             "nll": float(np.mean(nlls)) if nlls else 0.0,
         }
+
+
+def calibrate_temperature(
+    model,
+    eval_batches: Callable[[], Iterable[Tuple[Dict, Any]]],
+    *,
+    loss_name: str = "brier",
+    min_items: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Fit and write the decision head temperatures outside any training loop.
+
+    The webui calibration task owns no ``CallbackHandler``: it binds a model and an eval-batch
+    provider to the SAME fitter the recipe's post-training callback uses, so both paths agree on
+    the fit, the write face and the reporting. ``eval_batches`` yields ``(inputs, outputs)`` pairs
+    already run in eval mode (whole-batch ``forward_only(task='decision', return_logits=True)``).
+    """
+    callback = TemperatureCalibrationCallback(loss_name=loss_name, min_items=min_items)
+    callback.bind(model, eval_batches)
+    return callback.calibrate()

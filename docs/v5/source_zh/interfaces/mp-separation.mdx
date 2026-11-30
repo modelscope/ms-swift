@@ -138,7 +138,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 运行语义：点击任意节点，运行该节点的全部前序节点，无依赖的节点并行执行（例如模型与数据集同时构建），有依赖的节点按连线顺序执行，直到被点击的节点。资源组节点在会话内构建一次，再次点击不会重建模型或数据集。运行完成的节点可查看实际输出，例如 streaming_driver 交付的轨迹，advantage 写回的优势值，train_step 的训练回执。
 
-画布提供 GRPO（LoRA），全参 GRPO，同步批式 GRPO，PPO，RFT，OPSD，SFT，全参 SFT，DPO，TCPO，PSC，RSI 预设图。载入后可以增删节点或修改连线，等价于修改下文脚本中的某个组件或某行调用。
+画布提供 GRPO，PPO，RFT，OPSD，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision 脚手架，每个按训练类型（LoRA / 全参）生成两种拓扑。载入后可以增删节点或修改连线，等价于修改下文脚本中的某个组件或某行调用；离线算法的数据格式由 `encode` 节点的 `format` 参数显式声明，不按行形状推断。
 
 ## 🎯 组件化的 GRPO 训练
 

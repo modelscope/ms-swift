@@ -281,3 +281,58 @@ class HubPushTask(TaskComponent):
             token=token)
         url = f'https://huggingface.co/{repo_id}' if use_hf else f'https://modelscope.cn/models/{repo_id}'
         return {'artifact': {'path': repo_id, 'format': 'publication', 'url': url}}
+
+
+class TemperatureCalibrationTask(TaskComponent):
+    """temperature_calibration: fit the decision head's temperatures on a dataset and write them back.
+
+    The same fitter the recipe's post-training callback runs (``calibrate_temperature``); the
+    eval batches are whole-batch ``forward_only`` reads under the decision task -- readout tasks
+    cannot be split at sample level -- over the dataset's rows encoded with the node's template.
+    Persistence rides the checkpoint that follows this task.
+    """
+
+    type = 'temperature_calibration'
+
+    def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        from swift.dev.callback.temperature_calibration import calibrate_temperature
+        from .resources import build_template_from
+
+        model = inputs.get('model')
+        if model is None:
+            raise ComponentError(f'{self.node_id}: temperature_calibration needs a wired model')
+        dataset = inputs.get('data')
+        rows = list((dataset or {}).get('rows') or []) if isinstance(dataset, dict) else []
+        if not rows:
+            raise ComponentError(f'{self.node_id}: temperature_calibration needs a wired dataset with rows')
+        model_kv = dict(self.params.get('model_config') or {})
+        model_kv.setdefault('task_type', 'decision')
+        template = build_template_from(
+            str(self.params.get('tokenizer') or ''), dict(self.params.get('template_config') or {}),
+            self.node_id, model_kv=model_kv, task_type='decision')
+        batch_size = int(self.params.get('batch_size', 8) or 8)
+        batches = [template.encode(row) for row in rows]
+        batches = [batches[i:i + batch_size] for i in range(0, len(batches), batch_size)]
+
+        def eval_batches():
+            try:
+                for batch in batches:
+                    outputs = model.forward_only(inputs=batch, task='decision', compute_loss=False,
+                                                 return_logits=True)
+                    kept = [{k: v for k, v in feat.items() if v is not None} for feat in batch]
+                    inputs_batch = template.finalize_batch(
+                        template.collate_media([template.pop_media(r) for r in kept]))
+                    yield inputs_batch, outputs
+            finally:
+                try:
+                    model.calculate_metric(is_training=False)
+                except NotImplementedError:
+                    pass
+
+        report = calibrate_temperature(
+            model, eval_batches, loss_name=str(self.params.get('loss_name') or 'brier'),
+            min_items=int(self.params.get('min_items', 10) or 10))
+        metric = None
+        if report:
+            metric = {'head_temperature': report.get('head_temperature'), **(report.get('cv') or {})}
+        return {'model': model, 'metric': {'values': metric} if metric else None}

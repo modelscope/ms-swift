@@ -7,14 +7,21 @@ from .descriptor import KIND_ALLOWS, KIND_CATEGORIES, ComponentDescriptor, Param
 REGISTRY_VERSION = 6
 ADVANTAGE_OPTIONS = ('grpo', 'grpo_passk', 'gae', 'rloo', 'remax', 'gpg', 'opo',
                      'reinforce_plus_plus', 'reinforce_pp_baseline')
-# Every name here must be resolvable by twinkle's torch_loss_mapping -- the loss component's
-# ``kind`` constructs straight out of that registry (the PPO preset ships kind='ppo'), so this
-# list is its webui-facing mirror, NOT the dev recipe's own loss mapping.
+#: Every name here must resolve through ``swift.dev.utils.naming.resolve_loss`` -- the loss
+#: component's ``kind`` constructs straight out of that registry (twinkle's torch_loss_mapping plus
+#: the dev-registered decision losses), so this list is its webui-facing mirror, NOT the dev
+#: recipe's own loss mapping.
 LOSS_OPTIONS = ('cross_entropy', 'channel', 'mse', 'chunked_cross_entropy', 'grpo', 'ppo',
                 'ppo_value', 'gspo', 'sapo', 'cispo', 'dis', 'bnpo', 'dr_grpo', 'real', 'gpg',
                 'gkd', 'opsd', 'mopd', 'kl_cov', 'clip_cov', 'geo_mean', 'dpo', 'kto',
-                'cpo', 'orpo', 'simpo', 'dro', 'dppo_kl', 'dppo_tv', 'infonce',
-                'online_contrastive', 'cosine_similarity')
+                'cpo', 'orpo', 'simpo', 'dro', 'dppo_kl', 'dppo_tv', 'infonce', 'contrastive',
+                'online_contrastive', 'cosine_similarity', 'pointwise_reranker',
+                'listwise_reranker', 'seq_cls', 'reward', 'scoring', 'distill_rps',
+                'smooth_brier', 'ce_rps')
+#: The encode node's data formats: the standard-row objectives of the custom-dataset contract
+#: (``swift.dev.dataset.schema.TASK_KEY_SPEC``). Each names WHAT the rows are, never an algorithm.
+ENCODE_FORMATS = ('conversation', 'preference_pairs', 'kto', 'seq_cls', 'embedding', 'reranker',
+                  'decision')
 P = PortSpec
 Q = ParamSpec
 D = ComponentDescriptor
@@ -54,8 +61,11 @@ MODEL = D('model', '模型', 'Resource', '唯一参数化函数 f_theta；独立
 
 DATASET = D('dataset', '数据集', 'Resource', '原始数据分布与预处理配置，不进入循环。',
     ports_out=(P('data', 'DATASET', '原生数据来源'),),
-    params=(Q('dataset', '数据来源', [], type='list', item_type='str', required=True),
-            Q('dataset_config', '预处理配置', {}, type='dict')), surface='resource')
+    params=(Q('dataset', '数据来源', [], type='list', item_type='str',
+              doc='hub 名称或本地路径（可带 #N 行预算）。留空时必须由 dataset_config.val_dataset 命名行（留出集节点）'),
+            Q('dataset_config', '预处理配置', {}, type='dict'),
+            Q('external_plugins', '插件来源', [], type='list', item_type='str',
+              doc='与 --external_plugins 同义：读数据前先加载的插件模块（注册自定义数据集/预处理器）')), surface='resource')
 
 SAMPLER = D('sampler', '采样器', 'Resource', '常驻生成引擎；权重初始来源与编码配置是参数，同步由 weight_sync 表达。',
     ports_out=(P('sampler', 'SAMPLER', '生成引擎'),),
@@ -141,7 +151,9 @@ DATALOADER = D('dataloader', '数据加载器', 'Iterator', '常驻游标、epoc
             Q('shuffle', '打乱', True, type='bool'), Q('seed', '随机种子', 42, type='int', minimum=0),
             Q('num_workers', '加载进程数', 0, type='int', minimum=0),
             Q('drop_last', '丢弃尾批', False, type='bool',
-              doc='仅 source=rows 生效；prompts 面保留不完整尾批，不丢提示')), surface='runtime')
+              doc='仅 source=rows 生效；prompts 面保留不完整尾批，不丢提示'),
+            Q('num_epochs', '训练轮数', 1.0, type='float', minimum=1,
+              doc='仅 source=rows 生效：数据耗尽后按轮重新迭代（每轮重洗）；prompts 面单遍')), surface='runtime')
 STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准入、滞后、背压和批次确认控制面；接线评分器时逐 episode 打分，交付合并具名列。',
     ports_in=(P('prompts', 'SOURCE', '提示流来源（dataloader 的 source 控制口；原生 loader 在其上）', control=True),
               P('engine', 'SAMPLER', '具名采样资源', many=True, optional=True),
@@ -204,13 +216,9 @@ SCORE = D('score', '评分', 'Stage', '对接线的具名评分器打分，具�
     params=(), surface='algorithm')
 MODEL_FORWARD = D('model_forward', '模型前向', 'Stage', '按显式字段集合的一次独立前向；输出是完整 ModelOutput，logps/values 走响应 frame。',
     ports_in=(P('model', 'MODEL', '前向模型'),
-              P('trajectory', 'TRAJ', '前向数据；内部按 tokenizer 参数编码', accepted_kinds=('DATA', 'BATCH'))),
-    ports_out=(P('out', 'MODEL_OUTPUT', '完整前向结果；字段由 outputs 参数声明'),),
-    params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与模型一致）', '', required=True),
-            Q('model_config', '模型加载配置', {}, type='dict',
-              doc='tokenizer 加载所需的身份字段（如本地目录的 model_type）；与模型节点自身一致'),
-            Q('template_config', '编码配置', {}, type='dict'),
-            Q('outputs', '输出字段', ['logps'], type='list', item_type='str',
+              P('trajectory', 'TRAJ', '前向数据：encode 节点的 features 或 rollout 轨迹（已编码）；原始行先经 encode 节点', accepted_kinds=('DATA', 'BATCH'))),
+    ports_out=(P('out', 'MODEL_OUTPUT', '完整前向结果（句柄 + outputs 声明的通道名）；消费者按通道名取 lane'),),
+    params=(Q('outputs', '输出字段', ['logps'], type='list', item_type='str',
               item_options=('logps', 'values', 'logits', 'embeddings'), required=True, unique_items=True, phase='call',
               doc='logps/values 请求响应 frame；logits/embeddings 保持完整输入 frame'),
             Q('disable_lora', '禁用 LoRA', False, type='bool', phase='call'),
@@ -262,18 +270,16 @@ SELECT = D('select', '样本筛选', 'Stage', '一次选择索引应用全部对
 TRAIN_STEP = D('train_step', '训练步骤', 'Stage', '真实 forward_backward 与 optimizer step；训练目标从轨迹 lift，显式 lane 只作补充绑定。',
     ports_in=(P('model', 'MODEL', '实际更新模型；未接线时沿连线共享的作用域唯一解析', access='write', scope=True),
               P('loss', 'LOSS', '损失对象'),
-              P('batch', 'TRAJ', '待训练数据；标准字段由模型侧 lift', accepted_kinds=('DATA', 'BATCH')),
+              P('batch', 'TRAJ', '待训练数据：encode 节点的 features，或模型侧 lift 的轨迹（已编码）；原始行先经 encode 节点', accepted_kinds=('DATA', 'BATCH')),
               P('reference', 'MODEL_OUTPUT', '参考前向（DPO/KTO 参考信号）', optional=True),
               P('teacher', 'MODEL_OUTPUT', '教师前向（蒸馏教师信号）', optional=True),
-              P('lanes', 'MODEL_OUTPUT', '显式字段绑定：slot 是字段名，自定义公式 loss 的补充 lane', many=True, optional=True),
+              P('lanes', 'MODEL_OUTPUT', '显式字段绑定：slot 是字段名，自定义公式 loss 的补充 lane；DATA 裸值（encode 的 label、kl_estimate 的 z_kl）同样接入', many=True, optional=True, accepted_kinds=('DATA',)),
               P('after', 'CTRL', '正向完成依赖', optional=True)),
     ports_out=(P('step', 'STEP', '真实训练回执', ('step',)), P('model', 'MODEL', '训练后的模型引用'),
                P('metric', 'METRIC', '小型摘要', ('summary',)),
                P('then', 'CTRL', '更新完成')),
-    params=(Q('tokenizer', 'Tokenizer 来源（id/路径）', '', required=True),
-            Q('model_config', '模型加载配置', {}, type='dict',
-              doc='tokenizer 加载所需的身份字段（如本地目录的 model_type）；与模型节点自身一致'),
-            Q('template_config', '编码配置', {}, type='dict'),
+    params=(Q('model_config', '模型加载配置', {}, type='dict',
+              doc='与模型节点自身一致；task_type 决定前向任务（causal_lm / seq_cls / embedding / reranker / generative_reranker / decision）'),
             Q('optim', '优化器族', 'adamw'),
             Q('lr', '学习率', 1e-5, type='float', minimum=0),
             Q('lr_scheduler_type', '调度器', 'cosine'),
@@ -283,8 +289,33 @@ TRAIN_STEP = D('train_step', '训练步骤', 'Stage', '真实 forward_backward �
             Q('optimizer_config', '其他原生更新参数', {}, type='dict'),
             Q('micro_batch_size', '微批大小', 1, type='int', minimum=1, phase='call'),
             Q('gradient_accumulation_steps', '梯度累积步数', 1, type='int', minimum=1, phase='call'),
-            Q('max_grad_norm', '梯度裁剪', 1.0, type='float', minimum=0, phase='call')),
+            Q('max_grad_norm', '梯度裁剪', 1.0, type='float', minimum=0, phase='call'),
+            Q('temperature', '采样温度', 1.0, type='float', minimum=1e-12, phase='call',
+              doc='前向 logps 与损失共用的温度；在线算法须与采样配置的温度同值（环内校验）'),
+            Q('metrics', '训练指标', [], type='list', item_type='str', phase='call',
+              doc='按名注册的指标类（twinkle.metric，如 DPOMetric / GRPOMetric / EmbeddingMetric；决策用 DecisionScoringMetric）')),
     effects=('train',), surface='algorithm')
+ENCODE = D('encode', '数据编码', 'Stage', '把一批标准行按声明的格式编成前向 feature：格式由参数声明并校验行，不由行形状猜测。',
+    ports_in=(P('batch', 'DATA', 'dataloader 的原始批次'),),
+    ports_out=(P('features', 'BATCH', '训练/前向 feature 列表（preference_pairs 为 chosen/rejected 逐行交错的 2P 布局）', ('feature',)),
+               P('kl_features', 'BATCH', 'KTO 的 mismatched KL 批；非 kto 格式为 None', ('feature',)),
+               P('label', 'DATA', 'KTO 逐行二值 label；非 kto 格式为 None')),
+    params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与模型一致）', '', required=True),
+            Q('model_config', '模型配置', {}, type='dict',
+              doc='与模型节点自身一致；task_type / num_labels / problem_type 决定模板的任务头'),
+            Q('template_config', '编码配置', {}, type='dict'),
+            Q('data_parallel_size', '数据并行度', 1, type='int', minimum=1,
+              doc='配对格式要求批内记录数能被它整除：每个 rank 拿到完整的 chosen/rejected 对'),
+            Q('format', '数据格式', 'conversation', options=ENCODE_FORMATS,
+              doc='标准行格式（自定义数据集文档的格式表）：conversation=messages；preference_pairs=messages+rejected；kto=messages+label；'
+                  'seq_cls / embedding / reranker / decision=对应任务的标准行')),
+    execution='driver', surface='runtime')
+KL_ESTIMATE = D('kl_estimate', 'KL 参考点', 'Stage', 'z_KL = mean(seq_logp_policy - seq_logp_ref).clamp(min=0)，在 KL 批上两次无梯度前向的 detached 标量。',
+    ports_in=(P('policy', 'MODEL_OUTPUT', '策略在 KL 批上的 logps 前向'),
+              P('reference', 'MODEL_OUTPUT', '参考在 KL 批上的 logps 前向'),
+              P('batch', 'BATCH', 'KL 批 feature（encode 的 kl_features）', ('feature',))),
+    ports_out=(P('z_kl', 'DATA', 'KL 参考点标量'),),
+    params=(), execution='driver', surface='algorithm')
 WEIGHT_SYNC = D('weight_sync', '权重同步', 'Stage', '经原生分桶传输；同步完成后才确认，不虚报 pending 完成。',
     ports_in=(P('model', 'MODEL', '权重来源；未接线时沿连线共享的作用域唯一解析', scope=True),
               P('targets', 'SAMPLER', '明确接收者', many=True, access='write'),
@@ -360,14 +391,27 @@ HUB_PUSH = D('hub_push', '发布模型', 'Task', '明确授权后调用公共 Hu
             Q('commit_message', '提交说明', 'webui workflow push'),
             Q('token_env', '凭据环境变量名', '', required=True)),
     effects=('external',), surface='artifact')
+TEMPERATURE_CALIBRATION = D('temperature_calibration', '决策温度校准', 'Task', '在评测集上整批前向拟合决策头温度并写回 head（recipe 的 temperature_calibration 回调）',
+    ports_in=(P('model', 'MODEL', '待校准模型；未接线时沿连线共享的作用域唯一解析', access='write', scope=True),
+              P('data', 'DATASET', '校准数据')),
+    ports_out=(P('model', 'MODEL', '校准后的模型引用'),
+               P('metric', 'METRIC', '拟合温度与折外指标', ('summary',))),
+    params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与模型一致）', '', required=True),
+            Q('model_config', '模型配置', {}, type='dict',
+              doc='与模型节点自身一致（task_type=decision）'),
+            Q('template_config', '编码配置', {}, type='dict'),
+            Q('loss_name', '拟合目标', 'brier', options=('brier', 'nll')),
+            Q('min_items', '最少题目数', 10, type='int', minimum=1),
+            Q('batch_size', '整批前向的批大小', 8, type='int', minimum=1)),
+    effects=('train',), surface='algorithm')
 
 REGISTRY = {descriptor.type: descriptor for descriptor in (
     MODEL, DATASET, SAMPLER, ROLLOUT, GROUP_RULE, LOSS_COMP, SCORER_COMP,
     TOOLSET, SANDBOX_ENV, API_ENDPOINT, CODE_COMPONENT,
     DATALOADER, STREAMING_DRIVER, CHALLENGER, GENERATE, SCORE,
-    MODEL_FORWARD, PRIVILEGED_VIEW, ADVANTAGE, SELECT,
+    MODEL_FORWARD, PRIVILEGED_VIEW, ADVANTAGE, SELECT, ENCODE, KL_ESTIMATE,
     TRAIN_STEP, WEIGHT_SYNC, WEIGHT_AVERAGE, CHECKPOINT, MERGE, QUANTIZE,
-    INFER, EVAL, DEPLOY, HUB_PUSH)}
+    INFER, EVAL, DEPLOY, HUB_PUSH, TEMPERATURE_CALIBRATION)}
 
 
 def validate_registry() -> None:

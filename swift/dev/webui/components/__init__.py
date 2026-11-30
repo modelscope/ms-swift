@@ -7,20 +7,21 @@ matching a registry descriptor and binds ONE native surface -- construction
 here, behaviour stays native. Heavy payloads move as references: bindings pass
 them through, never materialising token/logprob batches in this process.
 """
-from . import data, resources, signals, training  # noqa: F401 -- registration side effect
+from . import data, encoding, resources, signals, training  # noqa: F401 -- registration side effect
 
 
 def _register_all() -> None:
     from ..component import register_component
     from .data import (ChallengerComponent, DataloaderComponent, GenerateStage,
                        ScoreStage, SelectStage, StreamingDriverComponent)
+    from .encoding import EncodeStage, KlEstimateStage
     from .resources import (ApiEndpointComponent, CodeComponent, DatasetComponent,
                             GroupRuleComponent, LossComponent, ModelComponent,
                             RolloutComponent, SamplerComponent, SandboxEnvComponent,
                             ScorerComponent, ToolsetComponent)
     from .signals import AdvantageStage, ModelForwardStage, PrivilegedViewStage
     from .tasks import (DeployTask, EvalTask, HubPushTask, InferTask, MergeTask,
-                        QuantizeTask)
+                        QuantizeTask, TemperatureCalibrationTask)
     from .training import (CheckpointStage, TrainStepStage, WeightAverageStage,
                            WeightSyncStage)
     for cls in (
@@ -29,11 +30,11 @@ def _register_all() -> None:
             ToolsetComponent, SandboxEnvComponent,
             ApiEndpointComponent, CodeComponent,
             DataloaderComponent, StreamingDriverComponent, ChallengerComponent,
-            GenerateStage, ScoreStage, SelectStage,
+            GenerateStage, ScoreStage, SelectStage, EncodeStage, KlEstimateStage,
             ModelForwardStage, PrivilegedViewStage, AdvantageStage,
             TrainStepStage, WeightSyncStage, WeightAverageStage,
             CheckpointStage, MergeTask, QuantizeTask, EvalTask, InferTask,
-            DeployTask, HubPushTask):
+            DeployTask, HubPushTask, TemperatureCalibrationTask):
         register_component(cls)
 
 
