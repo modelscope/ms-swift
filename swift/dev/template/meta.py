@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import List, Optional, Type
+from typing import List, Optional, Tuple, Type
 
 from transformers import PreTrainedTokenizerBase
 
@@ -56,6 +56,12 @@ class TemplateMeta:
     #: (DeepSeek V3.1-style: the tool outputs close the assistant turn, the follow-up text just
     #: continues); default keeps the opener before every response.
     suppress_opener_after_tool: bool = False
+    #: control tokens the TEXT tokenizer may split into pieces although the vocabulary holds them
+    #: as one token (tekken's chat markers: only the conversation encoder emits their ids). A
+    #: template piece that is exactly one of them is emitted as its token id whenever this
+    #: tokenizer's text path splits it; a tokenizer whose text path already yields the single id
+    #: leaves it as text.
+    wire_tokens: Tuple[str, ...] = ()
     #: the jinja keeps no trailing whitespace after the opener when the opener ends the generation
     #: prompt but keeps it before a response (GLM-4-0414 and Idefics3 both do this); strip only in
     #: the prompt-final case.

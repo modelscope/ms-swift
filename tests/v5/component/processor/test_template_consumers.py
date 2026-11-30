@@ -101,3 +101,45 @@ def test_native_qwen_uses_upstream_hf_layout(nested):
     family._get_inputs_embeds_hf = merge
     ids = torch.tensor([[1, 2]])
     assert torch.equal(family._post_encode(model, {"input_ids": ids})["inputs_embeds"], ids)
+
+
+def _word_level_tokenizer(pre_tokenizer):
+    from tokenizers import Tokenizer, models
+    from transformers import PreTrainedTokenizerFast
+
+    vocab = {"<unk>": 0, "<s>": 1, "[INST]": 2, "hi": 3, "[": 4, "INST": 5, "]": 6, "<": 7, "s": 8, ">": 9}
+    backend = Tokenizer(models.WordLevel(vocab, unk_token="<unk>"))
+    backend.pre_tokenizer = pre_tokenizer
+    return PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="<unk>")
+
+
+def test_wire_tokens_emit_the_token_id_only_where_the_text_path_splits_it():
+    """Parity (devstral / mistral_2501 / pixtral, tekken): the chat markers are control tokens that the
+    conversation encoder emits as ids, while the SAME tokenizer's text path splits them into pieces --
+    the dev render was text-encoded and got 42 ids where the official has 15.
+
+    PLAN (case | input | expected | failure it kills):
+    split   | vocabulary holds ``<s>`` but the pre-tokenizer cuts punctuation | ``<s>`` -> ``[1]`` | pieces
+    whole   | no pre-tokenizer: every input is one word                        | stays text | rewriting what already works
+    payload | a query whose text IS ``[INST]``                                  | stays text | rewriting user text
+    Reverse: without the wiring the first case yields the pieces ``[7, 8, 9]``.
+    """
+    from types import SimpleNamespace
+
+    from tokenizers import pre_tokenizers
+
+    from swift.dev.template.base import Template
+
+    pieces = ["<s>", "[INST]", "{{QUERY}}", "[/INST]"]
+
+    def render(tokenizer):
+        template = object.__new__(Template)
+        template.template_meta = SimpleNamespace(wire_tokens=("<s>", "[INST]"))
+        template.tokenizer = tokenizer
+        contexts, types = [], []
+        template._concat_context_list(pieces, contexts, types, query="[INST]")
+        return contexts
+
+    split = render(_word_level_tokenizer(pre_tokenizers.BertPreTokenizer()))
+    assert split == [[1], [2], "[INST]", "[/INST]"]
+    assert render(_word_level_tokenizer(None)) == ["<s>", "[INST]", "[INST]", "[/INST]"]

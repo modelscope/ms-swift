@@ -1607,8 +1607,25 @@ class Template(ProcessorMixin, TwinkleTemplate):
             image.save(img_path)
         return img_path
 
-    @staticmethod
+    def _wire_tokens(self) -> Dict[str, int]:
+        """``template_meta.wire_tokens`` this tokenizer's text path splits -> their token ids.
+
+        A control token the text path already encodes as one id is absent: there is nothing to
+        repair. Resolved once per tokenizer.
+        """
+        wired = getattr(self, "_wired_tokens", None)
+        if wired is None:
+            wired = {}
+            for token in self.template_meta.wire_tokens:
+                token_id = self.tokenizer.convert_tokens_to_ids(token)
+                if isinstance(token_id, int) and token_id >= 0:
+                    if list(self.tokenizer(token, add_special_tokens=False)["input_ids"]) != [token_id]:
+                        wired[token] = token_id
+            self._wired_tokens = wired
+        return wired
+
     def _concat_context_list(
+        self,
         context_list: List[Context],
         res_context_list: List[Context],  # inplace
         res_context_type: List[ContextType],  # inplace
@@ -1618,6 +1635,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         round0: Optional[int] = None,
     ) -> None:
         """Concat context list and replace placeholder"""
+        # Only a WHOLE template piece can be a control token: the payload pieces ({{SYSTEM}} /
+        # {{QUERY}} / {{RESPONSE}}) are their own pieces, so text that merely contains one is
+        # never rewritten.
+        wired = self._wire_tokens() if self.template_meta.wire_tokens else {}
         round1 = None
         if round0 is not None:
             round1 = str(round0 + 1)
@@ -1636,7 +1657,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
             if value is not None
         }
         for context in context_list:
-            if isinstance(context, str):
+            if isinstance(context, str) and context in wired:
+                res_context_list.append([wired[context]])
+                res_context_type.append(ContextType.OTHER)
+            elif isinstance(context, str):
                 if "{{RESPONSE}}" == context:
                     assert response is not None
                     res_context_list.append(response)

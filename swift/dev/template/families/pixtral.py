@@ -60,8 +60,11 @@ class PixtralTemplate(Template):
 register_template(
     TemplateMeta(
         MLLMTemplateType.pixtral,
-        prefix=["<s>{{SYSTEM}}"],
-        prompt=["[INST]{{QUERY}}[/INST]"],
+        # Each chat marker is its own piece, so it is emitted as its token id on a tekken
+        # tokenizer, whose text path splits it (``TemplateMeta.wire_tokens``).
+        prefix=["<s>", "{{SYSTEM}}"],
+        prompt=["[INST]", "{{QUERY}}", "[/INST]"],
+        wire_tokens=("<s>", "</s>", "[INST]", "[/INST]"),
         chat_sep=["</s>"],
         suffix=["</s>"],
         template_cls=PixtralTemplate,
