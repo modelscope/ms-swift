@@ -107,6 +107,18 @@ def _run_parity_side(backend, rl_type, data_path, tmp_path, *, steps=_STEPS, lr=
 #: (rel ~0.6, far outside the 1e-3 band). Both sides train and decrease monotonically, so this
 #: is an objective/normalization divergence (sum-vs-mean or beta/odds-term semantics), not a
 #: crash. Strict xfail so any fix flips it to XPASS and forces this band to be re-derived.
+#:
+#: F12 RE-MEASUREMENT (gap_20261129, CPU fp32, results/H/f_ut_gaps/f12_probe.log +
+#: legacy_cpo_cpu_fp32.json): the legacy reference above is STALE. The real legacy e2e
+#: (swift.rlhf_main -> vendored TRL trainer, fp32 CPU, same 8 rows) now yields cpo step-1
+#: 2.950264, which equals the independent hand formula AND the dev product path (dev template
+#: rlhf encode + twinkle CPOLoss: 2.950273) to ~1e-5; the base-model per-token NLL on row 0 is
+#: [8.0323, 0.4283, 0.0] (mean 2.8202). The legacy import chain is intact (no import failure
+#: masked by this xfail; the CPU bf16 rejection is an environment gate, not a defect). The
+#: NLL-coefficient reverse moved BOTH sides by exactly the NLL term. The dev GPU e2e numbers
+#: (~3.8/~3.3) were NOT re-measured this round (CPU-only); the xfail stays until a GPU re-run
+#: re-derives both sides' step-1 against the hand formula (see test_f12_cpo_orpo_hand_formula.py
+#: for the durable PR-tier formula oracle).
 _PARITY_GAP = {'cpo', 'orpo'}
 
 

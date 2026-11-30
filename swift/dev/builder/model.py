@@ -524,8 +524,9 @@ def build_model(
     modes). Knobs that would silently die server-side are refused instead.
     """
     if distributed_config.mode == 'remote':
-        from .remote import build_remote_model
+        from swift.dev.config import ModelConfig
         from swift.dev.config.validate import _changed_fields
+        from .remote import build_remote_model
 
         every_model_field = {f.name for f in dataclasses.fields(ModelConfig)}
         server_owned = sorted((every_model_field - _REMOTE_CLIENT_MODEL_FIELDS).intersection(_changed_fields(model_config)))

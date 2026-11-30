@@ -6,8 +6,10 @@ trained on); the InputProcessor must batch media through the family's `_data_col
 (concatenated, not padded) and derive mRoPE position ids per row -- matching legacy's batch computation on
 every real token, for padded AND packed batches. CP/SP splitting is the Model's job (out of scope).
 
-Needs only the Qwen2.5-VL processor/config (no weights) + image processing, so the encode / collate cases
-run in the PR tier; the engine round-trip stays ``slow``.
+Needs only the Qwen2.5-VL processor/config (no weights) + image processing, so the encode cases
+run in the PR tier on any box; the collate cases additionally need one accelerator (twinkle's
+``to_tensor`` moves features to the local device) and carry ``accel(1)``; the engine round-trip
+stays ``slow``.
 """
 
 import copy
@@ -86,6 +88,7 @@ def _collate(dev, samples, padding_free):
     return ip.collate_fn(ip.prepare_inputs([copy.deepcopy(s) for s in samples]))[0]
 
 
+@pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 @pytest.mark.parametrize("padding_free", [False, True])
 def test_vl_batch_matches_legacy_collator(vl, padding_free):
     """dev processor == legacy _data_collator on media (concat) and mRoPE positions (real tokens).
@@ -175,6 +178,7 @@ def test_vl_encode_prompt_checks_one_placeholder_per_image(vl):
         )
 
 
+@pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_vl_single_row_keeps_the_batch_axis(vl):
     """twinkle hands a lone row to the model uncollated; HF reads a 2-D ``[4, L]`` as 4 rows of text
     positions, so the per-row mRoPE positions must already be ``[4, 1, L]``."""

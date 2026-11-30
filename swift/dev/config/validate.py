@@ -61,7 +61,6 @@ def validate_configs(
 
     is_megatron = is_megatron_backend(distributed_config)
 
-    is_megatron = is_megatron_backend(distributed_config)
     from .process import normalize_rl_type
 
     normalize_rl_type(rl_config)
@@ -76,6 +75,7 @@ def validate_configs(
         tuner_config=tuner_config,
         quantize_config=quantize_config,
         rollout_config=rollout_config,
+        reward_config=reward_config,
         checkpoint_config=checkpoint_config,
     )
     _check_group_by_length(dataset_config, template_config)
@@ -289,6 +289,9 @@ def _check_remote_mode(
             "reward) is another handle on the server, which owns its parallel layout. Remove them "
             "under --mode remote, or run mode=ray."
         )
+    # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
+    # the client's forward_only needs a training handle the frozen build never creates (P8).
+    _check_remote_frozen_reward(reward_config)
     # backend under remote names the SERVER-side model app's engine (hf or megatron): both are
     # legal, because configure_optimizer's two branches are already descriptions that cross HTTP
     # ('AdamW' for the transformers app, 'MegatronOptimizer' + its kwargs for the megatron one).
@@ -354,6 +357,62 @@ def _check_remote_mode(
             '--mode remote does not support --predict_with_generate yet: the generative-eval '
             'sampler is built in-process. Evaluate the saved twinkle:// checkpoint by serving it with '
             '`swift deploy` and calling its OpenAI API, or use val-loss eval (the default) remotely.')
+
+
+def _check_remote_frozen_reward(reward_config: Optional["RewardConfig"]) -> None:
+    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote (P8 / H10(e)).
+
+    The runtime crash condition is ``RewardSpec.kind == 'scalar'`` AND ``dist.mode == 'remote'``
+    AND ``not spec.adapter``: builder/reward.py::_build_frozen_reward_model only calls
+    ``add_adapter_to_model`` when the spec carries an adapter, so an adapter-less frozen RM is a
+    remote handle with NO training, and ``RewardModel.score`` -> ``forward_only`` dies in the
+    client (twinkle_client multi_lora_transformers._training_values: "Create this training with
+    add_adapter_to_model on this object before using it.") because twinkle's ForwardOnlyRequest
+    inherits TrainingRequest's REQUIRED training_id/adapter_name. The scalar half of
+    reward/scorer.py::resolve_reward_model is read through ``family_task_type``: the slot's explicit
+    ``{channel}_task_type`` wins, else the registry family chain (a pinned scalar head, or
+    ``is_reward`` -> seq_cls) -- no checkpoint IO. Rule-only channels, the
+    sampler-reuse judge (no model id), API judges and generative judges never reach forward_only;
+    an id whose head only the checkpoint config knows is undecidable at config time and stays
+    accepted (the handle-less-forward protocol change is a separate feature).
+    """
+    if reward_config is None:
+        return
+    from swift.dev.reward.scorer import SCALAR_TASK_TYPES, split_channel
+
+    for channel in ("orm", "prm"):
+        _, model_ids = split_channel(list(getattr(reward_config, channel) or []))
+        if not model_ids:
+            continue
+        adapters = getattr(reward_config, f"{channel}_adapters") or []
+        task_types = getattr(reward_config, f"{channel}_task_type") or []
+        model_types = getattr(reward_config, f"{channel}_model_type") or []
+        for index, model_id in enumerate(model_ids):
+            if not isinstance(model_id, str) or model_id.startswith(("http://", "https://")):
+                continue  # an API judge scores over HTTP, never through a served forward
+            adapter = adapters[index] if index < len(adapters) else None
+            if adapter:
+                continue  # the working path: the frozen LoRA creates the training handle
+            task_type = task_types[index] if index < len(task_types) else None
+            if task_type is None:
+                from swift.dev.model.loader import family_task_type, resolve_loader_cls
+
+                model_type = model_types[index] if index < len(model_types) else None
+                try:
+                    loader_cls = resolve_loader_cls(model_type, model_id)
+                except Exception:  # noqa: BLE001 -- an unresolvable family leaves the head undecidable
+                    loader_cls = None
+                task_type = family_task_type(loader_cls)
+            if task_type in SCALAR_TASK_TYPES:
+                raise ValueError(
+                    f"--mode remote does not support the frozen adapter-less reward model {model_id!r} "
+                    f"on --{channel} (task_type={task_type!r}): the served scalar scorer runs "
+                    "forward_only, and twinkle's forward request requires a training handle "
+                    "(training_id/adapter_name), which the adapter-less frozen build never creates -- "
+                    "scoring would die at runtime with 'Create this training with add_adapter_to_model "
+                    f"on this object before using it.' Attach a LoRA with --{channel}_adapters, or run "
+                    "mode=local/ray."
+                )
 
 
 def _check_remote_rl(

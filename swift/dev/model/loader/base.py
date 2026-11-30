@@ -427,6 +427,19 @@ def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype
     return torch.float32
 
 
+def family_task_type(loader_cls) -> Optional[str]:
+    """The task shape a registry family alone pins, without reading the checkpoint.
+
+    A family's declared ``task_type`` wins; a reward family defaults to a ``seq_cls`` head (its
+    ``num_labels`` is 1 by definition); anything else depends on the checkpoint's ``num_labels``
+    and is left to the caller. Shared by ``resolve_model_info`` and the config-time validators.
+    """
+    pinned = getattr(loader_cls, "task_type", None)
+    if pinned is not None:
+        return pinned
+    return "seq_cls" if getattr(loader_cls, "is_reward", False) else None
+
+
 def resolve_model_info(
     model_id_or_path: str,
     *,
@@ -517,11 +530,8 @@ def resolve_model_info(
     if task_type is None:
         if is_reward:
             num_labels = 1
-        if num_labels is None:
-            task_type = "causal_lm"
-        else:
-            task_type = "seq_cls"
-        pinned = getattr(loader_cls, "task_type", None)
+        task_type = "seq_cls" if num_labels is not None else "causal_lm"
+        pinned = family_task_type(loader_cls)
         if pinned is not None:
             task_type = pinned
     if task_type == "reranker":

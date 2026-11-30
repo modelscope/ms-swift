@@ -288,6 +288,20 @@ def build_sampler(
         if adapters:
             _enable_lora(kwargs, engine, adapters)
 
+        # A local single-process build (no DeviceMesh, no remote group) carries no GPU-group
+        # assignment: CUDA_VISIBLE_DEVICES is the whole machine, not a replica's share. The
+        # engine-side auto-TP (vLLMSampler / SGLangSampler) would read it as the TP width and
+        # grab every visible card -- on a 3-card box a 4-head model then dies with "Total number
+        # of attention heads (4) must be divisible by tensor parallel size (3)". Every CLI and
+        # recipe path already pins TP from RolloutConfig (vllm_tensor_parallel_size / sglang_tp_size,
+        # default 1) through build_engine_args (cli/infer.py, cli/eval.py, build_rl_sampler); apply
+        # the same default here so a programmatic run_infer(engine_args=...) build agrees with the
+        # CLI instead of silently widening to the host's card count. An explicit engine_args entry
+        # still wins, and meshed / remote builds keep the engine-side auto-detect over the devices
+        # Ray actually assigned them.
+        if engine in ("vllm", "sglang") and device_mesh is None and remote_group is None:
+            kwargs.setdefault("tensor_parallel_size", 1)
+
         # A family whose loader declares trust_remote_code needs it on EVERY built-in engine: its
         # checkpoints ship remote code (auto_map) that must execute, while the twinkle engine
         # defaults do not (TransformersEngine defaults False, VLLMEngine True). A loader that does

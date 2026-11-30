@@ -126,7 +126,8 @@ from swift.dev.config import (
     TemplateConfig, TrainConfig, TunerConfig,
 )
 from swift.dev.loss import configure_loss
-from swift.dev.recipe.sft.assembly import build_supervised_objects
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.utils import (
     StepState, build_save_knobs, grouped_training_batches, save_final_checkpoint, save_training_step,
 )
@@ -162,12 +163,13 @@ def main() -> None:
         configure_loss(model, loss_type='cross_entropy')
 
     # 组装顺序固定：twinkle initialize -> model -> tuner -> loss -> optimizer -> dataset/dataloader
-    cluster = build_supervised_objects(
-        recipe='run_sft', model_config=cfg['model_config'], template_config=cfg['template_config'],
-        dataset_config=cfg['dataset_config'], train_config=train,
-        distributed_config=cfg['distributed_config'], checkpoint_config=ckpt,
-        tuner_config=cfg['tuner_config'], logging_config=cfg['logging_config'],
-        quantize_config=cfg['quantize_config'], configure_loss=sft_loss, output_dir=ckpt.output_dir)
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=cfg['model_config'], template=cfg['template_config'], dataset=cfg['dataset_config'],
+            train=train, distributed=cfg['distributed_config'], checkpoint=ckpt,
+            tuner=cfg['tuner_config'], logging=cfg['logging_config'], quantize=cfg['quantize_config'],
+        ),
+        recipe='run_sft', configure_loss=sft_loss, output_dir=ckpt.output_dir)
     model, dataloader = cluster.model, cluster.dataloader
 
     state = StepState(model, train, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,

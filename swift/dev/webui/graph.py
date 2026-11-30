@@ -964,8 +964,11 @@ class GraphUpgrade:
                     continue
                 elif edge['target_port'] == 'reward' and st in ('score', 'select'):
                     edge['target_port'] = 'trajectory'
-                elif edge['target_port'] == 'trajectory' and st in ('streaming_driver', 'generate', 'select', 'dataloader'):
-                    # v4 的补充身份口：评分/筛选链的 trajectory 边已接管估计器输入。
+                elif edge['target_port'] in ('traj', 'trajectory') and st in (
+                        'streaming_driver', 'generate', 'select', 'dataloader'):
+                    # v4 的补充身份口：v4 原文拼作 traj（此处读的是升级前的原始口），
+                    # _fold_reward_shapes 先跑一步、已按新名 trajectory 重接。
+                    # 评分/筛选链的 trajectory 边已接管估计器输入。
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '估计器的轨迹口由评分/筛选链提供'})

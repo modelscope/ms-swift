@@ -33,12 +33,11 @@
 # Convergence signal: train/total_reward climbing (the loss wanders -- reward is the RL signal).
 
 import math
-
-from twinkle.metric import CompletionRewardMetric
+import os
 
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import effective_colocate
+from swift.dev.builder.streaming import CONTROL_GROUP, effective_colocate
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
@@ -55,11 +54,17 @@ from swift.dev.config import (
     TunerConfig,
 )
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.metric import CompletionLog
 from swift.dev.recipe.batching import micro_batch_config_from
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
-from swift.dev.recipe.policy.run_policy import prepare_policy_batch, record_reward_metric, train_mini_batches
+from swift.dev.recipe.policy.run_policy import (
+    PolicyMetrics,
+    prepare_policy_batch,
+    record_reward_metric,
+    train_mini_batches,
+)
 from swift.dev.recipe.utils import (
     RolloutStepState,
     build_save_knobs,
@@ -179,16 +184,18 @@ def main() -> None:
         resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
         num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
 
-    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The reward aggregate is the
-    # RL-specific extra metric (train/total_reward is the convergence signal, not the loss); it is
-    # an iteration-level value (one per rollout batch), so its records are tagged as such.
-    reward_metric = CompletionRewardMetric()
+    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The policy metrics component
+    # (reward aggregate, advantage / rollout-correction records, driver idleness) is the one
+    # run_policy logs through too, so this loop reports the same keys; train/total_reward is the
+    # convergence signal, not the loss. It is an iteration-level value (one per rollout batch), so
+    # its records are tagged as such.
+    metrics = PolicyMetrics(None, driver)
     state = RolloutStepState(
         resources.model, train_config, padding_free=configs.template.padding_free,
         dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
         max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
         output_dir=output_dir, save_steps=checkpoint_config.save_steps,
-        extra_metrics_fn=reward_metric.calculate, extra_metrics_granularity='iteration')
+        extra_metrics_fn=metrics.extra_metrics, extra_metrics_granularity='iteration')
     save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
                                   output_dir=output_dir)
 
@@ -207,6 +214,8 @@ def main() -> None:
     # dynamic-batching fields): prepare_policy_batch and train_mini_batches both take this dict.
     batching = micro_batch_config_from(train_config)
     sync_every = rollout_config.parameter_sync_step
+    completions_path = os.path.join(output_dir, 'completions.jsonl')
+    completion_log = CompletionLog(remote_group=CONTROL_GROUP) if rl_config.log_completions else None
     lent = False
 
     def mark_lent() -> None:
@@ -234,10 +243,15 @@ def main() -> None:
             # resumed / LoRA-initialised policy differs from what the engine loaded).
             for rows, facts in driver:
                 reclaim()
+                # COMPLETION LOG: this batch's trajectories (prompt, completion, the rewards of each
+                # row) appended to completions.jsonl. The trajectories stay where they live (Ray
+                # references); only the text comes back to this process.
+                if completion_log is not None:
+                    completion_log(rows, step=state.global_step + 1, scores=facts.get('scores'), path=completions_path)
 
                 # UPDATE STEP 1 -- REWARD METRIC: fold this batch's ORM score column into the reward
                 # aggregate (orm_weights weigh the scorers; an unparseable verdict is dropped).
-                record_reward_metric(facts, orm_weights=reward_config.orm_weights, reward_metric=reward_metric)
+                record_reward_metric(facts, orm_weights=reward_config.orm_weights, reward_metric=metrics.reward_metric)
 
                 # UPDATE STEP 2 -- SIGNAL LANES -> ADVANTAGE: the rows are split into per-rank lanes of
                 # equal token load (whole GRPO groups stay together, padded to the data-parallel width
@@ -247,8 +261,10 @@ def main() -> None:
                 # normalization + KL-in-reward; swap advantage_estimator in RLConfig to change the
                 # math) attaches the training-target columns, and the rows come back in the caller's
                 # order with the dummy rows removed. ``lengths`` is row-aligned with ``targets``.
-                targets, lengths, _summary, _kept = prepare_policy_batch(
+                targets, lengths, summary, kept = prepare_policy_batch(
                     resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
+                # The advantage call's report becomes the logged advantage/ and rollout_correction/ records.
+                metrics.fold(summary, kept, facts.get('version_spans') or ())
 
                 # UPDATE STEP 3 -- OPTIMIZER UPDATES: replay the batch ``repeats`` times as whole
                 # optimizer updates (train_batch_size x ga rows each, balanced across ranks, the tail

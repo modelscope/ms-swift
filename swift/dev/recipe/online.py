@@ -5,7 +5,12 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
-from swift.dev.recipe.utils import RolloutStepState, StepState, close_driver_preserving_error
+from swift.dev.recipe.utils import (
+    RolloutStepState,
+    StepState,
+    close_driver_preserving_error,
+    prompts_drawn,
+)
 
 if TYPE_CHECKING:
     from ray import ObjectRef
@@ -170,6 +175,10 @@ def fit_rollout(  # noqa: C901
             if rollout_state is not None:
                 rollout_state.begin_rollout_iteration()
     finally:
+        if rollout_state is not None:
+            # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
+            # the prompt-stream draw cursor beforehand so the final checkpoint save can persist it.
+            rollout_state.final_prompt_cursor = prompts_drawn(driver) or 0
         stats = close_driver_preserving_error(driver)
         if rollout_state is not None:
             state.stream_stats = stats

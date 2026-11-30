@@ -255,11 +255,19 @@ class Template(ProcessorMixin, TwinkleTemplate):
             self.task_type = task_type
         self._validate_declared_capabilities()
         explicit_thinking = self._explicit_enable_thinking
+        resolved_thinking = self.enable_thinking
         self._init_common(model_id=getattr(getattr(processor, 'model_info', None), 'model_dir', None),
                           max_length=self.max_length, truncation_strategy=truncation_strategy,
                           use_chat_template=use_chat_template, enable_thinking=self.enable_thinking,
                           preserve_thinking=preserve_thinking, media_types=media_types, padding_side=padding_side)
         self._explicit_enable_thinking = explicit_thinking
+        # _init_common coalesces a None enable_thinking into twinkle's own class default (False),
+        # which would silently turn the documented "None leaves the official template's switch
+        # unspecified" policy (TemplateMeta.default_enable_thinking) into an explicit non-thinking
+        # request: minicpm5 then prefills its empty think block into the INFER generation prompt
+        # while the official jinja (never handed the kwarg) does not. Keep dev's resolved value,
+        # the same save/restore the explicit flag above already needs.
+        self.enable_thinking = resolved_thinking
 
     def _validate_declared_capabilities(self) -> None:
         if self.supported_task_types is not None and self.task_type not in self.supported_task_types:

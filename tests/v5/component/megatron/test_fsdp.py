@@ -28,11 +28,10 @@ Nothing here touches a GPU or initializes a process group: every test is a pure 
 configs, of megatron's class surface, or of the environment dict.
 """
 from __future__ import annotations
-
 import os
+from types import SimpleNamespace
 
 import pytest
-from types import SimpleNamespace
 
 # === The config contract (pure function of the Configs, no I/O) ===
 
@@ -73,13 +72,18 @@ def test_fsdp_on_the_transformers_backend_is_rejected():
         _validate(backend='hf', use_megatron_fsdp=True)
 
 
-def test_fsdp_with_context_parallelism_is_rejected():
-    with pytest.raises(ValueError, match='context_parallel_size'):
-        _validate(use_megatron_fsdp=True, context_parallel_size=2)
+def test_fsdp_with_context_parallelism_is_accepted():
+    """The FSDP x CP refusal was DELETED per the 2026-11-29 21:10 ruling (megatron 放开校验): mcore's
+    param/grad buffers reduce over the combined dp+cp group, so the combination is accepted at config
+    time. Its truth value is carried by the e2e queue items N1 (use_megatron_fsdp x CP2 SFT+resume),
+    N2 (R3 x CP2 GRPO) and N3 (R2 x CP2 GRPO) -- not by a config-time refusal. Do NOT re-add the gate.
+    """
+    _validate(use_megatron_fsdp=True, context_parallel_size=2)
 
 
 def test_context_parallelism_without_fsdp_is_still_accepted():
-    """The CP check must be gated on the FSDP flag -- CP alone is an ordinary supported run."""
+    """CP alone is an ordinary supported run (FSDP x CP is accepted too now -- see the acceptance
+    test above; the refusal this file used to pin was deleted by the 21:10 ruling)."""
     _validate(context_parallel_size=2)
 
 
@@ -110,6 +114,7 @@ def test_fsdp_is_forwarded_as_a_ddp_config_key():
     into the builder now; the guard means an off/default run adds no key at all.)"""
     import ast
     import inspect
+
     from swift.dev.builder import model as builders_model
 
     tree = ast.parse(inspect.getsource(builders_model))
@@ -133,6 +138,7 @@ def test_fsdp_defaults_off_so_a_ddp_run_adds_no_key():
 def test_dev_field_name_matches_the_legacy_cli_surface():
     """args_to_configs copies by name, so a divergence silently drops legacy's --use_megatron_fsdp."""
     import dataclasses
+
     from swift.dev.config import DistributedConfig
     from swift.megatron.arguments.megatron_args import MegatronArguments
 
@@ -146,6 +152,7 @@ def test_the_flag_is_a_real_megatron_ddp_config_field():
     would be a TypeError at wrap time rather than anything this suite could catch."""
     megatron_core = pytest.importorskip('megatron.core')
     import dataclasses
+
     from megatron.core.distributed import DistributedDataParallelConfig
 
     assert megatron_core is not None
@@ -228,9 +235,11 @@ def test_strategy_rejects_fsdp_without_the_distributed_optimizer():
         _strategy({'use_megatron_fsdp': True}, use_distributed_optimizer=False)._check_fsdp()
 
 
-def test_strategy_rejects_fsdp_with_context_parallelism():
-    with pytest.raises(ValueError, match='context parallelism'):
-        _strategy({'use_megatron_fsdp': True}, device_mesh=SimpleNamespace(cp_world_size=2))._check_fsdp()
+def test_strategy_accepts_fsdp_with_context_parallelism():
+    """Strategy-side twin of the config acceptance above: twinkle's _check_fsdp deliberately does NOT
+    refuse cp > 1 (the 21:10 ruling deleted that gate; its comment points at the N1 e2e sign-off).
+    The distributed-optimizer and tp/pp refusals in _check_fsdp remain and stay covered below."""
+    _strategy({'use_megatron_fsdp': True}, device_mesh=SimpleNamespace(cp_world_size=2))._check_fsdp()
 
 
 def test_strategy_accepts_context_parallelism_without_fsdp():

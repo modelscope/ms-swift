@@ -835,6 +835,11 @@ def test_grpo_tools_multiturn_rl_trains_agent_trajectory(tiny_qwen2_5, rl_data, 
         rollout_over={
             'max_turns': 2, 'tools': ['sandbox'],
             'sandbox_num_envs': 1, 'sandbox_workspace_root': str(tmp_path / 'sandbox'),
+            # accel(1) design: e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated,
+            # which plans a DISJOINT sampler GPU on top of the trainer (2 ranks) and fails the resource
+            # plan on a 1-card box. Pin colocate so the trainer and sampler time-share the one card this
+            # test is marked for -- the same pin test_grpo_sync_ref_model_ema_full_param carries.
+            'sampler_mode': 'colocate',
         },
         reward_over={'orm': [_tallying_varied_reward]},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16})

@@ -24,7 +24,9 @@ def test_api_endpoint_reads_its_key_from_the_named_env_var(monkeypatch):
 
     monkeypatch.setenv('SWIFT_UT_TEST_KEY', 'sk-test')
     client = ApiEndpointComponent('api', params).build({})
-    assert client.api_key == 'sk-test'
+    # The binding constructs twinkle_agentic's OpenAI wrapper; the key rides its
+    # inner SDK client (``_client``), not a wrapper-level attribute.
+    assert client._client.api_key == 'sk-test'
 
 
 class _Engine:
@@ -91,7 +93,8 @@ def test_streaming_driver_refuses_training_side_rl_fields():
     """
     driver = StreamingDriverComponent(
         'sd', {'rl_config': {'num_generations': 4, 'max_completion_length': 3072, 'beta': 0.1}})
-    inputs = {'engine': [object()], 'prompts': SimpleNamespace(type='dataloader', obj=object())}
+    # Many-port inputs arrive as (slot, value) pairs -- the loop's slot_values contract.
+    inputs = {'engine': [('s', object())], 'prompts': SimpleNamespace(type='dataloader', obj=object())}
     with pytest.raises(ComponentError, match="'beta'"):
         driver._build_driver(inputs)
 

@@ -563,16 +563,20 @@ def test_sequence_parallel_tp_needs_tp2():
 
 
 def test_megatron_fsdp_config_gates():
-    """S2-45: megatron fsdp needs the megatron backend and the distributed optimizer, and refuses
-    context parallelism (megatron asserts the same)."""
+    """S2-45: megatron fsdp needs the megatron backend and the distributed optimizer. The former
+    context-parallel refusal was DELIBERATELY DELETED (user ruling: open up megatron config-time
+    validation; megatron only asserts the pairing for hybrid CP) -- use_megatron_fsdp x CP2 is
+    ACCEPTED at config time, and its loss/gradnorm truth is carried by the e2e items N1
+    (use_megatron_fsdp x CP2 SFT+resume), N2 (R3 x CP2 GRPO) and N3 (R2 x CP2 GRPO), not by a
+    restored refusal here."""
     with pytest.raises(ValueError, match='only applies to the megatron backend'):
         _check_megatron_fsdp(DistributedConfig(backend='hf', use_megatron_fsdp=True), False)
     with pytest.raises(ValueError, match='use_distributed_optimizer'):
         _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
                                                use_distributed_optimizer=False), True)
-    with pytest.raises(ValueError, match='context_parallel'):
-        _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
-                                               context_parallel_size=2), True)
+    # CP is no longer a config-time refusal: an ordinary CP run stays legal (see docstring).
+    _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
+                                           context_parallel_size=2), True)
     _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True), True)
 
 

@@ -26,6 +26,7 @@ from swift.dev.recipe.utils import (
     initialize_rl_devices,
     optimizer_batch_slices,
     prompt_rows_from_dataset,
+    prompt_stream_state,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     resume_training,
@@ -294,14 +295,6 @@ def run_distill(
     )
     # A batch feeds batch_size / (train_batch_size * GA) optimizer steps.
     steps_per_batch = max(1, batch_size // (train_batch_size * train_config.gradient_accumulation_steps))
-    driver = build_distill_driver(
-        configs,
-        cluster=cluster,
-        prompt_dataloader=dataloader,
-        batch_size=batch_size,
-        num_train_epochs=num_train_epochs,
-        max_steps=math.ceil(max_steps / steps_per_batch),
-    )
 
     state = StepState(
         cluster.model,
@@ -328,7 +321,15 @@ def run_distill(
     def save(name: str, is_final: bool = False) -> str:
         """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
         return save_training_step(
-            cluster.model, state.handler, name, save_knobs, consumed_train_samples=state.global_step, is_final=is_final
+            cluster.model,
+            state.handler,
+            name,
+            save_knobs,
+            consumed_train_samples=state.global_step,
+            # The driver iterates its own serialized copy of the prompt dataloader, so the persisted
+            # position is its draw cursor (same contract as the policy recipes).
+            component_states={"dataloader": prompt_stream_state(dataloader, driver, state.final_prompt_cursor, state.prompt_cursor_base)},
+            is_final=is_final,
         )
 
     if checkpoint_config.resume_from_checkpoint:
@@ -338,7 +339,20 @@ def run_distill(
             distributed_config=distributed_config,
             megatron_config=megatron_config,
             tuner_config=tuner_config,
+            dataloader=dataloader,
         )
+    # The driver pickles the prompt dataloader into its ray actor: build it only once the restored
+    # read position is on the dataloader, and remember that position -- the driver's draw counter is
+    # run-local, so a re-save adds it to this base.
+    state.prompt_cursor_base = int(dataloader.get_state().get("consumed_train_samples", 0))
+    driver = build_distill_driver(
+        configs,
+        cluster=cluster,
+        prompt_dataloader=dataloader,
+        batch_size=batch_size,
+        num_train_epochs=num_train_epochs,
+        max_steps=math.ceil(max_steps / steps_per_batch),
+    )
     from twinkle.perf import Perf
 
     from swift.dev.recipe.utils import filter_perf_actors

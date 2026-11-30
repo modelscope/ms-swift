@@ -417,6 +417,49 @@ def write_ckpt_args_json(
             json.dump(args, f, ensure_ascii=False, indent=2)
 
 
+def prompts_drawn(driver: Any) -> Optional[int]:
+    """The driver's prompt-stream cursor, or ``None`` when it cannot be read.
+
+    ``collect='first'`` normally materializes the single worker's dict; once the driver is closed
+    the dispatch hands back the raw per-worker list (empty after the pool release), and after an
+    actor failure the call itself raises. A caller running inside a ``finally`` must not let that
+    second error replace the training error, so the failure is reported, not raised.
+    """
+    try:
+        drawn = driver.state_dict()
+    except Exception:
+        return None
+    if isinstance(drawn, list):
+        drawn = drawn[0] if drawn else {}
+    return int(drawn.get("prompts_drawn", 0))
+
+
+def prompt_stream_state(dataloader: Any, driver: Any, fallback_drawn: int = 0, baseline: int = 0) -> dict:
+    """The prompt-stream read position to persist at a checkpoint.
+
+    Every online recipe hands the ``StreamingDriver`` a *serialized copy* of the prompt dataloader
+    inside its ray actor, so the client object the recipe holds is never iterated: its own
+    ``get_state()`` stays at offset 0 no matter how many prompts the run consumed. The driver's
+    ``prompts_drawn`` is the real cursor; persisting only the client state restores offset 0 and
+    replays the dataset head while ``global_step`` keeps advancing.
+
+    The draw position runs ahead of training by the in-flight/buffered episodes, exactly as
+    ``StreamingDriver.state_dict`` documents. ``fallback_drawn`` is the cursor captured just before
+    the driver was closed (the final save runs after ``fit_rollout`` released its actor pool).
+    ``baseline`` is the position ``resume_training`` restored: ``prompts_drawn`` counts this run's
+    draws only, so the two are added. Whichever of the client dataloader and the driver is further
+    along wins.
+    """
+    state = dataloader.get_state()
+    consumed = int(state.get("consumed_train_samples", 0))
+    drawn = prompts_drawn(driver)
+    position = max(int(baseline) + (drawn if drawn else int(fallback_drawn)), consumed)
+    if position > consumed:
+        # offset is normalized into (epoch, offset) by DataLoader.load_state for a map-style dataset.
+        state = dict(state, offset=position, consumed_train_samples=position)
+    return state
+
+
 def save_training_step(
     model: Any,
     handler: Any,
@@ -431,7 +474,8 @@ def save_training_step(
     """One training checkpoint: the twinkle-native write, the converted adapter, the hub push.
 
     ``consumed_train_samples`` / ``component_states`` carry the data position: the offline family
-    reads them off its dataloader, an online run passes its step count and no component state.
+    reads them off its dataloader; an online recipe passes its step count plus the prompt-stream
+    position (``prompt_stream_state``) as the ``dataloader`` component state.
     Returns the checkpoint dir (twinkle's save result is a deferred handle under ray, so the dir is
     the only portable return).
     """
@@ -586,8 +630,8 @@ def resume_training(
     """Restore the trainable model, then seed the loop counters and the data position.
 
     Returns ``(global_step, micro_step, start_epoch)``. The offline family passes its dataloader
-    (its saved component state restores the read position); a prompt-stream run passes
-    ``None`` and always gets ``start_epoch`` 0.
+    (its saved component state restores the read position); an online recipe passes its prompt
+    dataloader as well, so the restored position reaches the driver built afterwards.
     """
     state = _restore_training(model, checkpoint_config, distributed_config, megatron_config, tuner_config)
     if not state:
@@ -722,6 +766,12 @@ class StepState:
         self.best_metric: Optional[float] = None
         self.history: List[dict] = []
         self.stream_stats: Dict[str, Any] = {}
+        # The prompt-stream draw cursor captured just before the driver is closed (its actor pool is
+        # released by close, so state_dict() is unreadable afterwards); the final checkpoint save reads it.
+        self.final_prompt_cursor = 0
+        # Read position restored by resume_training. The driver's prompts_drawn counter is run-local
+        # (restarts at 0 on a resumed run), so the persisted cursor must be base + drawn, not drawn.
+        self.prompt_cursor_base = 0
         # Run-level logs (metrics_raw / summary / metrics.jsonl, reporter dirs) are appended in
         # place, so an oss:// / s3:// output_dir keeps them on local disk; checkpoint callbacks
         # still get the real output_dir.

@@ -326,9 +326,36 @@ class CapabilityRun:
             return json.load(f)['losses']
 
 
-#: Specs whose grid is a REGISTERED GAP (upstream transformers bugs on the shrunk geometry);
-#: strict xfail so a fix turning them green also turns this marker red and forces a revisit.
-_XFAIL_SPECS = frozenset({'deepseek-moe', 'internvl', 'minicpm-v'})
+#: Specs whose grid is a REGISTERED GAP, one reason PER SPEC (U8 B3: the old single reason named
+#: DeepseekV2Moe for all three, which is wrong for the two vision families). Strict xfail so a fix
+#: turning them green also turns this marker red and forces a revisit. GPU re-verification of each
+#: entry is owed to the accel(2) weekly tier; reasons below state the code as of dev-swift-v5.
+_XFAIL_REASONS = {
+    # Upstream geometry gap, not a swift bug: the shrunk MLA block still trips a shape mismatch
+    # inside sdpa on the DP2 training path (single-process forward is fine). Note: the older
+    # "DeepseekV2Moe.num_experts referenced but never assigned" sub-claim does NOT hold on the
+    # installed transformers 5.16.1 -- DeepseekV2TopkRouter.__init__ assigns it from
+    # config.num_experts (aliased to n_routed_experts in DeepseekV2Config).
+    'deepseek-moe': 'registered upstream gap: shrunk DeepSeek-V2.5 MLA/MoE geometry hits an sdpa '
+                    'shape mismatch on the DP2 training path (GPU re-verify owed)',
+    # Product gap, not upstream: on a text-only SFT batch the vision tower contributes nothing to
+    # the loss, and the builder derives find_unused_parameters = not gradient_checkpointing for a
+    # full run (swift/dev/builder/model.py, "DDP find_unused_parameters" block); TrainConfig
+    # defaults gradient_checkpointing=True and this grid never sets ddp_find_unused_parameters,
+    # so DDP aborts on the unused tower parameters.
+    'internvl': 'registered product gap: text-only SFT leaves the InternVL vision tower unused and '
+                'DDP find_unused_parameters resolves False (gradient_checkpointing default True); '
+                'the knob/tower-freezing is not wired for this family',
+    # Registered remote-code family gap. The original mechanism text ("model_cls resolves
+    # transformers:MiniCPMV as a transformers attribute only") is stale at this HEAD:
+    # MiniCPMVLoader declares model_cls="transformers:AutoModelForCausalLM" and the base loader
+    # passes trust_remote_code=True whenever the config carries auto_map. Whether the tiny
+    # remote-code checkpoint now builds+trains is unverified without the 2-GPU run (owed).
+    'minicpm-v': 'registered remote-code gap: MiniCPM-V class lives in the checkpoint auto_map; '
+                 'loader now uses AutoModelForCausalLM + trust_remote_code, tiny-checkpoint '
+                 'training unverified (GPU re-verify owed)',
+}
+_XFAIL_SPECS = frozenset(_XFAIL_REASONS)
 
 
 def _case_id(case):
@@ -339,8 +366,7 @@ def _case_id(case):
 def _case_marks(case):
     spec, _ = case
     if spec.name in _XFAIL_SPECS:
-        return [pytest.mark.xfail(
-            reason='upstream transformers DeepseekV2Moe bugs on shrunk MLA/MoE geometry', strict=True)]
+        return [pytest.mark.xfail(reason=_XFAIL_REASONS[spec.name], strict=True)]
     return []
 
 

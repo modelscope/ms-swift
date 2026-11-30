@@ -39,16 +39,16 @@ class TestKindMatrix:
 
     def test_metric_cannot_feed_forward_traj(self):  # S20-02
         # v5 removed the REWARD channel: a scorer writes its named columns back onto the trajectory
-        # and ``score`` exports only traj/metric. The guard this case targets -- a kind mismatch on a
-        # TRAJ input must be refused naming both kinds -- is therefore driven with the METRIC summary,
-        # which is the port that still exists and still must not be accepted as sample data.
+        # and ``score`` exports only trajectory/score/metric. The guard this case targets -- a kind
+        # mismatch on a TRAJ input must be refused naming both kinds -- is therefore driven with the
+        # METRIC summary, which is the port that still exists and still must not be accepted as sample data.
         declaration = base_declaration()
         declaration['nodes'].append(node('fwd', 'model_forward',
                                          {'tokenizer': MODEL_ID, 'outputs': ['logps']}))
-        declaration['edges'].append(edge('er', 'score', 'metric', 'fwd', 'traj'))
+        declaration['edges'].append(edge('er', 'score', 'metric', 'fwd', 'trajectory'))
         message = str(refusal(declaration))
         assert 'er' in message and 'METRIC' in message
-        assert 'fwd.traj' in message and 'TRAJ' in message
+        assert 'fwd.trajectory' in message and 'TRAJ' in message
 
     def test_single_input_rejects_slot(self):  # S20-03
         declaration = copy.deepcopy(base_declaration())
@@ -120,7 +120,7 @@ class TestKindMatrix:
 
 
 class TestDeclarationMigration:
-    """20b: the v2/v3 -> v4 explicit upgrade path."""
+    """20b: the v2/v3 -> current explicit upgrade path."""
 
     def test_v3_upgrade_lifts_mode_and_loss(self):  # S20-11
         preview = GraphUpgrade(v3_declaration()).preview()
