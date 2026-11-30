@@ -993,7 +993,11 @@ class StepState:
 
 
 class RolloutStepState(StepState):
-    """A :class:`StepState` for rollout recipes (GRPO now; every online rollout family later).
+    """A :class:`StepState` for the recipes that train on a streaming driver (GRPO / PPO, distillation).
+
+    It is also what carries the driver's resume state and the pre-close snapshot (``fit_rollout``
+    refuses any other state), so every recipe that calls ``fit_rollout`` builds this class even when
+    it does not set up the iteration metrics below.
 
     Adds the iteration-level statistics layer on top of the step cadence. The split of labour:
     TIMING lives in twinkle.perf (the dispatch layer auto-spans every remote call on the

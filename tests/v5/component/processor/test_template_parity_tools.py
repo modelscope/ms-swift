@@ -11,6 +11,7 @@ assistant tool-call turn in the history).
 """
 import pytest
 
+from tests.v5.component.processor.test_chat_template_parity import _unwrap_official
 from tests.v5.tiny import TinyModel
 
 TOOLS = [{
@@ -37,6 +38,8 @@ CALL_TURN = {'role': 'assistant', 'content': '',
 #: skipped with that reason rather than silently passing.
 PAIRS = [
     ('qwen2_5', 'Qwen/Qwen2.5-0.5B-Instruct'),
+    # tools block after the system block + '[TOOL_CALLS]name[ARGS]{json}' calls (H26)
+    ('mistral_2512', 'mistralai/Ministral-3-3B-Instruct-2512'),
 ]
 
 
@@ -63,8 +66,8 @@ def test_tool_schema_renders_like_the_model_jinja(template, model_id):
 
     tok = _tokenizer(model_id)
     conversation = [{'role': 'user', 'content': 'add 1 and 2'}]
-    reference = list(tok.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=True, tools=TOOLS)['input_ids'])
+    reference = _unwrap_official(tok.apply_chat_template(
+        conversation, tokenize=True, add_generation_prompt=True, tools=TOOLS))
     dev_template = build_template(TemplateConfig(template=template, max_length=1024), tok)
     rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS},
                                         intent=INFER)['input_ids'])
@@ -90,8 +93,8 @@ def test_tool_call_turn_round_trips_into_the_prompt(template, model_id):
         {'role': 'tool', 'name': 'add', 'content': '3'},
         {'role': 'assistant', 'content': 'The sum is 3.'},
     ]
-    reference = list(tok.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=False, tools=TOOLS)['input_ids'])
+    reference = _unwrap_official(tok.apply_chat_template(
+        conversation, tokenize=True, add_generation_prompt=False, tools=TOOLS))
     dev_template = build_template(TemplateConfig(template=template, max_length=1024), tok)
     rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS},
                                         intent=TRAIN)['input_ids'])

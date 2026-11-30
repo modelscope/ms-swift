@@ -20,20 +20,46 @@ from __future__ import annotations
 import threading
 from typing import Any, Dict, Tuple, Type
 
+try:
+    from ray import ObjectRef as _RayObjectRef, get as _ray_get
+except ImportError:  # pragma: no cover -- a driver that never imports ray
+    _RayObjectRef, _ray_get = None, None
+
 from .placement import NUMERIC_GROUP
+
+
+def _resolve(value: Any):
+    """The payload behind ``value``, or None when it is not a reference of either kind.
+
+    Two reference kinds reach this module: a ``ray.ObjectRef`` (what ``ray.put`` and a stash channel
+    hand out -- it carries NO ``result`` attribute, so it resolves through ``ray.get``) and a
+    future-like handle exposing ``result()``.
+    """
+    if _RayObjectRef is not None and isinstance(value, _RayObjectRef):
+        return True, _ray_get(value)
+    if not isinstance(value, (list, tuple, dict)) and hasattr(value, "result"):
+        return True, value.result()
+    return False, None
 
 
 def deref(value: Any) -> Any:
     """Resolve a maybe-lazy remote result HERE (never in the driver); pass others through.
 
-    A stash channel delivers its payload element-wise (a trajectory batch as a list of
-    pending handles), so a LIST is resolved member by member: a plain value list has no
-    handle members and passes through unchanged.
+    A stash channel delivers its payload element-wise: resolving the reference leaves a LIST of
+    references (one per stashed element, e.g. a trajectory batch). Resolution therefore repeats
+    while a reference is left, then descends into the containers it produced. A plain value list has
+    no reference members and passes through unchanged.
     """
-    from swift.dev.utils.scoring import collect
-    if isinstance(value, (list, tuple)):
-        return type(value)(collect(item) for item in value)
-    return collect(value)
+    is_ref, value = _resolve(value)
+    while is_ref:
+        is_ref, value = _resolve(value)
+    if isinstance(value, list):
+        return [deref(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(deref(item) for item in value)
+    if isinstance(value, dict):
+        return {key: deref(item) for key, item in value.items()}
+    return value
 
 
 _components: Dict[Tuple[str, type], Any] = {}

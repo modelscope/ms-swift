@@ -199,3 +199,50 @@ class TestCadenceGate:
         with pytest.raises(ComponentError) as excinfo:
             stage.invoke({}, [])
         assert 'step' in str(excinfo.value)
+
+
+class _Ref:
+    """A stashed element: a reference whose ``result`` is the payload."""
+
+    def __init__(self, value):
+        self._value = value
+
+    def result(self):
+        return self._value
+
+
+def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
+    """F10-R1: the advantage stage's stashed output reaches the session as references the session
+    must materialise itself; ``train_step`` then encodes the rows.
+
+    Two reference kinds are pinned, with the REAL ray type for the first: a ``ray.ObjectRef`` carries
+    no ``result`` attribute (ray 2.58), so a resolver keyed on ``hasattr(value, "result")`` -- the
+    first fix, green on a hand-written handle and still red in the real session -- passes it through
+    and ``encode_rows`` refuses the rows. ``ray.get`` is replaced, not run: the object lives in no
+    store here.
+    Kills: resolving the outer reference only; resolving by ``result()`` only. Reverse: make
+    ``_resolve`` return (False, None) for ObjectRefs -> the first two asserts are red.
+    """
+    from ray import ObjectRef
+
+    from swift.dev.webui import numeric
+    from swift.dev.webui.numeric import deref
+
+    rows = [{'messages': [{'role': 'user', 'content': 'hi'}]}, {'messages': [{'role': 'user', 'content': 'bye'}]}]
+    first, second, inner = ObjectRef.from_random(), ObjectRef.from_random(), ObjectRef.from_random()
+    outer, nested, holder = ObjectRef.from_random(), ObjectRef.from_random(), ObjectRef.from_random()
+    payloads = {
+        first: rows[0],
+        second: ObjectRef.from_random(),  # the stashed list holds references that are references again
+        nested: inner,
+        inner: rows[1],
+        holder: {'rows': [first]},
+    }
+    payloads[outer] = [first, second]
+    payloads[payloads[second]] = rows[1]
+    monkeypatch.setattr(numeric, "_ray_get", lambda ref: payloads[ref])
+    assert deref(outer) == rows
+    assert deref(holder) == {'rows': [rows[0]]}
+    assert deref(nested) == rows[1]
+    assert deref(_Ref(rows[0])) == rows[0] and deref(_Ref(_Ref(rows[1]))) == rows[1]
+    assert deref(5) == 5 and deref(['a', 'b']) == ['a', 'b']

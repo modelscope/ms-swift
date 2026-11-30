@@ -195,6 +195,9 @@ def test_needs_critic_consistent_with_gae():
         (RLConfig(rl_type="dpo"), False, None),
         (RLConfig(rl_type="grpo", advantage_estimator="gae"), True, "GAEAdvantage"),
         (RLConfig(rl_type="ppo", advantage_estimator="grpo"), False, "GRPOAdvantage"),
+        # Asking PPO for the off-policy metrics selects PolicyGAE with NO teacher: the estimator must
+        # not read the default teacher_kl_coef as a configured teacher signal (D2).
+        (RLConfig(rl_type="ppo", log_rollout_offpolicy_metrics=True), True, "PolicyGAE"),
     ]
     for rl, expected, adv_cls in cases:
         got = needs_critic(rl)
