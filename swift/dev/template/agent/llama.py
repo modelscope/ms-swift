@@ -11,7 +11,10 @@ from .protocol import Function
 
 
 class Llama3AgentTemplate(BaseAgentTemplate):
-    tool_call_start = "{"
+    # The call body is a bare JSON object, so the family declares no start marker: a lone ``{`` is
+    # ordinary prose in a plain reply and must not be read as a malformed call. ``find_tool_call_start``
+    # below locates a real call by its shape instead.
+    tool_call_start = None
     eom_token = "<|eom_id|>"
     start_token = "<|start_header_id|>"
     end_token = "<|end_header_id|>"
@@ -70,22 +73,28 @@ class Llama3AgentTemplate(BaseAgentTemplate):
         return assistant_content, res
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
-        assert user_message is not None
-        user_content = user_message["content"]
-        tool_descs = [json.dumps(tool, ensure_ascii=False, indent=4) for tool in tools]
-        new_user_content = (
-            """Given the following functions, please respond with a JSON for a function call with its proper arguments that best answers the given prompt.
+        # A system-only prefix (the truncation span-recovery re-encode of the folded system head)
+        # has no user turn yet: the tool descriptions belong in the later user turn, so return
+        # the system line alone -- it is still a genuine prefix of the full render.
+        if user_message is not None:
+            user_content = user_message["content"]
+            tool_descs = [json.dumps(tool, ensure_ascii=False, indent=4) for tool in tools]
+            new_user_content = (
+                """Given the following functions, please respond with a JSON for a function call with its proper arguments that best answers the given prompt.
 
-Respond in the format {"name": function name, "parameters": dictionary of argument name and its value}. Do not use variables.
+Respond in the format {"name": function name, "parameters": dictionary of argument name and its value}.Do not use variables.
 
 """
-            + "\n\n".join(tool_descs)
-            + f"""
+                + "\n\n".join(tool_descs)
+                + f"""
 
 {user_content}"""
-        )  # noqa
-        user_message["content"] = new_user_content
-        return system or ""
+            )  # noqa
+            user_message["content"] = new_user_content
+        # the jinja prepends 'Environment: ipython\n' to the system content whenever tools are
+        # present ('{%- if builtin_tools is defined or tools is not none %}'); _format_tools only
+        # runs with tools, so the line is unconditional here
+        return "Environment: ipython\n" + (system or "")
 
     def _format_tool_calls(self, tool_call_messages) -> str:
         tool_calls = []

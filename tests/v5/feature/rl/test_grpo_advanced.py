@@ -6,8 +6,9 @@ Two IS surfaces on the twinkle GRPOLoss the dev config drives:
 token / sequence (GSPO) / sequence_token (GSPO-token gradient trick)). Each mode/level is pinned
 with a hand-computed oracle on two tokens with ratios [0.5, 3.0].
 
-CHORD's dual-RPC serialization and the mu warmup/cosine schedule are inline in run_grpo's training
-loop (no pure function to pin) -- they are covered by the S7 chord e2e instead (S7-43).
+CHORD's dual-RPC serialization and the mu warmup/cosine schedule live in ``swift.dev.recipe.chord``
+(``chord_forward_backward``), called from run_policy's training loop -- they are covered by the S7
+chord e2e instead (S7-43).
 
 Maps to ut_plan S8-09 (alignment-adjacent IS levels) and S8-14 (rollout IS modes).
 """

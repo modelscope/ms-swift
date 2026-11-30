@@ -124,16 +124,18 @@ def test_sft_main_still_refuses_unknown_task_type(monkeypatch):
     ('orpo', 'rlhf.run_dpo'),
     ('simpo', 'rlhf.run_dpo'),
     ('rm', 'rlhf.run_dpo'),
-    ('grpo', 'grpo.run_grpo'),
-    ('ppo', 'ppo.run_ppo'),
+    ('grpo', 'policy.run_policy'),
+    ('ppo', 'policy.run_policy'),
+    ('real', 'policy.run_policy'),
     ('rft', 'rft.run_rft'),
     ('gkd', 'distill.run_distill'),
     ('opsd', 'distill.run_distill'),
     ('mopd', 'distill.run_distill'),
 ])
 def test_run_rl_configs_dispatches_the_remaining_families(monkeypatch, rl_type, recipe):
-    """S1-05: all twelve rl_types dispatch on run_rl_configs -- the offline RLHF family (dpo/kto/cpo/
-    orpo/simpo/rm) through rlhf.run_dpo, the online family through their own recipe module."""
+    """S1-05: all thirteen rl_types dispatch on run_rl_configs -- the offline RLHF family (dpo/kto/cpo/
+    orpo/simpo/rm) through rlhf.run_dpo, the policy family (grpo/ppo/real, unified by 7ba131edd)
+    through policy.run_policy, and the remaining online types through their own recipe module."""
     expected = object()
     module = importlib.import_module(f'swift.dev.recipe.{recipe.rsplit(".", 1)[0]}')
     monkeypatch.setattr(module, recipe.rsplit('.', 1)[1], lambda *_a, **_k: expected)

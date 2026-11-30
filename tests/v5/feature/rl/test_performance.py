@@ -84,7 +84,7 @@ def test_raw_training_record_uses_native_normalization_and_preserves_observation
 
 
 def test_actor_memory_sample_precedes_periodic_checkpoint(tmp_path, monkeypatch):
-    mod = importlib.import_module("swift.dev.recipe.grpo.run_grpo")
+    mod = importlib.import_module("swift.dev.recipe.policy.run_policy")
     events = []
     peak = [2]
 
@@ -126,13 +126,14 @@ def test_actor_memory_sample_precedes_periodic_checkpoint(tmp_path, monkeypatch)
     state.begin_rollout_iteration()
     state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2]})
     monkeypatch.setattr(mod, "_forward_kwargs", lambda *a, **kw: {})
-    mod._train_mini_batches(
+    mod.train_mini_batches(
         state,
         NS(num_iterations=1),
         [sample()],
         [5],
         train_batch_size=1,
         temperature=1,
+        repeats=1,
     )
     result = state.rollout_memory_metrics()
     assert result["perf/max_memory_allocated_gb"] == 2
@@ -141,7 +142,7 @@ def test_actor_memory_sample_precedes_periodic_checkpoint(tmp_path, monkeypatch)
 
 
 def test_dropped_optimizer_tail_does_not_count_as_trained(tmp_path, monkeypatch):
-    mod = importlib.import_module("swift.dev.recipe.grpo.run_grpo")
+    mod = importlib.import_module("swift.dev.recipe.policy.run_policy")
     peak = [0]
     snapshots = []
 
@@ -182,13 +183,14 @@ def test_dropped_optimizer_tail_does_not_count_as_trained(tmp_path, monkeypatch)
     state.begin_rollout_iteration()
     state.observe_rollout_batch({'prompt_lengths': [3] * 3, 'response_lengths': [2] * 3})
     monkeypatch.setattr(mod, "_forward_kwargs", lambda *a, **kw: {})
-    mod._train_mini_batches(
+    mod.train_mini_batches(
         state,
         NS(num_iterations=1),
         [sample()] * 3,
         [5] * 3,
         train_batch_size=1,
         temperature=1,
+        repeats=1,
     )
     assert state.rollout_memory_metrics()["perf/max_memory_allocated_gb"] == 1
     assert snapshots == [1]
@@ -214,7 +216,7 @@ def test_fresh_grpo_horizon_counts_first_complete_accumulation_window():
 
 
 def test_failed_optimizer_never_records_a_successful_update(tmp_path, monkeypatch):
-    mod = importlib.import_module("swift.dev.recipe.grpo.run_grpo")
+    mod = importlib.import_module("swift.dev.recipe.policy.run_policy")
 
     def failed_step(**kwargs):
         # clip_grad_and_step is declared sync=True on both model backends, so a worker
@@ -239,13 +241,14 @@ def test_failed_optimizer_never_records_a_successful_update(tmp_path, monkeypatc
     )
     monkeypatch.setattr(mod, "_forward_kwargs", lambda *args, **kwargs: {})
     with pytest.raises(RuntimeError, match="optimizer failed"):
-        mod._train_mini_batches(
+        mod.train_mini_batches(
             state,
             NS(num_iterations=1),
             [sample()],
             [5],
             train_batch_size=1,
             temperature=1,
+            repeats=1,
         )
     assert state.global_step == state.micro_step == 0
 

@@ -1,4 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The training recipes: each subpackage is one visible, cookbook-style training flow (the GRPO
-# pilot lives here; the remaining recipes follow the same five-segment shape as they migrate).
+# The training recipes: one entry per family (policy / distill / rft / offline), each assembling
+# the existing builders and leaving the algorithm difference explicit.
 from __future__ import annotations

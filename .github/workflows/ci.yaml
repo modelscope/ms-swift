@@ -89,11 +89,17 @@ jobs:
       # runtime dependency, rebuild the image, do not grow this file. A test that needs a specific
       # dependency version installs it itself, inside the test.
       - run: |
-          pip install --no-deps -e ./.twinkle -e .
+          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e .
           pip install -r requirements/tests.txt
       # `&&` binds tighter than `||`, so the parentheses are load-bearing: without them a PR
-      # renders the literal `true` as pytest's argument.
-      - run: pytest ${{ github.event_name == 'schedule' && '' || '-m "not slow"' }}
+      # renders the literal `true` as pytest's argument. The PR tier names ``tests/v5`` instead of
+      # relying on ``-m "not slow"``: a marker deselects after collection, and collecting the legacy
+      # tree imports it -- 54 files assign CUDA_VISIBLE_DEVICES at import time.
+      # SWIFT_UT_STRICT_SKIP (tests/v5/conftest.py) fails the PR tier on any whole-file or
+      # model-not-available skip: a case that silently skipped is a case the PR was not tested for.
+      - run: pytest ${{ github.event_name == 'schedule' && '' || 'tests/v5 -m "not slow"' }}
+        env:
+          SWIFT_UT_STRICT_SKIP: ${{ github.event_name == 'schedule' && '' || '1' }}
       # The container is root, the runner is not: leave the workspace deletable or the next run
       # fails in checkout. This is what citest.yaml's ResetFileMode step was working around.
       - if: always()
@@ -139,7 +145,7 @@ jobs:
         run: .github/slot_devices.sh >> "$GITHUB_ENV"
       - name: Install the side's version set
         run: |
-          pip install --no-deps -e ./.twinkle -e .
+          pip install --no-deps -e ./.twinkle -e ./.twinkle/twinkle_cs/client -e ./.twinkle/twinkle_cs/server -e .
           pip install -r requirements/tests.txt
           if [ "${{ matrix.side }}" = oldest ]; then
             pip install 'transformers~=5.8.0' 'peft~=0.11.0' 'accelerate==1.14.0' 'megatron-core~=0.18.0' 'mcore-bridge==1.6.5'

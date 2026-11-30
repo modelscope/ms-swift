@@ -41,9 +41,10 @@ def test_dynamic_batching_requires_a_token_budget(budget):
         )
 
 
-@pytest.mark.parametrize("rl_type", [None, "ppo", "dpo", "gkd"])
+@pytest.mark.parametrize("rl_type", [None, "dpo", "gkd"])
 def test_other_recipes_do_not_silently_accept_dynamic_batching(rl_type):
-    with pytest.raises(ValueError, match="only to the GRPO recipe"):
+    # 7ba131edd unified grpo/ppo/real onto the shared policy update path; everything else is refused.
+    with pytest.raises(ValueError, match="requires the shared policy update path"):
         _check_dynamic_batching(
             TrainConfig(dynamic_batching=True, max_tokens_per_micro_batch=4096),
             RLConfig(rl_type=rl_type) if rl_type else None,
@@ -51,8 +52,18 @@ def test_other_recipes_do_not_silently_accept_dynamic_batching(rl_type):
         )
 
 
+@pytest.mark.parametrize("rl_type", ["ppo", "real"])
+def test_policy_recipes_accept_dynamic_batching(rl_type):
+    # 7ba131edd: ppo joined grpo on the shared policy update path, so this gate now accepts it
+    # (it used to raise "only to the GRPO recipe"). REAL passes this gate too; its fixed-micro-batch
+    # group rule is enforced separately by _check_real_groups.
+    _check_dynamic_batching(
+        TrainConfig(dynamic_batching=True, max_tokens_per_micro_batch=4096), RLConfig(rl_type=rl_type), False
+    )
+
+
 def test_megatron_dynamic_batching_is_rejected():
-    with pytest.raises(ValueError, match="Megatron uses fixed micro-batches"):
+    with pytest.raises(ValueError, match="Megatron uses a fixed micro-batch schedule"):
         _check_dynamic_batching(
             TrainConfig(dynamic_batching=True, max_tokens_per_micro_batch=4096), RLConfig(rl_type="grpo"), True
         )

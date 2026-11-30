@@ -18,10 +18,10 @@ import re
 from pathlib import Path
 
 import swift.dev
-import swift.dev.callbacks  # noqa: F401 -- registers the `callback` kind, whose config_field is TrainConfig.callbacks
+import swift.dev.callback  # noqa: F401 -- registers the `callback` kind, whose config_field is TrainConfig.callbacks
 import swift.dev.config as configs
-import swift.dev.builders.optimizer_plugins  # noqa: F401 -- registers the `param_groups` kind (TrainConfig.param_groups_plugins)
-import swift.dev.rewards  # noqa: F401 -- importing the declaring module is what registers its kind
+import swift.dev.builder.optimizer_plugins  # noqa: F401 -- registers the `param_groups` kind (TrainConfig.param_groups_plugins)
+import swift.dev.reward  # noqa: F401 -- importing the declaring module is what registers its kind
 from swift.dev.utils.plugin import PluginRegistry
 
 DEV = Path(swift.dev.__file__).parent
@@ -159,16 +159,19 @@ _TWINKLE_SETTERS = re.compile(r'\.(set_loss|set_template|set_processor|set_optim
 #: rather than by the file, so a new misroute anywhere -- including in these same two files -- is
 #: still caught; the local counterparts pass CLASS objects and are scanned normally.
 _CLIENT_NAME_SETTERS = {
-    "builders/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
-        'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle.',
+    "builder/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
+        'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle '
+        '(6e0b5cbbf renamed builders/ -> builder/).',
     "webui/components/training.py:model.add_metric('LossMetric', is_training=True, loss_key=loss_key)":
         'the isinstance(model, RemoteModel) branch: RemoteModel delegates add_metric to the '
         'twinkle_client handle, whose setter is name-typed (the keyed LossMetric crosses HTTP '
         'as its name beside the scalar loss_key).',
-    "recipe/utils.py:sampler.set_template('swift.dev.template.Template', **{'template_spec': spec})":
+    'recipe/utils.py:sampler.set_template("SwiftTemplate", template_spec=spec)':
         'Under --mode remote, sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
         'declared (template_cls: str) and posts the name to the server, which rebuilds the dev '
-        'Template from the serialized TemplateSpec beside it.',
+        "Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name "
+        "to the server-registered 'SwiftTemplate' (builders/server_plugin.py::register sets "
+        'twinkle.template.SwiftTemplate = Template at worker startup).',
 }
 
 

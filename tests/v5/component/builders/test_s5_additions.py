@@ -21,7 +21,7 @@ import pytest
 
 
 def test_param_groups_lora_plus_emits_three_rules_in_order():
-    from swift.dev.builders.optimizer import build_param_groups_spec
+    from swift.dev.builder.optimizer import build_param_groups_spec
     from swift.dev.config import TrainConfig, TunerConfig
 
     cfg = TrainConfig(learning_rate=1e-4)
@@ -37,7 +37,7 @@ def test_param_groups_lora_plus_emits_three_rules_in_order():
 
 
 def test_param_groups_tower_rules_aligner_claims_first():
-    from swift.dev.builders.optimizer import build_param_groups_spec
+    from swift.dev.builder.optimizer import build_param_groups_spec
     from swift.dev.config import TrainConfig
 
     # only vit_lr set: the aligner rule is STILL emitted (at base lr) so the broader
@@ -56,8 +56,8 @@ def test_param_groups_tower_rules_aligner_claims_first():
 
 
 def test_param_groups_plugins_append_after_builtins():
-    from swift.dev.builders.optimizer import build_param_groups_spec
-    from swift.dev.builders.optimizer_plugins import PARAM_GROUPS
+    from swift.dev.builder.optimizer import build_param_groups_spec
+    from swift.dev.builder.optimizer_plugins import PARAM_GROUPS
     from swift.dev.config import TrainConfig, TunerConfig
     from swift.dev.utils.plugin import PluginRegistry
 
@@ -80,7 +80,7 @@ def test_param_groups_plugins_append_after_builtins():
 
 
 def test_encode_mode_three_states():
-    from swift.dev.builders.dataset import _encode_mode
+    from swift.dev.builder.dataset import _encode_mode
     from swift.dev.config import DatasetConfig
 
     mm_template = SimpleNamespace(model_meta=SimpleNamespace(is_multimodal=True))
@@ -99,7 +99,7 @@ def test_encode_mode_three_states():
 
 
 def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
-    from swift.dev.builders import dataset as dataset_module
+    from swift.dev.builder import dataset as dataset_module
     from swift.dev.config import DistributedConfig
 
     # no mesh, no nproc_per_node: plain torchrun scales by the env world size, mesh stays None
@@ -109,7 +109,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     # megatron + ray: the loader is a bare driver loader (DP scatter happens in forward_backward)
     fake_mesh = SimpleNamespace(data_world_size=3)
     monkeypatch.setattr(dataset_module, 'build_parallel_mesh', lambda dc: fake_mesh, raising=False)
-    import swift.dev.builders.model as model_module
+    import swift.dev.builder.model as model_module
     monkeypatch.setattr(model_module, 'build_parallel_mesh', lambda dc: fake_mesh)
     dc = DistributedConfig(backend='megatron', nproc_per_node=8, mode='ray')
     assert dataset_module._twinkle_loader_layout(dc, 2) == (6, None)
@@ -126,7 +126,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
 
 
 def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
-    from swift.dev.builders.dataset import load_prompt_only_rows
+    from swift.dev.builder.dataset import load_prompt_only_rows
     from swift.dev.config import DatasetConfig
     from tests.v5.tiny import TinyData
 
@@ -151,7 +151,9 @@ def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
 
 
 def test_build_prompt_dataloader_guards_and_iterates():
-    from swift.dev.builders.dataset import build_prompt_dataloader
+    from twinkle.data_format import user_data_get
+
+    from swift.dev.builder.dataset import build_prompt_dataloader
 
     with pytest.raises(ValueError, match='at least one prompt'):
         build_prompt_dataloader([], None, seed=0)
@@ -167,9 +169,14 @@ def test_build_prompt_dataloader_guards_and_iterates():
         seed=42,
         batch_size=2)
     batch = next(iter(loader))
-    # rows carry messages plus their flattened extras, and a partial batch is never dropped
+    # rows carry messages, their labels packed into user_data, and a partial batch is never dropped
     assert len(batch) == 2
-    assert {row['solution'] for row in batch} == {'4', '5'}
+    # 6d82dd8ac switched this read from the flat row['solution'] to user_data_get, which JSON-decodes
+    # the packed value (twinkle data_format/trajectory.py: "Look up ... decoded"): the numeric-looking
+    # strings '4'/'5' decode to the ints 4/5. The label survives packing and is retrievable -- the
+    # assertion's intent -- under the decoded contract.
+    assert {user_data_get(row['user_data'], 'solution') for row in batch} == {4, 5}
+    assert all('solution' not in row for row in batch)
     assert all(row['messages'][0]['role'] == 'user' for row in batch)
 
 
@@ -177,7 +184,7 @@ def test_build_prompt_dataloader_guards_and_iterates():
 
 
 def test_to_trajectory_replaces_system_and_carries_mm_columns():
-    from swift.dev.builders.dataset import to_trajectory
+    from swift.dev.builder.dataset import to_trajectory
     from swift.dev.config import TemplateConfig
 
     messages = [{'role': 'system', 'content': 'old'}, {'role': 'user', 'content': 'hi'}]
@@ -193,7 +200,7 @@ def test_to_trajectory_replaces_system_and_carries_mm_columns():
 
 
 def test_split_prompt_and_reference_moves_trailing_assistant():
-    from swift.dev.builders.dataset import split_prompt_and_reference
+    from swift.dev.builder.dataset import split_prompt_and_reference
     from swift.dev.config import TemplateConfig
 
     rows = [
@@ -229,7 +236,7 @@ def test_split_prompt_and_reference_moves_trailing_assistant():
 
 
 def test_frozen_auxiliary_config_inherits_identity_only():
-    from swift.dev.builders.model import frozen_auxiliary_distributed_config
+    from swift.dev.builder.model import frozen_auxiliary_distributed_config
     from swift.dev.config import DistributedConfig
 
     trainer = DistributedConfig(backend='megatron', mode='local', nproc_per_node=8, tensor_model_parallel_size=4)
@@ -244,8 +251,8 @@ def test_frozen_auxiliary_config_inherits_identity_only():
 
 
 def test_build_ref_model_three_branches(monkeypatch):
-    from swift.dev.builders import model as model_module
-    from swift.dev.config import DistributedConfig, ModelConfig
+    from swift.dev.builder import model as model_module
+    from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
 
     # disable_adapter without the policy model is a hard error (the shared-weights view IS the ref)
     with pytest.raises(ValueError, match='needs the policy model'):
@@ -285,17 +292,21 @@ def test_build_ref_model_three_branches(monkeypatch):
     monkeypatch.setattr(model_module, 'build_model', fake_build_model)
     frozen = model_module.build_ref_model(
         name='teacher', model_id='teacher-id', model_config=ModelConfig(model='policy-id'), template='T',
-        distributed_config=DistributedConfig(backend='megatron'), adapters=['/tmp/a'], model_type='qwen2')
+        distributed_config=DistributedConfig(backend='megatron'), adapters=['/tmp/a'], model_type='qwen2',
+        template_config=TemplateConfig())
     assert isinstance(frozen, _Frozen)
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
     assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
     assert calls['adapter'] == ('teacher_adapter', '/tmp/a', False)
 
+    # e2f27753b added a template_config prerequisite (the frozen processor pads like the policy)
+    # guarded BEFORE the adapter-count check, so the multi-adapter refusal must supply template_config
+    # to reach the 'exactly one frozen adapter' guard under test.
     with pytest.raises(ValueError, match='exactly one frozen adapter'):
         model_module.build_ref_model(
             name='teacher', model_id='t', model_config=ModelConfig(model='m'), template=None,
-            distributed_config=DistributedConfig(), adapters=['a', 'b'])
+            distributed_config=DistributedConfig(), adapters=['a', 'b'], template_config=TemplateConfig())
 
 
 # ---------------------------------------------------------------- reward model dispatch (S5-28/29)
@@ -304,9 +315,9 @@ def test_build_ref_model_three_branches(monkeypatch):
 def test_build_reward_model_dispatches_by_kind(monkeypatch):
     from twinkle.reward import FunctionWorker, GenerativeWorker
 
-    from swift.dev.builders import reward as reward_module
+    from swift.dev.builder import reward as reward_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
-    from swift.dev.rewards.scorer import ApiJudgeReward, RewardModel, RewardSpec
+    from swift.dev.reward.scorer import ApiJudgeReward, RewardModel, RewardSpec
 
     common = dict(
         model_config=ModelConfig(model='policy'), template_config=TemplateConfig(),
@@ -341,7 +352,7 @@ def test_build_reward_model_dispatches_by_kind(monkeypatch):
 
 
 def test_build_engine_args_prefix_stripping():
-    from swift.dev.builders.sampler import build_engine_args
+    from swift.dev.builder.sampler import build_engine_args
     from swift.dev.config import InferConfig, RolloutConfig
 
     # 'pt' is an alias; the transformers engine only takes the batch ceiling
@@ -362,7 +373,7 @@ def test_build_engine_args_prefix_stripping():
 
 
 def test_to_sampling_params_maps_and_rejects():
-    from swift.dev.builders.sampler import to_sampling_params
+    from swift.dev.builder.sampler import to_sampling_params
     from swift.dev.config import GenerationConfig
 
     gen = GenerationConfig(
@@ -385,8 +396,91 @@ def test_to_sampling_params_maps_and_rejects():
         to_sampling_params(GenerationConfig(structured_outputs_regex='[0-9]+'))
 
 
+def test_rollout_sampling_params_shares_the_infer_mapping():
+    """X03-1: the rollout's sampling knobs were a second, hand-kept copy of the mapping -- it dropped
+    repetition_penalty, logprobs and top_k=0 -> -1, and never ran the unsupported-knob refusals.
+
+    Kills: the two paths diverging again (a knob reaches infer but not RL rollout; num_beams / regex accepted
+    in RL and rejected in infer). Reverse: give ``rollout_sampling_params`` its own dict again -> the
+    repetition_penalty / top_k / logprobs rows and the two refusals go red.
+    """
+    from swift.dev.builder.sampler import sampling_params_dict
+    from swift.dev.builder.streaming import rollout_sampling_params
+    from swift.dev.config import GenerationConfig
+
+    gen = GenerationConfig(
+        max_new_tokens=64, temperature=0.7, top_k=0, top_p=0.9, repetition_penalty=1.1,
+        stop_words=['<|end|>'], logprobs=True, top_logprobs=5)
+    expected = {
+        'max_tokens': 64, 'temperature': 0.7, 'top_k': -1, 'top_p': 0.9, 'repetition_penalty': 1.1,
+        'stop': ['<|end|>'], 'logprobs': 5}
+    assert rollout_sampling_params(64, gen) == expected == sampling_params_dict(gen, max_tokens=64)
+    assert 'max_tokens' not in rollout_sampling_params(None, gen)  # no budget: the key stays out
+    for rejected in (GenerationConfig(num_beams=2), GenerationConfig(structured_outputs_regex='[0-9]+')):
+        with pytest.raises(ValueError):
+            rollout_sampling_params(64, rejected)
+
+
+def test_rollout_sampling_params_takes_the_overrides_a_role_passes():
+    """X03-1 / E02-3: the distillation rollout hands the mapping its own sampling temperature
+    (``rollout_sampling_params(..., temperature=...)``). The first cut of the shared mapping closed the
+    signature, so gkd / opsd / mopd died at assembly with a TypeError -- two fixes of this batch meeting
+    at one call site.
+
+    Kills: the ``**overrides`` gone (TypeError at the call), or an override losing to the generation knob.
+    Reverse: drop ``**overrides`` -> the call raises TypeError; swap the merge order -> temperature is 0.7.
+    """
+    from swift.dev.builder.streaming import rollout_sampling_params
+    from swift.dev.config import GenerationConfig
+
+    gen = GenerationConfig(temperature=0.7, top_p=0.9)
+    params = rollout_sampling_params(32, gen, temperature=0.3)
+    assert params['temperature'] == 0.3 and params['top_p'] == 0.9 and params['max_tokens'] == 32
+
+
+def test_distill_sampling_params_reads_its_own_temperature():
+    """X03-2: ``distill_sampling_params`` is the one place the distillation sampling temperature is
+    decided (``sampling_temperature``, else the distillation ``distill_temperature``; never
+    ``GenerationConfig.temperature``), and it reaches the sampler through the shared rollout mapping.
+
+    Kills: the override dropped (the student samples at the generation knob's temperature, 0.7 here), or
+    the fallback to ``distill_temperature`` lost. Reverse: return
+    ``rollout_sampling_params(rl.max_completion_length, gen)`` -> the first assertion reads 0.7.
+    """
+    from types import SimpleNamespace
+
+    from swift.dev.builder.sampler import sampling_params_dict
+    from swift.dev.config import GenerationConfig
+    from swift.dev.recipe.distill.assembly import distill_sampling_params
+
+    gen = GenerationConfig(temperature=0.7, top_k=0)
+    explicit = distill_sampling_params(
+        SimpleNamespace(sampling_temperature=0.3, distill_temperature=1.0, max_completion_length=64), gen)
+    assert explicit['temperature'] == 0.3 and explicit['top_k'] == -1 and explicit['max_tokens'] == 64
+    fallback = distill_sampling_params(
+        SimpleNamespace(sampling_temperature=None, distill_temperature=1.0, max_completion_length=64), gen)
+    assert fallback['temperature'] == 1.0
+    assert fallback == sampling_params_dict(gen, max_tokens=64, temperature=1.0)
+
+
+def test_engine_args_for_a_command_without_an_infer_config():
+    """S14-1: an RL rollout and a stand-alone judge call ``build_engine_args('transformers', None, ...)``;
+    it read ``infer_config.max_batch_size`` and died on None. No InferConfig means no batch ceiling: the
+    engine keeps its own default.
+
+    Kills: the None branch dropped (AttributeError). Reverse: read ``infer_config.max_batch_size`` before
+    the None check -> the call raises AttributeError.
+    """
+    from swift.dev.builder.sampler import build_engine_args
+    from swift.dev.config import InferConfig, RolloutConfig
+
+    assert build_engine_args('transformers', None, RolloutConfig()) == {}
+    assert build_engine_args('pt', InferConfig(model='m'), RolloutConfig()) == {
+        'max_batch_size': InferConfig(model='m').max_batch_size}
+
+
 def test_sampled_texts_groups_per_input():
-    from swift.dev.builders.sampler import sampled_texts
+    from swift.dev.builder.sampler import sampled_texts
 
     responses = [
         SimpleNamespace(sequences=[SimpleNamespace(decoded='a1'), SimpleNamespace(decoded='a2')]),
@@ -409,8 +503,8 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
         calls.append(kwargs)
         return SimpleNamespace(**kwargs)
 
-    monkeypatch.setattr('swift.dev.builders.build_sampler', fake_build_sampler)
-    monkeypatch.setattr('swift.dev.builders.build_engine_args', lambda *a, **k: {})
+    monkeypatch.setattr('swift.dev.builder.build_sampler', fake_build_sampler)
+    monkeypatch.setattr('swift.dev.builder.build_engine_args', lambda *a, **k: {})
 
     model_config = ModelConfig(model='m')
     template = SimpleNamespace()
@@ -420,21 +514,21 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     # [('model', [0, 1]), ('sampler', [0])] -- not by dropping remote_group here).
     rollout = RolloutConfig(rollout_sampler='vllm', vllm_data_parallel_size=2)
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=rollout, template=template, tuner_config=None, colocate=True)
+        model_config=model_config, rollout_config=rollout, template=template, colocate=True)
     kw = calls[-1]
     assert kw['engine_args']['enable_sleep_mode'] is True
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
     # disaggregated: its own DP-sized mesh in the sampler group
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=rollout, template=template, tuner_config=None)
+        model_config=model_config, rollout_config=rollout, template=template)
     kw = calls[-1]
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
     # sglang reads its own replica knob and pins the memory saver instead of sleep mode
     sg = RolloutConfig(rollout_sampler='sglang', sglang_dp_size=3)
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=sg, template=template, tuner_config=None, colocate=True)
+        model_config=model_config, rollout_config=sg, template=template, colocate=True)
     kw = calls[-1]
     assert kw['engine_args']['enable_memory_saver'] is True and 'enable_sleep_mode' not in kw['engine_args']
 
@@ -442,17 +536,17 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     # build_rl_sampler read rollout_config.enable_sampling_replay, a field RolloutConfig never had
     # (every online-RL assembly died with AttributeError before the sampler was built)
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template, tuner_config=None,
+        model_config=model_config, rollout_config=RolloutConfig(), template=template,
         enable_sampling_replay=True)
     assert calls[-1]['engine_args']['enable_sampling_replay'] is True
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template, tuner_config=None)
+        model_config=model_config, rollout_config=RolloutConfig(), template=template)
     assert 'enable_sampling_replay' not in calls[-1]['engine_args']
 
     # a resource plan sizes the replica pool and stamps the elastic instance id
     plan = SimpleNamespace(sampler=SimpleNamespace(replica_count=4))
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template, tuner_config=None,
+        model_config=model_config, rollout_config=RolloutConfig(), template=template,
         resource_plan=plan)
     kw = calls[-1]
     assert kw['instance_id'] == 'adaptive-sampler' and kw['device_mesh'].data_world_size == 4
@@ -464,7 +558,7 @@ def test_build_model_torch_dtype_overrides_on_a_copy(monkeypatch, tmp_path):
     Regression anchor for `model_config = copy(model_config)` -- with the copy MODULE imported as
     `copy`, that line died with "'module' object is not callable" on every torch_dtype build.
     """
-    from swift.dev.builders import model as model_module
+    from swift.dev.builder import model as model_module
     from swift.dev.config import DistributedConfig, ModelConfig
 
     seen: Dict[str, Any] = {}
@@ -487,7 +581,7 @@ def test_build_model_torch_dtype_overrides_on_a_copy(monkeypatch, tmp_path):
 @pytest.mark.parametrize("mode", ["local", "ray"])
 @pytest.mark.parametrize("world,sp", [(2, 2), (4, 2), (4, 4)])
 def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
-    from swift.dev.builders.model import build_dp_mesh
+    from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: world))
@@ -501,7 +595,7 @@ def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
 
 @pytest.mark.parametrize("spec", ["dp1fsdp4ul1", "dp1fsdp4ul4"])
 def test_parallel_spec_rejects_mismatched_sp(spec):
-    from swift.dev.builders.model import build_dp_mesh
+    from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
     config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec=spec, fsdp='full_shard')
@@ -510,7 +604,7 @@ def test_parallel_spec_rejects_mismatched_sp(spec):
 
 
 def test_parallel_spec_accepts_matching_sp():
-    from swift.dev.builders.model import build_dp_mesh
+    from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
     config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp1fsdp4ul2', fsdp='full_shard')
@@ -521,7 +615,7 @@ def test_parallel_spec_accepts_matching_sp():
 
 @pytest.mark.parametrize("mode", ["ray", "local"])
 def test_hf_sp_loader_mesh_ownership(mode):
-    from swift.dev.builders.dataset import _twinkle_loader_layout
+    from swift.dev.builder.dataset import _twinkle_loader_layout
     from swift.dev.config import DistributedConfig
 
     mesh = SimpleNamespace(data_world_size=2)

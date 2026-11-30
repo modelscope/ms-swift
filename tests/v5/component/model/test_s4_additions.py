@@ -93,12 +93,71 @@ def test_mamba_declares_its_version_gate():
     assert get_model_loader('mamba').requires == ['transformers>=4.39.0']
 
 
-@pytest.mark.parametrize('model_type', ['deepseek', 'chatglm4'])
+@pytest.mark.parametrize('model_type', ['deepseek', 'chatglm4', 'baichuan_m1'])
 def test_remote_code_families_declare_trust_remote_code(model_type):
     """S4-08: checkpoints whose code lives beside the config declare trust_remote_code; plain
-    families stay False so a user's --trust_remote_code decision is never silently overridden."""
+    families stay False so a user's --trust_remote_code decision is never silently overridden.
+    S06-1: ``baichuan_m1`` reads its rotary embedding out of the checkpoint's own module and did not."""
     assert get_model_loader(model_type).trust_remote_code is True
     assert get_model_loader('qwen2').trust_remote_code is False
+
+
+def test_dynamic_module_loaders_declare_trust_remote_code():
+    """S06-1 (exhaustive half): every ``@register_model`` class that calls ``get_class_from_dynamic_module``
+    executes the checkpoint's own code, so it must declare ``trust_remote_code = True`` -- the base then
+    defaults the flag on for its config / processor / model loads.
+
+    Kills: a new remote-code family registered without the declaration. Reverse: delete the line from
+    ``baichuan.py`` -> the single flagged family carries ``None`` and the assertion fails.
+    """
+    import ast
+    import pathlib
+
+    import swift.dev.model.loader as loader_pkg
+
+    flagged = []
+    for path in sorted(pathlib.Path(loader_pkg.__file__).parent.glob('*.py')):
+        for cls in (n for n in ast.parse(path.read_text()).body if isinstance(n, ast.ClassDef)):
+            registered = any(
+                isinstance(d, ast.Name) and d.id == 'register_model'
+                or isinstance(d, ast.Attribute) and d.attr == 'register_model' for d in cls.decorator_list)
+            # ``get_class_from_dynamic_module(...)`` however it is spelled: a bare name, or ``transformers.``/
+            # ``swift.dev.utils.`` in front of it
+            uses_dynamic_module = any(
+                isinstance(n, ast.Call) and (
+                    isinstance(n.func, ast.Name) and n.func.id == 'get_class_from_dynamic_module'
+                    or isinstance(n.func, ast.Attribute) and n.func.attr == 'get_class_from_dynamic_module')
+                for n in ast.walk(cls))
+            if not (registered and uses_dynamic_module):
+                continue
+            declared = [
+                n.value.value if isinstance(n.value, ast.Constant) else getattr(n.value, 'value', None)
+                for n in cls.body if isinstance(n, ast.Assign)
+                and any(isinstance(t, ast.Name) and t.id == 'trust_remote_code' for t in n.targets)]
+            flagged.append((path.stem, cls.name, declared[0] if declared else None))
+    assert flagged, 'no loader loads remote code dynamically any more: this test lost its subject'
+    assert ('baichuan', 'BaichuanM1Loader', True) in flagged, flagged
+    assert all(trust is True for *_, trust in flagged), flagged
+
+
+@pytest.mark.parametrize(('model_type', 'expected'), [('qwen2', None), ('deepseek', True)])
+def test_sampler_trust_remote_code_follows_only_a_declaring_loader(monkeypatch, model_type, expected):
+    """20-F-2: a loader that declares trust_remote_code pins it True on every engine; a loader that
+    does not leaves the key out, so each engine keeps its own default (VLLM True, transformers
+    False) instead of being fed the loader's class default False."""
+    from swift.dev.builder.sampler import build_sampler
+    from swift.dev.config import ModelConfig
+
+    captured = {}
+
+    class Sampler:
+
+        def __init__(self, model, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr('twinkle.sampler.TransformersSampler', Sampler)
+    build_sampler(ModelConfig(model='m', model_type=model_type), backend='transformers')
+    assert captured['engine_args'].get('trust_remote_code') is expected
 
 
 # --- S4-07: telechat copies special-token ids onto the processor ------------------------------
@@ -141,7 +200,7 @@ def test_set_load_kwarg_rejects_disagreement():
     """S4-13: the load-kwargs seam -- a set value lands, None is a no-op (the default never
     overwrites a user's model_kwargs), and a DISAGREEMENT with model_kwargs is refused rather than
     silently last-wins (the seam max_memory/attn_implementation/torch_dtype all flow through)."""
-    from swift.dev.builders.model import _set_load_kwarg
+    from swift.dev.builder.model import _set_load_kwarg
 
     kwargs: dict = {}
     _set_load_kwarg(kwargs, 'max_memory', {0: '10GiB'})
@@ -168,7 +227,7 @@ def test_rope_scaling_name_maps_to_type_dict():
     is refused with the supported set (both forms end on the config)."""
     from transformers import Qwen2Config
 
-    from swift.dev.builders.model import _build_hf_config
+    from swift.dev.builder.model import _build_hf_config
     from swift.dev.config import ModelConfig
 
     base = Qwen2Config(max_position_embeddings=512)
@@ -222,13 +281,13 @@ def test_sentence_transformers_backend_satisfies_the_trainable_protocol():
 
 
 def test_mixed_precision_follows_torch_dtype():
-    """S4-27: _mixed_precision_for is the single source both backends read -- bf16 stays bf16,
+    """S4-27: mixed_precision_for is the single source both backends read -- bf16 stays bf16,
     fp16 stays fp16, and an unset dtype derives the autocast default bf16."""
-    from swift.dev.builders.model import _mixed_precision_for
+    from swift.dev.utils.naming import mixed_precision_for
 
-    assert _mixed_precision_for('bfloat16') == 'bf16'
-    assert _mixed_precision_for('float16') == 'fp16'
-    assert _mixed_precision_for(None) == 'bf16'  # the unset default
+    assert mixed_precision_for('bfloat16') == 'bf16'
+    assert mixed_precision_for('float16') == 'fp16'
+    assert mixed_precision_for(None) == 'bf16'  # the unset default
 
 
 # --- adapter init / targeting (S4-29 / S4-30 / S4-31 / S4-33) ----------------------------------
@@ -237,7 +296,7 @@ def test_mixed_precision_follows_torch_dtype():
 def test_all_linear_single_element_folds_to_the_bare_string():
     """S4-29: ['all-linear'] folds to 'all-linear' -- peft accepts the bare string but a 1-element
     list is a different (regex-list) meaning, so the fold is semantic, not cosmetic."""
-    from swift.dev.builders.adapter import _resolve_target_modules
+    from swift.dev.builder.adapter import _resolve_target_modules
 
     assert _resolve_target_modules(__import__('swift.dev.config', fromlist=['TunerConfig']).TunerConfig(
         target_modules=['all-linear'])) == 'all-linear'
@@ -245,7 +304,7 @@ def test_all_linear_single_element_folds_to_the_bare_string():
 
 def test_init_weights_string_parsing():
     """S4-30: 'true'/'false' become peft's bool; the named strategies pass through verbatim."""
-    from swift.dev.builders.adapter import _resolve_init_weights
+    from swift.dev.builder.adapter import _resolve_init_weights
     from swift.dev.config import TunerConfig
 
     assert _resolve_init_weights(TunerConfig(init_weights='true')) is True
@@ -261,7 +320,7 @@ def test_init_weights_string_parsing():
 def test_is_base_modifying_init_table(name, expected):
     """S4-31: exactly the strategies that read/rewrite the base weight at injection -- they make
     the adapter fit only the RESIDUAL base it produced, so merge/save must route them apart."""
-    from swift.dev.builders.adapter import is_base_modifying_init
+    from swift.dev.builder.adapter import is_base_modifying_init
 
     assert is_base_modifying_init(name) is expected, name
 
@@ -269,7 +328,7 @@ def test_is_base_modifying_init_table(name, expected):
 def test_trainable_tokens_requires_indices():
     """S4-33: trainable_tokens without indices is refused (peft would silently target nothing);
     with indices the config carries them and infers the embedding module."""
-    from swift.dev.builders.adapter import _build_adapter_config
+    from swift.dev.builder.adapter import _build_adapter_config
     from swift.dev.config import TunerConfig
 
     with pytest.raises(ValueError, match='requires trainable_token_indices'):

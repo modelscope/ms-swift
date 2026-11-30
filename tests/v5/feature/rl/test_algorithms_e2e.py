@@ -21,7 +21,7 @@ import os
 import pytest
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
-from twinkle.data_format import last_assistant_text
+from twinkle.data_format import ground_truth, last_assistant_text
 
 _LN2 = math.log(2.0)
 
@@ -235,6 +235,9 @@ def test_gkd_e2e_separate_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, t
         max_steps=2,
         rlhf_over={'teacher_model': [tiny_qwen2_5_teacher], 'lmbda': 1.0},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+sampler share one card, teacher on its own) must now pin colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'gkd', max_loss=20.0)
@@ -300,6 +303,9 @@ def test_mopd_e2e_multi_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, tiny_qwen2_5
             'lmbda': 1.0,
         },
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+sampler share one card, the K teachers on their own shared group) pins colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'mopd', max_loss=20.0)
@@ -334,12 +340,15 @@ def test_ppo_e2e_policy_and_value_atomic(tiny_qwen2_5, rl_data, tmp_path, assert
         reward_over={'orm': [tiny_qwen2_5], 'orm_model_type': ['qwen2'], 'orm_task_type': ['seq_cls']},
         rlhf_over={'num_generations': 2},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+critic+sampler share one card, the frozen RM on its own group) pins colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
     assert_rl_trained(
         history, configs, 'ppo', max_loss=50.0, require_keys=('train/total_reward', 'value_loss'))
     # Atomic policy+value: the critic is saved under checkpoint-final/value_model alongside the policy
-    # adapter, so a resume can step-align them (run_ppo.resume rejects mismatched step counts).
+    # adapter, so a resume can step-align them (run_policy.resume rejects mismatched step counts).
     value_dir = os.path.join(configs['checkpoint_config'].output_dir, 'checkpoint-final', 'value_model')
     assert os.path.isdir(value_dir), f'ppo: no value_model subdir under checkpoint-final ({value_dir})'
     assert any(f.endswith('.safetensors') for f in os.listdir(value_dir)), \
@@ -425,7 +434,10 @@ def test_grpo_multi_reward_channel_rule_plus_scalar_rm(tiny_qwen2_5, rl_data, tm
             'orm_model_type': ['qwen2'],
             'orm_task_type': ['seq_cls'],
         },
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16})
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+sampler share one card, the scalar RM on its own reward_0 group) pins colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'})
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'grpo', max_loss=50.0,
                       require_keys=('train/approx_kl', 'train/clip_ratio'))
@@ -445,7 +457,7 @@ def test_grpo_dynamic_sample_regenerates_zero_variance_groups(tiny_qwen2_5, rl_d
                                                                assert_rl_trained):
     """S7-23: ``dynamic_sample`` regenerates a zero-variance group on the same prompt, bounded by the cap.
 
-    ``run_grpo``'s fixed-batch branch regenerates each group whose weighted-reward variance is <= 0 (its GRPO
+    ``run_policy``'s fixed-batch branch regenerates each group whose weighted-reward variance is <= 0 (its GRPO
     advantage is degenerate) up to ``max_resample_times`` times, then KEEPS the last try -- the cap-accept is
     intentional behaviour, not a failure. ORACLE (driver-observable via a tally file): the ORM rule is a
     CONSTANT, so EVERY group stays at variance 0 no matter what the sampler redraws -- each group therefore
@@ -456,7 +468,7 @@ def test_grpo_dynamic_sample_regenerates_zero_variance_groups(tiny_qwen2_5, rl_d
     asserted from below (>= 5) so multi-worker dispatch fan-out cannot make it vacuously pass -- while a
     silently-dead regen loop leaves the tally at ~1 and trips it. ``lora=False`` on the post-condition:
     the cap-accepted constant reward makes every advantage 0, so ``lora_B`` legitimately stays zero here.
-    Reverse-verify: disable the regen branch in ``run_grpo`` -> the tally collapses to the initial call ->
+    Reverse-verify: disable the regen branch in ``run_policy`` -> the tally collapses to the initial call ->
     red; restore -> green.
     """
     tally = tmp_path / 'score_calls.txt'
@@ -504,7 +516,8 @@ def test_grpo_prm_channel_fuses_process_rewards(tiny_qwen2_5, rl_data, tmp_path,
     PRM lane died anywhere -- no ``prm_scorer`` resolved, ``score_group_prm`` never called, ``prm_process``
     never landed, or the fuse skipped -- the folded reward collapses to the constant, every group's std is 0,
     and ``lora_B`` stays 0 (red). Reverse-verify: neuter the ``sample.prm_process = ref`` landing in
-    ``run_grpo._score_group`` -> the fuse is skipped (``prm_process is None``) -> constant-only advantage ->
+    the inferencer's ``_score_group`` (``swift.dev.recipe.infer.inferencer``) -> the fuse is skipped
+    (``prm_process is None``) -> constant-only advantage ->
     ``lora_B`` zero -> red; restore -> green. (The 'turn' scorer form needs a multi-turn rollout and is
     carried by the multi-turn tools e2e S7-46, not here.)
     """
@@ -588,7 +601,10 @@ def test_grpo_teacher_independent_frozen_places_own_group(tiny_qwen2_5, tiny_qwe
         out_dir=str(tmp_path / 'out_teacher_b'), max_steps=2,
         rlhf_over={'num_generations': 4, 'teacher_model': [tiny_qwen2_5_teacher]},
         reward_over={'orm': [_varied_content_reward]},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16})
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+sampler share one card, the distinct teacher on its own group) pins colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'})
     history = run_rl(configs)
     rl_cfg = configs['rl_config']
     assert rl_cfg.teacher_model == [tiny_qwen2_5_teacher] and not rl_cfg._teacher_use_disable_adapter, (
@@ -610,7 +626,7 @@ def test_grpo_teacher_privileged_prompt_policy_self_grades(tiny_qwen2_5, rl_data
     """S7-12 form C: a ``teacher_prompt`` column with NO dedicated teacher -> the policy self-grades.
 
     The third resolution: with no ``teacher_model`` but a per-row ``teacher_prompt`` extra (the OPSD shape),
-    ``run_grpo``'s teacher lane uses the POLICY itself (``t_model, t_disable = cluster.model, False``) over
+    ``run_policy``'s teacher lane uses the POLICY itself (no dedicated teacher -> ``model = resources.model``) over
     ``privileged_features`` -- the SAME response re-encoded from the privileged view (the first user turn
     carrying the hint), so the teacher logps grade the student's answer hint-augmented. ORACLE: the ORM rule
     runs inside the remote score worker on ROW dicts that are ``messages`` PLUS the sample's extras, so it
@@ -618,14 +634,21 @@ def test_grpo_teacher_privileged_prompt_policy_self_grades(tiny_qwen2_5, rl_data
     prompt_extras -> rollout -> sample.extra -> scoring-rows plumbing end to end (a dropped extra anywhere
     on that chain leaves the tally without it and trips the assert). Plus: no teacher DeviceGroup (the
     policy grades itself, nothing is placed) and green training. Reverse-verify: force ``extras = None`` at
-    the rollout call in ``run_grpo`` -> the rows lose the column -> the tally goes red; restore -> green.
+    the rollout call in ``run_policy`` -> the rows lose the column -> the tally goes red; restore -> green.
     """
     tally = tmp_path / 'teacher_prompt_rows.txt'
 
     def _tallying_varied_reward(trajectories, **kwargs):
-        """A content-varied ORM that records whether every row in the batch carries teacher_prompt."""
+        """A content-varied ORM that records whether every row in the batch carries teacher_prompt.
+
+        6d82dd8ac packs the non-prompt dataset columns (teacher_prompt included) into the row's
+        ``user_data`` (build_prompt_dataloader's documented row contract: "A reward reads it with
+        twinkle.data_format.ground_truth(row, key)"); the flat column no longer rides the trajectory.
+        ground_truth is the official reader (packed user_data first, flat column second), so the
+        plumbing oracle is unchanged -- a dropped extra anywhere still leaves the tally without it.
+        """
         with open(tally, 'a', encoding='utf-8') as f:
-            f.write(f"{int(all(isinstance(t, dict) and t.get('teacher_prompt') for t in trajectories))}\n")
+            f.write(f"{int(all(isinstance(t, dict) and ground_truth(t, 'teacher_prompt') for t in trajectories))}\n")
         return [float(sum(ord(ch) for ch in last_assistant_text(completion)) % 11) / 11.0
                 for completion in trajectories]
 
@@ -715,7 +738,7 @@ def test_grpo_rlsd_without_teacher_signal_refused(tiny_qwen2_5, rl_data, tmp_pat
 def test_grpo_chord_sft_mixed_training(tiny_qwen2_5, rl_data, write_jsonl, tmp_path, assert_rl_trained):
     """S7-43: CHORD mixes a supervised SFT RPC into the GRPO step, weighted by the mu schedule.
 
-    ``run_grpo`` builds ``chord_fn`` (cycling defensive copies of the encoded ``chord_sft_dataset`` rows) and
+    ``run_policy`` builds ``chord_fn`` (cycling defensive copies of the encoded ``chord_sft_dataset`` rows) and
     each optimizer step becomes a DUAL RPC on one gradient: ``forward_backward(loss_key='grpo',
     loss_weight=1-mu, finalize_gradients=False)`` then ``forward_backward(inputs=chord_fn(), kind='sft',
     loss_key='sft', loss_weight=mu, finalize_gradients=True)`` -- weights sum to 1 so only the second RPC
@@ -849,14 +872,14 @@ def test_grpo_sync_ref_model_ema_full_param(tiny_qwen2_5, rl_data, tmp_path, ass
 
     The chain: validate requires beta>0 with sync_ref_model; process folds ``ref_model`` to the policy
     checkpoint for a full-param run; assembly builds the reference as a distinct frozen model on its own
-    REF_GROUP; ``run_grpo`` then constructs ``CheckpointEngineManager(mode='standalone')`` and calls
+    REF_GROUP; ``run_policy`` then constructs ``CheckpointEngineManager(mode='standalone')`` and calls
     ``sync_ema(ref_model_mixup_alpha)`` every ``ref_model_sync_steps`` from the DRIVER loop. ORACLE: the
     manager is a driver-side local object, so a class-level monkeypatch wrapping (not replacing) sync_ema
     both COUNTS the calls (proving the manager was built and the schedule fired) and delegates to the
     real method -- so the genuine paired 2-rank NCCL EMA machinery (prepare/init/send/receive+blend/
     finalize) is exercised end to end, not stubbed. The recorded alpha must equal ref_model_mixup_alpha,
     and the run must train green (full-param: ``lora=False``, GRPO surrogate telemetry present).
-    Reverse-verify: neuter the ema_manager construction branch in run_grpo -> spy count 0 -> red.
+    Reverse-verify: neuter the ema_manager construction branch in run_policy -> spy count 0 -> red.
     """
     from twinkle.checkpoint_engine import CheckpointEngineManager
 
@@ -878,7 +901,10 @@ def test_grpo_sync_ref_model_ema_full_param(tiny_qwen2_5, rl_data, tmp_path, ass
         rlhf_over={'num_generations': 4, 'beta': 5.0, 'calculate_KL': True,
                    'sync_ref_model': True, 'ref_model_sync_steps': 1, 'ref_model_mixup_alpha': 0.9},
         reward_over={'orm': [_varied_content_reward]},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16})
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        # e589e02d0 flipped the CLI default sampler_mode colocate->disaggregated; this 2-card design
+        # (policy+sampler share one card, the full-param reference on its own REF_GROUP) pins colocate explicitly.
+        rollout_over={'sampler_mode': 'colocate'})
     history = run_rl(configs)
     assert calls, (
         'sync_ref_model=True with beta>0 must construct the EMA manager (reference built as a distinct '

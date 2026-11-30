@@ -7,9 +7,39 @@ from twinkle.processor import InputProcessor as TwinkleInputProcessor
 
 from swift.dev.data_format import VISION_DUMMY_FLAG, InputFeature
 from swift.dev.template.conventions import is_bookkeeping_key, model_payload_keys
+from swift.dev.utils.naming import mixed_precision_for, resolve_megatron_attn_backend
 
 # Private per-row slot carrying a row's model-specific payload past twinkle's text stages to collate_fn.
 _MEDIA_SLOT = "_media"
+
+
+def get_sequence_padding_to(tp_size: int, sequence_parallel: bool, cp_size: int, attention_backend_name: Optional[str],
+                            fp8_format=None, fp4_format=None, fp8_recipe: Optional[str] = None) -> Optional[int]:
+    """Sequence-length alignment the kernels require (legacy ``get_padding_to``, args -> params).
+
+    Single source of truth shared by the training data path (``InputProcessor``'s ``seq_align_to``)
+    and the weight converter's repartition collation. TE's fp8 GEMM asserts the token dimension is
+    a multiple of 8 and Megatron's fp8 alignment is 16 (delayed/tensorwise), 32 (mxfp8) or 128
+    (blockwise); every micro-batch's token count must reach it.
+    """
+    padding_to = None
+    if tp_size > 1 and sequence_parallel:
+        padding_to = tp_size
+    if cp_size > 1:
+        padding_to = (padding_to or 1) * cp_size
+    origin_padding_to = padding_to
+    if fp8_recipe == 'blockwise':
+        padding_to = (padding_to or 1) * 128
+    elif fp8_recipe == 'mxfp8':
+        # MXFP8 uses a block size of 32. Under sequence parallel, the sequence is split across
+        # TP ranks, so each per-rank shard (seq_len / TP) must itself be divisible by 32. Pad the
+        # total length to TP * 32 to guarantee this.
+        padding_to = (padding_to or 1) * 32
+    elif fp8_format is not None or fp4_format is not None:
+        padding_to = (padding_to or 1) * 16
+    if attention_backend_name == 'fused':
+        padding_to = max(padding_to or 1, ((origin_padding_to) or 1) * 64)
+    return padding_to
 
 
 def processor_kwargs(template: Any) -> Dict[str, Any]:
@@ -26,6 +56,55 @@ def processor_kwargs(template: Any) -> Dict[str, Any]:
     return kwargs
 
 
+def processor_cp_size(distributed_config) -> int:
+    """The policy's context-parallel width for token padding: explicit knob or parallel_spec."""
+    cp_size = distributed_config.context_parallel_size
+    if distributed_config.parallel_spec:
+        from twinkle import DeviceMesh
+        cp_size = max(cp_size, DeviceMesh.parse_spec(distributed_config.parallel_spec).get('cp_size', 1) or 1)
+    return cp_size
+
+
+def fp8_seq_align_option(model_config, distributed_config) -> Optional[int]:
+    """The processor's fp8/fp4 token-dimension alignment (legacy ``get_padding_to`` on the data path).
+
+    None when fp8/fp4 is off or the backend is not megatron, so bf16 runs keep twinkle's padding
+    untouched.
+    """
+    if distributed_config.backend != 'megatron':
+        return None
+    if model_config.fp8_format is None and model_config.fp4_format is None:
+        return None
+    attn_backend = resolve_megatron_attn_backend(
+        model_config.attn_impl, mixed_precision=mixed_precision_for(model_config.torch_dtype))
+    seq_align_to = get_sequence_padding_to(
+        distributed_config.tensor_model_parallel_size,
+        distributed_config.sequence_parallel,
+        processor_cp_size(distributed_config),
+        attn_backend.name,
+        fp8_format=model_config.fp8_format,
+        fp4_format=model_config.fp4_format,
+        fp8_recipe=model_config.fp8_recipe)
+    return seq_align_to if seq_align_to and seq_align_to > 1 else None
+
+
+def input_processor_kwargs(template, template_config, distributed_config, model_config) -> Dict[str, Any]:
+    """Every ``set_processor(InputProcessor, ...)`` option of a model that trains on this process's rows.
+
+    ``seq_align_to`` pads each micro-batch's token columns to the kernel alignment fp8/fp4 and
+    sequence parallel require; every local recipe and auxiliary model goes through here so none of
+    them misses it.
+    """
+    kwargs = processor_kwargs(template)
+    kwargs["padding_free"] = template_config.padding_free
+    # The collator must pad on the same side as the Template (builders/template.py forwards
+    # padding_side to it), or a training-time --padding_side left reaches the Template only.
+    kwargs["padding_side"] = template_config.padding_side
+    kwargs["cp_partition_mode"] = distributed_config.cp_partition_mode
+    kwargs["seq_align_to"] = fp8_seq_align_option(model_config, distributed_config)
+    return kwargs
+
+
 class InputProcessor(TwinkleInputProcessor):
     """twinkle's text processor plus the template family's existing media hook.
 
@@ -38,6 +117,9 @@ class InputProcessor(TwinkleInputProcessor):
     # Zero-padded text fields absent from twinkle's CP field lists (not media payloads).
     _EXTRA_SEQUENCE_FIELDS = ("replay_mask", "token_type_ids")
     _MODEL_CONTROL_FIELDS = (VISION_DUMMY_FLAG,)
+    # Token columns twinkle's ``pad_cp`` right-pads to the sequence alignment: its CP field list
+    # plus the dev extra zero-padded fields, so one pass pads both.
+    _SEQ_ALIGN_FIELDS = TwinkleInputProcessor._SEQ_ALIGN_FIELDS + _EXTRA_SEQUENCE_FIELDS
 
     def __init__(
         self,
@@ -97,7 +179,8 @@ class InputProcessor(TwinkleInputProcessor):
         inputs = self._flatten_group_rows(inputs)
         rows = []
         for feat in inputs:
-            row = {k: v for k, v in feat.items() if v is not None and not is_bookkeeping_key(k)}
+            metadata = set(feat.get('_trajectory_columns', ()))
+            row = {k: v for k, v in feat.items() if v is not None and k not in metadata and not is_bookkeeping_key(k)}
             if self.template is None:
                 if row.get("position_ids") is None and row.get("input_ids") is not None:
                     row["position_ids"] = list(range(len(row["input_ids"])))
@@ -105,10 +188,10 @@ class InputProcessor(TwinkleInputProcessor):
             else:
                 self.template.prepare_row(row)
                 media = self.template.pop_media(row)
+            row = super().prepare_inputs([row], **kwargs)[0]
             if media:
                 row[_MEDIA_SLOT] = media
             rows.append(row)
-        rows = super().prepare_inputs(rows, **kwargs)
         self._fill_optional_sequence_fields(rows)
         return rows
 
@@ -143,7 +226,8 @@ class InputProcessor(TwinkleInputProcessor):
         """
         flat: List[InputFeature] = []
         for row in rows:
-            row = dict(row)
+            metadata = set(row.get('_trajectory_columns', ()))
+            row = {key: value for key, value in row.items() if key not in metadata}
             # negative_<field> holds a list over negatives; split it into negative{i}_<field> scalars so
             # every candidate is addressable by a single prefix, mirroring legacy's collator.
             num_negatives = 0
@@ -183,7 +267,11 @@ class InputProcessor(TwinkleInputProcessor):
         max_negative = int(os.environ.get("MAX_NEGATIVE_SAMPLES", 7))
         flat: List[InputFeature] = []
         for row in rows:
-            row = dict(row)
+            # The marker is itself a list (of column names), so it must drop out with the columns it
+            # names: left in, it is indexed by candidate index below and overruns on any query with
+            # more candidates than the marker has entries.
+            metadata = set(row.get('_trajectory_columns', ())) | {'_trajectory_columns'}
+            row = {key: value for key, value in row.items() if key not in metadata}
             labels = list(row.pop("labels", []))
             positive_num = int(sum(labels))
             negative_num = len(labels) - positive_num
@@ -255,7 +343,14 @@ class InputProcessor(TwinkleInputProcessor):
         mid-group orphans anchors/negatives, and InfoNCE's ``nonzero(labels)`` parse then builds ragged
         groups that index past the doc bank (defect124). Ride twinkle's generic ``micro_batch_plan`` seam
         so each group-intact micro-batch collates independently.
+
+        An externally agreed plan (the megatron backend's cross-DP micro-batch-count equalization for
+        packed batches) already mirrors twinkle's plan-branch split; use it verbatim so the media
+        grouping below matches the collated outputs.
         """
+        plan = kwargs.get('micro_batch_plan')
+        if plan is not None:
+            return plan
         if self._task_type in self._EMBEDDING_TASK_TYPES and micro_batch_size is not None:
             groups = self._embedding_micro_batch_plan(inputs, micro_batch_size)
             kwargs['micro_batch_plan'] = groups
@@ -314,7 +409,7 @@ class InputProcessor(TwinkleInputProcessor):
         return results
 
     def _process_extra_sequence_fields(self, inputs, process, **kwargs):
-        """Reuse completion-mask CP padding/splitting for identically aligned zero-padded fields."""
+        """Reuse completion-mask CP splitting for identically aligned zero-padded fields."""
         slots = [
             (i, key) for i, row in enumerate(inputs) for key in self._EXTRA_SEQUENCE_FIELDS if row.get(key) is not None
         ]
@@ -333,9 +428,6 @@ class InputProcessor(TwinkleInputProcessor):
         for (index, key), mask in zip(slots, transformed):
             results[index][key] = mask["completion_mask"]
         return results
-
-    def pad_cp(self, inputs, **kwargs):
-        return self._process_extra_sequence_fields(inputs, super().pad_cp, **kwargs)
 
     def split_cp(self, inputs, **kwargs):
         return self._process_extra_sequence_fields(inputs, super().split_cp, **kwargs)

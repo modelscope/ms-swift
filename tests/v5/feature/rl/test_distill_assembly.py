@@ -18,7 +18,16 @@ the disable-adapter form.
 """
 import pytest
 
-from swift.dev.config import ModelConfig, RLConfig, TunerConfig, DistributedConfig
+from swift.dev.config import (
+    DatasetConfig,
+    DistributedConfig,
+    ModelConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import DISTILL_SIGNALS, _build_teachers, distill_group_requests
 
 # --- row 11: signal forms ---------------------------------------------------------------------
@@ -54,7 +63,7 @@ def test_distill_group_requests_plans_groups_per_teacher_shape(rl_type, extra, e
 
 def _stub_teachers(monkeypatch):
     """Capture build_ref_model calls; return a per-call sentinel instead of a Ray actor."""
-    import swift.dev.builders
+    import swift.dev.builder
 
     calls = []
 
@@ -62,23 +71,31 @@ def _stub_teachers(monkeypatch):
         calls.append(kwargs)
         return f"ref[{kwargs['model_id']}#{kwargs['instance_id'] if 'instance_id' in kwargs else ''}]"
 
-    monkeypatch.setattr(swift.dev.builders, 'build_ref_model', fake_build_ref_model)
+    monkeypatch.setattr(swift.dev.builder, 'build_ref_model', fake_build_ref_model)
     return calls
 
 
 def _build(rl_config, model='POLICY', tuner='lora'):
+    # 7ba131edd unified the policy/offline recipe layer: _build_teachers now takes ONE RecipeConfigs
+    # dataclass (configs.model / configs.rl / configs.tuner / configs.distributed) instead of the
+    # per-config keyword prefix. The decision logic, build_ref_model kwargs and guard messages are
+    # unchanged, so every assertion below still pins the same contract.
+    configs = RecipeConfigs(
+        model=ModelConfig(model='student'),
+        template=TemplateConfig(),
+        dataset=DatasetConfig(),
+        train=TrainConfig(),
+        # _build_teachers reads configs.distributed unconditionally: every production caller passes
+        # a real config, and the GKD offload branch reads .mode to refuse the combination with
+        # mode='remote'. The default (mode='local') is the non-remote path these cases are about.
+        distributed=DistributedConfig(),
+        tuner=(TunerConfig(tuner=tuner) if tuner else None),
+        rl=rl_config,
+    )
     return _build_teachers(
+        configs,
         model=model,
-        model_config=ModelConfig(model='student'),
         template=None,
-        rl_config=rl_config,
-        tuner_config=(TunerConfig(tuner=tuner) if tuner else None),
-        # _build_teachers declares distributed_config as a required DistributedConfig, not an
-        # Optional one: every production caller passes a real config, and the GKD offload branch
-        # reads .mode to refuse the combination with mode='remote'. Passing None here would only
-        # exercise an AttributeError, so the helper supplies the default (mode='local'), which is
-        # the non-remote path these cases are about.
-        distributed_config=DistributedConfig(),
         signal=DISTILL_SIGNALS[rl_config.rl_type],
         auxiliary_meshes=None,
     )
@@ -111,7 +128,7 @@ def test_build_teachers_separate_frozen_teacher_passes_spec_and_adapters(monkeyp
         teacher_model_revision='v1',
     )
     teachers, options = _build(cfg)
-    assert len(calls) == 1 and teachers == [f"ref[teacher-id#]"]
+    assert len(calls) == 1 and teachers == ["ref[teacher-id#]"]
     call = calls[0]
     assert call['name'] == 'teacher' and call['model_id'] == 'teacher-id'
     assert call['adapters'] == ('ad1', ) and call['parallel_spec'] == 'tp2'
@@ -122,7 +139,7 @@ def test_build_teachers_separate_frozen_teacher_passes_spec_and_adapters(monkeyp
 
 def test_build_teachers_gkd_offload_moves_teacher_to_cpu(monkeypatch):
     """offload_teacher_model (GKD-only) parks the frozen teacher on CPU between forwards."""
-    import swift.dev.builders
+    import swift.dev.builder
 
     offloaded = []
 
@@ -131,7 +148,7 @@ def test_build_teachers_gkd_offload_moves_teacher_to_cpu(monkeypatch):
         def offload_to_cpu(self):
             offloaded.append(self)
 
-    monkeypatch.setattr(swift.dev.builders, 'build_ref_model', lambda **kw: _Ref())
+    monkeypatch.setattr(swift.dev.builder, 'build_ref_model', lambda **kw: _Ref())
     teachers, options = _build(RLConfig(rl_type='gkd', teacher_model=['t'], offload_teacher_model=True))
     assert options == {'offload': True}
     assert offloaded == teachers, 'the built teacher must be the one offloaded'
@@ -176,8 +193,15 @@ def test_distill_worker_init_avoids_infra_reserved_placements_kwarg():
 
     from swift.dev.recipe.distill.worker import DistillWorker
 
-    reserved = set(inspect.signature(RayHelper.create_workers).parameters) - {
-        'cls', 'group', 'execute', 'args', 'kwargs'
+    # twinkle 58b2b979 ("ray-boundary plan batch") split create_workers into a public rollback wrapper
+    # ``create_workers(*args, creation_timeout=None, **kwargs)`` delegating to ``_create_workers``, which
+    # now DECLARES the reserved constructor kwargs (instance_id / extra_torch_kwargs / max_concurrency /
+    # placements). remote_class (infra/dispatch.py) still pops only instance_id/remote_group/
+    # extra_torch_kwargs before forwarding, so a domain ``placements`` kwarg still reaches
+    # _create_workers as ray placement dicts -- the crash this guards is unchanged. Read the reserved
+    # set off the method that actually declares it (_create_workers), not the *args/**kwargs wrapper.
+    reserved = set(inspect.signature(RayHelper._create_workers).parameters) - {
+        'worker_cls', 'group', 'execute', 'args', 'kwargs'
     }
     assert 'placements' in reserved, 'infra contract changed: re-derive the reserved-kwarg guard'
     init_params = set(inspect.signature(DistillWorker.__init__).parameters)

@@ -47,8 +47,9 @@ from tests.v5.infer.conftest import write_cache_file
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _REPO = Path(__file__).resolve().parents[3]
-CUSTOM_PLUGINS = _REPO / 'examples' / 'infer' / 'code' / 'custom_plugins.py'
-CUSTOM_SAMPLER = _REPO / 'examples' / 'infer' / 'code' / 'custom_sampler.py'
+# 1a1d516e7 split examples into examples/v5, then 2818563be renamed infer/code -> infer/plugin.
+CUSTOM_PLUGINS = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_plugins.py'
+CUSTOM_SAMPLER = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_sampler.py'
 
 # The three prompts ``demo_synthetic``'s DatasetLoader synthesises (custom_plugins.py). The loader's rows
 # come back shuffled, so tests compare them as a set and key caches by prompt, never by position.
@@ -166,7 +167,7 @@ def test_reward_name_is_unresolvable_without_the_plugin_file():
     import subprocess
     import sys
 
-    custom_tools = _REPO / 'examples' / 'infer' / 'code' / 'custom_tools.py'
+    custom_tools = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_tools.py'
     script = (
         'from swift.dev.utils.plugin import PluginRegistry;'
         'from swift.dev.config import PluginConfig;'
@@ -205,7 +206,7 @@ def test_template_plugin_builds_and_is_tool_capable(example_plugins, tokenizer_p
     TemplateMeta now declares ``agent_template='hermes'`` -- it can drive a multi-turn tool rollout (the
     example pairs it with ``--tools word_count``). Without that field ``template.agent_template`` raises, so
     this is the regression for the example's tool run."""
-    from swift.dev.builders.template import build_template
+    from swift.dev.builder.template import build_template
 
     template = build_template(TemplateConfig(template='demo_chatml', max_length=2048), tokenizer_processor)
     encoded = template.encode({'messages': [{'role': 'user', 'content': 'hi'}]})
@@ -234,7 +235,7 @@ def test_sampler_plugin_resolves_from_its_source_file():
     it, with no built-in engine attached."""
     from twinkle.sampler import TransformersSampler
 
-    from swift.dev.builders.sampler import _resolve_sampler
+    from swift.dev.builder.sampler import _resolve_sampler
 
     cls, engine = _resolve_sampler(str(CUSTOM_SAMPLER))
     assert cls.__name__ == 'LoggingTransformersSampler'
@@ -252,13 +253,9 @@ class _ScriptedToolSampler:
     building each continuation through the REAL ``append_completion`` (whose feature the ledger
     re-checks against its own token accounting).
 
-    The reply is chosen by counting assistant turns already on the state, not by mutable sampler
-    state, because the multi-turn engine samples a group's trajectories concurrently on one shared
-    sampler. ``accepts_rollout_state`` makes the engine hand us its RolloutState (the object
-    ``append_completion`` extends); ``sample`` is declared ``_enable_continous_work`` since the
-    engine samples one trajectory per call."""
-
-    accepts_rollout_state = True
+    The reply is chosen by counting assistant turns on the complete trajectory, not mutable sampler
+    state, because the engine samples a group concurrently. ``sample`` is declared
+    ``_enable_continous_work`` since the engine samples one trajectory per call."""
 
     def __init__(self, template, call_text, answer_text):
         self.template = template
@@ -270,7 +267,7 @@ class _ScriptedToolSampler:
             states = [states]
         responses = []
         for state in states:
-            messages = getattr(state, 'messages', None) or []
+            messages = state.get('messages') or []
             turns = sum(1 for m in messages if m.get('role') == 'assistant')
             text = self.call_text if turns == 0 else self.answer_text
             tokens = self.template.tokenizer.encode(text, add_special_tokens=False)
@@ -278,7 +275,7 @@ class _ScriptedToolSampler:
             completion = self.template.append_completion(state, list(tokens))
             seq = SampledSequence(
                 stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text,
-                new_input_feature=dict(completion.state.feature))
+                new_input_feature=completion)
             responses.append(SampleResponse(sequences=[seq]))
         return responses
 
@@ -298,7 +295,7 @@ def test_tool_plugin_runs_the_real_multiturn_loop(example_plugins, tokenizer_pro
     schema into the prompt via the template's ``agent_template``, parses the model's call, the per-episode
     ``ToolManager`` dispatches into the plugin's ``_WordCount``, and the observation is fed back for the
     final answer. The trajectory's tool turn carries the real word count, proving the plugin executed."""
-    import swift.dev.builders as builders
+    import swift.dev.builder as builders
 
     prompt = {'messages': [{'role': 'user', 'content': 'How many words are in "hello there world"?'}]}
     call = _hermes_call('word_count', 'text', 'hello there world')
@@ -351,7 +348,7 @@ def test_per_channel_parallel_spec_attaches_to_the_model_slot_only(example_plugi
     which attaches the spec to the channel's reward-MODEL slot (so its DeviceGroup width / DeviceMesh derive
     from it) and leaves a rule slot model-less, where the spec is inert. Asserting both directions pins the
     per-channel routing: a rule-only ``--orm`` ignores the spec; a channel that resolves a model carries it."""
-    from swift.dev.components.infer.component import _resolve_channel
+    from swift.dev.recipe.infer.inferencer import _resolve_channel
 
     # a rule-only channel holds no model, so the spec stays inert (no spec to attach anywhere)
     plan = _resolve_channel(RewardConfig(orm=['length_bonus'],

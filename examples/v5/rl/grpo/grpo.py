@@ -1,0 +1,299 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+# STATUS: imports and call signatures verified against the live code by static resolution; not
+# smoke-run. Config values mirror the sibling .sh.
+# v5 GRPO with the whole training process exposed -- the code twin of grpo.sh.
+#
+# GRPO (Group Relative Policy Optimization): for each prompt, sample num_generations answers from a
+# vLLM sampler, score them (--orm accuracy), normalize the scores WITHIN each group into advantages
+# (no critic needed), and train the policy on the trajectories with a clipped PPO-style objective plus
+# a KL penalty against a frozen reference (beta). The sampler's weights are re-synced from the policy
+# every parameter_sync_step batches, so rollouts stay on-policy.
+#
+# THE FIVE SEGMENTS are the ones run_policy walks; here each is a call you can edit:
+#   1. prompts   -- prompt_rows_from_dataset: raw dataset rows -> prompt messages;
+#   2. devices   -- initialize_rl_devices(RecipeConfigs): validation, the template, twinkle and the
+#                   device-group plan of every actor;
+#   3. cluster   -- build_policy_objects: EVERY actor (policy model, vLLM sampler, reference, ORM
+#                   scorers, advantage estimator, weight engine) -- change which actors exist here;
+#   4. driver    -- build_prompt_dataloader + build_policy_driver: generates, scores, and hands out
+#                   whole batches;
+#   5. the loop   -- written out below. One batch goes through the three public update steps
+#                   (record_reward_metric -> prepare_policy_batch -> train_mini_batches); the weight
+#                   publication and the colocate handover around them are spelled out.
+#
+# CUSTOMISING: the loop body is ordinary code over public functions -- drop rows between
+# prepare_policy_batch and train_mini_batches, change the replay count of one batch, skip an update.
+# run_policy itself trains with PolicyUpdate(...) + fit_rollout(...): the same three steps plus EMA /
+# CHORD / routing replay / resume / throughput metrics, none of which this example needs.
+#
+# RAY MODE: mode='ray' is mandatory for online RL; nproc_per_node=2 mirrors grpo.sh (colocate: the
+# sampler time-shares the trainers' GPUs, sleeping during training and waking for rollouts).
+#
+# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/rl/grpo/grpo.py
+# Convergence signal: train/total_reward climbing (the loss wanders -- reward is the RL signal).
+
+import math
+
+from twinkle.metric import CompletionRewardMetric
+
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.builder.streaming import effective_colocate
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    GenerationConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.recipe.batching import micro_batch_config_from
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import prepare_policy_batch, record_reward_metric, train_mini_batches
+from swift.dev.recipe.utils import (
+    RolloutStepState,
+    build_save_knobs,
+    close_driver_preserving_error,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    prompt_rows_from_dataset,
+    resolve_generation_batch_size,
+    resolve_rollout_max_steps,
+    rollout_step_budget,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    stream_batch_size,
+)
+# MEASURED: not run — FAIL: FlashAttention fp32 vision bug (2026-11-24)
+
+
+def build_configs() -> RecipeConfigs:
+    """The run as typed Config objects -- the same knob values as grpo.sh."""
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+        template=TemplateConfig(
+            max_length=3072,
+            system='You are a helpful math assistant. Solve the problem step by step and put your '
+                   'final answer within \\boxed{}.'),
+        dataset=DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#5000']),
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        checkpoint=CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        generation=GenerationConfig(temperature=1.0),
+        # THE ALGORITHM KNOBS: num_generations = group size (advantage normalization happens within
+        # each group); epsilon = PPO clip range; beta = KL strength against the reference (beta>0 is
+        # what builds resources.reference); num_iterations = policy replays per rollout batch.
+        rl=RLConfig(
+            rl_type='grpo', num_generations=8, advantage_estimator='grpo',
+            epsilon=0.2, num_iterations=1, beta=0.04, max_completion_length=2048),
+        # THE ROLLOUT KNOBS: sampler_mode='colocate' shares the trainer GPUs with the sampler
+        # (sleep/wake between phases); rollout_sampler picks the engine ('vllm' or 'sglang');
+        # parameter_sync_step (default 1) = publish policy weights every N batches.
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
+        # THE REWARD CHANNELS: orm names the rule scorers ('accuracy' = MathAccuracy over the
+        # dataset's solution column); a model id here would build a frozen reward model instead.
+        reward=RewardConfig(orm=['accuracy']),
+        quantize=QuantizeConfig(),
+    )
+
+
+def main() -> None:
+    configs = build_configs()
+    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
+    checkpoint_config, reward_config = configs.checkpoint, configs.reward
+    output_dir = checkpoint_config.output_dir
+    ga = train_config.gradient_accumulation_steps
+    # The same two derivations run_policy starts with: the estimator default (ppo -> gae) and the
+    # replay count (num_iterations; PPO spells it num_ppo_epochs).
+    normalize_rl_type(rl_config)
+    repeats = policy_replay_count(rl_config)
+
+    # SEGMENT 1 -- PROMPTS: read the raw rows; the resource estimator below sizes device groups off
+    # the prompt lengths, and the prompt dataloader streams these messages to the rollout driver.
+    # ``system`` is the template's system prompt: leaving it out trains without one.
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+
+    # SEGMENT 2 -- DEVICES: validation, the template, twinkle initialize (Ray), and the device-group
+    # plan for every actor. group_requests declares what the cluster will need (policy / sampler /
+    # reference / reward models) so the planner reserves disjoint or colocated GPUs before anything
+    # is built.
+    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
+        configs, output_dir=output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs))
+
+    # BATCH GEOMETRY: one optimizer update trains train_batch_size = per_device x dp rows; a rollout
+    # batch must fill whole updates (generation_batch_size), and the step budget derives from the
+    # prompt count x group size -- the same derivation run_policy uses, kept visible.
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train_config.per_device_train_batch_size * dp
+    generation_batch_size = resolve_generation_batch_size(
+        rollout_config.generation_batch_size, num_prompts=len(prompts),
+        num_generations=rl_config.num_generations, num_iterations=repeats,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
+    colocate = effective_colocate(rollout_config, resource_plan)
+    batch_size = stream_batch_size(
+        colocate=colocate, generation_batch_size=generation_batch_size,
+        num_generations=rl_config.num_generations, train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga)
+    epochs = math.ceil(train_config.num_train_epochs)
+    budget = rollout_step_budget(
+        num_prompts=len(prompts), num_generations=rl_config.num_generations,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+        num_train_epochs=epochs, generation_batch_size=generation_batch_size, num_iterations=repeats,
+        stream_batch_rows=batch_size)
+    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='grpo-example')
+
+    # SEGMENT 3 -- THE CLUSTER: every actor GRPO trains with, built explicitly. model = the policy
+    # (Ray actors); sampler = the weight-syncable vLLM engine; reference = the frozen initial policy
+    # for the KL term (with LoRA: the policy with its adapter disabled); orm_scorers = the reward
+    # functions ('accuracy'); advantage = the estimator handle (group-relative math + KL-in-reward);
+    # engine = the checkpoint engine that publishes policy weights to the sampler.
+    resources = build_policy_objects(
+        configs, template, max_steps=max_steps, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
+
+    # SEGMENT 4 -- DATALOADER + DRIVER: the prompt stream feeds twinkle's StreamingDriver, which
+    # generates num_generations completions per prompt on the sampler, scores them with the ORM
+    # scorers, and hands out (trajectories, batch_facts) once whole batches are ready. batch_facts
+    # carries the light metadata (lengths, scores) -- the trajectories themselves stay as references.
+    dataloader = build_prompt_dataloader(
+        prompts, extras, seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
+    steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
+
+    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The reward aggregate is the
+    # RL-specific extra metric (train/total_reward is the convergence signal, not the loss); it is
+    # an iteration-level value (one per rollout batch), so its records are tagged as such.
+    reward_metric = CompletionRewardMetric()
+    state = RolloutStepState(
+        resources.model, train_config, padding_free=configs.template.padding_free,
+        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps,
+        extra_metrics_fn=reward_metric.calculate, extra_metrics_granularity='iteration')
+    save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        return save_training_step(resources.model, state.handler, name, save_knobs,
+                                  consumed_train_samples=state.global_step,
+                                  component_states={'training': {'micro_step': state.micro_step}},
+                                  is_final=is_final)
+
+    snapshot_initial_adapter(resources.model, save_knobs.initial_adapter_dir)
+
+    # SEGMENT 5 -- THE LOOP.
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    # The model's micro-batching options in one place (micro_batch_size = per_device, the order, the
+    # dynamic-batching fields): prepare_policy_batch and train_mini_batches both take this dict.
+    batching = micro_batch_config_from(train_config)
+    sync_every = rollout_config.parameter_sync_step
+    lent = False
+
+    def mark_lent() -> None:
+        nonlocal lent
+        lent = True
+
+    def sync() -> None:
+        # WEIGHT PUBLICATION: push the policy weights to the sampler. Under colocate the publication
+        # wakes the sampler and it takes the GPUs; the trainer stays offloaded until reclaim().
+        publish_policy(resources.engine, rollout_config, colocate=resources.colocate, on_lend=mark_lent)
+
+    def reclaim() -> None:
+        # COLOCATE HANDOVER: sleep the sampler (its weights and KV cache leave the GPUs) and reload
+        # the trainer for the update.
+        nonlocal lent
+        if lent:
+            reclaim_training_devices(resources.model, resources.sampler, rollout_config)
+            lent = False
+
+    batches = 0
+    state.handler.on_train_begin()
+    try:
+        try:
+            sync()  # INITIAL PUBLICATION: the sampler must start from the policy's weights (a
+            # resumed / LoRA-initialised policy differs from what the engine loaded).
+            for rows, facts in driver:
+                reclaim()
+
+                # UPDATE STEP 1 -- REWARD METRIC: fold this batch's ORM score column into the reward
+                # aggregate (orm_weights weigh the scorers; an unparseable verdict is dropped).
+                record_reward_metric(facts, orm_weights=reward_config.orm_weights, reward_metric=reward_metric)
+
+                # UPDATE STEP 2 -- SIGNAL LANES -> ADVANTAGE: the rows are split into per-rank lanes of
+                # equal token load (whole GRPO groups stay together, padded to the data-parallel width
+                # with inert dummy rows), the frozen reference scores them once with temperature-scaled
+                # logps (skipping that skews every ratio / KL term; the LoRA reference IS the policy
+                # object, read with its adapter disabled), the advantage estimator (group-relative
+                # normalization + KL-in-reward; swap advantage_estimator in RLConfig to change the
+                # math) attaches the training-target columns, and the rows come back in the caller's
+                # order with the dummy rows removed. ``lengths`` is row-aligned with ``targets``.
+                targets, lengths, _summary, _kept = prepare_policy_batch(
+                    resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
+
+                # UPDATE STEP 3 -- OPTIMIZER UPDATES: replay the batch ``repeats`` times as whole
+                # optimizer updates (train_batch_size x ga rows each, balanced across ranks, the tail
+                # that cannot fill one dropped), forward_backward + clip_grad_and_step per update.
+                # Every training signal (advantages / old_logps / ref_logps) rides the rows themselves.
+                train_mini_batches(
+                    state, rl_config, targets, lengths, train_batch_size=train_batch_size,
+                    temperature=temperature, repeats=repeats, batching_kwargs=batching, save=save)
+
+                # WEIGHT PUBLICATION: every sync_every batches, push the updated policy weights to the
+                # sampler so the next rollouts are generated by the new policy (on-policy freshness).
+                batches += 1
+                if batches % sync_every == 0 and not (state.reached_max() or state.should_stop()):
+                    sync()
+                if state.reached_max() or state.should_stop():
+                    break
+        finally:
+            # TEARDOWN in fixed order: close the driver first, then return the lent devices so the
+            # final save below finds the model resident; a cleanup error must not mask an in-flight
+            # training exception.
+            state.stream_stats = close_driver_preserving_error(driver)
+            reclaim()
+        state.handler.on_train_end()
+        save_final_checkpoint(resources.model, save, enabled=True)
+    finally:
+        # TEARDOWN: finalize_rl_resources closes the driver, the weight engine, the rollout, the
+        # models, the sampler and the tracker; the recipe's remaining actors (the frozen reference,
+        # the reward scorers, the estimator / trajectory workers) are handed to it by their close().
+        owned = (
+            ("reference", resources.reference),
+            ("advantage", resources.advantage),
+            *((f"orm_scorers[{index}]", scorer) for index, scorer in enumerate(resources.orm_scorers)),
+            ("traj_update", resources.traj_update),
+        )
+        finalize_rl_resources(
+            state, model=resources.model, sampler=resources.sampler, engine=resources.engine,
+            rollout=resources.rollout, remote_run=False, driver=driver, recipe='GRPO-example',
+            auxiliary_closers=[
+                (label, id(actor), close)
+                for label, actor in owned
+                if actor is not None and callable(close := getattr(actor, "close", None))
+            ])
+    print(f'GRPO finished: {state.global_step} optimizer steps; '
+          f'last reward={state.history[-1].get("train/total_reward") if state.history else None}')
+
+
+if __name__ == '__main__':
+    main()

@@ -483,47 +483,35 @@ class Graph:
                 raise GraphValidationError(f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
 
     def _validate_group_width(self) -> None:
-        """同 frame 内的组宽必须一致：上游（generate/driver）与消费（advantage/
-        select）各自携带 num_generations 参数，值不一致会让组完整性检查在
-        reward/估计阶段才爆炸——组宽是算法分组的事实，前移到提交期点名拒
-        绝（历史上两次事故都是漏配后静默跑到一半）。未显式配置按注册表默
-        认值参与比较；非法值留给参数校验层，不当二道法官。"""
-        producers = ('generate', 'streaming_driver')
-        consumers = ('advantage', 'select')
+        """同 frame 内声明了组宽的成员（注册项 ``group_width``：上游 generate/driver 与消费
+        advantage/select）组宽必须一致，值不一致会让组完整性检查在 reward/估计阶段才爆
+        炸——组宽是算法分组的事实，前移到提交期点名拒绝（历史上两次事故都是漏配后静默
+        跑到一半）。Graph 只读注册项的这条元信息，新增带组宽的组件只需在注册项上声明。
+        未显式配置按注册表默认值参与比较；非法值留给参数校验层，不当二道法官。"""
 
         def width(node_id: str) -> Optional[int]:
-            declared = next((p for p in self.descriptor(node_id).params
-                             if p.name == 'num_generations'), None)
+            descriptor = self.descriptor(node_id)
+            declared = next((p for p in descriptor.params if p.name == descriptor.group_width), None)
             if declared is None:
                 return None
-            raw = self._nodes[node_id].params.get('num_generations', declared.default)
+            raw = self._nodes[node_id].params.get(declared.name, declared.default)
             try:
                 return int(raw)
             except (TypeError, ValueError):
                 return None
 
         for frame in self.frames:
-            source_width: Optional[int] = None
+            seen: Optional[Tuple[str, int]] = None
             for member in frame.members:
-                if self._nodes[member].type not in producers:
-                    continue
                 value = width(member)
                 if value is None:
                     continue
-                if source_width is not None and value != source_width:
+                if seen is not None and value != seen[1]:
                     raise GraphValidationError(
-                        f'frame {frame.id}: 多个上游组宽不一致（{source_width} vs {member} 的 {value}）')
-                source_width = value
-            if source_width is None:
-                continue
-            for member in frame.members:
-                if self._nodes[member].type not in consumers:
-                    continue
-                value = width(member)
-                if value is not None and value != source_width:
-                    raise GraphValidationError(
-                        f'frame {frame.id}: {member} 的 num_generations={value} 与上游组宽 '
-                        f'{source_width} 不一致；组宽参数必须同值（改上游时同步改它）')
+                        f'frame {frame.id}: 组宽不一致（{seen[0]} 的 {seen[1]} vs {member} 的 {value}）；'
+                        '组宽参数必须同值（改上游时同步改消费侧）')
+                if seen is None:
+                    seen = (member, value)
 
     def _validate_feedback(self) -> None:
         for edge_id in self._feedback_edge_ids:
@@ -778,14 +766,21 @@ class GraphUpgrade:
         self.choices = []
         self._uses = {}
         version = self.original.get('version', 2)
-        if type(version) is not int or version not in (2, 3, 4, 5):
+        if type(version) is not int or version not in (2, 3, 4, 5, 6):
             self._issue('version', '未知版本，保留原声明并禁止运行')
             return self._result()
+        if version == 6:
+            return self._result()
         if version == 5:
+            try:
+                self._upgrade_v5_to_v6()
+            except (KeyError, TypeError, ValueError) as exc:
+                self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
         if version == 4:
             try:
                 self._upgrade_v4_to_v5()
+                self._upgrade_v5_to_v6()
             except (KeyError, TypeError, ValueError) as exc:
                 self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
@@ -793,6 +788,7 @@ class GraphUpgrade:
             try:
                 self._upgrade_v3_to_v4()
                 self._upgrade_v4_to_v5()
+                self._upgrade_v5_to_v6()
             except (KeyError, TypeError, ValueError) as exc:
                 self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
@@ -813,6 +809,7 @@ class GraphUpgrade:
             self._migrate_frames(selections)
             self._upgrade_v3_to_v4()
             self._upgrade_v4_to_v5()
+            self._upgrade_v5_to_v6()
         except (KeyError, TypeError, ValueError) as exc:
             self._issue('graph', f'旧声明无法确定迁移：{exc}')
         return self._result()
@@ -889,11 +886,11 @@ class GraphUpgrade:
             incoming = self._incoming(node['id'])
             reward_in = [edge for edge in incoming if edge['target_port'] == 'reward']
             for edge in outgoing:
-                # 评分出边改由上游评分来源直连估计器的 traj 口（源口随后统一汇成 traj）。
+                # 评分出边改由上游评分来源直连估计器的 trajectory 口（源口随后统一汇成 trajectory）。
                 if edge['target_port'] == 'reward' and len(reward_in) == 1:
                     origin = reward_in[0]
                     edge.update(source=origin['source'], source_port=origin['source_port'],
-                                 target=advantage['id'], target_port='traj')
+                                 target=advantage['id'], target_port='trajectory')
                 else:
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
@@ -912,7 +909,7 @@ class GraphUpgrade:
     _V5_FORWARD_FIELDS = ('logps', 'values', 'logits', 'embeddings')
 
     def _replay_v4_ports(self) -> None:
-        """v4 端口到 v5 契约的一次性重放：samples→traj、评分与训练目标写回
+        """v4 端口到 v5 契约的一次性重放：samples→trajectory、评分与训练目标写回
         轨迹、前向字段口汇成单一 MODEL_OUTPUT、arguments 按用途分流
         lanes/reference/teacher。无确定等价的边丢弃并记入 changes/choices。"""
         batch_rewires: Dict[str, str] = {}
@@ -923,12 +920,12 @@ class GraphUpgrade:
             drop_reason = ''
             # 源端口重放
             if st in ('streaming_driver', 'generate') and edge['source_port'] == 'samples':
-                edge['source_port'] = 'traj'
+                edge['source_port'] = 'trajectory'
                 self.changes.append({'edge': edge['id'], 'action': 'rename',
-                                     'port': 'samples', 'to': 'traj'})
+                                     'port': 'samples', 'to': 'trajectory'})
             elif st == 'score' and edge['source_port'] in ('reward', 'process'):
                 if tt == 'advantage':
-                    edge['source_port'] = 'traj'  # 具名列写回轨迹，估计器从 traj 消费
+                    edge['source_port'] = 'trajectory'  # 具名列写回轨迹，估计器从 trajectory 消费
                 else:
                     drop_reason = '评分列随轨迹交付，REWARD 出口已除名'
             elif st == 'model_forward' and edge['source_port'] in self._V5_FORWARD_FIELDS + ('topk',):
@@ -942,7 +939,7 @@ class GraphUpgrade:
                     batch_rewires[edge['target']] = edge['source']
                     drop_reason = '训练目标随轨迹交付：估计器输出直接接管训练批'
                 else:
-                    self._issue(edge['id'], '优势结果随轨迹交付：消费方改接 advantage.traj 或改用 metric 摘要')
+                    self._issue(edge['id'], '优势结果随轨迹交付：消费方改接 advantage.trajectory 或改用 metric 摘要')
                     drop_reason = '优势/returns/old_logps 列随轨迹交付'
             elif st == 'select' and edge['source_port'] == 'reward':
                 if tt == 'advantage':
@@ -955,7 +952,7 @@ class GraphUpgrade:
                 continue
             # 目标端口重放（源侧规则不改目标口，此时读到的仍是 v4 原始口）
             if tt == 'score' and edge['target_port'] == 'samples':
-                edge['target_port'] = 'traj'
+                edge['target_port'] = 'trajectory'
             elif tt == 'advantage':
                 if edge['target_port'] == 'values':
                     edge['target_port'] = 'value_out'
@@ -966,9 +963,9 @@ class GraphUpgrade:
                                          'reason': 'baseline 口在 v5 契约中不存在'})
                     continue
                 elif edge['target_port'] == 'reward' and st in ('score', 'select'):
-                    edge['target_port'] = 'traj'
-                elif edge['target_port'] == 'traj' and st in ('streaming_driver', 'generate', 'select', 'dataloader'):
-                    # v4 的补充身份口：评分/筛选链的 traj 边已接管估计器输入。
+                    edge['target_port'] = 'trajectory'
+                elif edge['target_port'] == 'trajectory' and st in ('streaming_driver', 'generate', 'select', 'dataloader'):
+                    # v4 的补充身份口：评分/筛选链的 trajectory 边已接管估计器输入。
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '估计器的轨迹口由评分/筛选链提供'})
@@ -999,10 +996,24 @@ class GraphUpgrade:
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '训练批改由优势估计链提供'})
-            self._add_edge(advantage_id, 'traj', step_id, 'batch')
+            self._add_edge(advantage_id, 'trajectory', step_id, 'batch')
+
+    _V6_PORT_RENAMES = {'traj': 'trajectory', 'scores': 'score'}
+
+    def _upgrade_v5_to_v6(self) -> None:
+        """v5 -> v6：端口名与数据结构同名，traj→trajectory、scores→score；只改边上的端口名。"""
+        for edge in self.candidate['edges']:
+            for side in ('source_port', 'target_port'):
+                old_name = edge.get(side)
+                if old_name not in self._V6_PORT_RENAMES:
+                    continue
+                edge[side] = self._V6_PORT_RENAMES[old_name]
+                self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': old_name,
+                                     'to': edge[side]})
+        self.candidate['version'] = 6
 
     def _upgrade_v4_to_v5(self) -> None:
-        """v4 -> v5：轨迹成为唯一样本载荷。samples 口改名 traj；评分与训练
+        """v4 -> v5：轨迹成为唯一样本载荷。samples 口改名 trajectory；评分与训练
         目标写回轨迹本身；前向汇成单一 MODEL_OUTPUT 出口；REWARD/SIGNAL/ADV
         包装通道随声明一起消失。折叠只在等价确定时执行——reward_shape 的
         beta/kl 收进下游估计器 kwargs；reduce 没有确定等价，保留为待确认项。"""

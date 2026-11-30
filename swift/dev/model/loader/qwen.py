@@ -304,6 +304,10 @@ class Qwen3_5Loader(Qwen3VLLoader):
     architectures = ["Qwen3_5ForConditionalGeneration"]
     template = "qwen3_5"
     requires = ["transformers>=5.0.0.dev", "qwen_vl_utils>=0.0.14", "decord"]
+    # The default SDPA path resolves to a cuDNN kernel whose bf16 backward NaNs on this family
+    # (5b698580f); the examples pin flash_attention_2. Declared here so the MoE / 3.8 subclasses,
+    # which share the attention stack, inherit it.
+    unsupported_attn_dtypes = (("sdpa", "bfloat16"), ("sdpa", None))
     models = [
         "Qwen/Qwen3.5-0.8B",
         "Qwen/Qwen3.5-2B",
@@ -358,6 +362,88 @@ class Qwen3_5MoeLoader(Qwen3_5Loader):
         "Qwen/Qwen3.6-35B-A3B",
         "Qwen/Qwen3.6-35B-A3B-FP8",
     ]
+
+
+@register_model
+class Qwen3_8Loader(Qwen3_5Loader):
+    model_type = "qwen3_8"
+    architectures = []
+    template = "qwen3_8"
+    models = ["Qwen/Qwen3.8-27B", "Qwen/Qwen3.8-27B-FP8"]
+
+
+@register_model
+class Qwen3_8MoeLoader(Qwen3_5MoeLoader):
+    model_type = "qwen3_8_moe"
+    architectures = []
+    template = "qwen3_8"
+    models = ["Qwen/Qwen3.8-2.4T-A95B", "Qwen/Qwen3.8-2.4T-A95B-FP8"]
+
+
+@register_model
+class Qwen4ExpLoader(Qwen3VLLoader):
+    model_type = "qwen4_exp"
+    model_cls = "transformers:Qwen4ExpForConditionalGeneration"
+    architectures = ["Qwen4ExpForConditionalGeneration"]
+    template = "qwen3_8"
+    requires = ["transformers>=5.16.0", "qwen_vl_utils>=0.0.14", "decord"]
+    is_moe = True
+    mcore_model_type = "qwen4_exp"
+    models = ["Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen3.8-Flash-Next-FP8"]
+
+    def process_model(self, model):
+        from ._qwen4_exp import _patch_qwen4_exp_ple_input_ids
+
+        _patch_qwen4_exp_ple_input_ids(model)
+        return model
+
+    def prepare_model_for_training(self, model, strategy):
+        import torch
+        import torch.distributed as dist
+        from peft import PeftModel
+        from twinkle.model.transformers.strategy import NativeFSDPStrategy
+
+        from ._qwen4_exp import (
+            _export_qwen4_exp_ple_ngram_cache,
+            _load_qwen4_exp_ple_ngram_from_cache,
+            _pin_qwen4_exp_ple_ngram_on_host,
+            _qwen4_exp_ple_ngram_cache_path,
+            _qwen4_exp_single_ngram_module,
+        )
+
+        if not isinstance(strategy, NativeFSDPStrategy):
+            return
+        if isinstance(model, PeftModel):
+            model = model.get_base_model()
+        config = getattr(model.config, "text_config", model.config)
+        if len(getattr(config, "ple_layer_ids", []) or []) > 1:
+            raise ValueError("Qwen4Exp FSDP2 supports at most one PLE layer.")
+        for module in model.modules():
+            if type(module).__name__ == "Qwen4ExpTextQSAIndexer" and not getattr(module, "_swift_no_grad", False):
+                module.forward = torch.no_grad()(module.forward)
+                module._swift_no_grad = True
+        table = _qwen4_exp_single_ngram_module(model)
+        if table is None or table.weight.requires_grad:
+            return
+        model_dir = self.model_info.model_dir
+        cache_path = _qwen4_exp_ple_ngram_cache_path(model_dir)
+        distributed = dist.is_available() and dist.is_initialized()
+        is_source = not distributed or strategy.is_pretrained_loading_source()
+        error = None
+        try:
+            if is_source:
+                _export_qwen4_exp_ple_ngram_cache(model, cache_path, model_dir)
+        except Exception as exc:
+            error = f'{type(exc).__name__}: {exc}'
+        if distributed:
+            errors = [None] * dist.get_world_size()
+            dist.all_gather_object(errors, error)
+            error = next((value for value in errors if value is not None), None)
+        if error is not None:
+            raise RuntimeError(f'Qwen4Exp PLE cache preparation failed: {error}')
+        if table.weight.is_meta:
+            _load_qwen4_exp_ple_ngram_from_cache(model, cache_path, model_dir)
+        _pin_qwen4_exp_ple_ngram_on_host(model)
 
 
 @register_model
@@ -1062,6 +1148,21 @@ class _QwenOmniLoader(Qwen2VLLoader):
     build a quantized base through this path.
     """
 
+    @staticmethod
+    def _omni_model_arch(aligner, generator):
+        from packaging.version import Version
+        from transformers import __version__
+
+        nested = Version(__version__) >= Version('5.23')
+        prefix = 'thinker.model' if nested else 'thinker'
+        language_model = f'{prefix}.language_model' if nested else 'thinker.model'
+        return ModelArch(
+            language_model=[language_model, 'thinker.lm_head'],
+            aligner=[f'{prefix}.{name}' for name in aligner],
+            vision_tower=[f'{prefix}.audio_tower', f'{prefix}.visual'],
+            generator=generator,
+        )
+
     def build_multimodal_graph_adapter(self, processor, config):
         return None
 
@@ -1107,12 +1208,7 @@ class Qwen2_5OmniLoader(_QwenOmniLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        return ModelArch(
-            language_model=["thinker.model", "thinker.lm_head"],
-            aligner=["thinker.audio_tower.proj", "thinker.visual.merger"],
-            vision_tower=["thinker.audio_tower", "thinker.visual"],
-            generator=["talker", "token2wav"],
-        )
+        return self._omni_model_arch(['audio_tower.proj', 'visual.merger'], ['talker', 'token2wav'])
 
 
 @register_model
@@ -1141,16 +1237,9 @@ class Qwen3OmniMoeLoader(_QwenOmniLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        return ModelArch(
-            language_model=["thinker.model", "thinker.lm_head"],
-            aligner=[
-                "thinker.audio_tower.proj1",
-                "thinker.audio_tower.proj2",
-                "thinker.visual.merger",
-                "thinker.visual.merger_list",
-            ],
-            vision_tower=["thinker.audio_tower", "thinker.visual"],
-            generator=["talker", "code2wav"],
+        return self._omni_model_arch(
+            ['audio_tower.proj1', 'audio_tower.proj2', 'visual.merger', 'visual.merger_list'],
+            ['talker', 'code2wav'],
         )
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
@@ -1170,17 +1259,20 @@ class Qwen3OmniMoeLoader(_QwenOmniLoader):
 
 @register_model
 class Qwen3ASRLoader(ModelLoader):
-    """Qwen3-ASR. ``Qwen3ASRForConditionalGeneration`` comes from the ``qwen-asr`` package, whose
-    ``auto_map`` wiring makes ``AutoModel`` resolve it once the package is imported -- hence the import
-    in ``build_config`` (legacy did the same, purely for its import side effect).
+    """Qwen3-ASR. The checkpoint is in the ``qwen-asr`` package's thinker layout, so config, processor
+    and model class all come from that package: ``build_config`` tries to import it first, and only a
+    process where it is not installed falls back to whatever transformers registered natively --
+    enough for the vLLM sampler, which reads the checkpoint itself, never for HF model loading
+    (the native class has a different sub-module layout; loading this checkpoint through it leaves
+    every weight unused, so ``resolve_model_cls`` raises ``ImportError`` instead).
 
     **The ``transformers==4.57.6`` pin is relaxed here via a narrow shim.** Root cause of the pin:
     ``modeling_qwen3_asr.py`` decorates with ``@check_model_inputs()`` (called, then applied), but
     transformers 5.x turned ``check_model_inputs`` into a bare decorator, so merely importing the
     package raises ``TypeError: check_model_inputs() missing 1 required positional argument: 'func'``.
-    ``compat_check_model_inputs`` makes the symbol accept both spellings, after which the package
-    imports cleanly and ``Qwen3ASRForConditionalGeneration`` / ``Config`` / ``Processor`` are all
-    reachable (verified on transformers 5.5.0).
+    ``ModelLoader.compat_check_model_inputs`` makes the symbol accept both spellings, after which
+    the package imports cleanly and ``Qwen3ASRForConditionalGeneration`` / ``Config`` / ``Processor``
+    are all reachable (verified on transformers 5.5.0).
 
     Caveat worth knowing before trusting a training run: the shim only restores the *calling
     convention*. In transformers 5.x ``check_model_inputs`` is what collects ``output_attentions`` /
@@ -1192,7 +1284,9 @@ class Qwen3ASRLoader(ModelLoader):
     """
 
     model_type = "qwen3_asr"
-    model_cls = "transformers:AutoModel"
+    # Declared, not probed: the only class that can load this checkpoint's weights. Resolving it
+    # on a process without the package raises ImportError before any weight is read.
+    model_cls = "qwen_asr.core.transformers_backend.modeling_qwen3_asr:Qwen3ASRForConditionalGeneration"
     architectures = ["Qwen3ASRForConditionalGeneration"]
     template = "qwen3_asr"
     requires = ["qwen-asr"]
@@ -1208,36 +1302,16 @@ class Qwen3ASRLoader(ModelLoader):
             vision_tower=["thinker.audio_tower"],
         )
 
-    @staticmethod
-    def compat_check_model_inputs():
-        """Let ``check_model_inputs`` accept the transformers 4.x ``@deco()`` spelling.
-
-        transformers 4.57 exposed a decorator *factory*; 5.x exposes a plain decorator. Third-party
-        model code written for 4.57 therefore fails at import. Wrapping the symbol so it dispatches on
-        "was I handed the function or not" keeps both spellings working. Idempotent.
-
-        Patching ``transformers.utils.generic`` alone is sufficient: on 5.5 that is the only module
-        holding the symbol (neither the package root nor ``modeling_utils`` re-exports it), and this runs
-        before ``qwen_asr`` is imported, so its ``from ... import check_model_inputs`` binds the wrapper.
-        """
-        import transformers.utils.generic as generic
-
-        origin = getattr(generic, "check_model_inputs", None)
-        if origin is None or getattr(origin, "_swift_compat", False):
-            return
-
-        def check_model_inputs(*args, **kwargs):
-            if len(args) == 1 and not kwargs and callable(args[0]):
-                return origin(args[0])  # bare @check_model_inputs
-            return lambda func: origin(func)  # @check_model_inputs(...)
-
-        check_model_inputs._swift_compat = True
-        generic.check_model_inputs = check_model_inputs
-
     def build_config(self, model_dir: str, **kwargs):
-        self.compat_check_model_inputs()
-        import qwen_asr  # noqa: F401  # registers Qwen3ASR* into the Auto* mappings
-
+        # Ordered source for config / processor / model: the package first, so its class is the one
+        # transformers resolves -- and the one ``model_cls`` names. Only a process without the
+        # package keeps the native registration (sampler setup); an HF build there fails loudly in
+        # ``resolve_model_cls`` rather than loading through the mismatched native layout.
+        try:
+            ModelLoader.compat_check_model_inputs()
+            import qwen_asr  # noqa: F401
+        except ImportError:
+            pass
         return super().build_config(model_dir, **kwargs)
 
     def process_model(self, model):
@@ -1252,21 +1326,39 @@ class Qwen3TTSLoader(ModelLoader):
     key, which ``build_config`` reproduces here (registration is idempotent per key).
 
     Real behaviour kept from legacy:
-      * twinkle's ``Qwen3TTSTrainingPatch`` -- **not** an obsolete patch but the dual-channel training
+      * Swift's ``Qwen3TTSTrainingPatch`` -- **not** an obsolete patch but the dual-channel training
         step itself: it splits ``input_ids`` into text/codec channels, sums their embeddings, injects the
         speaker embedding at codec position 6, folds in the 15 sub-talker codec embeddings, and adds a
-        sub-talker cross-entropy term on top of the talker loss. Applied from ``twinkle.patch`` (the
+        sub-talker cross-entropy term on top of the talker loss. Applied from ``swift.dev.patch`` (the
         componentized equivalent of legacy ``_patch_qwen3_tts_forward``).
       * ``speaker_encoder`` is frozen -- only the talker trains.
       * the external ``Qwen3TTSTokenizer`` (a separate checkpoint, ``tts_tokenizer_path`` env knob) is
         downloaded and attached to the processor as ``tts_tokenizer``.
       * ``get_input_embeddings`` / ``gradient_checkpointing_enable`` are delegated to ``talker``.
 
-    **Not verified: the ``qwen-tts`` package is not installed in this environment**, so neither the
-    Auto* registration nor the forward patch has been exercised on transformers 5.5. Legacy pinned
-    ``transformers<5``; that ceiling is dropped here on the same reasoning as ``qwen3_asr`` (the pin
-    guards the package, not the weights), but unlike ASR there is no import-level evidence yet. Expect
-    to need a compat shim similar to ``compat_check_model_inputs`` when the package is first installed.
+    **The ``transformers<5`` ceiling is dropped via the same narrow shim as ``qwen3_asr``.** Root cause:
+    ``qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py`` decorates with
+    ``@check_model_inputs()`` (the transformers 4.x factory spelling), but transformers 5.x turned
+    ``check_model_inputs`` into a bare decorator, so merely importing ``qwen_tts`` (whose ``__init__``
+    pulls in the tokenizer) raises ``TypeError: check_model_inputs() missing 1 required positional
+    argument: 'func'``. ``ModelLoader.compat_check_model_inputs`` makes the symbol accept both
+    spellings; it is applied before the ``qwen_tts`` imports in ``build_config`` /
+    ``build_processor`` so the package imports cleanly under transformers 5.x (verified on 5.16.1).
+
+    A second 4.x/5.x gap is bridged by ``compat_rope_init_functions``: transformers 5.x removed the
+    ``"default"`` entry from ``ROPE_INIT_FUNCTIONS`` (default RoPE is now computed inside the native
+    ``RotaryEmbedding``), but ``qwen_tts``'s vendored rotary classes (talker AND speech tokenizer)
+    still do ``ROPE_INIT_FUNCTIONS[self.rope_type]`` with ``rope_type="default"``, raising
+    ``KeyError: 'default'`` at model construction. The shim re-registers the 4.x default computation
+    when the entry is absent; it is a no-op on transformers 4.x.
+
+    Third gap, silent rather than raising: transformers 5.x materializes non-persistent buffers
+    with ``torch.empty_like`` during ``from_pretrained`` and relies on ``_init_weights`` to
+    recompute them, but ``qwen_tts``'s 4.x-era ``_init_weights`` overrides do not handle rotary
+    modules (and the tokenizer's rotary class is named ``...RotatoryEmbedding``, so even the base
+    class's ``RotaryEmbedding`` name-match misses it). ``inv_freq`` would stay uninitialized and
+    corrupt every attention. ``compat_rope_buffer_init`` wraps the vendored ``_init_weights`` to
+    recompute the 4.x rotary pattern's buffers after the package's own init.
     """
 
     model_type = "qwen3_tts"
@@ -1287,7 +1379,131 @@ class Qwen3TTSLoader(ModelLoader):
     def model_arch(self) -> ModelArch:
         return ModelArch(language_model=["talker"], generator=["speaker_encoder"])
 
+    @staticmethod
+    def compat_rope_init_functions():
+        """Restore the ``"default"`` RoPE init entry that transformers 5.x removed.
+
+        transformers 4.x shipped ``ROPE_INIT_FUNCTIONS["default"]`` (plain inv_freq =
+        theta**-arange/dim, attention_scaling 1.0); 5.x dropped it because the native
+        ``RotaryEmbedding`` computes default RoPE inline. ``qwen_tts``'s vendored rotary classes
+        (talker and 12Hz speech tokenizer) were written against 4.x and index the mapping with
+        ``rope_type="default"``, so constructing either model raises ``KeyError: 'default'``.
+        Re-registering the 4.x computation when the key is absent keeps that code working; the
+        formula is identical to 4.x's ``_compute_default_rope_parameters`` (with a fallback to the
+        5.x ``rope_parameters`` migration for theta / partial_rotary_factor). Idempotent; a no-op
+        on transformers versions that still ship the entry. Mutating the shared dict also covers
+        modules that bound ``ROPE_INIT_FUNCTIONS`` at import time.
+        """
+        import torch
+        from transformers import modeling_rope_utils as rope_utils
+
+        init_functions = rope_utils.ROPE_INIT_FUNCTIONS
+        if "default" in init_functions:
+            return
+
+        def _compute_default_rope_parameters(config, device=None, seq_len=None, **rope_kwargs):
+            rope_parameters = getattr(config, "rope_parameters", None) or {}
+            base = getattr(config, "rope_theta", None)
+            if base is None:
+                base = rope_parameters.get("rope_theta", 10000.0)
+            partial_rotary_factor = getattr(config, "partial_rotary_factor", None)
+            if partial_rotary_factor is None:
+                partial_rotary_factor = rope_parameters.get("partial_rotary_factor", 1.0)
+            head_dim = getattr(config, "head_dim", None)
+            if head_dim is None:
+                head_dim = config.hidden_size // config.num_attention_heads
+            dim = int(head_dim * partial_rotary_factor)
+            inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.int64).to(device=device, dtype=torch.float) / dim))
+            return inv_freq, 1.0
+
+        _compute_default_rope_parameters._swift_compat = True
+        init_functions["default"] = _compute_default_rope_parameters
+
+    @staticmethod
+    def compat_rope_buffer_init():
+        """Restore the vendored 4.x rotary buffers after transformers 5.x meta-device loading.
+
+        transformers 5.x initializes models on meta device, materializes non-persistent buffers
+        with ``torch.empty_like`` (they are absent from checkpoints), and expects
+        ``PreTrainedModel._init_weights`` to recompute them -- the base implementation carries a
+        ``RotaryEmbedding`` branch for exactly this. ``qwen_tts``'s ``_init_weights`` overrides
+        were written for 4.x (which kept the ``__init__``-computed buffers) and only handle
+        Linear/Embedding/norms; the tokenizer's rotary class is additionally named
+        ``Qwen3TTSTokenizerV2DecoderRotatoryEmbedding``, so the base name-match would miss it even
+        without the overrides. Result: ``inv_freq`` left uninitialized -- silent numeric
+        corruption, not an exception. Wrapping each vendored ``PreTrainedModel`` subclass's
+        ``_init_weights`` to recompute any module carrying the 4.x rotary pattern
+        (``rope_init_fn`` + ``inv_freq`` buffer) restores the ``__init__`` values exactly.
+        Idempotent; value-identical no-op on transformers 4.x.
+        """
+        import transformers
+
+        from qwen_tts.core.models import modeling_qwen3_tts
+        from qwen_tts.core.tokenizer_12hz import modeling_qwen3_tts_tokenizer_v2
+
+        for modeling_module in (modeling_qwen3_tts, modeling_qwen3_tts_tokenizer_v2):
+            for cls in vars(modeling_module).values():
+                if not (isinstance(cls, type) and issubclass(cls, transformers.PreTrainedModel)
+                        and cls.__module__ == modeling_module.__name__):
+                    continue
+                origin = cls._init_weights
+                if getattr(origin, "_swift_compat", False):
+                    continue
+
+                def _init_weights(self, module, _origin=origin):
+                    _origin(self, module)
+                    if hasattr(module, "rope_init_fn") and hasattr(module, "inv_freq"):
+                        inv_freq, attention_scaling = module.rope_init_fn(module.config, module.inv_freq.device)
+                        module.inv_freq.copy_(inv_freq)
+                        if hasattr(module, "original_inv_freq"):
+                            module.original_inv_freq.copy_(inv_freq)
+                        module.attention_scaling = attention_scaling
+
+                _init_weights._swift_compat = True
+                cls._init_weights = _init_weights
+
+    @staticmethod
+    def compat_config_special_tokens():
+        """Restore the transformers 4.x special-token attribute guarantee on vendored configs.
+
+        4.x's ``PretrainedConfig.__init__`` unconditionally set ``pad_token_id`` / ``bos_token_id``
+        / ``eos_token_id`` (default ``None``); 5.x only stores them when present in the config
+        dict and raises ``AttributeError`` on access otherwise. ``qwen_tts``'s talker and
+        code-predictor models read ``config.pad_token_id`` directly (the 4.x contract), and the
+        Base checkpoint's talker config omits the field, so model construction raises under 5.x.
+        Wrapping the vendored config classes' ``__init__`` re-establishes the three attributes
+        when absent. Idempotent; a no-op on 4.x where they already exist.
+        """
+        import transformers
+
+        from qwen_tts.core.models import configuration_qwen3_tts
+        from qwen_tts.core.tokenizer_12hz import configuration_qwen3_tts_tokenizer_v2
+
+        for config_module in (configuration_qwen3_tts, configuration_qwen3_tts_tokenizer_v2):
+            for cls in vars(config_module).values():
+                if not (isinstance(cls, type) and issubclass(cls, transformers.PretrainedConfig)
+                        and cls.__module__ == config_module.__name__):
+                    continue
+                origin = cls.__init__
+                if getattr(origin, "_swift_compat", False):
+                    continue
+
+                def __init__(self, *args, _origin=origin, **kwargs):
+                    _origin(self, *args, **kwargs)
+                    for attr in ("pad_token_id", "bos_token_id", "eos_token_id"):
+                        try:
+                            getattr(self, attr)
+                        except AttributeError:
+                            setattr(self, attr, None)
+
+                __init__._swift_compat = True
+                cls.__init__ = __init__
+
     def build_config(self, model_dir: str, **kwargs):
+        ModelLoader.compat_check_model_inputs()
+        self.compat_rope_init_functions()
+        self.compat_rope_buffer_init()
+        self.compat_config_special_tokens()
         from qwen_tts.core.models import Qwen3TTSConfig, Qwen3TTSForConditionalGeneration, Qwen3TTSProcessor
         from transformers import AutoConfig, AutoModel, AutoProcessor
 
@@ -1297,6 +1513,10 @@ class Qwen3TTSLoader(ModelLoader):
         return super().build_config(model_dir, **kwargs)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
+        ModelLoader.compat_check_model_inputs()
+        self.compat_rope_init_functions()
+        self.compat_rope_buffer_init()
+        self.compat_config_special_tokens()
         from qwen_tts import Qwen3TTSTokenizer
 
         from swift.dev.utils import get_env_args, safe_snapshot_download
@@ -1309,7 +1529,8 @@ class Qwen3TTSLoader(ModelLoader):
 
     def process_model(self, model):
         from twinkle.patch import apply_patch
-        from twinkle.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
+
+        from swift.dev.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
 
         self.delegate_to_submodel(model, "talker", ["get_input_embeddings", "gradient_checkpointing_enable"])
         if model.speaker_encoder is not None:

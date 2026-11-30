@@ -9,9 +9,42 @@ from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args
 from ..utils import Prompt
-from .llama import Llama3_2TemplateMeta
+from .llama import Llama3_2Template, Llama3_2TemplateMeta
 from .qwen import Qwen2VLTemplate, QwenTemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
+
+
+class Ling3Template(Template):
+    def _get_system(self, inputs):
+        system = super()._get_system(inputs)
+        if system and ('detailed thinking on' in system or 'detailed thinking off' in system):
+            return system
+        option = 'on' if self._get_enable_thinking(inputs) else 'off'
+        return (system + '\n' if system else '') + 'detailed thinking ' + option
+
+    def _get_preserve_thinking(self, inputs=None):
+        explicit = self._get_chat_template_arg('preserve_thinking', inputs)
+        if explicit is None and self.preserve_thinking is None:
+            return True
+        return super()._get_preserve_thinking(inputs)
+
+    def _post_collate(self, inputs):
+        if self.padding_free and not self.use_megatron:
+            from ...model.loader._ling3_compat import get_packed_seq_params
+
+            inputs.update(get_packed_seq_params(inputs['position_ids']))
+        return inputs
+
+
+register_template(TemplateMeta(
+    'ling3', prefix=['<role>SYSTEM</role><|role_end|>'],
+    system_prefix=['<role>SYSTEM</role>{{SYSTEM}}<|role_end|>'],
+    prompt=['<role>HUMAN</role>{{QUERY}}<|role_end|>'],
+    response_opener=['<role>ASSISTANT</role>\n'],
+    chat_sep=['<|role_end|>'], suffix=['<|role_end|>'], template_cls=Ling3Template,
+    is_thinking=True, thinking_prefix='<think>', non_thinking_prefix='<think></think>',
+    default_enable_thinking=True, agent_template='ling3',
+))
 
 register_template(
     TemplateMeta(
@@ -153,6 +186,7 @@ register_template(
     )
 )
 
+
 class YuanTemplate(Template):
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
@@ -200,6 +234,7 @@ register_template(
         LLMTemplateType.skywork_o1,
         # no baked-in default system: the official jinja renders only the date block when the
         # conversation carries no system message, and callers pass their own system otherwise
+        template_cls=Llama3_2Template,
     )
 )
 
@@ -344,20 +379,20 @@ class WizardLM2MoeTemplate(Template):
         # so a run of consecutive users becomes several USER lines under one ASSISTANT opener
         seen_user = False
         for message in inputs.messages:
-            if message['role'] == 'user' and isinstance(message.get('content'), str):
-                prefix = '\nUSER: ' if seen_user else ' USER: '
-                message['content'] = prefix + message['content'].strip()
+            if message["role"] == "user" and isinstance(message.get("content"), str):
+                prefix = "\nUSER: " if seen_user else " USER: "
+                message["content"] = prefix + message["content"].strip()
                 seen_user = True
         return super()._swift_encode(inputs)
 
     def _get_response_prefix(self, inputs=None):
-        explicit = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+        explicit = None if inputs is None else inputs.chat_template_kwargs.get("response_prefix")
         if explicit is not None:
             return explicit
         if self.response_prefix is not None:
             return self.response_prefix
         # the generation prompt ends with ' ASSISTANT:' (no trailing space)
-        return ' ASSISTANT:'
+        return " ASSISTANT:"
 
 
 register_template(
@@ -463,6 +498,7 @@ register_template(
         is_thinking=True,
         non_thinking_prefix="<think>\n\n</think>\n",
         agent_template="hunyuan_hermes",
+        default_enable_thinking=True,
     )
 )
 
@@ -476,10 +512,10 @@ class HyV3PreviewTemplate(Template):
         block = self.template_meta.non_thinking_prefix
         if block:
             for message in inputs.messages:
-                if message['role'] == 'assistant':
-                    content = message.get('content')
-                    if isinstance(content, str) and not content.startswith('<think'):
-                        message['content'] = block + content
+                if message["role"] == "assistant":
+                    content = message.get("content")
+                    if isinstance(content, str) and not content.startswith("<think"):
+                        message["content"] = block + content
         return super()._swift_encode(inputs)
 
     def _remove_thinking_content(self, content: str, thinking_suffix="</think>") -> str:
@@ -491,13 +527,13 @@ class HyV3PreviewTemplate(Template):
     def _get_response_prefix(self, inputs=None):
         # the generation prompt carries the same block: the jinja marks it according to
         # reasoning_effort (empty think block for no_think, the bare opener otherwise)
-        explicit = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+        explicit = None if inputs is None else inputs.chat_template_kwargs.get("response_prefix")
         if explicit is not None:
             return explicit
         if self.response_prefix is not None:
             return self.response_prefix
         if not self.use_chat_template:
-            return ''
+            return ""
         if self._get_enable_thinking(inputs):
             return self.template_meta.thinking_prefix or None
         return self.template_meta.non_thinking_prefix
@@ -555,12 +591,19 @@ register_template(
         non_thinking_prefix="<think></think>",
         history_thinking_prefix="<think></think>",
         agent_template="hy_v3_preview",
+        default_enable_thinking=False,
     )
 )
 
 
 class HyV3Template(HyV3PreviewTemplate):
     HYTK = ":opensource"
+
+    def _get_preserve_thinking(self, inputs=None):
+        explicit = self._get_chat_template_arg("preserve_thinking", inputs)
+        if explicit is None and self.preserve_thinking is None and inputs is not None and inputs.tools:
+            return True
+        return super()._get_preserve_thinking(inputs)
 
 
 register_template(
@@ -580,6 +623,7 @@ register_template(
         non_thinking_prefix="<think:opensource></think:opensource>",
         history_thinking_prefix="<think:opensource></think:opensource>",
         agent_template="hy_v3",
+        default_enable_thinking=False,
     )
 )
 
@@ -628,14 +672,15 @@ class GptOssTemplateMeta(TemplateMeta):
 
 register_template(GptOssTemplateMeta(LLMTemplateType.gpt_oss, template_cls=GptTemplate))
 
+
 class LongchatTemplate(Template):
     def _swift_encode(self, inputs: StdTemplateInputs):
         # the jinja numbers user messages by their position in the conversation, which differs
         # from the round index when several users share one round
         index = 0
         for message in inputs.messages:
-            if message['role'] == 'user' and isinstance(message.get('content'), str):
-                message['content'] = f'[Round {index}] USER:{message["content"]} '
+            if message["role"] == "user" and isinstance(message.get("content"), str):
+                message["content"] = f"[Round {index}] USER:{message['content']} "
                 index += 1
         return super()._swift_encode(inputs)
 
@@ -676,6 +721,8 @@ register_template(
         suffix=[],
         is_thinking=True,
         thinking_prefix="<think>\n",
+        default_enable_thinking=True,
+        force_thinking=True,
     )
 )
 
@@ -690,6 +737,8 @@ register_template(
         suffix=["<|role_end|>\n\n"],
         is_thinking=True,
         strip_opener_whitespace=True,
+        default_enable_thinking=True,
+        force_thinking=True,
     )
 )
 
@@ -756,6 +805,7 @@ register_template(
         # only the final response carries the empty block (see _add_non_thinking_prefix)
         train_final_think_block="<think>\n\n</think>\n\n",
         agent_template="youtu",
+        default_enable_thinking=True,
     )
 )
 

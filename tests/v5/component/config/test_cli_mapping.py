@@ -200,8 +200,13 @@ def test_bootstrap_versions_output_and_abspaths_resume(tmp_path):
     assert model.model_kwargs == {'cli_runtime_test': 'yes'}
 
 
-def test_dev_route_switch_is_opt_in(monkeypatch):
+def test_dev_route_switch_defaults_to_v5_with_v4_opt_out(monkeypatch):
+    # c478407aa made v5 the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v5, and '0' opts into v4.
     monkeypatch.delenv('USE_SWIFT_V5', raising=False)
+    assert resolve_route('sft', ROUTE_MAPPING) == 'swift.dev.cli.sft'
+    assert resolve_route('export', ROUTE_MAPPING) == 'swift.dev.cli.export'
+
+    monkeypatch.setenv('USE_SWIFT_V5', '0')
     assert resolve_route('sft', ROUTE_MAPPING) == 'swift.cli.sft'
     assert resolve_route('export', ROUTE_MAPPING) == 'swift.cli.export'
 
@@ -328,16 +333,20 @@ def test_rl_mode_defaults_to_ray_with_a_disaggregated_sampler():
 
 # --- the CLI <-> recipe call contract (shared positional shape) -----------------------------
 #
-# ``run_rl_configs`` dispatches every online rl_type through ONE call site: eight positionals
-# then a fixed keyword set. That only works while the four online recipes agree on their leading
-# parameter names AND their order. A single recipe losing one parameter shifts every later
-# positional by a place, and the collision surfaces as a TypeError at dispatch -- or, worse, as a
-# config silently landing in the wrong parameter.
+# ``run_rl_configs`` dispatches the eight-positional online family (distill / rft) through ONE
+# call site: eight positionals then a fixed keyword set. That only works while those recipes agree
+# on their leading parameter names AND their order. A single recipe losing one parameter shifts
+# every later positional by a place, and the collision surfaces as a TypeError at dispatch -- or,
+# worse, as a config silently landing in the wrong parameter.
 #
 # Both recipes below lost ``template_config`` to a ``# noqa`` placed between the first two
 # parameters, which runs to the end of the line. The file stays valid Python, ``ast.parse`` and
 # import both succeed, and the parameter is simply absent from the AST -- so no structural check
 # can see it. Only pinning the contract and comparing the recipes to each other catches it.
+#
+# 7ba131edd folded grpo/ppo/real into ONE policy entry, ``run_policy(configs: RecipeConfigs)``:
+# that family no longer shares the eight-positional shape, so its own single-dataclass contract
+# is pinned below (the policy tests) instead of being parametrized into the online family.
 
 _ONLINE_POSITIONALS = (
     'model_config', 'template_config', 'dataset_config', 'train_config', 'distributed_config',
@@ -355,11 +364,8 @@ _DISPATCH_KEYWORDS = ('reward_config', 'tuner_config', 'generation_config', 'log
 
 def _online_recipes():
     from swift.dev.recipe.distill import run_distill
-    from swift.dev.recipe.grpo import run_grpo
-    from swift.dev.recipe.ppo import run_ppo
     from swift.dev.recipe.rft import run_rft
-    return {'grpo': run_grpo, 'ppo': run_ppo, 'rft': run_rft,
-            'distill(gkd/opsd/mopd)': run_distill}
+    return {'rft': run_rft, 'distill(gkd/opsd/mopd)': run_distill}
 
 
 def _positionals(recipe):
@@ -369,8 +375,8 @@ def _positionals(recipe):
 
 @pytest.mark.parametrize('rl_type', sorted(_online_recipes()))
 def test_every_online_recipe_shares_one_positional_shape(rl_type):
-    """The four online recipes are interchangeable at one call site, so their leading parameters
-    must be identical name-for-name and in the same order."""
+    """The eight-positional online recipes are interchangeable at one call site, so their leading
+    parameters must be identical name-for-name and in the same order."""
     assert _positionals(_online_recipes()[rl_type]) == _ONLINE_POSITIONALS
 
 
@@ -400,6 +406,85 @@ def test_the_offline_family_drops_rollout_and_generation():
     """The offline branch is a separate contract: same order, minus the two configs it never reads."""
     from swift.dev.recipe.rlhf import run_dpo
     assert _positionals(run_dpo) == _OFFLINE_POSITIONALS
+
+
+# --- the policy family's own contract (7ba131edd) -------------------------------------------
+#
+# grpo/ppo/real no longer have their own entries: run_rl_configs' POLICY_RL_TYPES branch builds
+# ONE RecipeConfigs dataclass and calls run_policy(configs, output_dir=...). The eight-positional
+# family above cannot see that contract, so it is pinned here with the same bite: the leading
+# parameter, the keyword-only tail, and a bind replay of the CLI's actual call.
+
+
+def _policy_recipe():
+    from swift.dev.recipe.policy import run_policy
+    return run_policy
+
+
+def test_policy_recipe_takes_one_configs_dataclass():
+    """The policy entry's leading contract is a single ``configs: RecipeConfigs`` positional --
+    not the online family's eight-config prefix -- followed by the same keyword-only tail."""
+    parameters = list(inspect.signature(_policy_recipe(), eval_str=True).parameters.values())
+    positional = [p for p in parameters if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD]
+    assert [p.name for p in positional] == ['configs']
+    from swift.dev.recipe.configs import RecipeConfigs
+    assert positional[0].annotation is RecipeConfigs
+    tail = parameters[len(positional):]
+    assert [p.name for p in tail] == ['output_dir', '_save_final']
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in tail)
+
+
+def test_the_cli_dispatch_binds_against_the_policy_recipe():
+    """Replay run_rl_configs' policy branch -- one RecipeConfigs positional plus output_dir --
+    against run_policy's signature; the OLD eight-positional dispatch must no longer bind (the
+    refactor moved the family, so a regression back to the old shape is a TypeError at dispatch)."""
+    from swift.dev.recipe.configs import RecipeConfigs
+    recipe = _policy_recipe()
+    configs = RecipeConfigs(
+        model=ModelConfig(), template=TemplateConfig(), dataset=DatasetConfig(), train=TrainConfig(),
+        distributed=DistributedConfig())
+    inspect.signature(recipe).bind(configs, output_dir=object())
+    with pytest.raises(TypeError):
+        inspect.signature(recipe).bind(*[object()] * _DISPATCH_POSITIONAL_COUNT,
+                                       **{name: object() for name in _DISPATCH_KEYWORDS})
+
+
+def _rl_cli_source_path():
+    """The CLI module whose policy branch constructs RecipeConfigs (repo root/swift/dev/cli/rl.py)."""
+    from pathlib import Path
+    # parents: [0]=config [1]=component [2]=v5 [3]=tests [4]=repo root.
+    return Path(__file__).resolve().parents[4] / "swift" / "dev" / "cli" / "rl.py"
+
+
+def _recipe_configs_cli_keywords(source_path):
+    """The keyword set the CLI actually passes to ``RecipeConfigs(...)``, read from the source
+    with ``ast`` -- not a hardcoded copy of the dataclass, which would never see cli/rl.py."""
+    import ast
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    calls = [
+        node for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "RecipeConfigs"
+    ]
+    assert len(calls) == 1, f"expected exactly one RecipeConfigs(...) construction in {source_path}, found {len(calls)}"
+    call = calls[0]
+    assert not call.args, "RecipeConfigs(...) must be built by keyword; positional args escape the field pin"
+    assert all(kw.arg is not None for kw in call.keywords), "a **splat hides the threaded names from the pin"
+    return {kw.arg for kw in call.keywords}
+
+
+def test_recipe_configs_carries_every_config_the_policy_branch_threads():
+    """run_rl_configs' policy branch constructs RecipeConfigs from the parsed mapping by name;
+    a field dropped from the dataclass (or renamed) is a TypeError on EVERY grpo/ppo/real run.
+    The expectation is parsed from the CLI's actual construction site, so adding or removing a
+    keyword in cli/rl.py -- not just editing the dataclass -- turns this test red."""
+    import dataclasses
+
+    from swift.dev.recipe.configs import RecipeConfigs
+    threaded = _recipe_configs_cli_keywords(_rl_cli_source_path())
+    fields = {f.name for f in dataclasses.fields(RecipeConfigs)}
+    assert threaded == fields, (
+        f"cli/rl.py threads {sorted(threaded)} into RecipeConfigs but the dataclass declares "
+        f"{sorted(fields)}; missing={sorted(fields - threaded)} unexpected={sorted(threaded - fields)}")
 
 
 def test_no_signature_line_carries_a_parameter_after_a_comment():

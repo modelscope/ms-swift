@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .descriptor import KIND_ALLOWS, KIND_CATEGORIES, ComponentDescriptor, ParamSpec, PortSpec
 
-REGISTRY_VERSION = 5
+REGISTRY_VERSION = 6
 ADVANTAGE_OPTIONS = ('grpo', 'grpo_passk', 'gae', 'rloo', 'remax', 'gpg', 'opo',
                      'reinforce_plus_plus', 'reinforce_pp_baseline')
 # Every name here must be resolvable by twinkle's torch_loss_mapping -- the loss component's
@@ -50,7 +50,7 @@ MODEL = D('model', '模型', 'Resource', '唯一参数化函数 f_theta；独立
               doc='仅 backend=megatron 时生效的 MegatronConfig 字段'),
             Q('moe_config', 'MoE 配置', {}, type='dict',
               doc='仅 backend=megatron 时生效的 MoEConfig 字段')),
-    owner_kind='MODEL', surface='resource')
+    owner_kind='MODEL', surface='resource', client_factory='swift.dev.webui.inspection:inspect_model_node')
 
 DATASET = D('dataset', '数据集', 'Resource', '原始数据分布与预处理配置，不进入循环。',
     ports_out=(P('data', 'DATASET', '原生数据来源'),),
@@ -59,16 +59,13 @@ DATASET = D('dataset', '数据集', 'Resource', '原始数据分布与预处理�
 
 SAMPLER = D('sampler', '采样器', 'Resource', '常驻生成引擎；权重初始来源与编码配置是参数，同步由 weight_sync 表达。',
     ports_out=(P('sampler', 'SAMPLER', '生成引擎'),),
-    params=(Q('model', '模型来源（id/路径，remote 资源下为 server 侧 served id）', '', required=True),
-            Q('engine', '引擎', 'vllm', options=('vllm', 'sglang', 'torch', 'twinkle'),
-              doc='vllm/sglang/torch=本地引擎（占本地卡）；twinkle=remote 资源下的 '
-                  'twinkle-server 客户端句柄（served 引擎，免占卡）'),
+    params=(Q('model', '模型来源（id/路径）', '', required=True),
+            Q('engine', '引擎', 'vllm', options=('vllm', 'sglang', 'torch'),
+              doc='本地生成引擎（占本地卡）；remote 资源下不提供采样器，生成走 server 的 OpenAI API'),
             Q('parallel_spec', '并行规格', '',
-              doc='tp/pp/dp 显式规格；缺省由占卡数单维推导（tp=卡数）；remote 资源下引擎 '
-                  '布局归 server，设置即拒绝'),
+              doc='tp/pp/dp 显式规格；缺省由占卡数单维推导（tp=卡数）'),
             *GPU_PARAMS,
-            Q('engine_args', '引擎参数', {}, type='dict',
-              doc='本地引擎的启动参数；remote 资源下 served 引擎布局归 server，设置即拒绝'),
+            Q('engine_args', '引擎参数', {}, type='dict', doc='本地引擎的启动参数'),
             Q('model_config', '模型加载配置', {}, type='dict'),
             Q('template_config', '编码配置', {}, type='dict')), owner_kind='SAMPLER', surface='resource')
 
@@ -103,7 +100,7 @@ LOSS_COMP = D('loss', '损失函数', 'Resource', 'L(theta)：策略更新目标
 SCORER_COMP = D('scorer', '评分函数', 'Resource', 'r(tau)：规则评分函数；注册名或自定义代码的评分器。',
     ports_out=(P('scorer', 'SCORER', '评分器对象'),),
     params=(Q('kind', '注册评分函数名', 'math',
-              doc='orms 插件注册表中的名字（math/format/accuracy 等；插件可运行时扩充，故不静态枚举）'),
+              doc='reward_rules 插件注册表中的名字（math/format/accuracy 等；插件可运行时扩充，故不静态枚举）'),
             Q('scorer_kwargs', '评分构造参数', {}, type='dict'),
             Q('code', '自定义评分代码', '',
               doc='用户代码 def score(rows)->list[float]；设置时忽略注册名')),
@@ -143,7 +140,8 @@ DATALOADER = D('dataloader', '数据加载器', 'Iterator', '常驻游标、epoc
               doc='prompts=提示面（剥掉末轮 assistant，生成侧用）；rows=完整训练行（监督训练用）'),
             Q('shuffle', '打乱', True, type='bool'), Q('seed', '随机种子', 42, type='int', minimum=0),
             Q('num_workers', '加载进程数', 0, type='int', minimum=0),
-            Q('drop_last', '丢弃尾批', False, type='bool')), surface='runtime')
+            Q('drop_last', '丢弃尾批', False, type='bool',
+              doc='仅 source=rows 生效；prompts 面保留不完整尾批，不丢提示')), surface='runtime')
 STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准入、滞后、背压和批次确认控制面；接线评分器时逐 episode 打分，交付合并具名列。',
     ports_in=(P('prompts', 'SOURCE', '提示流来源（dataloader 的 source 控制口；原生 loader 在其上）', control=True),
               P('engine', 'SAMPLER', '具名采样资源', many=True, optional=True),
@@ -151,7 +149,7 @@ STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准�
               P('scorers', 'SCORER', '准入前评分绑定：组规则与交付列共用同一 scorer 身份', many=True, optional=True),
               P('groups', 'GROUP_RULE', '完整组规则', optional=True),
               P('after', 'CTRL', '下一批反馈', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '当前轨迹（评分器接线时携带具名评分列）', ('rollout', 'scored')),
+    ports_out=(P('trajectory', 'TRAJ', '当前轨迹（评分器接线时携带具名评分列）', ('rollout', 'scored')),
                P('source', 'SOURCE', '批次确认控制', control=True)),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与采样器一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
@@ -161,12 +159,14 @@ STREAMING_DRIVER = D('streaming_driver', '流式采样', 'Iterator', '采样准�
             Q('max_staleness', '最大滞后', 1, type='int', minimum=0),
             Q('num_generations', '组宽', 8, type='int', minimum=1),
             Q('generation_config', '生成配置', {}, type='dict'),
-            Q('rl_config', 'RL 配置', {}, type='dict'),
+            Q('rl_config', 'RL 配置', {}, type='dict',
+              doc='只读 num_generations 与 max_completion_length（补全上限）；其余字段属于训练侧损失，这里拒绝'),
             Q('rollout_config', 'Rollout 配置', {}, type='dict'),
             Q('train_batch_size', '训练批大小', 8, type='int', minimum=1),
             Q('gradient_accumulation_steps', '梯度累积', 1, type='int', minimum=1),
             Q('num_train_epochs', '训练轮数', 1.0, type='float'),
-            Q('max_steps', '总步数', 0, type='int', minimum=0)), surface='runtime')
+            Q('max_steps', '总步数', 0, type='int', minimum=0)),
+    group_width='num_generations', surface='runtime')
 CHALLENGER = D('challenger', '自动出题器', 'Iterator', '显式出题/解题来源； 一次提取同批两路训练轨迹。',
     ports_in=(P('backend', 'SAMPLER', '出题 backend'),
               P('solver_rollout', 'ROLLOUT', '解题多轮机制', optional=True),
@@ -186,19 +186,25 @@ GENERATE = D('generate', '批量生成', 'Stage', '仅生成 episode，评分与
     ports_in=(P('prompts', 'DATA', '原始提示批次', ('batch',)),
               P('engine', 'SAMPLER', '生成引擎', optional=True),
               P('episode', 'ROLLOUT', '多轮引擎', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '生成轨迹', ('rollout',)),),
+    ports_out=(P('trajectory', 'TRAJ', '生成轨迹', ('rollout',)),),
     params=(Q('num_generations', '组宽', 8, type='int', minimum=1, phase='call'),
-            Q('generation_config', '生成参数', {}, type='dict', phase='call')),
-    exclusive_inputs=(('engine', 'episode'),), surface='algorithm')
+            Q('generation_config', '生成参数', {}, type='dict', phase='call'),
+            Q('tokenizer', '裸采样器的 Tokenizer 来源', '',
+              doc='接 engine 时必须设置；接 episode 时使用其已有编码配置'),
+            Q('model_config', 'Tokenizer 模型加载配置', {}, type='dict'),
+            Q('template_config', '裸采样器的编码配置', {}, type='dict')),
+    execution='remote', exclusive_inputs=(('engine', 'episode'),), group_width='num_generations',
+    surface='algorithm')
 SCORE = D('score', '评分', 'Stage', '对接线的具名评分器打分，具名列写回轨迹；缺失不截断也不补零。',
-    ports_in=(P('traj', 'TRAJ', '待评分轨迹', ('rollout', 'scored')),
+    ports_in=(P('trajectory', 'TRAJ', '待评分轨迹', ('rollout', 'scored')),
               P('scorers', 'SCORER', '具名评分器', many=True)),
-    ports_out=(P('traj', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+    ports_out=(P('trajectory', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+               P('score', 'DATA', '与轨迹逐行对齐的评分事实', ('scores',)),
                P('metric', 'METRIC', '本批评分摘要', ('summary',))),
     params=(), surface='algorithm')
 MODEL_FORWARD = D('model_forward', '模型前向', 'Stage', '按显式字段集合的一次独立前向；输出是完整 ModelOutput，logps/values 走响应 frame。',
     ports_in=(P('model', 'MODEL', '前向模型'),
-              P('traj', 'TRAJ', '前向数据；内部按 tokenizer 参数编码', accepted_kinds=('DATA', 'BATCH'))),
+              P('trajectory', 'TRAJ', '前向数据；内部按 tokenizer 参数编码', accepted_kinds=('DATA', 'BATCH'))),
     ports_out=(P('out', 'MODEL_OUTPUT', '完整前向结果；字段由 outputs 参数声明'),),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与模型一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
@@ -212,20 +218,21 @@ MODEL_FORWARD = D('model_forward', '模型前向', 'Stage', '按显式字段集�
             Q('micro_batch_size', '前向微批大小', 1, type='int', minimum=1, phase='call')),
     execution='remote', surface='algorithm')
 PRIVILEGED_VIEW = D('privileged_view', '特权提示', 'Stage', '按行内 teacher_prompt 重编码教师视图；无该列的行原样传递，策略主轨迹不回写。',
-    ports_in=(P('traj', 'TRAJ', '携带 teacher_prompt 列的轨迹', ('rollout', 'scored')),),
-    ports_out=(P('traj', 'TRAJ', '教师前向视图', ('rollout', 'scored')),),
+    ports_in=(P('trajectory', 'TRAJ', '携带 teacher_prompt 列的轨迹', ('rollout', 'scored')),),
+    ports_out=(P('trajectory', 'TRAJ', '教师前向视图', ('rollout', 'scored')),),
     params=(Q('tokenizer', 'Tokenizer 来源（id/路径，与教师一致）', '', required=True),
             Q('model_config', '模型加载配置', {}, type='dict',
               doc='tokenizer 加载所需的身份字段（如本地目录的 model_type）'),
             Q('template_config', '编码配置', {}, type='dict')),
     execution='remote', surface='algorithm')
 ADVANTAGE = D('advantage', '优势估计', 'Stage', '轨迹与前向 lane 进、训练目标列回轨迹；不持模型、不执行前向。',
-    ports_in=(P('traj', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+    ports_in=(P('trajectory', 'TRAJ', '携带具名评分列的轨迹', ('scored',)),
+              P('score', 'DATA', '显式评分事实；旧图由数据组件提取', ('scores',), optional=True),
               P('ref_out', 'MODEL_OUTPUT', '参考前向（kl_in_reward/损失所需）', optional=True),
               P('teacher_out', 'MODEL_OUTPUT', '教师前向（重加权/SDAR）', optional=True),
               P('old_out', 'MODEL_OUTPUT', '更新前策略前向（重要性采样/诊断）', optional=True),
               P('value_out', 'MODEL_OUTPUT', '更新前 critic 前向（gae）', optional=True)),
-    ports_out=(P('traj', 'TRAJ', '携带训练目标列的轨迹', ('train_ready',)),
+    ports_out=(P('trajectory', 'TRAJ', '携带训练目标列的轨迹', ('train_ready',)),
                P('metric', 'METRIC', '估计摘要', ('summary',))),
     params=(Q('estimator', '估计器', 'grpo', options=ADVANTAGE_OPTIONS, phase='call'),
             Q('num_generations', '分组宽度', 8, type='int', minimum=1, phase='call',
@@ -233,11 +240,13 @@ ADVANTAGE = D('advantage', '优势估计', 'Stage', '轨迹与前向 lane 进、
             Q('kwargs', '估计器构造参数', {}, type='dict', phase='call',
               doc='Advantage 构造旋钮（gamma/gae_lambda/normalize/kl_coef/beta/kl_in_reward 等）；未被该估计器读取的旋钮会被拒绝')),
     required_when=(('estimator', 'gae', ('value_out',)),),
-    execution='remote', surface='algorithm')
+    execution='remote', group_width='num_generations', surface='algorithm')
 SELECT = D('select', '样本筛选', 'Stage', '一次选择索引应用全部对齐载荷；成对与完整组不拆散，奖励随轨迹保留。',
     ports_in=(P('batch', 'TRAJ', '原始对齐数据', optional=False, accepted_kinds=('DATA', 'BATCH')),
+              P('score', 'DATA', '与原始轨迹对齐的评分事实', ('scores',), optional=True),
               P('signals', 'MODEL_OUTPUT', '具名同步筛选输入', many=True, optional=True)),
     ports_out=(P('batch', 'TRAJ', '同一次选择后的数据', mirror_input='batch'),
+               P('score', 'DATA', '同一次选择后的评分事实', ('scores',)),
                P('signals', 'MODEL_OUTPUT', '逐 slot 同步输出', optional=True, mirror_input='signals'),
                P('metric', 'METRIC', '选择摘要（保留/丢弃计数）', ('summary',))),
     params=(Q('select', '选择规则', 'threshold', options=('threshold', 'top_k', 'best_of_n'), phase='call'),
@@ -249,7 +258,7 @@ SELECT = D('select', '样本筛选', 'Stage', '一次选择索引应用全部对
             # Must match the upstream generate/driver num_generations.
             Q('num_generations', '分组宽度', 8, type='int', minimum=1, phase='call',
               doc='必须与上游生成/驱动节点一致')),
-    surface='algorithm')
+    group_width='num_generations', surface='algorithm')
 TRAIN_STEP = D('train_step', '训练步骤', 'Stage', '真实 forward_backward 与 optimizer step；训练目标从轨迹 lift，显式 lane 只作补充绑定。',
     ports_in=(P('model', 'MODEL', '实际更新模型；未接线时沿连线共享的作用域唯一解析', access='write', scope=True),
               P('loss', 'LOSS', '损失对象'),
@@ -284,7 +293,9 @@ WEIGHT_SYNC = D('weight_sync', '权重同步', 'Stage', '经原生分桶传输�
               P('after', 'CTRL', '完成依赖', optional=True)),
     ports_out=(P('sync', 'SYNC', '完成确认', ('outcome',)), P('then', 'CTRL', '同步已完成')),
     params=(Q('cadence', '同步间隔', 1, type='int', minimum=1, phase='call'),
-            Q('sync_config', '原生同步配置', {}, type='dict')), effects=('sync',), surface='runtime')
+            Q('sync_config', '原生同步配置', {}, type='dict',
+              doc='同步引擎构造器的真实字段（sync_backend、rpc_timeout 等）；未知名构造期拒绝')),
+    effects=('sync',), surface='runtime')
 WEIGHT_AVERAGE = D('weight_average', '参数平均', 'Stage', 'source/target 的 copy 或 EMA；目标角色不写死，原生设备间传输。',
     ports_in=(P('source', 'MODEL', '来源模型；未接线时沿连线共享的作用域唯一解析', scope=True),
               P('target', 'MODEL', '目标模型', access='write'),
@@ -293,23 +304,29 @@ WEIGHT_AVERAGE = D('weight_average', '参数平均', 'Stage', 'source/target 的
     params=(Q('mode', '方式', 'ema', options=('copy', 'ema'), phase='call'),
             Q('alpha', 'EMA 系数', 0.9, type='float', minimum=0, maximum=1, phase='call')), effects=('sync',),
     surface='runtime')
+#: Where the checkpoint stage writes by default, and what it names the save. The webui presets point
+#: their merge nodes at this path: keep one spelling (the default name is not 'checkpoint-final',
+#: which is what the recipes name their LAST save).
+CHECKPOINT_DEFAULT_OUTPUT_DIR = 'output/checkpoints'
+CHECKPOINT_DEFAULT_NAME = 'checkpoint'
+
 CHECKPOINT = D('checkpoint', '保存检查点', 'Stage', '实际模型导出与完整训练快照分 profile；完整快照仅在安全边界保存。',
     ports_in=(P('model', 'MODEL', '快照模型；未接线时沿连线共享的作用域唯一解析', scope=True),
               P('step', 'STEP', '训练状态来源', ('step',), optional=True),
               P('source', 'SOURCE', '循环游标来源', optional=True, control=True),
               P('after', 'CTRL', '完成依赖', optional=True)),
     ports_out=(P('artifact', 'ARTIFACT', '实际写出产物', profile_param='profile'),),
-    params=(Q('name', '保存名', 'checkpoint', phase='call'),
+    params=(Q('name', '保存名', CHECKPOINT_DEFAULT_NAME, phase='call'),
             Q('profile', '保存内容', 'model', options=('model', 'training'), phase='call'),
-            Q('output_dir', '输出目录', 'output/checkpoints', phase='call'),
+            Q('output_dir', '输出目录', CHECKPOINT_DEFAULT_OUTPUT_DIR, phase='call'),
             Q('cadence', '保存间隔', 1, type='int', minimum=1, phase='call')),
     required_when=(('profile', 'training', ('step', 'source')),), effects=('save',), surface='runtime')
 
-MERGE = D('merge', '权重合并', 'Task', '复用实体 MergeComponent，输出真实模型产物。',
+MERGE = D('merge', '权重合并', 'Task', '复用实体 Merger，输出真实模型产物。',
     ports_in=(P('artifact', 'ARTIFACT', '原权重', ('model',)),), ports_out=(P('model', 'ARTIFACT', '合并权重', ('model',)),),
     params=(Q('output_dir', '输出目录', 'output/merged'), Q('merge_config', '合并配置', {}, type='dict')), effects=('save',),
     surface='artifact')
-QUANTIZE = D('quantize', '权重量化', 'Task', '复用实体 QuantizeComponent，校准来源明确。',
+QUANTIZE = D('quantize', '权重量化', 'Task', '复用实体 ModelQuantizer，校准来源明确。',
     ports_in=(P('artifact', 'ARTIFACT', '原权重', ('model',)), P('calib', 'DATASET', '校准来源', optional=True)),
     ports_out=(P('model', 'ARTIFACT', '量化权重', ('model',)),),
     params=(Q('output_dir', '输出目录', 'output/quantized'), Q('quantize_config', '量化配置', {}, type='dict')), effects=('save',),

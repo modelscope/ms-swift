@@ -12,7 +12,7 @@ import copy
 
 import pytest
 
-from swift.dev.builders.template import build_template
+from swift.dev.builder.template import build_template
 from swift.dev.config import TemplateConfig
 from swift.dev.template import ENGINE, INFER, TRAIN
 from tests.v5.component.processor.test_chat_template_parity import REPRESENTATIVES, _unwrap_official
@@ -92,7 +92,6 @@ def _official(renderer, messages, add_generation_prompt, tools=None):
         return list(_unwrap_official(encoded)), stripped
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("family", FAMILIES)
 def test_api_turn_bridge_appends_the_jinja_tail(family):
     processor = _processor(family)
@@ -119,7 +118,6 @@ def test_api_turn_bridge_appends_the_jinja_tail(family):
     assert list(engine) == expected, f"{family}: the engine delta is not the jinja's tail"
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("family", OBSERVE_FAMILIES)
 def test_tool_observe_bridge_matches_the_shipped_jinja(family):
     processor = _processor(family)

@@ -9,7 +9,7 @@ import torch
 
 class PrecisionAndShuffleTests(unittest.TestCase):
     def test_fp32_storage_preserves_configured_compute_precision(self):
-        from swift.dev.builders import model as builder
+        from swift.dev.builder import model as builder
         from swift.dev.config import DistributedConfig, ModelConfig
         from twinkle.model.transformers.strategy.native_fsdp import _build_mp_policy
 
@@ -38,7 +38,8 @@ class PrecisionAndShuffleTests(unittest.TestCase):
                     self.assertEqual(config.torch_dtype, dtype)
 
     def test_prompt_order_and_tail_batch(self):
-        from swift.dev.builders.dataset import build_prompt_dataloader
+        from swift.dev.builder.dataset import build_prompt_dataloader
+        from twinkle.data_format import user_data_get
 
         prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
         extras = [{'id': i} for i in range(17)]
@@ -50,8 +51,12 @@ class PrecisionAndShuffleTests(unittest.TestCase):
             batches = list(dl)
             self.assertEqual([len(batch) for batch in batches], [4, 4, 4, 4, 1])
             rows = [row for batch in batches for row in batch]
-            self.assertTrue(all(row['messages'][0]['content'] == str(row['id']) for row in rows))
-            return [row['id'] for row in rows]
+            # 6d82dd8ac packs prompt_extras into user_data (build_prompt_dataloader -> pack_user_data);
+            # the id rides user_data and JSON-decodes back to the int (cf F12). Ordering / tail-batch /
+            # content==id intent is unchanged -- only the read path moved off the flat row['id'].
+            ids = [user_data_get(row['user_data'], 'id') for row in rows]
+            self.assertTrue(all(row['messages'][0]['content'] == str(i) for row, i in zip(rows, ids)))
+            return ids
 
         ordered = loader(False)
         self.assertEqual(read(ordered), list(range(17)))
@@ -69,14 +74,16 @@ class PrecisionAndShuffleTests(unittest.TestCase):
 
 
     def test_prompt_shuffle_seed_controls_order(self):
-        from swift.dev.builders.dataset import build_prompt_dataloader
+        from swift.dev.builder.dataset import build_prompt_dataloader
+        from twinkle.data_format import user_data_get
 
         prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
         extras = [{'id': i} for i in range(17)]
 
         def order(seed):
             dl = build_prompt_dataloader(prompts, extras, seed=seed, batch_size=4, shuffle=True)
-            return [row['id'] for batch in dl for row in batch]
+            # 6d82dd8ac: extras packed into user_data; read the decoded id (cf F12 / the ordering test).
+            return [user_data_get(row['user_data'], 'id') for batch in dl for row in batch]
 
         self.assertEqual(order(42), order(42))
         self.assertNotEqual(order(42), order(43))
@@ -86,7 +93,7 @@ class PrecisionAndShuffleTests(unittest.TestCase):
 
         PLAN
         | case | input | expected | failure it kills |
-        | ast_guard×4 | run_{grpo,ppo,rft,distill}.py build_prompt_dataloader call | seed kwarg is dataset_config.data_seed | run seed leaking into data order (seed!=data_seed reshuffles prompts, confounding seed-vs-data reproducibility) |
+        | ast_guard×3 | run_{policy,rft,distill}.py build_prompt_dataloader call | seed kwarg is dataset-config data_seed | run seed leaking into data order (seed!=data_seed reshuffles prompts, confounding seed-vs-data reproducibility) |
         | behavior_seed_controls_order | builder seed 42 vs 43, shuffle=True | different row order | dead shuffle seed |
         Reverse-verify: revert any call site to train_config.seed -> the guard turns RED.
         """
@@ -94,10 +101,17 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from pathlib import Path
 
         recipes = {
-            'grpo': 'swift/dev/recipe/grpo/run_grpo.py',
-            'ppo': 'swift/dev/recipe/ppo/run_ppo.py',
+            'policy': 'swift/dev/recipe/policy/run_policy.py',
             'rft': 'swift/dev/recipe/rft/run_rft.py',
             'distill': 'swift/dev/recipe/distill/run_distill.py',
+        }
+        # 7ba131edd folded grpo/ppo/real into run_policy(configs: RecipeConfigs): the policy entry
+        # reads the dataset config off the single dataclass, so its seed expression is
+        # configs.dataset.data_seed; the eight-positional family still names dataset_config directly.
+        expected_seed = {
+            'policy': 'configs.dataset.data_seed',
+            'rft': 'dataset_config.data_seed',
+            'distill': 'dataset_config.data_seed',
         }
         root = Path(__file__).resolve().parents[4]
         for name, rel in recipes.items():
@@ -109,11 +123,9 @@ class PrecisionAndShuffleTests(unittest.TestCase):
                 self.assertEqual(len(calls), 1, f'{rel}: expected exactly one build_prompt_dataloader call')
                 seed_kw = next((kw for kw in calls[0].keywords if kw.arg == 'seed'), None)
                 self.assertIsNotNone(seed_kw, f'{rel}: build_prompt_dataloader call has no seed kwarg')
-                self.assertIsInstance(seed_kw.value, ast.Attribute, f'{rel}: seed must be a config attribute')
-                self.assertIsInstance(seed_kw.value.value, ast.Name)
-                self.assertEqual((seed_kw.value.value.id, seed_kw.value.attr), ('dataset_config', 'data_seed'),
-                                 f'{rel}: prompt shuffle seed must be dataset_config.data_seed, '
-                                 f'got {ast.dump(seed_kw.value)}')
+                self.assertEqual(ast.unparse(seed_kw.value), expected_seed[name],
+                                 f'{rel}: prompt shuffle seed must be {expected_seed[name]}, '
+                                 f'got {ast.unparse(seed_kw.value)}')
 
 
 if __name__ == '__main__':

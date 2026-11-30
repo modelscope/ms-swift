@@ -112,9 +112,12 @@ def test_ascend_examples_self_identify_and_stay_off_the_v5_flag():
     (ASCEND_RT_VISIBLE_DEVICES / PYTORCH_NPU_ALLOC_* / any npu spelling) so a CUDA-side collection
     can skip the group cleanly, and none of them sets USE_SWIFT_V5=1 (the NPU group is not v5-
     migrated; the flag would route them to the dev CLI that has not been validated on NPU)."""
-    ascend = EXAMPLES / 'ascend'
+    # 1a1d516e7 split examples/ into v5 + v4; the NPU (ascend) group is NOT v5-migrated, so it lives
+    # under examples/v4/ascend (the verbatim main-branch tree). The marker / no-v5-flag contract is
+    # unchanged -- only the location moved.
+    ascend = EXAMPLES / 'v4' / 'ascend'
     scripts = sorted(ascend.rglob('*.sh'))
-    assert scripts, 'examples/ascend disappeared; update this test with the tree'
+    assert scripts, 'examples/v4/ascend disappeared; update this test with the tree'
     unmarked, flagged = [], []
     for sh in scripts:
         text = sh.read_text(encoding='utf-8', errors='replace')
@@ -163,3 +166,47 @@ def test_v5_examples_survive_the_legacy_flag_gate():
     assert not failures, (
         'v5-flagged examples use options the dev CLI refuses at parse time (they die before the '
         f'first training step): {failures}')
+
+
+def test_rl_examples_pass_no_dead_sampling_temperature():
+    """E02-3: ``examples/v5/rl/gkd/gkd.sh`` passed ``--temperature``, the pre-v5 spelling of the distillation
+    temperature. The RL parser accepts it (it is ``GenerationConfig.temperature``), but the distill path
+    reads ``rl_config.distill_temperature`` and the rollout does not sample on the GKD path -- so the knob
+    reached nothing and the example ran at the default temperature.
+
+    Kills: ``--temperature`` back on an RL example (accepted by the parser, so no other static check sees it).
+    Reverse: add ``--temperature 0.9`` to gkd.sh -> red.
+    """
+    failures = []
+    for sh in sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')):
+        for line in _logical_lines(sh.read_text(encoding='utf-8', errors='replace')):
+            for sub, argv in _swift_invocations(line):
+                if sub == 'rl' and any(t.startswith('--temperature') for t in argv):
+                    failures.append(f'{sh.relative_to(EXAMPLES)}: --temperature is not read by swift rl')
+    assert not failures, failures
+    # the knob the distillation path DOES read is the one the example passes
+    assert '--distill_temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
+
+
+def test_v4_examples_reference_existing_example_paths():
+    """01-F-1: six ``examples/v4`` scripts (and ``train/rft/rft.py``) still named their assets by the
+    pre-migration paths under ``examples/<...>``; the tree moved under ``examples/v4/`` and the paths
+    resolved to nothing.
+
+    Kills: an ``examples/...`` path under the v4 tree that no longer exists. Reverse: point any comment
+    at ``examples/train/rft/math.json`` -> red.
+    """
+    root = EXAMPLES.parents[1]
+    pattern = re.compile(r'(?<![\w/])examples/[\w\-./]+')
+    stale = []
+    for path in sorted((EXAMPLES / 'v4').rglob('*')):
+        if path.suffix not in ('.sh', '.md', '.py') or not path.is_file():
+            continue
+        for lineno, line in enumerate(path.read_text(encoding='utf-8', errors='replace').splitlines(), 1):
+            if 'github.com/modelscope/ms-swift/' in line:
+                continue  # a permalink into the repository history, not a path on this checkout
+            for match in pattern.findall(line):
+                target = match.rstrip('.,;:)\'"')
+                if not (root / target.split('#')[0]).exists():
+                    stale.append(f'{path.relative_to(root)}:{lineno}: {target}')
+    assert not stale, stale

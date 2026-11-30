@@ -23,7 +23,7 @@ def processor():
 
 @pytest.fixture(scope="module")
 def template(processor):
-    from swift.dev.builders import build_template
+    from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
 
     return build_template(TemplateConfig(template="qwen2_5", max_length=256), processor)
@@ -66,17 +66,20 @@ def test_intents_map_to_legacy_modes_without_mutating_the_template(template, pro
 
 
 def test_sampler_api_returns_canonical_prompt_and_one_completion_result(template):
+    from twinkle.template.contract import MediaBundle, engine_input_ids
+
     prompt = template.encode_prompt({"messages": copy.deepcopy(MSGS[:1])}, backend="vllm")
-    assert prompt.state.feature["input_ids"]
-    assert "messages" not in prompt.state.feature and "tools" not in prompt.state.feature
-    assert list(prompt.state.engine_input_ids) == prompt.state.feature["input_ids"]
-    assert not prompt.state.media
+    assert prompt["input_ids"]
+    assert prompt["messages"] == MSGS[:1]
+    assert engine_input_ids(prompt) == prompt["input_ids"]
+    assert "engine_input_ids" not in prompt
+    assert not MediaBundle.from_sources(prompt)
 
     tokens = template.tokenizer.encode("done", add_special_tokens=False)
-    completion = template.append_completion(prompt.state, tokens)
-    assert completion.state.feature["input_ids"][-len(tokens) :] == tokens
-    assert completion.response.content == "done"
-    assert completion.state.messages[-1] == {"role": "assistant", "content": "done"}
+    completion = template.append_completion(prompt, tokens)
+    assert completion["input_ids"][-len(tokens) :] == tokens
+    assert completion["messages"][-1] == {"role": "assistant", "content": "done"}
+    assert prompt["messages"] == MSGS[:1]
 
 
 def test_add_generation_prompt_is_honoured_or_rejected(template):
@@ -92,18 +95,24 @@ def test_add_generation_prompt_is_honoured_or_rejected(template):
 def test_encode_routes_preference_by_type(template):
     """Only explicit runtime types select preference encoding; raw dicts stay SFT rows."""
     from swift.dev.template import INFER, KTOSample, PreferenceSample, TemplateInputs
+    from swift.dev.template.inputs import kto_sample_from_row, preference_sample_from_row
 
     row = {"messages": copy.deepcopy(MSGS), "rejected_response": "go away"}
     flat = template.encode(copy.deepcopy(row), return_length=True)
-    assert flat == template.encode({"messages": copy.deepcopy(MSGS)}, return_length=True)
-    assert template.encode(TemplateInputs.from_dict(copy.deepcopy(row)), return_length=True) == flat
+    plain = template.encode({"messages": copy.deepcopy(MSGS)}, return_length=True)
+    structured = template.encode(TemplateInputs.from_dict(copy.deepcopy(row)), return_length=True)
+    for key in ('input_ids', 'labels'):
+        assert flat[key] == plain[key] == structured[key]
+    assert flat['messages'] == MSGS
+    assert flat['rejected_response'] == 'go away'
+    assert 'chosen' not in flat and 'rejected' not in flat
 
     preference = PreferenceSample(
         chosen={"messages": copy.deepcopy(MSGS)},
         rejected={"messages": copy.deepcopy(MSGS[:-1]) + [{"role": "assistant", "content": "go away"}]},
     )
     pair = template.encode(preference)
-    assert pair == template.encode_preference(copy.deepcopy(row))
+    assert pair == template.encode(preference_sample_from_row(copy.deepcopy(row)))
     assert pair["chosen"]["input_ids"] != pair["rejected"]["input_ids"]
     with pytest.raises(ValueError, match="labelled intent"):
         template.encode(preference, intent=INFER)
@@ -111,7 +120,7 @@ def test_encode_routes_preference_by_type(template):
     kto = template.encode(KTOSample(conversation={"messages": copy.deepcopy(MSGS)}, label=True))
     assert kto["chosen"] is not None and kto["rejected"] is None and kto["label"] is True
     with pytest.raises(ValueError, match="requires a boolean label"):
-        template.encode_preference({"messages": copy.deepcopy(MSGS)}, kto=True)
+        template.encode(kto_sample_from_row({"messages": copy.deepcopy(MSGS)}))
 
 
 def test_encode_accepts_message_list_and_std_inputs(template):
@@ -119,7 +128,18 @@ def test_encode_accepts_message_list_and_std_inputs(template):
 
     expected = template.encode({"messages": copy.deepcopy(MSGS)})
     assert template.encode(copy.deepcopy(MSGS)) == expected
-    assert template.encode(StdTemplateInputs.from_dict({"messages": copy.deepcopy(MSGS)})) == expected
+    std = template.encode(StdTemplateInputs.from_dict({"messages": copy.deepcopy(MSGS)}))
+    # preserve_trajectory (twinkle 012aff34 "统一完整 Trajectory 返回与共享模板契约", adopted by the dev
+    # template-inheritance refactor) keeps the raw source columns verbatim. The StdTemplateInputs
+    # dataclass carries empty default media/kwargs columns (images/videos/audios/objects/tools/
+    # chat_template_kwargs/mm_processor_kwargs) that a sparse {'messages': ...} dict omits, so those
+    # raw columns and _trajectory_columns differ between the two forms. The encoding itself must be
+    # identical: compare every non-raw field, and assert the extra raw columns are genuinely empty.
+    raw_cols = {'images', 'videos', 'audios', 'objects', 'tools', 'chat_template_kwargs',
+                'mm_processor_kwargs', '_trajectory_columns'}
+    assert {k: v for k, v in std.items() if k not in raw_cols} == {
+        k: v for k, v in expected.items() if k not in raw_cols}
+    assert all(not std[k] for k in raw_cols - {'_trajectory_columns'} if k in std)
     with pytest.raises(TypeError, match="Cannot encode"):
         template.encode("hi")
 
@@ -160,7 +180,8 @@ def test_replace_derives_without_touching_the_original(template):
 #: family dev onboarded that legacy never shipped.
 DEV_ONLY_TEMPLATES = {
     'qwen3_vl_thinking': 'the Thinking checkpoints ship a different jinja, so dev splits the family by name',
-    'h2o': 'H2O-4B decision template ported dev-only (#10588); legacy has no h2o family',
+    'hy_v4_flash': 'HY-4B-Flash text template ported dev-only; legacy has no hy_v4_flash family',
+    'hy_v4_flash_vl': 'HY-4B-Flash VL template ported dev-only; legacy has no hy_v4_flash_vl family',
 }
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
@@ -171,21 +192,15 @@ LEGACY_ONLY_TEMPLATES = {
     'flint',
     'glm5_3',
     'glm5_next',
-    'ling3',
     'llava_onevision2',
-    'mimo_v2',
     'minicpm5_2b',
     'minicpm_ocr',
     'minicpmv4_7',
     'monkeyocrv2',
     'moss_vl',
     'muse_glimmer',
-    'nemo_speechlm',
-    'nemotron_h',
-    'nemotron_h_omni',
     'olmo3',
     'qwen3_5_emb',
-    'qwen3_8',
     'spark2_5',
     'wemm_embedding',
     'xing4_0',
@@ -226,7 +241,7 @@ def test_dev_template_package_import_boundary():  # noqa: C901
     #: a module-level import would close a template -> model load cycle. An unrelated template
     #: reaching for the same module still fails.
     deferred = {
-        "swift.dev.builders.template": (),
+        "swift.dev.builder.template": (),
         "swift.dev.model": ("families/decision.py", ),
         "swift.dev.model.decision_head": ("base.py", "families/decision.py"),
         "swift.dev.model.decision_branch": ("families/decision.py", ),
@@ -267,8 +282,6 @@ def test_dev_template_package_import_boundary():  # noqa: C901
             if (
                 module == "swift.dev.template"
                 or module.startswith("swift.dev.template.")
-                or module == "swift.dev.template_contract"
-                or module.startswith("swift.dev.template_contract.")
             ):
                 return
             if module == "swift" or module.startswith("swift."):
@@ -300,10 +313,9 @@ def test_dev_template_package_import_boundary():  # noqa: C901
     assert used == set(deferred), f"deferred-import allow-list out of sync: used={sorted(used)}"
 
 
-@pytest.mark.slow
 def test_template_from_spec_works_in_fresh_process_without_prior_build():
     code = (
-        "from swift.dev.builders import build_template_spec; "
+        "from swift.dev.builder import build_template_spec; "
         "from swift.dev.config import ModelConfig, TemplateConfig; "
         "from swift.dev.template import Template; "
         "spec = build_template_spec(TemplateConfig(template='qwen2_5'), "
@@ -313,9 +325,8 @@ def test_template_from_spec_works_in_fresh_process_without_prior_build():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-@pytest.mark.slow
 def test_template_spec_rebuilds_processor_through_dev_loader(processor):
-    from swift.dev.builders import build_template, build_template_from_spec
+    from swift.dev.builder import build_template, build_template_from_spec
     from swift.dev.config import TemplateConfig
     from swift.dev.template import INFER
 
@@ -325,9 +336,8 @@ def test_template_spec_rebuilds_processor_through_dev_loader(processor):
     assert rebuilt.encode(sample, intent=INFER)["input_ids"] == template.encode(sample, intent=INFER)["input_ids"]
 
 
-@pytest.mark.slow
 def test_qwen35_template_spec_rebuilds_without_processor_state_kwargs():
-    from swift.dev.builders import build_template, build_template_from_spec
+    from swift.dev.builder import build_template, build_template_from_spec
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
 
@@ -389,7 +399,7 @@ def test_template_contract_is_a_lightweight_leaf_package():
     import ast
     from pathlib import Path
 
-    import swift.dev.template_contract as contract
+    import twinkle.template.contract as contract
 
     root = Path(contract.__file__).parent
     violations = []
@@ -402,12 +412,13 @@ def test_template_contract_is_a_lightweight_leaf_package():
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 modules = [node.module]
             for module in modules:
-                if module == "swift" or module.startswith(("swift.", "twinkle")):
+                if (module == "swift" or module.startswith("swift.")
+                        or module.startswith(("twinkle.template.base", "twinkle.sampler", "twinkle.model"))):
                     violations.append(f"{path.name}:{node.lineno}: {module}")
     assert not violations, "\n".join(violations)
 
     code = (
-        "import sys; import swift.dev.template_contract; "
+        "import sys; import twinkle.template.contract; "
         "assert 'swift.dev.template' not in sys.modules; "
         "assert 'librosa' not in sys.modules; assert 'av' not in sys.modules"
     )

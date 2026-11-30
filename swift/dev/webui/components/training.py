@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 
 from ..component import ComponentError, StageComponent, slot_values
 from ..numeric import deref
+from ..registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +177,7 @@ class TrainStepStage(StageComponent):
         horizon (per-click budgets never reconfigure the scheduler)."""
         if getattr(self, '_optimizer_built', False):
             return
-        from swift.dev.builders.optimizer import configure_optimizer
+        from swift.dev.builder.optimizer import configure_optimizer
         kv = {
             'optim': self.params.get('optim', 'adamw'),
             'learning_rate': self.params.get('lr', 1e-5),
@@ -222,15 +223,16 @@ class TrainStepStage(StageComponent):
         # port projection is the flattened lane) or projects its last batch
         # (the streaming driver); the positional batch is the loader shape,
         # whose port value is the resident DataLoader object itself. A LIST
-        # port value wins; a remote handle resolves HERE (the training loop
-        # encodes the rows under the node's own tokenizer); anything else
-        # falls back to the positional batch -- the same port-first
+        # port value wins -- including a stash-delivered list of per-row
+        # handles, which deref resolves member by member HERE: the batch is
+        # materialised once in the session process (a blocking get per row),
+        # and the training loop encodes the rows under the node's own
+        # tokenizer -- anything
+        # else falls back to the positional batch -- the same port-first
         # convention score and advantage apply.
         port_batch = inputs.get('batch')
         if port_batch is None:
             data = batch
-        elif isinstance(port_batch, list):
-            data = port_batch
         else:
             data = deref(port_batch)
         features = self._features(data)
@@ -261,7 +263,7 @@ class TrainStepStage(StageComponent):
             set_loss = getattr(model, 'set_loss', None)
             if not callable(set_loss):
                 raise ComponentError(f'{self.node_id}: model exposes no set_loss()')
-            from swift.dev.builders.remote import RemoteLossSpec, RemoteModel
+            from swift.dev.builder.remote import RemoteLossSpec, RemoteModel
             if isinstance(model, RemoteModel):
                 # A served model installs the loss by NAME + scalar kwargs (a remote loss node's
                 # resident IS that spec); the keyed registration rides the kwargs the
@@ -412,19 +414,31 @@ class WeightSyncStage(StageComponent):
         (``RemoteWeightSync``: save a sampler-serving checkpoint, stamp the returned
         ``twinkle://`` URI onto the client sampler) -- the same face the recipes drive their
         remote engines with, so this stage's call sites are mode-blind.
+
+        ``sync_config`` names the engine constructor's own fields (sync_backend,
+        rpc_timeout, ...), read when the engine is built; an unknown name is
+        refused there. A remote pair has no local engine to configure.
         """
         managers = getattr(self, '_managers', None)
         if managers is None:
             managers = self._managers = {}
         manager = managers.get((id(model), id(target)))
         if manager is None:
-            from swift.dev.builders.remote import RemoteModel, RemoteWeightSync
+            from swift.dev.builder.remote import RemoteModel, RemoteWeightSync
 
+            sync_config = dict(self.params.get('sync_config') or {})
             if isinstance(model, RemoteModel):
+                if sync_config:
+                    raise ComponentError(
+                        f'{self.node_id}: sync_config does not apply to a remote model: its sync is the '
+                        "server's own store hand-off, with no local engine to configure")
                 manager = RemoteWeightSync(model, target)
             else:
                 from twinkle.checkpoint_engine import CheckpointEngineManager
-                manager = CheckpointEngineManager(model=model, sampler=target)
+
+                from .resources import _reject_unknown_kwargs
+                _reject_unknown_kwargs(CheckpointEngineManager, sync_config, self.node_id, 'weight_sync sync_config')
+                manager = CheckpointEngineManager(model=model, sampler=target, **sync_config)
             managers[(id(model), id(target))] = manager
         return manager
 
@@ -445,7 +459,7 @@ class WeightAverageStage(StageComponent):
         target = inputs.get('target')
         if source is None or target is None:
             raise ComponentError(f'{self.node_id}: weight_average needs source and target')
-        from swift.dev.builders.remote import RemoteModel
+        from swift.dev.builder.remote import RemoteModel
 
         if isinstance(source, RemoteModel) or isinstance(target, RemoteModel):
             # The copy/EMA transfers read in-process state dicts and rank-local channels; a
@@ -504,10 +518,36 @@ class CheckpointStage(StageComponent):
         save = getattr(model, 'save_checkpoint', None) or getattr(model, 'save', None)
         if not callable(save):
             raise ComponentError(f'{self.node_id}: model exposes no save surface')
-        name = str(self.params.get('name') or 'checkpoint')
-        output_dir = str(self.params.get('output_dir') or os.path.join('output', 'checkpoints'))
+        name = str(self.params.get('name') or CHECKPOINT_DEFAULT_NAME)
+        # profile='training' means the checkpoint must be resumable: carry the
+        # optimizer state. Default 'model' keeps the weights-only save (small,
+        # deploy-oriented) that profiles without training semantics expect.
+        save_optimizer = str(self.params.get('profile') or 'model') == 'training'
+        from swift.dev.builder.remote import RemoteModel
+        if isinstance(model, RemoteModel):
+            # mode='remote': the server owns the checkpoint store, so the save
+            # carries only the name (plus the optimizer flag above) -- the
+            # SaveRequest schema has no output_dir
+            # (a client-side dir would have to already exist on the server, the
+            # same refusal apply_remote_tuner's save_dir note makes). The
+            # response's twinkle:// URI and server-side dir ARE the artifact:
+            # os.path.exists cannot reach across HTTP, so the response itself
+            # is the only truth a remote save can report.
+            response = save(name, save_optimizer=save_optimizer)
+            twinkle_path = str(getattr(response, 'twinkle_path', '') or '')
+            checkpoint_dir = str(getattr(response, 'checkpoint_dir', '') or '')
+            if not twinkle_path and not checkpoint_dir:
+                raise ComponentError(
+                    f'{self.node_id}: the served model reported no checkpoint from save()')
+            artifact: Dict[str, Any] = {'path': twinkle_path or checkpoint_dir, 'format': 'native'}
+            if checkpoint_dir:
+                artifact['checkpoint_dir'] = checkpoint_dir
+            logger.info(f'{self.node_id}: remote checkpoint saved as {twinkle_path} '
+                        f'(server dir {checkpoint_dir})')
+            return {'artifact': artifact}
+        output_dir = str(self.params.get('output_dir') or CHECKPOINT_DEFAULT_OUTPUT_DIR)
         os.makedirs(output_dir, exist_ok=True)
-        path = save(name, output_dir=output_dir)
+        path = save(name, output_dir=output_dir, save_optimizer=save_optimizer)
         path = str(path or os.path.join(output_dir, name))
         if not os.path.exists(path):
             raise ComponentError(f'{self.node_id}: save reported no artifact at {path}')

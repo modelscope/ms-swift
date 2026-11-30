@@ -25,6 +25,14 @@ __all__ = [
     'load_dataset', 'match_dataset_type', 'register_dataset', 'register_dataset_info'
 ]
 
+def served_as_requested(dataset, **kwargs):
+    """A store that materialises a table still serves a streaming request as a stream: the flag is this
+    load's contract, whichever format (hub, arrow, orc) holds the rows."""
+    if kwargs.get('streaming') and isinstance(dataset, HfDataset):
+        return dataset.to_iterable_dataset()
+    return dataset
+
+
 logger = get_logger()
 
 DATASET_TYPE = Union[HfDataset, HfIterableDataset]
@@ -309,10 +317,20 @@ class DatasetLoader:
 
         An empty ``names`` selects every non-weak subset; ``['all']`` spells the same request.
         Naming a weak subset directly still loads it -- weakness only governs bulk selection.
+
+        Siblings that read the SAME hub subset are views (a grpo / classification / regression
+        variant, another split) declared so a run can name the task. The default takes the first
+        view of each subset -- the primary one -- instead of concatenating every variant of the
+        same rows; the others are named explicitly.
         """
         declared = [SubsetMeta(subset=s) if isinstance(s, str) else s for s in cls.subsets]
         if not names or list(names) == ['all']:
-            selected = [s for s in declared if not s.is_weak_subset]
+            selected, seen = [], set()
+            for subset in declared:
+                if subset.is_weak_subset or subset.subset in seen:
+                    continue
+                seen.add(subset.subset)
+                selected.append(subset)
         else:
             by_name = {s.name: s for s in declared}
             # An unregistered subset name passes through to the hub rather than being rejected:
@@ -382,7 +400,8 @@ class DatasetLoader:
             if info.source == 'path':
                 storage_format = detect_storage_format(info.dataset)
                 if storage_format is not None:
-                    return STORAGE_MAPPING[storage_format]().read(info.dataset, split=split, **kwargs)
+                    return served_as_requested(
+                        STORAGE_MAPPING[storage_format]().read(info.dataset, split=split, **kwargs), **kwargs)
                 self.hide_dataset_infos(info.dataset)
                 return self.load_from_hub(info.dataset, subset.subset, split, use_hf=True, **kwargs)
             use_hf = info.source == 'hf'
@@ -419,9 +438,7 @@ class DatasetLoader:
         dataset = hub.load_dataset(dataset_id, subset, split, **kwargs)
         if hasattr(dataset, '_hf_ds'):
             dataset = dataset._hf_ds
-            if kwargs.get('streaming') and isinstance(dataset, HfDataset):
-                dataset = dataset.to_iterable_dataset()
-        return dataset
+        return served_as_requested(dataset, **kwargs)
 
     @staticmethod
     def hide_dataset_infos(directory: str) -> None:

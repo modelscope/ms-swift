@@ -485,6 +485,13 @@ def _decision_template_names():
     )
 
 
+def _decision_refusal_match(template):
+    """Each decision family's own refusal text: most name the missing extra_kwargs fields;
+    H2O (8fa7187dc) names the empty `questions` list it read out of them. Branching on the
+    template keeps a generic `questions` mention from satisfying H2O's pin."""
+    return r"H2O expects exactly one question" if template == "h2o" else r"extra_kwargs"
+
+
 def test_decision_templates_refuse_a_dialogue_sample():
     """A decision template reads a record, not a chat: it must say so instead of guessing.
 
@@ -495,7 +502,7 @@ def test_decision_templates_refuse_a_dialogue_sample():
     nonsense while the dialogue matrix stayed quiet about it. Reverse check: teach any of these
     templates to render a plain dialogue sample and this test goes red.
     """
-    from swift.dev.builders import build_template
+    from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import TRAIN
     from swift.model import get_model_processor
@@ -511,7 +518,8 @@ def test_decision_templates_refuse_a_dialogue_sample():
         except Exception:  # noqa: BLE001 -- no usable representative; the matrix test records it
             continue
         messages, _, _ = _CASE_SPECS["train_basic"]
-        with pytest.raises(ValueError, match="extra_kwargs"):
+        # Pin each family's refusal to its own text (see _decision_refusal_match).
+        with pytest.raises(ValueError, match=_decision_refusal_match(template)):
             dev_template.encode({"messages": _to_plain(messages)}, intent=TRAIN)
         checked.append(template)
     assert checked, "no decision template was exercised: the fail-loudly rule lost its coverage"
@@ -580,7 +588,7 @@ def _matrix_report(templates, case_specs):
     Shared by the PR-tier core subset and the daily full matrix so both tiers exercise the exact
     same comparison code; only the breadth differs.
     """
-    from swift.dev.builders import build_template
+    from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import INFER, TRAIN
     from swift.model import get_model_processor

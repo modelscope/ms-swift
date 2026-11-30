@@ -122,6 +122,91 @@ class KimiK25Template(Template):
             system = f"system<|im_middle|>{system}"
         return system
 
+    def _encode_sample(self, inputs, return_length: bool = False):
+        # The official jinja echoes the caller's OpenAI ``tool_calls[].id``; the shared
+        # ``normalize_messages`` contract drops it (its output is contract-tested), so capture
+        # the ids from the RAW row here, before ``TemplateInputs.from_dict`` normalizes, and
+        # keep them in a family-local side channel for ``_preprocess_tool_call`` below.
+        self._kimi_raw_call_ids = None
+        if isinstance(inputs, dict):
+            ids = []
+            for message in inputs.get("messages") or []:
+                if message.get("role") == "tool_call":
+                    ids.append(message.get("tool_call_id"))
+                elif message.get("role") == "assistant":
+                    ids.extend(call.get("id") for call in message.get("tool_calls") or [])
+            self._kimi_raw_call_ids = ids
+        try:
+            return super()._encode_sample(inputs, return_length=return_length)
+        finally:
+            self._kimi_raw_call_ids = None
+
+    def _preprocess_tool_call(self, inputs: StdTemplateInputs) -> None:
+        # Re-attach the captured caller ids to the normalized tool_call messages (in order:
+        # normalize_messages emits one tool_call message per raw call, preserving order). The
+        # base merge keeps only loss/loss_scale, so the id never leaks past
+        # the agent's ``_format_tool_calls``, which reads it to echo ``<|tool_call_begin|>{id}``.
+        ids = getattr(self, "_kimi_raw_call_ids", None)
+        if ids:
+            id_iter = iter(ids)
+            for message in inputs.messages:
+                if message["role"] == "tool_call":
+                    call_id = next(id_iter, None)
+                    if call_id and not message.get("tool_call_id"):
+                        message["tool_call_id"] = call_id
+        super()._preprocess_tool_call(inputs)
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # The official jinja renders the empty think block on EVERY assistant turn (history and
+        # final alike), ahead of the content and any tool-calls section. Mark the turns here so
+        # the rendered response always equals the message content (required by loss_scale); a
+        # turn whose reasoning was folded into the open-marker form already carries it.
+        for message in inputs.messages:
+            if message["role"] == "assistant" and isinstance(message["content"], str):
+                content = message["content"]
+                if not content.startswith(self.template_meta.thinking_prefix):
+                    message["content"] = self.template_meta.history_thinking_prefix + content
+
+    def _get_current_round_start(self, messages) -> int:
+        for i in range(len(messages) - 1, -1, -1):
+            message = messages[i]
+            if message["role"] != "assistant":
+                continue
+            if i + 1 < len(messages) and messages[i + 1]["role"] == "tool":
+                continue
+            content = message["content"]
+            if isinstance(content, list):
+                content = "".join(part for part in content if isinstance(part, str))
+            try:
+                has_toolcall = isinstance(content, str) and bool(self.agent_template.get_toolcall(content))
+            except Exception:
+                has_toolcall = False
+            if not has_toolcall:
+                return i + 1
+        return 0
+
+    def _remove_thinking_content(self, content: str, thinking_suffix="\n") -> str:
+        # The wire form uses the literal think tags (special tokens), not plain newlines:
+        # strip everything up to the close tag, then re-apply the history empty block.
+        content = content.split("</think>")[-1].strip()
+        return self.template_meta.history_thinking_prefix + content
+
+    def _get_response_prefix(self, inputs=None):
+        response_prefix = None if inputs is None else inputs.chat_template_kwargs.get("response_prefix")
+        if response_prefix is None:
+            response_prefix = self.response_prefix
+        if response_prefix is not None:
+            return response_prefix
+        if not self.use_chat_template:
+            return ""
+        # Unlike the Qwen3-style mixed jinjas, the K2.5 jinja prefills the think opener by
+        # default (``thinking`` undefined) and writes the empty block only when thinking is
+        # explicitly disabled.
+        if self._explicit_non_thinking(inputs):
+            return self.template_meta.non_thinking_prefix
+        return self.template_meta.thinking_prefix
+
     def replace_tag(
         self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
     ) -> List[Context]:
@@ -206,6 +291,7 @@ register_template(
         non_thinking_prefix="<think></think>",
         history_thinking_prefix="<think></think>",
         agent_template="kimi_k25",
+        default_enable_thinking=True,
     )
 )
 
@@ -226,10 +312,10 @@ class KimiK3Template(Template):
     valid_thinking_efforts = {"low", "high", "max"}
 
     def __init__(self, *args, **kwargs):
-        # Kimi K3 always has thinking enabled (the base class defaults hybrid-thinking
-        # templates with a non_thinking_prefix to False).
-        if kwargs.get("enable_thinking") is None:
-            kwargs["enable_thinking"] = True
+        # Non-chat metadata drops the thinking policy; preserve the explicit family default.
+        if not kwargs.get("use_chat_template", True) and kwargs.get("enable_thinking") is None:
+            meta = kwargs.get("template_meta") if "template_meta" in kwargs else args[1]
+            kwargs["enable_thinking"] = meta.default_enable_thinking
         super().__init__(*args, **kwargs)
 
     def _thinking_to_xtml(self, text: str, complete: bool = True) -> str:
@@ -293,7 +379,7 @@ class KimiK3Template(Template):
         return self.template_meta.history_thinking_prefix + content
 
     def _get_preserve_thinking(self, inputs=None):
-        preserve_thinking = None if inputs is None else inputs.chat_template_kwargs.get("preserve_thinking")
+        preserve_thinking = self._get_chat_template_arg("preserve_thinking", inputs)
         if preserve_thinking is None:
             preserve_thinking = self.preserve_thinking
         if preserve_thinking is None:
@@ -458,5 +544,6 @@ register_template(
         non_thinking_prefix="<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>",
         history_thinking_prefix="<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>",
         agent_template="kimi_k3",
+        default_enable_thinking=True,
     )
 )

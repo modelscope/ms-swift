@@ -1,0 +1,254 @@
+---
+title: ⚗️ 离线蒸馏：原理 / 数据流水线 / 训练经验
+description: 从 one-hot 标签到教师分布的蒸馏原理，输出蒸馏与 logits 蒸馏的取舍，离线蒸馏数据流水线各环节的工程约束，以及一组训练回归曲线的分析。
+---
+
+## 📖 背景
+
+知识蒸馏将教师模型的输出分布作为监督信号训练学生模型，由 Hinton 等人在 [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531) 中提出：教师分布比 one-hot 标签包含更多信息，既指示正确答案，也指示各错误答案与正确答案的接近程度。Kim 与 Rush 在 [Sequence-Level Knowledge Distillation](https://arxiv.org/abs/1606.07947) 中将该方法应用于序列生成，用教师生成的序列替代参考翻译训练学生模型，在机器翻译任务上取得更低的误差。
+
+2025 年 DeepSeek 开源的 [R1](https://arxiv.org/abs/2501.12948) 推理数据（80 万条）将该方法推广到推理任务：用 R1 生成的推理链微调 Qwen 与 Llama 系列 7B 到 70B 模型，在 AIME 与 MATH 上的分数显著提升。该过程在形式上是序列级蒸馏，训练阶段只涉及 SFT。
+
+离线蒸馏的成本集中在数据：prompt 集合的覆盖面决定能力上限，教师生成与过滤决定数据质量，学生训练与评估决定能否验证效果。本文按流水线顺序说明各环节的工程约束，并给出一组训练回归的实测曲线。
+
+## ⚗️ SFT 与蒸馏的关系
+
+对单条标注序列，SFT 的交叉熵损失为
+
+```text
+L_SFT = -Σ_t log P_S(y*_t | x, y*_<t)
+```
+
+等价于在每个位置最小化 one-hot 分布 `δ_{y*}` 与学生分布 P_S 的 KL 散度。蒸馏将 one-hot 分布替换为教师分布 `P_T`，最小化 `KL(P_T || P_S)`。按训练序列来源与信号密度两个维度，后训练方法分为四类：
+
+| 方法 | 训练序列来源 | 每个 token 的信号 | 教师分布 |
+|---|---|---|---|
+| SFT | 固定标注（off-policy） | 有，one-hot | 无 |
+| 离线蒸馏 | 教师生成后固定（off-policy） | 有 | 软分布或仅文本 |
+| RL | 学生采样（on-policy） | 无，整条序列一个奖励 | 无 |
+| 在线蒸馏 | 学生采样（on-policy） | 有，教师逐 token 评分 | 软分布 |
+
+离线蒸馏的数据固定，信号稠密，训练稳定。局限在于学生训练时只接触教师轨迹上的状态，推理早期出现教师不会出现的错误后，后续位置均处于训练分布之外，该问题称为 exposure bias，需要在线蒸馏处理。
+
+## ⚗️ 输出蒸馏与 logits 蒸馏
+
+按信息量，logits 蒸馏优于仅使用文本的输出蒸馏。实际工程中输出蒸馏更常见，原因有三：
+
+- 教师通常以 API 形式提供，只返回文本或 top-k logprobs。top-k 之外的概率质量被截断，在该子集上重新归一化后计算 KL 属于近似。
+- 长思维链单条轨迹可达 8000 token，存储每个位置的完整分布不可行，而轨迹文本本身已包含充分的监督信号。
+- 推理链上多数位置为无歧义的连接词或算式，教师分布接近 one-hot，软标签相对于 one-hot 的增益有限。
+
+[DeepSeek-V4](https://arxiv.org/abs/2606.19348) 技术报告指出，仅用学生采样 token 上的 log-ratio 作为 advantage 时梯度估计方差较大，其全词表在线蒸馏使用完整 logits。有教师权重且显存允许时，logits 蒸馏的上限更高；只有文本可用时，输出蒸馏仍是有效的基线方法。
+
+## 📚 数据流水线
+
+### 💬 prompt 集合
+
+prompt 集合先于教师选择确定。单一来源的数据会将学生能力单向拉扯：仅在 GSM8K 上生成的数据在 GSM8K 上有效，在 MMLU 上可能低于原模型。
+
+工程上先确定能力矩阵（数学，代码，指令遵循，多轮对话，领域知识的比例与难度分布），再按矩阵组织 prompt。难度分布决定教师正确率：仅含简单题时教师全部正确，学生学到的都是顺利的推理路径；仅含难题时教师错误率高，错误数据进入训练集。实测中教师正确率控制在 60% 到 85% 之间，再由验证器过滤错误样本。
+
+### ⚗️ 教师生成
+
+可控变量为温度，每个 prompt 的采样数，system prompt，最大输出长度。推理任务使用温度 0.7 到 1.0，每个 prompt 采样 4 到 8 条，经验证器筛选后保留，该过程等价于拒绝采样；开放对话任务每个 prompt 保留单个回答通常足够。
+
+system prompt 与对话模板需在教师生成与学生推理之间保持一致。教师生成时被要求将答案写入 `\boxed{}`，学生训练数据全部为带 `\boxed{}` 的回答，推理时 system 中不含该要求，则训练与推理分布不一致。对话模板的 special token 同样需要一致。
+
+### 🧹 过滤与验证
+
+过滤分为两层。格式与完整性：长度达到上限的回答大概率被截断，不含 `\boxed{}` 的回答大概率未给出结论，两类直接丢弃。正确性：有标准答案的任务用验证器比对，数学任务使用 [math-verify](https://github.com/huggingface/Math-Verify)（对等价形式的容忍度高于字符串匹配），代码任务运行单元测试，无标准答案的任务用教师自评或 reward model 评分。
+
+验证器需要超时保护。一次回归中，sympy 在化简某个表达式时陷入无界循环，验证进程 24 分钟后才被发现。原实现使用 `signal.alarm` 设置超时，但验证函数在 Ray worker 中执行，signal 只能在主线程使用，超时未生效。修复方式为将验证放入持久子进程，以墙钟时间设置硬超时，超时后奖励记 0 并记录日志。该问题在数百条数据上不出现，数据量达到数十万条后才触发，而单个挂起的样本会阻塞整批 rollout。
+
+过滤后按 prompt 原始难度分桶，统计过滤前后的保留率。某一难度桶的保留率异常低，说明教师在该难度上正确率不足，应更换教师或降低难度。
+
+### 📚 数据格式与 loss mask
+
+离线蒸馏数据通常存为 messages 格式的 JSONL，末尾的 assistant 消息为教师输出。数据集中的 `solution` 列只提供给验证器，不出现在学生可见的输入中；prompt 末尾含参考答案的数据会使学生在推理时依赖不存在的提示。多轮工具调用轨迹中，工具返回的观察不由模型生成，对应位置的 label 应为 `-100`。
+
+### 🧑‍🎓 学生训练
+
+训练参数与 SFT 一致，与蒸馏相关的参数如下：
+
+- LoRA 与全参：以 LoRA 蒸馏 7B 模型学习数学推理，rank 8 到 32 通常足够；迁移一类显著不同的行为（如从对话模型到代码模型）时全参更稳定。LoRA 的容量与教师数据的质量上限匹配，不易覆盖学生的通用能力。
+- 学习率与 epoch：LoRA 常用 1e-4，全参 1e-5 量级。蒸馏数据在 2 到 3 个 epoch 后学生开始记忆教师措辞，held-out 分数不再上升。
+- `max_length`：需覆盖教师的最长输出。长思维链可达 8000 token，按 4096 截断时被截掉的恰好是末尾的结论部分，学生学到的是在推理中途停止；应提高 `max_length` 或过滤超长样本。
+
+### 📏 评估
+
+训练 loss 只反映学生与教师数据的拟合程度。评估至少包含：held-out 任务分数，与原学生在同一采样设置下的对比，平均输出长度（推理成本）。第三项常被忽略：教师回答平均 8000 token 时，学生学到的回答长度相近，推理成本相应增加。
+
+## 📈 训练曲线分析
+
+以下数据来自最近一轮训练回归中的 SFT 路径，对判断蒸馏效果同样适用。
+
+不同实现之间的 loss 偏差。同一份数据，同一 seed，同一份 LoRA 初始化，在两个训练实现上各训练 30 步：首步 loss 差 0.056%，前 8 步每步差异小于 0.62%，第 9 步起差异放大到 1% 到 4%，终点差 3.9%。4B 与 35B-A3B 两个模型均为该形态，偏差非单调。该量级的差异来自 bf16 下归约顺序不同，经 30 步训练的累积放大；同一实现同配置重新执行一次，30 步 loss 逐值相等，排除实现内部的非确定性。
+
+对蒸馏评估的含义：loss 不用于对比两次蒸馏训练的效果。3% 的终点 loss 差在评测集上可能没有差别，而评测差 2 分的两次训练可能对应相同的 loss 曲线。评估使用 held-out 任务分数。
+
+35B-A3B LoRA 30 步：loss 从 2.82 降到 0.96，grad_norm 从 5.6 降到 1.8，全程有限。前 10 步下降最快，之后缓慢收敛，是健康蒸馏数据集在该模型上的典型形态。
+
+loss 上升需要解释后再判定。seq_cls 任务 4 步 loss 从 0.95 升到 3.17，pretrain 任务从 2.68 升到 3.81。前者为学习率偏大加分类头随机初始化，后者在 4 步小样本上不构成趋势。loss 异常先解释，解释不通再按缺陷处理。
+
+decision 模型训练从 1.1 收敛到 1e-4 以下（30 步，有效 batch 16）。数据量小，任务目标是让模型记住一个评分头，该形态为预期结果。
+
+## ⚗️ 在线蒸馏方法
+
+离线蒸馏的上限由两项决定：教师在数据分布上的能力，学生在教师轨迹之外的自恢复能力。第二项离线方法无法提供。学生推理时进入教师数据中未出现的状态，后续处理方式离线数据未覆盖；该类错误对任务关键时，使用在线蒸馏：
+
+- [GKD](https://arxiv.org/abs/2306.13649)（Agarwal 等，2023）：学生按概率 `lmbda` 自行采样，教师对采样序列给出逐 token 软分布，以广义 JSD 对齐。`lmbda=0` 退化为离线蒸馏，`lmbda=1` 为纯在线。
+- [MiniLLM](https://arxiv.org/abs/2306.08543)：用 reverse KL 替代 forward KL，学生聚焦于教师的高概率区域，小模型上不易过度平滑。
+- [On-Policy Distillation](https://thinkingmachines.ai/blog/on-policy-distillation/)（Thinking Machines，2025）：将教师的 log-ratio 作为每个 token 的 advantage，通过 policy gradient 优化，只需要教师在学生采样 token 上的 logp，教师可以是 API。信号密度高于 RL，分布比离线蒸馏更接近学生自身。
+- [OPSD](https://arxiv.org/abs/2601.18734)（On-Policy Self-Distillation）：单模型自蒸馏。教师侧输入含特权信息（如参考解答），学生侧只输入问题，对齐两者在学生采样序列上的分布。
+
+在线方法的工程代价高于离线：需要在线采样引擎，教师在训练循环中持续参与，采样与训练分卡或共卡。选型时比较三项：数据质量是否满足离线训练要求，学生自身错误是否关键到需要 on-policy，总预算中教师生成与学生训练的占比。
+
+## 🧩 组件级实现
+
+以下代码来自 [examples/v5/train/lora/train.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/lora/train.py) 与 [examples/v5/rl/gkd/gkd.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/gkd/gkd.py)，按本文的参数裁剪。训练循环写在脚本内，由 Config 对象构造组件后直接驱动，对应上文学生训练与在线蒸馏方法两节。
+
+### 📚 数据
+
+messages 格式的 JSONL，每行单个样本。`solution` 列在过滤阶段由验证器读取，训练时只有 `messages` 参与编码：
+
+```jsonl
+{"messages": [{"role": "user", "content": "计算 17×23，把最终答案放在 \\boxed{} 中。"}, {"role": "assistant", "content": "17×23 = 17×20 + 17×3 = 340 + 51 = \\boxed{391}"}], "solution": "391"}
+```
+
+### 🧑‍🎓 学生 SFT
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig, QuantizeConfig,
+    TemplateConfig, TrainConfig, TunerConfig,
+)
+from swift.dev.loss import configure_loss
+from swift.dev.recipe.sft.assembly import build_supervised_objects
+from swift.dev.recipe.utils import (
+    StepState, build_save_knobs, grouped_training_batches, save_final_checkpoint, save_training_step,
+)
+
+
+def build_configs() -> dict:
+    return {
+        # attn_impl 固定为 flash_attention_2：transformers 后端 bf16 训练在 cuDNN SDPA 的反向出现过 NaN
+        'model_config': ModelConfig(model='Qwen/Qwen3.5-4B', task_type='causal_lm',
+                                    torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        # max_length 覆盖教师最长输出，按 4096 截断会截掉末尾结论
+        'template_config': TemplateConfig(max_length=8192),
+        'dataset_config': DatasetConfig(dataset=['distill_math.jsonl']),
+        'train_config': TrainConfig(num_train_epochs=2, per_device_train_batch_size=1,
+                                    gradient_accumulation_steps=8, learning_rate=1e-4,
+                                    lr_scheduler='cosine', warmup_ratio=0.05),
+        # mode='ray'：模型在 Ray worker 上，本进程只做调度；nproc_per_node 为训练卡数
+        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=8),
+        'checkpoint_config': CheckpointConfig(output_dir='output/distill-4b', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=16, lora_alpha=32, target_modules=['all-linear']),
+        'quantize_config': QuantizeConfig(),
+    }
+
+
+def main() -> None:
+    cfg = build_configs()
+    train, ckpt = cfg['train_config'], cfg['checkpoint_config']
+    ga = train.gradient_accumulation_steps
+
+    def sft_loss(model):
+        # 交叉熵等价于以 one-hot 为教师的 KL，是离线蒸馏在训练侧的全部目标
+        configure_loss(model, loss_type='cross_entropy')
+
+    # 组装顺序固定：twinkle initialize -> model -> tuner -> loss -> optimizer -> dataset/dataloader
+    cluster = build_supervised_objects(
+        recipe='run_sft', model_config=cfg['model_config'], template_config=cfg['template_config'],
+        dataset_config=cfg['dataset_config'], train_config=train,
+        distributed_config=cfg['distributed_config'], checkpoint_config=ckpt,
+        tuner_config=cfg['tuner_config'], logging_config=cfg['logging_config'],
+        quantize_config=cfg['quantize_config'], configure_loss=sft_loss, output_dir=ckpt.output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+
+    state = StepState(model, train, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+                      max_grad_norm=resolve_max_grad_norm(train), logging_config=cfg['logging_config'],
+                      output_dir=ckpt.output_dir, save_steps=ckpt.save_steps)
+    save_knobs = build_save_knobs(ckpt, cfg['dataset_config'], cfg['distributed_config'], cfg['tuner_config'],
+                                  output_dir=ckpt.output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        return save_training_step(model, state.handler, name, save_knobs,
+                                  consumed_train_samples=0, component_states={}, is_final=is_final)
+
+    state.handler.on_train_begin()
+    for epoch in range(math.ceil(train.num_train_epochs)):
+        dataloader.set_epoch(epoch)  # 每个 epoch 重新洗牌
+        # 一个 group = gradient_accumulation_steps 个 dataloader batch = 一次完整更新
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.handler.on_step_begin()
+            # 整个 group 作为一次调用提交，后端按 per_device_train_batch_size 拆 micro-batch 并累积梯度
+            model.forward_backward(inputs=group, task=cluster.forward_task,
+                                   gradient_accumulation_steps=1,
+                                   micro_batch_size=train.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()        # 读 model.calculate_metric：loss / grad_norm / lr
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+        if state.reached_max() or state.should_stop():
+            break
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+```
+
+循环中与训练经验对应的几处：`attn_impl='flash_attention_2'` 对应 cuDNN SDPA 反向 NaN 的规避；`TemplateConfig(max_length=8192)` 覆盖教师最长输出；`lr_scheduler='cosine'` 配合 `warmup_ratio=0.05` 与 2 个 epoch 对应学生开始记忆教师措辞前的停止点；`forward_backward` 内只对 label 不为 `-100` 的位置计 loss，工具调用轨迹中的观察位置由此排除在梯度之外。需要 logits 蒸馏时不改这个循环，改走下文的 GKD 并设 `lmbda=0`，教师分布替代 one-hot 作为目标。
+
+### ⚗️ 在线蒸馏
+
+GKD 在同一组组件上增加教师。教师是独立的冻结 Ray actor，独占一组 DeviceGroup，与学生共享 tokenizer；学生的每条轨迹由教师 `forward_only(return_logits=True)` 重新打分，DistillWorker 把结果打包为训练 kwargs 返回，driver 不接触教师张量：
+
+```python
+'rl_config': RLConfig(
+    rl_type='gkd',
+    teacher_model=['Qwen/Qwen3.5-9B'],  # 独立教师需额外一组 GPU；与 --model 相同则为关闭 adapter 的自蒸馏
+    lmbda=0.5,          # 每轮以该概率用学生自身采样，否则用数据集自带的 completion
+    beta=0.5,           # 0 为 forward KL，1 为 reverse KL，0.5 为对称 JSD
+    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
+'reward_config': RewardConfig(),  # 蒸馏不使用奖励通道
+```
+
+训练循环中的教师信号（on-policy 轮）：
+
+```python
+for trajs, batch_facts in driver:
+    for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, ga):
+        update, balance_metrics = balance_update(state, trajs[lo:hi], lengths[lo:hi],
+                                                 micro_batch_kwargs={'micro_batch_size': micro_batch_size})
+        # use_student=True：教师对学生自己采样的 response token 打分，不附加 SFT 项
+        signal = dict(cluster.worker.forward_kwargs(update, use_student=True))
+        cluster.model.forward_backward(inputs=copy_inputs(update), gradient_accumulation_steps=1,
+                                       micro_batch_size=micro_batch_size, **signal)
+        cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+```
+
+OPSD 复用同一循环与 DistillWorker，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_dataset_rows` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
+
+```python
+'rl_config': RLConfig(
+    rl_type='opsd',
+    teacher_model=['Qwen/Qwen3.5-4B'],  # 冻结教师，与 --model 同为 4B；持有独立的一组 GPU
+    lmbda=1.0,          # 纯 on-policy：每轮都用学生自身采样
+    opsd_reverse=True,  # reverse-KL 方向
+    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
+'train_config': TrainConfig(learning_rate=2e-5, ...),  # k3 形式对 lr 的容忍区间窄于 JSD
+```
+
+该路径没有奖励通道，loss 本身即教师与学生的分歧，loss 下降是收敛信号。k3 形式的代理梯度为 `exp(teacher_logp - student_logp) - 1`，教师与学生在个别 token 上分歧大时指数项放大梯度：lr 1e-4 时第 2 步 grad_norm 为 13323，示例脚本据此取 2e-5。
+
+## 🔗 参考
+
+示例脚本与数据格式见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与[自定义数据集](../interfaces/custom-dataset.mdx)，在线路径的工程结构见[在线 RL](./online-rl.mdx)。

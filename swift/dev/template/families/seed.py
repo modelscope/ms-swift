@@ -267,7 +267,7 @@ class SailVLTemplate(Template):
 class SailVLTemplateMeta(ChatmlTemplateMeta):
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ["<|im_end|>"])
     system_prefix: Optional[Prompt] = field(default_factory=lambda: ["<|im_start|>system\n{{SYSTEM}}<|im_end|>"])
-    prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user\n{{QUERY}}<|im_end|><|im_start|>assistant\n"])
+    prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user\n{{QUERY}}<|im_end|>"])
 
 
 register_template(

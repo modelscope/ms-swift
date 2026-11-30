@@ -37,7 +37,8 @@ def _mount_evaluation(tmp_path, monkeypatch, result, global_step):
     ev = _Evaluation.__new__(_Evaluation)
     ev.predict_with_generate = False
     ev.model = object()
-    ev.cluster = NS(eval_dataloader=object())
+    # 7ba131edd flattened the cluster: _Evaluation holds the dataloader directly.
+    ev.eval_dataloader = object()
     ev.eval_iters = 1
     ev.manual_gc = False
     ev.manual_gc_eval = False

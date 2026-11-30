@@ -50,7 +50,7 @@ class TestLossComponent:
 
 
 class TestScorerComponent:
-    """kind reaches the orms plugin registry; code is the user callable."""
+    """kind reaches the reward_rules plugin registry; code is the user callable."""
 
     def test_kind_constructs_the_native_scorer(self):  # S20-55
         from twinkle.reward import MathReward
@@ -143,7 +143,9 @@ class _RecordingSaveModel:
     def __init__(self):
         self.calls = []
 
-    def save(self, name, output_dir=None):
+    def save(self, name, output_dir=None, save_optimizer=False):
+        # e1c564e93: CheckpointStage passes save_optimizer (profile='training' -> resumable
+        # checkpoint); the fake accepts the flag and keeps writing a real file.
         self.calls.append(name)
         path = os.path.join(output_dir or '.', name)
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)

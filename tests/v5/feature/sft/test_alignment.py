@@ -1,8 +1,9 @@
 """Regression test: refactored SFT loss == legacy HF shifted CE (step-1, exact in fp32).
 
 Freezes the alignment result. Uses step-1 loss on a fixed batch (no optimizer
-compounding) so the check is deterministic and bit-exact in fp32. Skips when the
-local model or a CUDA device is unavailable, so it is CI-safe.
+compounding) so the check is deterministic and bit-exact in fp32. The heavy tests are
+``slow`` + ``accel(1)`` and take the shared ``text_model_path`` fixture, so they skip on a box
+without an accelerator instead of failing (daily tier).
 
 Label conventions under test:
 - legacy path: aligned labels (labels[i] == input_ids[i]) + HF INTERNAL shift at loss
@@ -10,15 +11,7 @@ Label conventions under test:
 - dev path: dev Template shifts labels to next-token at ENCODE time, twinkle forward
   computes no-shift logps. The two must produce the same loss.
 """
-import os
-
 import pytest
-
-MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
-
-# Heavy tests (real weights + GPU) are gated per-test; the lightweight configure_loss
-# unit tests below always run (they guard the product-path default).
-requires_model = pytest.mark.skipif(not os.path.exists(MODEL), reason='local Qwen2.5-0.5B not available')
 
 MESSAGES = [
     {
@@ -32,8 +25,10 @@ MESSAGES = [
 ]
 
 
-@requires_model
-def test_sft_loss_matches_legacy_hf_step1():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_sft_loss_matches_legacy_hf_step1(text_model_path):
+    model_path = text_model_path
     import torch
     import torch.nn.functional as F
 
@@ -43,7 +38,7 @@ def test_sft_loss_matches_legacy_hf_step1():
     from swift.model import get_model_processor
     from swift.template import get_template
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
 
     # legacy template: aligned labels (no encode-time shift)
     legacy_tpl = get_template(proc, template_type='qwen2_5', max_length=512)
@@ -60,7 +55,7 @@ def test_sft_loss_matches_legacy_hf_step1():
 
     # legacy: HF shifted CE token-mean on ALIGNED labels
     from transformers import AutoModelForCausalLM
-    hf = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32).eval().cuda()
+    hf = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.float32).eval().cuda()
     ids = torch.tensor(legacy_feat['input_ids']).unsqueeze(0).cuda()
     labs = torch.tensor(legacy_feat['labels']).unsqueeze(0).cuda()
     with torch.no_grad():
@@ -75,7 +70,7 @@ def test_sft_loss_matches_legacy_hf_step1():
     from swift.dev.loss import CrossEntropyLoss
     from swift.dev.model import TransformersModel
     from swift.dev.processor import InputProcessor
-    model = TransformersModel(model_id=MODEL, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
+    model = TransformersModel(model_id=model_path, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
     model.set_loss(CrossEntropyLoss(reduction='mean'))  # scalar comparison: single-sample mean matches legacy
     model.set_processor(InputProcessor())
     model.forward_only(inputs=[dict(dev_feat)])
@@ -84,8 +79,10 @@ def test_sft_loss_matches_legacy_hf_step1():
     assert abs(legacy - dev) < 1e-3, f'legacy={legacy:.6f} dev={dev:.6f}'
 
 
-@requires_model
-def test_ga_equivalence_sum_reduction():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_ga_equivalence_sum_reduction(text_model_path):
+    model_path = text_model_path
     """GA=2/bs=1 accumulated grad == GA=1/bs=2 single-batch grad (reduction='sum').
 
     With sum loss + twinkle's num_tokens normalization (clip_grad_norm divides by
@@ -103,7 +100,7 @@ def test_ga_equivalence_sum_reduction():
     from swift.dev.processor import InputProcessor
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     tpl = _dev_template(proc, max_length=512)
     tpl.set_mode('train')
     # Use two samples (may differ in length; sum reduction handles it correctly)
@@ -129,7 +126,7 @@ def test_ga_equivalence_sum_reduction():
     ]
 
     def get_grads(mode):
-        m = TransformersModel(model_id=MODEL, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
+        m = TransformersModel(model_id=model_path, mixed_precision='no', strategy='accelerate', dtype=torch.float32)
         m.set_loss(CrossEntropyLoss(reduction='sum'))
         m.set_processor(InputProcessor())
         m.set_optimizer('SGD', lr=1e-3)
@@ -304,7 +301,7 @@ def test_configure_optimizer_applies_extra_and_optim_args():
     from unittest.mock import MagicMock
 
     from swift.dev.config import TrainConfig
-    from swift.dev.builders.optimizer import configure_optimizer
+    from swift.dev.builder.optimizer import configure_optimizer
 
     def _kwargs(**cfg_kw):
         m = MagicMock()
@@ -329,7 +326,7 @@ def test_configure_optimizer_does_not_pass_params():
     from unittest.mock import MagicMock
 
     from swift.dev.config import TrainConfig
-    from swift.dev.builders.optimizer import configure_optimizer
+    from swift.dev.builder.optimizer import configure_optimizer
 
     m = MagicMock()
     configure_optimizer(m, TrainConfig(learning_rate=1e-4), num_training_steps=10)
@@ -371,15 +368,17 @@ def test_resolve_unified_entry_dispatch():
 # ----------------------------------------------------------------------
 # GA step-count contract: num_optimizer_steps() must match the number of
 # optimizer updates twinkle's do_grad_sync actually performs over N micro-batches.
-# Guards two contracts: (1) twinkle's GA boundary lags one micro-step, and
-# (2) small-data-under-large-GA yields ZERO optimizer steps (silent no-update).
+# Guards two contracts: (1) twinkle steps at every COMPLETE accumulation window
+# (cur_step = ga, 2ga, ...; the one-micro-step lag was removed in twinkle ad08e5b1,
+# #361 "synchronize gradients on completed accumulation steps"), and (2) fewer
+# micro-batches than one window yields ZERO optimizer steps (silent no-update).
 # Lightweight: pure arithmetic, no GPU/model.
 # ----------------------------------------------------------------------
 
 
 def _do_grad_sync(cur_step: int, ga: int) -> bool:
-    """Exact copy of twinkle OptimizerGroup.do_grad_sync predicate."""
-    return ga == 1 or ((cur_step - 1) % ga == 0 and cur_step > 1)
+    """Exact copy of twinkle OptimizerGroup.do_grad_sync predicate (optimizer_group.py)."""
+    return ga == 1 or (cur_step > 0 and cur_step % ga == 0)
 
 
 def _actual_optimizer_steps(num_micro: int, ga: int) -> int:
@@ -400,9 +399,9 @@ def _actual_optimizer_steps(num_micro: int, ga: int) -> int:
 def test_num_optimizer_steps_matches_do_grad_sync():
     """num_optimizer_steps() must equal the actual do_grad_sync update count.
 
-    Freezes the twinkle-GA-lag arithmetic so a well-meaning simplification
-    (e.g. N // ga) can't silently desync the LR scheduler's num_training_steps
-    from the steps the loop actually takes.
+    Freezes the complete-window arithmetic (N // ga since twinkle ad08e5b1 removed the
+    one-micro-step lag) so a well-meaning reintroduction of the old (N-1)//ga lag can't silently
+    desync the LR scheduler's num_training_steps from the steps the loop actually takes.
     """
     from swift.dev.recipe.utils import num_optimizer_steps
 
@@ -414,31 +413,38 @@ def test_num_optimizer_steps_matches_do_grad_sync():
 
 
 def test_small_data_large_ga_yields_zero_steps():
-    """Contract: N micro-batches <= ga produce ZERO optimizer steps under twinkle GA.
+    """Contract: N micro-batches < ga produce ZERO optimizer steps under twinkle GA.
 
-    twinkle's boundary lags one micro-step (first step at cur_step=ga+1), so a dataset
-    that fits within a single GA window trains (forward/backward run) but NEVER updates
-    the model. run_sft fail-fasts on this (contract 5, see test_run_sft_zero_opt_steps_raises
-    in test_run_sft_e2e.py); here we freeze the arithmetic that detects it.
+    twinkle steps at every complete window (cur_step = ga, 2ga, ... since ad08e5b1), so a dataset
+    smaller than one window trains (forward/backward run) but NEVER updates the model. run_sft
+    fail-fasts on a zero-step plan; here we freeze the arithmetic that detects it.
     """
     from swift.dev.recipe.utils import num_optimizer_steps
 
-    assert num_optimizer_steps(2, 2) == 0  # exactly one GA window -> no update
-    assert num_optimizer_steps(1, 2) == 0
-    assert num_optimizer_steps(3, 2) == 1  # one micro-step past the window -> first update
+    assert num_optimizer_steps(1, 2) == 0  # less than one GA window -> no update
+    assert num_optimizer_steps(2, 2) == 1  # exactly one complete window -> first update
+    assert num_optimizer_steps(3, 2) == 1  # one micro-step into the second window
     assert num_optimizer_steps(3, 4) == 0  # still inside the first (larger) window
+    assert num_optimizer_steps(6, 2) == 3  # three complete windows
 
 
 # ----------------------------------------------------------------------
-# End-to-end resume: stop@odd-phase (mid GA window) then resume must produce a
+# End-to-end resume: stop@odd-phase (mid GA window), then resume must produce a
 # BIT-IDENTICAL parameter trajectory to an uninterrupted run. This is the deepest
 # resume guarantee (GA phase + optimizer/scheduler/RNG + data-order all realigned).
-# Heavy: real weights + GPU; gated. Scenario b (odd-phase) is the hardest case.
+# Heavy: real weights + GPU; gated.
+# Contract (twinkle 2a75ee17 #387 + ad08e5b1 #361): save_optimizer=True is REFUSED
+# mid-window (pending gradients are not checkpointed), on save AND on resume. The
+# odd-phase interrupt therefore asserts the refusal, completes the pending window
+# as the guard instructs, and checkpoints at the complete-window boundary; the
+# resumed run must still bit-align to the uninterrupted reference.
 # ----------------------------------------------------------------------
 
 
-@requires_model
-def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_path):
+    model_path = text_model_path
     import torch
 
     if not torch.cuda.is_available():
@@ -447,17 +453,17 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
     from datasets import Dataset as HfDataset
     from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
-    from swift.dev.builders.dataset import _encode, _identity_collate
+    from swift.dev.builder.dataset import _encode, _identity_collate
 
     # Self-contained: drive the offline loop's contract directly on an in-memory dataset so the
     # test doesn't depend on a registered dataset id.
     from swift.dev.loss import configure_loss
-    from swift.dev.builders.optimizer import configure_optimizer
+    from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
 
     def make_dl():
@@ -493,23 +499,37 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
         return m
 
     def fresh_model():
-        return build_from(MODEL)
+        return build_from(model_path)
 
     def params(m):
         raw = m.strategy.unwrap_model(m.model)
         return {n: p.detach().float().cpu().clone() for n, p in raw.named_parameters()}
 
-    # --- uninterrupted reference: 6 micro-steps (=> 2 optimizer steps under GA lag) ---
+    # --- uninterrupted reference: 6 micro-steps (=> 3 optimizer steps, one per complete window) ---
     ref = fresh_model()
     _drive_micro(ref, make_dl(), n_micro=6, ga=ga)
     ref_params = params(ref)
 
-    # --- interrupted at odd phase (3 micro-steps => stop mid 2nd window), save, resume ---
+    # --- interrupted at odd phase (3 micro-steps => stop mid 2nd window) ---
     a = fresh_model()
     dl_a = make_dl()
-    _drive_micro(a, dl_a, n_micro=3, ga=ga)
+    it_a = iter(dl_a)
+    _drive_micro(a, dl_a, n_micro=3, ga=ga, it=it_a)
+    # New save contract (twinkle 2a75ee17): mid-window save_optimizer is refused because the
+    # pending micro-step's gradients are NOT part of the checkpoint. cur_step=3 with ga=2 is
+    # genuinely mid-window since ad08e5b1 removed the GA lag (steps fire at cur_step=2,4,6).
+    with pytest.raises(ValueError, match='complete gradient accumulation window'):
+        a.save(
+            'checkpoint-3',
+            output_dir=str(tmp_path / 'a'),
+            save_optimizer=True,
+            consumed_train_samples=dl_a.get_state()['consumed_train_samples'])
+    # Follow the guard's instruction: finish the pending window (micro 4 -> cur_step=4, second
+    # optimizer step, grads zeroed), then checkpoint at the complete-window boundary. Stay on
+    # the SAME iterator: a fresh one would restart the epoch and re-feed row 0.
+    _drive_micro(a, dl_a, n_micro=1, ga=ga, it=it_a)
     ckpt = a.save(
-        'checkpoint-3',
+        'checkpoint-4',
         output_dir=str(tmp_path / 'a'),
         save_optimizer=True,
         consumed_train_samples=dl_a.get_state()['consumed_train_samples'])
@@ -520,44 +540,59 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path):
     state = b.resume_from_checkpoint(ckpt)
     dl_b = make_dl()
     dl_b.skip_consumed_samples(state['consumed_train_samples'])
-    _drive_micro(b, dl_b, n_micro=3, ga=ga)  # remaining 3 micro-steps -> total 6
+    _drive_micro(b, dl_b, n_micro=2, ga=ga)  # remaining 2 micro-steps -> total 6
     res_params = params(b)
 
     max_diff = max((ref_params[n] - res_params[n]).abs().max().item() for n in ref_params)
     assert max_diff < 1e-5, f'resume param trajectory diverged: max|diff|={max_diff:.3e}'
 
 
-class _TinyTrainCfg:
-    learning_rate = 1e-4
-    optim = 'adamw'
-    weight_decay = 0.0
-    adam_beta1 = 0.9
-    adam_beta2 = 0.999
-    adam_epsilon = 1e-8
-    lr_scheduler_type = 'cosine'
-    warmup_ratio = 0.0
+def _TinyTrainCfg():
+    # Back the fake with the REAL TrainConfig so every knob build_param_groups_spec / configure_optimizer
+    # reads exists (vit_lr/aligner_lr added b03ee2d5b, plus galore_*/muon_*/qk_clip_*/weight_decay_incr_style).
+    # A hand-rolled namespace rotted the moment the product read a new field; the dataclass defaults track it.
+    from swift.dev.config import TrainConfig
+    return TrainConfig(
+        learning_rate=1e-4,
+        optim='adamw',
+        weight_decay=0.0,
+        adam_beta1=0.9,
+        adam_beta2=0.999,
+        adam_epsilon=1e-8,
+        lr_scheduler='cosine',
+        warmup_ratio=0.0,
+    )
 
 
-def _drive_micro(model, dataloader, *, n_micro, ga):
-    """Drive exactly n_micro micro-steps through the offline loop contract (no epoch wrapping)."""
-    it = iter(dataloader)
+def _drive_micro(model, dataloader, *, n_micro, ga, it=None):
+    """Drive exactly n_micro micro-steps through the offline loop contract (no epoch wrapping).
+
+    Pass ``it`` to continue an EXISTING pass: a fresh iter(dataloader) mid-pass restarts the
+    sampler at the epoch head (torch BatchSampler semantics; twinkle counts consumed samples
+    across iterators but the sampler order restarts), which would silently re-feed early rows.
+    """
+    it = it if it is not None else iter(dataloader)
     for _ in range(n_micro):
         batch = next(it)
         model.forward_backward(inputs=batch, gradient_accumulation_steps=ga)
         model.clip_grad_and_step(max_grad_norm=1.0, gradient_accumulation_steps=ga)
 
 
-class _TinyTunerCfg:
-    tuner_type = 'lora'
-    lora_rank = 8
-    lora_alpha = 16
-    lora_dropout = 0.0
-    lora_bias = 'none'
-    target_modules = ['all-linear']
-    target_regex = None
-    modules_to_save = None
-    use_rslora = False
-    use_dora = False
+def _TinyTunerCfg():
+    # Real TunerConfig: the product reads cfg.tuner (f695138b3 renamed the retired tuner_type spelling);
+    # the dataclass carries every adapter knob so the fake cannot rot against a new field read.
+    from swift.dev.config import TunerConfig
+    return TunerConfig(
+        tuner='lora',
+        lora_rank=8,
+        lora_alpha=16,
+        lora_dropout=0.0,
+        lora_bias='none',
+        target_modules=['all-linear'],
+        target_regex=None,
+        use_rslora=False,
+        use_dora=False,
+    )
 
 
 # ----------------------------------------------------------------------
@@ -567,10 +602,14 @@ class _TinyTunerCfg:
 # irrelevant and the LoRA trajectory is still bit-identical. If it only aligned
 # when seeds matched, the adapter load would be incomplete (a real product bug).
 # Guards the twinkle LoRA resume contract (adapter_name='default', has_adapter
-# branch of resume_from_checkpoint). GA odd-phase (stop@3) is the hardest case.
+# branch of resume_from_checkpoint). GA odd-phase interrupt (stop@3): the mid-window
+# save_optimizer refusal is asserted, the window is completed, and the boundary
+# checkpoint must resume bit-identically (twinkle 2a75ee17 / ad08e5b1 contract).
 # ----------------------------------------------------------------------
-@requires_model
-def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, text_model_path):
+    model_path = text_model_path
     import torch
 
     if not torch.cuda.is_available():
@@ -579,16 +618,16 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
     from datasets import Dataset as HfDataset
     from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
-    from swift.dev.builders.adapter import apply_tuner
-    from swift.dev.builders.dataset import _encode, _identity_collate
+    from swift.dev.builder.adapter import apply_tuner
+    from swift.dev.builder.dataset import _encode, _identity_collate
     from swift.dev.loss import configure_loss
     from swift.dev.model import TransformersModel
-    from swift.dev.builders.optimizer import configure_optimizer
+    from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
 
-    _, proc = get_model_processor(MODEL, load_model=False)
+    _, proc = get_model_processor(model_path, load_model=False)
     ga = 2
 
     def make_dl():
@@ -622,28 +661,39 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path):
         raw = m.strategy.unwrap_model(m.model)
         return {n: p.detach().float().cpu().clone() for n, p in raw.named_parameters() if 'lora_' in n}
 
-    # reference: seed A, uninterrupted 6 micro-steps (=> 2 optimizer steps under GA lag).
-    ref = build_lora(MODEL, tuner_seed=0)
+    # reference: seed A, uninterrupted 6 micro-steps (=> 3 optimizer steps, one per complete window).
+    ref = build_lora(model_path, tuner_seed=0)
     _drive_micro(ref, make_dl(), n_micro=6, ga=ga)
     ref_p = lora_params(ref)
 
-    # phase1: seed A, 3 micro-steps (odd phase, mid 2nd GA window), save adapter.
-    a = build_lora(MODEL, tuner_seed=0)
+    # phase1: seed A, 3 micro-steps (odd phase, mid 2nd GA window).
+    a = build_lora(model_path, tuner_seed=0)
     dl_a = make_dl()
-    _drive_micro(a, dl_a, n_micro=3, ga=ga)
+    it_a = iter(dl_a)
+    _drive_micro(a, dl_a, n_micro=3, ga=ga, it=it_a)
+    # New save contract (twinkle 2a75ee17): mid-window save_optimizer is refused (pending gradients
+    # are not checkpointed); assert the refusal, complete the window on the SAME iterator (a fresh
+    # one restarts the epoch), then save at the boundary.
+    with pytest.raises(ValueError, match='complete gradient accumulation window'):
+        a.save(
+            'ckpt-lora-3',
+            output_dir=str(tmp_path / 'a'),
+            save_optimizer=True,
+            consumed_train_samples=dl_a.get_state()['consumed_train_samples'])
+    _drive_micro(a, dl_a, n_micro=1, ga=ga, it=it_a)  # micro 4 -> cur_step=4, second optimizer step
     ckpt = a.save(
-        'ckpt-lora-3',
+        'ckpt-lora-4',
         output_dir=str(tmp_path / 'a'),
         save_optimizer=True,
         consumed_train_samples=dl_a.get_state()['consumed_train_samples'])
 
     # phase2: DIFFERENT seed (999). Resume must overwrite the phase2 random init with the
     # saved adapter weights, so this seed must NOT affect the resumed trajectory.
-    b = build_lora(MODEL, tuner_seed=999)
+    b = build_lora(model_path, tuner_seed=999)
     state = b.resume_from_checkpoint(ckpt, adapter_name='default')
     dl_b = make_dl()
     dl_b.skip_consumed_samples(state['consumed_train_samples'])
-    _drive_micro(b, dl_b, n_micro=3, ga=ga)
+    _drive_micro(b, dl_b, n_micro=2, ga=ga)  # remaining 2 micro-steps -> total 6
     res_p = lora_params(b)
 
     common = [n for n in ref_p if n in res_p]
@@ -667,8 +717,10 @@ _GRPO_SEQ_LEN = 12
 _GRPO_PROMPT_LEN = 4
 
 
-@requires_model
-def test_grpo_ga_equivalence_equal_seq_strong_signal():
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_grpo_ga_equivalence_equal_seq_strong_signal(text_model_path):
+    model_path = text_model_path
     import torch
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -679,7 +731,7 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal():
 
     torch.manual_seed(0)
     device = 'cuda'
-    model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.float32).to(device)
+    model = AutoModelForCausalLM.from_pretrained(model_path, torch_dtype=torch.float32).to(device)
     model.train()
     loss_fn = GRPOLoss(epsilon=0.2, beta=0.0)
     V = model.config.vocab_size
@@ -695,22 +747,27 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal():
         lab[:P] = -100
         return lab
 
-    def seq_old(seed):
-        return -torch.rand(L, generator=torch.Generator().manual_seed(seed + 7)) * 2.0
-
     def seq_adv(seed):
         return 2.0 if (seed % 2 == 0) else -2.0  # strong +-2
 
     def loss_for(seeds):
         ids = torch.stack([seq_ids(s) for s in seeds]).to(device)
         labels = torch.stack([seq_labels(s) for s in seeds]).to(device)
-        old = torch.stack([seq_old(s) for s in seeds]).to(device)
         adv = torch.tensor([seq_adv(s) for s in seeds], dtype=torch.float32).to(device)
         logits = model(input_ids=ids).logits.float()
         mask = (labels != -100).bool()
         masked = labels.clone()
         masked[~mask] = 0
         logps = torch.log_softmax(logits, -1).gather(-1, masked.unsqueeze(-1)).squeeze(-1)
+        # GRPO old_logps are the ROLLOUT policy's own logps (detached), not arbitrary randoms. On a real
+        # model the random-id logps sit near -log(V); a random old_logps in [-2,0] puts ratio=exp(logps-old)
+        # ~exp(-10) far below the 1-eps clamp, so EVERY token is clamped and the gradient is exactly zero
+        # (the OLD-RED). Anchor old to the model's logps with a small per-seq perturbation so ratio stays
+        # in-band (~1) and GA-vs-bs equivalence is measured on a STRONG signal. Bound to the seq seed (not
+        # batch structure) so both paths feed identical old_logps for the same sequence.
+        old = logps.detach() + torch.stack([
+            torch.rand(L, generator=torch.Generator().manual_seed(s + 7)) * 0.1 - 0.05 for s in seeds
+        ]).to(device)
         return loss_fn(
             InputFeature({'labels': labels}), ModelOutput({'logps': logps}), old_logps=old, advantages=adv)['loss']
 
@@ -742,6 +799,6 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal():
 
 def _dev_template(proc, *, max_length=512):
     """The dev template for the same family, built exactly as the builders build it in production."""
-    from swift.dev.builders.template import build_template
+    from swift.dev.builder.template import build_template
     from swift.dev.config import TemplateConfig
     return build_template(TemplateConfig(template='qwen2_5', max_length=max_length), proc)

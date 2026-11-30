@@ -14,9 +14,9 @@ from typing import Any, List, Optional, Tuple
 
 import pytest
 
-from swift.dev.builders.model import build_ref_model
-from swift.dev.builders.remote import RemoteWeightSync
-from swift.dev.builders.reward import _build_frozen_reward_model
+from swift.dev.builder.model import build_ref_model
+from swift.dev.builder.remote import RemoteWeightSync
+from swift.dev.builder.reward import _build_frozen_reward_model
 from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
 from swift.dev.loss.configure import (
     configure_ppo_value_loss,
@@ -25,7 +25,7 @@ from swift.dev.loss.configure import (
     configure_rl_metrics,
 )
 from swift.dev.recipe.utils import build_rl_sampler
-from swift.dev.rewards.scorer import RewardSpec
+from swift.dev.reward.scorer import RewardSpec
 
 
 class _RecordingModel:
@@ -419,12 +419,12 @@ def test_build_rl_sampler_remote_needs_vllm_and_a_template_config():
     with pytest.raises(ValueError, match="rollout_sampler='vllm'"):
         build_rl_sampler(
             model_config=ModelConfig(model='m'), rollout_config=RolloutConfig(rollout_sampler='sglang'),
-            template=None, tuner_config=None, distributed_config=_remote_dist(),
+            template=None, distributed_config=_remote_dist(),
             template_config=TemplateConfig())
     with pytest.raises(ValueError, match='template_config'):
         build_rl_sampler(
             model_config=ModelConfig(model='m'), rollout_config=RolloutConfig(), template=None,
-            tuner_config=None, distributed_config=_remote_dist(), template_config=None)
+            distributed_config=_remote_dist(), template_config=None)
 
 
 def test_frozen_reward_model_remote_loads_a_pretrained_lora_head(monkeypatch):
@@ -435,8 +435,8 @@ def test_frozen_reward_model_remote_loads_a_pretrained_lora_head(monkeypatch):
     import types
 
     import peft
-    import swift.dev.builders as builders
-    import swift.dev.builders.remote as remote_mod
+    import swift.dev.builder as builders
+    import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
     monkeypatch.setattr(
@@ -470,8 +470,8 @@ def test_frozen_reward_model_remote_loads_from_the_server_store(monkeypatch):
     import types
 
     import peft
-    import swift.dev.builders as builders
-    import swift.dev.builders.remote as remote_mod
+    import swift.dev.builder as builders
+    import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
     monkeypatch.setattr(
@@ -503,8 +503,8 @@ def test_frozen_reward_model_remote_refuses_an_unreadable_adapter(monkeypatch):
     import types
 
     import peft
-    import swift.dev.builders as builders
-    import swift.dev.builders.remote as remote_mod
+    import swift.dev.builder as builders
+    import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
     monkeypatch.setattr(
@@ -534,6 +534,8 @@ def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_fin
     import requests
     from twinkle_client.rollout import HTTPSampler
     from twinkle_client.sampler.vllm_sampler import vLLMSampler
+
+    from swift.dev.recipe.online import build_policy_stream
 
     entered, lose_reply = Event(), Event()
     states = {}
@@ -569,13 +571,16 @@ def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_fin
     http.server_url = 'http://example.test/twinkle'
     http._transport = SimpleNamespace(context=SimpleNamespace(api_key=token), post_model=post_sample)
     rollout = HTTPSampler(http, None)
-    sync = RemoteWeightSync(Model(), rollout, versioned=True)
+    sync, _ = build_policy_stream(
+        Model(), rollout, SimpleNamespace(async_mode='one_step_off'), _remote_dist(), None, colocate=False)
     sync.sync_weights()
     old = rollout.adapter_path
     with ThreadPoolExecutor(max_workers=1) as executor:
         sampling = executor.submit(rollout.sample, {'input_ids': [1, 2]})
         try:
-            assert entered.wait(5)
+            if not entered.wait(5):
+                sampling.result(timeout=1)
+                pytest.fail('The sample did not reach its HTTP submission.')
             sync.sync_weights()
             assert rollout.adapter_path != old
             assert paths[old].is_file()

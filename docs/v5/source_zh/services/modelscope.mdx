@@ -1,0 +1,239 @@
+---
+title: 🛰️ ModelScope 服务
+description: ModelScope 提供的模型 Hub，托管 twinkle 训练服务与 API 推理，以及 Tinker 与 Twinkle 两种客户端语法的接入方式。
+---
+
+[ModelScope](https://www.modelscope.cn/) 提供 SWIFT 默认的模型与数据集 Hub，并提供两类运行时服务：托管在 ModelScope 集群上的 twinkle 训练服务（训练即服务），以及面向已开放模型的 API 推理。两类服务的地址，凭据与用途不同：训练服务的入口是 twinkle-server 的 gateway，凭据是平台 access token；API 推理的入口是 OpenAI 兼容的生成接口，不提供训练原语。
+
+## 🌐 服务构成
+
+| 服务 | 地址 | 凭据 | 用途 |
+| --- | --- | --- | --- |
+| 模型与数据集 Hub | `https://www.modelscope.cn` | 下载受限模型时需要 token | `swift` 命令默认的模型与数据集来源 |
+| 托管 twinkle 训练服务 | `https://www.modelscope.cn/twinkle` | 平台 access token | LoRA 训练，保存 checkpoint，采样 |
+| API 推理 | `https://api-inference.modelscope.cn/v1` | 平台 access token | OpenAI 兼容的 chat，embedding 等生成接口 |
+
+## 📐 托管 twinkle 训练服务的机制
+
+托管训练服务是一组由 ModelScope 运营的 twinkle-server 实例。服务端的组成与自建部署一致：gateway 处理认证，限流与会话；model 应用持有基座权重，执行前向反向，参数更新与保存，并以命名 LoRA adapter 的形式让多个用户共享同一份基座；sampler 应用持有采样引擎，按 adapter 加载权重后生成；checkpoint 由服务端存储管理，返回 `twinkle://` URI。架构与配置说明见[服务端与客户端](../interfaces/server-client.mdx)。
+
+与自建部署相比，托管服务的差别在于由平台决定开放范围：
+
+- 当前开放模型以能力查询返回的列表为准，文档中的模型名不是实时列表；当前为纯文本模型，不支持多模态任务。
+- 只开放 LoRA 训练，rank 上限为 32，不支持 `modules_to_save`。
+- 支持预训练与 SFT（含 Agentic 训练），GRPO / RLOO 等自采样 RL，以及 GKD / On-policy 蒸馏；蒸馏需要教师与学生两个模型时，教师模型由开发者自行准备。
+- loss 在服务端执行，不接受客户端自定义；需要的 loss 组件可上传到 ModelScope 并联系维护者加入白名单。
+
+## 📖 使用方式
+
+### 🌐 获取凭据
+
+注册 ModelScope 账号后，在 [access token 页面](https://www.modelscope.cn/my/access/token) 创建 token，并通过环境变量传入。`twinkle-client` 提供 `init_tinker_client` 与 `input_feature_to_datum`，`twinkle` 提供客户端的数据集，模板与 DataLoader；二者须与本文示例的版本匹配。token 等同于账号凭据，不写入示例，不提交到仓库，不出现在分享的日志中。
+
+```bash
+pip install twinkle-client twinkle
+export MODELSCOPE_TOKEN=<平台 access token>
+```
+
+### 🤖 查询开放模型
+
+```python
+import os
+from twinkle_client import init_tinker_client
+
+init_tinker_client()
+from tinker import ServiceClient
+
+service = ServiceClient(
+    base_url='https://www.modelscope.cn/twinkle',
+    api_key=os.environ['MODELSCOPE_TOKEN'],
+)
+for item in service.get_server_capabilities().supported_models:
+    print(item.model_name)
+```
+
+查询成功说明账号，凭据与网络均可用。从返回列表中选择具备训练权限的模型后，再创建训练句柄。
+
+### 🎲 训练，保存与采样
+
+下面的脚本用 `swift/self-cognition` 数据训练一个改变模型自我认知的 LoRA。数据在客户端用 twinkle 的 `Dataset` 与模板编码，`input_feature_to_datum` 把编码结果转为 Tinker 的 `Datum`，训练循环按 Tinker SDK 的接口编写：
+
+```python
+import os
+from tqdm import tqdm
+from tinker import types
+from twinkle_client import init_tinker_client
+from twinkle.dataloader import DataLoader
+from twinkle.dataset import Dataset, DatasetMeta
+from twinkle.preprocessor import SelfCognitionProcessor
+from twinkle_client.utils.tinker_datum import input_feature_to_datum
+
+init_tinker_client()
+from tinker import ServiceClient
+
+base_model = 'Qwen/Qwen3.8-27B'
+service = ServiceClient(base_url='https://www.modelscope.cn/twinkle', api_key=os.environ['MODELSCOPE_TOKEN'])
+training_client = service.create_lora_training_client(base_model=base_model, rank=16)
+
+dataset = Dataset(dataset_meta=DatasetMeta('ms://swift/self-cognition', data_slice=range(500)))
+dataset.set_template('Qwen3_5Template', model_id=f'ms://{base_model}', max_length=256)
+dataset.map(SelfCognitionProcessor('Twinkle Model', 'ModelScope Team'), load_from_cache_file=False)
+dataset.encode(batched=True, load_from_cache_file=False)
+dataloader = DataLoader(dataset=dataset, batch_size=8)
+
+for epoch in range(2):
+    for batch in tqdm(dataloader):
+        data = [input_feature_to_datum(feature) for feature in batch]
+        fwdbwd = training_client.forward_backward(data, 'cross_entropy')
+        optim = training_client.optim_step(types.AdamParams(learning_rate=1e-4))
+        fwdbwd.result()
+        optim.result()
+    result = training_client.save_state(f'twinkle-lora-{epoch}').result()
+    print(result.path)
+```
+
+`result.path` 是服务端 checkpoint 的 `twinkle://` URI。采样时把它传给 `create_sampling_client`，服务端加载基座并应用该 adapter；提示词与解码同样在客户端用同一模板完成：
+
+```python
+from twinkle.data_format import Message, Trajectory
+from twinkle.template import Template
+
+sampling_client = service.create_sampling_client(
+    model_path=result.path,
+    base_model=base_model,
+)
+template = Template(model_id=f'ms://{base_model}')
+trajectory = Trajectory(messages=[
+    Message(role='system', content='You are a helpful assistant'),
+    Message(role='user', content='Who are you?'),
+])
+input_ids = template.batch_encode([trajectory], add_generation_prompt=True)[0]['input_ids'].tolist()
+params = types.SamplingParams(max_tokens=128, temperature=0.7, stop=['\n'])
+output = sampling_client.sample(prompt=types.ModelInput.from_ints(input_ids), sampling_params=params, num_samples=1).result()
+for seq in output.sequences:
+    print(template.decode(seq.tokens))
+```
+
+训练完成后可以把 adapter 与基座合并，用自己的服务部署，并通过 OpenAI 兼容接口调用；也可以经 REST client 把 checkpoint 发布到 ModelScope Hub：
+
+```python
+rest_client = service.create_rest_client()
+rest_client.publish_checkpoint_from_tinker_path(result.path).result()
+```
+
+发布要求初始化 `ServiceClient` 时使用有效的 ModelScope token 作为 `api_key`。完整可改写的脚本见 [cookbook/client/tinker](https://github.com/modelscope/twinkle/tree/main/cookbook/client/tinker)，平台的官方说明见 [Train-as-a-Service](https://github.com/modelscope/twinkle/blob/main/docs/source_en/Usage%20Guide/Train-as-a-Service.md)。
+
+### 🎯 GRPO：采样，奖励与 importance_sampling 更新
+
+GRPO 需要服务端同时提供 model 与 sampler 两类应用：训练句柄 `save_weights_and_get_sampling_client` 把当前 adapter 同步到 sampler 并返回采样句柄，采样结果在客户端计算奖励与 advantage，再以 `importance_sampling` 作为 loss 名提交更新。兼容层的 `importance_sampling` 即 twinkle 的 GRPO loss，Datum 需携带采样时的 `logprobs` 与按组归一化的 `advantages`。下面的循环以 GSM8K 为例，每个 prompt 采样 4 条回答：
+
+```python
+import numpy as np
+from tinker import types
+from twinkle.advantage import GRPOAdvantage
+from twinkle.dataloader import DataLoader
+from twinkle.dataset import Dataset, DatasetMeta
+from twinkle.preprocessor.llm import GSM8KProcessor
+from twinkle.reward import GSM8KAccuracyReward
+from twinkle.template import Qwen3_5Template
+
+SYSTEM_PROMPT = 'Solve the problem and put your final answer within \boxed{}.'
+dataset = Dataset(DatasetMeta('ms://modelscope/gsm8k', subset_name='main', split='train', data_slice=range(2000)))
+dataset.set_template('Qwen3_5Template', model_id=f'ms://{base_model}', max_length=4096,
+                     truncation_strategy='delete', enable_thinking=True)
+dataset.map(GSM8KProcessor(system=SYSTEM_PROMPT))
+dataset.encode(add_generation_prompt=True)
+dataloader = DataLoader(dataset=dataset, batch_size=2)
+template = Qwen3_5Template(model_id=f'ms://{base_model}')
+
+training_client = service.create_lora_training_client(base_model=base_model, rank=16)
+advantage_fn = GRPOAdvantage()
+reward_fn = GSM8KAccuracyReward()
+sampling_params = types.SamplingParams(max_tokens=4096, temperature=1.0, top_p=0.95)
+NUM_GENERATIONS = 4
+
+for step, prompts in enumerate(dataloader):
+    # 1. 同步当前 adapter 到 sampler，得到采样句柄
+    sampling_client = training_client.save_weights_and_get_sampling_client(name=f'grpo-{step}')
+
+    # 2. 每个 prompt 采样 NUM_GENERATIONS 条回答
+    sequences, prompt_ids_list = [], []
+    for feature in prompts:
+        prompt_ids = feature['input_ids'].tolist()
+        result = sampling_client.sample(
+            prompt=types.ModelInput.from_ints(prompt_ids), sampling_params=sampling_params, num_samples=NUM_GENERATIONS,
+        ).result()
+        sequences.extend(result.sequences)
+        prompt_ids_list.extend([prompt_ids] * NUM_GENERATIONS)
+
+    # 3. 在客户端计算奖励与组内 advantage
+    trajectories = [{'messages': [{'role': 'user', 'content': ''}, {'role': 'assistant', 'content': template.decode(s.tokens)}],
+                     'user_data': prompts[i // NUM_GENERATIONS].get('user_data', [])} for i, s in enumerate(sequences)]
+    rewards = reward_fn(trajectories)
+    advantages = advantage_fn(rewards, num_generations=NUM_GENERATIONS, scale='group').tolist()
+    if all(abs(a) < 1e-8 for a in advantages):
+        continue  # 组内奖励全部相同，advantage 为零，跳过更新
+
+    # 4. 构造携带 logprobs 与 advantages 的 Datum，prompt 段权重为 0
+    data = []
+    for seq, prompt_ids, advantage in zip(sequences, prompt_ids_list, advantages):
+        n_prompt, n_completion = len(prompt_ids) - 1, len(seq.tokens)
+        data.append(types.Datum(
+            model_input=types.ModelInput.from_ints(prompt_ids + list(seq.tokens[:-1])),
+            loss_fn_inputs={
+                'target_tokens': [0] * n_prompt + list(seq.tokens),
+                'weights': [0.0] * n_prompt + [1.0] * n_completion,
+                'logprobs': types.TensorData.from_numpy(np.array([0.0] * n_prompt + list(seq.logprobs), dtype=np.float32)),
+                'advantages': types.TensorData.from_numpy(np.array([0.0] * n_prompt + [advantage] * n_completion, dtype=np.float32)),
+            },
+        ))
+
+    # 5. 以 importance_sampling 提交更新
+    training_client.forward_backward(data, 'importance_sampling').result()
+    training_client.optim_step(types.AdamParams(learning_rate=2e-5)).result()
+
+result = training_client.save_state('gsm8k-grpo-final').result()
+```
+
+每步先保存权重再采样，采样使用的就是当前策略。奖励函数来自 `twinkle.reward`，自定义奖励只需实现同样的 `__call__(trajectories) -> List[float]` 接口；`GRPOAdvantage(scale='group')` 按 prompt 组减去均值并除以标准差。`importance_sampling` 在兼容层中的裁剪与 KL 默认值见 [Tinker 训练服务](./tinker.mdx)。完整脚本见 [short_math_grpo.py](https://github.com/modelscope/twinkle/blob/main/cookbook/client/tinker/short_math_grpo.py)，其中另含简短奖励与指标记录。
+
+## 📡 Tinker 与 Twinkle 两种客户端语法
+
+twinkle-server 同时接受两种客户端协议，托管服务当前以 Tinker 兼容接口开放。两种语法连接的是同一组服务端原语，差别在于训练逻辑由谁描述：Tinker 语法把 loss 名与 Datum 直接交给 `forward_backward`，训练循环中的每一步由客户端显式发出；Twinkle 语法把模板，processor，loss 与 optimizer 以类名注册到远端模型句柄上，`forward_backward` 只接收 batch，`clip_grad_and_step` 一次完成裁剪，更新，清零与学习率调度。
+
+| 环节 | Tinker 语法 | Twinkle 语法 |
+| --- | --- | --- |
+| 初始化 | `init_tinker_client()` 后 `from tinker import ServiceClient` | `init_twinkle_client(base_url, api_key)` 返回 `client` |
+| 模型句柄 | `service.create_lora_training_client(base_model, rank)` | `client.model(f'ms://{base_model}')`，再 `add_adapter_to_model(name, LoraConfig)` |
+| loss 与优化器 | 每次调用传入 `'cross_entropy'` 与 `AdamParams` | `model.set_loss('CrossEntropyLoss')`，`model.set_optimizer('Adam', lr=1e-4)` |
+| 训练步 | `forward_backward(data, loss)` 与 `optim_step(params)`，各自等待 future | `model.forward_backward(batch)` 与 `model.clip_grad_and_step()` |
+| 数据格式 | 客户端编码为 `Datum`，经 `input_feature_to_datum` 转换 | 客户端编码为 `InputFeature`，直接作为 batch |
+| 保存 | `save_state(name).result().path` | `model.save(name, save_optimizer=True)` 返回 `twinkle://` 路径 |
+| 适用场景 | 已有 Tinker 训练代码，或需要与托管 Tinker 保持同一份代码 | 新写训练逻辑，需要 DPO，GRPO，蒸馏等由 recipe 描述的算法 |
+
+Tinker 语法的兼容范围见 [Tinker 训练服务](./tinker.mdx)。`swift sft --mode remote --server_base_url <地址>` 是第三种入口：命令行与 recipe 在客户端运行，模型计算发往同一服务端，Twinkle 语法的完整示例，断点续训流程与 CLI 用法见[服务端与客户端](../interfaces/server-client.mdx)。
+
+## 🌐 API 推理
+
+API 推理入口 `https://api-inference.modelscope.cn/v1` 与训练服务是两个不同的地址，提供 OpenAI 兼容的生成接口，不提供 `forward_backward` 等训练原语，也不能作为 `--server_base_url` 传给 `swift sft --mode remote`。调用方式与 OpenAI SDK 一致，模型 ID 使用平台实际开放的模型：
+
+```python
+import os
+from openai import OpenAI
+
+client = OpenAI(
+    base_url='https://api-inference.modelscope.cn/v1',
+    api_key=os.environ['MODELSCOPE_TOKEN'],
+)
+response = client.chat.completions.create(
+    model=os.environ['MODELSCOPE_INFERENCE_MODEL'],
+    messages=[{'role': 'user', 'content': '你好'}],
+)
+print(response.choices[0].message.content)
+```
+
+此例需要 `pip install openai`。`MODELSCOPE_INFERENCE_MODEL` 设置为平台开放的模型 ID，Hub 上的任意模型不等于都可通过 API 推理调用。规则与额度见 [API 推理说明](https://www.modelscope.cn/docs/model-service/API-Inference/intro)。TrainBench 的模型配置页使用同一地址与 token。
+
+## ⚠️ 使用前确认
+
+确认账号权限，模型许可，费用或体验额度，数据保留与隐私规则，网络访问以及最大请求规模。平台调整模型与资源时，以能力查询与官方公告为准。示例只说明接口形态，不包含对服务调用或计费的授权；实际训练或生成前由使用者确认预算。托管服务未对账号开放，能力列表不含所需模型或容量不足时，可以自行部署 [twinkle-server](../interfaces/server-client.mdx)。

@@ -6,7 +6,8 @@ trained on); the InputProcessor must batch media through the family's `_data_col
 (concatenated, not padded) and derive mRoPE position ids per row -- matching legacy's batch computation on
 every real token, for padded AND packed batches. CP/SP splitting is the Model's job (out of scope).
 
-Marked slow: needs the Qwen2.5-VL processor/config (no weights) + image processing. Run with -m slow.
+Needs only the Qwen2.5-VL processor/config (no weights) + image processing, so the encode / collate cases
+run in the PR tier; the engine round-trip stays ``slow``.
 """
 
 import copy
@@ -46,7 +47,7 @@ def _sample(n_img, answer="A cat."):
 @pytest.fixture(scope="module")
 def vl():
     """(dev Template, legacy train-mode template) for the SAME VL family, independent instances."""
-    from swift.dev.builders import build_template
+    from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
     from swift.template import get_template
@@ -58,7 +59,6 @@ def vl():
     return dev, legacy
 
 
-@pytest.mark.slow
 def test_vl_train_encode_matches_legacy_bit_exact(vl):
     """input_ids token-strict, pixel_values / image_grid_thw maxdiff 0; labels = legacy shifted."""
     dev, legacy = vl
@@ -71,7 +71,6 @@ def test_vl_train_encode_matches_legacy_bit_exact(vl):
     assert list(de["labels"]) == list(le["labels"][1:]) + [-100]
 
 
-@pytest.mark.slow
 def test_vl_template_prepares_positions_and_discovers_media(vl):
     dev, _ = vl
     row = dev.encode(_sample(1))
@@ -87,7 +86,6 @@ def _collate(dev, samples, padding_free):
     return ip.collate_fn(ip.prepare_inputs([copy.deepcopy(s) for s in samples]))[0]
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("padding_free", [False, True])
 def test_vl_batch_matches_legacy_collator(vl, padding_free):
     """dev processor == legacy _data_collator on media (concat) and mRoPE positions (real tokens).
@@ -138,7 +136,7 @@ def test_native_engine_encode_agrees_with_the_full_render(template_type, model_i
     reference: the served ids have no official counterpart to compare against, because the processor
     exposes the expanded form only through the model's own image-token count.
     """
-    from swift.dev.builders import build_template
+    from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import ENGINE, INFER
     from swift.model import get_model_processor
@@ -156,29 +154,27 @@ def test_native_engine_encode_agrees_with_the_full_render(template_type, model_i
     encoded = dev.encode_prompt(copy.deepcopy(prompt))
     expanded = dev.encode(copy.deepcopy(prompt), intent=INFER)["input_ids"]
     engine = dev.encode(copy.deepcopy(prompt), intent=ENGINE)["input_ids"]
-    assert encoded.state.feature["input_ids"] == expanded
-    assert list(encoded.state.engine_input_ids) == list(engine)
+    assert encoded["input_ids"] == expanded
+    assert list(encoded['engine_input_ids']) == list(engine)
     from swift.dev.template import MediaBundle
 
     # one placeholder per image: the engine expands it itself, so a prompt carrying the expanded form
     # (or a stale count) is a wrong prompt
-    dev._check_engine_placeholders(list(engine), MediaBundle(images=encoded.state.media.images))
+    dev._check_engine_placeholders(list(engine), MediaBundle(images=MediaBundle.from_sources(encoded).images))
 
 
-@pytest.mark.slow
 def test_vl_encode_prompt_checks_one_placeholder_per_image(vl):
     from swift.dev.template import MediaBundle
 
     dev, _ = vl
     prompt = dev.encode_prompt({"messages": _sample(2)["messages"][:1], "images": _sample(2)["images"]})
-    assert len(prompt.state.media.images) == 2
+    assert len(MediaBundle.from_sources(prompt).images) == 2
     with pytest.raises(ValueError, match="image placeholder"):
         dev._check_engine_placeholders(
-            list(prompt.state.engine_input_ids), MediaBundle(images=prompt.state.media.images[:1])
+            list(prompt['engine_input_ids']), MediaBundle(images=MediaBundle.from_sources(prompt).images[:1])
         )
 
 
-@pytest.mark.slow
 def test_vl_single_row_keeps_the_batch_axis(vl):
     """twinkle hands a lone row to the model uncollated; HF reads a 2-D ``[4, L]`` as 4 rows of text
     positions, so the per-row mRoPE positions must already be ``[4, 1, L]``."""
@@ -189,18 +185,33 @@ def test_vl_single_row_keeps_the_batch_axis(vl):
 
 
 @pytest.mark.slow
-def test_vl_rollout_encode_loads_image_refs_in_place(vl, tmp_path):
-    """twinkle's samplers read multi_modal_data off the trajectory list they encode; an engine needs PIL
-    images there, not the dataset's path / ``{'bytes', 'path'}`` refs."""
+def test_vl_rollout_encode_preserves_image_refs(vl, tmp_path):
+    """Encoding preserves caller-owned raw media; each engine loads its own media view.
+
+    e2f27753b made the serving-engine rollout trajectory carry the media the ENGINE encoding loaded
+    (serving engines do not accept raw paths/URLs), while the transformers engine keeps the original
+    refs (it consumes the expanded pixel_values). The caller's row is never mutated either way.
+    """
     from PIL import Image
 
     dev, _ = vl
     path = str(tmp_path / "a.png")
-    _rand_image().save(path)
+    source = _rand_image()
+    source.save(path)
     images = [path, {"bytes": None, "path": path}]
     prompt = {"messages": [{"role": "user", "content": "<image><image>What is this?"}], "images": images}
-    dev.encode(prompt, add_generation_prompt=True)
-    assert prompt["images"] is images and all(isinstance(image, Image.Image) for image in images)
+    encoded = dev.encode(prompt, add_generation_prompt=True)  # default serving engine (vllm)
+    assert prompt["images"] is images and images == [path, {"bytes": None, "path": path}]
+    # serving view: one loaded PIL image per ref, pixel-identical to the caller's source
+    assert len(encoded["images"]) == len(images)
+    for loaded in encoded["images"]:
+        assert isinstance(loaded, Image.Image)
+        assert np.array_equal(np.asarray(loaded.convert("RGB")), np.asarray(source.convert("RGB")))
+    # transformers keeps the original refs (preserve_trajectory; expanded features carry the pixels)
+    tf_prompt = {"messages": [{"role": "user", "content": "<image><image>What is this?"}],
+                 "images": [path, {"bytes": None, "path": path}]}
+    tf_encoded = dev.encode(tf_prompt, add_generation_prompt=True, engine="transformers")
+    assert tf_encoded["images"] == [path, {"bytes": None, "path": path}]
     # a training encode leaves the row alone
     row = dict(_sample(1), images=[path])
     dev.encode(row)
