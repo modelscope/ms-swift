@@ -1723,6 +1723,12 @@ def _build_megatron_model(
     device_mesh = build_parallel_mesh(distributed_config)
     model_loader = _resolve_model_loader(model_config)
     hf_config = _build_hf_config(model_config, model_loader)
+    # A classification head is not tied to the token embedding. The transformers path unsets the
+    # tie in _apply_seq_cls_head, and mcore-bridge keys its seq_cls (score.weight) branch off
+    # untied weights; left tied, a CausalLM config sends the vocab-sized embedding into the
+    # [num_labels, hidden] head.
+    if model_config.task_type in ("seq_cls", "reranker"):
+        hf_config.tie_word_embeddings = False
 
     mixed_precision = mixed_precision_for(model_config.torch_dtype)
 
