@@ -767,6 +767,14 @@ def test_grpo_chord_sft_mixed_training(tiny_qwen2_5, rl_data, write_jsonl, tmp_p
         rl_type='grpo', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
         dataset=rl_data.prompt_only(n=4),
         out_dir=str(tmp_path / 'out_chord'), max_steps=2,
+        # The step-0 oracle below assumes the optimizer batch is a COMPLETE generation group, so the
+        # group-normalized advantages cancel and the pure surrogate sits near zero. The tiny-run
+        # default is batch 1 / ga 1 (each mini-batch its own step) and GRPO passes group_size=1
+        # (run_policy.py:508), so a single-sequence batch records that one sequence's advantage --
+        # legitimately up to sqrt(num_generations-1) = 1.73 here. ga = the group makes one optimizer
+        # step cover exactly one group while keeping the per-device batch at 1 (one card); the
+        # assertion band is unchanged.
+        train_over={'gradient_accumulation_steps': 4},
         rlhf_over={
             'num_generations': 4,
             'chord_sft_dataset': [chord_dataset],

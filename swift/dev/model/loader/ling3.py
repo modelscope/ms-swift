@@ -1,7 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from contextlib import nullcontext
 
+from swift.dev.utils import get_logger
+
 from .base import ModelLoader, register_model
+
+logger = get_logger()
 
 
 @register_model
@@ -25,12 +29,49 @@ class Ling3Loader(ModelLoader):
             config.rope_parameters = {"rope_type": "default", "rope_theta": config.rope_theta}
         return config
 
+    @staticmethod
+    def _mirror_legacy_flash_attn_flag(model_dir, config):
+        """Carry the checkpoint's legacy FA2 declaration over to the name transformers 5.x gates on.
+
+        The published remote code declares ``_supports_flash_attn_2 = True`` on
+        ``BailingMoeV3PreTrainedModel``. transformers 5.16 renamed the flag to
+        ``_supports_flash_attn`` and its attention gate reads only the new name
+        (``modeling_utils.py``: ``if not self._supports_flash_attn: raise``), while the legacy
+        alias is honoured elsewhere in the same file. So a model that does implement FA2 is
+        refused at load with "does not support Flash Attention 2 yet", and the shipped example
+        (which asks for ``--attn_impl flash_attention_2``) cannot run.
+
+        Mirror onto the class that *declares* the legacy flag, not onto the auto-map leaf: the
+        gate also runs for sibling subclasses (``BailingMoeV3Model``), which inherit from the
+        declaring base but not from the leaf. Mirror only when the checkpoint explicitly claims
+        the legacy flag and the new one is unset there; never invent support. Idempotent.
+        """
+        auto_map = getattr(config, "auto_map", None) or {}
+        reference = auto_map.get("AutoModelForCausalLM")
+        if not reference:
+            return
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+        try:
+            model_cls = get_class_from_dynamic_module(reference, model_dir, local_files_only=True)
+        except Exception as e:  # noqa: BLE001
+            # Best effort: the real load below fails on the same cause and reports it.
+            logger.debug("Ling-3 remote class %s could not be resolved for the FA2 flag mirror: %r", reference, e)
+            return
+        for klass in model_cls.__mro__:
+            if not klass.__dict__.get("_supports_flash_attn_2", False):
+                continue
+            if not klass.__dict__.get("_supports_flash_attn", False):
+                klass._supports_flash_attn = True
+            break
+
     def _construction_context(self, model_dir, config, kwargs):
         from transformers import __version__
 
         from ._ling3_compat import is_ling3_tiny
         from ._ling3_rope import ling3_rope_construction, transformers_compatibility
 
+        self._mirror_legacy_flash_attn_flag(model_dir, config)
         tiny = is_ling3_tiny(config)
         path = transformers_compatibility(__version__, warn=True) if tiny else None
         rope = getattr(config, "rope_scaling", None)

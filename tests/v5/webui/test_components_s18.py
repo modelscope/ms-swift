@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """S18-1: a parameter the webui node declares must reach the object it configures (or be refused)."""
+import json
 import os
 from types import SimpleNamespace
 
@@ -165,7 +166,9 @@ def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, 
             calls.append((model_config.model, list(tuner_config.adapters), kwargs))
 
         def run(self, output_dir):
-            os.makedirs(output_dir)
+            # The real Merger is idempotent (its skip() leaves an existing directory untouched);
+            # the test reuses out_dir across the wired/listed cases, so the fake must tolerate it.
+            os.makedirs(output_dir, exist_ok=True)
             return output_dir
 
     monkeypatch.setattr(merge_lora, 'Merger', _Merger)
@@ -184,3 +187,37 @@ def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, 
         MergeTask('m', {'output_dir': str(out_dir)}).run({'artifact': {'path': 'ckpt/dir'}})
     with pytest.raises(ComponentError, match='adapters'):
         MergeTask('m', {'output_dir': str(out_dir)}).run({})
+
+
+def test_checkpoint_artifact_names_its_base_for_an_ordinary_training_handle(tmp_path):
+    """The ckpt->merge chain must not need a hand-spelled base for an ordinary model node.
+
+    ``model_id`` used to come only from ``getattr(model, 'model_id')``. The training models set it in
+    ``__init__``, but under ray the driver-side handle never runs ``__init__``, so the attribute read
+    as None. Every ordinary policy node therefore produced an artifact without a base, and the wired
+    merge refused with "the wired ARTIFACT records none" -- while the checkpoint on disk named its
+    own base all along (PEFT's ``base_model_name_or_path``).
+
+    PLAN (case | input | expected | failure it kills):
+    adapter dir  | handle without model_id, adapter_config.json | model_id = base_model_name_or_path | ckpt->merge refusing on a self-describing checkpoint
+    explicit     | handle WITH model_id                         | the handle's value wins            | the fallback overruling an explicit origin
+    remote/absent| twinkle:// URI, missing dir, ''              | no model_id, no raise              | reading a server-side path locally
+    Reverse: drop the _saved_base_model fallback -> the adapter case fails.
+    """
+    from swift.dev.webui.components.training import _checkpoint_artifact
+
+    class _Handle:
+        pass
+
+    adapter_dir = tmp_path / 'adapter'
+    adapter_dir.mkdir()
+    (adapter_dir / 'adapter_config.json').write_text(json.dumps({'base_model_name_or_path': 'org/base'}))
+    assert _checkpoint_artifact(str(adapter_dir), _Handle())['model_id'] == 'org/base'
+
+    class _Explicit:
+        model_id = 'org/handle-base'
+
+    assert _checkpoint_artifact(str(adapter_dir), _Explicit())['model_id'] == 'org/handle-base'
+
+    for path in ('twinkle://store/ckpt', str(tmp_path / 'missing'), ''):
+        assert 'model_id' not in _checkpoint_artifact(path, _Handle())

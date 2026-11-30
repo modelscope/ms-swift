@@ -33,7 +33,9 @@ class MergeTask(TaskComponent):
         merge_cfg = dict(self.params.get('merge_config') or {})
         adapters = merge_cfg.pop('adapters', None) or []
         if isinstance(adapters, str):
-            adapters = [part for part in adapters.split(',') if part.strip()]
+            # Strip each listed path: 'a, b' names the checkpoints 'a' and 'b', not ' b'
+            # (same convention as swift/dev/utils/plugin.py's comma lists).
+            adapters = [part.strip() for part in adapters.split(',') if part.strip()]
         adapters = [str(path) for path in adapters] or (
             [str(artifact['path'])] if artifact.get('path') else [])
         if not adapters:
