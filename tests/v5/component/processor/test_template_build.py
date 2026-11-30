@@ -241,7 +241,7 @@ def test_only_qwen3_5_takes_its_thinking_default_from_the_checkpoint_jinja():
     from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
 
     _ensure_registered()
-    assert TemplateMeta('probe').detect_thinking_default_from_jinja is False
+    assert TemplateMeta('probe', [], ['{{QUERY}}'], []).detect_thinking_default_from_jinja is False
     flagged = {name for name, meta in TEMPLATE_MAPPING.items() if meta.detect_thinking_default_from_jinja}
     assert flagged == {'qwen3_5'}, flagged
 
@@ -265,7 +265,7 @@ def _template_probing_the_jinja(default_side, *, explicit=False):
     from swift.dev.template.meta import TemplateMeta
 
     template = object.__new__(Template)
-    template.template_meta = TemplateMeta('probe', detect_thinking_default_from_jinja=True)
+    template.template_meta = TemplateMeta('probe', [], ['{{QUERY}}'], [], detect_thinking_default_from_jinja=True)
     template._explicit_enable_thinking = explicit
     template.use_chat_template = True
     template.enable_thinking = False  # the registered default
@@ -296,7 +296,7 @@ def test_unflagged_family_never_probes_the_jinja():
     from swift.dev.template.meta import TemplateMeta
 
     template = _template_probing_the_jinja('on')
-    template.template_meta = TemplateMeta('probe')
+    template.template_meta = TemplateMeta('probe', [], ['{{QUERY}}'], [])
     template.processor = None  # a probe here would blow up on the tokenizer
     template._resolve_thinking_default_from_jinja()
     assert template.enable_thinking is False
