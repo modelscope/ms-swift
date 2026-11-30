@@ -198,7 +198,8 @@ class DAGController:
 
     def __init__(self, graph: Graph, *, resolve: Callable[[str], Any],
                  event: Callable[..., None], record_output: Callable[[str, str, Any], None],
-                 sources: Optional[Dict[str, SourceHandle]] = None):
+                 sources: Optional[Dict[str, SourceHandle]] = None,
+                 outputs: Optional[Dict[str, Dict[str, Any]]] = None):
         self.graph = graph
         self._resolve = resolve
         self._event = event
@@ -208,7 +209,12 @@ class DAGController:
         self.sources: Dict[str, SourceHandle] = sources if sources is not None else {}
         #: node_id -> port values of the node's LAST completion. Residents and
         #: iterators hold projections; stages hold invoke outputs (references).
-        self._outputs: Dict[str, Dict[str, Any]] = {}
+        #: A revision rebuild seeds this from the previous controller's
+        #: snapshot: a consumer wired over a control edge (a loader's source
+        #: handle) has its producer OUTSIDE its upstream closure, so without
+        #: the carried outputs the first click after ANY update fails with
+        #: "upstream output unavailable".
+        self._outputs: Dict[str, Dict[str, Any]] = dict(outputs or {})
         #: frame_id -> completed rounds; cross-frame edge id -> producer round
         #: the consumer last read. A consuming round turns a producer whose
         #: rounds have not advanced past the consumed marker.
@@ -280,6 +286,14 @@ class DAGController:
                 raise DAGError(f'{node_id}: no recorded output; run the node first')
             return self._outputs[node_id]
 
+    def snapshot_outputs(self) -> Dict[str, Dict[str, Any]]:
+        """A shallow copy of the recorded outputs, for revision rebuilds.
+
+        The session snapshots AFTER invalidation, so the copy carries only
+        what the retained residents produced."""
+        with self._lock:
+            return dict(self._outputs)
+
     def drop_outputs(self, node_ids: List[str]) -> None:
         """Session invalidation hook: forget outputs of dropped residents."""
         with self._lock:
@@ -321,7 +335,8 @@ class DAGController:
             return receipt
         return self._run_segment_click(target, observe=observe)
 
-    def run(self, target: Optional[str] = None, *, steps: Optional[int] = None) -> Dict[str, Any]:
+    def run(self, target: Optional[str] = None, *, steps: Optional[int] = None,
+            observe: bool = False) -> Dict[str, Any]:
         """The whole graph as an unceasing sequence of single-component runs.
 
         No ``target``: turn every frame circle after circle until the sources
@@ -333,7 +348,9 @@ class DAGController:
             return self.run_component(target, steps=steps)
         if not self.graph.frames:
             # A pure DAG runs to completion once: one click on the sink.
-            return self._run_segment_click(self.graph.order[-1])
+            # observe is keyword-only on _run_segment_click -- omitting it
+            # used to blow up the whole full run with a TypeError.
+            return self._run_segment_click(self.graph.order[-1], observe=observe)
         participation = set().union(*(
             self.graph.upstream_presence(node_id) for frame in self.graph.frames
             for node_id in frame.members))
@@ -802,6 +819,17 @@ class DAGController:
         lifecycle = descriptor.lifecycle
         if lifecycle == 'Resource':
             outputs = self._build_resource(node_id, component, inputs)
+            with self._lock:
+                self._outputs[node_id] = outputs
+            self._record_output(node_id, descriptor.type, outputs)
+            return True
+        if lifecycle == 'Iterator':
+            # Iterator components have no run(): a segment click starts the
+            # source once (cursor preserved -- frames take batches through the
+            # SourceHandle, and a streaming driver consumes the loader's own
+            # control handle), then projects the resident's port lanes.
+            self._start_source(node_id)
+            outputs = self._projection(node_id, component)
             with self._lock:
                 self._outputs[node_id] = outputs
             self._record_output(node_id, descriptor.type, outputs)
