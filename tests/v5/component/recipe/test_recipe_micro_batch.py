@@ -215,7 +215,7 @@ def test_public_resume_restores_update_micro_and_data_positions(tmp_path, ignore
         dataloader=loader,
         ignore_data_skip=ignore_data_skip,
     )
-    assert result == (7, 28, 0 if ignore_data_skip else 2)
+    assert result == (7, 28, 0 if ignore_data_skip else 2, checkpoint["component_states"])
     assert loaded == ([] if ignore_data_skip else [data_position])
 
 

@@ -28,7 +28,8 @@ from swift.dev.recipe.utils import (
     initialize_rl_devices,
     optimizer_batch_slices,
     prompt_rows_from_dataset,
-    prompt_stream_state,
+    restore_rollout_state,
+    rollout_component_states,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     resume_training,
@@ -625,11 +626,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             consumed_train_samples=state.global_step,
             component_states={
                 "training": {"micro_step": state.micro_step},
-                # The prompt stream is iterated by the StreamingDriver actor on its own serialized
-                # copy of the dataloader, so the client object's counters stay at 0. Persist the
-                # driver's real draw cursor; without it a resumed run replays prompts from the
-                # dataset head while global_step keeps advancing.
-                "dataloader": prompt_stream_state(dataloader, driver, state.final_prompt_cursor, state.prompt_cursor_base),
+                # The prompt stream is iterated by the StreamingDriver actor on its own copy of the
+                # dataloader, so the driver's own state is what a resume hands back to it.
+                **rollout_component_states(driver, resources.engine, final_driver_state=state.final_driver_state),
             },
             is_final=is_final,
             requantize_source=configs.model.model
@@ -665,7 +664,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         )
     features = load_chord_features(rl, configs.dataset, template) if rl.chord_sft_dataset else []
     if checkpoint.resume_from_checkpoint:
-        state.global_step, state.micro_step, _ = resume_training(
+        progress = resume_training(
             resources.model,
             checkpoint_config=checkpoint,
             distributed_config=configs.distributed,
@@ -673,6 +672,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             tuner_config=configs.tuner,
             dataloader=dataloader,
         )
+        state.global_step, state.micro_step = progress.global_step, progress.micro_step
+        # The weight manager's saved version is back before the first publication; the driver's own
+        # state waits for fit_rollout, which applies it once the restored weights are published.
+        state.resume_driver_state = restore_rollout_state(progress.component_states, engine=resources.engine)
         if resources.critic is not None:
             options = dict(resume_only_model=checkpoint.resume_only_model)
             if is_megatron_backend(configs.distributed):
@@ -685,9 +688,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 os.path.join(checkpoint.resume_from_checkpoint, "value_model"), **options
             )
             _check_policy_value_step_alignment(state.global_step, value_state)
-    # Built after resume so the actor's serialized dataloader copy carries the restored read position
-    # (resume_training load_state'd it above). Building it earlier would pickle offset 0 and replay.
-    state.prompt_cursor_base = int(dataloader.get_state().get("consumed_train_samples", 0))
+    # Built after the resume, so the driver starts from the restored run.
     driver = build_policy_driver(
         resources,
         configs,

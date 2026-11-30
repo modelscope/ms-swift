@@ -435,7 +435,7 @@ def run_supervised(
     start_epoch = 0
     resume_dir = ckpt.resume_from_checkpoint if ckpt else None
     if resume_dir:
-        state.global_step, state.micro_step, start_epoch = resume_training(
+        progress = resume_training(
             model,
             checkpoint_config=ckpt,
             distributed_config=distributed_config,
@@ -444,6 +444,7 @@ def run_supervised(
             dataloader=dataloader,
             ignore_data_skip=ignore_data_skip,
         )
+        state.global_step, state.micro_step, start_epoch = progress.global_step, progress.micro_step, progress.start_epoch
 
     from swift.dev.recipe.utils import filter_perf_actors
 

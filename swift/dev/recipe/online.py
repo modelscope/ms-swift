@@ -9,7 +9,7 @@ from swift.dev.recipe.utils import (
     RolloutStepState,
     StepState,
     close_driver_preserving_error,
-    prompts_drawn,
+    streaming_driver_state,
 )
 
 if TYPE_CHECKING:
@@ -152,6 +152,11 @@ def fit_rollout(  # noqa: C901
             return
         if not initial_outside:
             sync()
+        if rollout_state is not None and rollout_state.resume_driver_state is not None:
+            # After the publication above and before the first batch: the saved queries come back
+            # as fresh rollouts, so they must generate with the restored weights.
+            driver.load_state_dict(rollout_state.resume_driver_state)
+            rollout_state.resume_driver_state = None
         if rollout_state is not None:
             rollout_state.begin_rollout_iteration()
         for rows, facts in driver:
@@ -177,8 +182,8 @@ def fit_rollout(  # noqa: C901
     finally:
         if rollout_state is not None:
             # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
-            # the prompt-stream draw cursor beforehand so the final checkpoint save can persist it.
-            rollout_state.final_prompt_cursor = prompts_drawn(driver) or 0
+            # the driver's state beforehand so the final checkpoint save can persist it.
+            rollout_state.final_driver_state = streaming_driver_state(driver)
         stats = close_driver_preserving_error(driver)
         if rollout_state is not None:
             state.stream_stats = stats

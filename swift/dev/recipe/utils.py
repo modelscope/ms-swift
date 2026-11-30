@@ -417,47 +417,68 @@ def write_ckpt_args_json(
             json.dump(args, f, ensure_ascii=False, indent=2)
 
 
-def prompts_drawn(driver: Any) -> Optional[int]:
-    """The driver's prompt-stream cursor, or ``None`` when it cannot be read.
+#: Component-state keys of the online recipe, spelled as twinkle's own cookbook spells them, so a
+#: checkpoint written by either side resumes on the other.
+DRIVER_STATE_KEY = "streaming_driver"
+MANAGER_STATE_KEY = "checkpoint_manager"
+
+
+def streaming_driver_state(driver: Any) -> Optional[dict]:
+    """The driver's component state, or ``None`` when it cannot be read.
 
     ``collect='first'`` normally materializes the single worker's dict; once the driver is closed
-    the dispatch hands back the raw per-worker list (empty after the pool release), and after an
-    actor failure the call itself raises. A caller running inside a ``finally`` must not let that
-    second error replace the training error, so the failure is reported, not raised.
+    the dispatch hands back the raw per-worker list, and after an actor failure the call itself
+    raises. A caller running inside a ``finally`` must not let that second error replace the
+    training error, so the failure is reported, not raised.
     """
     try:
-        drawn = driver.state_dict()
+        state = driver.state_dict()
     except Exception:
+        logger.exception("The streaming driver's state could not be read; it is left out of this checkpoint.")
         return None
-    if isinstance(drawn, list):
-        drawn = drawn[0] if drawn else {}
-    return int(drawn.get("prompts_drawn", 0))
+    return state if isinstance(state, dict) else None
 
 
-def prompt_stream_state(dataloader: Any, driver: Any, fallback_drawn: int = 0, baseline: int = 0) -> dict:
-    """The prompt-stream read position to persist at a checkpoint.
+def rollout_component_states(driver: Any, engine: Any, *, final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
+    """What an online recipe saves beside the training state: the rollout's own resume state.
 
-    Every online recipe hands the ``StreamingDriver`` a *serialized copy* of the prompt dataloader
-    inside its ray actor, so the client object the recipe holds is never iterated: its own
-    ``get_state()`` stays at offset 0 no matter how many prompts the run consumed. The driver's
-    ``prompts_drawn`` is the real cursor; persisting only the client state restores offset 0 and
-    replays the dataset head while ``global_step`` keeps advancing.
-
-    The draw position runs ahead of training by the in-flight/buffered episodes, exactly as
-    ``StreamingDriver.state_dict`` documents. ``fallback_drawn`` is the cursor captured just before
-    the driver was closed (the final save runs after ``fit_rollout`` released its actor pool).
-    ``baseline`` is the position ``resume_training`` restored: ``prompts_drawn`` counts this run's
-    draws only, so the two are added. Whichever of the client dataloader and the driver is further
-    along wins.
+    ``StreamingDriver.state_dict`` holds the prompt stream as the driver sees it -- the dataloader
+    cursor inside its actor, the rows drawn but not yet trained and the queries not yet handed
+    out -- and the weight manager's logical version is saved with it (twinkle refuses to resume a
+    driver state without it). The recipe's own client dataloader is never iterated (the driver
+    runs a serialized copy), so it has no position of its own to save. ``final_driver_state`` is
+    the snapshot taken before ``fit_rollout`` closed the driver. An engine without a
+    ``state_dict`` (the remote weight sync) carries no version: then neither is saved.
     """
-    state = dataloader.get_state()
-    consumed = int(state.get("consumed_train_samples", 0))
-    drawn = prompts_drawn(driver)
-    position = max(int(baseline) + (drawn if drawn else int(fallback_drawn)), consumed)
-    if position > consumed:
-        # offset is normalized into (epoch, offset) by DataLoader.load_state for a map-style dataset.
-        state = dict(state, offset=position, consumed_train_samples=position)
-    return state
+    manager_state = getattr(engine, "state_dict", None)
+    if not callable(manager_state):
+        return {}
+    driver_state = final_driver_state if final_driver_state is not None else streaming_driver_state(driver)
+    if driver_state is None:
+        return {}
+    return {DRIVER_STATE_KEY: driver_state, MANAGER_STATE_KEY: manager_state()}
+
+
+def restore_rollout_state(
+    component_states: Dict[str, dict], *, engine: Any, ignore_data_skip: bool = False
+) -> Optional[dict]:
+    """Restore the weight manager's version; return the driver state for ``fit_rollout`` to apply.
+
+    The driver state is NOT applied here: ``StreamingDriver.load_state_dict`` re-submits every
+    saved query as a fresh rollout, so it must run once the restored weights are published to the
+    sampler. ``None`` for a fresh run, for ``ignore_data_skip``, or for a checkpoint written
+    without it.
+    """
+    driver_state = component_states.get(DRIVER_STATE_KEY)
+    if ignore_data_skip or driver_state is None:
+        return None
+    manager_state = component_states.get(MANAGER_STATE_KEY)
+    if manager_state is None:
+        raise ValueError(
+            "the checkpoint holds a streaming-driver state but no weight-manager state; the two are "
+            "saved together and the driver state alone cannot be resumed safely")
+    engine.load_state_dict(manager_state)
+    return driver_state
 
 
 def save_training_step(
@@ -474,8 +495,8 @@ def save_training_step(
     """One training checkpoint: the twinkle-native write, the converted adapter, the hub push.
 
     ``consumed_train_samples`` / ``component_states`` carry the data position: the offline family
-    reads them off its dataloader; an online recipe passes its step count plus the prompt-stream
-    position (``prompt_stream_state``) as the ``dataloader`` component state.
+    reads them off its dataloader; an online recipe passes its step count plus what
+    ``rollout_component_states`` returns.
     Returns the checkpoint dir (twinkle's save result is a deferred handle under ray, so the dir is
     the only portable return).
     """
@@ -617,6 +638,15 @@ def _seed_counters(state: dict, *, dataloader: Any, ignore_data_skip: bool) -> T
     return global_step, micro_step, start_epoch
 
 
+class ResumeProgress(NamedTuple):
+    global_step: int
+    micro_step: int
+    start_epoch: int
+    #: The checkpoint's ``component_states`` (``{}`` for a fresh run): what a recipe hands back to
+    #: its own components, e.g. the streaming driver's.
+    component_states: Dict[str, dict]
+
+
 def resume_training(
     model: Any,
     *,
@@ -629,18 +659,20 @@ def resume_training(
 ) -> Tuple[int, int, int]:
     """Restore the trainable model, then seed the loop counters and the data position.
 
-    Returns ``(global_step, micro_step, start_epoch)``. The offline family passes its dataloader
-    (its saved component state restores the read position); an online recipe passes its prompt
-    dataloader as well, so the restored position reaches the driver built afterwards.
+    Returns :class:`ResumeProgress`. The offline family passes its dataloader (its saved component
+    state restores the read position); an online recipe reads ``component_states`` off the result
+    to hand the streaming driver its own state back (``restore_rollout_state``).
     """
     state = _restore_training(model, checkpoint_config, distributed_config, megatron_config, tuner_config)
     if not state:
-        return 0, 0, 0
+        return ResumeProgress(0, 0, 0, {})
+    component_states = dict(state.get("component_states") or {})
     if (
         distributed_config.mode == "remote"
         and dataloader is not None
         and not ignore_data_skip
-        and "dataloader" not in (state.get("component_states") or {})
+        and "dataloader" not in component_states
+        and DRIVER_STATE_KEY not in component_states
     ):
         logger.warning(
             "remote resume restored weights/optimizer/step progress but NOT the client dataloader "
@@ -648,7 +680,8 @@ def resume_training(
             "so this run replays data from the beginning while global_step continues. The step "
             "counter and the data cursor are now out of sync by design of the remote protocol."
         )
-    return _seed_counters(state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
+    global_step, micro_step, start_epoch = _seed_counters(state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
+    return ResumeProgress(global_step, micro_step, start_epoch, component_states)
 
 
 def _log_line(record: dict, loss: float) -> str:
@@ -766,12 +799,6 @@ class StepState:
         self.best_metric: Optional[float] = None
         self.history: List[dict] = []
         self.stream_stats: Dict[str, Any] = {}
-        # The prompt-stream draw cursor captured just before the driver is closed (its actor pool is
-        # released by close, so state_dict() is unreadable afterwards); the final checkpoint save reads it.
-        self.final_prompt_cursor = 0
-        # Read position restored by resume_training. The driver's prompts_drawn counter is run-local
-        # (restarts at 0 on a resumed run), so the persisted cursor must be base + drawn, not drawn.
-        self.prompt_cursor_base = 0
         # Run-level logs (metrics_raw / summary / metrics.jsonl, reporter dirs) are appended in
         # place, so an oss:// / s3:// output_dir keeps them on local disk; checkpoint callbacks
         # still get the real output_dir.
@@ -992,6 +1019,12 @@ class RolloutStepState(StepState):
         self._iteration_started_ns: Optional[int] = None
         self._iteration_facts: Optional[Dict[str, Any]] = None
         self._memory_rows: Optional[List[Dict[str, Any]]] = None
+        # The streaming driver's resume state: what ``restore_rollout_state`` read off the checkpoint
+        # (``fit_rollout`` applies it after the first weight publication) and what the final save
+        # persists (captured before the driver is closed -- close releases its actor pool, after
+        # which ``state_dict`` is unreadable).
+        self.resume_driver_state: Optional[dict] = None
+        self.final_driver_state: Optional[dict] = None
 
     # ------------------------------------------------------------- lifecycle
 

@@ -26,7 +26,8 @@ from swift.dev.recipe.utils import (
     initialize_rl_devices,
     optimizer_batch_slices,
     prompt_rows_from_dataset,
-    prompt_stream_state,
+    restore_rollout_state,
+    rollout_component_states,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     resume_training,
@@ -326,14 +327,13 @@ def run_distill(
             name,
             save_knobs,
             consumed_train_samples=state.global_step,
-            # The driver iterates its own serialized copy of the prompt dataloader, so the persisted
-            # position is its draw cursor (same contract as the policy recipes).
-            component_states={"dataloader": prompt_stream_state(dataloader, driver, state.final_prompt_cursor, state.prompt_cursor_base)},
+            # Same contract as the policy recipes: the driver's own state is what a resume hands back.
+            component_states=rollout_component_states(driver, cluster.engine, final_driver_state=state.final_driver_state),
             is_final=is_final,
         )
 
     if checkpoint_config.resume_from_checkpoint:
-        state.global_step, state.micro_step, _ = resume_training(
+        progress = resume_training(
             cluster.model,
             checkpoint_config=checkpoint_config,
             distributed_config=distributed_config,
@@ -341,10 +341,11 @@ def run_distill(
             tuner_config=tuner_config,
             dataloader=dataloader,
         )
-    # The driver pickles the prompt dataloader into its ray actor: build it only once the restored
-    # read position is on the dataloader, and remember that position -- the driver's draw counter is
-    # run-local, so a re-save adds it to this base.
-    state.prompt_cursor_base = int(dataloader.get_state().get("consumed_train_samples", 0))
+        state.global_step, state.micro_step = progress.global_step, progress.micro_step
+        # The weight manager's saved version is back before the first publication; the driver's own
+        # state waits for fit_rollout, which applies it once the restored weights are published.
+        state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
+    # The driver is built after the resume, so it starts from the restored run.
     driver = build_distill_driver(
         configs,
         cluster=cluster,
