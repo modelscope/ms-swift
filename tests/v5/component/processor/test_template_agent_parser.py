@@ -24,13 +24,30 @@ def _parsed(parser, text):
 EXPECTED = [(call["name"], call["arguments"]) for call in CALLS]
 
 
+#: Families whose call body is a bare JSON object: 3d5d291f6 intentionally dropped their
+#: ``tool_call_start = "{"`` declaration (a lone brace is ordinary prose in a plain reply, see
+#: test_plain_reply_is_not_a_call), and the parser locates a real call by its name+parameters
+#: shape instead of a marker (Llama3AgentTemplate.find_tool_call_start).
+BARE_JSON_CALL_FAMILIES = {"llama3", "llama4"}
+
+
 @pytest.mark.parametrize("name", sorted(agent_template_map))
 def test_declared_call_start_opens_the_rendered_call(name):
     """The declared marker is the source of truth; the rendering only cross-checks it."""
     agent = agent_template_map[name]()
     renders = [_render(agent, [{"name": fn, "arguments": {}}]) for fn in ("alpha_probe", "zeta_probe")]
     head = os.path.commonprefix(renders).strip()
-    if agent.tool_call_start is None:
+    if name in BARE_JSON_CALL_FAMILIES:
+        # No marker is declared, yet the rendering opens with ``{``: that brace is the bare JSON
+        # call body itself, not opening markup, so the no-marker/no-markup cross-check does not
+        # apply. Pin the new contract instead: every render is a JSON object of exactly
+        # name+parameters, and the shape-based finder locates the call at the head of the render.
+        assert agent.tool_call_start is None
+        for rendered in renders:
+            call = json.loads(rendered)
+            assert set(call) == {"name", "parameters"}
+            assert agent.find_tool_call_start(rendered, [call]) == 0
+    elif agent.tool_call_start is None:
         assert not head, f"{name} renders opening markup {head!r}; declare it as tool_call_start"
     else:
         assert head.startswith(agent.tool_call_start)

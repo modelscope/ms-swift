@@ -14,7 +14,7 @@ from swift.dev.template.register import TEMPLATE_MAPPING
 INLINED_OPENER_FAMILIES = {
     'deepseek_vl2': ['<|Assistant|>:'],
     'deepseek_janus_pro': ['<|Assistant|>:'],
-    'glm_edge_v': ['<|assistant|>\\n'],  # the family's own spelling: a literal backslash-n
+    'glm_edge_v': ['<|assistant|>\n'],  # a real newline, the official jinja's spelling
     'sail_vl2': ['<|im_start|>assistant\n'],
 }
 

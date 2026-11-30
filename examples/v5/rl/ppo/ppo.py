@@ -42,8 +42,6 @@
 
 import math
 
-from twinkle.metric import CompletionRewardMetric
-
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.builder.streaming import effective_colocate
@@ -68,6 +66,7 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
 from swift.dev.recipe.policy.run_policy import (
+    PolicyMetrics,
     prepare_policy_batch,
     save_value_checkpoint,
     train_mini_batches,
@@ -189,15 +188,17 @@ def main() -> None:
         resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
         num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
 
-    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The reward aggregate is the
-    # RL-specific extra metric (train/total_reward is the convergence signal, not the loss).
-    reward_metric = CompletionRewardMetric()
+    # STEP CADENCE + CHECKPOINT: same components as the SFT example. The policy metrics component
+    # (reward aggregate, advantage records, the critic's value_loss / value_grad_norm) is the one
+    # run_policy logs through too, so this loop reports the same keys (train/total_reward is the
+    # convergence signal, not the loss).
+    metrics = PolicyMetrics(critic, driver)
     state = RolloutStepState(
         resources.model, train_config, padding_free=configs.template.padding_free,
         dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
         max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
         output_dir=output_dir, save_steps=checkpoint_config.save_steps,
-        extra_metrics_fn=reward_metric.calculate)
+        extra_metrics_fn=metrics.extra_metrics)
     save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
                                   output_dir=output_dir)
 
@@ -268,12 +269,10 @@ def main() -> None:
                 targets, lengths, summary, kept = prepare_policy_batch(
                     resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
 
-                # UPDATE STEP 2 -- REWARD METRIC: the GAE estimator reports the reward totals it used
-                # in its summary (the critic's scores are not an ORM score column).
-                reward_metric.reset()
-                reward_metric.accumulate(
-                    rewards={'total': list(summary.get('reward_totals') or ())},
-                    completion_lengths=list(kept.get('response_lengths') or ()))
+                # UPDATE STEP 2 -- METRICS: the GAE call's report becomes the logged advantage/ and
+                # rollout_correction/ records, and the reward totals it used (the critic's scores are
+                # not an ORM score column) become the reward aggregate.
+                metrics.fold(summary, kept, facts.get('version_spans') or ())
 
                 # UPDATE STEP 3 -- TRAIN BOTH MODELS: ``repeats`` (num_ppo_epochs) replays of the
                 # batch; each optimizer update steps the policy (clipped surrogate over

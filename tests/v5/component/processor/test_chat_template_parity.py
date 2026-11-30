@@ -304,8 +304,14 @@ _PROCESSOR_SUBSTITUTE = {"qwen2_gme": "Qwen/Qwen2-VL-2B-Instruct"}
 def _token_window(tokenizer, seq, at):
     """Ids + hex + escaped token text around ``at``; never decoded, the tags leak into logs."""
     parts = []
+    convert = getattr(tokenizer, "convert_ids_to_tokens", None)
     for token_id in seq[max(0, at - 3):at + 4]:
-        piece = tokenizer.convert_ids_to_tokens(int(token_id))
+        if convert is not None:
+            piece = convert(int(token_id))
+        else:
+            # tekken tokenizers (MistralCommonBackend) expose no id->piece API; a single-id
+            # decode is the only piece view they offer, and the report must not crash on it.
+            piece = tokenizer.decode([int(token_id)])
         if isinstance(piece, list):
             piece = "".join(piece)
         piece = str(piece).encode("ascii", "backslashreplace").decode("ascii").replace("<", "{LT}")
@@ -385,6 +391,13 @@ def _unwrap_official(encoded):
     """A multimodal processor returns a batch (a list holding one row); keep that row."""
     if hasattr(encoded, "keys"):
         return list(encoded["input_ids"])
+    if hasattr(encoded, "tolist"):
+        # Some processors (PixtralProcessor on Ministral-3-2512) return a torch.Tensor even for
+        # tokenize=True on a single conversation: 1-D ids, or a 2-D batch holding one row.
+        flat = encoded.tolist()
+        if isinstance(flat, list) and flat and isinstance(flat[0], list):
+            return list(flat[0])
+        return list(flat)
     if isinstance(encoded, (list, tuple)):
         if not encoded:
             return []
@@ -395,6 +408,25 @@ def _unwrap_official(encoded):
             return list(head)
         return list(encoded)
     raise TypeError(f"official renderer returned {type(encoded).__name__}")
+
+
+def _official_jinja_available(renderer) -> bool:
+    """Whether the official side ships a chat template at all.
+
+    The ``chat_template`` attribute alone is not the answer: KimiK3Processor keeps the attribute
+    None while its ``apply_chat_template`` renders fine (the jinja lives behind the method). Probe
+    a minimal render before declaring "nothing to compare against"; a renderer that raises on the
+    probe (the stock "no chat template" ValueError) genuinely has no oracle.
+    """
+    if getattr(renderer, "chat_template", None) is not None:
+        return True
+    try:
+        rendered = renderer.apply_chat_template(
+            [{"role": "user", "content": "hi"}], tokenize=False, add_generation_prompt=True
+        )
+    except Exception:  # noqa: BLE001 -- no renderable jinja is exactly the "no oracle" signal
+        return False
+    return bool(rendered)
 
 
 def _render_official(renderer, messages, add_generation_prompt, prefer_parts):
@@ -529,11 +561,16 @@ class TemplateSurvey:
     """Pair each template with one model that can supply a tokenizer."""
 
     @staticmethod
-    def representatives() -> dict:
-        """template name -> a model id registered against it.
+    def candidates() -> dict:
+        """template name -> every model id registered against it, in registration order.
 
-        The registry is keyed by model_type, so walk it once and keep the first model id per
-        template. Templates with no registered model cannot be checked this way and are left out.
+        The registry is keyed by model_type, so walk it once and collect the model ids per
+        template. The first entry is the representative; the rest are fallbacks for the matrix:
+        a family's first registered checkpoint may be a Base repo that ships no chat jinja at
+        all (gemma4, glm4_5, mistral_2512), while an instruct sibling registered against the
+        SAME template ships the family's official jinja. Comparing against that sibling is the
+        same oracle, not a weaker one -- without it the whole family silently escapes assertion.
+        Templates with no registered model cannot be checked this way and are left out.
         """
         from swift.dev.model.loader import MODEL_MAPPING as DEV_MODEL_MAPPING
         from swift.model.register import MODEL_MAPPING
@@ -542,25 +579,32 @@ class TemplateSurvey:
         for loader in DEV_MODEL_MAPPING.values():
             template = getattr(loader, "template", None)
             models = getattr(loader, "models", ())
-            if not template or not models or template in found:
+            if not template or not models:
                 continue
-            model = models[0]
-            found[template] = model[0] if isinstance(model, tuple) else model
+            bucket = found.setdefault(template, [])
+            for model in models:
+                model_id = model[0] if isinstance(model, tuple) else model
+                if model_id and model_id not in bucket:
+                    bucket.append(model_id)
         for meta in MODEL_MAPPING.values():
             template = getattr(meta, "template", None)
-            if not template or template in found:
+            if not template:
                 continue
+            bucket = found.setdefault(template, [])
             for group in getattr(meta, "model_groups", None) or []:
                 for model in getattr(group, "models", None) or []:
                     model_id = getattr(model, "ms_model_id", None) or getattr(model, "hf_model_id", None)
-                    if model_id:
-                        found[template] = model_id
-                        break
-                if template in found:
-                    break
+                    if model_id and model_id not in bucket:
+                        bucket.append(model_id)
         return found
 
+    @staticmethod
+    def representatives() -> dict:
+        """template name -> the first model id registered against it."""
+        return {template: ids[0] for template, ids in TemplateSurvey.candidates().items() if ids}
 
+
+MODEL_CANDIDATES = TemplateSurvey.candidates()
 REPRESENTATIVES = TemplateSurvey.representatives()
 UNREPRESENTED = {
     "xcomposer2_4khd": "no model id is registered in either model registry",
@@ -582,55 +626,108 @@ def test_every_unique_family_has_a_tokenizer_representative_or_skip_reason():
     assert not missing
 
 
+def _attempt_candidate(template, candidate):
+    """Try one registered checkpoint as the family's official oracle.
+
+    Returns ``(dev_template, tokenizer, renderer, skip_reason)``. On success ``skip_reason`` is
+    None; otherwise the tuple's first three entries are None and ``skip_reason`` explains why this
+    candidate cannot serve (setup/build failure, decision head, or no shipped jinja).
+    """
+    from swift.dev.builder import build_template
+    from swift.dev.config import TemplateConfig
+    from swift.model import get_model_processor
+
+    try:
+        model_dir = TinyModel.tokenizer_dir(_PROCESSOR_SUBSTITUTE.get(template, candidate))
+        _, processor = get_model_processor(model_dir, load_model=False)
+    except Exception as exc:  # noqa: BLE001 -- a missing or gated repo is not a template defect
+        return None, None, None, f"{template}: setup failed ({type(exc).__name__}: {exc})"[:200]
+    try:
+        # A processor owns the jinja for multimodal inputs but only its .tokenizer can tokenize
+        # text and map ids back to pieces, so keep the two roles apart.
+        tokenizer = getattr(processor, "tokenizer", None) or processor
+        renderer = processor if hasattr(processor, "apply_chat_template") else tokenizer
+    except Exception as exc:  # noqa: BLE001 -- no usable tokenizer on the processor
+        return None, None, None, f"{template}: processor has no usable tokenizer ({type(exc).__name__}: {exc})"[:200]
+    try:
+        dev_template = build_template(TemplateConfig(template=template, max_length=4096), processor)
+    except Exception as exc:  # noqa: BLE001 -- e.g. legacy registry pointing at an unregistered template
+        return None, None, None, f"{template}: build failed ({type(exc).__name__}: {exc})"[:200]
+    if _is_decision_template(dev_template):
+        return None, None, None, (
+            f"{template}: decision head reads a record (state + questions + options) written by its "
+            "dataset preprocessor, not a dialogue sample"
+        )
+    # A task model may ship no chat jinja at all (pair-tokenized rerankers): its oracle is the
+    # repo's own text, so the "nothing to compare against" gate applies to dialogue families only.
+    if _TASK_ORACLES.get(template) is None and not _official_jinja_available(renderer):
+        return None, None, None, (
+            f"{template}: {candidate} ships no chat_template, so there is nothing to compare against"
+        )
+    return dev_template, tokenizer, renderer, None
+
+
+def _is_synthetic_template(template) -> bool:
+    """True for templates registered with ``EmptyTemplateMeta`` (bare ``{{QUERY}}``, no chat turns).
+
+    Such a template (``dummy``, ``emu3_gen``) has no official chat-jinja oracle by design: its
+    registered "siblings" are unrelated backbones (ModernBERT, gte-Qwen2, ...), so the sibling
+    fallback must not pair it with some other model's chatml jinja -- that comparison is
+    apples-to-oranges, not coverage. These keep their first candidate only (skipped if it ships
+    no jinja, exactly as before the fallback existed).
+    """
+    from swift.dev.template.families.utils import EmptyTemplateMeta
+    from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
+
+    _ensure_registered()
+    return isinstance(TEMPLATE_MAPPING.get(template), EmptyTemplateMeta)
+
+
+def _setup_template(template):
+    """Find a registered candidate that supplies a usable official oracle for ``template``.
+
+    Walk the registered candidates in order: the first registered checkpoint may be a Base repo
+    with no jinja (or an unfetchable one), while a sibling registered against the SAME template
+    still carries the family's official jinja. The first failure reason is kept so an
+    all-candidates failure stays diagnosable. A decision head short-circuits (its probe is a
+    record, not a dialogue, for every candidate); a synthetic empty-meta template takes only its
+    first candidate (no family jinja exists to fall back to). Returns ``(dev_template, tokenizer,
+    renderer, skip_reason)``; a non-None ``skip_reason`` is recorded, never silently dropped.
+    """
+    candidates = MODEL_CANDIDATES.get(template, [REPRESENTATIVES[template]])
+    if _is_synthetic_template(template):
+        candidates = candidates[:1]
+    setup_skip = None
+    for candidate in candidates:
+        dev_template, tokenizer, renderer, skip_reason = _attempt_candidate(template, candidate)
+        if skip_reason is None:
+            return dev_template, tokenizer, renderer, None
+        if "decision head reads a record" in skip_reason:
+            return None, None, None, skip_reason
+        if setup_skip is None:
+            setup_skip = skip_reason
+    return None, None, None, setup_skip
+
+
 def _matrix_report(templates, case_specs):
     """Run the dev-vs-official comparison over templates x case_specs, collecting every mismatch.
 
     Shared by the PR-tier core subset and the daily full matrix so both tiers exercise the exact
     same comparison code; only the breadth differs.
     """
-    from swift.dev.builder import build_template
-    from swift.dev.config import TemplateConfig
     from swift.dev.template import INFER, TRAIN
-    from swift.model import get_model_processor
 
     intents = {"INFER": INFER, "TRAIN": TRAIN}
 
     failures = []
     skips = []
     for template in sorted(templates):
-        model_id = REPRESENTATIVES[template]
-        try:
-            model_dir = TinyModel.tokenizer_dir(_PROCESSOR_SUBSTITUTE.get(template, model_id))
-            _, processor = get_model_processor(model_dir, load_model=False)
-        except Exception as exc:  # noqa: BLE001 -- a missing or gated repo is not a template defect
-            skips.append(f"{template}: setup failed ({type(exc).__name__}: {exc})"[:200])
-            continue
-        try:
-            # A processor owns the jinja for multimodal inputs but only its .tokenizer can tokenize
-            # text and map ids back to pieces, so keep the two roles apart.
-            tokenizer = getattr(processor, "tokenizer", None) or processor
-            renderer = processor if hasattr(processor, "apply_chat_template") else tokenizer
-        except Exception as exc:  # noqa: BLE001 -- no usable tokenizer on the processor
-            skips.append(f"{template}: processor has no usable tokenizer ({type(exc).__name__}: {exc})"[:200])
-            continue
-        try:
-            dev_template = build_template(TemplateConfig(template=template, max_length=4096), processor)
-        except Exception as exc:  # noqa: BLE001 -- e.g. legacy registry pointing at an unregistered template
-            skips.append(f"{template}: build failed ({type(exc).__name__}: {exc})"[:200])
-            continue
-        if _is_decision_template(dev_template):
-            skips.append(
-                f"{template}: decision head reads a record (state + questions + options) written by its "
-                "dataset preprocessor, not a dialogue sample"
-            )
+        dev_template, tokenizer, renderer, skip_reason = _setup_template(template)
+        if skip_reason is not None:
+            skips.append(skip_reason)
             continue
 
         task_cases = _TASK_ORACLES.get(template)
-        # A task model may ship no chat jinja at all (pair-tokenized rerankers): its oracle is the
-        # repo's own text, so the "nothing to compare against" gate applies to dialogue families only.
-        if task_cases is None and getattr(renderer, "chat_template", None) is None:
-            skips.append(f"{template}: {model_id} ships no chat_template, so there is nothing to compare against")
-            continue
         if task_cases is not None:
             for case, sample, intent_name, reference in task_cases(tokenizer):
                 try:

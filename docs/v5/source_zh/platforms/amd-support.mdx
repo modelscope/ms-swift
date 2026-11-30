@@ -249,21 +249,21 @@ export NCCL_IB_GID_INDEX=3
 ### 🎯 2.2 使用 Megatron-Swift 对 Qwen3.5 模型做强化学习训练
 
 ```bash
-# 单机训练样例
+# 单机训练样例（v5 CLI：Megatron 不再是独立命令，统一为 swift rl --backend megatron）
 export HSA_NO_SCRATCH_RECLAIM=1
 export NVTE_USE_GROUPED_GEMM_TRITON=1
 
 SYSTEM_PROMPT="""You are a helpful math assistant. Solve the problem step by step and put your final answer within \\boxed{}."""
 
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
-NPROC_PER_NODE=8 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
-megatron rlhf \
-    --rlhf_type grpo \
+swift rl \
+    --backend megatron \
+    --rl_type grpo \
     --model Qwen/Qwen3.5-35B-A3B \
+    --nproc_per_node 8 \
     --save_safetensors true \
     --enable_thinking false \
-    --merge_lora true \
     --context_parallel_size 1 \
     --tensor_model_parallel_size 1 \
     --expert_model_parallel_size 8 \
@@ -273,21 +273,21 @@ megatron rlhf \
     --system "$SYSTEM_PROMPT" \
     --num_train_epochs 1 \
     --global_batch_size 64 \
-    --micro_batch_size 1 \
-    --steps_per_generation 2 \
+    --per_device_train_batch_size 1 \
+    --num_iterations 2 \
     --num_generations 8 \
-    --reward_funcs accuracy \
-    --use_vllm true \
-    --vllm_mode colocate \
+    --orm accuracy \
+    --rollout_sampler vllm \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --vllm_tensor_parallel_size 2 \
     --vllm_max_model_len 9192 \
     --max_length 1000 \
     --max_completion_length 8192 \
-    --tuner_type lora \
+    --tuner lora \
     --target_modules all-linear \
-    --lr 5e-5 \
-    --bf16 true \
+    --learning_rate 5e-5 \
+    --torch_dtype bfloat16 \
     --beta 0.00 \
     --epsilon 0.2 \
     --epsilon_high 0.28 \
@@ -296,25 +296,26 @@ megatron rlhf \
     --loss_type grpo \
     --sleep_level 1 \
     --offload_model true \
-    --offload_bridge false \
     --offload_optimizer true \
     --logging_steps 1 \
     --recompute_granularity none \
     --gradient_accumulation_fusion false \
-    --finetune \
+    --resume_only_model true \
     --dataloader_num_workers 8 \
     --dataset_num_proc 8 \
-    --no_save_optim \
-    --no_save_rng \
+    --no_save_optim true \
+    --no_save_rng true \
     --save_steps 20 \
-    --attention_backend flash \
+    --attn_impl flash \
     --moe_expert_capacity_factor 2 \
     --temperature 1.0 \
     --padding_free false \
-    --sequence_parallel true \
+    --sequence_parallel false \
     --log_completions true \
     --report_to tensorboard
 ```
+
+> v5 迁移说明：`megatron rlhf` 已并入 `swift rl --backend megatron`；`--rlhf_type`→`--rl_type`、`--reward_funcs`→`--orm`、`--use_vllm true`→`--rollout_sampler vllm`、`--vllm_mode`→`--sampler_mode`、`--tuner_type`→`--tuner`、`--lr`→`--learning_rate`、`--micro_batch_size`→`--per_device_train_batch_size`、`--bf16 true`→`--torch_dtype bfloat16`、`--attention_backend`→`--attn_impl`、`--finetune`→`--resume_only_model true`、`--steps_per_generation`→`--num_iterations`。`--merge_lora`（保存时隐式合并）与 `--offload_bridge`（已退役，无对应项）被移除。RL 走 Ray，进程数用 `--nproc_per_node` 而非 `NPROC_PER_NODE` 环境变量。`--sequence_parallel` 在 v5 要求 TP>1（TP=1 时显式报错，v4 会静默关闭），故此处 TP=1 设为 `false`。完整对应见[快速迁移](../get-started/migration.mdx)。
 
 ## ⚠️ 已知问题
 - 强化学习训练：

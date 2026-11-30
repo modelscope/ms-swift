@@ -415,7 +415,11 @@ def test_rollout_sampling_params_shares_the_infer_mapping():
         'max_tokens': 64, 'temperature': 0.7, 'top_k': -1, 'top_p': 0.9, 'repetition_penalty': 1.1,
         'stop': ['<|end|>'], 'logprobs': 5}
     assert rollout_sampling_params(64, gen) == expected == sampling_params_dict(gen, max_tokens=64)
-    assert 'max_tokens' not in rollout_sampling_params(None, gen)  # no budget: the key stays out
+    # no budget: no OVERRIDE is applied -- the generation knobs map unchanged, so max_new_tokens
+    # still becomes max_tokens=64 through the shared mapping (the unset key is the override, not
+    # the mapped generation knob).
+    assert rollout_sampling_params(None, gen) == sampling_params_dict(gen)
+    assert rollout_sampling_params(None, gen)['max_tokens'] == 64
     for rejected in (GenerationConfig(num_beams=2), GenerationConfig(structured_outputs_regex='[0-9]+')):
         with pytest.raises(ValueError):
             rollout_sampling_params(64, rejected)
@@ -475,8 +479,10 @@ def test_engine_args_for_a_command_without_an_infer_config():
     from swift.dev.config import InferConfig, RolloutConfig
 
     assert build_engine_args('transformers', None, RolloutConfig()) == {}
-    assert build_engine_args('pt', InferConfig(model='m'), RolloutConfig()) == {
-        'max_batch_size': InferConfig(model='m').max_batch_size}
+    # InferConfig carries no ``model`` field (the served id lives on ModelConfig); a non-default
+    # ceiling proves the value is passed through, not hardcoded.
+    infer_config = InferConfig(max_batch_size=4)
+    assert build_engine_args('pt', infer_config, RolloutConfig()) == {'max_batch_size': 4}
 
 
 def test_sampled_texts_groups_per_input():

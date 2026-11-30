@@ -81,8 +81,10 @@ def spy_workers(monkeypatch, tmp_path):
 
 
 def test_to_hf_routes_to_convert_mcore(spy_workers):
-    """``to_hf`` always reads an mcore checkpoint, so it goes through ``_convert_mcore``."""
-    assert run_convert(_model(), ConvertConfig(to_hf=True)) == 'MCORE'
+    """``to_hf`` always reads an mcore checkpoint, so it goes through ``_convert_mcore``. The source
+    ``mcore_model`` is mandatory for that read (validate refuses it up front -- pinned in
+    test_convert_validate.py), so the routing case supplies one."""
+    assert run_convert(_model(), ConvertConfig(to_hf=True, mcore_model='/src/mcore')) == 'MCORE'
     assert spy_workers['which'] == 'mcore'
 
 
@@ -95,8 +97,10 @@ def test_to_mcore_with_mcore_model_routes_to_convert_mcore(spy_workers):
 
 def test_to_mcore_with_mcore_adapter_routes_to_convert_mcore(spy_workers):
     """An ``mcore_adapter`` (mcore-format LoRA) is merged into the base before saving, which is the
-    ``_convert_mcore`` path even though the direction flag is ``to_mcore``."""
-    assert run_convert(_model(), ConvertConfig(to_mcore=True, mcore_adapter='/src/adapter')) == 'MCORE'
+    ``_convert_mcore`` path even though the direction flag is ``to_mcore``. The base ``mcore_model``
+    is required for the merge (validate refuses an adapter without it -- test_convert_validate.py)."""
+    assert run_convert(
+        _model(), ConvertConfig(to_mcore=True, mcore_model='/src/mcore', mcore_adapter='/src/adapter')) == 'MCORE'
     assert spy_workers['which'] == 'mcore'
 
 

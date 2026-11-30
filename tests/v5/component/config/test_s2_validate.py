@@ -56,6 +56,7 @@ from swift.dev.config.validate import (
     _check_rl_advanced,
     _check_rl_padding_free,
     _check_rl_padding_side,
+    _check_rl_param_dtype,
     _check_rl_ref_model,
     _check_router_replay,
     _check_sampling_replay,
@@ -563,16 +564,20 @@ def test_sequence_parallel_tp_needs_tp2():
 
 
 def test_megatron_fsdp_config_gates():
-    """S2-45: megatron fsdp needs the megatron backend and the distributed optimizer, and refuses
-    context parallelism (megatron asserts the same)."""
+    """S2-45: megatron fsdp needs the megatron backend and the distributed optimizer. The former
+    context-parallel refusal was DELIBERATELY DELETED (user ruling: open up megatron config-time
+    validation; megatron only asserts the pairing for hybrid CP) -- use_megatron_fsdp x CP2 is
+    ACCEPTED at config time, and its loss/gradnorm truth is carried by the e2e items N1
+    (use_megatron_fsdp x CP2 SFT+resume), N2 (R3 x CP2 GRPO) and N3 (R2 x CP2 GRPO), not by a
+    restored refusal here."""
     with pytest.raises(ValueError, match='only applies to the megatron backend'):
         _check_megatron_fsdp(DistributedConfig(backend='hf', use_megatron_fsdp=True), False)
     with pytest.raises(ValueError, match='use_distributed_optimizer'):
         _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
                                                use_distributed_optimizer=False), True)
-    with pytest.raises(ValueError, match='context_parallel'):
-        _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
-                                               context_parallel_size=2), True)
+    # CP is no longer a config-time refusal: an ordinary CP run stays legal (see docstring).
+    _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
+                                           context_parallel_size=2), True)
     _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True), True)
 
 
@@ -819,6 +824,23 @@ def test_rlhf_reference_and_layout_gates():
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))
     _check_rl_padding_side(TemplateConfig(padding_side='right'), RLConfig(rl_type='dpo'))
+
+    # actor_param_dtype reaches one place (the online recipes' build_model call); every run that would
+    # not read it refuses instead of training on as if the knob had landed.
+    with pytest.raises(ValueError, match='main_params_dtype'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(backend='megatron'), True)
+    with pytest.raises(ValueError, match='server owns'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(mode='remote'), False)
+    with pytest.raises(ValueError, match='pins no parameter dtype'):
+        _check_rl_param_dtype(RLConfig(rl_type='dpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(), False)
+    with pytest.raises(ValueError, match='full-parameter policy'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), None, DistributedConfig(), False)
+    _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                          DistributedConfig(), False)
+    _check_rl_param_dtype(RLConfig(rl_type='dpo'), None, DistributedConfig(backend='megatron'), True)
 
 
 def test_eval_and_logging_gates(monkeypatch):

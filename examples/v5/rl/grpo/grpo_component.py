@@ -22,7 +22,7 @@ from twinkle.advantage import GRPOAdvantage
 
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import CONTROL_GROUP
+from swift.dev.builder.streaming import CONTROL_GROUP, effective_colocate
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
@@ -42,7 +42,6 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
 from swift.dev.recipe.utils import (
-    effective_colocate,
     initialize_rl_devices,
     optimizer_batch_slices,
     prompt_rows_from_dataset,

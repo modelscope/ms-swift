@@ -285,8 +285,32 @@ class IterablePackingDataset(IterableDataset):
         # Queues and workers must share one multiprocessing context (spawn cannot pass a fork queue).
         self._in_queue = self._mp_context.Queue()
         self._out_queue = self._mp_context.Queue()
+        self.workers = []
+        self._start_workers()
+
+    def _start_workers(self) -> None:
         self.workers = _spawn_workers(
             self._mp_context, target=self._processor, jobs=[() for _ in range(self.num_proc)])
+
+    def _stop_workers(self) -> None:
+        """Signal, join and reap the packing children (see twinkle's ``stop_queue_workers``)."""
+        workers, self.workers = self.workers, []
+        if workers:
+            from twinkle.dataset.iterable_packing_dataset import stop_queue_workers
+
+            self._in_queue, self._out_queue = stop_queue_workers(
+                workers, self._in_queue, self._out_queue, self._mp_context.Queue)
+
+    def close(self) -> None:
+        """Stop and reap the packing workers; iterating afterwards starts a fresh set."""
+        self._stop_workers()
+
+    def __del__(self):
+        # Best-effort backstop for a dataset that was constructed but never iterated to the end.
+        try:
+            self._stop_workers()
+        except Exception:
+            pass
 
     def set_epoch(self, epoch: int) -> None:
         """Forward to the underlying stream, whose shuffle buffer seeds by epoch (twinkle calls this)."""
@@ -309,6 +333,8 @@ class IterablePackingDataset(IterableDataset):
 
         while True:
             i, data = self._in_queue.get()
+            if i is None:  # sentinel from _stop_workers: finish, don't block on the queue forever
+                return
             if is_pre_encoded(data):
                 # Rows an earlier pass already encoded (a cached dataset): served as is, like the
                 # EncodedPackingDataset serves them -- there are no messages left to encode.
@@ -356,16 +382,25 @@ class IterablePackingDataset(IterableDataset):
                 return
 
     def __iter__(self):
-        iterator = self.cyclic_iter(self.dataset) if self.cyclic else iter(self.dataset)
-        data: List[Weighted] = []
-        while True:
-            num_samples = self._put_data_in_queue(iterator)
-            # A short window means the stream ended, which is also the signal to flush the leftover.
-            finished = num_samples != self.packing_interval
-            data = self._fetch_data_out_queue(data, num_samples)
-            sequences, data = PackingDataset.calculate_matched_group(
-                data, self.packing_length, is_finished=finished, strategy=self.packing_strategy
-            )
-            yield from ([r[0] for r in row] for row in sequences)
-            if finished:
-                break
+        # A previous pass reaped its workers at exhaustion (or close()); start a fresh set so
+        # the dataset stays re-iterable (e.g. several epochs over the same streaming source).
+        if not any(worker.is_alive() for worker in self.workers):
+            self._start_workers()
+        try:
+            iterator = self.cyclic_iter(self.dataset) if self.cyclic else iter(self.dataset)
+            data: List[Weighted] = []
+            while True:
+                num_samples = self._put_data_in_queue(iterator)
+                # A short window means the stream ended, which is also the signal to flush the leftover.
+                finished = num_samples != self.packing_interval
+                data = self._fetch_data_out_queue(data, num_samples)
+                sequences, data = PackingDataset.calculate_matched_group(
+                    data, self.packing_length, is_finished=finished, strategy=self.packing_strategy
+                )
+                yield from ([r[0] for r in row] for row in sequences)
+                if finished:
+                    break
+        finally:
+            # Exhaustion, an early break (generator close) or a stream failure must all reap the
+            # children -- they block on queue.get() and would otherwise leak for the whole session.
+            self._stop_workers()

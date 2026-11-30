@@ -43,12 +43,12 @@ def base_declaration():
     loop (driver -> score -> adv -> train -> sync) through the cross-frame
     edge x1 -- a round boundary, never a same-round dependency.
 
-    v5 contract, and why x1 has this shape. The trajectory is the only sample
+    v6 contract, and why x1 has this shape. The trajectory is the only sample
     payload: ``score`` writes its named columns back onto it instead of exporting
     a REWARD, and ``advantage`` writes the training target back onto it instead of
     exporting an ADV, so the solver's chain is the single linear pipe
-    driver.traj -> score.traj -> adv.traj -> train.batch with no side channel
-    into ``train.batch``. Cross-frame edges must be DATA edges ("跨环只能是数据
+    driver.trajectory -> score.trajectory -> adv.trajectory -> train.batch with no
+    side channel into ``train.batch``. Cross-frame edges must be DATA edges ("跨环只能是数据
     边；环间顺序由供数环完成一圈表达"), and every TRAJ input in the solver loop is
     already owned by that pipe, so the question loop enters through the one data
     port the pipe leaves free: ``adv.old_out``, the pre-update policy forward the
@@ -85,9 +85,9 @@ def base_declaration():
         edge('e1', 'loader', 'source', 'driver', 'prompts'),
         edge('e3', 'smp', 'sampler', 'driver', 'engine', slot='smp'),
         edge('e_s', 'scorer', 'scorer', 'score', 'scorers', slot='scorer'),
-        edge('e4', 'driver', 'traj', 'score', 'traj'),
-        edge('e6', 'score', 'traj', 'adv', 'traj'),
-        edge('e7', 'adv', 'traj', 'train', 'batch'),
+        edge('e4', 'driver', 'trajectory', 'score', 'trajectory'),
+        edge('e6', 'score', 'trajectory', 'adv', 'trajectory'),
+        edge('e7', 'adv', 'trajectory', 'train', 'batch'),
         edge('e8', 'loss_n', 'loss', 'train', 'loss'),
         edge('e9', 'policy', 'model', 'train', 'model'),
         edge('e10', 'train', 'then', 'sync', 'after'),
@@ -98,7 +98,7 @@ def base_declaration():
         edge('e15', 'smp', 'sampler', 'chall', 'backend'),
         edge('e16', 'env_res', 'env', 'chall', 'env'),
         edge('x0', 'policy', 'model', 'fwd_q', 'model'),
-        edge('x1', 'chall', 'answers', 'fwd_q', 'traj'),
+        edge('x1', 'chall', 'answers', 'fwd_q', 'trajectory'),
         edge('x2', 'fwd_q', 'out', 'adv', 'old_out'),
         edge('f1', 'sync', 'then', 'driver', 'after'),
         edge('fq', 'train_q', 'then', 'chall', 'after'),
@@ -133,7 +133,7 @@ def with_second_model(declaration):
     ]
     result['edges'] += [
         edge('e17', 'policy2', 'model', 'fwd', 'model'),
-        edge('e18', 'driver', 'traj', 'fwd', 'traj'),
+        edge('e18', 'driver', 'trajectory', 'fwd', 'trajectory'),
         edge('e19', 'fwd', 'out', 'train', 'lanes', slot='old_logps'),
     ]
     for frame in result['frames']:

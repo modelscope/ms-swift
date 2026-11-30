@@ -222,7 +222,7 @@ def build_policy_objects(
         num_training_steps=max_steps,
         device_mesh=mesh,
         build_config=build_config,
-        parameter_dtype="float32",
+        parameter_dtype=rl.actor_param_dtype,
         configure_loss=lambda model: configure_rl_loss(model, rl),
         configure_metric=metric,
     )

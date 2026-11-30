@@ -137,6 +137,17 @@ def test_trainable_tokens_train_example_smokes(tmp_path, sft_rows):
     with open(os.path.join(ckpt, 'args.json')) as f:
         ckpt_args = json.load(f)
     assert ckpt_args.get('tuner_type') == 'trainable_tokens'
+    # U7 A11 (gap_20261129): hard-assert the adapter carries REAL trained-token weights, not a
+    # stub: peft's TrainableTokens layer persists ``trainable_tokens_delta`` (8 token rows of the
+    # 896-wide embedding >> 16 bytes), so an empty/stub adapter fails here even when args.json
+    # still names the tuner.
+    adapter_path = os.path.join(ckpt, 'adapter_model.safetensors')
+    assert os.path.getsize(adapter_path) > 16, f'stub adapter: {adapter_path}'
+    from safetensors import safe_open
+    with safe_open(adapter_path, framework='pt') as f:
+        keys = list(f.keys())
+    assert any('trainable_tokens_delta' in key for key in keys), \
+        f'adapter lacks trainable_tokens_delta: {keys}'
 
 
 def test_pretrain_train_example_smokes(tmp_path):

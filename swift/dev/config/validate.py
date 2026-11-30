@@ -61,7 +61,6 @@ def validate_configs(
 
     is_megatron = is_megatron_backend(distributed_config)
 
-    is_megatron = is_megatron_backend(distributed_config)
     from .process import normalize_rl_type
 
     normalize_rl_type(rl_config)
@@ -76,6 +75,7 @@ def validate_configs(
         tuner_config=tuner_config,
         quantize_config=quantize_config,
         rollout_config=rollout_config,
+        reward_config=reward_config,
         checkpoint_config=checkpoint_config,
     )
     _check_group_by_length(dataset_config, template_config)
@@ -136,6 +136,7 @@ def validate_configs(
     _check_grpo_cached_dataset(dataset_config, rl_config)
     _check_rl_padding_free(template_config, dataset_config, rl_config)
     _check_rl_padding_side(template_config, rl_config)
+    _check_rl_param_dtype(rl_config, tuner_config, distributed_config, is_megatron)
     _check_rl_sequence_parallel(
         model_config, template_config, dataset_config, distributed_config, rl_config, is_megatron
     )
@@ -262,15 +263,22 @@ def _check_remote_mode(
     # twinkle_client unconditionally appends '/api/v1' to the base (unless it already ends with
     # it), so the gateway must be deployed with --route_prefix /api/v1 and the base URL carries
     # no path. Anything else (/v1, a doubled /v1/api/v1, ...) answers every request with 404.
+    # Exception: the public twinkle namespace gateways (webui's default endpoint) are served
+    # UNDER a path prefix — https://www.modelscope.cn/twinkle (+ .ai mirror) already routes
+    # <prefix>/api/v1/* to the gateway, so client's appended /api/v1 lands correctly. A bare
+    # base without the prefix would 404 there. Keep rejecting any other path: those are
+    # almost always a mis-pasted full API root and would double up to /<path>/api/v1.
     from urllib.parse import urlparse
 
-    _base_path = urlparse(distributed_config.server_base_url).path.rstrip("/")
-    if _base_path and _base_path != "/api/v1":
+    _parsed_base = urlparse(distributed_config.server_base_url)
+    _base_path = _parsed_base.path.rstrip("/")
+    _public_ns = {_parsed_base.hostname or ""} <= {"www.modelscope.cn", "modelscope.ai"} and _base_path == "/twinkle"
+    if _base_path and _base_path != "/api/v1" and not _public_ns:
         raise ValueError(
             f"--server_base_url {distributed_config.server_base_url!r} carries path {_base_path!r}: "
             "twinkle_client appends '/api/v1' to the base, so a remote gateway must be deployed "
             "with --route_prefix /api/v1 and the base URL should carry no path (or exactly "
-            "'/api/v1')."
+            "'/api/v1'; the public modelscope /twinkle namespace is also accepted as-is)."
         )
     if rl_config is not None:
         _check_remote_rl(rl_config, rollout_config, checkpoint_config, tuner_config)
@@ -289,6 +297,9 @@ def _check_remote_mode(
             "reward) is another handle on the server, which owns its parallel layout. Remove them "
             "under --mode remote, or run mode=ray."
         )
+    # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
+    # the client's forward_only needs a training handle the frozen build never creates (P8).
+    _check_remote_frozen_reward(reward_config)
     # backend under remote names the SERVER-side model app's engine (hf or megatron): both are
     # legal, because configure_optimizer's two branches are already descriptions that cross HTTP
     # ('AdamW' for the transformers app, 'MegatronOptimizer' + its kwargs for the megatron one).
@@ -354,6 +365,62 @@ def _check_remote_mode(
             '--mode remote does not support --predict_with_generate yet: the generative-eval '
             'sampler is built in-process. Evaluate the saved twinkle:// checkpoint by serving it with '
             '`swift deploy` and calling its OpenAI API, or use val-loss eval (the default) remotely.')
+
+
+def _check_remote_frozen_reward(reward_config: Optional["RewardConfig"]) -> None:
+    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote (P8 / H10(e)).
+
+    The runtime crash condition is ``RewardSpec.kind == 'scalar'`` AND ``dist.mode == 'remote'``
+    AND ``not spec.adapter``: builder/reward.py::_build_frozen_reward_model only calls
+    ``add_adapter_to_model`` when the spec carries an adapter, so an adapter-less frozen RM is a
+    remote handle with NO training, and ``RewardModel.score`` -> ``forward_only`` dies in the
+    client (twinkle_client multi_lora_transformers._training_values: "Create this training with
+    add_adapter_to_model on this object before using it.") because twinkle's ForwardOnlyRequest
+    inherits TrainingRequest's REQUIRED training_id/adapter_name. The scalar half of
+    reward/scorer.py::resolve_reward_model is read through ``family_task_type``: the slot's explicit
+    ``{channel}_task_type`` wins, else the registry family chain (a pinned scalar head, or
+    ``is_reward`` -> seq_cls) -- no checkpoint IO. Rule-only channels, the
+    sampler-reuse judge (no model id), API judges and generative judges never reach forward_only;
+    an id whose head only the checkpoint config knows is undecidable at config time and stays
+    accepted (the handle-less-forward protocol change is a separate feature).
+    """
+    if reward_config is None:
+        return
+    from swift.dev.reward.scorer import SCALAR_TASK_TYPES, split_channel
+
+    for channel in ("orm", "prm"):
+        _, model_ids = split_channel(list(getattr(reward_config, channel) or []))
+        if not model_ids:
+            continue
+        adapters = getattr(reward_config, f"{channel}_adapters") or []
+        task_types = getattr(reward_config, f"{channel}_task_type") or []
+        model_types = getattr(reward_config, f"{channel}_model_type") or []
+        for index, model_id in enumerate(model_ids):
+            if not isinstance(model_id, str) or model_id.startswith(("http://", "https://")):
+                continue  # an API judge scores over HTTP, never through a served forward
+            adapter = adapters[index] if index < len(adapters) else None
+            if adapter:
+                continue  # the working path: the frozen LoRA creates the training handle
+            task_type = task_types[index] if index < len(task_types) else None
+            if task_type is None:
+                from swift.dev.model.loader import family_task_type, resolve_loader_cls
+
+                model_type = model_types[index] if index < len(model_types) else None
+                try:
+                    loader_cls = resolve_loader_cls(model_type, model_id)
+                except Exception:  # noqa: BLE001 -- an unresolvable family leaves the head undecidable
+                    loader_cls = None
+                task_type = family_task_type(loader_cls)
+            if task_type in SCALAR_TASK_TYPES:
+                raise ValueError(
+                    f"--mode remote does not support the frozen adapter-less reward model {model_id!r} "
+                    f"on --{channel} (task_type={task_type!r}): the served scalar scorer runs "
+                    "forward_only, and twinkle's forward request requires a training handle "
+                    "(training_id/adapter_name), which the adapter-less frozen build never creates -- "
+                    "scoring would die at runtime with 'Create this training with add_adapter_to_model "
+                    f"on this object before using it.' Attach a LoRA with --{channel}_adapters, or run "
+                    "mode=local/ray."
+                )
 
 
 def _check_remote_rl(
@@ -3208,6 +3275,36 @@ def _check_rl_padding_free(
         f"{'/'.join(_RL_PADDING_FREE_WIRED_TYPES)} implement the variable-length training path it "
         "produces. Set the corresponding flag to False."
     )
+
+
+def _check_rl_param_dtype(
+    rl_config: Optional["RLConfig"],
+    tuner_config: Optional["TunerConfig"],
+    distributed_config: "DistributedConfig",
+    is_megatron: bool,
+) -> None:
+    """Refuse a non-default ``actor_param_dtype`` on a run that would silently ignore it.
+
+    The knob reaches ONE place: the policy and distillation recipes hand it to ``build_model`` as the
+    transformers branch's parameter-storage dtype. Nothing reads it on the megatron branch (storage
+    follows TrainConfig.main_params_dtype), under mode='remote' (the server owns the policy), in the
+    recipes that pin no dtype, or for a full-parameter policy (its training strategy keeps fp32 master
+    weights whatever dtype the parameters were loaded as).
+    """
+    dtype = getattr(rl_config, "actor_param_dtype", "float32") if rl_config is not None else "float32"
+    if dtype == "float32":
+        return
+    reason = None
+    if is_megatron:
+        reason = "--backend megatron: parameter storage follows main_params_dtype"
+    elif distributed_config.mode == "remote":
+        reason = "mode='remote': the server owns the policy's parameters"
+    elif rl_config.rl_type not in POLICY_RL_TYPES | DISTILL_RL_TYPES:
+        reason = f"rl_type={rl_config.rl_type!r} pins no parameter dtype"
+    elif not has_adapter(tuner_config):
+        reason = "a full-parameter policy keeps fp32 master weights in its training strategy"
+    if reason:
+        raise ValueError(f"--actor_param_dtype {dtype!r} has no effect ({reason}); leave the default.")
 
 
 def _check_rl_padding_side(template_config: "TemplateConfig", rl_config: Optional["RLConfig"]) -> None:

@@ -41,10 +41,14 @@ mistral_2501_system = (
 @dataclass
 class Mistral3TemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=lambda: ["<s>"])
-    prompt: Prompt = field(default_factory=lambda: ["[INST]{{QUERY}}[/INST]"])
+    # Each chat marker is its own piece, so it can be emitted as its token id (``wire_tokens``).
+    prompt: Prompt = field(default_factory=lambda: ["[INST]", "{{QUERY}}", "[/INST]"])
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ["</s>"])
     suffix: Prompt = field(default_factory=lambda: ["</s>"])
-    system_prefix: Optional[Prompt] = field(default_factory=lambda: ["<s>[SYSTEM_PROMPT]{{SYSTEM}}[/SYSTEM_PROMPT]"])
+    system_prefix: Optional[Prompt] = field(
+        default_factory=lambda: ["<s>", "[SYSTEM_PROMPT]", "{{SYSTEM}}", "[/SYSTEM_PROMPT]"]
+    )
+    wire_tokens = ("<s>", "</s>", "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]", "[INST]", "[/INST]")
 
 
 register_template(Mistral3TemplateMeta(LLMTemplateType.mistral_2501, default_system=mistral_2501_system))

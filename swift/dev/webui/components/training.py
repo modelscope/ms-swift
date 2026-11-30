@@ -502,6 +502,19 @@ class WeightAverageStage(StageComponent):
         return manager
 
 
+def _checkpoint_artifact(path: str, model: Any) -> Dict[str, Any]:
+    """The saved checkpoint as an ARTIFACT value: its path, and the base an adapter in it folds into.
+
+    ``model_id`` is the origin the model loaded (what the recipes record as ``args.json``'s
+    ``model``); ``None`` when the handle does not expose it, and the consumer then refuses.
+    """
+    artifact: Dict[str, Any] = {'path': path, 'format': 'native'}
+    model_id = getattr(model, 'model_id', None)
+    if model_id:
+        artifact['model_id'] = str(model_id)
+    return artifact
+
+
 class CheckpointStage(StageComponent):
     """Persist the real weights and training state; the artifact path is the
     one the model's own save() reports (its return value IS the truth --
@@ -539,7 +552,9 @@ class CheckpointStage(StageComponent):
             if not twinkle_path and not checkpoint_dir:
                 raise ComponentError(
                     f'{self.node_id}: the served model reported no checkpoint from save()')
-            artifact: Dict[str, Any] = {'path': twinkle_path or checkpoint_dir, 'format': 'native'}
+            # ``model_id`` is the origin the model loaded (the base an adapter folds into): the
+            # artifact is self-describing, so a downstream merge needs no path spelled by hand.
+            artifact: Dict[str, Any] = _checkpoint_artifact(twinkle_path or checkpoint_dir, model)
             if checkpoint_dir:
                 artifact['checkpoint_dir'] = checkpoint_dir
             logger.info(f'{self.node_id}: remote checkpoint saved as {twinkle_path} '
@@ -551,4 +566,4 @@ class CheckpointStage(StageComponent):
         path = str(path or os.path.join(output_dir, name))
         if not os.path.exists(path):
             raise ComponentError(f'{self.node_id}: save reported no artifact at {path}')
-        return {'artifact': {'path': path, 'format': 'native'}}
+        return {'artifact': _checkpoint_artifact(path, model)}

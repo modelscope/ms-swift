@@ -497,3 +497,56 @@ def test_messages_repair_base_is_abstract():
 
     with pytest.raises(NotImplementedError):
         MessagesRepairPreprocessor().repair([])
+
+
+# --- H02 M20: resolve_subsets first-view-per-subset dedup -------------------------------------
+
+
+def test_resolve_subsets_takes_first_view_of_each_subset():
+    """M20: two views of the SAME hub subset -- bulk selection takes only the primary (first) view.
+
+    Kills: silent row duplication (every variant of the same subset concatenated) when the dedup is
+    reverted. Reverse: restore ``selected = [s for s in declared if not s.is_weak_subset]`` -> both
+    views come back. Naming the second view explicitly still selects it.
+    """
+    from swift.dev.dataset.loader.base import DatasetLoader, SubsetMeta
+
+    class TwoViews(DatasetLoader):
+        subsets = [SubsetMeta(subset='s', name='primary'), SubsetMeta(subset='s', name='variant')]
+
+    assert [s.name for s in TwoViews.resolve_subsets([])] == ['primary']
+    assert [s.name for s in TwoViews.resolve_subsets(['all'])] == ['primary']
+    # weakness/dedup only governs bulk selection: an explicit name still reaches the second view
+    assert [s.name for s in TwoViews.resolve_subsets(['variant'])] == ['variant']
+
+
+# --- H02 M22: load_from_hub streaming conversion applies to ALL hub results -------------------
+
+
+def test_load_from_hub_streams_a_plain_hf_dataset(monkeypatch):
+    """M22: ``streaming=True`` over a hub result that is a plain HfDataset (no ``_hf_ds`` wrapper).
+
+    Kills: the conversion gated behind ``hasattr(dataset, '_hf_ds')`` -- a bare HfDataset came back as
+    a materialised table, breaking the streaming contract. Reverse: move the conversion back inside
+    the ``_hf_ds`` branch -> a plain HfDataset is returned for a streaming request.
+    """
+    from datasets import IterableDataset
+
+    from swift.dev.dataset.loader.base import DatasetLoader
+    from swift.dev.utils import get_hub
+
+    table = HfDataset.from_dict({'x': [1, 2, 3]})
+
+    class _Hub:
+
+        def load_dataset(self, *args, **kwargs):
+            return table  # plain HfDataset, NOT wrapped in ._hf_ds
+
+    monkeypatch.setattr('swift.dev.utils.get_hub', lambda use_hf: _Hub())
+    streamed = DatasetLoader.load_from_hub('id', 'sub', 'train', use_hf=False, streaming=True)
+    assert isinstance(streamed, IterableDataset)
+    assert [row['x'] for row in streamed] == [1, 2, 3]
+    # without the flag the same hub result stays a table
+    plain = DatasetLoader.load_from_hub('id', 'sub', 'train', use_hf=False)
+    assert isinstance(plain, HfDataset)
+    assert get_hub is not None  # the real helper is untouched outside the monkeypatch

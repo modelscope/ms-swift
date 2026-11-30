@@ -34,6 +34,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import json
 import pytest
 
+from swift.dev.webui.registry import REGISTRY_VERSION
 from tests.v5.tiny import TinyModel
 
 _REPO = Path(__file__).resolve().parents[3]
@@ -87,7 +88,7 @@ def _edge(eid: str, source: str, source_port: str, target: str, target_port: str
 def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> Dict[str, Any]:
     """The GRPO circle the probe validated end to end (tiny model + vllm).
 
-    Stamped v4: this webui runs only v5, so the declaration is the rejection
+    Stamped v4: this webui runs only the current registry version, so the declaration is the rejection
     input for the W1 version gate (and the W3 subprocess bootstrap diagnostic).
     """
     return {
@@ -135,14 +136,14 @@ def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> 
 
 def test_grpo_circle_real_ray() -> None:
     """W1 (S20-65/67/68/69/70/71/77/78): the flagship GRPO circle is a v4 graph.
-    This webui runs only v5; the loud version gate (GraphValidationError) is the
+    This webui runs only the current registry version; the loud version gate (GraphValidationError) is the
     correct behavior -- an explicit refusal, not a silent upgrade. The circle
     declaration is preserved as the rejection input. The always-ray numeric
     plane is covered by test_numeric_component_is_ray_actor (W2) and the
     subprocess protocol by test_session_subprocess_protocol (W3)."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')
-    with pytest.raises(GraphValidationError, match='仅运行 v5'):
+    with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
         Graph.from_declaration(declaration)
 
 
@@ -161,7 +162,7 @@ def test_numeric_component_is_ray_actor() -> None:
 
     assert not hasattr(numeric, 'get_numeric_worker'), 'retired get_numeric_worker API still present'
     declaration = {
-        'version': 5, 'workflow_id': 'numeric-probe',
+        'version': REGISTRY_VERSION, 'workflow_id': 'numeric-probe',
         'resource': {'mode': 'local', 'cards': [0]},
         'nodes': [_node('policy', 'model', {'model': 'Qwen/Qwen2.5-0.5B', 'gpu_count': 1})],
         'edges': [], 'frames': [],
@@ -277,7 +278,7 @@ def test_session_subprocess_protocol(tmp_path: Any) -> None:
     try:
         err = proc.wait_event('error', timeout=120.0)
         assert err.get('stage') == 'bootstrap', err
-        assert '仅运行 v5' in err.get('error', ''), err
+        assert f'仅运行 v{REGISTRY_VERSION}' in err.get('error', ''), err
     finally:
         lines = proc.close()
     # Every stdout line the frontend would parse is a [workflow] JSON row.
@@ -301,7 +302,7 @@ def test_two_card_model_group() -> None:
         'edges': [],
         'frames': [],
     }
-    with pytest.raises(GraphValidationError, match='仅运行 v5'):
+    with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
         Graph.from_declaration(declaration)
 
 
@@ -362,7 +363,7 @@ def test_a3_rejection_ema_circle() -> None:
              'budget_owner': 'train', 'feedback': ['g15']},
         ],
     }
-    with pytest.raises(GraphValidationError, match='仅运行 v5'):
+    with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
         Graph.from_declaration(declaration)
 
 
@@ -373,7 +374,7 @@ def test_megatron_tier_circle() -> None:
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')
     declaration['nodes'][2]['params']['backend'] = 'megatron'
-    with pytest.raises(GraphValidationError, match='仅运行 v5'):
+    with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
         Graph.from_declaration(declaration)
 
 
@@ -386,7 +387,7 @@ def test_sglang_sampler_surface(tmp_path: Any) -> None:
     the card spec; engine-specific knobs ride engine_args)."""
     model = TinyModel.build(str(tmp_path / "tiny_model"), tokenizer_id=_TINY_TOKENIZER)
     declaration = {
-        'version': 5, 'workflow_id': 'sglang-surface',
+        'version': REGISTRY_VERSION, 'workflow_id': 'sglang-surface',
         'resource': {'mode': 'local', 'cards': [0]},
         'nodes': [
             _node('smp', 'sampler', {'model': model, 'engine': 'sglang', 'gpu_count': 1,

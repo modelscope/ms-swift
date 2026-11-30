@@ -42,6 +42,22 @@ class SimpleMapDataset(Dataset):
         return {'input_ids': torch.tensor([idx])}
 
 
+class NeverEncodeTemplate:
+    """A picklable template stand-in for tests that build a REAL packer over pre-encoded rows.
+
+    The packer plans in worker processes and picks the ``spawn`` start method whenever CUDA is
+    initialized (any visible-GPU run); a MagicMock cannot cross spawn (its per-instance class is not
+    the module attribute pickle resolves), while a real template is picklable -- so the test uses a
+    real, module-level class too. ``encode`` stays a tripwire: an already-encoded row must never
+    reach it.
+    """
+    max_length = 4096
+    truncation_strategy = 'delete'
+
+    def encode(self, *args, **kwargs):
+        raise AssertionError('an already-encoded row must not be encoded again')
+
+
 class SimpleIterableDataset(IterableDataset):
 
     def __init__(self, size=100):
@@ -144,7 +160,9 @@ class TestEncode:
 
 class TestPack:
 
-    @patch('swift.dev.dataset.EncodedPackingDataset')
+    # Patch the class where the router binds it: _pack routes through packing_dataset_class, whose
+    # globals live in swift.dev.dataset.packing -- patching the package re-export would not intercept.
+    @patch('swift.dev.dataset.packing.EncodedPackingDataset')
     def test_static_packing(self, MockPacking):
         """S16-1: rows that are already encoded are packed by ``EncodedPackingDataset`` -- the plain
         ``PackingDataset`` would re-encode them, find no ``messages`` and pack nothing."""
@@ -176,8 +194,7 @@ class TestPack:
         from swift.dev.dataset import EncodedPackingDataset
 
         dataset = make_encoded_dataset(3, max_len=100)
-        template = make_mock_template(max_length=4096)
-        template.encode.side_effect = AssertionError('an already-encoded row must not be encoded again')
+        template = NeverEncodeTemplate()
         packed = EncodedPackingDataset(
             template, dataset, num_proc=1, packing_length=4096, packing_strategy='binpack', strict=False)
         members = [idx for pack in packed.packed_idx for idx in pack]
@@ -195,7 +212,8 @@ class TestPack:
         stream packed nothing. The worker now serves such a row as stored.
 
         Kills: the pass-through removed (the encoded row is handed to ``template.encode``). Reverse: drop
-        the ``is_pre_encoded`` branch -> ``template.encode`` is called twice and the count assertion fails.
+        the ``is_pre_encoded`` branch -> the first encode call receives the encoded row, so the call-args
+        assertion fails and the served row is no longer the stored one.
         """
         import queue as _queue
 
@@ -214,8 +232,10 @@ class TestPack:
             worker._in_queue.put((i, row))
         with pytest.raises(RuntimeError, match='stop the worker loop'):
             worker._processor()
-        assert worker.template.encode.call_count == 1  # only the row that still carries messages
-        assert worker.template.encode.call_args[0][0] == plain
+        # Two plain rows are fed: the first encodes, the second raises to stop the loop -- so encode is
+        # called exactly twice, and EVERY call must carry a messages row (never the pre-encoded one).
+        assert worker.template.encode.call_count == 2
+        assert all(call.args[0] == plain for call in worker.template.encode.call_args_list)
         served = [worker._out_queue.get() for _ in range(2)]
         assert (0, encoded) in served
         assert (1, {'input_ids': [4, 5], 'labels': [4, 5], 'length': 2}) in served
@@ -232,11 +252,13 @@ class TestPack:
         MockIterPacking.assert_called_once()
         assert result == mock_instance
 
-    @patch('swift.dev.dataset.PackingDataset')
+    @patch('swift.dev.dataset.packing.PackingDataset')
     def test_default_packing_length_falls_back_to_template(self, MockPacking):
         from swift.dev.builder.dataset import _pack
         MockPacking.return_value = MagicMock()
-        dataset = make_encoded_dataset(20)
+        # Raw (messages) rows route to the plain PackingDataset; the patch targets the module the
+        # router binds (packing_dataset_class reads swift.dev.dataset.packing's globals).
+        dataset = make_mock_dataset(20)
         template = make_mock_template(max_length=1024)
         _pack(
             dataset,
@@ -601,8 +623,8 @@ class ShardedBatchSamplerCase:
     def indices(mesh, *, total, global_batch, shuffle=False, **kw):
         """The indices one rank reads, through the same sampler stack twinkle's DataLoader builds."""
         from torch.utils.data import BatchSampler
-        from twinkle.dataloader.sharded_batch_sampler import ShardedBatchSampler
         from twinkle.dataloader.epoch_sampler import EpochSampler
+        from twinkle.dataloader.sharded_batch_sampler import ShardedBatchSampler
         base = BatchSampler(
             EpochSampler(total, shuffle=shuffle, data_seed=0), batch_size=global_batch, drop_last=False)
         sampler = ShardedBatchSampler(base, mesh, dataset_length=total, batch_size=global_batch, data_seed=0, **kw)

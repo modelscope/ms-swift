@@ -26,6 +26,8 @@ from swift.dev.recipe.utils import (
     initialize_rl_devices,
     optimizer_batch_slices,
     prompt_rows_from_dataset,
+    restore_rollout_state,
+    rollout_component_states,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     resume_training,
@@ -294,14 +296,6 @@ def run_distill(
     )
     # A batch feeds batch_size / (train_batch_size * GA) optimizer steps.
     steps_per_batch = max(1, batch_size // (train_batch_size * train_config.gradient_accumulation_steps))
-    driver = build_distill_driver(
-        configs,
-        cluster=cluster,
-        prompt_dataloader=dataloader,
-        batch_size=batch_size,
-        num_train_epochs=num_train_epochs,
-        max_steps=math.ceil(max_steps / steps_per_batch),
-    )
 
     state = StepState(
         cluster.model,
@@ -328,17 +322,38 @@ def run_distill(
     def save(name: str, is_final: bool = False) -> str:
         """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
         return save_training_step(
-            cluster.model, state.handler, name, save_knobs, consumed_train_samples=state.global_step, is_final=is_final
+            cluster.model,
+            state.handler,
+            name,
+            save_knobs,
+            consumed_train_samples=state.global_step,
+            # Same contract as the policy recipes: the driver's own state is what a resume hands back.
+            component_states=rollout_component_states(driver, cluster.engine, final_driver_state=state.final_driver_state),
+            is_final=is_final,
         )
 
     if checkpoint_config.resume_from_checkpoint:
-        state.global_step, state.micro_step, _ = resume_training(
+        progress = resume_training(
             cluster.model,
             checkpoint_config=checkpoint_config,
             distributed_config=distributed_config,
             megatron_config=megatron_config,
             tuner_config=tuner_config,
+            dataloader=dataloader,
         )
+        state.global_step, state.micro_step = progress.global_step, progress.micro_step
+        # The weight manager's saved version is back before the first publication; the driver's own
+        # state waits for fit_rollout, which applies it once the restored weights are published.
+        state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
+    # The driver is built after the resume, so it starts from the restored run.
+    driver = build_distill_driver(
+        configs,
+        cluster=cluster,
+        prompt_dataloader=dataloader,
+        batch_size=batch_size,
+        num_train_epochs=num_train_epochs,
+        max_steps=math.ceil(max_steps / steps_per_batch),
+    )
     from twinkle.perf import Perf
 
     from swift.dev.recipe.utils import filter_perf_actors

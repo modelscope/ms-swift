@@ -84,6 +84,9 @@ class GraphSession:
         #: Iterator consumption progress, resident across runs (the
         #: click-to-click cursor). SourceHandle state is per-source.
         self._sources: Dict[str, Any] = {}
+        #: Outputs carried across a revision rebuild (snapshot taken at
+        #: update time; consumed once by the next controller creation).
+        self._retained_outputs: Optional[Dict[str, Dict[str, Any]]] = None
         self._seq = 0
         self._event_lock = threading.Lock()
         self._request_id = ''
@@ -224,11 +227,14 @@ class GraphSession:
 
     def controller(self) -> DAGController:
         """The graph's controller (rebuilt per revision; cursors persist in
-        ``self._sources`` across rebuilds)."""
+        ``self._sources`` across rebuilds, and recorded outputs follow the
+        retained residents through the update-time snapshot)."""
         if self._controller is None:
             self._controller = DAGController(
                 self._graph, resolve=self.resolve, event=self.event,
-                record_output=self.record_output, sources=self._sources)
+                record_output=self.record_output, sources=self._sources,
+                outputs=self._retained_outputs)
+            self._retained_outputs = None
         return self._controller
 
     # -- commands -----------------------------------------------------------
@@ -370,6 +376,7 @@ class GraphSession:
         self._fingerprints.clear()
         self._outputs.clear()
         self._controller = None
+        self._retained_outputs = None
         self.state = 'released'
         self.emit('release_end')
         return {'ok': True, 'state': 'released'}
@@ -388,7 +395,8 @@ class GraphSession:
                 nid: {'type': row['type'], 'lanes': sorted(row['output'])}
                 for nid, row in self._outputs.items()}}
         if node_id not in self._outputs:
-            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first'}
+            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first',
+                    'reason': 'no_output'}
         row = self._outputs[node_id]
         lane = str(cmd.get('lane', ''))
         if not lane:
@@ -452,6 +460,12 @@ class GraphSession:
                     pass
         # A revision rebuilds the controller: the new graph's first click
         # recomputes what still counts as un-run; residents and cursors stay.
+        # Outputs stay too: the snapshot follows the invalidation sweep above,
+        # so it carries only retained residents' results. Without this, a
+        # consumer wired over a CONTROL edge (its producer is outside the
+        # upstream closure) loses the producer's ports on every click.
+        self._retained_outputs = (self._controller.snapshot_outputs()
+                                  if self._controller is not None else None)
         self._controller = None
         self.emit('update', revision=self.revision)
         return {'ok': True, 'revision': self.revision, 'state': self.state}
@@ -468,15 +482,26 @@ class GraphSession:
         for node_id in list(self._residents):
             self._invalidate(node_id)
         self._controller = None
+        self._retained_outputs = None
         self.state = 'idle'
         self.emit('reset')
         return {'ok': True, 'state': 'idle'}
 
 
 def _deref(value: Any) -> Any:
-    """Resolve a maybe-lazy remote result to its value."""
+    """Resolve a maybe-lazy remote result to its value.
+
+    collect() 只认 twinkle lazy_collect 句柄（.result() 协议）；ray 的
+    ObjectRef 没有这个方法，artifact（检查点/预测/报告）这类重载荷经
+    remote 组件返回时是裸 ObjectRef，不补这一层的话 preview 整页都是
+    十六进制 repr。worker 侧异常在物化点抛出，与 collect 的语义一致；
+    分页每行才 deref（每页 limit 条、概览 head 2 条），物化保持有界。
+    """
     from swift.dev.utils.scoring import collect
-    return collect(value)
+    value = collect(value)
+    if type(value).__module__.startswith('ray') and hasattr(value, 'get'):
+        value = value.get()
+    return value
 
 
 def _lane_summary(value: Any) -> Any:

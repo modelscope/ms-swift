@@ -18,6 +18,8 @@ dataset, ``--max_steps`` volume). Group members with a special twist:
 - ``new_special_tokens`` and ``predict_with_generate`` are legacy remnants (``--tuner_type`` and
   no ``USE_SWIFT_V5``): outside the v5 smoke surface, registered in the plan notes.
 """
+import os
+
 import pytest
 
 from tests.v5.feature.examples.conftest import MODEL_INSTRUCT, MODEL_THINK, assert_smoke
@@ -31,33 +33,86 @@ def _run(argv, out_dir, task_type='causal_lm'):
     return assert_smoke(history, out_dir, task_type)
 
 
+def _snapshot_kernel_targets():
+    """Every attribute ``twinkle.kernel.kernelize`` may replace, module-level AND class-level.
+
+    ``DEFAULT_KERNEL_CONFIG``'s keys are dotted paths. A function target (e.g.
+    ``...modeling_qwen2.apply_rotary_pos_emb``) is setattr'd on the transformers MODULE; a target
+    naming an ``nn.Module`` subclass (e.g. ``...Qwen2MLP``) gets its ``forward`` setattr'd on the
+    CLASS. Both are process-global and kernelize has no inverse, so both must be restored --
+    restoring only the module function still leaves the Triton swiglu installed and a later CPU-only
+    forward fails with the same "Pointer argument cannot be accessed from Triton" message.
+    """
+    import importlib
+    import inspect
+
+    from twinkle.kernel.config import DEFAULT_KERNEL_CONFIG
+
+    saved = []
+    for path in DEFAULT_KERNEL_CONFIG:
+        parts = path.split('.')
+        owner = None
+        for i in range(len(parts) - 1, 0, -1):
+            try:
+                owner = importlib.import_module('.'.join(parts[:i]))
+                rest = parts[i:]
+                break
+            except Exception:
+                continue  # family absent in this transformers build -- kernelize skips it too
+        if owner is None:
+            continue
+        for seg in rest[:-1]:
+            if not hasattr(owner, seg):
+                owner = None
+                break
+            owner = getattr(owner, seg)
+        if owner is None or not hasattr(owner, rest[-1]):
+            continue
+        leaf = getattr(owner, rest[-1])
+        saved.append((owner, rest[-1], leaf))
+        if inspect.isclass(leaf) and hasattr(leaf, 'forward'):
+            saved.append((leaf, 'forward', leaf.forward))
+    return saved
+
+
 def test_liger_example_smokes(tmp_path, sft_rows):
     """examples/train/liger/train.sh: ``--use_liger_kernel true`` + the fused-linear-CE config,
     verbatim (kernel substitution is exactly what a broken flag would break)."""
     out_dir = str(tmp_path / 'liger_out')
-    _run([
-        '--model', MODEL_INSTRUCT,
-        '--task_type', 'causal_lm',
-        '--torch_dtype', 'bfloat16',
-        '--dataset', sft_rows,
-        '--tuner', 'lora',
-        '--lora_rank', '8',
-        '--lora_alpha', '32',
-        '--target_modules', 'all-linear',
-        '--use_liger_kernel', 'true',
-        '--liger_kernel_config', '{"fused_linear_cross_entropy": true}',
-        '--max_steps', '3',
-        '--per_device_train_batch_size', '1',
-        '--gradient_accumulation_steps', '8',
-        '--learning_rate', '1e-4',
-        '--lr_scheduler', 'cosine',
-        '--warmup_ratio', '0.05',
-        '--max_length', '2048',
-        '--logging_steps', '5',
-        '--save_steps', '100',
-        '--output_dir', out_dir,
-        '--report_to', 'none',
-    ], out_dir)
+    # --use_liger_kernel routes to TransformersModel._apply_liger_kernel -> kernelize(), which
+    # setattr's apply_rotary_pos_emb on the transformers family MODULES. That patch outlives this
+    # test, and any later CPU-only HF generate() then hands CPU tensors to the Triton rope:
+    # "ValueError: Pointer argument cannot be accessed from Triton (cpu tensor?)" in
+    # test_adapter_none_base / test_stream_midclose_reuse. Same save/restore discipline as the
+    # SWIFT_CONFIG_FILE leak in test_yaml_example_smokes below.
+    saved_kernel_targets = _snapshot_kernel_targets()
+    try:
+        _run([
+            '--model', MODEL_INSTRUCT,
+            '--task_type', 'causal_lm',
+            '--torch_dtype', 'bfloat16',
+            '--dataset', sft_rows,
+            '--tuner', 'lora',
+            '--lora_rank', '8',
+            '--lora_alpha', '32',
+            '--target_modules', 'all-linear',
+            '--use_liger_kernel', 'true',
+            '--liger_kernel_config', '{"fused_linear_cross_entropy": true}',
+            '--max_steps', '3',
+            '--per_device_train_batch_size', '1',
+            '--gradient_accumulation_steps', '8',
+            '--learning_rate', '1e-4',
+            '--lr_scheduler', 'cosine',
+            '--warmup_ratio', '0.05',
+            '--max_length', '2048',
+            '--logging_steps', '5',
+            '--save_steps', '100',
+            '--output_dir', out_dir,
+            '--report_to', 'none',
+        ], out_dir)
+    finally:
+        for module, attr, original in saved_kernel_targets:
+            setattr(module, attr, original)
 
 
 def test_galore_example_smokes(tmp_path, sft_rows):
@@ -264,12 +319,23 @@ def test_yaml_example_smokes(tmp_path, sft_rows):
     smoke_yaml = tmp_path / 'sft.yaml'
     smoke_yaml.write_text(text, encoding='utf-8')
 
-    argv = [str(smoke_yaml)]
-    parse_yaml_args(argv)
-    assert argv[0] == '--model', f'yaml expansion did not rewrite argv: {argv[:4]}'
-    from swift.dev.cli.sft import sft_main
-    history = sft_main(argv)
-    assert_smoke(history, out_dir, 'causal_lm')
+    # parse_yaml_args records the yaml path in SWIFT_CONFIG_FILE (swift/cli/main.py) and every later
+    # legacy child's save_args copies that file (swift/arguments/base_args/base_args.py). The env must
+    # be restored here -- _reclaim_heavy_tmp deletes this test's tmp_path once it passes, so a leaked
+    # var would point every later torchrun child at a deleted yaml. Same save/restore as
+    # tests/utils/test_cli_config_args.py.
+    saved_config = os.environ.pop('SWIFT_CONFIG_FILE', None)
+    try:
+        argv = [str(smoke_yaml)]
+        parse_yaml_args(argv)
+        assert argv[0] == '--model', f'yaml expansion did not rewrite argv: {argv[:4]}'
+        from swift.dev.cli.sft import sft_main
+        history = sft_main(argv)
+        assert_smoke(history, out_dir, 'causal_lm')
+    finally:
+        os.environ.pop('SWIFT_CONFIG_FILE', None)
+        if saved_config is not None:
+            os.environ['SWIFT_CONFIG_FILE'] = saved_config
 
 
 def test_flash_attention_3_example_parses():

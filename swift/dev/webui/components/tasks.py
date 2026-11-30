@@ -18,25 +18,36 @@ logger = logging.getLogger(__name__)
 
 
 class MergeTask(TaskComponent):
-    """merge: fold adapters into base weights through the real Merger."""
+    """merge: fold adapter checkpoints into their base weights through the real Merger."""
 
     type = 'merge'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         from swift.dev.recipe.export.merge_lora import Merger
+        # The same two inputs as `swift export --merge_lora`: --adapters is the wired checkpoint
+        # artifact (an adapter directory), --model is the base it was trained from. The base is
+        # NOT the wired artifact -- that is what the merge folds INTO the base -- so it is read
+        # off the artifact (the checkpoint stage records the model it saved) or spelled out.
         artifact = inputs.get('artifact') or {}
-        base_path = artifact.get('path') if isinstance(artifact, dict) else None
-        if not base_path:
-            raise ComponentError(f'{self.node_id}: merge needs a wired model ARTIFACT (its path)')
+        artifact = artifact if isinstance(artifact, dict) else {}
         merge_cfg = dict(self.params.get('merge_config') or {})
         adapters = merge_cfg.pop('adapters', None) or []
         if isinstance(adapters, str):
             adapters = [part for part in adapters.split(',') if part.strip()]
+        adapters = [str(path) for path in adapters] or (
+            [str(artifact['path'])] if artifact.get('path') else [])
         if not adapters:
-            raise ComponentError(f'{self.node_id}: merge_config.adapters lists the checkpoints to fold')
+            raise ComponentError(
+                f'{self.node_id}: merge needs the adapter checkpoints -- wire a checkpoint ARTIFACT or list '
+                'them in merge_config.adapters')
+        base_path = merge_cfg.pop('model', None) or artifact.get('model_id')
+        if not base_path:
+            raise ComponentError(
+                f'{self.node_id}: merge needs the base model the adapters fold into -- the wired '
+                'ARTIFACT records none; set merge_config.model')
         from swift.dev.config import ModelConfig, TunerConfig
         model_config = ModelConfig(model=str(base_path))
-        tuner_config = TunerConfig(adapters=[str(path) for path in adapters])
+        tuner_config = TunerConfig(adapters=adapters)
         output_dir = str(self.params.get('output_dir') or '') or None
         component = Merger(model_config, tuner_config, output_dir=output_dir, **merge_cfg)
         path = component.run(component.default_output_dir() if output_dir is None else output_dir)
@@ -177,7 +188,8 @@ class InferTask(TaskComponent):
             raise ComponentError(f'{self.node_id}: infer_config: {exc}') from None
         rows = Inferencer(
             ModelConfig(model=str(path)), template_config, dataset['config'], infer_config,
-            generation_config, backend=backend, engine_args=None, adapters=adapters,
+            generation_config, reward_config=None, rollout_config=None,
+            distributed_config=None, backend=backend, engine_args=None, adapters=adapters,
             quantize_config=None, max_rows=max_rows, split_dataset_ratio=0.0,
             output_path=output_path, shutdown=True)()
         artifact_out = {'path': output_path, 'format': 'dataset'} if output_path else None

@@ -160,7 +160,14 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
         else:
             width, rank_count = 1, len(segment)
         groups.append(GroupSpec(group_name(node.id), tuple(segment), width))
-    return DevicePlan(tuple(groups), remote_groups, cards, slot_count)
+    # twinkle reads nproc_per_node as the GPU placement-group bundle's reserved
+    # size ({GPU: nproc}): passing slot_count (the resource page's full card
+    # count) reserves every card the page owns even when no GPU component
+    # occupies them, and a co-located deploy (its sampler allocates from the
+    # same cluster) can then never fit. Reserve what the GPU groups actually
+    # take; a GPU-free graph keeps the legacy slot_count fallback.
+    gpu_ranks = sum(len(segment) for segment in cards.values())
+    return DevicePlan(tuple(groups), remote_groups, cards, gpu_ranks or slot_count)
 
 
 def _slots(graph: Graph) -> Tuple[int, Dict[int, int]]:

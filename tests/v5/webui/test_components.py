@@ -77,11 +77,11 @@ class TestStageContracts:
         scorers = [('math', lambda rs: [1.0] * len(rs)),
                    ('format', lambda rs: [0.5] * len(rs))]
         stage = ScoreStage('sc', {})
-        out = stage.invoke({'scorers': scorers, 'traj': rows}, [])
+        out = stage.invoke({'scorers': scorers, 'trajectory': rows}, [])
         # v5: each wired scorer contributes one named column written back onto copies of the rows
         # under rewards.orm, and the metric port carries one mean per column. There is no reward
         # channel any more -- the columns ride the trajectory.
-        assert [row['rewards']['orm'] for row in out['traj']] == [{'math': 1.0, 'format': 0.5}] * 3
+        assert [row['rewards']['orm'] for row in out['trajectory']] == [{'math': 1.0, 'format': 0.5}] * 3
         assert out['metric']['values'] == {'math': 1.0, 'format': 0.5}
         assert out['metric']['invalid_count'] == 0
         assert 'rewards' not in rows[0], 'the incoming rows must not be mutated in place'
@@ -91,19 +91,19 @@ class TestStageContracts:
         stage = ScoreStage('sc', {})
         bad = [('math', lambda rs: [1.0, 2.0])]
         with pytest.raises(ComponentError) as excinfo:
-            stage.invoke({'scorers': bad, 'traj': rows}, [])
+            stage.invoke({'scorers': bad, 'trajectory': rows}, [])
         assert 'scores every row' in str(excinfo.value)
 
-    def test_unwired_traj_fails_loudly(self):  # S20-57c
+    def test_unwired_trajectory_fails_loudly(self):  # S20-57c
         # Control for S20-57b. With no rows the per-slot "already scored" check is vacuously true,
         # so every scorer is skipped and the stage used to hand back a clean empty batch --
         # indistinguishable downstream from a batch that was legitimately drained.
         stage = ScoreStage('sc', {})
         scorer = [('math', lambda rs: [1.0] * len(rs))]
-        for inputs in ({'scorers': scorer}, {'scorers': scorer, 'traj': []}):
+        for inputs in ({'scorers': scorer}, {'scorers': scorer, 'trajectory': []}):
             with pytest.raises(ComponentError) as excinfo:
                 stage.invoke(inputs, [])
-            assert 'wired traj batch' in str(excinfo.value)
+            assert 'wired trajectory batch' in str(excinfo.value)
 
     def test_train_step_without_a_wired_loss_fails(self):  # S20-58
         train = TrainStepStage('tr', {'tokenizer': MODEL_ID})

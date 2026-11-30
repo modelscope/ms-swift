@@ -179,3 +179,114 @@ def test_iterable_packing_dataset_packs_a_stream(processor, tmp_path):
     assert all(isinstance(group, list) and all('input_ids' in row for row in group) for group in groups)
     multi = next(group for group in groups if len(group) > 1)
     assert_packed_concatenation(template, multi)
+
+
+# ---- the streaming worker lifecycle: no orphaned packing children (twin of twinkle P4) ---------
+
+
+def make_stream_packer(processor, tmp_path, name, dataset=None, num_proc=2):
+    from swift.dev.dataset import IterablePackingDataset, load_dataset
+
+    if dataset is None:
+        path = write_jsonl(tmp_path / name, ROWS)
+        dataset, _ = load_dataset([path], streaming=True)
+    template = build_template(processor)
+    return IterablePackingDataset(
+        template, dataset, num_proc=num_proc, packing_interval=4, packing_length=PACKING_LENGTH)
+
+
+def assert_reaped(workers):
+    """Every packing child must be signalled, joined and reaped -- no live orphan, no unreaped
+    zombie. The workers block on ``_in_queue.get()``; before the lifecycle fix they stayed alive
+    for the rest of the pytest session after their test ended."""
+    assert workers, 'the packer must have started workers'
+    for worker in workers:
+        worker.join(timeout=30)
+        assert not worker.is_alive(), f'packing child {worker.pid} leaked (still alive)'
+        assert worker.exitcode is not None, f'packing child {worker.pid} was never reaped'
+
+
+@needs_model
+def test_iterable_packing_workers_reaped_after_drain(processor, tmp_path):
+    """Draining the stream to exhaustion reaps every packing child."""
+    ipds = make_stream_packer(processor, tmp_path, 'h01_drain.jsonl')
+    workers = list(ipds.workers)
+    assert all(worker.is_alive() for worker in workers)
+    groups = list(ipds)
+    assert groups, 'the stream produced no packed groups'
+    assert_reaped(workers)
+
+
+@needs_model
+def test_iterable_packing_workers_reaped_after_early_break(processor, tmp_path):
+    """Breaking out of iteration early (generator close) reaps every packing child."""
+    import gc
+
+    ipds = make_stream_packer(processor, tmp_path, 'h01_break.jsonl')
+    workers = list(ipds.workers)
+    for _ in ipds:
+        break
+    gc.collect()  # drop the suspended generator -> its finally reaps the children
+    assert_reaped(workers)
+
+
+class FailingStream:
+    """A real iterable that fails after ``fail_after`` rows -- the error path of a stream.
+
+    Module-level (not test-local) so the spawn start method can pickle it into the workers.
+    """
+
+    def __init__(self, inner, fail_after):
+        self.inner = inner
+        self.fail_after = fail_after
+
+    def __iter__(self):
+        for i, row in enumerate(self.inner):
+            if i == self.fail_after:
+                raise RuntimeError('stream failed mid-pack')
+            yield row
+
+
+@needs_model
+def test_iterable_packing_workers_reaped_after_stream_exception(processor, tmp_path):
+    """A stream that raises mid-pack must not leave the encoding children behind either."""
+    from swift.dev.dataset import load_dataset
+
+    path = write_jsonl(tmp_path / 'h01_raise.jsonl', ROWS)
+    train, _ = load_dataset([path], streaming=True)
+    ipds = make_stream_packer(processor, tmp_path, 'h01_raise.jsonl', dataset=FailingStream(train, 5))
+    workers = list(ipds.workers)
+    with pytest.raises(RuntimeError, match='stream failed mid-pack'):
+        list(ipds)
+    assert_reaped(workers)
+
+
+@needs_model
+def test_iterable_packing_close_reaps_workers_and_stays_iterable(processor, tmp_path):
+    """close() reaps the children; later passes start fresh sets and pack the same rows.
+
+    A terminated worker may leave sentinels/rows in the queues; the second pass must not be
+    poisoned by them -- it must read back exactly what the first pass produced.
+    """
+    ipds = make_stream_packer(processor, tmp_path, 'h01_close.jsonl')
+    workers = list(ipds.workers)
+    ipds.close()
+    assert_reaped(workers)
+
+    # A pass after close() starts a FRESH set of workers (the old pids are gone for good).
+    iterator = iter(ipds)
+    group = next(iterator)
+    assert isinstance(group, list) and all('input_ids' in row for row in group)
+    fresh = list(ipds.workers)
+    assert fresh and all(worker.is_alive() for worker in fresh)
+    old_pids = {worker.pid for worker in workers}
+    assert all(worker.pid not in old_pids for worker in fresh)
+    iterator.close()
+    assert_reaped(fresh)
+
+    # Two full passes: identical packs, and every child reaped at exhaustion.
+    first = list(ipds)
+    assert first
+    second = list(ipds)
+    assert [[row['input_ids'] for row in g] for g in second] == [[row['input_ids'] for row in g] for g in first]
+    assert not ipds.workers, 'workers must be reaped at exhaustion, not kept for the next pass'

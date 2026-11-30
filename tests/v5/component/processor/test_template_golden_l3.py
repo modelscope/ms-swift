@@ -2,10 +2,11 @@
 
 The full render of a conversation is pinned to the checkpoint's chat template by the parity matrix.
 What these cases add is the *incremental* path: a rollout appends turns to a conversation it has
-already rendered, so the ids it appends must be exactly the tail the full render adds -- and when the
-jinja itself rewrites a turn it already wrote (Qwen3 renders its empty think block on the last message
-only, so appending a tool response moves it), the incremental path must refuse instead of quietly
-disagreeing with the full render.
+already rendered, so the ids it appends must be exactly the tail the full render adds. When the
+jinja itself rewrites a turn it already wrote (Qwen3 renders its empty think block on the last
+message only, so appending a tool response moves it), dev does not copy the rewrite: render_delta
+pins preserve_thinking and returns a bridge only once it is verified to equal the tail of dev's own
+full render -- and must refuse instead of splicing an unverifiable bridge into a training sequence.
 """
 
 import copy
@@ -137,18 +138,19 @@ def test_tool_observe_bridge_matches_the_shipped_jinja(family):
             engine=engine,
         )
 
-    if not monotonic:
-        # The jinja rewrites a turn it already rendered -- Qwen3's empty think block follows the
-        # last message -- so no delta can be measured against the closed history. render_delta then
-        # tries an anchor, but an anchor bridge is only returned once it is verified to equal the
-        # tail of the full render; a tool turn fails that check, because its block depends on the
-        # assistant tool_calls turn it answers and the anchor has no such turn. The incremental path
-        # must say so rather than splice a wrong bridge into a training sequence.
-        with pytest.raises(RuntimeError, match="non-monotonic"):
-            observe()
-        with pytest.raises(RuntimeError, match="non-monotonic"):
-            observe(engine=True)
-        return
+    if family == "qwen3":
+        # The shipped Qwen3 jinja moves its empty think block to the last message, so appending a
+        # tool response rewrites the closed assistant turn: the official pair is NOT a prefix
+        # extension. dev deliberately does not copy that rewrite -- render_delta pins
+        # preserve_thinking (the same design test_qwen3_user_followup_survives_the_official_history_rewrite
+        # pins for user follow-ups), so dev's own closed/reopened renders stay prefix-extensional
+        # and the incremental path returns the bridge once it is verified equal to the tail of
+        # dev's full render -- checked below for every family. Refusing unconditionally was the
+        # old contract; the refusal itself is still required (and covered) at the contract level
+        # in twinkle tests/template/test_render_delta_contract.py whenever no bridge verifies.
+        assert not monotonic, "qwen3's jinja no longer rewrites the closed turn on a tool response"
+    else:
+        assert monotonic, f"{family}: the jinja rewrites the closed history when the tool turn is appended"
 
     # the tool-description layer is dev's own (the parity matrix excludes it), so the tail is checked
     # against dev's own full render -- which the matrix pins to the jinja on every non-tool shape

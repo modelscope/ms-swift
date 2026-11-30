@@ -95,7 +95,7 @@ class TestParallelism:
                                           'outputs': ['logps']})]
         declaration['edges'] += [
             edge('e17', 'policy2', 'model', 'fwd', 'model'),
-            edge('e18', 'driver', 'traj', 'fwd', 'traj'),
+            edge('e18', 'driver', 'trajectory', 'fwd', 'trajectory'),
             edge('e19', 'fwd', 'out', 'train', 'lanes', slot='old_logps'),
             edge('x4', 'policy2', 'model', 'sync', 'model')]
         for frame in declaration['frames']:

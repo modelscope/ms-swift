@@ -134,7 +134,7 @@ TODO
 
 think 块是 assistant 回复的一部分，默认与正文一起参与损失计算（权重 1），受消息级 `loss`/`loss_scale` 控制。历史轮的 think 是否保留由 `preserve_thinking` 决定，默认训练时 `--loss_scale` 基础策略不是 `last_round` 就保留（历史轮也被监督），否则剥掉只留最后一轮。推理时 `--enable_thinking` 只控制生成前缀：只思考的模型（QwQ，DeepSeek-R1）始终加 `<think>`，同时支持思考与非思考的模型只在显式关闭时加该模型的空 think 块，不影响训练数据；两者都可以在样本的 `chat_template_kwargs` 里逐样本覆盖。
 
-**chat_template_kwargs**：样本级模板参数，只作用于当前样本，优先级高于命令行的同名设置（`--enable_thinking`，`--reasoning_effort`，`--max_pixels` 等）。使用 `--template_backend jinja` 时整个字典会原样传给处理器自带的 jinja 模板，因此官方模板接受的任何参数都可以写在这里。
+**chat_template_kwargs**：样本级模板参数，只作用于当前样本，优先级高于命令行的同名设置（`--enable_thinking`，`--max_pixels` 等）。`reasoning_effort` 不是命令行参数，只能作为模板参数写入本字典（见下表）。使用 `--template_backend jinja` 时整个字典会原样传给处理器自带的 jinja 模板，因此官方模板接受的任何参数都可以写在这里。
 
 所有模型都支持的参数：
 

@@ -5,7 +5,12 @@ from __future__ import annotations
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
-from swift.dev.recipe.utils import RolloutStepState, StepState, close_driver_preserving_error
+from swift.dev.recipe.utils import (
+    RolloutStepState,
+    StepState,
+    close_driver_preserving_error,
+    streaming_driver_state,
+)
 
 if TYPE_CHECKING:
     from ray import ObjectRef
@@ -147,6 +152,11 @@ def fit_rollout(  # noqa: C901
             return
         if not initial_outside:
             sync()
+        if rollout_state is not None and rollout_state.resume_driver_state is not None:
+            # After the publication above and before the first batch: the saved queries come back
+            # as fresh rollouts, so they must generate with the restored weights.
+            driver.load_state_dict(rollout_state.resume_driver_state)
+            rollout_state.resume_driver_state = None
         if rollout_state is not None:
             rollout_state.begin_rollout_iteration()
         for rows, facts in driver:
@@ -170,6 +180,10 @@ def fit_rollout(  # noqa: C901
             if rollout_state is not None:
                 rollout_state.begin_rollout_iteration()
     finally:
+        if rollout_state is not None:
+            # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
+            # the driver's state beforehand so the final checkpoint save can persist it.
+            rollout_state.final_driver_state = streaming_driver_state(driver)
         stats = close_driver_preserving_error(driver)
         if rollout_state is not None:
             state.stream_stats = stats

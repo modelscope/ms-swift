@@ -517,13 +517,14 @@ def run_rft(
             is_final=is_final,
         )
 
-    state.global_step, state.micro_step, _ = resume_training(
+    progress = resume_training(
         cluster.model,
         checkpoint_config=checkpoint_config,
         distributed_config=distributed_config,
         megatron_config=megatron_config,
         tuner_config=tuner_config,
     )
+    state.global_step, state.micro_step = progress.global_step, progress.micro_step
     start_round = _resume_round(checkpoint_config, rft_state)
     from twinkle.perf import Perf
 

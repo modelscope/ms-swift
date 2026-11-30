@@ -169,20 +169,27 @@ def test_v5_examples_survive_the_legacy_flag_gate():
 
 
 def test_rl_examples_pass_no_dead_sampling_temperature():
-    """E02-3: ``examples/v5/rl/gkd/gkd.sh`` passed ``--temperature``, the pre-v5 spelling of the distillation
-    temperature. The RL parser accepts it (it is ``GenerationConfig.temperature``), but the distill path
-    reads ``rl_config.distill_temperature`` and the rollout does not sample on the GKD path -- so the knob
-    reached nothing and the example ran at the default temperature.
+    """E02-3: ``--temperature`` is DEAD only on the distill family (gkd/opsd/mopd): their assembly
+    overrides the rollout temperature with ``rl_config.sampling_temperature`` (falling back to
+    ``distill_temperature``), so a ``--temperature`` there reaches nothing -- gkd.sh once ran at the
+    default temperature because of it. On the policy/rft paths ``--temperature`` IS the live rollout
+    knob (policy/rft assembly feed GenerationConfig.temperature through rollout_sampling_params), so
+    those examples legitimately pass it; the dead-knob scan keys on the product's own DISTILL_RL_TYPES.
 
-    Kills: ``--temperature`` back on an RL example (accepted by the parser, so no other static check sees it).
-    Reverse: add ``--temperature 0.9`` to gkd.sh -> red.
+    Kills: ``--temperature`` back on a distill example (accepted by the parser, so no other static
+    check sees it). Reverse: add ``--temperature 0.9`` to gkd.sh -> red.
     """
+    from swift.dev.config.rl_config import DISTILL_RL_TYPES
     failures = []
     for sh in sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')):
         for line in _logical_lines(sh.read_text(encoding='utf-8', errors='replace')):
             for sub, argv in _swift_invocations(line):
-                if sub == 'rl' and any(t.startswith('--temperature') for t in argv):
-                    failures.append(f'{sh.relative_to(EXAMPLES)}: --temperature is not read by swift rl')
+                if sub != 'rl':
+                    continue
+                rl_type = next((argv[i + 1] for i, t in enumerate(argv[:-1]) if t == '--rlhf_type'), None)
+                if rl_type in DISTILL_RL_TYPES and any(t.startswith('--temperature') for t in argv):
+                    failures.append(
+                        f'{sh.relative_to(EXAMPLES)}: --temperature is not read by swift rl --rlhf_type {rl_type}')
     assert not failures, failures
     # the knob the distillation path DOES read is the one the example passes
     assert '--distill_temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
@@ -196,7 +203,10 @@ def test_v4_examples_reference_existing_example_paths():
     Kills: an ``examples/...`` path under the v4 tree that no longer exists. Reverse: point any comment
     at ``examples/train/rft/math.json`` -> red.
     """
-    root = EXAMPLES.parents[1]
+    # `examples/...` references are relative to the CHECKOUT ROOT (examples/ lives directly under it).
+    # parents[1] pointed one level ABOVE the checkout, where no examples/ tree exists, so even valid
+    # references (e.g. examples/v4 itself) were flagged -- the scan must resolve against the repo.
+    root = EXAMPLES.parent
     pattern = re.compile(r'(?<![\w/])examples/[\w\-./]+')
     stale = []
     for path in sorted((EXAMPLES / 'v4').rglob('*')):

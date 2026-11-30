@@ -51,7 +51,9 @@ def test_remote_mode_reads_the_fields_it_declares(monkeypatch, name):
     import swift.dev.builder.remote as remote
 
     monkeypatch.setattr(remote, 'build_remote_model', lambda *args, **kwargs: 'CLIENT')
-    kwargs = {name: 'x'} if name != 'num_labels' else {'num_labels': 2}
-    config = ModelConfig(model='m', **kwargs)
+    # the ``model`` row sets the served id itself -- passing model='m' alongside it would hand the
+    # constructor the same keyword twice (TypeError before the builder is ever reached).
+    kwargs = {'model': 'x'} if name == 'model' else {'model': 'm', name: 'x' if name != 'num_labels' else 2}
+    config = ModelConfig(**kwargs)
     config._explicit_fields = {name}
     assert build_model(config, DistributedConfig(mode='remote', server_base_url='http://x')) == 'CLIENT'
