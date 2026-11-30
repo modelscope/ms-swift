@@ -136,6 +136,7 @@ def validate_configs(
     _check_grpo_cached_dataset(dataset_config, rl_config)
     _check_rl_padding_free(template_config, dataset_config, rl_config)
     _check_rl_padding_side(template_config, rl_config)
+    _check_rl_param_dtype(rl_config, tuner_config, distributed_config, is_megatron)
     _check_rl_sequence_parallel(
         model_config, template_config, dataset_config, distributed_config, rl_config, is_megatron
     )
@@ -3274,6 +3275,36 @@ def _check_rl_padding_free(
         f"{'/'.join(_RL_PADDING_FREE_WIRED_TYPES)} implement the variable-length training path it "
         "produces. Set the corresponding flag to False."
     )
+
+
+def _check_rl_param_dtype(
+    rl_config: Optional["RLConfig"],
+    tuner_config: Optional["TunerConfig"],
+    distributed_config: "DistributedConfig",
+    is_megatron: bool,
+) -> None:
+    """Refuse a non-default ``actor_param_dtype`` on a run that would silently ignore it.
+
+    The knob reaches ONE place: the policy and distillation recipes hand it to ``build_model`` as the
+    transformers branch's parameter-storage dtype. Nothing reads it on the megatron branch (storage
+    follows TrainConfig.main_params_dtype), under mode='remote' (the server owns the policy), in the
+    recipes that pin no dtype, or for a full-parameter policy (its training strategy keeps fp32 master
+    weights whatever dtype the parameters were loaded as).
+    """
+    dtype = getattr(rl_config, "actor_param_dtype", "float32") if rl_config is not None else "float32"
+    if dtype == "float32":
+        return
+    reason = None
+    if is_megatron:
+        reason = "--backend megatron: parameter storage follows main_params_dtype"
+    elif distributed_config.mode == "remote":
+        reason = "mode='remote': the server owns the policy's parameters"
+    elif rl_config.rl_type not in POLICY_RL_TYPES | DISTILL_RL_TYPES:
+        reason = f"rl_type={rl_config.rl_type!r} pins no parameter dtype"
+    elif not has_adapter(tuner_config):
+        reason = "a full-parameter policy keeps fp32 master weights in its training strategy"
+    if reason:
+        raise ValueError(f"--actor_param_dtype {dtype!r} has no effect ({reason}); leave the default.")
 
 
 def _check_rl_padding_side(template_config: "TemplateConfig", rl_config: Optional["RLConfig"]) -> None:

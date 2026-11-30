@@ -42,6 +42,12 @@ class RLConfig:
     ref_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
+    # Storage dtype of the online policy's parameters on the transformers backend. 'float32' keeps
+    # fp32 master weights and, under an adapter, stores the frozen base in fp32 as well; a half type
+    # ('float16' / 'bfloat16', matching the run's compute dtype) halves that footprint at the price of
+    # half-precision-rounded merges when the weights are published. Compute precision follows
+    # ModelConfig.torch_dtype independently.
+    actor_param_dtype: Literal["float32", "float16", "bfloat16"] = "float32"
 
     # === DPO ===
     label_smoothing: float = 0

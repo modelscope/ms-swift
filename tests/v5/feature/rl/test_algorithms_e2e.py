@@ -780,10 +780,13 @@ def test_grpo_chord_sft_mixed_training(tiny_qwen2_5, rl_data, write_jsonl, tmp_p
     assert_rl_trained(history, configs, 'grpo', max_loss=50.0,
                       require_keys=('train/approx_kl', 'train/clip_ratio'))
     losses = [r['loss'] for r in history]
-    # Step 0: mu=0 -> pure GRPO surrogate on a varied-rule tiny run (order << 1).
-    assert losses[0] < 1.0, (
-        f'mu=0 (warmup step 0) must record the PURE GRPO loss (small surrogate), got {losses[0]:.4f} -- the '
-        'mu schedule may be off or the SFT RPC is contaminating step 0')
+    # Step 0: mu=0 -> pure GRPO surrogate on a varied-rule tiny run (order << 1). Two-sided: the
+    # contract is a SMALL MAGNITUDE, so a large negative surrogate must fail just like a large
+    # positive one. The old one-sided `< 1.0` admitted -1.3563 while rejecting +1.4886.
+    assert abs(losses[0]) < 1.0, (
+        f'mu=0 (warmup step 0) must record the PURE GRPO loss (small surrogate), got {losses[0]:.4f} '
+        f'(|loss|={abs(losses[0]):.4f}) -- the mu schedule may be off or the SFT RPC is contaminating '
+        'step 0')
     # Step 1: mu=1.0 -> pure SFT cross-entropy ~ ln(vocab); allow a generous band (2.0, 3*ln_vocab).
     assert abs(losses[1] - ln_vocab) < 0.5 * ln_vocab, (
         f'mu=1.0 (step 1) must record the PURE SFT cross-entropy ~ln(vocab)={ln_vocab:.2f} on the chord '

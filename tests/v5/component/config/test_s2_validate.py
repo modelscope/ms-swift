@@ -56,6 +56,7 @@ from swift.dev.config.validate import (
     _check_rl_advanced,
     _check_rl_padding_free,
     _check_rl_padding_side,
+    _check_rl_param_dtype,
     _check_rl_ref_model,
     _check_router_replay,
     _check_sampling_replay,
@@ -823,6 +824,23 @@ def test_rlhf_reference_and_layout_gates():
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))
     _check_rl_padding_side(TemplateConfig(padding_side='right'), RLConfig(rl_type='dpo'))
+
+    # actor_param_dtype reaches one place (the online recipes' build_model call); every run that would
+    # not read it refuses instead of training on as if the knob had landed.
+    with pytest.raises(ValueError, match='main_params_dtype'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(backend='megatron'), True)
+    with pytest.raises(ValueError, match='server owns'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(mode='remote'), False)
+    with pytest.raises(ValueError, match='pins no parameter dtype'):
+        _check_rl_param_dtype(RLConfig(rl_type='dpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                              DistributedConfig(), False)
+    with pytest.raises(ValueError, match='full-parameter policy'):
+        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), None, DistributedConfig(), False)
+    _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+                          DistributedConfig(), False)
+    _check_rl_param_dtype(RLConfig(rl_type='dpo'), None, DistributedConfig(backend='megatron'), True)
 
 
 def test_eval_and_logging_gates(monkeypatch):

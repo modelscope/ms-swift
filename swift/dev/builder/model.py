@@ -511,9 +511,9 @@ def build_model(
 
     megatron -> MegatronModel (bridge), else TransformersModel; device_mesh is transformers-only.
     remote_group/instance_id name the ray group; enable_router_replay is the MoE replay flag.
-    ``torch_dtype`` overrides parameter loading dtype on the transformers branch only (RL's
-    trainable actor pins float32 there; the megatron branch ignores it). Compute precision
-    continues to follow ModelConfig.torch_dtype, independently of parameter storage.
+    ``torch_dtype`` overrides parameter loading dtype on the transformers branch only (the online
+    recipes pass RLConfig.actor_param_dtype there, float32 unless set; the megatron branch ignores it).
+    Compute precision continues to follow ModelConfig.torch_dtype, independently of parameter storage.
 
     mode='remote' self-dispatches to the twinkle-client handle (``build_remote_model``): the
     recipes and the webui canvas call this ONE entry in every mode, and the remote/ray

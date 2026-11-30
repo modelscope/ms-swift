@@ -154,7 +154,7 @@ def initialize_distill_cluster(
         template,
         num_training_steps=max_steps,
         device_mesh=sp_mesh,
-        parameter_dtype="float32",
+        parameter_dtype=rl_config.actor_param_dtype,
         configure_loss=lambda model: configure_rl_loss(model, rl_config),
         build_config=build_config,
     )
