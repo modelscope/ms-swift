@@ -188,7 +188,8 @@ class InferTask(TaskComponent):
             raise ComponentError(f'{self.node_id}: infer_config: {exc}') from None
         rows = Inferencer(
             ModelConfig(model=str(path)), template_config, dataset['config'], infer_config,
-            generation_config, backend=backend, engine_args=None, adapters=adapters,
+            generation_config, reward_config=None, rollout_config=None,
+            distributed_config=None, backend=backend, engine_args=None, adapters=adapters,
             quantize_config=None, max_rows=max_rows, split_dataset_ratio=0.0,
             output_path=output_path, shutdown=True)()
         artifact_out = {'path': output_path, 'format': 'dataset'} if output_path else None
