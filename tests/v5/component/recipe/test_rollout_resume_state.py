@@ -8,13 +8,17 @@ through ``driver.load_state_dict`` -- after the first weight publication, becaus
 queries come back as fresh rollouts. Before this the recipes persisted a hand-computed draw
 cursor, which skipped every drawn-but-untrained prompt on resume.
 """
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import swift.dev.recipe as recipe_package
 from swift.dev.recipe import online
 from swift.dev.recipe.utils import (
     RolloutStepState,
+    StepState,
     rollout_component_states,
     restore_rollout_state,
 )
@@ -168,3 +172,51 @@ def test_a_failed_state_read_before_close_does_not_mask_the_training_error(loop)
     driver = _Broken(loop, DRIVER_STATE)
     _fit(state, driver, loop)
     assert driver.closed and state.final_driver_state is None
+
+
+def _state_classes_built(tree):
+    """Names of the step-state classes whose constructors a module calls."""
+    built = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            function = node.func
+            name = getattr(function, "attr", None) or getattr(function, "id", None)
+            if name in ("StepState", "RolloutStepState"):
+                built.add(name)
+    return built
+
+
+def test_a_recipe_that_calls_fit_rollout_builds_a_rollout_step_state():
+    """PLAN (case | input | expected | failure it kills):
+    distill | ``run_distill.py`` builds a plain ``StepState`` | red | a state that cannot carry the driver's:
+    every save raised ``AttributeError: final_driver_state`` and a resume silently restarted the
+    stream (measured: GKD wrote no checkpoint at ``8127b537b``)
+    policy  | ``run_policy.py`` builds ``RolloutStepState`` | green | the scan not seeing the known callers
+    Reverse: rename the ``fit_rollout`` call -> the known-caller assert fails; build ``StepState`` in
+    either caller -> red.
+    """
+    callers = {}
+    for path in Path(recipe_package.__file__).parent.rglob("*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
+        if any(
+            isinstance(node, ast.Call) and getattr(node.func, "id", None) == "fit_rollout" for node in ast.walk(tree)
+        ):
+            callers[path.name] = _state_classes_built(tree)
+    assert {"run_policy.py", "run_distill.py"} <= set(callers), callers
+    for name, built in callers.items():
+        assert "StepState" not in built, f"{name} calls fit_rollout with a state that cannot carry the driver's"
+        assert "RolloutStepState" in built, f"{name} calls fit_rollout but builds no RolloutStepState"
+
+
+def test_a_plain_step_state_is_refused_before_the_driver_is_touched(loop):
+    """PLAN (case | input | expected | failure it kills):
+    plain | a ``StepState`` | ``AssertionError`` naming ``RolloutStepState``; nothing published, the
+    driver neither read nor closed | the loop degrading to a state-less run: the resume state dropped
+    and the final save left without a driver state, both without an error
+    Reverse: drop the ``isinstance`` assert in ``fit_rollout`` -> no raise.
+    """
+    state = object.__new__(StepState)
+    driver = _Driver(loop, DRIVER_STATE)
+    with pytest.raises(AssertionError, match="RolloutStepState"):
+        _fit(state, driver, loop)
+    assert loop == [] and not driver.closed

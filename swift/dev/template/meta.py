@@ -56,6 +56,10 @@ class TemplateMeta:
     #: (DeepSeek V3.1-style: the tool outputs close the assistant turn, the follow-up text just
     #: continues); default keeps the opener before every response.
     suppress_opener_after_tool: bool = False
+    #: the jinja prints the tools block AFTER the system block (Mistral 2512: '[AVAILABLE_TOOLS]'
+    #: follows '[/SYSTEM_PROMPT]') instead of inside it; the encoder emits the agent template's
+    #: tools text on its own between the two. Not combinable with a post-system prompt.
+    tools_after_system: bool = False
     #: control tokens the TEXT tokenizer may split into pieces although the vocabulary holds them
     #: as one token (tekken's chat markers: only the conversation encoder emits their ids). A
     #: template piece that is exactly one of them is emitted as its token id whenever this
@@ -112,6 +116,9 @@ class TemplateMeta:
             self.prefix = self._replace_system(self.prefix)
 
         self.is_post_system = self._has_system(self.prompt)  # mistral_nemo
+        assert not (self.tools_after_system and self.is_post_system), (
+            "tools_after_system needs a system block ahead of the turns, not a post-system prompt"
+        )
         if self.is_post_system:
             self.system_prompt = self.prompt
             self.prompt = [context for context in self.prompt if "{{SYSTEM}}" not in context]

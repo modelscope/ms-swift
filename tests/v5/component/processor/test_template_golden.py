@@ -109,3 +109,48 @@ def test_preference_sides_match_the_shipped_chat_template(family):
     for side, expected in (("chosen", chosen_ids), ("rejected", rejected_ids)):
         assert list(row[side]["input_ids"]) == expected, f"{family}: {side} diverged from the jinja"
         _assert_labels_predict_the_next_token(row[side])
+
+
+def test_system_folding_and_consecutive_user_turns_follow_dev_rules():
+    """The two message shapes whose rule is dev's own, not the jinja's: a hand-written text is the oracle.
+
+    The shipped jinja renders every system message as its own turn; dev folds the leading system
+    blocks into ONE head joined by a blank line. It never merges consecutive user turns either: each
+    is its own block, the round keeps one opener. Neither rule can be pinned against the jinja, so
+    without this case a template edit could change both silently (the full parity row is the only
+    other place they are rendered, and it is red by decision for the families that differ).
+    Kills: joining the system blocks with another separator, dropping the second block, merging the
+    two user turns into one, opening the assistant turn twice.
+    Reverse: write the expected text with '\\n' instead of '\\n\\n' between the system blocks, or with
+    'first\\n\\nsecond' in a single user block -> red.
+    """
+    dev, renderer = _family("qwen2_5")
+    tokenizer = getattr(renderer, "tokenizer", None) or renderer
+
+    def ids(text):
+        return list(tokenizer(text, add_special_tokens=False)["input_ids"])
+
+    head = "<|im_start|>system\nBe concise."
+    cases = [
+        (
+            [MESSAGES[0], {"role": "system", "content": "Answer shortly."}, MESSAGES[1], MESSAGES[2]],
+            head + "\n\nAnswer shortly.<|im_end|>\n<|im_start|>user\nWhat is 2+2?<|im_end|>\n<|im_start|>assistant\n",
+            "4",
+        ),
+        (
+            [MESSAGES[0], {"role": "user", "content": "first"}, {"role": "user", "content": "second"},
+             {"role": "assistant", "content": "merged"}],
+            head + "<|im_end|>\n<|im_start|>user\nfirst<|im_end|>\n<|im_start|>user\nsecond<|im_end|>\n"
+            "<|im_start|>assistant\n",
+            "merged",
+        ),
+    ]
+    for messages, prompt, response in cases:
+        row = dev.encode({"messages": copy.deepcopy(messages)}, intent=TRAIN)
+        prompt_ids, response_ids = ids(prompt), ids(response + "<|im_end|>\n")
+        assert list(row["input_ids"]) == prompt_ids + response_ids, messages
+        labels = list(row["labels"])
+        # the last prompt position predicts the first response token; everything before it is masked
+        assert all(label == -100 for label in labels[:len(prompt_ids) - 1]), "the prompt is supervised"
+        assert labels[len(prompt_ids) - 1:-1] == list(row["input_ids"])[len(prompt_ids):]
+        _assert_labels_predict_the_next_token(row)

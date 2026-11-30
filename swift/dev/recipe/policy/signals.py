@@ -44,7 +44,10 @@ class PolicyGAE(GAEAdvantage):
                     advantage = [a + cfg.teacher_kl_coef * (t - p) for a, t, p in zip(advantage, teacher, old)]
                 updates.append(dict(row, advantages=advantage, teacher_logps=teacher))
             rows = updates
-        elif cfg.teacher_kl_coef or cfg.sdar_loss_coef > 0:
+        elif "teacher_kl_coef" in getattr(cfg, "_explicit_fields", ()) or cfg.sdar_loss_coef > 0:
+            # Only a coefficient the USER set names a teacher signal. The field defaults to 1.0, and
+            # PolicyGAE is also selected for a teacher-less PPO that merely asks for the off-policy
+            # metrics, so testing the default here refused a run that configured no teacher at all.
             raise ValueError("Configured teacher signal requires a teacher lane.")
         if cfg.log_rollout_offpolicy_metrics:
             summary["rollout_correction"] = self._correction(old_logps, rollout_logps)

@@ -80,7 +80,10 @@ class TinyModel:
             return resolved
         return snapshot_download(
             resolved,
-            allow_patterns=['*.json', '*.txt', '*.jinja', '*.model', '*.py'],
+            # '*.tiktoken' covers the tiktoken BPE vocab files shipped by QWen-style remote
+            # tokenizers (qwen.tiktoken, emu3.tiktoken, hy.tiktoken); without them the remote
+            # code receives vocab_file=None and dies with "expected str ... not NoneType".
+            allow_patterns=['*.json', '*.txt', '*.jinja', '*.model', '*.py', '*.tiktoken'],
         )
 
     @staticmethod

@@ -19,7 +19,7 @@ from swift.dev.recipe.distill.assembly import (
 )
 from swift.dev.recipe.resources import DistillResources
 from swift.dev.recipe.utils import (
-    StepState,
+    RolloutStepState,
     build_save_knobs,
     close_driver_preserving_error,
     finalize_rl_resources,
@@ -66,7 +66,7 @@ logger = get_logger()
 
 def train_distill_rows(
     cluster: DistillResources,
-    state: StepState,
+    state: RolloutStepState,
     trajs: List[Any],
     lengths: Optional[List[int]],
     use_student: bool,
@@ -121,7 +121,7 @@ def fit_distill(
     configs: RecipeConfigs,
     driver: "StreamingDriver",
     dataset_rows: List[Dict[str, Any]],
-    state: StepState,
+    state: RolloutStepState,
     *,
     train_batch_size: int,
     batch_size: int,
@@ -297,7 +297,9 @@ def run_distill(
     # A batch feeds batch_size / (train_batch_size * GA) optimizer steps.
     steps_per_batch = max(1, batch_size // (train_batch_size * train_config.gradient_accumulation_steps))
 
-    state = StepState(
+    # A RolloutStepState, like the policy recipes: the loop runs through ``fit_rollout``, which hands
+    # the restored driver state back and leaves the pre-close snapshot here for the final save.
+    state = RolloutStepState(
         cluster.model,
         train_config,
         padding_free=template_config.padding_free,

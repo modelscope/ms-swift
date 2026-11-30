@@ -17,16 +17,8 @@ RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm',
 _REMOVAL_NOTE = re.compile(r'已移除|[Rr]emoved|[Rr]etired|no longer|there is no')
 
 
-#: Pages still carrying a v4 command block; each is rewritten together with its fastcheck entry (the AMD
-#: page's `megatron rlhf` block needs a Megatron RL run to pin the v5 spelling against).
-_KNOWN_V4_BLOCKS = ('platforms/amd-support.mdx', )
-
-
 def _pages():  # skip migration.mdx: it lists the old names next to their replacements by design
-    pages = [
-        p for p in (ROOT / 'docs' / 'v5').rglob('*.mdx')
-        if p.name != 'migration.mdx' and not p.relative_to(ROOT / 'docs' / 'v5').as_posix().endswith(_KNOWN_V4_BLOCKS)
-    ]
+    pages = [p for p in (ROOT / 'docs' / 'v5').rglob('*.mdx') if p.name != 'migration.mdx']
     return pages + sorted((ROOT / 'skills' / 'swift-usage').glob('*.md'))
 
 

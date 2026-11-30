@@ -3,7 +3,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
@@ -48,7 +48,9 @@ class Mistral3TemplateMeta(TemplateMeta):
     system_prefix: Optional[Prompt] = field(
         default_factory=lambda: ["<s>", "[SYSTEM_PROMPT]", "{{SYSTEM}}", "[/SYSTEM_PROMPT]"]
     )
-    wire_tokens = ("<s>", "</s>", "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]", "[INST]", "[/INST]")
+    # Annotated on purpose: an unannotated override in a dataclass is not a field, and the generated
+    # __init__ then assigns the inherited default over it on every instance.
+    wire_tokens: Tuple[str, ...] = ("<s>", "</s>", "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]", "[INST]", "[/INST]")
 
 
 register_template(Mistral3TemplateMeta(LLMTemplateType.mistral_2501, default_system=mistral_2501_system))
@@ -204,7 +206,11 @@ class Mistral2512Template(Mistral2506Template):
 
 register_template(
     Mistral3TemplateMeta(
-        MLLMTemplateType.mistral_2512, default_system=None, template_cls=Mistral2512Template, agent_template="mistral"
+        MLLMTemplateType.mistral_2512,
+        default_system=None,
+        template_cls=Mistral2512Template,
+        agent_template="mistral",
+        tools_after_system=True,
     )
 )
 
@@ -224,5 +230,6 @@ register_template(
         default_system=None,
         template_cls=Mistral2512ThinkingTemplate,
         agent_template="mistral",
+        tools_after_system=True,
     )
 )

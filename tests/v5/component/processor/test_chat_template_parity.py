@@ -827,3 +827,42 @@ def test_all_templates_render_like_official_jinja():
     print(f"\nchecked all cases; skipped {len(skips)} template/case combinations")
     for reason in skips:
         print(f"  {reason}")
+
+
+#: tekken families whose chat markers the TEXT tokenizer splits although the vocabulary holds
+#: them as one token: only ``TemplateMeta.wire_tokens`` gets their ids on the wire.
+_WIRE_TOKEN_FAMILIES = ("mistral_2501", "pixtral")
+
+
+@pytest.mark.parametrize("template", _WIRE_TOKEN_FAMILIES)
+def test_wire_tokens_reach_the_instance_and_are_emitted_once(template):
+    """A declared wire token is emitted as its id exactly once, wherever the piece appears.
+
+    Kills three ways the declaration silently stops working (F25-R1, all three were live at once):
+    an unannotated override in a dataclass is not a field, so the instance keeps the base default
+    (empty); the wired branch of ``_concat_context_list`` fell through and appended the text after
+    the id; the round separator / response suffix bypassed the wiring altogether.
+    Reverse: drop the annotation on ``Mistral3TemplateMeta.wire_tokens`` -> the first assert is red;
+    remove the ``continue`` -> the ``_concat_context_list`` assert is red; revert ``_wire`` on the
+    separator -> the last assert is red.
+    """
+    from swift.dev.template.base import ContextType
+
+    dev_template, tokenizer, _, skip_reason = _setup_template(template)
+    assert skip_reason is None, skip_reason
+    meta = dev_template.template_meta
+    assert meta.wire_tokens, f"{template}: wire_tokens declared but empty on the instance"
+    wired = dev_template._wire_tokens()
+    assert set(wired) <= set(meta.wire_tokens)
+    # a marker is repaired exactly when the text tokenizer splits it
+    for token in meta.wire_tokens:
+        text_path = list(dev_template.tokenizer(token, add_special_tokens=False)["input_ids"])
+        split = text_path != [dev_template.tokenizer.convert_tokens_to_ids(token)]
+        assert (token in wired) == split, f"{template}: {token}: split={split}, wired={token in wired}"
+    for token in wired:
+        contexts, types = [], []
+        dev_template._concat_context_list([token, token], contexts, types)
+        assert contexts == [[wired[token]], [wired[token]]] and types == [ContextType.OTHER] * 2, token
+    for piece in (meta.chat_sep, meta.suffix):
+        if piece:
+            assert dev_template._wire(list(piece)) == [[wired[item]] if item in wired else item for item in piece]

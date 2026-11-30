@@ -1624,6 +1624,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
             self._wired_tokens = wired
         return wired
 
+    def _wire(self, context_list: List[Context]) -> List[Context]:
+        """Template pieces with each wire token replaced by its token id."""
+        wired = self._wire_tokens() if self.template_meta.wire_tokens else {}
+        return [[wired[context]] if isinstance(context, str) and context in wired else context for context in context_list]
+
     def _concat_context_list(
         self,
         context_list: List[Context],
@@ -1660,6 +1665,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
             if isinstance(context, str) and context in wired:
                 res_context_list.append([wired[context]])
                 res_context_type.append(ContextType.OTHER)
+                continue
             elif isinstance(context, str):
                 if "{{RESPONSE}}" == context:
                     assert response is not None
@@ -2117,12 +2123,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if system is None:
             system = template_meta.default_system
 
-        if tools:
+        if tools and not template_meta.tools_after_system:
             # A split-projection prefix can be the folded system head alone (no non-system
             # message yet), so pass None instead of indexing an empty list (17-F-1 split path).
             # Contract: _format_tools must tolerate user_message=None and return a system-only
             # prefix; most implementations ignore the argument, but some (e.g. llama) fold the
-            # tool descriptions into that user turn when it is present.
+            # tool descriptions into that user turn when it is present. A tools_after_system
+            # family is served by _swift_encode instead: its block follows the system block.
             first_message = inputs.messages[0] if inputs.messages else None
             system = self.agent_template._format_tools(tools, system, first_message)
         return system
@@ -2367,6 +2374,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
         else:
             prefix = template_meta.system_prefix
         self._concat_context_list(prefix, res_context_list, res_context_types, system=system)
+        if system and inputs.tools and template_meta.tools_after_system:
+            # the jinja prints the tools block between the system block and the first turn (Mistral
+            # 2512: '[AVAILABLE_TOOLS]' follows '[/SYSTEM_PROMPT]')
+            first_message = inputs.messages[0] if inputs.messages else None
+            res_context_list.append(self.agent_template._format_tools(inputs.tools, "", first_message))
+            res_context_types.append(ContextType.OTHER)
 
         # A conversation can render with ZERO turns: StdTemplateInputs lifts every leading system
         # block into `system`, so a system-only prefix (the truncation span-recovery re-encode of
@@ -2507,7 +2520,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     system=system,
                     round0=round_idx,
                 )
-            res_context_list += extra_context_list
+            # the separator / suffix are template pieces too: a control token among them is
+            # emitted as its id like in _concat_context_list
+            res_context_list += self._wire(extra_context_list)
             res_context_types += [extra_context_type] * len(extra_context_list)
         if template_meta.auto_add_bos and sep_token:
             res_context_list.append(sep_token)
