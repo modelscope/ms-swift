@@ -484,10 +484,11 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     ...
 ```
 
-torchrun data parallelism (setting `NPROC_PER_NODE` relaunches the command under torchrun):
+torchrun data parallelism (an explicit `--mode local` opts out of the ray default; setting `NPROC_PER_NODE` then relaunches the command under torchrun):
 ```shell
 NPROC_PER_NODE=8 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \
+    --mode local \
     --parallel_spec dp8 \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-en \

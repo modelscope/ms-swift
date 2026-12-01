@@ -93,18 +93,15 @@ def _training_defaults_to_ray(argv: List[str]) -> bool:
 
     pt / sft / rl default to ray (the driver orchestrates Ray actors), so a leftover
     NPROC_PER_NODE/NNODES env must NOT relaunch them under torch.distributed.run -- each torchrun
-    child would otherwise start its own Ray driver. An explicit --mode local, or the megatron
-    backend (torchrun ranks), keeps the relaunch.
+    child would otherwise start its own Ray driver. Only an explicit --mode local keeps the
+    relaunch; the megatron backend is a ray default as well (each rank actor builds its own
+    torch.distributed process group).
     """
     for index, arg in enumerate(argv):
         value = argv[index + 1] if index + 1 < len(argv) else None
         if arg == '--mode' and value != 'ray':
             return False
         if arg.startswith('--mode=') and arg.split('=', 1)[1] != 'ray':
-            return False
-        if arg == '--backend' and value == 'megatron':
-            return False
-        if arg.startswith('--backend=') and arg.split('=', 1)[1] == 'megatron':
             return False
     return True
 

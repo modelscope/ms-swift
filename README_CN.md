@@ -483,10 +483,11 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     ...
 ```
 
-torchrun 数据并行（设置 `NPROC_PER_NODE` 后命令以 torchrun 重新启动）：
+torchrun 数据并行（显式 `--mode local` 退出 ray 默认；设置 `NPROC_PER_NODE` 后命令以 torchrun 重新启动）：
 ```shell
 NPROC_PER_NODE=8 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \
+    --mode local \
     --parallel_spec dp8 \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-en \

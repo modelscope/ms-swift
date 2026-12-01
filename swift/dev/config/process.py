@@ -65,16 +65,15 @@ def policy_clip_range(rl_config: "RLConfig") -> float:
 def default_training_mode(distributed_config: "DistributedConfig") -> None:
     """Training (pt / sft / rl) runs on Ray actors by default; the driver holds no GPU.
 
-    Only an explicit --mode (or a yaml mode) opts out; remote stays remote, and the megatron
-    backend keeps torchrun ranks (mcore collectives are not Ray actors). Non-training commands
-    (infer / merge / export / deploy / eval) keep the Config default 'local'.
+    Every backend is included: a Megatron rank is a Ray actor as well and initialises its own
+    torch.distributed process group (twinkle.infra._torch_setup.apply_in_worker), so the mcore
+    collectives do not need torchrun to have launched the process. Only an explicit --mode (or a
+    yaml mode) opts out; remote stays remote. Non-training commands (infer / merge / export /
+    deploy / eval) keep the Config default 'local'.
     """
     if distributed_config.mode == "remote" or "mode" in getattr(distributed_config, "_explicit_fields", set()):
         return
-    from swift.dev.builder import is_megatron_backend
-
-    if not is_megatron_backend(distributed_config):
-        distributed_config.mode = "ray"
+    distributed_config.mode = "ray"
 
 
 def process_configs(
@@ -121,11 +120,6 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     is_megatron = is_megatron_backend(distributed_config)
-    if is_megatron and distributed_config.mode == "ray":
-        raise ValueError(
-            "--backend megatron trains under torchrun ranks (mcore collectives), not Ray actors: "
-            "use --mode local (the default for megatron) or --mode remote."
-        )
     if distributed_config.mode == "ray" and distributed_config.nproc_per_node is None:
         # The ray 'model' DeviceGroup needs a width: NPROC_PER_NODE when set, else every device
         # this driver sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it).

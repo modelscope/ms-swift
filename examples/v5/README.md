@@ -41,7 +41,7 @@ By default models are downloaded from ModelScope. To use HuggingFace instead add
 
 Training (`pt` / `sft` / `rl`) defaults to `--mode ray`: this process is the driver and the trainers are Ray
 actors, sized by `--nproc_per_node` (or `NPROC_PER_NODE`, else the visible devices). The `torchrun` examples
-opt out with an explicit `--mode local`; `--backend megatron` always trains under torchrun ranks.
+opt out with an explicit `--mode local`; every backend, `--backend megatron` included, shares that default.
 
 ## Directory layout
 
