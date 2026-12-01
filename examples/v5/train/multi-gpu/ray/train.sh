@@ -1,8 +1,9 @@
 # v5 SFT launched through Ray on the transformers backend (mode=ray, 2 data-parallel workers).
 #
-# Unlike the torchrun path, there is NO NPROC_PER_NODE and no torch.distributed.run: `--mode ray` makes
-# initialize_twinkle build a 'model' DeviceGroup that 2 Ray workers join, while the driver process only
-# orchestrates (it holds no GPU itself, so `--nproc_per_node` must be given explicitly). Batch semantics
+# Unlike the torchrun path there is no torch.distributed.run: ray is the training default, and
+# initialize_twinkle builds a 'model' DeviceGroup that 2 Ray workers join while the driver process only
+# orchestrates (it holds no GPU itself). `--nproc_per_node` pins the width; without it the default is the
+# visible device count. Batch semantics
 # match torchrun: per_device_train_batch_size is PER DP RANK. The driver's DataLoader builds the GLOBAL
 # batch (per_device x dp = 2 x 2 = 4 here) and forward_backward(dispatch='slice_dp') scatters it to
 # per_device rows on each worker, so the global batch is per_device x dp x gradient_accumulation_steps --

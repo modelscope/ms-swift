@@ -15,9 +15,9 @@
 # cached. Install qwen-tts, run prepare_data.py, then this script as-is; the 1.7B base fits ~2 GPUs.
 # MEASURED: not run — qwen-tts not installed (2026-11-24)
 SPEAKER_NAME='speaker_test' \
-NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
+    --nproc_per_node 2 \
     --model Qwen/Qwen3-TTS-12Hz-1.7B-Base \
     --dataset 'tts_data.parquet' \
     --split_dataset_ratio 0.01 \

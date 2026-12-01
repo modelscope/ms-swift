@@ -1,9 +1,10 @@
 ---
-title: 🔁 Swift5 快速迁移
-description: Swift5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
+title: 🔁 ms-swift 5 快速迁移
+description: ms-swift 5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
 ---
 
-Swift5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift deploy`，`swift eval`，`swift export` 等任务入口，把模型，数据，采样，分布式执行和服务端能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：ms-swift 负责模型与数据适配，配置和算法 recipe，twinkle 提供训练循环，采样，Ray 执行与 twinkle-server。命令行从 `swift.arguments` 的单体参数换成了 `swift.dev.config` 下按职责拆分的 Config dataclass，本文按"多了什么"和"变了什么"两部分对照 v4。
+ms-swift 5 在 v4 已有技术沉淀的基础上，增加了更强的 Agentic RL 和 remote 训练能力。因此，用户一般可以平滑切换到 v5 上。但部分参数由于训练模式的改变因此不再支持，
+例如 v4 中的 server RL 模式，对应的参数也一并移除。在本文档中总结了 v5 对比 v4 的主要提升和用户可感知的命令改变。
 
 ## 📦 安装
 
@@ -11,13 +12,18 @@ Swift5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift dep
 pip install 'ms-swift>=5.0.0'
 ```
 
-依赖按[环境安装](./installation.mdx)准备。Swift5 的 Python API 位于 `swift.dev`；设置 `USE_SWIFT_V5=0` 可以回到旧的命令行实现，用于逐步迁移。
+注意：
 
-## ✨ Swift5 新特性
+1. 安装 ms-swift >= 5.0.0后，依然可以使用 v4 的代码，只需要设置`USE_SWIFT_V5=0`即可
+2. 新模型和新特性会基于v5 持续开发，v4 的代码会转为维护态。在几个迭代后，v4 的代码可能会被移除，由于 v5 对比 v4 的功能是整体增强的，因此我们建议用户使用v5
+3. 如果您的线上环境使用了v4，且担心 v5 发布后有不兼容问题，可以使用`USE_SWIFT_V5=0`，或直接安装`pip install 'ms-swift<5.0'`
+
+## ✨ ms-swift 5 新特性
 
 ### 🏋️ 训练
 
-- **同一命令远程训练**：`--mode remote` 连接 twinkle-server，本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见[服务端与客户端](../interfaces/server-client.mdx)。
+- **训练默认 Ray**：`pt` / `sft` / `rl` 不写 `--mode` 时以 ray 运行，本进程只做驱动；`--mode local` 回到 torchrun 本地多进程，`--backend megatron` 固定 local。ray 下 `--nproc_per_node` 缺省取 `NPROC_PER_NODE` 或可见设备数。
+- **同一命令远程训练**：`--mode remote` 连接远程训练服务（twinkle-server），本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见[服务端与客户端](../interfaces/server-client.mdx)。
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
 - **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
 - **按 token 预算的动态批处理**：`--dynamic_batching`，`--max_tokens_per_micro_batch`，`--micro_batch_order`，更新量仍由 batch，DP 与梯度累积决定；`--packing_algorithm` 选择装箱算法。
@@ -54,15 +60,15 @@ pip install 'ms-swift>=5.0.0'
 
 ### 🌐 远程服务与 TrainBench
 
-- twinkle-server 提供多租户的远程训练，推理与 checkpoint 管理；[ModelScope](/zh/services/modelscope)与 [Tinker](/zh/services/tinker)是托管形态。
-- TrainBench 重写为训练任务，自动研究（autoresearch）与工作流编排三部分，见 [TrainBench 快速启动](/zh/webui/quick-start)。工作流编排在节点画布上进行：从左侧面板拖入模型，数据集，训练，评测，LoRA 合并，部署等节点，按数据流连线构成图，点击节点即运行其全部上游节点并停在该节点，每个节点的输出可在页面上查看；节点背后是同一套 Config 与 builder，没有现成 recipe 的算法也可以用节点组合出来。
-- 自动研究（autoresearch）把一次调优实验交给模型驱动：在对话页里由模型与用户将目标收敛为三个可机械判定的要素——冻结的评测集，metric 与阈值，达标/放弃规则；之后模型自动发起训练，评测与用 Challenger 组件从原始数据或错误样本生成新数据，训练完成，失败等事件自动唤醒模型决定下一步，占用 GPU 的操作需用户审批；每次尝试记入迭代账本，与事件流一起在研究页查看。
+- twinkle-server 提供多租户的远程训练，推理与 checkpoint 管理。
+- TrainBench（原 swift webui）提供了训练功能管理，自动研究（AutoResearch）与工作流编排三部分，见 [TrainBench 快速启动](/zh/webui/quick-start)。工作流编排在节点画布上进行：从左侧面板拖入模型，数据集，训练，评测，LoRA 合并，部署等节点，按数据流连线构成图，点击节点即运行其全部上游节点并停在该节点，每个节点的输出可在页面上查看，方便训练阶段性控制和过程理解。
+- 自动研究（autoresearch）把一次调优实验交给模型驱动：用户只需要提供自己的原始需求，后续所有的训练和实验设计、实验管理均可以由模型自动进行直至完成。
 
 ## 🔁 Break Change
 
 ### ⌨️ 命令
 
-| v4 | Swift5 | 说明 |
+| v4 | ms-swift 5 | 说明 |
 | --- | --- | --- |
 | `swift rlhf` | `swift rl` | `rlhf` 仍是兼容别名 |
 | `swift merge-lora` | `swift merge` | 旧名报错并提示新命令 |
@@ -79,7 +85,7 @@ swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler_engine lm
     --prm_model AI-ModelScope/GRM-llama3.2-3B-rewardmodel-ft --orm_model math
 ```
 
-Swift5 写法：
+ms-swift 5 写法：
 
 ```bash
 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
@@ -91,7 +97,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 
 下表左列在解析时自动折叠为右列；新命令请直接写右列。
 
-| v4 | Swift5 |
+| v4 | ms-swift 5 |
 | --- | --- |
 | `--rlhf_type` | `--rl_type` |
 | `--loss_type`（pt/sft 等监督任务） | `--loss`（`swift rl` 仍用 `--loss_type`） |
@@ -177,7 +183,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 - `--callbacks` 填写 `callback` kind 的注册名，不再指向 `swift/callbacks/mapping.py`。
 - `--loss_type` 自定义损失改为 `@register_loss`；`--loss_scale` 自定义策略注册到 `loss_scale` kind。
 - Python 入口从 `swift.llm` 的 `*Arguments` 与 `*Main` 换成 `swift.dev.config` 的 Config dataclass 与 `swift.dev.recipe` 的 `run_*`；再往下可以直接组合 twinkle 组件，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
-- checkpoint 由 twinkle 的 checkpoint engine 读写，`--resume_from_checkpoint` 恢复的是 Swift5 自己写入的目录；v4 的 checkpoint 只能通过 `--model`/`--adapters` 加载权重后重新开始。
+- checkpoint 由 twinkle 的 checkpoint engine 读写，`--resume_from_checkpoint` 恢复的是 ms-swift 5 自己写入的目录；v4 的 checkpoint 只能通过 `--model`/`--adapters` 加载权重后重新开始。
 
 ## 🔁 迁移示例
 
@@ -207,7 +213,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 ## ⌨️ 从命令行转成 Python
 
-Swift5 Config 字段对应命令行参数。用 Config 构造出模型，数据，优化器等对象后，训练循环写在调用方，与 `examples/v5/train/lora/train.py` 相同：
+MS-SWIFT 5 希望解决训练过程不好更改、不好理解的问题，因此我们将训练流程设计成非常简单的 API 语法，算法开发者无需理解分布式原理即可使用：
 
 ```python
 import math
@@ -278,13 +284,11 @@ save_final_checkpoint(model, save, enabled=True)
 
 `swift sft` 在此之上还有恢复训练，训练中评测，最优 checkpoint 跟踪等逻辑，见 `swift/dev/recipe/supervised.py`。
 
-各对象的接口见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+有关分布式和组件化设计可以参考[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
-## 🌍 本地 / Ray 与远程
+## 🌍 torchrun / Ray 与远程
 
-- SFT 等监督任务可使用本地执行或 Ray 执行；`--backend` 选择训练后端，与 `--mode` 是不同维度。
+- v5 仍然支持 torchrun 模式，但处于代码可读性的建议，除单卡训练外，我们推荐默认使用 ray 模式进行训练。
 - 本机在线 RL 的训练器，采样器及辅助模型由 Ray 管理。`--nproc_per_node` 是训练组的进程数，不是训练组与采样组 GPU 数的总和。
 - `--sampler_mode disaggregated` 为采样器分配独立 GPU；`colocate` 使用共享 GPU 的阶段调度。
-- `--mode remote` 连接已部署的 twinkle-server，模型与计算留在服务端；服务端放置来自服务配置。
-
-迁移效果应比较 loss/reward，grad_norm，有效更新次数和 checkpoint，而不只确认命令退出成功。已完成的 v4，Swift5 与 remote 对比见[性能测试与榜单](../performance.mdx)。
+- `--mode remote` 可以将本地训练直接切换为训练服务（twinkle-server），模型与计算留在服务端。

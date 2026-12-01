@@ -3,7 +3,7 @@ title: 🌒 沐曦 MetaX GPU 支持
 description: 沐曦 MetaX GPU 的环境准备，镜像与训练脚本。
 ---
 
-## 🖥️ 1. 在 Metax 平台上使用 Swift
+## 🖥️ 1. 在 Metax 平台上使用 ms-swift
 镜像可以自行构建，也可直接拉取预构建镜像。本文以拉取预构建镜像为例，说明在 Metax 上使用 ms-swift 的步骤。
 ### 📦 1.1. 启动 ms-swift 容器
 ```bash
@@ -107,10 +107,10 @@ Attached GPUs                                     : 8
 ```
 
 ## 💡 3. 运行示例
-我们支持直接使用社区版 Swift，同时在镜像中 /workspace 目录下提供了经过更多优化的版本。强烈建议优先使用该目录下的软件包。
+我们支持直接使用社区版 ms-swift，同时在镜像中 /workspace 目录下提供了经过更多优化的版本。强烈建议优先使用该目录下的软件包。
 
-### 💡 3.1. 运行 Swift 示例
-在大多数场景下，可直接运行 Swift 的训练示例：
+### 💡 3.1. 运行 ms-swift 示例
+在大多数场景下，可直接运行 ms-swift 的训练示例：
 ```bash
 # We assume that the ms-swift code is under /workspace
 cd /workspace/ms-swift/
@@ -147,8 +147,8 @@ Train: 100%|██████████████████████�
 [INFO:swift] End time of running main: 2026-02-11 14:34:09.521336
 
 ```
-### 📄 3.2. 使用 Megatron-LM 作为 Swift 后端
-若希望使用 Megatron-LM 作为 Swift 的后端，需设置 `MEGATRON_LM_PATH` 环境变量：
+### 📄 3.2. 使用 Megatron-LM 作为 ms-swift 后端
+若希望使用 Megatron-LM 作为 ms-swift 的后端，需设置 `MEGATRON_LM_PATH` 环境变量：
 
 ```bash
 export MEGATRON_LM_PATH=/workspace/Megatron-LM-0.15.0

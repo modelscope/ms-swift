@@ -262,7 +262,7 @@ base_model = 'Qwen/Qwen3.5-4B'
 # 数据：在客户端编码后随请求提交
 dataset = Dataset(dataset_meta=DatasetMeta('ms://swift/self-cognition', data_slice=range(200)))
 dataset.set_template('Qwen3_5Template', model_id=f'ms://{base_model}', max_length=512)
-dataset.map('SelfCognitionProcessor', init_args={'model_name': 'Swift', 'model_author': 'ModelScope'})
+dataset.map('SelfCognitionProcessor', init_args={'model_name': 'ms-swift', 'model_author': 'ModelScope'})
 dataset.encode(batched=True)
 
 # 模型：绑定远端基础模型并挂载命名 LoRA

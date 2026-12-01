@@ -24,6 +24,7 @@ class HunyuanOcrLoader(ModelLoader):
     template = "hunyuan_ocr"
     requires = ["transformers>=4.49.0"]
     is_multimodal = True
+    tags = ["vision"]
     models = [("Tencent-Hunyuan/HunyuanOCR", "tencent/HunyuanOCR")]
 
     @property

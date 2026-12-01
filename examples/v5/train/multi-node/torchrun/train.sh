@@ -1,7 +1,9 @@
 # v5 multi-node SFT under torchrun: run THIS SAME command on every node, only NODE_RANK differs.
+# Training defaults to mode='ray' (one driver on a Ray cluster, see multi-node/ray); this example
+# opts into torchrun with an explicit `--mode local`.
 #
 # Launch model. Unlike the legacy form (hand-writing `torchrun ... swift/cli/sft.py`), v5 drives the
-# launcher through environment variables: setting NNODES (or NPROC_PER_NODE) makes swift/cli/main.py
+# launcher through environment variables: with --mode local, setting NNODES (or NPROC_PER_NODE) makes swift/cli/main.py
 # relaunch the dev CLI under `torch.distributed.run`, forwarding NPROC_PER_NODE / NNODES / NODE_RANK /
 # MASTER_ADDR / MASTER_PORT verbatim (get_torchrun_args). So a node only exports the five variables and
 # calls `swift sft`; there is no torchrun line to maintain per node.
@@ -39,6 +41,7 @@ MASTER_ADDR=${MASTER_ADDR:?set MASTER_ADDR to the rank-0 node IP (127.0.0.1 for 
 MASTER_PORT=${MASTER_PORT:-29500} \
 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1} \
 swift sft \
+    --mode local \
     --model Qwen/Qwen3.5-4B \
     --task_type causal_lm \
     --torch_dtype bfloat16 \

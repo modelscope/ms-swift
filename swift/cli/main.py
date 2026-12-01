@@ -88,6 +88,27 @@ def use_torchrun() -> bool:
     return True
 
 
+def _training_defaults_to_ray(argv: List[str]) -> bool:
+    """True when a dev training command will run mode='ray' without an explicit opt-out.
+
+    pt / sft / rl default to ray (the driver orchestrates Ray actors), so a leftover
+    NPROC_PER_NODE/NNODES env must NOT relaunch them under torch.distributed.run -- each torchrun
+    child would otherwise start its own Ray driver. An explicit --mode local, or the megatron
+    backend (torchrun ranks), keeps the relaunch.
+    """
+    for index, arg in enumerate(argv):
+        value = argv[index + 1] if index + 1 < len(argv) else None
+        if arg == '--mode' and value != 'ray':
+            return False
+        if arg.startswith('--mode=') and arg.split('=', 1)[1] != 'ray':
+            return False
+        if arg == '--backend' and value == 'megatron':
+            return False
+        if arg.startswith('--backend=') and arg.split('=', 1)[1] == 'megatron':
+            return False
+    return True
+
+
 def parse_yaml_args(argv):  # noqa: C901
     if not argv:
         return
@@ -168,7 +189,9 @@ def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool =
         # entry also relaunches under torchrun when NPROC_PER_NODE/NNODES is set.
         distributed_methods = distributed_methods | {'export'}
     if (torchrun_args is None or _requests_remote_mode(argv)
-            or (not is_megatron and method_name not in distributed_methods)):
+            or (not is_megatron and method_name not in distributed_methods)
+            or (is_dev_route and not is_megatron and method_name in {'pt', 'sft', 'rl', 'rlhf'}
+                and _training_defaults_to_ray(argv))):
         args = [python_cmd, '-m', route, *argv] if is_dev_route else [python_cmd, file_path, *argv]
     elif is_dev_route:
         args = [python_cmd, '-m', 'torch.distributed.run', *torchrun_args, '--module', route, *argv]

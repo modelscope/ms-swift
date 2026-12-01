@@ -1073,6 +1073,7 @@ class Qwen2GteLoader(Qwen2Loader):
     architectures = ["Qwen2ForCausalLM"]
     template = "dummy"
     task_type = "embedding"
+    tags = ["embedding"]
     model_framework = "sentence_transformers"
     trust_remote_code = False
     models = [

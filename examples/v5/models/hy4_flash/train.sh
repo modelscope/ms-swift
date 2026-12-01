@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Ported from frozen main; not executed in v5. Load the model's compatible environment first.
 # On NPU, load CANN and set ASCEND_RT_VISIBLE_DEVICES; on GPU, set CUDA_VISIBLE_DEVICES.
-# Each node runs this command with its own NODE_RANK and a shared MASTER_ADDR.
+# Training defaults to ray: join every node to one Ray cluster (`ray start --head` on one node,
+# `ray start --address=<head-ip>:6379` on the others), then run this command ONCE on the head.
+# NPROC_TOTAL is the cluster-wide trainer width (the fsdp group), not a per-node count.
 set -euo pipefail
 export USE_SWIFT_V5=1
-export NPROC_PER_NODE=${NPROC_PER_NODE:-8}
-export NNODES=${NNODES:-1}
-export NODE_RANK=${NODE_RANK:-0}
-WORLD=$((NPROC_PER_NODE * NNODES))
+export RAY_ADDRESS=${RAY_ADDRESS:-auto}
+WORLD=${NPROC_TOTAL:-8}
 # TUNER=full selects full fine-tuning; MODEL_TYPE=hy_v4_flash_vl selects image/video training.
 # Native registration replaces the vendor's v4 custom_register_path and Trainer patches.
 MODEL_TYPE=${MODEL_TYPE:-hy_v4_flash}
@@ -22,6 +22,7 @@ swift sft \
     --tuner "${TUNER:-lora}" --lora_rank 64 --lora_alpha 128 --lora_dropout 0.05 \
     --target_modules q_a_proj q_b_proj kv_a_proj_with_mqa kv_b_proj o_proj \
     --torch_dtype bfloat16 --attn_impl eager \
+    --nproc_per_node "${WORLD}" \
     --fsdp fsdp2 --parallel_spec "fsdp${WORLD}" \
     --model_kwargs '{"memory_efficient_init":true}' \
     --max_length 1024 --lazy_tokenize true --dataset_num_proc 4 \

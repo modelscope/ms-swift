@@ -39,6 +39,10 @@ Notes on the v5 surface that differ from 4.x:
 
 By default models are downloaded from ModelScope. To use HuggingFace instead add `--use_hf true` to any command.
 
+Training (`pt` / `sft` / `rl`) defaults to `--mode ray`: this process is the driver and the trainers are Ray
+actors, sized by `--nproc_per_node` (or `NPROC_PER_NODE`, else the visible devices). The `torchrun` examples
+opt out with an explicit `--mode local`; `--backend megatron` always trains under torchrun ranks.
+
 ## Directory layout
 
 ```

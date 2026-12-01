@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
 # Ported from frozen main; not executed in v5. Load the model's compatible environment first.
 # On NPU, load CANN and set ASCEND_RT_VISIBLE_DEVICES; on GPU, set CUDA_VISIBLE_DEVICES.
-# Each node runs this command with its own NODE_RANK and a shared MASTER_ADDR.
+# Training defaults to ray: join every node to one Ray cluster (`ray start --head` on one node,
+# `ray start --address=<head-ip>:6379` on the others), then run this command ONCE on the head.
+# NPROC_TOTAL is the cluster-wide trainer width (the fsdp group), not a per-node count.
 set -euo pipefail
 export USE_SWIFT_V5=1
-export NPROC_PER_NODE=${NPROC_PER_NODE:-8}
-export NNODES=${NNODES:-1}
-export NODE_RANK=${NODE_RANK:-0}
-WORLD=$((NPROC_PER_NODE * NNODES))
+export RAY_ADDRESS=${RAY_ADDRESS:-auto}
+WORLD=${NPROC_TOTAL:-8}
 # The frozen PLE n-gram table stays on CPU and is excluded from FSDP all-gathers.
 swift sft \
     --model "${MODEL:-Qwen/Qwen3.8-Flash-Next}" --model_type qwen4_exp \
     --dataset "${DATASET:-AI-ModelScope/alpaca-gpt4-data-zh#128}" \
     --tuner lora --lora_rank 8 --lora_alpha 32 --target_modules all-linear \
     --freeze_vit true --freeze_aligner true --torch_dtype bfloat16 --attn_impl sdpa \
+    --nproc_per_node "${WORLD}" \
     --fsdp fsdp2 --parallel_spec "fsdp${WORLD}" \
     --model_kwargs '{"memory_efficient_init":true}' \
     --per_device_train_batch_size "${WORLD}" --gradient_accumulation_steps 1 \

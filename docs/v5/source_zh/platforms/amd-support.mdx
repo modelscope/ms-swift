@@ -153,7 +153,7 @@ GPU[7]          : VRAM Total Used Memory (B): 297623552
 
 ## 💡 2. 运行示例
 
-### 📄 2.1 使用 Megatron-Swift 全量微调 Qwen3.5 模型
+### 📄 2.1 使用 ms-swift Megatron 全量微调 Qwen3.5 模型
 AMD GPU 显存相对较大，因此可以通过同时对以下参数进行联合调优，以提升训练吞吐性能。
 - 并行度调优（TP/PP/EP等）：GPU 单卡显存较大使得用户可以尽可能减小并行度切分带来的通信开销（优先级 PP/EP > TP）
 - 显存允许的情况下关闭 optimizer cpu offload：设置 `--optimizer_cpu_offload false`
@@ -246,7 +246,7 @@ export NCCL_IB_GID_INDEX=3
 ...
 ```
 
-### 🎯 2.2 使用 Megatron-Swift 对 Qwen3.5 模型做强化学习训练
+### 🎯 2.2 使用 ms-swift Megatron 对 Qwen3.5 模型做强化学习训练
 
 ```bash
 # 单机训练样例（v5 CLI：Megatron 不再是独立命令，统一为 swift rl --backend megatron）
