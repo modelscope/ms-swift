@@ -34,8 +34,18 @@ def enter_megatron_backend(distributed_config: 'DistributedConfig') -> None:
     """Pin the runtime prerequisites every Megatron run needs, regardless of the command."""
     os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')
     distributed_config.backend = 'megatron'
-    # WORLD_SIZE is set by the torchrun launcher; fall back to a single process when run directly.
-    distributed_config.nproc_per_node = distributed_config.nproc_per_node or int(os.environ.get('WORLD_SIZE', '1'))
+    # WORLD_SIZE is set by the torchrun launcher. Since megatron defaults to ray there is usually no
+    # torchrun child, so fall back to NPROC_PER_NODE (the launcher knob every megatron example uses)
+    # and then to the visible device count, exactly as process_configs does for the ray DeviceGroup.
+    # Defaulting straight to 1 pinned nproc_per_node=1: the tp*pp*cp divisibility check then refused
+    # every multi-rank megatron launch, and because the field was no longer None the later ray
+    # derivation in process_configs could not correct it either.
+    from swift.dev.builder.model import _visible_device_count
+
+    distributed_config.nproc_per_node = (distributed_config.nproc_per_node
+                                         or int(os.environ.get('WORLD_SIZE') or 0)
+                                         or int(os.environ.get('NPROC_PER_NODE') or 0)
+                                         or _visible_device_count() or 1)
 
 
 def _fix_mtp(model_config: 'ModelConfig') -> None:
