@@ -100,7 +100,9 @@ def get_original_forward(module):
 
 def _tokenizer_of(processor) -> Any:
     """The processor's tokenizer, or the processor itself when it already is one."""
-    return getattr(processor, "tokenizer", processor)
+    from swift.dev.template.processor import unwrap_tokenizer
+
+    return unwrap_tokenizer(processor)
 
 
 class ScoringLoader(ModelLoader):

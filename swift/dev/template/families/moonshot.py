@@ -253,15 +253,21 @@ class KimiK25Template(Template):
         return res
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        # The in-tree transformers class (Kimi_K25ForConditionalGeneration, transformers>=5.16)
+        # nests the parts under `model.` and exposes get_image_features(), which already applies
+        # mm_projector and returns per-image embeds as a tuple in .pooler_output -- the same
+        # projected-features contract the remote-code _extract_image_features + mm_projector pair
+        # provided. The processor stays remote code and still emits `grid_thws`.
+        base_model = self.get_base_model(model)
         input_ids = inputs["input_ids"]
         pixel_values = inputs.get("pixel_values")
         inputs_embeds = model.get_input_embeddings()(input_ids)
 
         if pixel_values is not None and pixel_values.size(0) > 0:
-            pixel_values = pixel_values.to(model.vision_tower.dtype)
-            image_features: torch.Tensor = model._extract_image_features(pixel_values, inputs["grid_thws"])
-            if model.mm_projector:
-                image_features = model.mm_projector(image_features)
+            pixel_values = pixel_values.to(base_model.model.vision_tower.dtype)
+            image_features: torch.Tensor = base_model.get_image_features(
+                pixel_values, image_grid_thw=inputs["grid_thws"]
+            ).pooler_output
             image_features = torch.cat(image_features, dim=0)
             inputs_embeds = inputs_embeds.to(image_features.dtype)
             image_mask = (input_ids == self.config.media_placeholder_token_id).unsqueeze(-1).expand_as(inputs_embeds)
@@ -271,10 +277,10 @@ class KimiK25Template(Template):
             dummy_image = Image.new("RGB", (32, 32), (0, 0, 0))
             image_inputs = image_processor([{"type": "image", "image": dummy_image}], return_tensors="pt")
             image_inputs = to_device(image_inputs, inputs_embeds.device)
-            pixel_values = image_inputs["pixel_values"].to(model.vision_tower.dtype)
-            image_features: torch.Tensor = model._extract_image_features(pixel_values, image_inputs["grid_thws"])
-            if model.mm_projector:
-                image_features = model.mm_projector(image_features)
+            pixel_values = image_inputs["pixel_values"].to(base_model.model.vision_tower.dtype)
+            image_features: torch.Tensor = base_model.get_image_features(
+                pixel_values, image_grid_thw=image_inputs["grid_thws"]
+            ).pooler_output
             image_features = torch.cat(image_features, dim=0)
             inputs_embeds = inputs_embeds + image_features.mean() * 0.0
         return {"inputs_embeds": inputs_embeds}

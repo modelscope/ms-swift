@@ -23,7 +23,7 @@ import pytest
 _TWINKLE_SRC = Path(__file__).resolve().parents[3] / 'twinkle' / 'src'
 
 #: The webui frontend package whose node_modules holds esbuild.
-_WEBUI_DIR = Path(__file__).resolve().parents[3] / 'web-ui-v5' / 'webui'
+_WEBUI_DIR = Path(__file__).resolve().parents[4] / 'web-ui-v5' / 'webui'
 
 
 def _twinkle_resolves() -> bool:

@@ -59,7 +59,7 @@ KIND_CATEGORIES: dict[str, str] = {
 #: graph validator and the frontend wiring hints read the same source, so the
 #: legality of an edge is decidable in exactly one place.
 KIND_ALLOWS: dict[str, tuple[str, ...]] = {
-    'DATA': ('TRAJ',),
+    'DATA': ('TRAJ', 'MODEL_OUTPUT'),
     'BATCH': ('TRAJ',),
 }
 

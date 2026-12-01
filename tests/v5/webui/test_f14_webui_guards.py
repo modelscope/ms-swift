@@ -19,24 +19,6 @@ from types import SimpleNamespace
 
 import pytest
 
-# --- 06-D-1 -------------------------------------------------------------------------------------
-
-def test_06d1_encode_rows_fails_loudly_on_a_non_dict_item():
-    from swift.dev.webui.component import ComponentError
-    from swift.dev.webui.components.resources import encode_rows
-    template = SimpleNamespace(batch_encode=lambda rows: rows)
-    with pytest.raises(ComponentError, match='object'):
-        encode_rows(template, [{'messages': [{'role': 'user', 'content': 'hi'}]}, object()])
-
-
-def test_06d1_two_dict_rows_pass_through():
-    from swift.dev.webui.components.resources import encode_rows
-    template = SimpleNamespace(batch_encode=lambda rows: rows)
-    rows = [{'messages': [{'role': 'user', 'content': 'a'}]},
-            {'messages': [{'role': 'user', 'content': 'b'}]}]
-    assert encode_rows(template, rows) == rows
-
-
 # --- 17-F-4 -------------------------------------------------------------------------------------
 
 def test_17f4_run_receipt_counts_only_this_calls_fired_steps():

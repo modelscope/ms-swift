@@ -28,6 +28,7 @@ from .llama import Llama3TemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
 
 
+
 @dataclass
 class QwenTemplateMeta(ChatmlTemplateMeta):
     default_system: Optional[str] = DEFAULT_SYSTEM
@@ -898,8 +899,12 @@ register_template(
         non_thinking_prefix="<think>\n\n</think>\n\n",
         agent_template="qwen3_5",
         is_thinking=True,
-        # The v5 representative's official jinja emits the empty block when no switch is supplied.
+        # Fallback for checkpoints whose jinja cannot be probed (e.g. no chat template shipped):
+        # the 0.8B/2B official default. The family's official defaults split by size (4B/9B/27B/
+        # 35B-A3B/3.6 default ON), so a checkpoint that ships a jinja gets its own default resolved
+        # by ``Template._resolve_thinking_default_from_jinja`` instead of this single boolean.
         default_enable_thinking=False,
+        detect_thinking_default_from_jinja=True,
     )
 )
 

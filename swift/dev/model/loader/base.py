@@ -440,6 +440,32 @@ def family_task_type(loader_cls) -> Optional[str]:
     return "seq_cls" if getattr(loader_cls, "is_reward", False) else None
 
 
+def family_task_types(loader_cls) -> Tuple[str, ...]:
+    """Every head the family trains with, for catalogs that list a model's capabilities.
+
+    A pinned task (or a reward family's ``seq_cls``) is the whole answer; a family declaring
+    :attr:`ModelLoader.task_types` offers exactly those heads; anything else is a general
+    ``causal_lm`` family (which may take the other heads through ``--task_type``).
+    """
+    pinned = family_task_type(loader_cls)
+    if pinned is not None:
+        return (pinned, )
+    return tuple(getattr(loader_cls, "task_types", None) or ()) or ("causal_lm", )
+
+
+def resolve_family_task_types(model_id: str, model_type: Optional[str] = None) -> Optional[Tuple[str, ...]]:
+    """The heads a checkpoint id may be trained with, or ``None`` when swift has no family for it.
+
+    The catalog-facing entry (the website's model table, services asking what a model can train):
+    it reads the registry alone -- no checkpoint download -- and an unknown id is ``None``, never a
+    guessed ``causal_lm``. ``model_type`` overrides the id-based family inference.
+    """
+    loader_cls = resolve_loader_cls(model_type, model_id)
+    if loader_cls is None:
+        return None
+    return family_task_types(loader_cls)
+
+
 def resolve_model_info(
     model_id_or_path: str,
     *,
@@ -673,6 +699,11 @@ class ModelLoader:
     # (Llama/Qwen), which can serve any task -- the user's ``ModelConfig.task_type`` decides, and it
     # overrides this pin whenever set. ``None`` resolves to ``causal_lm``.
     task_type: Optional[str] = None
+    # The heads a family offers when no single one is pinned: a bare encoder backbone (BERT /
+    # ModernBERT) trains as ``seq_cls`` or ``embedding`` per the user's ``--task_type`` and can never
+    # generate, so ``family_task_type`` alone (``None`` -> ``causal_lm``) would misreport it. Read by
+    # ``family_task_types``; ``None`` (default) means the pin (or ``causal_lm``) is the whole answer.
+    task_types: Optional[Tuple[str, ...]] = None
     # A reward model is a seq_cls head with ``num_labels=1``. Declared as a flag rather than pinning
     # ``task_type='seq_cls'`` because legacy keeps the two separate: ``is_reward`` drives the
     # num_labels=1 default and reward-specific load handling, while task resolution still lands on

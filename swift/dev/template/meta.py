@@ -45,6 +45,10 @@ class TemplateMeta:
     is_thinking: bool = False
     #: Default thinking policy; None leaves the official template's switch unspecified.
     default_enable_thinking: Optional[bool] = False
+    #: The family's official default splits by checkpoint (e.g. by model size), so no single boolean
+    #: above fits every checkpoint: ``Template.init_processor`` then takes the default from the
+    #: checkpoint's own chat jinja. An explicit ``enable_thinking`` from the caller still wins.
+    detect_thinking_default_from_jinja: bool = False
     #: Thinking-only models ignore an explicit request to disable reasoning.
     force_thinking: bool = False
     thinking_prefix: str = ""  # response prefix when thinking is enabled

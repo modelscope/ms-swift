@@ -99,3 +99,46 @@ def test_complete_resume_owed_zero_does_not_raise(tmp_path, patch_prompt_rows):
     with open(str(tmp_path / "out.jsonl"), encoding="utf-8") as f:
         published = [json.loads(line) for line in f if line.strip()]
     assert published == prior  # the snapshot is published verbatim, no re-emission, no duplication
+
+
+def test_partial_shortfall_warns_naming_the_missing_count(tmp_path, patch_prompt_rows, caplog):
+    """Kills the SILENT PARTIAL drop (Z07): 3 prompts owed, 1 group arrives with an empty answer.
+
+    The zero-result guard above only fires at num_prompts == 0, so a run that answered 2 of 3 used
+    to write fewer rows than it owed, exit 0, and say nothing -- the same silent degradation one
+    prompt at a time. Measured on LFM3-VL (3/4) and Nemotron (2/4): every dropped candidate had
+    n_response_tokens == max_new_tokens and non-empty reasoning_content, i.e. the whole budget went
+    to an open think block. A partial result is still a legitimate result, so this WARNS and does
+    not raise; the budget is never raised and no answer is fabricated.
+    Reverse control: excise the partial branch -> no warning is emitted (the pre-fix silence).
+    """
+    import logging
+
+    patch_prompt_rows(_rows())
+    cache = _cache(tmp_path, ["a", "", "c"])
+    with caplog.at_level(logging.WARNING, logger="swift.dev"):
+        results = _run(tmp_path, cache)
+    assert len(results) == 2  # the empty group is still dropped, not fabricated
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "answered 2 of the 3 prompt(s) it owed; 1 were dropped" in text, text
+
+
+def test_partial_shortfall_warning_stays_silent_on_a_sharded_rank(tmp_path, patch_prompt_rows, caplog, monkeypatch):
+    """Kills the multi-rank false alarm: under torchrun every rank writes only ITS shard of the rows, so
+    ``owed - num_prompts`` counted the other ranks' rows as dropped and each rank warned "N were
+    dropped ... decoded empty" on a healthy run. A healthy 3-prompt run seen from one rank of a
+    2-rank launch -> nothing dropped, nothing said.
+    Reverse control: remove the ``Platform.get_world_size() == 1`` gate -> the warning is back.
+    """
+    import logging
+
+    from twinkle.utils import Platform
+
+    monkeypatch.setattr(Platform, "get_world_size", staticmethod(lambda: 2))
+    patch_prompt_rows(_rows())
+    cache = _cache(tmp_path, ["a", "b", "c"])
+    with caplog.at_level(logging.WARNING, logger="swift.dev"):
+        results = _run(tmp_path, cache)
+    assert len(results) == 3
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    assert "were dropped" not in text, text

@@ -412,6 +412,20 @@ def _liger_fused_ce_enabled(train_config: 'TrainConfig') -> bool:
 REMOTE_PROCESSOR_CLS = 'DevInputProcessor'
 
 
+def _cp_needs_packing(distributed_config: 'DistributedConfig') -> bool:
+    """Megatron CP must ride the packed (cu_seqlens) path.
+
+    With a dense attention mask twinkle shards the ids but mcore splits the full mask again
+    (``gpt_model`` splits ``padding_mask`` by 2*cp), so the two cuts disagree. Packing drops the
+    mask and lets the cu_seqlens path carry the zigzag cut.
+    """
+    if distributed_config.backend != "megatron":
+        return False
+    from swift.dev.processor.base import processor_cp_size
+
+    return processor_cp_size(distributed_config) > 1
+
+
 def configure_remote_processor(model: Any, template_config: 'TemplateConfig', model_config: 'ModelConfig',
                                distributed_config: 'DistributedConfig') -> None:
     """Set the server-side processor to swift's dev one, enabled at server startup.
@@ -436,7 +450,7 @@ def configure_remote_processor(model: Any, template_config: 'TemplateConfig', mo
     model.set_processor(
         REMOTE_PROCESSOR_CLS,
         template_spec=template_spec,
-        padding_free=template_config.padding_free,
+        padding_free=template_config.padding_free or _cp_needs_packing(distributed_config),
         padding_side=template_config.padding_side,
         cp_partition_mode=distributed_config.cp_partition_mode,
     )

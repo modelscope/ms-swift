@@ -91,7 +91,10 @@ class Mistral2503Template(Template):
                 replace_tokens = [item for sublist in replace_tokens for item in sublist]
                 replace_tokens[-1] = processor.image_end_token
                 replace_str = "".join(replace_tokens)
-                return processor.encode(replace_str, add_special_tokens=False)
+                # The image markers are special tokens in the tokenizer vocab; the HF processor
+                # (PixtralProcessor) exposes no ``encode`` on transformers 5.x, so encode via the
+                # tokenizer the ProcessorMixin unwraps (each marker maps to a single id).
+                return self.tokenizer.encode(replace_str, add_special_tokens=False)
 
             encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
                 input_ids, labels, loss_scale, idx_list, _get_new_tokens

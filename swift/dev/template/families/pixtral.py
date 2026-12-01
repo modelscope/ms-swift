@@ -37,7 +37,10 @@ class PixtralTemplate(Template):
                 replace_tokens += [processor.image_token * num_width_tokens + processor.image_end_token]
                 # Flatten list
                 replace_str = "".join(replace_tokens)
-                img_tokens: List[int] = self.processor.encode(replace_str, add_special_tokens=False)
+                # The image markers are special tokens in the tokenizer vocab; the HF processor
+                # (PixtralProcessor) exposes no ``encode`` on transformers 5.x, so encode via the
+                # tokenizer the ProcessorMixin unwraps (each marker maps to a single id).
+                img_tokens: List[int] = self.tokenizer.encode(replace_str, add_special_tokens=False)
                 return img_tokens
 
             encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(

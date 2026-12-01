@@ -121,9 +121,16 @@ class TestStageContracts:
 class TestRegistrySurface:
     """The razor checks the registry itself kept after the v4 lift."""
 
-    def test_loss_options_all_resolve_in_twinkle(self):
-        from twinkle.loss import torch_loss_mapping
-        assert all(name in torch_loss_mapping for name in LOSS_OPTIONS)
+    def test_loss_options_all_resolve_through_the_loss_component_path(self):
+        # The loss component resolves through swift's resolve_loss (twinkle's torch_loss_mapping plus
+        # the dev-registered decision losses); the option list must stay inside that set.
+        import swift.dev.loss.decision  # noqa: F401 -- registers scoring / distill_rps / ...
+        from swift.dev.utils.naming import resolve_loss
+        for name in LOSS_OPTIONS:
+            assert isinstance(resolve_loss(name), type), name
+        # Control: a name outside every registry is refused, not defaulted.
+        with pytest.raises(NotImplementedError):
+            resolve_loss('no_such_loss')
 
     def test_driver_dead_knobs_stay_gone(self):
         params = {p.name for p in REGISTRY['streaming_driver'].params}
@@ -218,7 +225,7 @@ def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
     Two reference kinds are pinned, with the REAL ray type for the first: a ``ray.ObjectRef`` carries
     no ``result`` attribute (ray 2.58), so a resolver keyed on ``hasattr(value, "result")`` -- the
     first fix, green on a hand-written handle and still red in the real session -- passes it through
-    and ``encode_rows`` refuses the rows. ``ray.get`` is replaced, not run: the object lives in no
+    and the consumer refuses the rows. ``ray.get`` is replaced, not run: the object lives in no
     store here.
     Kills: resolving the outer reference only; resolving by ``result()`` only. Reverse: make
     ``_resolve`` return (False, None) for ObjectRefs -> the first two asserts are red.
@@ -246,3 +253,21 @@ def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
     assert deref(nested) == rows[1]
     assert deref(_Ref(rows[0])) == rows[0] and deref(_Ref(_Ref(rows[1]))) == rows[1]
     assert deref(5) == 5 and deref(['a', 'b']) == ['a', 'b']
+
+
+def test_is_encoded_recognises_every_feature_shape():
+    """The consumers' "already encoded, never re-encode" test must hold for every task head, not
+    only the causal_lm feature: an embedding feature carries ``anchor_input_ids`` / ``positive_input_ids``
+    and NO ``input_ids`` (the template's ``_embedding_encode``), so a test keyed on ``input_ids``
+    alone sent it on to the consumer as if it were a raw row.
+    Kills: the input_ids-only predicate. Reverse: swap the predicate back -> the first case is False.
+    """
+    from swift.dev.webui.components.resources import is_encoded
+    embedding_feature = {'anchor_input_ids': [1, 2], 'positive_input_ids': [3], 'labels': 1}
+    causal_feature = {'input_ids': [1, 2], 'labels': [1, 2]}
+    trajectory = {'messages': [{'role': 'user', 'content': 'q'}], 'input_ids': [1, 2], 'labels': [1, 2]}
+    raw_row = {'messages': [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]}
+    assert is_encoded([embedding_feature]) and is_encoded([causal_feature]) and is_encoded([trajectory])
+    assert not is_encoded([raw_row])
+    assert not is_encoded([raw_row, causal_feature])  # a mixed batch is a wiring mistake, not a feature list
+    assert not is_encoded([]) and not is_encoded({'rows': [raw_row]})

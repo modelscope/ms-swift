@@ -39,6 +39,7 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ALL_COMPLETED, Future, ThreadPoolExecutor, wait
+from dataclasses import is_dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from .graph import FrameSpec, Graph
@@ -75,6 +76,10 @@ def _collect_refs(value: Any, depth: int = 0) -> List[Any]:
             refs.extend(_collect_refs(item, depth + 1))
     elif isinstance(value, (list, tuple)):
         for item in value:
+            refs.extend(_collect_refs(item, depth + 1))
+    elif is_dataclass(value) and not isinstance(value, type):
+        # A LaneRef (a forward's handle plus its channel names) is done when its handle is.
+        for item in vars(value).values():
             refs.extend(_collect_refs(item, depth + 1))
     elif hasattr(value, 'result') and hasattr(value, 'done'):
         refs.append(value)

@@ -74,46 +74,21 @@ class PreferenceBatchEncoder:
             features.extend(self._encode_pair(row))
         return features
 
-    @staticmethod
-    def _last_assistant_content(row: dict) -> Any:
-        """The completion of a KTO row: the content of its final (assistant) message."""
-        messages = row.get('messages') or []
-        if not messages or messages[-1].get('role') != 'assistant':
-            raise ValueError('KTO rows must end with an assistant completion (last message '
-                             f"role='assistant'); got messages={messages!r}.")
-        return messages[-1]['content']
-
     def _encode_kto_batch(self, rows: List[dict]) -> Tuple[List[dict], List[dict], List[bool]]:
         """Encode a KTO batch into ``(completion_features, kl_features, labels)``.
 
         KTO is UNPAIRED: each row is one completion with a binary ``label``. The loss also needs a
         reference point z_KL estimated over a MISMATCHED "KL batch" -- each prompt paired with an
-        unrelated completion via rotating the batch's completions by one; ``rejected_response``
-        reuses the template's kto encode (``chosen_*`` / ``rejected_*`` / ``label`` in one pass).
+        unrelated completion (the pairing rule is ``template.preference.mismatched_completions``);
+        ``rejected_response`` reuses the template's kto encode (``chosen_*`` / ``rejected_*`` /
+        ``label`` in one pass).
         """
-        completions = [self._last_assistant_content(row) for row in rows]
-        # Pair each prompt with a completion from a DIFFERENT row (the "mismatched" KL batch).
-        # A plain rotate-by-one still hands a row its own text whenever adjacent rows share a
-        # completion, which the template's user-input guard (rejected == response) then rejects.
-        n = len(completions)
-        rotated: List[str] = []
-        for i, completion in enumerate(completions):
-            for offset in range(1, n):
-                candidate = completions[(i + offset) % n]
-                if candidate != completion:
-                    rotated.append(candidate)
-                    break
-            else:
-                raise ValueError(
-                    f'KTO cannot build its mismatched KL batch from {n} row(s): z_KL pairs each prompt '
-                    'with a completion from a DIFFERENT row, but this update has no two distinct '
-                    'completions to pair. Batch >= 2 with non-identical completions is intrinsic to the '
-                    'unpaired KTO objective -- raise per_device_train_batch_size x '
-                    'gradient_accumulation_steps (or shuffle the data) so the KL batch can be formed.')
+        from swift.dev.template.preference import last_assistant_content, mismatched_completions
+        completions = [last_assistant_content(row) for row in rows]
         completion_features: List[dict] = []
         kl_features: List[dict] = []
         labels: List[bool] = []
-        for row, kl_completion in zip(rows, rotated):
+        for row, kl_completion in zip(rows, mismatched_completions(completions)):
             encoded = self._encode_kto_pair(row, kl_completion)
             completion = self._strip_side(encoded, 'chosen')
             if 'input_ids' not in completion:
@@ -124,55 +99,16 @@ class PreferenceBatchEncoder:
         return completion_features, kl_features, labels
 
     def _encode_kto_pair(self, row: dict, kl_completion: str) -> dict:
-        """Encode one (chosen, mismatched-KL) pair, keeping the KL side within max_length.
-
-        The KL side is SYNTHESIZED by this loop (prompt_i + completion_j from a different row), so
-        even when every user row fits max_length the mismatched pair can exceed it. z_KL is a
-        detached reference point, not a training target -- an over-length synthesized pair must be
-        truncated, not crash the run (TRL's KTO truncates its KL batch the same way). The chosen
-        side keeps the user's truncation contract: it is encoded on its own first, so a genuinely
-        over-length user row still raises/deletes per the configured strategy, and the fallback
-        truncation can only ever touch the synthesized rejected side.
-        """
-        from twinkle.template.contract.types import MaxLengthError
+        """Encode one (chosen, mismatched-KL) pair; the truncation policy is the shared
+        ``template.preference.encode_kto_pair`` (this class only supplies the legacy-mode rows)."""
+        from swift.dev.template.preference import encode_kto_pair
         pair = {**row, 'rejected_response': kl_completion}
-        try:
-            return self.template.encode(pair)
-        except MaxLengthError:
-            # Raises again under 'raise'/'delete' if the user's OWN row is over-length.
-            self.template.encode(row)
-            strategy = self.template.truncation_strategy
-            self.template.truncation_strategy = 'right'
-            try:
-                return self.template.encode(pair)
-            finally:
-                self.template.truncation_strategy = strategy
+        return encode_kto_pair(self.template, lambda: self.template.encode(pair), lambda: self.template.encode(row))
 
     def _sequence_logps(self, logps: Any, features: List[dict]) -> Any:
-        """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
-
-        ``forward_only`` returns full-sequence, right-padded logps in submission order, so each
-        feature's trainable (response) tokens sit at ``response_positions`` and right-padding never
-        shifts them; summing the row there gives ``log pi(y|x)`` for that completion (the same frame
-        the loss mask uses).
-        """
-        import torch
-
-        from twinkle.processor.trajectory import response_positions
-        from swift.dev.utils.scoring import collect
-        # forward_only hands back a LazyCollect Future; materialise it before tensor conversion.
-        # torch.as_tensor treats an un-materialised Future as a nested sequence and recurses into
-        # its 0-d scalar leaves, where len() raises (the KTO z_KL crash).
-        logps = collect(logps)
-        values = torch.as_tensor(logps).detach().float()
-        if values.dim() == 1:
-            values = values.unsqueeze(0)
-        seq = []
-        for row, feature in zip(values, features):
-            positions = response_positions(feature)
-            row = row.reshape(-1)
-            seq.append(row[positions].sum() if positions else row.new_zeros(()))
-        return torch.stack(seq)
+        """Per-feature summed sequence logps; the shared reduction lives in ``utils.scoring``."""
+        from swift.dev.utils.scoring import sequence_logps
+        return sequence_logps(logps, features)
 
     def _kto_kl_term(self, kl_features: List[dict], *, micro_batch_size: int) -> Optional[float]:
         """z_KL: the detached, clamped KL(pi||pi_ref) estimate over the mismatched KL batch.

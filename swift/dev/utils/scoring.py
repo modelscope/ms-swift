@@ -21,6 +21,29 @@ def copy_inputs(features: Sequence[Any]) -> List[Any]:
     return [copy.deepcopy(feature) for feature in features]
 
 
+def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
+    """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
+
+    ``forward_only`` returns full-sequence, right-padded logps in submission order, so each
+    feature's trainable (response) tokens sit at ``response_positions`` and right-padding never
+    shifts them; summing the row there gives ``log pi(y|x)`` for that completion (the same frame
+    the loss mask uses). Shared by the KTO recipe encoder and the webui KL stage.
+    """
+    # forward_only hands back a LazyCollect Future; materialise it before tensor conversion.
+    # torch.as_tensor treats an un-materialised Future as a nested sequence and recurses into
+    # its 0-d scalar leaves, where len() raises (the KTO z_KL crash).
+    logps = collect(logps)
+    values = torch.as_tensor(logps).detach().float()
+    if values.dim() == 1:
+        values = values.unsqueeze(0)
+    seq = []
+    for row, feature in zip(values, features):
+        positions = response_positions(feature)
+        row = row.reshape(-1)
+        seq.append(row[positions].sum() if positions else row.new_zeros(()))
+    return torch.stack(seq)
+
+
 def build_reward_weights(reward_weights: Optional[Sequence[float]], n_funcs: int) -> torch.Tensor:
     """Build/validate the per-function weight vector (``None`` -> all-ones).
 

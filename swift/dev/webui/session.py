@@ -498,6 +498,10 @@ def _deref(value: Any) -> Any:
     分页每行才 deref（每页 limit 条、概览 head 2 条），物化保持有界。
     """
     from swift.dev.utils.scoring import collect
+    from .numeric import LaneRef
+    if isinstance(value, LaneRef):
+        # A forward's whole output plus its channel names: the preview shows the output.
+        value = value.handle
     value = collect(value)
     if type(value).__module__.startswith('ray') and hasattr(value, 'get'):
         value = value.get()
