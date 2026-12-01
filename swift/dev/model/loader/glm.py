@@ -143,6 +143,7 @@ class Glm4vLoader(ModelLoader):
     template = "glm4v"
     requires = ["transformers>=4.53"]
     is_multimodal = True
+    tags = ["vision", "video"]
     models = ["ZhipuAI/GLM-4.1V-9B-Base", "ZhipuAI/GLM-4.1V-9B-Thinking", "ZhipuAI/AutoGLM-Phone-9B"]
 
     @property
@@ -191,6 +192,7 @@ class GlmOcrLoader(Glm4vLoader):
     architectures = ["GlmOcrForConditionalGeneration"]
     template = "glm_ocr"
     requires = ["transformers>=5.0.1dev0"]
+    tags = ["vision"]
     models = ["ZhipuAI/GLM-OCR"]  # model_arch inherited from Glm4vLoader (glm4v partitions, no MoE)
 
 

@@ -46,6 +46,9 @@ def parse_sft_configs(
     (model_config, plugin_config, template_config, dataset_config, train_config, distributed_config,
      checkpoint_config, logging_config, tuner, quantize_config, megatron_config, moe_config) = configs[:12]
 
+    from swift.dev.config.process import default_training_mode
+    default_training_mode(distributed_config)
+
     if is_megatron:
         tuner = configure_megatron(model_config, train_config, distributed_config, tuner)
     else:

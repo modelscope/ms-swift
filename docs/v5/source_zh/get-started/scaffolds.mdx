@@ -21,7 +21,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 ## 🧰 拼接命令
 
 {/* BEGIN SCAFFOLD BOARD */}
-下表列出全部脚手架命令。变体列是该功能下通过 `--task_type` 或 `--rl_type` 选择的子命令；数据集列给出可用数据集的 tag，留空表示不限；远端列表示该命令支持 `--mode remote`，由 twinkle-server 持有模型，客户端单进程运行，不使用 torchrun，见[远程训练与 twinkle-server](../interfaces/server-client.mdx)。
+下表列出全部脚手架命令。变体列是该功能下通过 `--task_type` 或 `--rl_type` 选择的子命令；数据集列给出可用数据集的 tag，留空表示不限；远端列表示该命令支持 `--mode remote`，由训练服务持有模型，客户端单进程运行，不使用 torchrun，见[训练服务（twinkle-server）](../interfaces/server-client.mdx)。
 
 | 功能 | 命令 | 变体 | 任务类型 | 数据集 | 默认数据集 | 远端 | 示例 |
 |---|---|---|---|---|---|---|---|

@@ -62,6 +62,21 @@ def policy_clip_range(rl_config: "RLConfig") -> float:
     return _policy_alias(rl_config, "epsilon", "cliprange")
 
 
+def default_training_mode(distributed_config: "DistributedConfig") -> None:
+    """Training (pt / sft / rl) runs on Ray actors by default; the driver holds no GPU.
+
+    Only an explicit --mode (or a yaml mode) opts out; remote stays remote, and the megatron
+    backend keeps torchrun ranks (mcore collectives are not Ray actors). Non-training commands
+    (infer / merge / export / deploy / eval) keep the Config default 'local'.
+    """
+    if distributed_config.mode == "remote" or "mode" in getattr(distributed_config, "_explicit_fields", set()):
+        return
+    from swift.dev.builder import is_megatron_backend
+
+    if not is_megatron_backend(distributed_config):
+        distributed_config.mode = "ray"
+
+
 def process_configs(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",
@@ -106,6 +121,17 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     is_megatron = is_megatron_backend(distributed_config)
+    if is_megatron and distributed_config.mode == "ray":
+        raise ValueError(
+            "--backend megatron trains under torchrun ranks (mcore collectives), not Ray actors: "
+            "use --mode local (the default for megatron) or --mode remote."
+        )
+    if distributed_config.mode == "ray" and distributed_config.nproc_per_node is None:
+        # The ray 'model' DeviceGroup needs a width: NPROC_PER_NODE when set, else every device
+        # this driver sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it).
+        from swift.dev.builder.model import _visible_device_count
+
+        distributed_config.nproc_per_node = max(int(os.environ.get("NPROC_PER_NODE") or 0) or _visible_device_count(), 1)
 
     normalize_rl_type(rl_config)
     _derive_gradient_accumulation_steps(train_config, distributed_config, is_megatron)
@@ -279,10 +305,13 @@ def _export_model_kwargs(model_config: "ModelConfig") -> None:
 def _resolve_model(model_config: "ModelConfig", dataset_config: Optional["DatasetConfig"]) -> None:
     if not model_config.model:
         return
-    from swift.dev.utils.hub import safe_snapshot_download
+    from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
 
-    use_hf = dataset_config.use_hf if dataset_config is not None else None
+    # `hf://` / `ms://` on --model picks the hub explicitly (like --dataset); the bare id is kept.
+    scheme_hf, model_id = split_hub_scheme(model_config.model)
+    use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
     hub_token = dataset_config.hub_token if dataset_config is not None else None
+    model_config.model = model_id
     # Preserve the user-passed id before overwriting with the local dir: args.json records the
     # portable id (`swift infer <ckpt>` re-resolves it anywhere); transient attr, not a CLI field.
     # The parse-time checkpoint scan may already have stored one (and resolved .model to the local
@@ -307,15 +336,17 @@ def split_served_name(adapter: str) -> tuple:
 def _resolve_adapters(tuner_config: Optional["TunerConfig"], dataset_config: Optional["DatasetConfig"]) -> None:
     if not has_adapter(tuner_config) or not tuner_config.adapters:
         return
-    from swift.dev.utils.hub import safe_snapshot_download
+    from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
 
-    use_hf = dataset_config.use_hf if dataset_config is not None else None
+    default_hf = dataset_config.use_hf if dataset_config is not None else None
     hub_token = dataset_config.hub_token if dataset_config is not None else None
     resolved = []
     for adapter in tuner_config.adapters:
         # Resolve the path portion, then re-attach the served name so deploy's routing label survives.
         name, path = split_served_name(adapter)
-        local = safe_snapshot_download(path, use_hf=use_hf, hub_token=hub_token)
+        # `hf://` / `ms://` on an adapter path picks the hub explicitly; the default follows --use_hf.
+        scheme_hf, path = split_hub_scheme(path)
+        local = safe_snapshot_download(path, use_hf=scheme_hf if scheme_hf is not None else default_hf, hub_token=hub_token)
         resolved.append(f"{name}={local}" if name else local)
     tuner_config.adapters = resolved
 

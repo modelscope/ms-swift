@@ -16,7 +16,7 @@
     },
     {
         "ms_dataset_id": "AI-ModelScope/chartqa_digit_r1v_format",
-        "tags": ["grpo"],
+        "tags": ["grpo", "vision"],
         "hf_dataset_id": "zyang39/chartqa_digit_r1v_format"
     },
     {
@@ -165,7 +165,7 @@
     },
     {
         "ms_dataset_id": "mapjack/openwebtext_dataset",
-        "tags": ["pretrain", "zh", "quality"],
+        "tags": ["pretrain", "quality"],
         "huge_dataset": true
     },
     {
@@ -513,7 +513,7 @@
     {
         "ms_dataset_id": "swift/pile-val-backup",
         "split": ["validation"],
-        "tags": ["text-generation", "awq"],
+        "tags": ["text-generation"],
         "hf_dataset_id": "mit-han-lab/pile-val-backup"
     },
     {

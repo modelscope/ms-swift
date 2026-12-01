@@ -16,9 +16,9 @@
 # the unified variant. model_type is verified against swift/dev/model/loader/gemma.py; the multimodal LoRA
 # flag set mirrors the smoke-verified examples/v5/train/multi-modal/train.sh.
 # MEASURED: not run — model not cached (2026-11-24)
-NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
+    --nproc_per_node 2 \
     --model google/gemma-4-E2B-it \
     --task_type causal_lm \
     --torch_dtype bfloat16 \

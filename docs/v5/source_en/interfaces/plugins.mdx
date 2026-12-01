@@ -3,7 +3,7 @@ title: Plugins
 description: Extend rewards, callbacks, parameter groups, tools and harnesses, and reuse twinkle kernel components.
 ---
 
-Plugins replace a defined extension point without rewriting a recipe. SWIFT owns training semantics, base classes and registry names; twinkle owns source loading and generic component execution.
+Plugins replace a defined extension point without rewriting a recipe. ms-swift owns training semantics, base classes and registry names; twinkle owns source loading and generic component execution.
 
 The CLI imports `external_plugins`, registration executes, Config selects names, builders construct objects or serializable rules, and recipes consume them. Ray workers reimport configured sources. Every node must have access to plugin code and dependencies.
 
@@ -20,7 +20,7 @@ The CLI imports `external_plugins`, registration executes, Config selects names,
 
 Model loaders, dataset loaders and templates have separate registries; see [Models and Datasets](../get-started/models-and-datasets.mdx), [Custom Dataset](./custom-dataset.mdx) and [Templates](./template.mdx). They can share an external source file but are not these six plugin kinds.
 
-Loss, metric and optimizer classes belong to twinkle kernel namespaces, selected with `--loss`, `--metric` and `--optim`. Optimizer parameter grouping belongs to SWIFT's `param_groups` extension point. Tuners are model capabilities, not event callbacks.
+Loss, metric and optimizer classes belong to twinkle kernel namespaces, selected with `--loss`, `--metric` and `--optim`. Optimizer parameter grouping belongs to ms-swift's `param_groups` extension point. Tuners are model capabilities, not event callbacks.
 
 ## Custom reward
 
@@ -114,6 +114,6 @@ Select with `--param_groups_plugins no_decay_embeddings`. Return serializable ru
 
 ## Loading and reuse
 
-`--external_plugins` accepts local `.py` files, directories, and `hf://` / `ms://` sources. Import executes code: trust and pin plugin sources. twinkle provides the common loader instead of a parallel SWIFT implementation.
+`--external_plugins` accepts local `.py` files, directories, and `hf://` / `ms://` sources. Import executes code: trust and pin plugin sources. twinkle provides the common loader instead of a parallel ms-swift implementation.
 
 Use `PluginRegistry.register_kind(name, base, config_field=...)` to declare a new extension point and `PluginRegistry.register(kind, name)` for implementations. Registration alone does not integrate a new kind into every recipe; callers still define selection fields and consumption. See [the complete plugin example](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/plugins).

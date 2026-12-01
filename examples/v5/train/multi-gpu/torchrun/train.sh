@@ -1,7 +1,8 @@
 # v5 SFT under torchrun: data parallel (dp2), with the sequence-parallel (Ulysses) variant noted.
 #
-# Setting NPROC_PER_NODE makes swift/cli/main.py relaunch the dev CLI under `torch.distributed.run`
-# (mode='local'): each of the 2 ranks runs the same recipe over its shard, and the transformers backend
+# Training defaults to mode='ray'; this example opts into torchrun with an explicit `--mode local`.
+# With it, NPROC_PER_NODE makes swift/cli/main.py relaunch the dev CLI under `torch.distributed.run`:
+# each of the 2 ranks runs the same recipe over its shard, and the transformers backend
 # builds a pure data-parallel mesh from the world size. `--parallel_spec dp2` states that layout
 # explicitly (it is the default here). per_device_train_batch_size must be >= the dp size, since the
 # driver batch is scattered across the dp ranks.
@@ -27,6 +28,7 @@
 NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
+    --mode local \
     --model Qwen/Qwen3.5-4B \
     --task_type causal_lm \
     --torch_dtype bfloat16 \

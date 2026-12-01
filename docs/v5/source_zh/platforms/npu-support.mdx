@@ -809,7 +809,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
 
 先确认已经 `source /usr/local/Ascend/ascend-toolkit/set_env.sh`，再执行本文安装章节中的环境检查脚本。正常情况下，`is_torch_npu_available()` 应返回 `True`，`torch.npu.device_count()` 应返回可用 NPU 数量，且可以在 `npu:0` 上创建 tensor。如果这里失败，优先检查 CANN，`torch`，`torch_npu` 版本是否和本文推荐版本一致。
 
-### ❓ Q2: 训练时应该选择 FSDP，DeepSpeed 还是 Megatron-SWIFT？
+### ❓ Q2: 训练时应该选择 FSDP，DeepSpeed 还是 Megatron-ms-swift？
 
 普通 SFT 优先参考本文兼容性表中的 `FSDP1/FSDP2/deepspeed` 组合；如果模型规模较大，需要更高并行能力，再使用 Megatron，并按安装章节额外安装 MCore 0.18，MegatronAdaptor，TransformerEngineNPU 和 mcore-bridge。DeepSpeed 可以降低显存压力，但速度可能下降，遇到性能问题时可以对比 FSDP 方案。
 

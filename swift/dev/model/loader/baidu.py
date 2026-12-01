@@ -71,6 +71,7 @@ class PaddleOCR1_5Loader(ModelLoader):
     template = "paddle_ocr_1_5"
     requires = ["transformers>=5.0"]
     is_multimodal = True
+    tags = ["vision"]
     trust_remote_code = True
     models = [
         ("PaddlePaddle/PaddleOCR-VL-1.5", "PaddlePaddle/PaddleOCR-VL-1.5"),
@@ -108,6 +109,7 @@ class ErnieVLLoader(ModelLoader):
     template = "ernie_vl"
     requires = ["transformers>=4.52", "moviepy"]
     is_multimodal = True
+    tags = ["vision"]
     is_moe = True
     models = [
         ("PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT", "baidu/ERNIE-4.5-VL-28B-A3B-PT"),

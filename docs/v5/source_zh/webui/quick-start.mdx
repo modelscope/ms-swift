@@ -3,20 +3,20 @@ title: 🚀 TrainBench 快速启动
 description: 安装 TrainBench，启动工作台，创建首个训练任务并查看日志与曲线。
 ---
 
-TrainBench 是 SWIFT 与 twinkle 的网页工作台。训练，评测，导出，部署与脚本任务在同一程序内创建与监控，对话，AutoResearch 与拖拽编排在同一界面内完成。页面与任务执行服务由同一程序提供，任务在运行 TrainBench 的机器，Ray 集群或远程 twinkle-server 上执行，浏览器本身不执行 GPU 计算。
+TrainBench 是 ms-swift 与 twinkle 的网页工作台。训练，评测，导出，部署与脚本任务在同一程序内创建与监控，对话，AutoResearch 与拖拽编排在同一界面内完成。页面与任务执行服务由同一程序提供，任务在运行 TrainBench 的机器，Ray 集群或远程训练服务上执行，浏览器本身不执行 GPU 计算。
 
 **为什么使用 TrainBench？**
 
 - **任务全生命周期**：train / eval / export / deploy / script 五类任务共用创建，列表，详情的操作方式，详情页提供实时日志，loss / lr 曲线与跨运行比较。
-- **同一份 SWIFT 接口**：表单产出的参数与命令行参数一一对应，任务目录内的 `run.sh` 可脱离页面重放。
-- **本地与远程同一表单**：运行位置为 `local`（本机选卡），`cluster`（Ray 集群地址）或 `remote`（twinkle-server 地址），切换运行位置不改变其余参数。
+- **同一份 ms-swift 接口**：表单产出的参数与命令行参数一一对应，任务目录内的 `run.sh` 可脱离页面重放。
+- **本地与远程同一表单**：运行位置为 `local`（本机选卡），`cluster`（Ray 集群地址）或 `remote`（训练服务地址），切换运行位置不改变其余参数。
 - **AutoResearch**：在对话中定义研究目标与达标 metric，agent 迭代数据与训练方案，过程记录在研究会话中。
 - **拖拽编排**：画布节点即 swift.dev 注册的组件，预设覆盖 GRPO，PPO，SFT，DPO 等算法。
 - **页面助手**：每个页面内的 AI 助手可读写当前表单，查阅文档与技能，启动任务。
 
 ## 📦 环境安装
 
-先在执行训练的 Python 环境安装 SWIFT，再安装 TrainBench：
+先在执行训练的 Python 环境安装 ms-swift，再安装 TrainBench：
 
 ```bash
 pip install 'ms-swift>=5.0.0'
@@ -63,11 +63,11 @@ swift sft \
     --max_length 2048
 ```
 
-更多命令行示例见 [SWIFT 快速启动](../get-started/quick-start.mdx) 与 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。
+更多命令行示例见 [ms-swift 快速启动](../get-started/quick-start.mdx) 与 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。
 
 ## 🚀 远程训练
 
-运行位置选 `remote` 并填写 twinkle-server 地址后，任务以 `--mode remote` 提交，训练在服务端执行，本机不需要 GPU；`cluster` 以 Ray 集群地址提交多机训练。服务端的部署方式见[服务端与客户端](../interfaces/server-client.mdx)。
+运行位置选 `remote` 并填写训练服务地址后，任务以 `--mode remote` 提交，训练在服务端执行，本机不需要 GPU；`cluster` 以 Ray 集群地址提交多机训练。服务端的部署方式见[服务端与客户端](../interfaces/server-client.mdx)。
 
 ## 🪟 页面一览
 
@@ -83,7 +83,7 @@ swift sft \
 | 编排 | 拖拽画布组合组件并运行 |
 | 模型 | API 服务与本地部署的端点配置 |
 | 插件 | `--external_plugins` 来源登记 |
-| 设置 | twinkle-server 默认端点，外观与语言 |
+| 设置 | 训练服务默认端点，外观与语言 |
 
 任务状态保存在 `SWIFT_WEBUI_HOME`（默认 `~/.swift/webui`）下的文件中，关闭浏览器不终止任务。各页面的详细功能见[功能介绍](./features.mdx)。
 

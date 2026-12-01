@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 55 1000 545" role="img" aria-labelledby="title desc">
 <title id="title">ms-swift 与 twinkle 三包的依赖关系</title><desc id="desc">ms-swift 的 base 依赖 twinkle-kit，extras [server] 与 [client] 分别依赖 twinkle-server 与 twinkle-client；twinkle-server 与 twinkle-client 只依赖 twinkle-kit，都不依赖 ms-swift。</desc>
 <defs>
 <marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#3566a0"/></marker>
@@ -17,7 +17,6 @@ text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Microsoft YaH
 .a{font-size:13px;fill:#3566a0}.x{font-size:13px;fill:#c0392b}
 </style></defs>
 <rect width="1000" height="600" rx="16" fill="#fff"/>
-<text x="35" y="40" font-size="23" font-weight="600">包依赖关系：ms-swift 依赖 twinkle，twinkle 不反向依赖 ms-swift</text>
 
 <rect class="band" x="20" y="70" width="960" height="130" rx="12"/><text class="lbl" x="35" y="95">业务编排层</text>
 <rect class="box top" x="260" y="90" width="480" height="90" rx="10"/>

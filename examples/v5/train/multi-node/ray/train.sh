@@ -6,9 +6,8 @@
 # DeviceGroup that the Ray workers join, while the driver process only orchestrates and holds NO GPU.
 # Ray schedules those workers onto GPUs across the whole cluster, so crossing a node boundary is
 # transparent to swift -- the only thing that changes versus single-node Ray is how the cluster was
-# started. DO NOT export NPROC_PER_NODE here: that variable makes swift/cli/main.py relaunch under
-# torchrun, which is the other (mutually exclusive) launch path. The Ray worker count is the CLI flag
-# `--nproc_per_node` instead.
+# started. Under ray, NPROC_PER_NODE no longer triggers a torchrun relaunch (it only seeds the default
+# width); the worker count here is pinned explicitly by the CLI flag `--nproc_per_node`.
 #
 # 1) start the cluster (once per node). Head node, then every worker node points at it:
 #      head:    ray start --head --port=6379 --num-gpus=2

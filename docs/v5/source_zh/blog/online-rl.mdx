@@ -1,13 +1,13 @@
 ---
-title: 🎯 在线强化学习：GRPO 原理 / 变体 / 训推一致性 / 工程实践
-description: GRPO 的目标函数与已知偏置，DAPO / GSPO / CISPO 等变体的改动点，训推不一致的重要性采样校正与 MoE 路由回放，以及一组训练回归的曲线与故障记录。
+title: 🎯 在线强化学习技术详解
+description: GRPO 的目标函数与已知偏置，DAPO / GSPO / CISPO 等变体的改动点，训推不一致的重要性采样校正与 MoE 路由回放，以及训练回归曲线、工程约束与超参经验。
 ---
 
 ## 📖 背景
 
 PPO 形式的 RLHF 需要同时维护策略模型，参考模型，奖励模型与价值模型四份权重；价值模型的训练对超参数敏感，显存与调参成本高。2024 到 2025 年 DPO 等离线方法通过固定偏好对上的回归规避了在线 RL。[DeepSeekMath](https://arxiv.org/abs/2402.03300) 提出的 GRPO 去掉了价值模型，用规则可验证的奖励替代奖励模型，将 RL 训练的硬件门槛降低到数张卡；[R1](https://arxiv.org/abs/2501.12948) 在此基础上验证了在线训练的收益：模型在自身采样分布上学习，训练信号覆盖从错误中恢复的路径，离线数据只提供固定的正确路径。
 
-本文前半部分说明算法：GRPO 目标函数的构成与已知偏置，2025 年各变体的改动点，训推不一致的重要性采样校正，MoE 的路由回放。后半部分给出训练回归中的实测曲线与故障记录。
+本文前半部分说明算法：GRPO 目标函数的构成与已知偏置，2025 年各变体的改动点，训推不一致的重要性采样校正，MoE 的路由回放。后半部分给出训练回归曲线、工程约束与超参/奖励设计经验。
 
 ## 🎯 GRPO 原理
 
@@ -102,27 +102,22 @@ Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步�
 
 4B 与 35B-A3B 在 4 卡上训练 GRPO，每步 2 个 prompt，reward 从 0.5 到 0.96，中间大幅波动。该波动来自 2 个 prompt 16 条回答的抽样方差，不是收敛；同配置重新执行，前 10 步曲线形状不同。小规模训练需要观察三项：reward 的多步滑动均值是否有上升趋势，completion_length 是否异常缩短或增长，grad_norm 是否有尖峰。单步 reward 的绝对值不含信息量。
 
-## 🎯 故障记录
+## 🛠️ 工程约束与避坑
 
-### 🐞 精度与 attention kernel
+- MoE 的 LoRA 显式列出 `target_modules`（attention 投影），不要用 all-linear：打包成三维张量的专家层也会被包进 adapter，adapter 体积与采样侧权重同步开销随之失控。
+- 启动前先算五块显存：权重、优化器状态、梯度、激活、KV cache。采样侧 KV cache 无剩余时 vLLM 会直接拒绝启动（`No available memory for the cache blocks`），加 TP 或下调显存利用率与最大长度；训练侧单卡放不下 master 权重时用 FSDP2 分片。框架在启动期拒绝不可行配置是正确行为，不要绕过。
+- 奖励函数的耗时上限必须在奖励进程之外强制：验证器放进持久子进程、以墙钟时间设硬超时，超时记 0 并落日志。Ray worker 的非主线程里 `signal.alarm` 不生效，不能用作超时保护。
+- 精度路径要统一：fp32 master 权重的前向（如 PPO critic）须经 autocast 再进 FlashAttention；bf16 backward 出现 NaN 时，固定数据与 seed 后替换 attention 实现做二分定位。
+- k3 代理梯度含 `exp(teacher_logp - student_logp)` 指数项，教师与学生分歧大的 token 被放大，lr 容忍区间比 JSD 形式窄；grad_norm 尖峰先降 lr，再查超长与空样本。
 
-PPO 全参训练时，critic 以 fp32 master 权重执行 forward_only，该路径未经 autocast，fp32 的 query 与 key 直接进入 FlashAttention，报错 `FlashAttention only support fp16 and bf16`。修复方式为在全参 fp32 的 forward 上加 bf16 autocast，LoRA 的 PeftModel 跳过该处理以避免权重漂移。同类问题：vision tower 冻结后以 fp32 前向，同样不兼容 FlashAttention，用相同的 autocast 处理。
+## 📚 超参与奖励设计经验
 
-cuDNN 的 SDPA 在 bf16 backward 下产生过 NaN，替换为 flash_attention_2 后消失。排查顺序：固定数据与 seed，再替换 attention 实现二分定位。
-
-### 🐞 奖励函数超时
-
-数学验证器中 sympy 在化简某个表达式时陷入无界循环。超时保护使用 `signal.alarm`，奖励函数在 Ray worker 中执行，signal 只能在主线程使用，超时未生效，整批 rollout 停滞 24 分钟。修复方式为将验证放入持久子进程，以墙钟时间设置硬超时，超时后奖励记 0 并记录日志。奖励函数的执行时间需要有上限，且上限在奖励进程之外强制执行。
-
-### 🐞 MoE 的 LoRA 目标与显存预算
-
-35B-A3B MoE 使用 all-linear LoRA 时，PEFT 将打包为三维张量的专家层也包装进 adapter，adapter 体积增长到 97GB，采样侧同步权重时 NCCL 死锁。attention-only LoRA 无该问题。MoE 模型的 LoRA 目标模块应显式列出，不使用 all-linear。
-
-显存预算两次不足。采样侧 TP1 加 0.6 显存利用率，30B 专家权重占满单卡后 KV cache 无剩余空间，vLLM 报 `No available memory for the cache blocks`，改为 TP2 加 0.85 后通过。训练侧 GRPO 将 fp32 master 权重常驻显存，35B 约 140GB，超过单卡 95GB，改为 FSDP2 分片后每卡约 70GB。两次均为框架在启动时明确拒绝不可行配置，属于正确行为。RL 训练前先计算权重，优化器状态，梯度，激活，KV cache 各自的显存占用。
-
-### 🐞 学习率与梯度爆炸
-
-在线蒸馏使用 k3 估计量时，采样 token 上的代理梯度形式为 `exp(teacher_logp - student_logp) - 1`。教师与学生在某个 token 上的 logp 差为 10 时，该项为 22026。一个示例脚本使用 lr 1e-4，第 2 步 grad_norm 为 13323；改为 2e-5，其余不变，4 步 grad_norm 为 2.61，5.86，1.80，1.52。k3 形式的 loss 对 lr 的容忍区间比 GKD 的 JSD 形式更窄，指数项放大了教师与学生分歧大的 token。
+- 起点选 Instruct 而非基模：格式奖励更快到位，RL 只负责推高正确率；基模应先 SFT 补格式与对话模板再进 RL。
+- 长度即成本：`max_completion_length` 与采样侧最大模型长度越大，显存越高、单步越慢，单步耗时与最大生成长度近似线性；按任务难度设上限，并监控 `clipped_ratio`。
+- 用两个公式规划训练：总 batch = 进程数 × 单卡 batch × 梯度累积；总步数 = epochs × 数据量 × `num_generations` ÷ 总 batch。lr 调度与 warmup 按总步数设置。
+- lr 与 KL 权重 beta 是稳定性双旋钮：越大收敛越快但越易震荡。数学任务的一组可用起点是 lr 5e-7、beta 1e-3；lr 1e-6 配 beta 0.04 曾在约 200 步出现 reward 与格式分骤降的震荡。beta 是 GRPO 损失的构造参数（`set_loss('grpo', beta=...)`），震荡时两者一起下调。
+- 奖励函数分层：格式奖励用内置 `format`，任务正确性自定义 ORM 插件；除 completions 外的入参按数据集列名透传，任务变动只改数据集与奖励两处；解析失败或异常记 0，不抛错中断整批。
+- 读曲线：`reward_std` 长期不收敛说明仍有提升空间；`frac_reward_zero_std` 偏高说明 prompt 难度与当前模型不匹配；`completion_length` 先降后升通常是思考策略转变而非退化。指标口径见「监控指标与评估」。
 
 ## 🌐 部署形态与每步耗时
 
@@ -304,7 +299,7 @@ class BoxedAccuracy(RewardRule):
         return scores
 ```
 
-`_HardTimeoutMathScorer` 的结构对应故障记录中的超时问题：验证在 `mp.get_context('spawn')` 启动的子进程中执行，父进程通过 `Pipe` 发送 `(completion, gold)` 后 `_conn.poll(self._timeout)` 等待结果，超时则 `_kill_worker` 终止子进程并在下次调用时重建，该条记 0 分并写 warning 日志。`signal.alarm` 在 Ray worker 的非主线程中不触发，不能用于该场景。
+后半部分给出训练回归曲线、工程约束与超参/奖励设计经验。`signal.alarm` 在 Ray worker 的非主线程中不触发，不能用于该场景。
 
 ## 🔗 参考
 

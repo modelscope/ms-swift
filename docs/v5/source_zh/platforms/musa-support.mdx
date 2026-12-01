@@ -3,7 +3,7 @@ title: 🧵 摩尔线程 MUSA GPU 支持
 description: 摩尔线程 MUSA GPU 的环境准备与训练脚本。
 ---
 
-ms-swift 通过 [torch_musa](https://github.com/MooreThreads/torch_musa) 与 [torchada](https://github.com/MooreThreads/torchada) 支持摩尔线程（Moore Threads）GPU。torchada 会把 `torch.cuda.*` 接口重定向到 `torch.musa`，swift 在检测到 torch_musa 与 torchada 均已安装时会自动导入它，因此绝大多数训练/推理脚本无需修改即可在 MUSA 上运行。
+ms-swift 通过 [torch_musa](https://github.com/MooreThreads/torch_musa) 与 [torchada](https://github.com/MooreThreads/torchada) 支持摩尔线程（Moore Threads）GPU。torchada 会把 `torch.cuda.*` 接口重定向到 `torch.musa`，ms-swift 在检测到 torch_musa 与 torchada 均已安装时会自动导入它，因此绝大多数训练/推理脚本无需修改即可在 MUSA 上运行。
 
 本文以 **Qwen3.5-4B** 为例，演示在 MTT S5000 上使用 ms-swift 进行 LoRA 与全参数微调，推理和 LoRA 合并。
 
@@ -67,7 +67,7 @@ python -c "import torch, torch_musa; print(torch.musa.is_available(), torch.musa
 # output: True 8
 ```
 
-- 确认 swift 能正常导入（会自动启用 torchada）：
+- 确认 ms-swift 能正常导入（会自动启用 torchada）：
 
 ```bash
 python -c "import swift, torch; print(swift.__version__, torch.cuda.device_count())"
@@ -94,7 +94,7 @@ ID   Name                 |PCIe                |%GPU  Mem
 ## 💡 2. 运行示例
 
 说明：
-- 使用 `MUSA_VISIBLE_DEVICES` 指定可见的 GPU；多卡训练时设置 `NPROC_PER_NODE`，swift 会自动通过 torchrun 拉起多进程。
+- 使用 `MUSA_VISIBLE_DEVICES` 指定可见的 GPU；多卡训练时设置 `NPROC_PER_NODE`，ms-swift 会自动通过 torchrun 拉起多进程。
 - 下文中的 `--model Qwen/Qwen3.5-4B` 会自动从 ModelScope 下载模型，也可以替换为本地模型目录。
 - 数据集沿用 ms-swift 示例中的 alpaca 中英文数据与自我认知数据，`--model_author`/`--model_name` 用于自我认知训练。
 

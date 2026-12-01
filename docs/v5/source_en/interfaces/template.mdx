@@ -9,7 +9,7 @@ Encoding flows through messages and media, template rendering, tokenizer / proce
 
 ## Select a template
 
-SWIFT selects the model registry's default template, or you can specify one:
+ms-swift selects the model registry's default template, or you can specify one:
 
 ```bash
 swift sft --model Qwen/Qwen3.5-4B \
@@ -66,7 +66,7 @@ Tokenizer / processor files must be downloadable or cached, and model-specific m
 
 ## Shared component interface
 
-`swift.dev.template.Template` inherits `twinkle.template.Template`. SWIFT keeps its existing construction and model-family registry; it does not select twinkle's model templates. Both expose the same `encode`, `batch_encode`, `encode_prompt`, `append_completion`, decoding and batch-hook arguments.
+`swift.dev.template.Template` inherits `twinkle.template.Template`. ms-swift keeps its existing construction and model-family registry; it does not select twinkle's model templates. Both expose the same `encode`, `batch_encode`, `encode_prompt`, `append_completion`, decoding and batch-hook arguments.
 
 ```python
 from twinkle.template.contract import TRAIN
@@ -79,7 +79,7 @@ continued = template.append_completion(prompt, generated_tokens)
 
 `TRAIN/INFER/ENGINE/SCORE` come from `twinkle.template.contract` and are also exported by `swift.dev.template`. Default/False encoding uses TRAIN; True uses INFER. Inference and scoring omit training labels. Causal labels shift left exactly once; the last position is -100. Returned trajectories retain original conversation and media alongside model fields. List batches return a flat list; columnar batches return equally sized columns.
 
-`set_template` accepts an instance, a subclass with its construction arguments, or a registered name. HTTP transfers only the name and configuration; SWIFT uses its existing TemplateSpec and registers SwiftTemplate through the existing worker startup hook. Single encode raises MaxLengthError under delete; batch_encode drops that whole sample, including both sides of a pair. Text split may return several trajectories, which encode_prompt rejects. Multimodal payloads cannot be split safely. Appending generated tokens never truncates recorded history.
+`set_template` accepts an instance, a subclass with its construction arguments, or a registered name. HTTP transfers only the name and configuration; ms-swift uses its existing TemplateSpec and registers SwiftTemplate through the existing worker startup hook. Single encode raises MaxLengthError under delete; batch_encode drops that whole sample, including both sides of a pair. Text split may return several trajectories, which encode_prompt rejects. Multimodal payloads cannot be split safely. Appending generated tokens never truncates recorded history.
 
 ## Supervision and loss masks
 

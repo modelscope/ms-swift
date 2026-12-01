@@ -244,6 +244,7 @@ class DotsOCRLoader(ModelLoader):
     template = "dots_ocr"
     requires = ["transformers>=4.51.0"]
     is_multimodal = True
+    tags = ["vision"]
     models = [("rednote-hilab/dots.ocr", "rednote-hilab/dots.ocr")]
 
     @property
@@ -308,7 +309,7 @@ class JinaRerankerM0Loader(ModelLoader):
     architectures = ["JinaRerankerM0ForConditionalGeneration"]
     template = "jina_reranker_m0"
     task_type = "reranker"
-    tags = ["vision"]
+    tags = ["vision", "reranker"]
     is_multimodal = True
     models = [("JinaAI/jina-reranker-m0", "jinaai/jina-reranker-m0")]
 
