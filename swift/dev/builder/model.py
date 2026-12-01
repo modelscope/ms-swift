@@ -160,7 +160,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             from swift.dev.template.processor import unwrap_tokenizer
 
             tokenizer = unwrap_tokenizer(processor)
-            num_new = tokenizer.add_special_tokens({"additional_special_tokens": new_special_tokens})
+            num_new = _add_special_tokens_or_refuse(tokenizer, new_special_tokens)
             if num_new:
                 logger.info("Added %s new special tokens to the encoding processor.", num_new)
         processor.model_info = info
@@ -1021,6 +1021,23 @@ def _set_load_kwarg(kwargs: dict, name: str, value) -> None:
     kwargs[name] = value
 
 
+def _add_special_tokens_or_refuse(tokenizer, tokens: List[str]) -> int:
+    """Grow the vocabulary, naming the tokenizer when it cannot.
+
+    Judged by capability, not by class: the tekken backend (``MistralCommonBackend``) raises
+    ``NotImplementedError`` from ``add_special_tokens`` / ``add_tokens`` / ``_add_tokens`` by design,
+    and the raw upstream error from inside transformers names neither the flag nor the fix.
+    """
+    try:
+        return tokenizer.add_special_tokens({"additional_special_tokens": tokens})
+    except NotImplementedError as e:
+        raise ValueError(
+            f"--new_special_tokens is not supported by this checkpoint's tokenizer "
+            f"({type(tokenizer).__name__}): its add_special_tokens raises NotImplementedError. "
+            "Drop --new_special_tokens, or pick a checkpoint whose tokenizer can grow its vocabulary."
+        ) from e
+
+
 def resolve_new_special_tokens(model_config: ModelConfig) -> List[str]:
     """Expand ``new_special_tokens`` into a flat token list on the driver.
 
@@ -1464,7 +1481,13 @@ def _resolve_deepspeed_config(distributed_config: DistributedConfig) -> Optional
 
 
 def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> None:
-    """Forward the Multi-Token Prediction knobs into mcore-bridge's ModelConfig.
+    """Forward the Multi-Token Prediction knobs to the worker-side model.
+
+    Most of them are mcore-bridge ModelConfig fields. ``mtp_freeze`` is NOT: it is a twinkle switch
+    (carry the heads, keep them out of the optimizer, mute their loss), consumed by
+    ``MegatronModel.__init__`` before the bridge config is built -- forwarding it into the config is
+    a TypeError. Training needs no switch at all: ``mtp_num_layers`` is the mcore field that builds
+    the heads, and mcore trains any heads it builds.
 
     ``mtp_num_layers`` gates the rest; each knob is forwarded only when set so an unset
     mtp_loss_scaling_factor keeps mcore's own default (None would override it).
@@ -1474,7 +1497,6 @@ def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
     values = {
         "mtp_num_layers": model_config.mtp_num_layers,
         "mtp_loss_scaling_factor": model_config.mtp_loss_scaling_factor,
-        "enable_mtp_training": model_config.enable_mtp_training,
         "mtp_freeze": model_config.mtp_freeze,
         "mtp_decoder_input_detach": model_config.mtp_decoder_input_detach,
         "mtp_shared_weights": model_config.mtp_shared_weights,

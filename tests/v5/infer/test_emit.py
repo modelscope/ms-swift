@@ -1,10 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Row-shaping (emit) tests: how sampled candidates become output rows.
 
-Covers the three storage shapes the pipeline can emit -- the plain/eval 'all' row (one row per prompt
-carrying every candidate, the SFT/eval shape), the best-of-n 'dpo' chosen/rejected pairs, and the
-scored group that a GRPO-style consumer reads -- plus the ranking rules (reward_threshold,
-easy_query_threshold, n_best_to_keep), nan-candidate exclusion, and multi-turn trajectory preservation.
+Covers the two storage shapes the pipeline can emit -- the plain/eval 'all' row (one row per prompt
+carrying every candidate, the SFT/eval shape) and the best-of-n 'dpo' chosen/rejected pairs -- plus
+the ranking rules (reward_threshold, easy_query_threshold, n_best_to_keep), nan-candidate exclusion,
+and multi-turn trajectory preservation.
 
 All pure: synthetic ``_Candidate`` objects, no sampler, no model.
 """

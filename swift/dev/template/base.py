@@ -1651,6 +1651,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if isinstance(template_suffix, str):
             # [-1:]: fix OpenGVLab/Mini-InternVL-Chat-4B-V1-5
             template_suffix = tokenizer.encode(template_suffix, add_special_tokens=False)[-1:]
+        # meta.py sets suffix_stop=None when the template has no suffix, so there is nothing to skip.
+        if not template_suffix:
+            return generate_ids
 
         len_tokens = len(template_suffix)
         if is_finished and generate_ids[-len_tokens:] == template_suffix:

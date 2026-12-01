@@ -249,17 +249,17 @@ def test_tui_tools_multiturn_flags(fake_model):
     assert bool(r['rollout_config'].tools and r['rollout_config'].max_turns is not None)
 
 
-def test_dataset_tools_grpo_flags(fake_model):
-    """dataset_tools_grpo.sh: an external tool plugin + GRPO dump over ray. external_plugins ->
-    PluginConfig, tools/sandbox -> RolloutConfig, the grpo/save_rollout_tokens/num_samples knobs ->
+def test_dataset_tools_flags(fake_model):
+    """dataset/infer.sh: an external tool plugin + a sampled group over ray. external_plugins ->
+    PluginConfig, tools/sandbox -> RolloutConfig, the num_samples/output_format knobs ->
     InferConfig, max_turns -> reward_config, mode/nproc -> DistributedConfig."""
     r = parse_infer_configs([
         '--model', fake_model, '--infer_backend', 'vllm', '--dataset', '/tmp/x.jsonl',
         '--external_plugins', 'examples/infer/code/custom_tools.py', '--tools', 'calculator',
         '--max_turns', '8', '--max_trajectory_tokens', '8192', '--sandbox_num_envs', '4',
-        '--num_samples', '8', '--output_format', 'grpo', '--save_rollout_tokens', 'true',
+        '--num_samples', '8', '--output_format', 'all',
         '--mode', 'ray', '--nproc_per_node', '4', '--vllm_gpu_memory_utilization', '0.85',
-        '--max_new_tokens', '2048', '--temperature', '1.0', '--result_path', './output/tools_rollout_grpo.jsonl',
+        '--max_new_tokens', '2048', '--temperature', '1.0', '--result_path', './output/tools_rollout.jsonl',
     ])
     assert r['plugin_config'].external_plugins == ['examples/infer/code/custom_tools.py']
     assert r['rollout_config'].tools == ['calculator']
@@ -269,14 +269,11 @@ def test_dataset_tools_grpo_flags(fake_model):
     # --num_samples is the CLI spelling of num_return_sequences; the two stay in sync
     assert r['infer_config'].num_return_sequences == 8
     assert r['cli_config'].num_samples == 8
-    assert r['infer_config'].output_format == 'grpo'
-    assert r['infer_config'].save_rollout_tokens is True
+    assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
     assert r['distributed_config'].nproc_per_node == 4
     assert r['generation_config'].temperature == 1.0
     assert r['generation_config'].max_new_tokens == 2048
-    # a grpo dump needs a real group (>= 2) and the rollout-token sidecar; both are satisfied here
-    assert r['infer_config'].num_return_sequences >= 2 and r['infer_config'].save_rollout_tokens
 
 
 def test_math_prm_orm_ray_flags(fake_model):
@@ -392,38 +389,8 @@ def _sampling_guard(infer_config, *, multi_turn_enabled=False):
                                         multi_turn_enabled)
 
 
-def test_grpo_requires_at_least_two_candidates():
-    from swift.dev.config import InferConfig
-    with pytest.raises(ValueError, match='num_return_sequences >= 2'):
-        _sampling_guard(InferConfig(output_format='grpo', num_return_sequences=1, save_rollout_tokens=True))
-
-
-def test_grpo_requires_save_rollout_tokens():
-    """A grpo dump stores each candidate's rollout logprobs, which only exist when save_rollout_tokens
-    forces logprob computation."""
-    from swift.dev.config import InferConfig
-    with pytest.raises(ValueError, match='save_rollout_tokens'):
-        _sampling_guard(InferConfig(output_format='grpo', num_return_sequences=4, save_rollout_tokens=False))
-
-
 def test_dpo_n_best_to_keep_must_be_lt_num_return():
     """The lowest-scoring candidate becomes the rejected response, so it cannot also be a positive."""
     from swift.dev.config import InferConfig
     with pytest.raises(ValueError, match='n_best_to_keep'):
         _sampling_guard(InferConfig(output_format='dpo', num_return_sequences=2, n_best_to_keep=2))
-
-
-def test_save_rollout_tokens_needs_output_path(patch_prompt_rows, monkeypatch):
-    """The NPZ sidecar is placed beside the jsonl, so save_rollout_tokens without an output_path is rejected.
-    The guard sits in Inferencer's NPZ-writer construction, after the dataset load -- drive the real
-    run_infer path with the 'no' (message-only) backend: it raises before any model or GPU is touched."""
-    from swift.dev.config import DistributedConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
-    from swift.dev.config import DatasetConfig
-    from swift.dev.recipe.infer.run_infer import run_infer
-    patch_prompt_rows([{'messages': [{'role': 'user', 'content': 'hi'}]}])
-    monkeypatch.setattr('swift.dev.utils.plugin.PluginRegistry.load_configured', lambda *_a, **_k: None)
-    with pytest.raises(ValueError, match='needs an output_path'):
-        run_infer(
-            ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(),
-            InferConfig(save_rollout_tokens=True, num_return_sequences=1, output_format='all'),
-            GenerationConfig(), backend='no', distributed_config=DistributedConfig())

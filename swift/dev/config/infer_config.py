@@ -30,9 +30,9 @@ class InferConfig:
     # === Output ===
     # jsonl file the completions are appended to; None writes under the run's output directory.
     result_path: Optional[str] = None
-    # 'all' = every completion per prompt; 'dpo' = best-of-n pairs; 'grpo' = whole sampled group +
-    # rollout tokens (needs save_rollout_tokens and num_return_sequences >= 2).
-    output_format: Literal['all', 'dpo', 'grpo'] = 'all'
+    # 'all' = every completion per prompt (plain inference / eval / SFT corpus); 'dpo' = best-of-n
+    # pairs. Both are off-policy corpora; an on-policy recipe rolls out its own completions.
+    output_format: Literal['all', 'dpo'] = 'all'
     # OPEN registry key (dataset.storage.STORAGE_MAPPING built-ins + @register_storage plugins);
     # jsonl is the only incrementally-resumable format.
     store_format: str = 'jsonl'
@@ -81,8 +81,6 @@ class InferConfig:
     num_sampling_batches: Optional[int] = None
 
     # === Synthesis: output and resume ===
-    # Rollout tokens to an NPZ sidecar beside the jsonl; needs a token-capable local backend.
-    save_rollout_tokens: bool = False
     resume: bool = False  # continue a previous run from its checkpoint
     override_exist_file: bool = False  # overwrite an existing complete output instead of returning early
     # Other runs' outputs reused instead of resampled, keyed by prompt (distinct from resume: add

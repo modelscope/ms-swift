@@ -39,11 +39,8 @@ def enter_megatron_backend(distributed_config: 'DistributedConfig') -> None:
 
 
 def _fix_mtp(model_config: 'ModelConfig') -> None:
-    """Derive dev's MTP training switch from the legacy-compatible layer count."""
     if model_config.mtp_num_layers is None:
         model_config.mtp_loss_scaling_factor = None
-        return
-    model_config.enable_mtp_training = True
 
 
 def _derive_megatron_ga(train_config: 'TrainConfig', distributed_config: 'DistributedConfig', world_size: int) -> None:

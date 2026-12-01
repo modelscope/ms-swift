@@ -286,7 +286,7 @@ def test_batch_writer_serialises_once_at_finish(tmp_path):
 
 def test_batch_writer_derives_path_from_jsonl(tmp_path):
     """The Arrow dir sits beside the jsonl path it was derived from: ``.jsonl`` is stripped, ``.arrow``
-    appended, so the sidecar-relative ``rollout_tokens`` paths embedded in the rows stay valid."""
+    appended, so the store lands next to the run's own output name."""
     assert StoreWriter(str(tmp_path / 'run.jsonl'), 'arrow').store_path == str(tmp_path / 'run.arrow')
     # a path with no .jsonl suffix just gains .arrow (it is not stripped from the middle of a name)
     assert StoreWriter(str(tmp_path / 'run'), 'arrow').store_path == str(tmp_path / 'run.arrow')

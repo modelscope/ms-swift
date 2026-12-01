@@ -784,7 +784,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - 🔥max_batch_size: sampler为'transformers'时的批量推理大小，默认为1。设置为-1则不受限制。
 - val_dataset_sample: 推理数据集采样数，默认为None。
 - 🔥result_path: 推理结果存储路径（jsonl）。默认为None，保存到`result/<model>/infer_result/<时间戳>.jsonl`，最终路径会在命令行中打印。已存在的文件会追加写入。
-- output_format: [v5] 推理结果的格式，可选为'all'（输入与输出全部保存），'dpo'（保存为偏好数据格式），'grpo'（保存为GRPO格式）。默认为'all'。
+- output_format: [v5] 推理结果的格式，可选为'all'（输入与输出全部保存），'dpo'（保存为偏好数据格式）。默认为'all'。
 - store_format: [v5] 推理结果文件的格式，默认为'jsonl'。
 - store_fields: [v5] 结果中保存的字段白名单，默认为None，保存全部字段。
 - metric: 对推理结果进行评估，目前支持'acc'和'rouge'。默认为None，不进行评估。
@@ -802,7 +802,6 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - max_batches: [v5] 最多处理的批次数，用于调试。默认为None，不限制。
 - num_sampling_batch_size: 每次采样的batch_size。默认为None。
 - num_sampling_batches: 共采样多少个batch。默认为None。
-- save_rollout_tokens: [v5] 是否保存rollout的token（input_ids与logprobs）供训练复用。默认为False。
 - resume: 是否从已有的result_path续跑，跳过已处理的数据。默认为False。
 - override_exist_file: result_path已存在时是否覆盖。默认为False。
 - cache_files: 上一步采样输出的jsonl文件列表。传入后sampler自动设为'no'，直接读取这些文件做奖励打分与筛选；`--dataset`仍需传入，cache_files中的记录靠原始数据的md5与数据集对齐。默认为`[]`。

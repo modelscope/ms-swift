@@ -219,7 +219,7 @@ def _infer_main(argv: Optional[List[str]] = None):
         )
 
     # result_path is the single output truth: run_infer splits a 'dpo'/resumed run's path into
-    # output_dir/output_file, so its checkpoint/token sidecars land beside the jsonl.
+    # output_dir/output_file, so its checkpoint sidecar lands beside the jsonl.
     return run_infer(
         configs['model_config'],
         configs['template_config'],

@@ -44,7 +44,7 @@ pip install 'ms-swift>=5.0.0'
 ### 🚀 推理
 
 - `--num_samples`，`--n_best_to_keep`，`--reward_threshold`，`--easy_query_threshold`，`--normalize_rewards` 把原 `swift sample` 的候选采样与奖励筛选并入 `swift infer`。
-- `--output_format all|dpo|grpo` 直接产出偏好或 GRPO 训练数据；`--save_rollout_tokens` 保存 token 与 logprobs 供训练复用。
+- `--output_format all|dpo` 直接产出 SFT/评测数据或偏好（DPO）数据；GRPO 为 on-policy 训练，由 `swift rl` 自行采样，不消费离线数据。
 - `swift infer --sampler openai --infer_url <base_url> [--infer_api_key <key>]` 推理任意 OpenAI 兼容服务，与 `swift eval --eval_url` 对称。
 - `--store_format`，`--store_fields`，`--store_encoded` 控制结果文件与缓存数据集的格式和列。
 

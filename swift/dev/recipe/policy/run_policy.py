@@ -354,6 +354,37 @@ def _policy_extra_metrics(
     return extra
 
 
+def _spec_decode_metrics(sampler, rollout_config) -> dict:
+    """Rollout-side speculative-decoding acceptance for this step, or {} when spec is off.
+
+    Read from the sampler's engine counters (twinkle drains them), one dict per replica summed
+    into engine-wide counts before the ratios are derived -- averaging per-replica rates would
+    weigh an idle replica as much as a busy one. Counts, not rates, are what the sampler returns,
+    so a replica that served nothing contributes nothing instead of a zero-rate sample.
+    """
+    if rollout_config is None or not rollout_config.vllm_speculative_config:
+        return {}
+    read = getattr(sampler, "get_spec_decode_metrics", None)
+    if read is None:
+        return {}
+    replicas = [entry for entry in (read() or ()) if entry]
+    if not replicas:
+        return {}
+    totals = {
+        key: sum(float(entry.get(key, 0.0)) for entry in replicas)
+        for key in ("spec_draft_tokens", "spec_accept_tokens", "spec_verify_steps")
+    }
+    drafts, accepts, verifies = (totals[key] for key in
+                                 ("spec_draft_tokens", "spec_accept_tokens", "spec_verify_steps"))
+    if drafts <= 0 and verifies <= 0:
+        return {}
+    return {
+        "spec_accept_rate": accepts / drafts if drafts > 0 else 0.0,
+        "spec_accept_length": 1.0 + accepts / verifies if verifies > 0 else 0.0,
+        "spec_draft_tokens": drafts,
+    }
+
+
 def _policy_log_line(record: dict, loss: float) -> str:
     line = _log_line(record, loss)
     for key, label, spec in (
@@ -362,6 +393,8 @@ def _policy_log_line(record: dict, loss: float) -> str:
         ("value_loss", "value_loss", ".4f"),
         ("train/total_reward", "reward", ".4f"),
         ("train/explained_variance", "explained_variance", ".4f"),
+        ("rollout/spec_accept_rate", "spec_accept", ".1%"),
+        ("rollout/spec_accept_length", "spec_len", ".2f"),
     ):
         value = record.get(key)
         if value is not None:
@@ -469,8 +502,17 @@ class PolicyUpdate:
         self.metrics = PolicyMetrics(resources.critic)
 
     def extra_metrics(self, driver: Optional[StreamingDriver] = None) -> dict:
-        """The metrics only this update knows: reward, advantage, correction, driver idleness."""
-        return self.metrics.extra_metrics(driver)
+        """The metrics only this update knows: reward, advantage, correction, driver idleness.
+
+        Speculative-decoding acceptance rides here too: it is a rollout-side number the sampler
+        owns, and draining it once per logged step is what makes target/draft drift visible.
+        """
+        extra = self.metrics.extra_metrics(driver)
+        extra.update({
+            f"rollout/{key}": value
+            for key, value in _spec_decode_metrics(self.resources.sampler, self.configs.rollout).items()
+        })
+        return extra
 
     def __call__(self, rows, facts) -> None:
         state, resources, rl = self.state, self.resources, self.configs.rl

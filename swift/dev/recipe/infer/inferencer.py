@@ -323,38 +323,16 @@ class Inferencer(Recipe):
             checkpoint=(output_format == "dpo" or infer_config.resume),
             resume=infer_config.resume,
         )
-        # Rollout-token sidecar: only built when save_rollout_tokens is on. The NPZ dir sits beside
-        # the jsonl and each row embeds a path relative to output_dir, so the pair stays portable.
-        recorder = None
-        if infer_config.save_rollout_tokens:
-            if not self.output_path:
-                raise ValueError("save_rollout_tokens needs an output_path to place the NPZ sidecar beside.")
-            recorder = _RolloutRecorder(
-                self.output_path + ".rollout_tokens",
-                base_dir=os.path.dirname(self.output_path) or "output",
-                enabled=True,
-            )
-
-        if output_format == "grpo" and not self._scorers:
-            # No reward channel is a valid GRPO dump -- the group's trajectories, masks and
-            # old_logps are the corpus, and training scores/advantages them later.
-            logger.info(
-                "output_format='grpo' with no reward channel (--orm / --prm) stores each prompt's "
-                "group trajectories + rollout logps with null scores; reward is left to the "
-                "training step."
-            )
-
         # Throughput/token summary, the dev counterpart of legacy's InferStats: prompts and
         # generated tokens are counted as groups complete, then reported once at the end.
         start_time = time.perf_counter()
-        emit = {"dpo": _emit_dpo, "grpo": _emit_grpo}.get(output_format, _emit_all)
+        emit = {"dpo": _emit_dpo}.get(output_format, _emit_all)
         try:
             results, num_prompts, num_generated_tokens, drive_state = self._drive(
                 rows=rows,
                 rollout=rollout,
                 cache=cache,
                 writer=writer,
-                recorder=recorder,
                 emit=emit,
                 num_return=num_return,
                 multi_turn_enabled=multi_turn_enabled,
@@ -447,20 +425,6 @@ class Inferencer(Recipe):
                     f"num_return_sequences={num_return}: the lowest-scoring candidate becomes "
                     "the rejected response, so it cannot also be a positive."
                 )
-        elif output_format == "grpo":
-            # A GRPO dump is the group itself (trajectories, masks, rollout logps); the advantage
-            # is recomputed at train time. save_rollout_tokens forces the logprob computation --
-            # without it there are no old_logps to store.
-            if num_return < 2:
-                raise ValueError(
-                    f"output_format='grpo' needs num_return_sequences >= 2 to dump a group, got {num_return}."
-                )
-            if not infer_config.save_rollout_tokens:
-                raise ValueError(
-                    "output_format='grpo' stores each candidate's rollout logprobs "
-                    "(old_logps), which are only produced when save_rollout_tokens forces "
-                    "logprob computation. Re-run with --save_rollout_tokens true."
-                )
         if infer_config.score_ground_truth and multi_turn_enabled:
             raise ValueError(
                 "score_ground_truth cannot combine with a multi-turn rollout: the reference answer has "
@@ -484,7 +448,6 @@ class Inferencer(Recipe):
         rollout: Any,
         cache: "_CandidateCache",
         writer: Any,
-        recorder: Any,
         emit: Any,
         num_return: int,
         multi_turn_enabled: bool,
@@ -534,7 +497,6 @@ class Inferencer(Recipe):
                     candidates,
                     scores,
                     infer_config,
-                    recorder,
                     multi_turn=multi_turn_enabled,
                 )
                 results.extend(out_rows)
@@ -1061,7 +1023,6 @@ def _emit_all(
     candidates: List[Any],
     scores: Optional[List[float]],
     infer_config: "InferConfig",
-    recorder: Any = None,
     *,
     multi_turn: bool = False,
 ) -> List[Dict[str, Any]]:
@@ -1069,9 +1030,8 @@ def _emit_all(
 
     ``response`` is the first candidate and ``responses`` all of them, the shape the acc/rouge metric
     and downstream eval read. When a reward func scored the group, ``scores`` rides along per
-    candidate; with save_rollout_tokens, ``rollout_tokens`` is the per-candidate NPZ path list.
+    candidate.
     """
-    prompt_id = _prompt_key(trajectory["messages"], row)
     out: Dict[str, Any] = {key: value for key, value in row.items() if key != "messages"}
     out["response"] = _decoded(candidates[0])
     out["responses"] = [_decoded(candidate) for candidate in candidates]
@@ -1090,10 +1050,6 @@ def _emit_all(
         # A judge that returned nothing numeric scores nan; null it so the row stays
         # json-serialisable.
         out["scores"] = [None if score != score else score for score in scores]
-    if recorder is not None:
-        out["rollout_tokens"] = [
-            recorder.record(prompt_id, index, candidate) for index, candidate in enumerate(candidates)
-        ]
     return [out]
 
 
@@ -1104,7 +1060,6 @@ def _emit_dpo(
     candidates: List[Any],
     scores: Optional[List[float]],
     infer_config: "InferConfig",
-    recorder: Any = None,
     *,
     multi_turn: bool = False,
 ) -> List[Dict[str, Any]]:
@@ -1116,19 +1071,8 @@ def _emit_dpo(
     ``easy_query_threshold``) is skipped whole, then the top ``n_best_to_keep`` become positives
     paired against the lowest scorer.
     """
-    prompt_id = _prompt_key(trajectory["messages"], row)
-    keep_tokens = recorder is not None
-    record = recorder.record if keep_tokens else None
     if scores is None:
-        rows = []
-        for index, positive in enumerate(candidates):
-            token_path = record(prompt_id, index, positive) if keep_tokens else None
-            rows.append(
-                _dpo_row(
-                    row, trajectory, positive, None, ground_truth, rollout_tokens=token_path, multi_turn=multi_turn
-                )
-            )
-        return rows
+        return [_dpo_row(row, trajectory, positive, None, ground_truth, multi_turn=multi_turn) for positive in candidates]
 
     threshold = infer_config.reward_threshold
     # An unscored candidate (nan, from a judge that returned nothing numeric) can be neither a
@@ -1149,7 +1093,6 @@ def _emit_dpo(
         return []
     negative = candidates[negative_index]
     logger.debug(f"scores={[round(s, 4) for s in scores]} positives={positives} negative={negative_index}")
-    rejected_tokens = record(prompt_id, negative_index, negative) if keep_tokens else None
     rows = []
     for i in positives:
         rows.append(
@@ -1159,10 +1102,8 @@ def _emit_dpo(
                 candidates[i],
                 negative,
                 ground_truth,
-                rollout_tokens=record(prompt_id, i, candidates[i]) if keep_tokens else None,
-                reward_score=scores[i] if keep_tokens else None,
-                rejected_rollout_tokens=rejected_tokens,
-                rejected_reward_score=scores[negative_index] if keep_tokens else None,
+                reward_score=scores[i],
+                rejected_reward_score=scores[negative_index],
                 multi_turn=multi_turn,
             )
         )
@@ -1176,17 +1117,13 @@ def _dpo_row(
     negative: Optional[Any],
     ground_truth: Optional[str],
     *,
-    rollout_tokens: Optional[str] = None,
     reward_score: Optional[float] = None,
-    rejected_rollout_tokens: Optional[str] = None,
     rejected_reward_score: Optional[float] = None,
     multi_turn: bool = False,
 ) -> Dict[str, Any]:
     """Build one DPO output row while preserving complete multi-turn chosen/rejected trajectories.
 
-    The token/score fields are the save_rollout_tokens schema additions: each is written only when
-    the recorder produced it (a local backend, tokens kept), so with the feature off the row is
-    unchanged.
+    The score fields are written when a reward ranked the pair.
     """
     generated_keys = {
         "messages",
@@ -1218,57 +1155,12 @@ def _dpo_row(
     if ground_truth is not None:
         out["ground_truth"] = ground_truth
     # Group id: every row from one prompt shares it, so positives can be traced back to their group.
-    # Same media-sensitive key as the sidecar filenames (text-only rows keep md5(messages)).
     out["id"] = _prompt_key(trajectory["messages"], row)
-    if rollout_tokens is not None:
-        out["rollout_tokens"] = rollout_tokens
     if reward_score is not None:
         out["reward_score"] = reward_score
-    if rejected_rollout_tokens is not None:
-        out["rejected_rollout_tokens"] = rejected_rollout_tokens
     if rejected_reward_score is not None:
         out["rejected_reward_score"] = rejected_reward_score
     return out
-
-
-def _emit_grpo(
-    row: Dict[str, Any],
-    trajectory: Dict[str, Any],
-    ground_truth: Optional[str],
-    candidates: List[Any],
-    scores: Optional[List[float]],
-    infer_config: "InferConfig",
-    recorder: Any = None,
-    *,
-    multi_turn: bool = False,
-) -> List[Dict[str, Any]]:
-    """'grpo' format: one row per prompt holding the whole sampled group as an offline GRPO corpus.
-
-    Each candidate keeps its full ``all_messages`` trajectory (multi-turn candidates diverge at
-    their own tool calls, so none is collapsed to one response) and its rollout-token NPZ sidecar,
-    plus a stable group ``id`` and ``num_generations``. The group-relative advantage is NOT
-    computed here: the training step recomputes it from the stored rewards and logps.
-    """
-    prompt_id = _prompt_key(trajectory["messages"], row)
-    out: Dict[str, Any] = {key: value for key, value in row.items() if key != "messages"}
-    out["id"] = prompt_id
-    out["messages"] = copy.deepcopy(trajectory["messages"])
-    out["completions"] = [_decoded(candidate) for candidate in candidates]
-    out["all_messages"] = [_candidate_messages(candidate) for candidate in candidates]
-    out["num_generations"] = len(candidates)
-    if ground_truth is not None:
-        out["labels"] = ground_truth
-    if recorder is not None:
-        out["rollout_tokens"] = [
-            recorder.record(prompt_id, index, candidate) for index, candidate in enumerate(candidates)
-        ]
-    if scores is not None:
-        # A judge that returned nothing numeric scores nan; null it so the row stays
-        # json-serialisable.
-        out["scores"] = [None if score != score else score for score in scores]
-    else:
-        out["scores"] = None
-    return [out]
 
 
 def _plan_rows(rows: List[Dict[str, Any]], infer_config: "InferConfig") -> List[Dict[str, Any]]:
@@ -1321,53 +1213,6 @@ def compute_metric(results: List[Dict[str, Any]], metric: Literal["acc", "rouge"
     scorer = ExactMatch() if metric == "acc" else RougeBleu()
     scorer.accumulate(predictions=list(predictions), references=list(references))
     return scorer.calculate()
-
-
-class _RolloutRecorder:
-    """Writes one NPZ per kept candidate under ``token_dir``; a no-op when ``enabled`` is False.
-
-    ``base_dir`` is the directory the jsonl lives in, so :meth:`record` returns a path relative to
-    it -- that relative path is what gets embedded in the row, keeping the jsonl portable alongside
-    its sidecar. NPZ filenames are positionally deterministic
-    (``{prompt_id}_c{candidate_index}.npz``), so replaying a batch on resume overwrites the same
-    files instead of appending duplicates.
-    """
-
-    def __init__(self, token_dir: str, base_dir: str = "", enabled: bool = False):
-        self.token_dir = token_dir
-        self.base_dir = base_dir
-        self.enabled = enabled
-        if enabled:
-            os.makedirs(token_dir, exist_ok=True)
-
-    def record(self, prompt_id: str, candidate_index: int, candidate: Any) -> Optional[str]:
-        """Persist one candidate's rollout tokens; return the NPZ path relative to ``base_dir``.
-
-        The sidecar holds the payload every dump format shares (``input_ids`` / ``labels`` /
-        ``completion_mask`` / ``response_token_ids`` / ``rollout_logps``)
-        -- old_logps are the one thing training cannot recompute (the policy has drifted). Multimodal
-        tensors are omitted on purpose: reproducible, so training re-encodes them from the row's kept
-        media columns and messages, as an online rollout would. None when disabled or token-less.
-        """
-        if not self.enabled:
-            return None
-        input_ids = candidate.get("input_ids")
-        labels = candidate.get("labels")
-        if not input_ids or not labels:
-            return None
-        arrays = {
-            "input_ids": np.asarray(input_ids, dtype=np.int64),
-            "labels": np.asarray(labels, dtype=np.int64),
-            "response_token_ids": np.asarray(candidate.get("response_token_ids") or [], dtype=np.int64),
-            "rollout_logps": np.asarray(candidate.get("rollout_logps") or [], dtype=np.float32),
-        }
-        completion_mask = candidate.get("completion_mask")
-        if completion_mask is not None:
-            arrays["completion_mask"] = np.asarray(completion_mask, dtype=np.int8)
-        name = f"{prompt_id}_c{candidate_index}.npz"
-        abs_path = os.path.join(self.token_dir, name)
-        np.savez_compressed(abs_path, **arrays)
-        return os.path.relpath(abs_path, self.base_dir) if self.base_dir else name
 
 
 class _CandidateCache:
@@ -1505,8 +1350,8 @@ def _media_content_digest(value: Any) -> bytes:
 def _file_content_digest(path: str, mtime_ns: int, size: int) -> bytes:
     """md5 of a file's content, memoised on ``(path, mtime_ns, size)``.
 
-    ``_prompt_key`` digests the same media paths several times per row (group key, sidecar name,
-    cache lookup); the stat triple is computed by the caller, so a rewritten file misses the cache.
+    ``_prompt_key`` digests the same media paths several times per row (group id, cache lookup); the
+    stat triple is computed by the caller, so a rewritten file misses the cache.
     """
     with open(path, "rb") as f:
         return hashlib.md5(f.read()).digest()
@@ -1516,7 +1361,7 @@ def _media_fingerprint(row: Optional[Dict[str, Any]]) -> str:
     """md5 over the row's media content, or ``''`` when the row carries no media.
 
     The empty string is load-bearing: it keeps a text-only row's key byte-identical to the
-    historical md5(messages), so resume byte-offsets, GRPO group ids and candidate-cache hits for
+    historical md5(messages), so resume byte-offsets, group ids and candidate-cache hits for
     text-only corpora do not move. Columns are the canonical media inputs plus ``objects`` (the
     grounding column the template renders into the prompt), each tagged by name so the same bytes
     under a different column is a different prompt.
@@ -1535,14 +1380,14 @@ def _media_fingerprint(row: Optional[Dict[str, Any]]) -> str:
 
 
 def _prompt_key(messages: List[Dict[str, Any]], row: Optional[Dict[str, Any]] = None) -> str:
-    """The sidecar / group key of a prompt: md5(messages), made media-sensitive when media is present.
+    """The group key of a prompt: md5(messages), made media-sensitive when media is present.
 
     Messages alone do not identify a multimodal prompt: two rows can ask the same question about
-    different images. Hashing only messages gave them ONE id, so the second group's NPZ sidecars
-    overwrote the first's (rollout-token data loss). When the row carries media, a content
-    fingerprint of its media columns is folded into the key; a text-only row keeps the historical
-    md5(messages) exactly. ``row`` may be the dataset row, an output row, or the trajectory -- any
-    mapping carrying the media columns.
+    different images, and hashing only messages gave them ONE id -- so everything keyed per group
+    collided (the rollout-token sidecars that motivated the fix overwrote each other). When the row
+    carries media, a content fingerprint of its media columns is folded into the key; a text-only
+    row keeps the historical md5(messages) exactly. ``row`` may be the dataset row, an output row, or
+    the trajectory -- any mapping carrying the media columns.
     """
     key = hashlib.md5(json.dumps(messages, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
     fingerprint = _media_fingerprint(row)

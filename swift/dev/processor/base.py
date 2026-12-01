@@ -96,7 +96,12 @@ def input_processor_kwargs(template, template_config, distributed_config, model_
     them misses it.
     """
     kwargs = processor_kwargs(template)
-    kwargs["padding_free"] = template_config.padding_free
+    cp_size = processor_cp_size(distributed_config)
+    # Megatron CP rides the packed/cu_seqlens path: a dense mask would be split by twinkle (ids)
+    # and again by mcore (full mask), so the two cuts disagree. See builder/remote.py.
+    kwargs["padding_free"] = template_config.padding_free or (
+        distributed_config.backend == "megatron" and cp_size > 1
+    )
     # The collator must pad on the same side as the Template (builders/template.py forwards
     # padding_side to it), or a training-time --padding_side left reaches the Template only.
     kwargs["padding_side"] = template_config.padding_side

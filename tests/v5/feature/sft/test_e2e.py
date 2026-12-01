@@ -1424,10 +1424,11 @@ def test_run_sft_hf_sp_hybrid_dp(tmp_path, padding_free):
 def test_run_sft_megatron_mtp_end_to_end(tmp_path):
     """S13-28: joint MTP training on the megatron backend (mcore-bridge, DP=2, fp32).
 
-    mtp_num_layers=1 + enable_mtp_training builds one MTP head, feeds it on every backward'ed pass,
-    and drains the per-depth mtp_loss into the step record -- the three breaks this feature guards
-    against (heads built but never trained, no error, no mtp_loss) all fail QUIETLY, so the record
-    keys and a finite, non-zero mtp loss are the whole assertion.
+    mtp_num_layers=1 builds and trains one MTP head, feeds it on every backward'ed pass, and drains
+    the per-depth mtp_loss into the step record -- the three breaks this feature guards against
+    (heads built but never trained, no error, no mtp_loss) all fail QUIETLY, so the record keys and
+    a finite, non-zero mtp loss are the whole assertion. No enable flag: the depth IS the switch,
+    exactly as SFT has always behaved.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -1444,7 +1445,7 @@ def test_run_sft_megatron_mtp_end_to_end(tmp_path):
         # documented opt-in is set (legacy megatron_args carries the same knob). Random-init MTP
         # heads are exactly what this feature test trains -- the assertion is the joint-training
         # dynamics (finite non-zero mtp_loss), not pretrained head weights.
-        model_overrides={'mtp_num_layers': 1, 'enable_mtp_training': True,
+        model_overrides={'mtp_num_layers': 1,
                          'mtp_loss_scaling_factor': 0.2, 'mtp_allow_random_init': True,
                          'attn_impl': 'unfused'})
 
