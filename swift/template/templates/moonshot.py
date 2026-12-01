@@ -340,6 +340,8 @@ class KimiK3Template(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
+        if not self.use_chat_template:
+            return res_context_list, loss_scale_list, answer_len
         # single entry: the jinja always renders it, defaulting to `max`
         thinking_effort = self._get_thinking_effort(inputs) or 'max'
         # before all messages, but after the tool-declare message when tools are present

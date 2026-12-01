@@ -9,6 +9,8 @@ class OpenBuddyTemplate(Template):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        if not self._processor_inited:  # constructed without a processor (unit tests, late init)
+            return
         # the jinja writes the eos as text (this tokenizer splits it); resolved once, `encode` is concurrent
         ids = self._tokenize('x</s>\n')[1:]
         if ids:

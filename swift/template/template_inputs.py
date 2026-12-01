@@ -89,8 +89,8 @@ class StdTemplateInputs:
 
     margin: Optional[float] = None  # for reward modeling
     chat_template_kwargs: Dict[str, Any] = field(default_factory=dict)  # from dataset
-    #: the system message arrived as content parts (a trailing space per part is not kept)
-    system_from_parts: bool = False
+    #: the original content parts of a `system` message, when it did not arrive as a string
+    system_parts: Optional[List[Any]] = None
     extra_kwargs: Dict[str, Any] = field(default_factory=dict)
 
     mm_processor_kwargs: Dict[str, Any] = field(default_factory=dict)
@@ -131,17 +131,16 @@ class StdTemplateInputs:
         objects = inputs.get('objects') or {}
         chat_template_kwargs = inputs.get('chat_template_kwargs') or {}
 
+        system_media = None
         if messages and messages[0]['role'] == 'system':
             message = messages.pop(0)
             system = message['content']
             if system is not None and not isinstance(system, str):
                 # flatten like message content: text joins, media becomes a placeholder and an entry
                 sys_messages = [{'role': 'system', 'content': system}]
-                sys_media = StdTemplateInputs.remove_messages_media(sys_messages)
+                system_media = StdTemplateInputs.remove_messages_media(sys_messages)
+                kwargs['system_parts'] = system
                 system = sys_messages[0]['content']
-                kwargs['system_from_parts'] = True
-                for key, value in sys_media.items():
-                    inputs[key] = (inputs.get(key) or []) + value
         else:
             system = None
 
@@ -153,6 +152,8 @@ class StdTemplateInputs:
                 message['content'] = json.dumps(content, ensure_ascii=False)
 
         media_kwargs = StdTemplateInputs.remove_messages_media(messages)
+        for k, value in (system_media or {}).items():
+            media_kwargs[k] = value + media_kwargs[k]  # the system turn renders first
         for k in list(media_kwargs.keys()):
             mm_data = media_kwargs[k]
 

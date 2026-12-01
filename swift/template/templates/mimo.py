@@ -68,7 +68,11 @@ class MiMoV2Template(Template):
             response_prefix = self.response_prefix
         if response_prefix is not None:
             return response_prefix
-        if self._get_enable_thinking(inputs) is False:
+        # an explicit request or CLI value disables it; the template default keeps the plain prompt
+        enable_thinking = self._get_chat_template_arg('enable_thinking', inputs, self.jinja_enable_thinking_key)
+        if enable_thinking is None:
+            enable_thinking = self._explicit_enable_thinking
+        if enable_thinking is False:
             return self.template_meta.non_thinking_prefix
         return ''
 

@@ -83,6 +83,8 @@ class LlavaVideoHfTemplate(Template):
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
+        if not self.use_chat_template:
+            return
         # the jinja writes `ASSISTANT: ` + ' ' + content and ends each segment with a space
         for message in inputs.messages:
             content = message.get('content')

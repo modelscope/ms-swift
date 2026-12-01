@@ -273,11 +273,24 @@ class Gemma4Template(Template):
                 inputs.videos[index] = [(video_data, video_metadatas)]
             return ['<|video|>']
 
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        parts = inputs.system_parts
+        if not parts or not all(part.get('type') in (None, 'text', 'input_text') for part in parts):
+            return
+        if self.template_backend == 'swift':
+            # `text | trim + ' '` per part; the jinja gets the parts themselves below
+            inputs.system = ''.join((part.get('text') or '').strip() + ' ' for part in parts)
+        else:
+            inputs.system = parts
+
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
-        if getattr(inputs, 'system_from_parts', False) and system:
-            # the jinja renders a content-parts system as `text | trim + ' '` per part
-            system = system.rstrip() + ' '
+        if system and inputs.system_parts and '<|tool>' in system:
+            # the parts branch keeps its trailing space in front of the tool block
+            head, sep, tail = system.partition('<|tool>')
+            if not head.endswith(' '):
+                system = f'{head} {sep}{tail}'
         if self._get_enable_thinking(inputs):
             system = '<|think|>\n' + (system or '')
         return system

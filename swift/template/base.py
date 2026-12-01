@@ -127,6 +127,7 @@ class Template(ProcessorMixin):
         self.response_prefix = response_prefix
         self.template_meta: 'TemplateMeta' = template_meta
         self.use_chat_template = use_chat_template
+        self._explicit_enable_thinking = enable_thinking  # None = not specified by the caller
         if enable_thinking is None:
             enable_thinking = template_meta.default_enable_thinking
         self.enable_thinking = self._normalize_enable_thinking(enable_thinking)
@@ -1554,16 +1555,16 @@ class Template(ProcessorMixin):
         return ''
 
     @staticmethod
-    def _content_segment_count(content) -> int:
-        """A token-id list is one segment, not one segment per token."""
+    def _content_segments_of(content) -> List[Context]:
+        """Content segments: one per `str` entry, or a single token-id segment."""
         if isinstance(content, list) and not (content and isinstance(content[0], int)):
-            return len(content)
-        return 1
+            return content
+        return [content]
 
     @classmethod
     def _message_content_kinds(cls, message) -> List[str]:
         """Kind of each segment: `text`, or `tool_call` for an agent-formatted tool block."""
-        n_segments = cls._content_segment_count(message.get('content'))
+        n_segments = len(cls._content_segments_of(message.get('content')))
         kinds = message.get('_content_kinds') or []
         return kinds + ['text'] * (n_segments - len(kinds))
 
@@ -1574,9 +1575,7 @@ class Template(ProcessorMixin):
     @classmethod
     def _content_segments(cls, message) -> List[Tuple[str, Context]]:
         """`(kind, segment)` pairs in render order; a token-id list is a single segment."""
-        content = message.get('content')
-        segments = content if cls._content_segment_count(content) > 1 else [content]
-        return list(zip(cls._message_content_kinds(message), segments))
+        return list(zip(cls._message_content_kinds(message), cls._content_segments_of(message.get('content'))))
 
     def _get_request_frames(self, inputs: StdTemplateInputs) -> List[Tuple[str, Context]]:
         """Request-level frames as `(position, context)`, position in {'before_prefix', 'after_prefix'}.
@@ -1617,7 +1616,7 @@ class Template(ProcessorMixin):
         is required when the frame count differs from the segment count. `loss`/`loss_scale` are
         remapped from per-segment values; assign per-frame values after this call instead.
         """
-        n_segments = self._content_segment_count(message.get('content'))
+        n_segments = len(self._content_segments_of(message.get('content')))
         list_keys = [key for key in ('loss', 'loss_scale') if isinstance(message.get(key), list)]
         if sources is None:
             if len(frames) != n_segments:
