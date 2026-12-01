@@ -609,6 +609,7 @@ def build_ref_model(
     model_revision: Optional[str] = None,
     instance_id: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Optional[str] = None,
     template_config: Optional['TemplateConfig'] = None,
 ) -> Optional[Any]:
     """One frozen auxiliary (reference / teacher), as the BARE twinkle model (cookbook shape).
@@ -619,9 +620,10 @@ def build_ref_model(
     remote group ``name`` sized by the GIVEN ``device_mesh`` (the caller derives it from its plan
     or spec -- a None mesh is a single-rank build) and install the single frozen adapter. The
     model IS the reference -- twinkle cookbooks forward it directly (``ref_model.forward_only``);
-    ``remote_group=name`` already encodes its placement. ``model_type`` / ``model_revision`` let an
-    architecturally distinct teacher override the policy's metadata; ``instance_id`` disambiguates
-    K same-group actors (MOPD's packed teachers); ``deepspeed`` is the teacher-only engine config.
+    ``remote_group=name`` already encodes its placement. A separate checkpoint resolves its own
+    model type and revision unless the caller supplies them explicitly. ``instance_id`` disambiguates
+    K same-group actors (MOPD's packed teachers); ``deepspeed`` and ``fsdp`` select the auxiliary's
+    engine configuration.
     """
     if disable_adapter:
         if policy_model is None:
@@ -629,6 +631,18 @@ def build_ref_model(
         return policy_model
     if not model_id:
         return None
+    config = copy.copy(model_config)
+    config.model = model_id
+    if model_id not in (model_config.model, getattr(model_config, '_model_id_or_path', None)):
+        # The portable id can still identify the policy after its path has been resolved.
+        # Use the auxiliary's id for family detection and drop the policy's checkpoint metadata.
+        config._model_id_or_path = model_id
+        config.model_type = None
+        config.model_revision = None
+    if model_type is not None:
+        config.model_type = model_type
+    if model_revision is not None:
+        config.model_revision = model_revision
     if distributed_config.mode == 'remote':
         # mode='remote': the frozen auxiliary is ANOTHER served-model handle (the multi-tenant
         # server hosts the reference / teacher next to the policy). The SAME caller contract --
@@ -647,28 +661,17 @@ def build_ref_model(
                 f'{name}: --mode remote does not support frozen adapter lists ({list(adapters)!r}): a '
                 'served auxiliary carries its adapter in the server-side deployment. Bake it into '
                 'the served model, or run mode=ray.')
-        config = copy.copy(model_config)
-        config.model = model_id
-        if model_type is not None:
-            config.model_type = model_type
-        if model_revision is not None:
-            config.model_revision = model_revision
         frozen = build_remote_model(config, distributed_config)
         configure_remote_processor(frozen, template_config, model_config, distributed_config)
         return frozen
     from swift.dev.processor import InputProcessor, processor_kwargs
 
-    config = copy.copy(model_config)
-    config.model = model_id
-    if model_type is not None:
-        config.model_type = model_type
-    if model_revision is not None:
-        config.model_revision = model_revision
     dist = frozen_auxiliary_distributed_config(
         distributed_config,
         device_mesh.world_size if device_mesh else 1,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        fsdp=fsdp,
     )
     frozen = build_model(config, dist, device_mesh=device_mesh, remote_group=name, instance_id=instance_id)
     if len(adapters) > 1:
@@ -713,11 +716,12 @@ def frozen_auxiliary_distributed_config(
     *,
     parallel_spec: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Optional[str] = None,
 ) -> DistributedConfig:
     """The DistributedConfig a FROZEN auxiliary model (reference / teacher / reward) is built with.
 
-    Inherits only the run's backend identity and forces mode='ray' (RL never runs local); NOT the
-    trainer's parallel layout/deepspeed -- a forward-only auxiliary is sized by world_size alone.
+    Inherits only the run's backend identity and forces mode='ray'. The caller supplies the
+    auxiliary's world size, parallel layout and engine settings.
     """
     from swift.dev.config import DistributedConfig as _DistributedConfig
 
@@ -728,6 +732,7 @@ def frozen_auxiliary_distributed_config(
         nproc_per_node=world_size,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        fsdp=fsdp,
     )
 
 

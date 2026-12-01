@@ -391,6 +391,7 @@ def initialize_cluster(
         model_type=rl_config.teacher_model_type,
         model_revision=rl_config.teacher_model_revision,
         deepspeed=rl_config.teacher_deepspeed,
+        fsdp=rl_config.teacher_fsdp,
     )
 
     # create prm & orm here -- the shared channel resolver: one scorer worker per entry, each

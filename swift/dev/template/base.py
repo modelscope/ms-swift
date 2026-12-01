@@ -50,6 +50,7 @@ from .inputs import (
     SampleInput,
     StdTemplateInputs,
     TemplateInputs,
+    as_media_list,
     kto_sample_from_row,
     normalize_sample,
     preference_sample_from_row,
@@ -1176,9 +1177,12 @@ class Template(ProcessorMixin):
         """Replace the prompt's image refs (path / URL / ``{'bytes', 'path'}``) with PIL images, in
         place: samplers read ``multi_modal_data`` off the same trajectory list they hand to ``encode``.
         """
-        images = sample.get("images") if isinstance(sample, dict) else None
-        if not images or not self.is_multimodal:
+        if not self.is_multimodal or not isinstance(sample, dict):
             return
+        images = as_media_list(sample.get("images"))
+        if not images:
+            return
+        sample["images"] = images
         for index, image in enumerate(images):
             images[index] = self._load_image(image, True)
 

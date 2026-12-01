@@ -13,6 +13,14 @@ from .utils import Messages, Tool, get_last_user_round, messages_to_history, nor
 logger = get_logger()
 
 
+def as_media_list(media: Any) -> List[Any]:
+    if isinstance(media, list):
+        return media
+    if isinstance(media, tuple):
+        return list(media)
+    return [media] if media else []
+
+
 @dataclass
 class StdTemplateInputs:
     # only user/tool/assistant
@@ -97,11 +105,7 @@ class StdTemplateInputs:
         # media arrives either inside the messages or as row columns, never both
         for k in list(media_kwargs.keys()):
             mm_data = media_kwargs[k]
-
-            inputs_mm_data = inputs.get(k)
-            if isinstance(inputs_mm_data, str):
-                inputs_mm_data = [inputs_mm_data]
-            inputs_mm_data = (inputs_mm_data or []).copy()
+            inputs_mm_data = as_media_list(inputs.get(k))
             if mm_data:
                 assert not inputs_mm_data, f"self.{k}: {inputs_mm_data}"
             else:

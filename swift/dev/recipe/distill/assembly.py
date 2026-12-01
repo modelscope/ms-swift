@@ -362,6 +362,7 @@ def _build_teachers(
                 model_revision=rl_config.teacher_model_revision,
                 instance_id=f"teacher{index}",
                 deepspeed=rl_config.teacher_deepspeed,
+                fsdp=rl_config.teacher_fsdp,
             )
             for index, model_id in enumerate(teacher_models)
         ]
@@ -427,6 +428,7 @@ def _build_teachers(
         model_type=rl_config.teacher_model_type,
         model_revision=rl_config.teacher_model_revision,
         deepspeed=rl_config.teacher_deepspeed,
+        fsdp=rl_config.teacher_fsdp,
     )
     if offload:
         # GKD's full-vocab memory hook: keep the teacher on CPU between forwards.
