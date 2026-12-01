@@ -128,7 +128,8 @@ def _reject_unknown_kwargs(cls: Any, kwargs: Dict[str, Any], node_id: str, label
 
 
 def build_template_from(
-    tokenizer_id: str, template_kv: Optional[dict], node_id: str, model_kv: Optional[dict] = None
+    tokenizer_id: str, template_kv: Optional[dict], node_id: str, model_kv: Optional[dict] = None,
+    task_type: Optional[str] = None,
 ) -> Any:
     """The encoding rule for ONE tokenizer source: a resident real template.
 
@@ -137,8 +138,11 @@ def build_template_from(
     ``(model_or_None, processor)`` -- only the processor is consumed here.
     ``model_kv`` carries identity fields the tokenizer load also needs (a
     locally built directory is ambiguous without an explicit ``model_type``);
-    it must stay consistent with the model's own ModelConfig. A missing
-    source fails loudly by name."""
+    it must stay consistent with the model's own ModelConfig. ``task_type`` is
+    the forward task the template encodes for (``seq_cls`` / ``embedding`` /
+    ``reranker`` / ``decision`` ...): the recipes thread it from
+    ``ModelConfig.task_type``; a processor loaded without weights may not carry
+    it, so the caller states it. A missing source fails loudly by name."""
     from swift.dev.builder import build_template, load_model_processor
     model_id = str(tokenizer_id or '').strip()
     if not model_id:
@@ -153,84 +157,18 @@ def build_template_from(
     except TypeError as exc:
         raise ComponentError(f"{node_id}: {exc}") from None
     _model_or_none, processor = load_model_processor(model_config, load_model=False)
-    return build_template(template_config, processor)
+    return build_template(template_config, processor, task_type=task_type or model_config.task_type)
 
+def is_encoded(items: Any) -> bool:
+    """Whether a data payload already carries forward features rather than raw standard rows.
 
-def encode_rows(template: Any, data: Any) -> list:
-    """One batch of rows / trajectories -> native encoded features.
-
-    The native batch entry is ``batch_encode`` (list[Trajectory]). The batch
-    arrives as a row list (a twinkle DataLoader batch) or as a dict exposing
-    ``rows``. A rollout trajectory already carries its encoding (``input_ids``
-    / ``labels``) -- that IS the authority (labels already shifted, aligned
-    with ``rollout_logps``), so it is returned verbatim: re-encoding its
-    messages would rebuild the labels from scratch and count turn-boundary
-    tokens the ledger never put in the response, misaligning every token-level
-    lane downstream. Anything unrecognised fails loudly.
-
-    Paired preference rows (a ``rejected_messages`` / ``rejected_response``
-    side alongside the chosen conversation) encode into TWO standalone
-    features per row, interleaved ``[chosen_1, rejected_1, chosen_2, ...]`` --
-    the layout the DPO-family loss's even/odd split reads (the recipe's
-    PreferenceEncoder produces the same interleave). The decision is
-    DATA-driven so every encoder of the same rows -- train_step AND the
-    reference model_forward -- yields the identical 2P layout and the
-    reference logps stay aligned; a plain encode would silently drop the
-    rejected side and let the loss pair unrelated rows."""
-    items = data if isinstance(data, list) else ((data or {}).get("rows", []) if isinstance(data, dict) else [])
-    if isinstance(data, dict) and not isinstance(data.get("rows", []), list):
-        raise ComponentError(
-            'cannot encode: a dict batch must expose a row list under "rows" '
-            f'(got keys {sorted(data.keys())[:8]})')
-    # Every row is materialised by this point: both callers deref a handle-carrying batch in the
-    # session process before the call, so a non-dict item here is a stage that handed off a
-    # reference without resolving it -- not a lane this function forwards.
-    if items and not all(isinstance(item, dict) for item in items):
-        kinds = sorted({type(item).__name__ for item in items if not isinstance(item, dict)})
-        raise ComponentError(
-            "cannot encode: items are neither message rows nor trajectories "
-            f"(got {kinds}; a reference means an upstream stage handed off a stashed "
-            "payload without materialising it)"
-        )
-    if items and all(item.get("input_ids") is not None for item in items):
-        return list(items)
-    if any(item.get("input_ids") is not None for item in items):
-        failed = [item.get("error") for item in items if item.get("input_ids") is None]
-        raise ComponentError(
-            f"cannot encode: {len(failed)} of {len(items)} trajectories carry no encoding "
-            f"(a failed episode, e.g. {failed[0]!r}); re-encoding them would misalign the batch"
-        )
-    paired = [
-        item for item in items if item.get("rejected_messages") is not None or item.get("rejected_response") is not None
-    ]
-    if paired:
-        if len(paired) != len(items):
-            raise ComponentError(
-                "cannot encode: the batch mixes preference rows (with a rejected side) and plain "
-                "rows; the interleaved pair layout must stay atomic -- use a fully paired dataset"
-            )
-        from swift.dev.template.inputs import preference_sample_from_row
-
-        features: list = []
-        for row in items:
-            # encode(PreferenceSample) returns {'chosen': feature, 'rejected': feature} --
-            # each side already a standalone finalized feature (prefix stripped by the template).
-            encoded = template.encode(preference_sample_from_row(row))
-            for side in ("chosen", "rejected"):
-                feature = dict(encoded.get(side) or {})
-                feature.pop("length", None)
-                if "input_ids" not in feature:
-                    raise ComponentError(
-                        f"cannot encode: the preference row produced no {side!r} sequence; "
-                        "DPO-family losses need paired chosen/rejected data"
-                    )
-                features.append(feature)
-        return features
-    encode = getattr(template, "batch_encode", None)
-    if not callable(encode):
-        raise ComponentError(f"the template {template!r} exposes no batch_encode()")
-    result = encode(items)
-    return result if isinstance(result, list) else [result]
+    A raw row is a dict WITH a ``messages`` column (the standard-row contract every objective
+    starts from); anything else -- a feature (``input_ids`` / task-head fields), a rollout
+    trajectory (messages AND its encoded ``input_ids``) -- is the authority and is never re-encoded.
+    """
+    if not items or not isinstance(items, list):
+        return False
+    return all(isinstance(item, dict) and ('messages' not in item or item.get('input_ids') is not None) for item in items)
 
 
 class ModelComponent(ResourceComponent):
@@ -365,7 +303,8 @@ class DatasetComponent(ResourceComponent):
     def build(self, inputs: Dict[str, Any]) -> Any:
         from swift.dev.recipe.utils import prompt_rows_from_dataset
 
-        kv = {
+        kv = dict(self.params.get("dataset_config") or {})
+        kv.update({
             k: v
             for k, v in self.params.items()
             if k
@@ -381,8 +320,23 @@ class DatasetComponent(ResourceComponent):
                 "dataloader_drop_last",
                 "dataset_seed",
             }
-        }
+        })
         dataset_config = _fill(_configs().DatasetConfig, kv, self.node_id)
+        # A node loads its dataset WHOLE: the prompt-rows path never carves a train/val split (the
+        # offline recipes do that inside their own dataset build). A ratio put here would be copied
+        # into the config and then silently do nothing, so it is refused by name; a held-out set is a
+        # second dataset node whose ``dataset_config.val_dataset`` names it.
+        if not dataset_config.dataset and not dataset_config.val_dataset:
+            raise ComponentError(f'{self.node_id}: dataset is empty (set dataset, or dataset_config.val_dataset)')
+        if dataset_config.split_dataset_ratio:
+            raise ComponentError(
+                f'{self.node_id}: split_dataset_ratio does not apply to a dataset node (it loads the '
+                'dataset whole); declare the held-out rows as a separate dataset node with '
+                'dataset_config.val_dataset')
+        # Plugin datasets (a registered dataset_type / preprocessor living in a user module) load the
+        # same way the CLI's --external_plugins does: the module's @register calls run before the read.
+        from swift.dev.utils.plugin import PluginRegistry
+        PluginRegistry.load_external(self.params.get("external_plugins") or [])
         rows, prompts, extras = prompt_rows_from_dataset(dataset_config)
         self.obj = {"rows": rows, "prompts": prompts, "extras": extras, "config": dataset_config}
         return self.obj
@@ -589,14 +543,14 @@ class LossComponent(ResourceComponent):
                 )
             self.obj = _UserFormulaLoss(load_code_component(code, "loss"))
             return self.obj
-        from twinkle.loss import torch_loss_mapping
+        from swift.dev.utils.naming import resolve_loss
+        import swift.dev.loss.decision  # noqa: F401 -- registers the dev decision losses (scoring ...)
 
         kind = str(self.params.get("kind") or "cross_entropy")
-        cls = torch_loss_mapping.get(kind)
-        if cls is None:
-            raise ComponentError(
-                f"{self.node_id}: unknown loss {kind!r}; available kinds: {sorted(torch_loss_mapping)}"
-            )
+        try:
+            cls = resolve_loss(kind)
+        except NotImplementedError as exc:
+            raise ComponentError(f"{self.node_id}: unknown loss {kind!r}: {exc}") from None
         kwargs = dict(self.params.get("loss_kwargs") or {})
         # Unknown names are refused BEFORE the constructor: the GRPO family
         # swallows ``**kwargs`` silently, and a panel typo must not run on

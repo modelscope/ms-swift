@@ -133,8 +133,15 @@ def loop(monkeypatch):
 
 
 def _fit(state, driver, log):
+    def train_batch(rows, facts):
+        log.append("train")
+        # The real recipes' train_batch counts the optimizer step (StepState.record does
+        # ``global_step += 1``); without it reached_max() never fires at max_steps=1 and the
+        # loop rightly publishes again before the driver runs dry.
+        state.global_step += 1
+
     online.fit_rollout(state, driver, sampler=None, engine=None, rollout_config=SimpleNamespace(parameter_sync_step=1),
-                       colocate=False, train_batch=lambda rows, facts: log.append("train"))
+                       colocate=False, train_batch=train_batch)
 
 
 def test_a_resumed_run_applies_the_driver_state_after_the_first_publication(loop):

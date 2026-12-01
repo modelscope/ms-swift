@@ -91,8 +91,7 @@ class TestParallelism:
         declaration = copy.deepcopy(base_declaration())
         declaration['nodes'] += [
             node('policy2', 'model', {'model': 'Qwen/Qwen2.5-0.5B-Instruct', 'freeze': True}),
-            node('fwd', 'model_forward', {'tokenizer': 'Qwen/Qwen2.5-0.5B-Instruct',
-                                          'outputs': ['logps']})]
+            node('fwd', 'model_forward', {'outputs': ['logps']})]
         declaration['edges'] += [
             edge('e17', 'policy2', 'model', 'fwd', 'model'),
             edge('e18', 'driver', 'trajectory', 'fwd', 'trajectory'),

@@ -13,52 +13,24 @@ import uuid
 from typing import Any, Dict
 
 from ..component import ComponentError, StageComponent
-from ..numeric import deref
+from ..numeric import LaneRef, lane_handle
 from ..placement import NUMERIC_GROUP
-
-#: ModelOutput 的元字段：通道解析时排除，剩下的才是数据通道。
-_OUTPUT_META_KEYS = ('field_frames', 'episode_ids', 'response_token_ids', 'tokenizer_fingerprint',
-                     'model_id', 'parameter_version')
-
-
-def output_channels(value: Any) -> Dict[str, Any]:
-    """One MODEL_OUTPUT value's data channels, resolved HERE (never on the producer's side).
-
-    A port value is a whole ModelOutput (or its lazy handle); a channel is one
-    field's per-row sequence. Resolution is by name -- never by container shape.
-    """
-    value = deref(value)
-    if isinstance(value, dict):
-        return {key: item for key, item in value.items() if key not in _OUTPUT_META_KEYS}
-    return {'values': value}
-
 
 class ModelForwardStage(StageComponent):
     """model_forward: one independent forward call with an explicit field set.
 
-    The forward consumes the node-encoded rows and requests its channels
-    explicitly: ``logps`` / ``values`` come back response-framed, ``logits`` /
-    ``embeddings`` keep their full input frame -- ONE whole ModelOutput rides
-    the ``out`` port, and the forward role (ref / teacher / old / value) is
-    the consumer's business, not a payload property. The training loss and
-    optimizer are never touched (``compute_loss=False``: no probe loss is
-    installed, the explicit request is honoured by the model's own forward).
-    The input is raw data / trajectories: encoding happens HERE under the
-    node's own tokenizer param (a construction fact, not a wire)."""
+    The forward requests its channels explicitly: ``logps`` / ``values`` come back
+    response-framed, ``logits`` / ``embeddings`` keep their full input frame -- ONE whole
+    ModelOutput rides the ``out`` port as a :class:`LaneRef` (the handle plus the declared
+    channel names, so consumers pick their lane without touching the payload), and the forward
+    role (ref / teacher / old / value) is the consumer's business, not a payload property. The
+    training loss and optimizer are never touched (``compute_loss=False``: no probe loss is
+    installed, the explicit request is honoured by the model's own forward). The input is already
+    encoded (an encode node's features or a rollout trajectory): raw rows are an ``encode`` node's
+    job, and nothing is materialised here -- the batch reaches the model as the handle it arrived
+    as."""
 
     type = 'model_forward'
-
-    def _features(self, data: Any) -> Any:
-        """The input encoded under this node's own tokenizer, built once."""
-        from .resources import build_template_from, encode_rows
-        if getattr(self, '_template', None) is None:
-            self._template = build_template_from(
-                str(self.params.get('tokenizer') or ''),
-                dict(self.params.get('template_config') or {}), self.node_id,
-                model_kv=dict(self.params.get('model_config') or {}))
-        if data is None:
-            raise ComponentError(f'{self.node_id}: model_forward needs a wired trajectory input')
-        return encode_rows(self._template, data)
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
         model = inputs.get('model')
@@ -67,17 +39,10 @@ class ModelForwardStage(StageComponent):
         forward = getattr(model, 'forward_only', None)
         if not callable(forward):
             raise ComponentError(f'{self.node_id}: model exposes no forward_only()')
-        # Port-first: the wired trajectory lane is the data THIS forward scores; the positional
-        # batch is the frame SOURCE's batch. Encoding the positional one silently scores
-        # the wrong rows with no shape alarm. A handle-carrying lane is dereferenced HERE:
-        # the batch is materialised once in the session process before it is encoded.
         data = inputs.get('trajectory')
-        data = deref(data) if data is not None else batch
-        features = self._features(data)
-        if not isinstance(features, list):
-            features = [features]
-        if not features:
-            raise ComponentError(f'{self.node_id}: the encoded input is empty')
+        data = data if data is not None else batch
+        if data is None:
+            raise ComponentError(f'{self.node_id}: model_forward needs a wired trajectory input')
         raw_fields = self.params.get('outputs') or ['logps']
         fields = [str(field) for field in (raw_fields if isinstance(raw_fields, list) else [raw_fields])]
         if not fields:
@@ -108,7 +73,7 @@ class ModelForwardStage(StageComponent):
             kwargs['micro_batch_size'] = int(micro)
         if 'values' in fields:
             kwargs['task'] = 'value'
-        return {'out': forward(inputs=features, **kwargs)}
+        return {'out': LaneRef(forward(inputs=data, **kwargs), tuple(fields))}
 
 
 class PrivilegedViewStage(StageComponent):
@@ -217,8 +182,8 @@ class AdvantageStage(StageComponent):
         # The estimator resolves data at its compute boundary; only its summary is materialized here.
         new_trajs, summary = estimator(
             trajs, scores=inputs.get('score'),
-            ref_out=inputs.get('ref_out'), teacher_out=inputs.get('teacher_out'),
-            old_out=inputs.get('old_out'), value_out=inputs.get('value_out'))
+            ref_out=lane_handle(inputs.get('ref_out')), teacher_out=lane_handle(inputs.get('teacher_out')),
+            old_out=lane_handle(inputs.get('old_out')), value_out=lane_handle(inputs.get('value_out')))
         # The summary's nested scalar dicts (rollout_correction's train-vs-sampler
         # logp diagnostics) flatten to prefixed keys: the metric port carries
         # scalars only, and dropping the dict would silently hide the diagnostics.

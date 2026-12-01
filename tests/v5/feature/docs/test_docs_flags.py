@@ -14,7 +14,20 @@ ROOT = Path(__file__).resolve().parents[4]
 
 #: Retired spellings. A line may still carry one when it says the flag was removed.
 RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm', '--vllm_mode')
-_REMOVAL_NOTE = re.compile(r'已移除|[Rr]emoved|[Rr]etired|no longer|there is no')
+_REMOVAL_NOTE = re.compile(
+    r'已移除|被移除|已退役|退役|已删除|被删除|不再支持|不再提供|已废弃|废弃'
+    r'|[Rr]emoved|[Rr]etired|[Dd]eprecated|no longer|there is no')
+#: A migration note names the old spelling as a quoted token (``` `--use_vllm true` ```), never as a
+#: bare command-line argument. Only the quoted mentions are exempt; a bare flag on the same line is
+#: still being taught and must be reported.
+_QUOTED = re.compile(r'`[^`]*`')
+
+
+def _offenders_in_line(line: str):
+    """Retired spellings this line TEACHES (as opposed to names in a removal note)."""
+    if _REMOVAL_NOTE.search(line):
+        line = _QUOTED.sub('', line)
+    return [retired for retired in RETIRED if retired in line]
 
 
 def _pages():  # skip migration.mdx: it lists the old names next to their replacements by design
@@ -33,12 +46,29 @@ def test_v5_docs_do_not_teach_retired_flags():
     offenders = []
     for page in _pages():
         for lineno, line in enumerate(page.read_text(encoding='utf-8').splitlines(), 1):
-            if _REMOVAL_NOTE.search(line):
-                continue
-            for retired in RETIRED:
-                if retired in line:
-                    offenders.append(f'{page.relative_to(ROOT)}:{lineno}: {retired}')
+            for retired in _offenders_in_line(line):
+                offenders.append(f'{page.relative_to(ROOT)}:{lineno}: {retired}')
     assert not offenders, offenders
+
+
+def test_removal_note_vocabulary_does_not_hide_a_taught_flag():
+    """The note vocabulary must cover the Chinese phrasings real migration notes use, AND a note must
+    not become a blanket exemption for the whole line.
+
+    Kills: (a) a legitimate note worded 「被移除」/「已退役」/「已删除」/「不再支持」 reported as an
+    offender; (b) the opposite failure -- a line that says something was removed while ALSO teaching a
+    live v4 flag slipping through because the note exempted the entire line.
+    Reverse: drop a synonym from ``_REMOVAL_NOTE`` -> (a) red; exempt the whole line again -> (b) red.
+    """
+    for note in ('已移除', '被移除', '已退役', '已删除', '不再支持', '已废弃', 'removed', 'retired', 'no longer'):
+        line = f'> 迁移说明：`--use_vllm true`→`--rollout_sampler vllm`，`--vllm_mode` {note}。'
+        assert not _offenders_in_line(line), (note, line)
+
+    # Same note, but a BARE retired flag is still being taught on that line.
+    taught = '> `--vllm_mode` 已移除；示例：swift rollout --use_vllm true'
+    assert _offenders_in_line(taught) == ['--use_vllm'], taught
+    # And with no note at all, both bare flags are reported.
+    assert _offenders_in_line('swift rollout --use_vllm true --vllm_mode colocate') == ['--use_vllm', '--vllm_mode']
 
 
 def test_documented_replacements_exist_in_the_code():

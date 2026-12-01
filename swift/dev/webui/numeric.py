@@ -18,7 +18,8 @@ materialisation) dereference where THEY run. The components are stateless
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, Tuple, Type
+from dataclasses import dataclass
+from typing import Any, Dict, Sequence, Tuple, Type
 
 try:
     from ray import ObjectRef as _RayObjectRef, get as _ray_get
@@ -29,7 +30,10 @@ from .placement import NUMERIC_GROUP
 
 
 def _resolve(value: Any):
-    """The payload behind ``value``, or None when it is not a reference of either kind.
+    """``(is_reference, payload)``: the payload behind ``value`` when it is a reference of
+    either kind, otherwise ``value`` ITSELF (a non-reference passes through -- returning a
+    ``None`` sentinel here made ``deref``'s loop overwrite every plain or freshly resolved
+    container with ``None``).
 
     Two reference kinds reach this module: a ``ray.ObjectRef`` (what ``ray.put`` and a stash channel
     hand out -- it carries NO ``result`` attribute, so it resolves through ``ray.get``) and a
@@ -39,7 +43,72 @@ def _resolve(value: Any):
         return True, _ray_get(value)
     if not isinstance(value, (list, tuple, dict)) and hasattr(value, "result"):
         return True, value.result()
-    return False, None
+    # Not a reference: the value itself is the payload (``deref`` passes plain values through).
+    return False, value
+
+
+@dataclass(frozen=True)
+class LaneRef:
+    """A MODEL_OUTPUT port value: the producer's whole-output handle plus its channel names.
+
+    The channel names are the producing forward's declared ``outputs`` -- metadata, known without
+    touching the payload -- so a consumer picks its lane (``logps`` / ``logits``) by NAME and hands
+    the selected handle on to its own remote call, where the dispatch layer resolves it on the
+    worker. ``get`` on a lazy handle is a remote projection (one small task on a worker, never a
+    collect in the session); on a plain ModelOutput (local mode) it is a dict lookup.
+    """
+
+    handle: Any
+    channels: Tuple[str, ...]
+
+    def get(self, channel: str) -> Any:
+        if channel not in self.channels:
+            raise KeyError(f'{channel!r} is not among the forward outputs {list(self.channels)}')
+        return self.handle[channel]
+
+
+def lane_handle(value: Any) -> Any:
+    """The bare whole-output handle behind a MODEL_OUTPUT port value (pass-through otherwise).
+
+    For twinkle signal components that read the whole ModelOutput themselves (the advantage
+    estimator's ``ref_out`` lanes)."""
+    return value.handle if isinstance(value, LaneRef) else value
+
+
+def lane_rows(value: Any, channels: Sequence[str], node_id: str, what: str) -> Any:
+    """One MODEL_OUTPUT lane's bare row sequence under the first channel present.
+
+    ``channels`` is the consumer's preference order (the teacher binds ``logits`` before
+    ``logps``). Nothing is materialised: a LaneRef selects by its declared names, a plain
+    ModelOutput (local mode) by its keys, and a bare row sequence passes through.
+    """
+    if isinstance(value, LaneRef):
+        for channel in channels:
+            if channel in value.channels:
+                return value.get(channel)
+        raise ValueError(
+            f'{node_id}: {what} must carry one of {list(channels)}; the forward produced {list(value.channels)}')
+    if isinstance(value, dict):
+        for channel in channels:
+            if channel in value:
+                return value[channel]
+        raise ValueError(f'{node_id}: {what} must carry one of {list(channels)}; got {sorted(value)}')
+    return value
+
+
+def is_lazy(value: Any) -> bool:
+    """Whether ``value`` is a pending remote result (resolved by the consumer's worker, never HERE)."""
+    return hasattr(value, 'result') and hasattr(value, 'done')
+
+
+def numeric_group(component: Any) -> Any:
+    """Where a stage's worker-side body runs: the numeric group under ray, in-process when served.
+
+    A ray session declares the CPU group the numeric components are placed on; a served-model
+    session has no such group and runs the body in the session process -- that session may carry
+    data, the ray driver may not.
+    """
+    return None if getattr(component, 'remote_target', None) is not None else NUMERIC_GROUP
 
 
 def deref(value: Any) -> Any:
@@ -50,6 +119,8 @@ def deref(value: Any) -> Any:
     while a reference is left, then descends into the containers it produced. A plain value list has
     no reference members and passes through unchanged.
     """
+    if isinstance(value, LaneRef):
+        value = value.handle
     is_ref, value = _resolve(value)
     while is_ref:
         is_ref, value = _resolve(value)

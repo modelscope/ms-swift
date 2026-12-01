@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ..component import ComponentError, IteratorComponent, StageComponent, slot_values
+from ..numeric import lane_handle
 
 #: The RLConfig fields the streaming driver reads -- the same two the recipes hand their rollout
 #: (``num_generations`` sizes a group, ``max_completion_length`` caps the sampling budget). Every
@@ -31,7 +32,11 @@ class DataloaderComponent(IteratorComponent):
     iterates the full training rows (the supervised side's input). Both are
     the same resident dataset resource, one loader per face. ``shuffle`` and
     ``drop_last`` are the loader's own; the prompts face keeps its partial
-    tail batch (a dropped batch would be dropped prompts)."""
+    tail batch (a dropped batch would be dropped prompts). ``num_epochs``
+    (rows face only) re-iterates the loader once the pass is exhausted, calling
+    ``set_epoch`` first so a shuffled order changes per pass -- the recipe's
+    ``num_train_epochs``. The prompts face stays single-pass (the driver owns
+    its own epochs)."""
 
     type = 'dataloader'
 
@@ -49,6 +54,10 @@ class DataloaderComponent(IteratorComponent):
             raise ComponentError(
                 f'{self.node_id}: drop_last applies to source=rows; the prompts face keeps its partial '
                 'tail batch so no prompt is dropped')
+        self._epochs = float(self.params.get('num_epochs', 1.0) or 1.0)
+        self._epoch = 1
+        if self._epochs != 1.0 and face != 'rows':
+            raise ComponentError(f"{self.node_id}: num_epochs applies to source=rows; the prompts face is single-pass")
         if face == 'rows':
             from twinkle.dataset import Dataset, DatasetMeta
             from twinkle.dataloader import DataLoader
@@ -75,7 +84,18 @@ class DataloaderComponent(IteratorComponent):
         self._current: Optional[Any] = None
 
     def take_batch(self) -> Any:
-        batch = next(self._iterator)
+        try:
+            batch = next(self._iterator)
+        except StopIteration:
+            if self._epoch >= self._epochs:
+                raise
+            # Another pass over the rows: the loader re-reads in the next epoch's order.
+            self._epoch += 1
+            set_epoch = getattr(self.obj, 'set_epoch', None)
+            if callable(set_epoch):
+                set_epoch(self._epoch - 1)
+            self._iterator = iter(self.obj)
+            batch = next(self._iterator)
         # The batch port projects the LAST delivered batch (the same live-view
         # contract the streaming driver's trajectory lane follows), so consumers
         # wired to it read batch data, not the resident loader object.
@@ -531,7 +551,7 @@ class SelectStage(StageComponent):
             samples, mode=str(self.params.get('select') or 'threshold'),
             num_generations=int(self.params.get('num_generations') or 8),
             top_k=int(self.params.get('top_k') or 1), threshold=float(self.params.get('threshold') or 0.0),
-            signals=tuple(inputs.get('signals') or ()), scores=inputs.get('score'))
+            signals=tuple(lane_handle(item) for item in (inputs.get('signals') or ())), scores=inputs.get('score'))
         output = {'batch': rows, 'score': scores, 'metric': metric}
         if inputs.get('signals'):
             output['signals'] = signals

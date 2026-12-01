@@ -59,9 +59,13 @@ Challenger 组件带三条护栏：生成组件不得读取评测集目录；新
 
 ## 🖱️ 拖拽编排
 
-编排页是 swift.dev 组件面之上的画布。节点来自与代码 API 同一份注册表（30 个组件，20 个通道）：模型，数据集，采样器，rollout，loss，scorer，advantage，train_step，weight_sync，checkpoint，merge，quantize，deploy，eval 等；端口按数据类型校验，非法连线在编辑期被拒。资源变量（模型，采样器）默认经作用域隐式传递，只有数据流线与必要的顺序线需要显式连接。
+编排页是 swift.dev 组件面之上的画布。节点来自与代码 API 同一份注册表（33 个组件，20 个通道）：模型，数据集，dataloader，encode，采样器，rollout，loss，scorer，advantage，model_forward，train_step，weight_sync，checkpoint，merge，quantize，deploy，eval 等；端口按数据类型校验，非法连线在编辑期被拒。资源变量（模型，采样器）默认经作用域隐式传递，只有数据流线与必要的顺序线需要显式连接。
 
-预设画布覆盖 GRPO（LoRA，全参，同步批式三种形态），PPO，RFT，OPSD，SFT（LoRA 与全参），DPO，以及试探性的 RSI 自博弈，TCPO 与 PSC；新建时选预设再改参数，不从零画。画布产出的配置与表单产出的相同，每次运行有独立目录与定义快照，运行结果在输出预览面板按需读取。
+新建编排时先选训练类型（LoRA 或全参）再选脚手架：GRPO，PPO，RFT，OPSD，RSI 自博弈，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision（JEV）。同一脚手架按训练类型生成两种拓扑：LoRA 全图只有一个模型节点，参考模型与自教师就是策略自身（参考前向关掉 adapter），产物经 merge 折进底座；全参的参考是独立冻结模型节点（PPO 另加 EMA 参考），checkpoint 导出即产物。
+
+离线算法（SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision）的数据一律经 `encode` 节点：`format` 参数显式声明数据格式（`conversation`，`preference_pairs`，`kto`，`seq_cls`，`embedding`，`reranker`，`decision`，见[自定义数据集](../interfaces/custom-dataset.mdx)），编出的特征批同时喂训练步与前向，参考模型的 logps 由此与训练步读同一份交错布局。KTO 另出 mismatched KL 批与逐行 label，`kl_estimate` 节点把策略与参考在 KL 批上的两路 logps 相减得到 z_KL 参考点。`dataloader` 的 `num_epochs` 控制离线训练轮数。同一循环内采样温度必须与 train_step / model_forward 的 `temperature` 同值，不一致在提交期被拒。画布产出的配置与表单产出的相同，每次运行有独立目录与定义快照，运行结果在输出预览面板按需读取。
+
+编码只有一个入口：`train_step` 与 `model_forward` 的数据口只收已编码输入（`encode` 节点的 features，或 rollout 交付的轨迹），不再持有 tokenizer 参数；原始行直接接入会在节点上被拒并指向 encode 节点，旧编排升级时同样提示补接。ray 模式下 session（driver）不搬运前向载荷：`model_forward` 的输出口交付的是句柄加 `outputs` 声明的通道名，`train_step` 按通道名选 lane 后把句柄原样交给模型 worker 解析（微批切分也是一次远端投影），`encode` 的 tokenize 与 `kl_estimate` 的 logps 相减都在 numeric 组的 worker 上执行，session 只收回特征行引用与 z_KL 标量。served（twinkle-server）模式没有 numeric 组，这些工作在 session 进程内完成。
 
 运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（twinkle-server 地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 

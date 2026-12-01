@@ -349,7 +349,7 @@ class Inferencer(Recipe):
         start_time = time.perf_counter()
         emit = {"dpo": _emit_dpo, "grpo": _emit_grpo}.get(output_format, _emit_all)
         try:
-            results, num_prompts, num_generated_tokens = self._drive(
+            results, num_prompts, num_generated_tokens, drive_state = self._drive(
                 rows=rows,
                 rollout=rollout,
                 cache=cache,
@@ -390,11 +390,35 @@ class Inferencer(Recipe):
         # resume) are not owed an answer.
         owed = len(rows) - max(0, getattr(writer, "_resume_from", -1))
         if num_prompts == 0 and owed > 0:
-            raise RuntimeError(
-                f"run_infer produced no result: none of the {owed} prompt(s) it owed an answer to was "
-                "answered (see the 'episode ... skipped' warnings above). Check the sampler / "
-                f"infer_url and the dataset. Stats: {stats}"
-            )
+            raise RuntimeError(_no_answer_message(owed, stats, drive_state))
+        # ``owed`` counts the dataset's rows, ``num_prompts`` only the rows this rank wrote: under a
+        # multi-rank torchrun launch the loader shards the rows across ranks, so their difference is
+        # "dropped" on a single-rank run only.
+        from twinkle.utils import Platform
+
+        if 0 < num_prompts < owed and Platform.get_world_size() == 1:
+            # A PARTIAL shortfall is the same silent degradation as the zero-result case, one prompt
+            # at a time: the run wrote fewer rows than it owed and still exited 0 with nothing said.
+            # Name it, and say how many of the missing rows arrived with an empty answer -- the rest
+            # never reached the writer (a failed episode, or the sampler dropped them).
+            missing = owed - num_prompts
+            unreached = missing - drive_state.get("empty_answer_groups", 0)
+            thinking = drive_state.get("thinking_only_groups", 0)
+            detail = (
+                f"{thinking} of them completed generation with the whole response inside an OPEN "
+                "thinking block (non-empty reasoning_content, empty final answer): a thinking-first "
+                "template spends a small max_new_tokens budget entirely on reasoning. Raise "
+                "max_new_tokens or disable thinking (--enable_thinking false) to answer them."
+                if thinking else
+                "Their groups completed generation but the final answer decoded empty; see the "
+                "sampler / infer_url and the dataset.")
+            if unreached > 0:
+                detail += (
+                    f" {unreached} of them never reached the writer (a failed episode, or the sampler "
+                    "dropped them): see the 'episode ... skipped' warnings and the sampler log.")
+            logger.warning(
+                "run_infer answered %d of the %d prompt(s) it owed; %d were dropped. %s",
+                num_prompts, owed, missing, detail)
         if infer_config.metric:
             if output_format != "all":
                 logger.warning(
@@ -464,14 +488,15 @@ class Inferencer(Recipe):
         emit: Any,
         num_return: int,
         multi_turn_enabled: bool,
-    ) -> Tuple[List[Dict[str, Any]], int, int]:
+    ) -> Tuple[List[Dict[str, Any]], int, int, Dict[str, int]]:
         """Emit every prompt's candidate group: cached ones first, the rest streamed through a driver.
 
         The driver (no checkpoint manager: the weights never change) runs each prompt's
         ``num_return`` episodes and hands the group out as soon as it completes; groups are emitted
         in DRAW order, so the checkpoint's count equals the prompts consumed and a resume skips
         exactly the emitted prefix. torchrun drives one shard per rank (gather merges), ray one
-        process. Returns ``(rows, prompts emitted, generated tokens)``.
+        process. Returns ``(rows, prompts emitted, generated tokens, state)``; ``state`` carries the
+        empty-answer counters the zero-result diagnosis reads (see ``_no_answer_message``).
         """
         from swift.dev.builder import build_prompt_dataloader, split_prompt_and_reference
         from swift.dev.builder.streaming import build_streaming_driver
@@ -482,14 +507,22 @@ class Inferencer(Recipe):
         # Resume point: the count of prompts a prior run already wrote (its checkpoint), or 0 for a
         # fresh run (no checkpoint writer, or no state file).
         resume_from = max(0, getattr(writer, "_resume_from", -1))
-        state = {"prompts": 0, "tokens": 0, "processed": 0}
+        state = {"prompts": 0, "tokens": 0, "processed": 0, "empty_answer_groups": 0, "thinking_only_groups": 0}
         # Split once: the trajectory is what the sampler generates from, the reference is emit's
         # label anchor.
         trajectories, ground_truths = split_prompt_and_reference(rows, self.template_config)
 
         def emit_group(index: Optional[int], candidates: List[Dict[str, Any]]) -> None:
             out_rows: List[Dict[str, Any]] = []
-            candidates = [candidate for candidate in candidates if _decoded(candidate)]
+            answered = [candidate for candidate in candidates if _decoded(candidate)]
+            if index is not None and candidates and not answered:
+                # The group ARRIVED (no episode failed) but every final answer decoded empty.
+                # Remember why, so the zero-result fatal can name the real cause instead of
+                # pointing at 'episode ... skipped' warnings that were never emitted (F6).
+                state["empty_answer_groups"] += 1
+                if any(_last_assistant_reasoning(candidate) for candidate in candidates):
+                    state["thinking_only_groups"] += 1
+            candidates = answered
             if index is not None and candidates:
                 state["prompts"] += 1
                 state["tokens"] += sum(len(candidate.get("response_token_ids") or []) for candidate in candidates)
@@ -528,7 +561,7 @@ class Inferencer(Recipe):
         state["processed"] += min(draw_skip, len(to_sample))
         pending = to_sample[draw_skip:]
         if not pending:
-            return results, state["prompts"], state["tokens"]
+            return results, state["prompts"], state["tokens"], state
         if rollout is None:
             raise ValueError("sampler='no' requires cache_files to cover every input prompt.")
         # Per-prompt side inputs: the dataset row's non-message columns merged with the
@@ -585,7 +618,7 @@ class Inferencer(Recipe):
         for ordinal in range(next_ordinal, max(done, default=next_ordinal - 1) + 1):
             group = done.get(ordinal)
             emit_group(row_index(group) if group else None, group or [])
-        return results, state["prompts"], state["tokens"]
+        return results, state["prompts"], state["tokens"], state
 
     def _forward_pass(self, task_type: str) -> List[Dict[str, Any]]:
         """The non-sampling path: one forward pass over the rows, one plain value per row.
@@ -964,6 +997,56 @@ def _decoded(candidate: Dict[str, Any]) -> str:
     from twinkle.data_format import last_assistant_text
 
     return last_assistant_text(candidate)
+
+
+def _last_assistant_reasoning(candidate: Dict[str, Any]) -> str:
+    """The candidate's last assistant turn's reasoning (thinking) text, '' when absent.
+
+    The rollout's decode splits an assistant turn into ``reasoning_content`` + ``content``; a
+    generation that stopped inside an open think block leaves non-empty reasoning and an empty
+    answer — the signature of a thinking-first template whose whole token budget went to reasoning.
+    """
+    for message in reversed(candidate.get("messages") or []):
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            reasoning = message.get("reasoning_content")
+            return reasoning if isinstance(reasoning, str) else ""
+    return ""
+
+
+def _no_answer_message(owed: int, stats: Dict[str, Any], state: Dict[str, Any]) -> str:
+    """The zero-result fatal's text, branched on what actually happened (F6).
+
+    The old single text always blamed the sampler and pointed at 'episode ... skipped' warnings.
+    When every episode COMPLETED but the answer decoded empty (a thinking-first template can spend
+    the entire ``max_new_tokens`` budget inside an open think block), no episode failed and no such
+    warning exists: that text sent users debugging a healthy sampler. The budget is never raised
+    silently — the run still fails; only the diagnosis changes. The shared prefix is kept verbatim
+    so the count-naming contract (tests/v5/infer/test_zero_result_criterion.py) holds in every branch.
+    """
+    base = f"run_infer produced no result: none of the {owed} prompt(s) it owed an answer to was answered."
+    thinking_groups = state.get("thinking_only_groups", 0)
+    empty_groups = state.get("empty_answer_groups", 0)
+    if thinking_groups:
+        return (
+            f"{base} {thinking_groups} group(s) completed generation with no episode failure, but the "
+            "whole response stayed inside an OPEN thinking block (non-empty reasoning_content, empty "
+            "final answer). A thinking-first template emits reasoning before the answer: a small "
+            "max_new_tokens budget is consumed entirely by the think block, so no answer text is ever "
+            "reached. Raise max_new_tokens or disable thinking (--enable_thinking false) and re-run. "
+            f"Stats: {stats}"
+        )
+    if empty_groups:
+        return (
+            f"{base} {empty_groups} group(s) arrived with candidates whose final assistant answer "
+            "decoded empty (no episode failed). Freshly generated rows can hit this when the template's "
+            "thinking/answer split finds no answer text (e.g. the budget ended inside a think block); "
+            "cached rows may simply carry empty answers. Check max_new_tokens, the template, and the "
+            f"dataset / cache_files. Stats: {stats}"
+        )
+    return (
+        f"{base} (see the 'episode ... skipped' warnings above). Check the sampler / "
+        f"infer_url and the dataset. Stats: {stats}"
+    )
 
 
 def _candidate_messages(candidate: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -1868,4 +1951,6 @@ def _generative_reranker_token_ids(tokenizer: Any) -> Tuple[int, int]:
 def _tokenizer_of(processor: Any) -> Any:
     """A tokenizer from whatever ``load_model_processor`` returned (a tokenizer, or a processor
     wrapping one)."""
-    return getattr(processor, "tokenizer", processor)
+    from swift.dev.template.processor import unwrap_tokenizer
+
+    return unwrap_tokenizer(processor)

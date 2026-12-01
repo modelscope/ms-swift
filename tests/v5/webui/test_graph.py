@@ -43,8 +43,7 @@ class TestKindMatrix:
         # mismatch on a TRAJ input must be refused naming both kinds -- is therefore driven with the
         # METRIC summary, which is the port that still exists and still must not be accepted as sample data.
         declaration = base_declaration()
-        declaration['nodes'].append(node('fwd', 'model_forward',
-                                         {'tokenizer': MODEL_ID, 'outputs': ['logps']}))
+        declaration['nodes'].append(node('fwd', 'model_forward', {'outputs': ['logps']}))
         declaration['edges'].append(edge('er', 'score', 'metric', 'fwd', 'trajectory'))
         message = str(refusal(declaration))
         assert 'er' in message and 'METRIC' in message
@@ -184,3 +183,98 @@ class TestScopeResolution:
         declaration['edges'].append(edge('xck', 'train', 'step', 'ckpt', 'step'))
         graph = Graph.from_declaration(declaration)
         assert graph.scope_of('ckpt') == {'model': ('policy', 'model')}
+
+
+def _with_params(declaration, node_id, **params):
+    declaration = copy.deepcopy(declaration)
+    next(n for n in declaration['nodes'] if n['id'] == node_id)['params'].update(params)
+    return declaration
+
+
+class TestTemperatureConsistency:
+    """Within one loop the sampling temperature and the train / forward temperatures are one value.
+
+    The recipes read ``sampling_params.temperature`` for the forward logps; on the canvas the two
+    are separate parameters, and a mismatch computes ratios and ref_logps at the wrong temperature
+    without a word. The validator names the offending nodes; a graph that never states a sampling
+    temperature (engine default) is not compared.
+    """
+
+    def test_mismatch_is_refused_naming_both_sides(self):
+        declaration = _with_params(base_declaration(), 'driver', generation_config={'temperature': 0.8})
+        error = refusal(declaration)
+        message = str(error)
+        assert '温度不一致' in message
+        assert 'driver 采样 0.8' in message
+        assert 'train 1.0' in message and 'fwd_q 1.0' in message  # the train step and the forward both drift
+
+    def test_equal_temperatures_build(self):
+        declaration = _with_params(base_declaration(), 'driver', generation_config={'temperature': 0.8})
+        for node_id in ('train', 'fwd_q', 'train_q'):
+            declaration = _with_params(declaration, node_id, temperature=0.8)
+        Graph.from_declaration(declaration)  # raises on mismatch
+
+    def test_only_the_sampled_loop_is_compared(self):
+        # train_q sits in the question loop (no sampler there): its default temperature is fine.
+        declaration = _with_params(base_declaration(), 'driver', generation_config={'temperature': 0.8})
+        for node_id in ('train', 'fwd_q'):
+            declaration = _with_params(declaration, node_id, temperature=0.8)
+        Graph.from_declaration(declaration)
+
+    def test_no_sampling_temperature_configured_is_not_compared(self):
+        declaration = _with_params(base_declaration(), 'train', temperature=0.3)
+        Graph.from_declaration(declaration)
+
+    def test_only_logps_forwards_are_compared(self):
+        # The recipes pass the temperature to ``output_fields=("logps",)`` forwards alone; a values
+        # forward (the PPO critic) has no temperature to keep equal.
+        declaration = _with_params(base_declaration(), 'driver', generation_config={'temperature': 0.8})
+        declaration = _with_params(declaration, 'train', temperature=0.8)
+        declaration = _with_params(declaration, 'fwd_q', outputs=['values'])
+        Graph.from_declaration(declaration)
+
+    def test_sampling_config_without_a_temperature_is_not_compared(self):
+        declaration = _with_params(base_declaration(), 'driver', generation_config={'max_completion_length': 512})
+        declaration = _with_params(declaration, 'train', temperature=0.3)
+        Graph.from_declaration(declaration)
+
+
+def _paired_declaration(micro_batch_size):
+    """The offline preference loop: dataset -> dataloader -> encode(preference_pairs) -> train_step."""
+    nodes = [
+        node('ds', 'dataset', {'dataset': ['org/preference-pairs#8']}),
+        node('loader', 'dataloader'),
+        node('enc', 'encode', {'tokenizer': MODEL_ID, 'format': 'preference_pairs'}),
+        node('policy', 'model', {'model': MODEL_ID}),
+        node('loss_n', 'loss', {'kind': 'dpo'}),
+        node('train', 'train_step', {'micro_batch_size': micro_batch_size}),
+    ]
+    edges = [
+        edge('e1', 'ds', 'data', 'loader', 'data'), edge('e2', 'loader', 'batch', 'enc', 'batch'),
+        edge('e3', 'enc', 'features', 'train', 'batch'), edge('e4', 'policy', 'model', 'train', 'model'),
+        edge('e5', 'loss_n', 'loss', 'train', 'loss'), edge('e6', 'train', 'then', 'loader', 'after'),
+    ]
+    frames = [{'id': 'loop', 'name': 'train', 'members': ['loader', 'enc', 'train'], 'sources': ['loader'],
+               'consumers': ['enc', 'train'], 'budget_owner': 'train', 'feedback': ['e6']}]
+    return {'version': REGISTRY_VERSION, 'workflow_id': 'paired', 'resource': {'mode': 'local', 'cards': [0]},
+            'nodes': nodes, 'edges': edges, 'frames': frames}
+
+
+class TestPairedMicroBatch:
+    """encode(format=preference_pairs) doubles every record; the loss splits each micro-batch even/odd."""
+
+    def test_even_micro_batch_builds(self):
+        Graph.from_declaration(_paired_declaration(4))
+
+    @pytest.mark.parametrize('micro', [1, 3])
+    def test_odd_micro_batch_is_refused_by_name(self, micro):
+        # Kills: the default micro_batch_size=1 reaching DPOLoss's `batch_size % 2 == 0` assert at
+        # the first step. Reverse: drop the rule -> Graph builds and the assertion is the only guard.
+        error = refusal(_paired_declaration(micro))
+        message = str(error)
+        assert 'train.micro_batch_size=' + str(micro) in message and 'preference_pairs' in message
+
+    def test_other_formats_are_not_constrained(self):
+        declaration = _paired_declaration(1)
+        declaration['nodes'][2]['params']['format'] = 'kto'
+        Graph.from_declaration(declaration)  # KTO is unpaired: one sequence per record

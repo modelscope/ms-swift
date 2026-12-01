@@ -115,6 +115,8 @@ class Graph:
         # 组宽一致性（同 frame 内上游与消费节点的 num_generations）紧跟帧校验：
         # 它是帧内算法分组的语义约束，不一致时点名拒绝而非留给估计阶段爆炸。
         self._validate_group_width()
+        self._validate_paired_micro_batch()
+        self._validate_temperature()
         self._ordered = self._order()
         self._validate_feedback()
 
@@ -512,6 +514,86 @@ class Graph:
                         '组宽参数必须同值（改上游时同步改消费侧）')
                 if seen is None:
                     seen = (member, value)
+
+    def _validate_paired_micro_batch(self) -> None:
+        """encode(format=preference_pairs) 下游 train_step 的 micro_batch_size 必须是偶数。
+
+        配对格式把每条记录编成 chosen/rejected 两条序列，偏好损失按偶奇拆分并要求每个微批
+        成对；micro_batch_size 按序列计，缺省 1 会在第一步撞上损失的偶数断言。这里在提交期
+        点名拒绝，并顺着 batch 边找消费它的训练步（中间可经过 select 等透传批的 stage）。
+        """
+        for node in self.nodes:
+            descriptor = self.descriptor(node.id)
+            if descriptor.type != 'encode':
+                continue
+            fmt = node.params.get('format', 'conversation')
+            if fmt != 'preference_pairs':
+                continue
+            pending, seen = [node.id], {node.id}
+            while pending:
+                current = pending.pop()
+                for edge in self.outgoing(current):
+                    target = self.descriptor(edge.target)
+                    if edge.target in seen or target.type == 'model_forward':
+                        continue
+                    if target.type == 'train_step':
+                        spec = next(p for p in target.params if p.name == 'micro_batch_size')
+                        micro = int(self._nodes[edge.target].params.get('micro_batch_size', spec.default))
+                        if micro % 2:
+                            raise GraphValidationError(
+                                f'{edge.target}.micro_batch_size={micro}: 偏好对训练的微批按序列计，必须为偶数'
+                                f'（{node.id} 的 format=preference_pairs 每条记录编成 chosen/rejected 两条）')
+                        continue
+                    seen.add(edge.target)
+                    pending.append(edge.target)
+
+    def _validate_temperature(self) -> None:
+        """同环内采样温度与读 logps 的训练/前向温度必须同值。
+
+        recipe 里前向 logps 直接用 ``sampling_params.temperature``；画布上采样配置（driver / generate 的
+        generation_config）与 train_step / model_forward 的 temperature 是各自独立的参数，填两次就会漂，
+        而不一致时 ratio 与 ref_logps 都在错误的温度下计算且不报错。这里在提交期点名拒绝；未显式配置
+        采样温度的图（沿用引擎默认）不参与比较。
+        """
+        def sampling_temperature(node_id: str) -> Optional[float]:
+            descriptor = self.descriptor(node_id)
+            if descriptor.type not in ('streaming_driver', 'generate'):
+                return None
+            cfg = self._nodes[node_id].params.get('generation_config')
+            value = cfg.get('temperature') if isinstance(cfg, dict) else None
+            return float(value) if value is not None else None
+
+        for frame in self.frames:
+            sampled = [(m, sampling_temperature(m)) for m in frame.members]
+            sampled = [(m, t) for m, t in sampled if t is not None]
+            if not sampled:
+                continue
+            source, expected = sampled[0]
+            # Only the logps-reading forwards are scaled by the temperature (the recipes pass it to
+            # ``output_fields=("logps",)`` alone); a values / logits forward has nothing to compare.
+            compared = sampled[1:] + [
+                (m, self._param_float(m, 'temperature')) for m in frame.members
+                if self.descriptor(m).type == 'train_step' or (
+                    self.descriptor(m).type == 'model_forward'
+                    and 'logps' in (self._nodes[m].params.get('outputs') or ('logps', )))
+            ]
+            drifted = [f'{node_id} {value}' for node_id, value in compared
+                       if value is not None and abs(value - expected) > 1e-9]
+            if drifted:
+                raise GraphValidationError(
+                    f'frame {frame.id}: 温度不一致（{source} 采样 {expected} vs ' + '、'.join(drifted) + '）；'
+                    '前向 logps 与损失按采样温度读取，train_step / model_forward 的 temperature 必须同值')
+
+    def _param_float(self, node_id: str, name: str) -> Optional[float]:
+        descriptor = self.descriptor(node_id)
+        spec = next((p for p in descriptor.params if p.name == name), None)
+        if spec is None:
+            return None
+        raw = self._nodes[node_id].params.get(name, spec.default)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
 
     def _validate_feedback(self) -> None:
         for edge_id in self._feedback_edge_ids:
@@ -1013,6 +1095,8 @@ class GraphUpgrade:
                 edge[side] = self._V6_PORT_RENAMES[old_name]
                 self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': old_name,
                                      'to': edge[side]})
+        for node in self.candidate['nodes']:
+            self._retire_encoder_params(node, check_wires=True)
         self.candidate['version'] = 6
 
     def _upgrade_v4_to_v5(self) -> None:
@@ -1055,6 +1139,7 @@ class GraphUpgrade:
                 self._issue(node['id'],
                             'reduce 无默认画布等价：观测归约并入 metric 摘要；自定义归约改写为 code_component 后重连')
                 continue
+            self._retire_encoder_params(node, check_wires=True)
             descriptor = REGISTRY.get(node['type'])
             if descriptor is None:
                 self._issue(node['id'], f'未知类型 {node["type"]!r}，需要 v5 契约下的真实节点')
@@ -1064,6 +1149,33 @@ class GraphUpgrade:
                 if key not in declared:
                     self._issue(f'{node["id"]}.{key}', '旧参数没有确定的新构造字段，不静默删除')
         self.candidate['version'] = 5
+
+    def _retire_encoder_params(self, node: dict, check_wires: bool) -> None:
+        """model_forward / train_step no longer encode: the ``encode`` node does.
+
+        Their old ``tokenizer`` / ``template_config`` only mattered for raw rows. The knobs are
+        retired as soon as a pass meets them (an undeclared knob would otherwise read as
+        'undetermined'); whether a raw-row wire needs an encode node is judged only once the
+        edges carry current port names (``check_wires``), and the upgrade says so instead of
+        silently dropping the knobs and letting the first step fail.
+        """
+        if node['type'] not in ('model_forward', 'train_step'):
+            return
+        params = node.setdefault('params', {})
+        dropped = [key for key in ('tokenizer', 'template_config') if params.pop(key, None) is not None]
+        dropped = dropped or node.pop('_retired_encoder', None)
+        if not dropped:
+            return
+        if not check_wires:
+            node['_retired_encoder'] = dropped
+            return
+        data_port = 'batch' if node['type'] == 'train_step' else 'trajectory'
+        if any(edge['target'] == node['id'] and edge['target_port'] == data_port
+               and self._nodes().get(edge['source'], {}).get('type') == 'dataloader'
+               for edge in self.candidate['edges']):
+            self._issue(
+                f'{node["id"]}.{data_port}',
+                f'{node["type"]} 不再编码原始行：请在 dataloader 与该节点之间接入 encode 节点（format 按数据选择）')
 
     def _expand_views(self, selections: dict) -> None:
         for node in list(self.candidate['nodes']):
@@ -1207,8 +1319,6 @@ class GraphUpgrade:
                 if any(key not in ('logps', 'values', 'logits', 'embeddings') for key in fields):
                     self._issue(node['id'], '旧前向输出缺少明确数值 profile')
                 params['outputs'] = list(dict.fromkeys(fields or ['logps']))
-            if node['type'] in ('forward_signal', 'train_step') and not params.get('tokenizer'):
-                self._issue(f'{node["id"]}.tokenizer', '编码已并入组件内部，必须填 tokenizer 来源')
             if old_type == 'train_step':
                 combined = params.pop('mini_micro_batch', None)
                 if combined is not None:
@@ -1221,6 +1331,7 @@ class GraphUpgrade:
                 for key in ('save_steps', 'publish_cadence', 'max_steps'):
                     if key in params:
                         self._issue(f'{node["id"]}.{key}', '节奏/预算需迁到 checkpoint、weight_sync 或运行命令')
+            self._retire_encoder_params(node, check_wires=False)
             descriptor = REGISTRY.get(node['type'])
             if descriptor is None:
                 self._issue(node['id'], f'未知插件/旧类型 {node["type"]}，需要真实契约')

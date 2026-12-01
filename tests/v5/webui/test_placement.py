@@ -84,9 +84,16 @@ class TestResourcePlanning:
                                    'cluster_address': 'ray://127.0.0.1:10001',
                                    'cluster_gpus': 8}
         plan = plan_of(declaration)
-        assert plan.nproc_per_node == 8
+        # nproc_per_node is the GPU placement-group bundle's RESERVED size ({GPU: nproc}), not the
+        # resource page's card count: reserving all 8 when the GPU groups only occupy 3 made a
+        # co-located deploy (whose sampler draws from the same cluster) unable to fit (#10651).
+        # A GPU-free graph keeps the slot_count fallback.
+        gpu_ranks = sum(len(ranks) for ranks in plan.cards.values())
+        assert gpu_ranks == 3  # what the base declaration's GPU groups occupy
+        assert plan.nproc_per_node == 3  # the reserved bundle size, not the page's 8 cards
         for group in plan.groups:
-            assert all(0 <= rank < 8 for rank in group.ranks)
+            # Cluster ranks are slot positions over the announced card count.
+            assert all(0 <= rank < declaration['resource']['cluster_gpus'] for rank in group.ranks)
         # The CPU group the numeric worker rides is a stable contract name:
         # the session bootstrap appends exactly this group at initialize time.
         assert NUMERIC_GROUP == 'webui_numeric'

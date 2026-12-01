@@ -318,8 +318,11 @@ class InternvlhfTemplate(Internvl2Template):
                 end = image_num_patches_indices[image_idx]
                 image_seq_length = self.processor.image_seq_length
                 image_video_patches.append(image_pixel_values[start:end])
+                # The native transformers InternVLProcessor wraps the tokenizer (no `.encode`
+                # on the processor itself); `_tokenize` resolves processor.tokenizer and encodes
+                # with add_special_tokens=False, identical to the bare-tokenizer processors.
                 img_tokens: List[int] = (
-                    self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False)
+                    self._tokenize("<IMG_CONTEXT>")
                     * image_seq_length
                     * image_num_patches[image_idx]
                 )
@@ -338,7 +341,7 @@ class InternvlhfTemplate(Internvl2Template):
                     f"Frame{i + 1}: <img>{'<IMG_CONTEXT>' * image_seq_length * num_patches[i]}</img>\n"
                     for i in range(len(num_patches))
                 )
-                img_tokens = self.processor.encode(video_prompt, add_special_tokens=False)
+                img_tokens = self._tokenize(video_prompt)
             return img_tokens
 
         encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(

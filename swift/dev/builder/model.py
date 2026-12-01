@@ -157,7 +157,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         # ``apply_new_special_tokens`` twin.
         new_special_tokens = resolve_new_special_tokens(model_config)
         if new_special_tokens:
-            tokenizer = processor if not hasattr(processor, "tokenizer") else processor.tokenizer
+            from swift.dev.template.processor import unwrap_tokenizer
+
+            tokenizer = unwrap_tokenizer(processor)
             num_new = tokenizer.add_special_tokens({"additional_special_tokens": new_special_tokens})
             if num_new:
                 logger.info("Added %s new special tokens to the encoding processor.", num_new)
@@ -258,7 +260,12 @@ def _normalize_pad_eos(processor) -> int:
     The fixed-format batch contract needs a pad id; a tokenizer declaring neither cannot produce
     one, which is a hard error rather than a silent ``None`` written into every batch.
     """
-    tokenizer = processor if not hasattr(processor, "tokenizer") else processor.tokenizer
+    # ``MistralCommonBackend`` IS a ``PreTrainedTokenizerBase`` (it carries pad/eos ids) yet also
+    # exposes a ``.tokenizer`` holding the raw ``mistral_common`` object, which has no
+    # ``pad_token_id``; an unconditional unwrap grabbed that inner object and crashed.
+    from swift.dev.template.processor import unwrap_tokenizer
+
+    tokenizer = unwrap_tokenizer(processor)
     pad_token_id = tokenizer.pad_token_id
     if pad_token_id is None:
         pad_token_id = tokenizer.eos_token_id
@@ -781,7 +788,9 @@ def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_l
             processor = AutoTokenizer.from_pretrained(
                 model_config.model, revision=model_config.model_revision, trust_remote_code=True
             )
-        tokenizer = processor if not hasattr(processor, "tokenizer") else processor.tokenizer
+        from swift.dev.template.processor import unwrap_tokenizer
+
+        tokenizer = unwrap_tokenizer(processor)
         # Set on the text config too: HF's seq_cls forward reads get_text_config().pad_token_id,
         # which is the nested text_config on VL-style checkpoints (see _prepare_seq_cls_config).
         config.pad_token_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
@@ -1044,7 +1053,9 @@ def apply_new_special_tokens(model, processor, config, new_special_tokens: List[
 
     if not new_special_tokens:
         return
-    tokenizer = processor if not hasattr(processor, "tokenizer") else processor.tokenizer
+    from swift.dev.template.processor import unwrap_tokenizer
+
+    tokenizer = unwrap_tokenizer(processor)
     num_new = tokenizer.add_special_tokens({"additional_special_tokens": list(new_special_tokens)})
     if num_new:
         logger.info("Added %s new special tokens.", num_new)

@@ -2,12 +2,17 @@
 // replicating the editor's serializeGraph (typed params off the registry
 // ptype, frame contract with feedback CTRL edges). Node-side only: the
 // canvas runtime never runs. Usage: node _presets_dump.mjs <bundle.mjs>
+// Every scaffold is dumped twice, once per training type: ``<key>`` is the
+// LoRA topology, ``<key>_full`` the full-parameter one.
 import { readFileSync } from 'node:fs';
 
 const bundle = await import(process.argv[2]);
-const PRESETS = bundle.PRESETS;
+const { PRESET_DEFS, buildPreset } = bundle;
+const PRESETS = PRESET_DEFS.flatMap((def) => [buildPreset(def.key, 'lora'), {
+  ...buildPreset(def.key, 'full'), key: `${def.key}_full`,
+}]);
 const registry = JSON.parse(readFileSync(new URL(
-  '../../../web-ui-v5/webui/src/pages/workflow/registry.json', import.meta.url), 'utf-8'));
+  '../../../../web-ui-v5/webui/src/pages/workflow/registry.json', import.meta.url), 'utf-8'));
 const components = registry.components;
 
 const paramTypeOf = (nodeType, name) =>
@@ -71,4 +76,11 @@ const declarations = PRESETS.map((preset) => {
   return { version: 4, workflow_id: preset.key, nodes, edges, frames };
 });
 
-process.stdout.write(JSON.stringify(declarations));
+// Layout geometry travels beside the declarations (the canvas runtime never runs here):
+// node x/y and frame rectangles, in the editor's own coordinates.
+const geometry = Object.fromEntries(PRESETS.map((preset) => [preset.key, {
+  nodes: preset.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y })),
+  frames: (preset.frames ?? []).map((f) => ({ id: f.id, x: f.x, y: f.y, w: f.w, h: f.h })),
+}]));
+
+process.stdout.write(JSON.stringify({ declarations, geometry }));

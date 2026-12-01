@@ -23,6 +23,7 @@ class ModernBertLoader(ModelLoader):
     model_cls = "transformers:AutoModel"
     architectures = ["ModernBertForMaskedLM"]
     template = "dummy"
+    task_types = ("seq_cls", "embedding")  # an encoder backbone: no generation head
     requires = ["transformers>=4.48"]
     tags = ["bert"]
     models = [
@@ -67,5 +68,6 @@ class BertLoader(ModelLoader):
     model_type = "bert"
     model_cls = "transformers:AutoModel"
     template = "dummy"
+    task_types = ("seq_cls", "embedding")  # an encoder backbone: no generation head
     tags = ["bert"]
     models = ["iic/nlp_structbert_backbone_base_std"]

@@ -70,6 +70,8 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
     'check_model': 'the model is always checked on load; drop --check_model',
     'lora_dtype': 'the adapter dtype follows the base model; drop --lora_dtype',
     'eval_metric': 'metrics are configured on the optimizer status; drop --eval_metric',
+    'use_cache': 'the KV cache is always disabled while training; the knob had no reader and was '
+                 'dropped -- remove --use_cache',
     'average_tokens_across_devices': 'the loss is already averaged over real tokens across the whole global batch',
     'use_logits_to_keep': 'memory-efficient loss computation is always enabled',
     'seq_kd': 'sequence-level knowledge distillation is expressed through the GKD objective; drop --seq_kd',
@@ -137,6 +139,10 @@ TRAIN_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
 TRAIN_REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'prediction_loss_only', 'do_eval', 'eval_use_evalscope', 'label_names', 'max_epochs', 'disable_tqdm',
     'check_model', 'lora_dtype', 'eval_metric',
+    # v4 does expose --use_cache: SftArguments inherits Seq2SeqTrainingArguments, so the HF field is
+    # on its CLI surface even though swift/arguments never spells it. The v5 field was dropped as a
+    # dead knob (6221e4c3c); the flag must therefore be REFUSED here, not left unclassified.
+    'use_cache',
     # merge_lora is a save/export-time concern (it lives on DeployConfig/ConvertConfig, not on any
     # training Config); a training run merges the adapter implicitly, so refuse it here with the
     # migration note instead of letting it fall through to parse_configs' cryptic "Unrecognized
