@@ -1,4 +1,4 @@
 {
   "title": "🚀 开始使用",
-  "pages": ["index", "quick-start", "installation", "docker", "models-and-datasets", "migration"]
+  "pages": ["index", "quick-start", "scaffolds", "installation", "docker", "models-and-datasets", "migration"]
 }
