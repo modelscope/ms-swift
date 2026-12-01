@@ -55,12 +55,11 @@ def test_core_fields_are_the_materialised_anchor():
     assert set(CORE_STORE_FIELDS) <= KNOWN_STORE_FIELDS
 
 
-def test_known_fields_cover_the_infer_emit_and_recorder_payload():
-    """The vocabulary names the columns infer's emit and rollout recorder produce, so a ``store_fields``
-    entry for any of them validates rather than being rejected as unrecognised."""
+def test_known_fields_cover_the_infer_emit_payload():
+    """The vocabulary names the columns infer's emit produces, so a ``store_fields`` entry for any of
+    them validates rather than being rejected as unrecognised."""
     for field in ('completion_mask', 'response_token_ids', 'response_loss_mask', 'rollout_logps', 'messages',
-                  'all_messages', 'completions', 'rejected_response', 'rollout_tokens', 'id', 'num_generations',
-                  'scores', 'reward_score', 'images', 'videos', 'audios'):
+                  'all_messages', 'rejected_response', 'id', 'scores', 'reward_score', 'images', 'videos', 'audios'):
         assert field in KNOWN_STORE_FIELDS, field
 
 

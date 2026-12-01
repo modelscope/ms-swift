@@ -153,7 +153,7 @@ For local multi-process supervision, use the launcher, for example `NPROC_PER_NO
 
 Offline inference uses `sampler`, default `transformers`. `temperature`, `top_k`, `top_p`, `repetition_penalty`, and `max_new_tokens` configure decoding. `vllm_*` and `sglang_*` configure engines: `--vllm_tensor_parallel_size 2` changes sampler TP, not training-model TP.
 
-`--output_format all|dpo|grpo` selects offline output format; `--num_return_sequences` defaults to `1`; `--result_path` specifies the result file. See [Plugins](./plugins.mdx) for rewards.
+`--output_format all|dpo` selects offline output format; `--num_return_sequences` defaults to `1`; `--result_path` specifies the result file. See [Plugins](./plugins.mdx) for rewards.
 
 ## Saving and logging
 

@@ -1194,9 +1194,6 @@ def validate_infer_config(infer_config: Optional["InferConfig"]) -> None:
         if not infer_config.infer_url:
             raise ValueError("--sampler openai needs --infer_url (the OpenAI-compatible base_url, e.g. "
                              'http://127.0.0.1:8100/v1).')
-        if infer_config.save_rollout_tokens:
-            raise ValueError('--sampler openai cannot --save_rollout_tokens: the OpenAI API returns text, '
-                             'not per-token logprobs. Use a local sampler for rollout tokens.')
         if infer_config.engine_kwargs:
             raise ValueError(f'--sampler openai ignores --engine_kwargs {sorted(infer_config.engine_kwargs)}: '
                              'no local engine is built; tune the served model on its own server.')
@@ -2127,6 +2124,17 @@ def _check_megatron_fsdp(distributed_config: "DistributedConfig", is_megatron: b
     Duplicated with MegatronStrategy._check_fsdp (the authority) so a CLI typo fails on the driver.
     """
     if not distributed_config.use_megatron_fsdp:
+        if is_megatron and distributed_config.data_parallel_sharding_strategy != "no_shard":
+            # mcore reads this field only in distributed/fsdp/mcore_fsdp_adapter.py; the plain DDP
+            # wrapper stores it and ignores it, so the run replicates parameters while the config
+            # names a ZeRO level. Loud, not fatal: it is also the shipped default.
+            logger.warning(
+                "DistributedConfig.data_parallel_sharding_strategy=%r has no effect without "
+                "use_megatron_fsdp=True: megatron only honours it in the Megatron-FSDP wrapper, so "
+                "parameters stay replicated on every DP rank. Set use_megatron_fsdp=True to shard, "
+                "or data_parallel_sharding_strategy='no_shard' to state what actually happens.",
+                distributed_config.data_parallel_sharding_strategy,
+            )
         return
 
     if not is_megatron:

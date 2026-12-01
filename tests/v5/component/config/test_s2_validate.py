@@ -1059,3 +1059,32 @@ def test_remote_rl_refuses_the_two_protocol_gaps():
     _check_remote_rl(RLConfig(rl_type='dpo'), None, None, TunerConfig(tuner='full'))
     _check_remote_rl(RLConfig(rl_type='dpo'), None, None, None)
     _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig(), TunerConfig(tuner='lora'))
+
+
+def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
+    """data_parallel_sharding_strategy is read only by mcore's Megatron-FSDP adapter; the plain DDP
+    wrapper stores and ignores it. The shipped default is 'optim_grads_params', so a megatron run
+    without use_megatron_fsdp replicated parameters while the config named a ZeRO level -- a real
+    30B GRPO run OOMed the colocated sampler that way. The pairing must say so."""
+    import logging
+
+    with caplog.at_level(logging.WARNING):
+        _check_megatron_fsdp(DistributedConfig(backend='megatron'), True)
+    assert 'has no effect without use_megatron_fsdp' in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _check_megatron_fsdp(DistributedConfig(backend='megatron',
+                                               data_parallel_sharding_strategy='no_shard'), True)
+    assert 'has no effect' not in caplog.text
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True), True)
+    assert 'has no effect' not in caplog.text
+
+    # The transformers backend has its own FSDP path; this warning is megatron-only.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _check_megatron_fsdp(DistributedConfig(backend='hf'), False)
+    assert 'has no effect' not in caplog.text

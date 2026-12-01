@@ -90,6 +90,23 @@ class KimiK25Loader(ModelLoader):
             vision_tower="model.vision_tower",
         )
 
+    def process_config(self, config):
+        # The checkpoint's quantization ignore list is written for the remote-code layout, where the
+        # parts sit at the root. compressed_tensors matches `re:` entries with re.match (anchored),
+        # so `re:vision_tower.*` / `re:mm_projector.*` stop matching once the native class nests them
+        # under `model.` -- the vision tower then gets group-quantized and its 4304-wide projection
+        # fails the group_size=32 divisibility check. Express the same exclusions in the native
+        # namespace; entries already starting with `.*` match at any depth and are left alone.
+        quant_config = getattr(config, "quantization_config", None)
+        if quant_config is None:
+            quant_config = getattr(getattr(config, "text_config", None), "quantization_config", None)
+        ignore = (quant_config or {}).get("ignore") or []
+        for part in ("vision_tower", "mm_projector", "language_model"):
+            pattern = f"re:{part}.*"
+            if pattern in ignore:
+                ignore.append(f"re:model\\.{part}.*")
+        return config
+
     def build_processor(self, model_dir, config, **kwargs):
         processor = super().build_processor(model_dir, config, **kwargs)
         _silence_remote_tokenizer_logger(processor)

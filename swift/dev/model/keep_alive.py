@@ -117,7 +117,17 @@ def inject_dummy_media(
     position_ids = batch.get("position_ids")
     if position_ids is not None:
         step = torch.arange(1, n + 1, dtype=position_ids.dtype, device=position_ids.device)
-        batch["position_ids"] = torch.cat([position_ids, position_ids[..., -1:] + step], dim=-1)
+        # Only row 0 receives real dummy tokens; the other rows get attention_mask=0 padding above.
+        # Continuing from `position_ids[..., -1:]` reads the -1 padding sentinel on every short row
+        # of a right-padded batch, so the appended block restarts at 0 and the row then carries two
+        # (0, 1, ...) runs -- which reads as a packed sequence to the padding-free/packing detection.
+        # Continue from the last real position instead, and keep the padding sentinel elsewhere.
+        pad = position_ids.max(dim=-1, keepdim=True).values + step
+        if position_ids.dim() == 2:
+            pad[1:] = -1
+        else:
+            pad[..., 1:, :] = -1
+        batch["position_ids"] = torch.cat([position_ids, pad], dim=-1)
 
     for key in ("pixel_values", "image_grid_thw"):
         if key in dummy:

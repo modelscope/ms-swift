@@ -160,7 +160,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             from swift.dev.template.processor import unwrap_tokenizer
 
             tokenizer = unwrap_tokenizer(processor)
-            num_new = tokenizer.add_special_tokens({"additional_special_tokens": new_special_tokens})
+            num_new = _add_special_tokens_or_refuse(tokenizer, new_special_tokens)
             if num_new:
                 logger.info("Added %s new special tokens to the encoding processor.", num_new)
         processor.model_info = info
@@ -1019,6 +1019,23 @@ def _set_load_kwarg(kwargs: dict, name: str, value) -> None:
     if name in kwargs and kwargs[name] != value:
         raise ValueError(f"ModelConfig.model_kwargs[{name!r}]={kwargs[name]!r} conflicts with {name}={value!r}.")
     kwargs[name] = value
+
+
+def _add_special_tokens_or_refuse(tokenizer, tokens: List[str]) -> int:
+    """Grow the vocabulary, naming the tokenizer when it cannot.
+
+    Judged by capability, not by class: the tekken backend (``MistralCommonBackend``) raises
+    ``NotImplementedError`` from ``add_special_tokens`` / ``add_tokens`` / ``_add_tokens`` by design,
+    and the raw upstream error from inside transformers names neither the flag nor the fix.
+    """
+    try:
+        return tokenizer.add_special_tokens({"additional_special_tokens": tokens})
+    except NotImplementedError as e:
+        raise ValueError(
+            f"--new_special_tokens is not supported by this checkpoint's tokenizer "
+            f"({type(tokenizer).__name__}): its add_special_tokens raises NotImplementedError. "
+            "Drop --new_special_tokens, or pick a checkpoint whose tokenizer can grow its vocabulary."
+        ) from e
 
 
 def resolve_new_special_tokens(model_config: ModelConfig) -> List[str]:

@@ -1,13 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Media-sensitive sidecar keys (G31 media collision regression).
+"""Media-sensitive prompt keys (G31 media collision regression).
 
 ``_prompt_key`` used to hash ONLY the chat messages, so two dataset rows asking the same question
-about DIFFERENT images shared one prompt id -- and therefore one set of ``{id}_c{j}.npz`` sidecar
-filenames. The second group overwrote the first's rollout-token payload (data loss), and both jsonl
-rows referenced the same NPZs. These tests pin the fix:
+about DIFFERENT images shared one prompt id -- and therefore everything keyed per group (the fix
+was prompted by rollout-token sidecars overwriting each other). The key is still the ``id`` a DPO
+row carries and what the candidate cache is keyed on. These tests pin the fix:
 
-1. same messages + different media -> different keys AND different NPZ filenames;
-2. text-only rows keep the historical md5(messages) key byte-identically (resume / GRPO group id /
+1. same messages + different media -> different keys, through the ``id`` a DPO row carries;
+2. text-only rows keep the historical md5(messages) key byte-identically (resume / group id /
    candidate-cache contract);
 3. the media fingerprint is content-based: the same media re-loaded as another object instance,
    another ``{bytes,path}`` dict, or another path with identical bytes digests identically;
@@ -18,19 +18,15 @@ All pure: synthetic candidates and tiny in-memory / tmp-file media, no sampler, 
 """
 
 import hashlib
-import os
-
 import json
+import os
 
 from swift.dev.recipe.infer.inferencer import (
     _CandidateCache,
     _dpo_row,
-    _emit_grpo,
     _media_fingerprint,
     _prompt_key,
-    _RolloutRecorder,
 )
-from swift.dev.config import InferConfig
 from tests.v5.infer.conftest import make_candidate, write_cache_file
 
 MESSAGES = [{"role": "user", "content": "<image>How many red dots are in this image?"}]
@@ -45,41 +41,26 @@ def _messages_md5(messages):
     ).hexdigest()
 
 
-def _group(text):
-    """One recorded candidate: the recorder needs input_ids/labels plus the response frame."""
-    candidate = make_candidate(
-        text,
-        messages=MESSAGES + [{"role": "assistant", "content": text}],
-        response_token_ids=[7, 8],
-        rollout_logprobs=[-0.1, -0.2],
-    )
-    candidate["input_ids"] = [1, 2, 7, 8]
-    candidate["labels"] = [-100, -100, 7, 8]
-    return candidate
+def _candidate(text):
+    """One sampled candidate: the prompt plus one assistant turn."""
+    return make_candidate(text, messages=MESSAGES + [{"role": "assistant", "content": text}])
 
 
-def _emit_media_row(tmp_path, image, subdir):
+def _media_row_id(image):
+    """The ``id`` a DPO row built for this prompt + media carries."""
     row = {"messages": list(MESSAGES), "images": [image]}
     trajectory = {"messages": list(MESSAGES), "images": [image]}
-    out_dir = tmp_path / subdir
-    out_dir.mkdir()
-    recorder = _RolloutRecorder(str(out_dir) + ".rollout_tokens", base_dir=str(out_dir), enabled=True)
-    out = _emit_grpo(row, trajectory, None, [_group("3"), _group("5")], None, InferConfig(), recorder)[0]
-    return out, sorted(os.listdir(str(out_dir) + ".rollout_tokens"))
+    return _dpo_row(row, trajectory, _candidate("3"), None, None)["id"]
 
 
-def test_same_messages_different_media_get_different_keys_and_npz_names(tmp_path):
-    row_a = {"messages": MESSAGES, "images": [IMG_A]}
-    row_b = {"messages": MESSAGES, "images": [IMG_B]}
-    key_a = _prompt_key(MESSAGES, row_a)
-    key_b = _prompt_key(MESSAGES, row_b)
+def test_dpo_row_id_is_media_sensitive():
+    key_a = _prompt_key(MESSAGES, {"images": [IMG_A]})
+    key_b = _prompt_key(MESSAGES, {"images": [IMG_B]})
     assert key_a != key_b  # the collision is gone at the key level
-    out_a, files_a = _emit_media_row(tmp_path, IMG_A, "a")
-    out_b, files_b = _emit_media_row(tmp_path, IMG_B, "b")
-    assert out_a["id"] == key_a and out_b["id"] == key_b
-    assert set(files_a).isdisjoint(files_b)  # no shared NPZ filename -> no overwrite
-    assert all(os.path.basename(p).startswith(out_a["id"]) for p in out_a["rollout_tokens"])
-    assert all(os.path.basename(p).startswith(out_b["id"]) for p in out_b["rollout_tokens"])
+    # ... and the row carries exactly that key: same question, different image -> different ids
+    assert _media_row_id(IMG_A) == key_a and _media_row_id(IMG_B) == key_b
+    text_only = _dpo_row({"messages": MESSAGES}, {"messages": MESSAGES}, _candidate("3"), _candidate("5"), "3")
+    assert text_only["id"] == _messages_md5(MESSAGES)
 
 
 def test_text_only_key_is_byte_identical_to_historical_md5():
@@ -137,7 +118,7 @@ def test_media_fingerprint_distinguishes_columns_and_order():
 def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
     # PLAN (R-18):
     # | case | input | expected | failure it kills |
-    # | two arrays equal under str() | 2000 float32 zeros vs the same with element 1000 = 1 | different keys | json.dumps(default=str) folds both to `[0. 0. 0. ...]`: one key, sidecars overwrite |
+    # | two arrays equal under str() | 2000 float32 zeros vs the same with element 1000 = 1 | different keys | json.dumps(default=str) folds both to `[0. 0. 0. ...]`: one key, two prompts collide |
     # | same values, other shape | (4,) vs (2, 2) | different keys | buffer-only digest collides across reshapes |
     # | same values, other dtype | float32 vs float64 zeros | different keys | buffer-only digest is not what differs; dtype must be in the digest |
     # | file rewritten, same size | 64 x 0x01, then 64 x 0x02 at one path | different keys | a path-keyed or stale memo keeps the first content's key |
@@ -172,7 +153,7 @@ def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
     assert keys[1][0] == _prompt_key(MESSAGES, {"audios": [b"\x02" * 64]})  # path form == raw-bytes form
 
 
-def test_reverse_control_dropping_media_term_reintroduces_collision(tmp_path, monkeypatch):
+def test_reverse_control_dropping_media_term_reintroduces_collision(monkeypatch):
     row_a = {"messages": MESSAGES, "images": [IMG_A]}
     row_b = {"messages": MESSAGES, "images": [IMG_B]}
     # WITHOUT the media term (the pre-fix computation) both rows collide on md5(messages) ...
@@ -183,29 +164,15 @@ def test_reverse_control_dropping_media_term_reintroduces_collision(tmp_path, mo
     # genuinely identical media rows still share one key (correct dedup, not row-ordinal keys)
     twin = {"messages": MESSAGES, "images": [bytes(IMG_A)]}
     assert _prompt_key(MESSAGES, row_a) == _prompt_key(MESSAGES, twin)
-    # end-to-end single point: neutralising the fingerprint brings the NPZ overwrite BACK ...
+    # end-to-end single point: neutralising the fingerprint brings the collision BACK into the row id
+    # (two prompts about different images share one ``id``) ...
     import swift.dev.recipe.infer.inferencer as component
 
     monkeypatch.setattr(component, "_media_fingerprint", lambda row: "")
-    out_a, files_a = _emit_media_row(tmp_path, IMG_A, "red_a")
-    out_b, files_b = _emit_media_row(tmp_path, IMG_B, "red_b")
-    assert out_a["id"] == out_b["id"] == _messages_md5(MESSAGES)
-    assert set(files_a) == set(files_b)  # same filenames -> second group overwrites the first
+    assert _media_row_id(IMG_A) == _media_row_id(IMG_B) == _messages_md5(MESSAGES)
     # ... and restoring it removes the collision again.
     monkeypatch.undo()
-    out_a, files_a = _emit_media_row(tmp_path, IMG_A, "green_a")
-    out_b, files_b = _emit_media_row(tmp_path, IMG_B, "green_b")
-    assert out_a["id"] != out_b["id"]
-    assert set(files_a).isdisjoint(files_b)
-
-
-def test_dpo_row_id_uses_the_same_media_sensitive_key():
-    row = {"messages": MESSAGES, "images": [IMG_A]}
-    trajectory = {"messages": MESSAGES, "images": [IMG_A]}
-    out = _dpo_row(row, trajectory, _group("3"), _group("5"), "3")
-    assert out["id"] == _prompt_key(MESSAGES, row)
-    text_only = _dpo_row({"messages": MESSAGES}, {"messages": MESSAGES}, _group("3"), _group("5"), "3")
-    assert text_only["id"] == _messages_md5(MESSAGES)
+    assert _media_row_id(IMG_A) != _media_row_id(IMG_B)
 
 
 def test_candidate_cache_text_only_hits_unchanged_and_media_does_not_cross_serve(tmp_path):

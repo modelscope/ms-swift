@@ -22,15 +22,13 @@ def make_candidate(text: str, *, multi_turn: bool = False, messages: Optional[Li
                    rollout_infos: Optional[Dict[str, Any]] = None, truncated: bool = False,
                    response_token_ids: Optional[List[int]] = None,
                    rollout_logprobs: Optional[List[float]] = None) -> Any:
-    """Build one trajectory dict -- the shape emit, the rollout-token recorder and the candidate
-    cache all read.
+    """Build one trajectory dict -- the shape emit and the candidate cache read.
 
     ``twinkle_agentic.rollout.RolloutStatus`` is the light identity/version/score half of a step and
     carries none of these keys, so the fixture must not build one: emit reads the answer through
-    ``last_assistant_text(candidate['messages'])`` and ``candidate.get('rollout_logps')``, and the
-    recorder persists ``input_ids`` / ``labels`` / ``response_token_ids`` / ``rollout_logps`` /
-    ``completion_mask``. ``rollout_logprobs`` stays the kwarg name at the test boundary and maps onto
-    the trajectory's ``rollout_logps`` column, which is the name the store vocabulary declares.
+    ``last_assistant_text(candidate['messages'])`` and ``candidate.get('rollout_logps')``.
+    ``rollout_logprobs`` stays the kwarg name at the test boundary and maps onto the trajectory's
+    ``rollout_logps`` column, which is the name the store vocabulary declares.
     ``multi_turn`` is a row field (the candidate cache keys on it), not an emit argument -- emit takes
     its own ``multi_turn`` from the caller.
     """

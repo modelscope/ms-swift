@@ -20,15 +20,13 @@ from swift.dev.config.validate import validate_infer_config
 def test_openai_sampler_needs_a_url_and_refuses_local_engine_knobs():
     """P10: ``sampler='openai'`` builds no local engine.
 
-    Kills: the missing-url / save_rollout_tokens / engine_kwargs refusals dropped (the knobs would be silently
+    Kills: the missing-url / engine_kwargs refusals dropped (the knobs would be silently
     ignored), or ``--infer_url`` accepted under a local sampler.
-    Reverse: delete the ``sampler == 'openai'`` branch -> the first three rows stop raising.
+    Reverse: delete the ``sampler == 'openai'`` branch -> the first two rows stop raising.
     """
     with pytest.raises(ValueError, match='needs --infer_url'):
         validate_infer_config(InferConfig(sampler='openai'))
     served = {'infer_url': 'http://127.0.0.1:8100/v1'}
-    with pytest.raises(ValueError, match='cannot --save_rollout_tokens'):
-        validate_infer_config(InferConfig(sampler='openai', save_rollout_tokens=True, **served))
     with pytest.raises(ValueError, match='ignores --engine_kwargs'):
         validate_infer_config(InferConfig(sampler='openai', engine_kwargs={'gpu_memory_utilization': 0.5}, **served))
     validate_infer_config(InferConfig(sampler='openai', **served))

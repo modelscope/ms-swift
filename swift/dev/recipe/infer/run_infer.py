@@ -49,7 +49,7 @@ def run_infer(
 
     The generative path -- sample a candidate group per prompt, optionally score it, then shape
     the rows -- is driven by ``num_return_sequences``, the reward funcs and ``output_format``
-    ('all' the whole group, 'dpo' best-of-n pairs, 'grpo' the scored group). A pooling
+    ('all' the whole group, 'dpo' best-of-n pairs). A pooling
     ``task_type`` or ``generative_reranker`` instead runs a forward pass, one value per row.
     """
     from swift.dev.utils.plugin import PluginRegistry
