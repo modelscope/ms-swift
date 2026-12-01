@@ -230,6 +230,13 @@ $$
 - $\pi_{\text{old}}$ 优先使用 `rollout_per_token_logps`（rollout/行为策略的 logprobs），若不存在则使用 `old_per_token_logps`
 - $\tau$ 是用户设置的阈值（`--off_policy_sequence_mask_delta`，默认 None 表示关闭）
 
+## 采样参数限制
+
+使用 vLLM rollout 时，GRPO 收集的是经过采样变换后的 `processed_logprobs`（包含 `top_p < 1.0`、`top_k > 0`、`min_p > 0.0`、`repetition_penalty != 1.0` 和 `structured_outputs_regex`），而训练端仅施加温度缩放并在全词表上重新计算 log-probs。因此，同时开启上述采样变换会在 rollout 与训练 log-probs 之间引入系统性偏差，导致采样变换本身被误判为训推不一致。
+
+- 将上述任意采样变换与 `--rollout_importance_sampling_mode` 或 `--off_policy_sequence_mask_delta` 同时开启时，参数校验会直接抛出 `ValueError` 拒绝该组合。
+- 仅开启 `--log_rollout_offpolicy_metrics true` 且同时配置上述采样变换时，会输出警告日志，提示记录的诊断指标包含了采样变换引入的偏差。
+- 使用训推对齐校正或诊断功能时，请保持中性采样参数（`--top_p 1.0`、`--top_k -1`、`--min_p 0.0`、`--repetition_penalty 1.0`，且不设置 `--structured_outputs_regex`）。
 
 参考资料
 

@@ -13,6 +13,69 @@ logger = get_logger()
 rlhf_support_vllm_types = ['grpo', 'gkd']
 
 
+def check_grpo_rollout_sampling_alignment(args: Any, *, check_use_vllm: bool = True, log: Any = None) -> None:
+    """Validate that vLLM rollout sampling transforms do not distort train-inference alignment checks.
+
+    vLLM rollout returns ``processed_logprobs`` normalized after truncation/penalty/guided-decoding
+    transforms, whereas the trainer recomputes old log-probs over the full vocabulary with only
+    temperature scaling. Combining non-neutral sampling transforms with importance sampling
+    correction or off-policy sequence masking causes the sampling transform itself to be misread
+    as training-inference mismatch.
+    """
+    if check_use_vllm and not getattr(args, 'use_vllm', False):
+        return
+
+    correction_features: List[str] = []
+    rollout_is_mode = getattr(args, 'rollout_importance_sampling_mode', None)
+    if rollout_is_mode is not None:
+        correction_features.append(f'rollout_importance_sampling_mode={rollout_is_mode!r}')
+    off_policy_delta = getattr(args, 'off_policy_sequence_mask_delta', None)
+    if off_policy_delta is not None:
+        correction_features.append(f'off_policy_sequence_mask_delta={off_policy_delta}')
+
+    metrics_only = not correction_features and bool(getattr(args, 'log_rollout_offpolicy_metrics', False))
+    if not correction_features and not metrics_only:
+        return
+
+    incompatible_params: List[str] = []
+    top_p = getattr(args, 'top_p', None)
+    if top_p is not None and top_p < 1.0:
+        incompatible_params.append(f'top_p={top_p}')
+    top_k = getattr(args, 'top_k', None)
+    if top_k is not None and top_k > 0:
+        incompatible_params.append(f'top_k={top_k}')
+    min_p = getattr(args, 'min_p', None)
+    if min_p is not None and min_p > 0.0:
+        incompatible_params.append(f'min_p={min_p}')
+    repetition_penalty = getattr(args, 'repetition_penalty', None)
+    if repetition_penalty is not None and repetition_penalty != 1.0:
+        incompatible_params.append(f'repetition_penalty={repetition_penalty}')
+    structured_outputs_regex = getattr(args, 'structured_outputs_regex', None)
+    if structured_outputs_regex:
+        incompatible_params.append(f'structured_outputs_regex={structured_outputs_regex!r}')
+
+    if not incompatible_params:
+        return
+
+    params_str = ', '.join(incompatible_params)
+    neutral_hint = ('Please use neutral sampling parameters '
+                    '(top_p=1.0, top_k=-1, min_p=0.0, repetition_penalty=1.0, structured_outputs_regex=None).')
+    if correction_features:
+        features_str = ', '.join(correction_features)
+        raise ValueError(
+            f'Incompatible GRPO rollout sampling parameters ({params_str}) with {features_str}: '
+            'vLLM rollout stores `processed_logprobs` after truncation/penalty/structured-output transforms, '
+            'while the trainer recomputes log-probs over the full vocabulary, causing the sampling transform '
+            f'itself to be treated as training-inference mismatch. {neutral_hint}')
+
+    active_logger = log if log is not None else logger
+    active_logger.warning(
+        'GRPO `log_rollout_offpolicy_metrics=True` is combined with non-neutral vLLM sampling parameters (%s): '
+        'vLLM rollout stores `processed_logprobs` after truncation/penalty/structured-output transforms, '
+        'while the trainer recomputes log-probs over the full vocabulary, so logged rollout off-policy '
+        'metrics will include the sampling transform as apparent mismatch. %s', params_str, neutral_hint)
+
+
 @dataclass
 class RewardModelArguments:
     """Arguments pertaining to the reward model.
@@ -567,6 +630,8 @@ class RLHFArguments(TeacherModelArguments, GRPOArguments, PPOArguments, RewardMo
 
         if self.async_generate and self.multi_turn_scheduler is not None:
             raise NotImplementedError('Currently, async_generate is not supported with multi-turn functionality.')
+
+        check_grpo_rollout_sampling_alignment(self, check_use_vllm=True)
 
         self._check_opd_rl()
         self._check_rlsd()

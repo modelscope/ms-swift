@@ -12,6 +12,7 @@ from transformers.utils.versions import require_version
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 from swift.arguments import ModelArguments
+from swift.arguments.rlhf_args import check_grpo_rollout_sampling_alignment
 from swift.megatron.utils import initialize_megatron
 from swift.model import get_model_info_meta
 from swift.utils import get_dist_setting, get_logger, json_parse_to_dict
@@ -456,6 +457,8 @@ class RLHFMegatronArgumentsMixin:
                 logger.info(f'Auto-configured soft_max_length = max_completion_length {self.max_completion_length}')
         if not self.use_ray:
             assert self.use_vllm, 'use_vllm must be True for Megatron GRPO'
+
+        check_grpo_rollout_sampling_alignment(self, check_use_vllm=False, log=logger)
 
         # Mirror deploy_args: gym_env implies use_gym_env unless the user said otherwise.
         if self.use_gym_env is None and self.gym_env is not None:
