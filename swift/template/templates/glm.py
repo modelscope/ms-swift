@@ -323,7 +323,12 @@ class GLM4_5Template(GLM4Template):
         return super()._jinja_encode(inputs)
 
 
-register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template))
+register_template(
+    GLM4_5TemplateMeta(
+        LLMTemplateType.glm4_5,
+        template_cls=GLM4_5Template,
+        # the jinja stops after the response text
+        suffix=[]))
 
 
 @dataclass
@@ -695,10 +700,12 @@ class GLMEdgeVTemplate(Template):
 register_template(
     ChatGLM4TemplateMeta(
         MLLMTemplateType.glm_edge_v,
-        prompt=['<|user|>\\n{{QUERY}}\\n<|assistant|>\\n'],
-        chat_sep=['\\n'],
-        system_prefix=['<|system|>\\n{{SYSTEM}}\\n'],
-        suffix=['<|endoftext|>'],
+        prompt=['<|user|>\n{{QUERY}}<|assistant|>\n'],
+        # each turn opens with its own `<|user|>`, so no separator
+        chat_sep=[],
+        system_prefix=['<|system|>\n{{SYSTEM}}'],
+        # the jinja stops after the response
+        suffix=[],
         template_cls=GLMEdgeVTemplate,
     ))
 

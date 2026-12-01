@@ -15,8 +15,11 @@ from .utils import ChatmlTemplateMeta
 
 @dataclass
 class MiMoV2TemplateMeta(ChatmlTemplateMeta):
-    default_system: Optional[str] = 'You are MiMo, a helpful AI assistant engineered by Xiaomi.'
+    # no system turn when the sample has none; the assistant frame opens with the think block
+    non_thinking_prefix: str = '<think></think>'
     auto_add_bos: bool = False
+    # single vocabulary tokens; a per-context encode would otherwise split them
+    wire_tokens: List = field(default_factory=lambda: ['<think>', '</think>'])
     stop_words: List[Word] = field(default_factory=lambda: ['<|endoftext|>'])
     prefix: Prompt = field(default_factory=list)
     prompt: Prompt = field(default_factory=lambda: ['<|im_start|>user\n{{QUERY}}<|im_end|><|im_start|>assistant\n'])
@@ -53,6 +56,22 @@ def _pad_codes_to_group(codes: torch.Tensor, group_size: int, audio_channels: in
 
 
 class MiMoV2Template(Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn in the empty think block, history included
+        return -1
+
+    def _get_response_prefix(self, inputs=None):
+        # keep the common priority (request > instance > default); only the default differs
+        response_prefix = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+        if response_prefix is None:
+            response_prefix = self.response_prefix
+        if response_prefix is not None:
+            return response_prefix
+        if self._get_enable_thinking(inputs) is False:
+            return self.template_meta.non_thinking_prefix
+        return ''
+
     image_token_id = 151655
     video_token_id = 151656
     audio_token_id = 151669

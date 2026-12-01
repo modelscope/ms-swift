@@ -32,6 +32,15 @@ def normalize_openai_tool_calls(messages: Messages) -> Messages:
                 and set(call_order) == {response.get('tool_call_id')
                                         for response in responses}):
             messages[index + 1:end] = sorted(responses, key=lambda response: call_order[response['tool_call_id']])
+            # the tool name is only implied by `tool_call_id`; resolve what the agent templates render
+            names = {}
+            for tool_call in tool_calls:
+                function = tool_call.get('function', tool_call)
+                if tool_call.get('id') and function.get('name'):
+                    names[tool_call['id']] = function['name']
+            for response in messages[index + 1:end]:
+                if not response.get('name') and names.get(response.get('tool_call_id')):
+                    response['name'] = names[response['tool_call_id']]
 
         content = message.get('content')
         if content:
@@ -80,6 +89,8 @@ class StdTemplateInputs:
 
     margin: Optional[float] = None  # for reward modeling
     chat_template_kwargs: Dict[str, Any] = field(default_factory=dict)  # from dataset
+    #: the system message arrived as content parts (a trailing space per part is not kept)
+    system_from_parts: bool = False
     extra_kwargs: Dict[str, Any] = field(default_factory=dict)
 
     mm_processor_kwargs: Dict[str, Any] = field(default_factory=dict)
@@ -123,6 +134,14 @@ class StdTemplateInputs:
         if messages and messages[0]['role'] == 'system':
             message = messages.pop(0)
             system = message['content']
+            if system is not None and not isinstance(system, str):
+                # flatten like message content: text joins, media becomes a placeholder and an entry
+                sys_messages = [{'role': 'system', 'content': system}]
+                sys_media = StdTemplateInputs.remove_messages_media(sys_messages)
+                system = sys_messages[0]['content']
+                kwargs['system_from_parts'] = True
+                for key, value in sys_media.items():
+                    inputs[key] = (inputs.get(key) or []) + value
         else:
             system = None
 

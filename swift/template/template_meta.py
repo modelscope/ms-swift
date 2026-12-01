@@ -53,6 +53,11 @@ class TemplateMeta:
     preserve_thinking: Optional[bool] = None  # None uses training/inference defaults.
     # Replacement prefix after removing historical reasoning.
     history_thinking_prefix: str = ''
+    #: Content control tokens render as text, like the family's official renderer; whole-string
+    #: templates keep it False.
+    sanitize_content: bool = False
+    # Markers the tokenizer may split: a piece equal to one is emitted as its id, as whole-text does.
+    wire_tokens: List[str] = field(default_factory=list)
 
     def to_generate_template_meta(self) -> 'TemplateMeta':
         self = deepcopy(self)

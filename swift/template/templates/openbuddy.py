@@ -1,7 +1,23 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
+from ..base import Template
 from ..constant import LLMTemplateType
 from ..register import TemplateMeta, register_template
+
+
+class OpenBuddyTemplate(Template):
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # the jinja writes the eos as text (this tokenizer splits it); resolved once, `encode` is concurrent
+        ids = self._tokenize('x</s>\n')[1:]
+        if ids:
+            self.template_meta.chat_sep = [ids]
+
+    def _query_turn_boundary(self) -> str:
+        # only assistant turns are closed with eos; a user turn just ends with its newline
+        return '\nUser: '
+
 
 OPENBUDDY_DEFAULT_SYSTEM = (
     'You are a helpful, respectful and honest INTP-T AI Assistant named Buddy. You are talking to a human User.\n'
@@ -22,10 +38,13 @@ register_template(
         LLMTemplateType.openbuddy,
         prefix=[],
         prompt=['User: {{QUERY}}\nAssistant:'],
-        chat_sep=['\n'],
-        default_system=OPENBUDDY_DEFAULT_SYSTEM,
-        system_prefix=['{{SYSTEM}}\n\n'],
-        auto_add_bos=True))
+        # no bos; the eos text is resolved per tokenizer in `__init__`
+        chat_sep=['</s>\n'],
+        # no system turn when the sample has none
+        system_prefix=['{{SYSTEM}}\n'],
+        suffix=[],
+        template_cls=OpenBuddyTemplate,
+        auto_add_bos=False))
 
 OPENBUDDY2_DEFAULT_SYSTEM = (
     'You(assistant) are a helpful, respectful and honest INTP-T AI Assistant named Buddy. '

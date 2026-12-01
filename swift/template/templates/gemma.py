@@ -275,12 +275,16 @@ class Gemma4Template(Template):
 
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
+        if getattr(inputs, 'system_from_parts', False) and system:
+            # the jinja renders a content-parts system as `text | trim + ' '` per part
+            system = system.rstrip() + ' '
         if self._get_enable_thinking(inputs):
             system = '<|think|>\n' + (system or '')
         return system
 
     def _add_non_thinking_prefix(self, inputs: StdTemplateInputs, thinking_prefix: str = '<|channel>thought'):
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
+        # the jinja opens the thought channel at the generation prompt only, not on training turns
+        return
 
     def _is_add_non_thinking_round(self, messages, i, start_idx):
         return (super()._is_add_non_thinking_round(messages, i, start_idx) and i > 0

@@ -340,24 +340,22 @@ class KimiK3Template(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
-        thinking_effort = self._get_thinking_effort(inputs)
-        if thinking_effort is not None:
-            # Aligned with `_internal_system_message` in encoding_k3.py: the
-            # thinking-effort system message is rendered before all messages,
-            # but after the tool-declare system message when tools are present.
-            context = ('<|open|>message role="system" type="thinking-effort"<|sep|>'
-                       '`thinking_effort` guides on how much to think in your '
-                       'thinking channel (not including the response channel), '
-                       'supported values include `low`, `medium`, `high`, and `max`.\n'
-                       f'Now the system is invoked with `thinking_effort={thinking_effort}`.'
-                       '<|close|>message<|sep|><|end_of_msg|>')
-            first = res_context_list[0] if res_context_list else None
-            if inputs.tools and isinstance(first, str) and 'type="tool-declare"' in first:
-                end = first.index('<|end_of_msg|>') + len('<|end_of_msg|>')
-                res_context_list[0] = first[:end] + context + first[end:]
-            else:
-                res_context_list.insert(0, context)
-                loss_scale_list.insert(0, 0.)
+        # single entry: the jinja always renders it, defaulting to `max`
+        thinking_effort = self._get_thinking_effort(inputs) or 'max'
+        # before all messages, but after the tool-declare message when tools are present
+        context = ('<|open|>message role="system" type="thinking-effort"<|sep|>'
+                   '`thinking_effort` guides on how much to think in your '
+                   'thinking channel (not including the response channel), '
+                   'supported values include `low`, `medium`, `high`, and `max`.\n'
+                   f'Now the system is invoked with `thinking_effort={thinking_effort}`.'
+                   '<|close|>message<|sep|><|end_of_msg|>')
+        first = res_context_list[0] if res_context_list else None
+        if inputs.tools and isinstance(first, str) and 'type="tool-declare"' in first:
+            end = first.index('<|end_of_msg|>') + len('<|end_of_msg|>')
+            res_context_list[0] = first[:end] + context + first[end:]
+        else:
+            res_context_list.insert(0, context)
+            loss_scale_list.insert(0, 0.)
         return res_context_list, loss_scale_list, answer_len
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,

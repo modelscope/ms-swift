@@ -308,6 +308,10 @@ class Step3VLTemplate(Template):
     image_token_id = 151679
     placeholder_tokens = ['<im_patch>']
 
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn after the last query, tool-call turns included
+        return self._get_last_user_index(messages)
+
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
                     inputs: StdTemplateInputs) -> List[Context]:
         assert media_type == 'image'
@@ -354,11 +358,11 @@ class Step3VLTemplate(Template):
 
             input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
                                                                 _get_new_tokens)
+            encoded.update(image_inputs)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels
         encoded['loss_scale'] = loss_scale
-        encoded.update(image_inputs)
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -415,4 +419,8 @@ register_template(
         is_thinking=True,
         force_thinking=True,
         thinking_prefix='<think>\n',
+        # single vocabulary tokens; a per-context encode would otherwise split them
+        wire_tokens=['<think>', '</think>'],
+        # prefix when the turn has no reasoning content
+        non_thinking_prefix='<think>\n\n</think>\n',
     ))
