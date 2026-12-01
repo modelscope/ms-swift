@@ -12,6 +12,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 | `causal_lm` | 通用生成模型 | `swift pt`，`swift sft` 的全部任务类型，`swift rl` 的全部算法，以及推理，合并，部署，导出与评测 |
 | `seq_cls` | 奖励模型家族（单 logit 打分头） | `swift rl --rl_type rm`，推理与部署 |
 | `embedding` | 任务专用 embedding 模型 | `swift sft --task_type embedding`，推理与部署 |
+| `seq_cls` / `embedding` | 裸编码器 backbone（BERT / ModernBERT 等，不能生成） | `swift sft --task_type seq_cls`（须同时给出 `--num_labels`）或 `--task_type embedding`，推理与部署 |
 | `reranker` | 任务专用 reranker 模型 | `swift sft --task_type reranker`，推理与部署 |
 | `decision` | 任务专用决策打分模型 | `swift sft --task_type decision`，推理与部署 |
 
@@ -26,7 +27,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 |---|---|---|---|---|---|---|---|
 | 预训练 | `swift pt` | — | `causal_lm` | `pretrain` | `AI-ModelScope/ruozhiba#2000` | ✓ | [pretrain](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/pretrain) |
 | 监督微调 | `swift sft` | `--task_type causal_lm` | `causal_lm` | | `swift/self-cognition#600` | ✓ | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
-| 序列分类微调 | `swift sft` | `--task_type seq_cls` | `causal_lm` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
+| 序列分类微调 | `swift sft` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
 | embedding 微调 | `swift sft` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#2000` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding) |
 | reranker 微调 | `swift sft` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#2000` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker) |
 | 生成式 reranker 微调 | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `swift/self-cognition#600` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |

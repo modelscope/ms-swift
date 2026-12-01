@@ -17,7 +17,7 @@ from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from doc_common import (DOC_PATHS, PROSE, read_doc, replace_block, hub_link, write_doc)
 
-from swift.dev.model.loader import MODEL_MAPPING, family_task_type
+from swift.dev.model.loader import MODEL_MAPPING, family_task_types
 
 # Quantization markers whose checkpoints cannot be converted to Megatron weights, so a family that
 # would otherwise support Megatron is marked down for these specific ids.
@@ -38,7 +38,8 @@ _LEGEND: Dict[str, List[str]] = {
         '- Model Type: 模型类型',
         '- Default Template: 默认对话模板',
         '- Task Type: 模型家族绑定的训练任务（`--task_type`）。`causal_lm` 为通用生成模型，可按需改用 `seq_cls`、`embedding`、'
-        '`reranker` 或 `generative_reranker` 任务头；`seq_cls` 为奖励模型家族；其余取值为任务专用模型，只能用于对应任务',
+        '`reranker` 或 `generative_reranker` 任务头；`seq_cls` 为奖励模型家族；`seq_cls / embedding` 为裸编码器 backbone'
+        '（不能生成）；其余取值为任务专用模型（含多模态 embedding / reranker），只能用于对应任务',
         '- Requires: 使用该模型的额外依赖（**如果训练时遇到 transformers 版本不 匹配的问题，可以查看模型 '
         '`config.json` 中的 `transformers_version` 字段**）',
         '- Support Megatron: 是否支持 Megatron 训练',
@@ -52,7 +53,8 @@ _LEGEND: Dict[str, List[str]] = {
         '- Default Template: the default chat template',
         '- Task Type: the training task the family is bound to (`--task_type`). `causal_lm` is a general generative model '
         'that can also take a `seq_cls`, `embedding`, `reranker` or `generative_reranker` head; `seq_cls` is a reward '
-        'model family; any other value is a task-dedicated model that only serves that task',
+        'model family; `seq_cls / embedding` is a bare encoder backbone (it cannot generate); any other value is a '
+        'task-dedicated model (multimodal embedding / reranker included) that only serves that task',
         '- Requires: extra dependencies for this model (**if you hit a transformers version mismatch '
         'during training, check the `transformers_version` field in the model `config.json`**)',
         '- Support Megatron: whether Megatron training is supported',
@@ -100,11 +102,10 @@ def _support_megatron(loader_cls, ms_id: Optional[str], supported: Optional[Set[
 
 
 def _task_type(loader_cls) -> str:
-    """The task the table reports: the family-pinned one, ``seq_cls`` for a reward family, ``causal_lm``
-    for a family that pins nothing. Mirrors ``family_task_type`` so the docs column and the config-time
-    default can never disagree.
+    """The Task Type cell: the heads the family trains with (``seq_cls / embedding`` for a bare encoder
+    backbone), from ``family_task_types`` so the docs column and the registry can never disagree.
     """
-    return family_task_type(loader_cls) or 'causal_lm'
+    return ' / '.join(family_task_types(loader_cls))
 
 
 def _build_rows(supported: Optional[Set[str]]) -> Tuple[List[str], List[str], int, int]:

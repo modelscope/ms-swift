@@ -171,7 +171,8 @@ class Qwen2GmeLoader(Qwen2VLLoader):
     model_type = "qwen2_gme"
     template = "qwen2_gme"
     architectures = []
-    tags = ["vision"]
+    task_type = "embedding"  # a multimodal embedding checkpoint: never a generation head
+    tags = ["vision", "embedding"]
     models = [
         ("iic/gme-Qwen2-VL-2B-Instruct", "Alibaba-NLP/gme-Qwen2-VL-2B-Instruct"),
         ("iic/gme-Qwen2-VL-7B-Instruct", "Alibaba-NLP/gme-Qwen2-VL-7B-Instruct"),
@@ -452,6 +453,8 @@ class Qwen3VLEmbLoader(Qwen3VLLoader):
 
     model_type = "qwen3_vl_emb"
     template = "qwen3_vl_emb"
+    task_type = "embedding"
+    tags = ["vision", "video", "embedding"]
     # Unlike the template variants above, embedding is a different *task*: falling through to
     # `qwen3_vl` (generation) would be wrong, so we keep the architecture declared. Reverse-lookup
     # then returns qwen3_vl / qwen3_vl_emb / qwen3_vl_reranker together and the caller must pick.
@@ -465,6 +468,8 @@ class Qwen3VLEmbLoader(Qwen3VLLoader):
 class Qwen3VLRerankerLoader(Qwen3VLLoader):
     model_type = "qwen3_vl_reranker"
     template = "qwen3_vl_reranker"
+    task_type = "reranker"
+    tags = ["vision", "video", "reranker"]
     architectures = ["Qwen3VLForConditionalGeneration"]  # see Qwen3VLEmbLoader: distinct task, keep it
     mcore_model_type = "qwen3_vl"
     env_defaults = {"IMAGE_MAX_TOKEN_NUM": "1280", "FPS": "1", "FPS_MAX_FRAMES": "64"}
@@ -976,8 +981,9 @@ class Qwen3EmbLoader(Qwen3Loader):
     Unlike the ``qwen3_thinking``/``qwen3_nothinking`` template variants above, embedding is a different
     *task*, so the architecture stays declared (falling through to ``qwen3`` generation would be wrong);
     reverse-lookup then returns qwen3 / qwen3_emb / qwen3_reranker together and the caller picks by id.
-    Same call as ``Qwen3VLEmbLoader``. ``task_type`` is deliberately left unpinned, exactly as legacy:
-    the head is the user's ``--task_type`` choice. Legacy's ``additional_saved_files``
+    Same call as ``Qwen3VLEmbLoader``. ``task_type`` is pinned to ``embedding``: the checkpoint only
+    ever serves that head (legacy left it to ``--task_type``, which defaulted a bare load to the
+    causal_lm head and misreported the family in catalogs). Legacy's ``additional_saved_files``
     (``config_sentence_transformers.json`` / ``1_Pooling`` / ``modules.json``) is an export-time
     concern that dev's loader does not model, so it is dropped here.
     """
@@ -985,6 +991,8 @@ class Qwen3EmbLoader(Qwen3Loader):
     model_type = "qwen3_emb"
     architectures = ["Qwen3ForCausalLM"]
     template = "qwen3_emb"
+    task_type = "embedding"
+    tags = ["embedding"]
     mcore_model_type = "qwen3_emb"
     models = ["Qwen/Qwen3-Embedding-0.6B", "Qwen/Qwen3-Embedding-4B", "Qwen/Qwen3-Embedding-8B"]
 
@@ -997,6 +1005,8 @@ class Qwen3RerankerLoader(Qwen3Loader):
     model_type = "qwen3_reranker"
     architectures = ["Qwen3ForCausalLM"]  # see Qwen3EmbLoader: distinct task, keep it declared
     template = "qwen3_reranker"
+    task_type = "reranker"
+    tags = ["reranker"]
     mcore_model_type = "gpt"
     models = ["Qwen/Qwen3-Reranker-0.6B", "Qwen/Qwen3-Reranker-4B", "Qwen/Qwen3-Reranker-8B"]
 
