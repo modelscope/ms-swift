@@ -5,7 +5,7 @@ description: Run GRPO through sampling, rewards, and policy updates; configure c
 
 Online learning generates responses with the current model during training, then updates the model using rewards or teacher feedback. Unlike SFT on fixed answers or DPO on fixed preference pairs, its training data changes as the model evolves.
 
-SWIFT v5 provides GRPO, PPO, RFT, and online distillation workflows such as GKD/OPSD/MOPD. This guide uses GRPO on a mathematical task to introduce data preparation, rewards, training commands, and rollout scheduling.
+ms-swift v5 provides GRPO, PPO, RFT, and online distillation workflows such as GKD/OPSD/MOPD. This guide uses GRPO on a mathematical task to introduce data preparation, rewards, training commands, and rollout scheduling.
 
 ## How GRPO works
 
@@ -44,7 +44,7 @@ When every response in a group receives the same reward, its group-relative adva
 
 ## Installation
 
-Install SWIFT as described in [Quick Start](../get-started/quick-start.mdx). Online training also needs the sampling and reward dependencies:
+Install ms-swift as described in [Quick Start](../get-started/quick-start.mdx). Online training also needs the sampling and reward dependencies:
 
 ```bash
 pip install vllm math-verify

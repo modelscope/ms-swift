@@ -1,11 +1,11 @@
 ---
 title: ⌨️ 命令行参数
-description: SWIFT 的命令，参数分组，默认值与环境变量。
+description: ms-swift 的命令，参数分组，默认值与环境变量。
 ---
 
 ## ⌨️ 命令
 
-每个命令对应一组 Config，命令行参数就是这些 Config 的字段；SWIFT 负责解析，校验并组装组件。
+每个命令对应一组 Config，命令行参数就是这些 Config 的字段；ms-swift 负责解析，校验并组装组件。
 
 | 命令 | 用途 | 完整示例 |
 | --- | --- | --- |
@@ -409,7 +409,7 @@ ENV:
 - tp_comm_overlap: TP 通信与 GEMM 重叠，需要 Transformer Engine 与 userbuffer 配置。默认为False。
 - nccl_comm_warmup: 对每个 NCCL 通信器做预热集合通信。默认为False。
 
-本地多进程训练通过启动器运行，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml`；Ray 模式通过 `--mode ray --nproc_per_node 2` 配置训练组。远程部署见[服务端与客户端](./server-client.mdx)。
+本地多进程训练通过启动器运行，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 ms-swift sft sft.yaml`；Ray 模式通过 `--mode ray --nproc_per_node 2` 配置训练组。远程部署见[服务端与客户端](./server-client.mdx)。
 
 ## ⚙️ Megatron 参数
 

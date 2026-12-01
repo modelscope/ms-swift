@@ -1,6 +1,6 @@
 ---
 title: 📡 服务端与客户端
-description: 部署 twinkle-server，通过 Twinkle 客户端，Tinker 兼容客户端或 swift remote 训练，管理多租户与 checkpoint。
+description: 部署 twinkle-server，通过 Twinkle 客户端，Tinker 兼容客户端或 ms-swift remote 训练，管理多租户与 checkpoint。
 ---
 
 twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 托管基础模型权重，optimizer 状态与采样引擎，执行 forward / backward，参数更新，采样与保存；客户端在本地 CPU 进程运行数据准备与训练循环，通过 HTTP 向服务端发指令。多个用户共享同一个基础模型，各自以命名 LoRA adapter 训练。
@@ -32,7 +32,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 |---|---|
 | 已有 Twinkle 本地训练代码 | Twinkle 客户端，只需改 import 路径 |
 | 已有 Tinker 训练代码 | Tinker 兼容客户端，只需初始化补丁 |
-| 使用 SWIFT recipe 与命令行 | `swift sft --mode remote`，见下文 |
+| 使用 ms-swift recipe 与命令行 | `swift sft --mode remote`，见下文 |
 | 全新项目 | Twinkle 客户端，API 更简洁 |
 
 ## 📦 安装
@@ -43,7 +43,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 pip install twinkle-server 'ms-swift>=5.0.0'
 ```
 
-`ms-swift` 在服务端用于 SWIFT 模型家族加载器与模板；部署 vLLM sampler 时单独安装 `vllm`。只有训练 model application 和 gateway 的服务不需要独立 sampler。
+`ms-swift` 在服务端用于 ms-swift 模型家族加载器与模板；部署 vLLM sampler 时单独安装 `vllm`。只有训练 model application 和 gateway 的服务不需要独立 sampler。
 
 客户端：
 
@@ -207,7 +207,7 @@ adapter_config:
 
 sampler application 同样支持 `min_replicas`，`max_replicas`，`target_ongoing_requests` 与 `idle_timeout_s`：请求增多时按 `target_ongoing_requests`（每实例目标在途请求数）扩容，额外实例连续空闲后关闭。采样所需的 LoRA checkpoint 按请求加载，客户端无需指定实例。
 
-## 📡 使用 SWIFT CLI 训练
+## 📡 使用 ms-swift CLI 训练
 
 ```bash
 swift sft \

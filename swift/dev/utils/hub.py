@@ -492,6 +492,18 @@ def get_hub(use_hf: Optional[bool] = None):
     return {True: HFHub, False: MSHub}[use_hf]
 
 
+def split_hub_scheme(value: str) -> tuple:
+    """``hf://id`` / ``ms://id`` -> ``(use_hf, id)``; any other value -> ``(None, value)``.
+
+    The scheme is the explicit hub choice for a model / adapter id, the same ``--dataset`` accepts.
+    The returned bare id is what family matching and the hub download take; nothing else changes.
+    """
+    for scheme, use_hf in (('hf://', True), ('ms://', False)):
+        if value.startswith(scheme) and len(value) > len(scheme):
+            return use_hf, value[len(scheme):]
+    return None, value
+
+
 def safe_snapshot_download(model_id_or_path: str,
                            revision: Optional[str] = None,
                            download_model: bool = True,

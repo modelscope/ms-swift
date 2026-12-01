@@ -1,4 +1,10 @@
 {
   "title": "Get Started",
-  "pages": ["index", "quick-start", "installation", "docker", "models-and-datasets", "migration"]
+  "pages": [
+    "quick-start",
+    "installation",
+    "docker",
+    "models-and-datasets",
+    "migration"
+  ]
 }

@@ -1,9 +1,9 @@
 ---
 title: Installation & Hardware
-description: Install SWIFT v5 for training, servers, and clients, and check images, supported hardware, and runtime versions.
+description: Install ms-swift v5 for training, servers, and clients, and check images, supported hardware, and runtime versions.
 ---
 
-SWIFT v5 packages are split by machine role, so you do not need to install everything on the same machine. Use an isolated Python 3.12 environment and run installation commands in the Python environment that will execute training or serving.
+ms-swift v5 packages are split by machine role, so you do not need to install everything on the same machine. Use an isolated Python 3.12 environment and run installation commands in the Python environment that will execute training or serving.
 
 | Package | Role | Where to install |
 |---|---|---|
@@ -13,9 +13,9 @@ SWIFT v5 packages are split by machine role, so you do not need to install every
 
 ## Wheel installation
 
-### Local training with SWIFT
+### Local training with ms-swift
 
-Install SWIFT on the training machine; its dependencies are installed with it. The examples in [Quick Start](./quick-start.mdx) do not require `twinkle-server` or `twinkle-client`:
+Install ms-swift on the training machine; its dependencies are installed with it. The examples in [Quick Start](./quick-start.mdx) do not require `twinkle-server` or `twinkle-client`:
 
 ```bash
 # Install SWIFT v5
@@ -49,7 +49,7 @@ Install on the machine submitting training jobs. The client does not need a loca
 pip install twinkle-client ms-swift
 ```
 
-Add `--mode remote` when submitting remote training through SWIFT commands; `ms-swift` and `twinkle-client` must be installed in the same Python environment.
+Add `--mode remote` when submitting remote training through ms-swift commands; `ms-swift` and `twinkle-client` must be installed in the same Python environment.
 
 ## Source installation
 
@@ -66,7 +66,7 @@ After installation, the examples in [Models and Datasets](./models-and-datasets.
 
 ## Images
 
-See [Docker](./docker.mdx) for Docker images with SWIFT, PyTorch, and inference engines preinstalled, and for container startup. Images still require host drivers and a device runtime. Mount persistent model and dataset caches to avoid downloading them again after recreating a container.
+See [Docker](./docker.mdx) for Docker images with ms-swift, PyTorch, and inference engines preinstalled, and for container startup. Images still require host drivers and a device runtime. Mount persistent model and dataset caches to avoid downloading them again after recreating a container.
 
 ## Runtime environment
 
@@ -84,7 +84,7 @@ See [Docker](./docker.mdx) for Docker images with SWIFT, PyTorch, and inference 
 | vllm | | | Online sampling / deployment |
 | sglang | | | Online sampling / deployment |
 
-Install in this order: first a [PyTorch](https://pytorch.org/get-started/locally/) build compatible with the device and driver (CUDA, ROCm, and NPU builds are not interchangeable), then SWIFT, and finally attention kernels and inference engines. Engine installation can also change PyTorch, Transformers, and other dependencies, so select compatible training and inference versions within the same isolated environment.
+Install in this order: first a [PyTorch](https://pytorch.org/get-started/locally/) build compatible with the device and driver (CUDA, ROCm, and NPU builds are not interchangeable), then ms-swift, and finally attention kernels and inference engines. Engine installation can also change PyTorch, Transformers, and other dependencies, so select compatible training and inference versions within the same isolated environment.
 
 Install FlashAttention 2 after PyTorch and a working CUDA build environment are available:
 
@@ -111,7 +111,7 @@ Models, inference engines, and parallel backends have different hardware require
 
 ## Notebook environment
 
-Most models supported by SWIFT for training run on an `A10` GPU. You can use the free GPU instance provided by ModelScope:
+Most models supported by ms-swift for training run on an `A10` GPU. You can use the free GPU instance provided by ModelScope:
 
 1. Sign in to the [ModelScope](https://www.modelscope.cn) website.
-2. Click **My Notebook** in the left sidebar and start a free GPU instance, then install SWIFT inside the instance as described above.
+2. Click **My Notebook** in the left sidebar and start a free GPU instance, then install ms-swift inside the instance as described above.

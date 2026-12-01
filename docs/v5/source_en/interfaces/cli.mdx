@@ -1,6 +1,6 @@
 ---
 title: CLI Parameters
-description: SWIFT v5 commands, parameter groups, defaults, and example entry points.
+description: ms-swift v5 commands, parameter groups, defaults, and example entry points.
 ---
 
 ## Commands
@@ -137,7 +137,7 @@ See [TrainConfig](https://github.com/modelscope/ms-swift/blob/main/swift/dev/con
 - `tensor_model_parallel_size`, `pipeline_model_parallel_size`, `context_parallel_size`, `expert_model_parallel_size`: Megatron TP/PP/CP/EP; each defaults to `1`.
 - `server_base_url`, `server_api_key`: remote gateway root and authentication.
 
-For local multi-process supervision, use the launcher, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml`. Configure a Ray training group with `--mode ray --nproc_per_node 2`. See [Server & Client](./server-client.mdx) for remote deployment.
+For local multi-process supervision, use the launcher, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 ms-swift sft sft.yaml`. Configure a Ray training group with `--mode ray --nproc_per_node 2`. See [Server & Client](./server-client.mdx) for remote deployment.
 
 ## Online learning and generation
 

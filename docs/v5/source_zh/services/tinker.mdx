@@ -3,7 +3,7 @@ title: 📡 Tinker 训练服务
 description: 训练即服务的机制，Thinking Machines 的 Tinker API，以及用同一组接口连接 twinkle-server 时的兼容范围。
 ---
 
-[Tinker](https://tinker-docs.thinkingmachines.ai/) 是 Thinking Machines Lab 提供的托管训练服务：基座模型常驻在服务端 GPU 上，开发者在本地进程里编写训练循环，通过 HTTP 提交前向反向，参数更新和保存请求。SWIFT 文档介绍它有两个原因：一是托管服务本身可以直接使用；二是 twinkle-server 实现了同一组训练原语，已有 Tinker 训练代码只需一处初始化即可改为连接自建服务。
+[Tinker](https://tinker-docs.thinkingmachines.ai/) 是 Thinking Machines Lab 提供的托管训练服务：基座模型常驻在服务端 GPU 上，开发者在本地进程里编写训练循环，通过 HTTP 提交前向反向，参数更新和保存请求。ms-swift 文档介绍它有两个原因：一是托管服务本身可以直接使用；二是 twinkle-server 实现了同一组训练原语，已有 Tinker 训练代码只需一处初始化即可改为连接自建服务。
 
 ## 📐 训练即服务的机制
 

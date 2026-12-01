@@ -9,7 +9,7 @@ description: 模板选择，messages 编码，多模态输入，thinking 与 los
 
 ## 📝 选择模板
 
-SWIFT 根据模型注册信息选择默认模板，也可以显式指定：
+ms-swift 根据模型注册信息选择默认模板，也可以显式指定：
 
 ```bash
 swift sft --model Qwen/Qwen3.5-4B \
@@ -66,7 +66,7 @@ print(encoded['labels'])
 
 ## 🧩 共享组件接口
 
-`swift.dev.template.Template` 继承 `twinkle.template.Template`。SWIFT 保留原有构造链和模型家族注册表，不改用 twinkle 的模型模板。两边的 `encode`，`batch_encode`，`encode_prompt`，`append_completion`，解码和 batch hook 使用一致的参数。
+`swift.dev.template.Template` 继承 `twinkle.template.Template`。ms-swift 保留原有构造链和模型家族注册表，不改用 twinkle 的模型模板。两边的 `encode`，`batch_encode`，`encode_prompt`，`append_completion`，解码和 batch hook 使用一致的参数。
 
 ```python
 from twinkle.template.contract import TRAIN
@@ -79,7 +79,7 @@ continued = template.append_completion(prompt, generated_tokens)
 
 `TRAIN/INFER/ENGINE/SCORE` 定义于 `twinkle.template.contract`，也由 `swift.dev.template` 导出。默认或 False 使用 TRAIN，True 使用 INFER；推理和打分不返回训练 labels。因果 labels 只左移一次，末位为 -100。返回轨迹同时保留原始会话，媒体和模型字段；list 批次返回平铺 list，列存批次返回等长列。
 
-`set_template` 接受实例，携带构造参数的子类或注册名称。HTTP 仅传名称和配置；SWIFT 复用现有 TemplateSpec，并通过现有 worker 启动 hook 注册 SwiftTemplate。delete 下单条 encode 抛 MaxLengthError，batch_encode 丢弃整条样本，配对两侧一起处理。文本 split 可以返回多条轨迹，encode_prompt 拒绝多条结果；多模态 payload 不能安全分割。追加生成 token 不截断已记录历史。
+`set_template` 接受实例，携带构造参数的子类或注册名称。HTTP 仅传名称和配置；ms-swift 复用现有 TemplateSpec，并通过现有 worker 启动 hook 注册 SwiftTemplate。delete 下单条 encode 抛 MaxLengthError，batch_encode 丢弃整条样本，配对两侧一起处理。文本 split 可以返回多条轨迹，encode_prompt 拒绝多条结果；多模态 payload 不能安全分割。追加生成 token 不截断已记录历史。
 
 ## 🧮 监督范围与 loss mask
 

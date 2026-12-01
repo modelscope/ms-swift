@@ -279,10 +279,13 @@ def _export_model_kwargs(model_config: "ModelConfig") -> None:
 def _resolve_model(model_config: "ModelConfig", dataset_config: Optional["DatasetConfig"]) -> None:
     if not model_config.model:
         return
-    from swift.dev.utils.hub import safe_snapshot_download
+    from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
 
-    use_hf = dataset_config.use_hf if dataset_config is not None else None
+    # `hf://` / `ms://` on --model picks the hub explicitly (like --dataset); the bare id is kept.
+    scheme_hf, model_id = split_hub_scheme(model_config.model)
+    use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
     hub_token = dataset_config.hub_token if dataset_config is not None else None
+    model_config.model = model_id
     # Preserve the user-passed id before overwriting with the local dir: args.json records the
     # portable id (`swift infer <ckpt>` re-resolves it anywhere); transient attr, not a CLI field.
     # The parse-time checkpoint scan may already have stored one (and resolved .model to the local
@@ -307,15 +310,17 @@ def split_served_name(adapter: str) -> tuple:
 def _resolve_adapters(tuner_config: Optional["TunerConfig"], dataset_config: Optional["DatasetConfig"]) -> None:
     if not has_adapter(tuner_config) or not tuner_config.adapters:
         return
-    from swift.dev.utils.hub import safe_snapshot_download
+    from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
 
-    use_hf = dataset_config.use_hf if dataset_config is not None else None
+    default_hf = dataset_config.use_hf if dataset_config is not None else None
     hub_token = dataset_config.hub_token if dataset_config is not None else None
     resolved = []
     for adapter in tuner_config.adapters:
         # Resolve the path portion, then re-attach the served name so deploy's routing label survives.
         name, path = split_served_name(adapter)
-        local = safe_snapshot_download(path, use_hf=use_hf, hub_token=hub_token)
+        # `hf://` / `ms://` on an adapter path picks the hub explicitly; the default follows --use_hf.
+        scheme_hf, path = split_hub_scheme(path)
+        local = safe_snapshot_download(path, use_hf=scheme_hf if scheme_hf is not None else default_hf, hub_token=hub_token)
         resolved.append(f"{name}={local}" if name else local)
     tuner_config.adapters = resolved
 

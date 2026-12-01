@@ -3,7 +3,7 @@ title: 🔌 插件
 description: 奖励，过程奖励分段，回调，参数分组，工具，harness，采样器，模型，对话模板，Agent 模板，数据集，格式转换器，存储格式，loss_scale 策略与 loss 的注册与加载方式。
 ---
 
-插件用于替换训练流程中的一个明确扩展点，不需要重写 recipe。SWIFT 定义扩展点的基类和注册名，twinkle 负责加载插件源与执行通用组件。
+插件用于替换训练流程中的一个明确扩展点，不需要重写 recipe。ms-swift 定义扩展点的基类和注册名，twinkle 负责加载插件源与执行通用组件。
 
 加载顺序是：`--external_plugins` 导入 Python 文件并执行其中的注册 → Config 用注册名选择 → builder 构造对象或可序列化规则 → recipe 使用组件。Ray worker 启动时会重新导入已配置的外部源；多机运行时，每台机器都必须能访问插件代码及其依赖。
 
@@ -373,7 +373,7 @@ swift sft --model Qwen/Qwen2.5-0.5B-Instruct \
 
 ## 🧩 加载与复用
 
-`--external_plugins` 接受本地 `.py` 文件，本地目录以及 `hf://` / `ms://` 插件 id，目录和远端源的解析由 twinkle 的 `load_module` 统一完成，SWIFT 不另建加载器。插件导入会执行代码，只加载可信来源并固定版本。
+`--external_plugins` 接受本地 `.py` 文件，本地目录以及 `hf://` / `ms://` 插件 id，目录和远端源的解析由 twinkle 的 `load_module` 统一完成，ms-swift 不另建加载器。插件导入会执行代码，只加载可信来源并固定版本。
 
 每个扩展点的选择参数都接受三种写法：注册名，插件类对象（程序化调用时），外部源路径或 id；传入源时加载器返回文件里对应基类的子类。
 

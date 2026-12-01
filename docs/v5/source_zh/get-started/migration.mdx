@@ -3,7 +3,7 @@ title: 🔁 Swift5 快速迁移
 description: Swift5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
 ---
 
-Swift5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift deploy`，`swift eval`，`swift export` 等任务入口，把模型，数据，采样，分布式执行和服务端能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：SWIFT 负责模型与数据适配，配置和算法 recipe，twinkle 提供训练循环，采样，Ray 执行与 twinkle-server。命令行从 `swift.arguments` 的单体参数换成了 `swift.dev.config` 下按职责拆分的 Config dataclass，本文按"多了什么"和"变了什么"两部分对照 v4。
+Swift5 保留 `swift pt`，`swift sft`，`swift rl`，`swift infer`，`swift deploy`，`swift eval`，`swift export` 等任务入口，把模型，数据，采样，分布式执行和服务端能力下沉到 [twinkle](https://github.com/modelscope/twinkle) 组件库：ms-swift 负责模型与数据适配，配置和算法 recipe，twinkle 提供训练循环，采样，Ray 执行与 twinkle-server。命令行从 `swift.arguments` 的单体参数换成了 `swift.dev.config` 下按职责拆分的 Config dataclass，本文按"多了什么"和"变了什么"两部分对照 v4。
 
 ## 📦 安装
 

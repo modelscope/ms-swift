@@ -3,15 +3,15 @@ title: 🧩 组件与 MP 分离
 description: 理解 Mechanism / Policy separation，代码组件与 TrainBench 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
 ---
 
-SWIFT 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 TrainBench 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，SWIFT 负责模型与数据适配，配置解析和常用训练流程的组装。
+ms-swift 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 TrainBench 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，ms-swift 负责模型与数据适配，配置解析和常用训练流程的组装。
 
 本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，remote 三种执行方式下同一份代码需要修改的配置。
 
 本文中的 MP **不是 model parallelism**，也不是 pipeline parallelism；Policy 是软件设计中的决策逻辑，不仅指强化学习里的 policy model。训练器与采样器分离是一个应用场景，但不是 M/P 分离的全部含义。
 
-![SWIFT 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
+![ms-swift 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
 
-蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 SWIFT 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
+蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 ms-swift 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
 
 ## 📐 原理与边界
 
@@ -37,8 +37,8 @@ twinkle 执行机制：设备放置，并行，远程调用，传输，权重同
 | 层次 | 职责 | 用户通常修改的内容 |
 |---|---|---|
 | CLI / Config | 解析参数，处理默认值，校验组合。 | 模型，数据，训练超参数与并行配置。 |
-| SWIFT Builders | 将配置转换为模型，模板，数据等组件。 | 组件适配，插件注册和构建方式。 |
-| SWIFT Recipe | 组装组件，定义训练目标，组织更新和保存流程。 | 新算法，数据节奏，目标组合与训练循环。 |
+| ms-swift Builders | 将配置转换为模型，模板，数据等组件。 | 组件适配，插件注册和构建方式。 |
+| ms-swift Recipe | 组装组件，定义训练目标，组织更新和保存流程。 | 新算法，数据节奏，目标组合与训练循环。 |
 | TrainBench session | 读取组件注册表，校验画布连线，按节点依赖调度执行。 | 画布上的组件选择与连线。 |
 | twinkle 组件与基础设施 | 提供统一操作及其本地，分布式执行。 | 可复用组件，并行实现，传输或执行后端。 |
 
@@ -142,7 +142,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 ## 🎯 组件化的 GRPO 训练
 
-下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo_component.py`。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo_component.py`：
+下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo_component.py`。先按[快速启动](../get-started/quick-start.mdx)安装 ms-swift，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo_component.py`：
 
 ```python
 import math

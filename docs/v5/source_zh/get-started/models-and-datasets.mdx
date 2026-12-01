@@ -20,15 +20,15 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 ### 🤖 模型 / 任务与模板
 
 - `model`：模型权重的 ID 或本地路径。
-- `model_type`：SWIFT 的模型家族标识，决定加载和适配方式。通常按模型 ID 自动识别；本地自定义目录或歧义模型可以显式指定。
+- `model_type`：ms-swift 的模型家族标识，决定加载和适配方式。通常按模型 ID 自动识别；本地自定义目录或歧义模型可以显式指定。
 - `template`：对话编码模板，决定角色，分隔符，工具调用和多模态输入的编码，同样默认自动识别。
 - `task_type`：任务类型，如 `causal_lm`，`seq_cls`，`embedding`，`reranker`，`generative_reranker`，`decision`。
 
-需要显式指定时，在上面的命令中追加 `--model_type qwen3_5 --template qwen3_5`。模型名称，Transformers config 的 `model_type` 和 SWIFT 注册名不应混用，例如本文模型的 SWIFT 注册名与模板名均为 `qwen3_5`。任务专用模型须使用相应任务及输入格式，不能仅改名称就当作普通对话模型使用。
+需要显式指定时，在上面的命令中追加 `--model_type qwen3_5 --template qwen3_5`。模型名称，Transformers config 的 `model_type` 和 ms-swift 注册名不应混用，例如本文模型的 ms-swift 注册名与模板名均为 `qwen3_5`。任务专用模型须使用相应任务及输入格式，不能仅改名称就当作普通对话模型使用。
 
 ### 🤖 下载来源
 
-默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 时，在同一条训练命令上指定 `--use_hf true`，模型 ID 与数据集 ID 随之按 Hugging Face 解析：
+默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 有两种方式：给 ID 加 `hf://` 前缀（如 `--model hf://Qwen/Qwen3.5-4B`），只影响这一个 ID；或在同一条训练命令上指定 `--use_hf true`，模型 ID 与数据集 ID 随之按 Hugging Face 解析：
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 swift sft \
@@ -37,7 +37,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     --use_hf true
 ```
 
-缓存和下载由对应 hub 管理。ModelScope 缓存可通过 `MODELSCOPE_CACHE` 配置；本地已有权重时直接传入模型目录。CLI 的 `--model` 使用不带 scheme 的 ID；`ms://`，`hf://` 是 twinkle 某些 API 的资源表示方式，不写在这条参数前。
+缓存和下载由对应 hub 管理。ModelScope 缓存可通过 `MODELSCOPE_CACHE` 配置；本地已有权重时直接传入模型目录。`--model` 与 `--adapters` 的 ID 支持 `ms://` / `hf://` 前缀显式指定 hub，优先级高于 `--use_hf`；不带前缀的 ID 按 `--use_hf` 解析。
 
 {/* BEGIN AUTO-GENERATED: models */}
 ### 模型列表
@@ -1065,7 +1065,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 ## 📚 数据集
 
-SWIFT 内置预训练，指令微调，偏好对齐，多模态及任务专用数据集。内置 ID 和预处理定义见[数据集注册表](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset)。
+ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专用数据集。内置 ID 和预处理定义见[数据集注册表](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset)。
 
 `--dataset` 可以传入内置数据集，hub 数据集或本地文件，并且支持混合多个数据集：
 

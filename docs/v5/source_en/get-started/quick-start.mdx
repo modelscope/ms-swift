@@ -1,11 +1,11 @@
 ---
 title: Quick Start
-description: Install SWIFT for your use case, run SFT and GRPO, and deploy twinkle-server for client-side training.
+description: Install ms-swift for your use case, run SFT and GRPO, and deploy twinkle-server for client-side training.
 ---
 
-SWIFT is ModelScope's framework for training, inference, and deployment of large language and multimodal models. v5 splits its underlying capabilities into the twinkle component library: twinkle provides the model, data, sampling, and distributed components, while SWIFT assembles training workflows on top and exposes them through the CLI, Python API, and TrainBench. twinkle also provides multi-tenant server/client capabilities, so training and sampling can be deployed as a service and driven from any machine.
+ms-swift is ModelScope's framework for training, inference, and deployment of large language and multimodal models. v5 splits its underlying capabilities into the twinkle component library: twinkle provides the model, data, sampling, and distributed components, while ms-swift assembles training workflows on top and exposes them through the CLI, Python API, and TrainBench. twinkle also provides multi-tenant server/client capabilities, so training and sampling can be deployed as a service and driven from any machine.
 
-**Why SWIFT v5?**
+**Why ms-swift v5?**
 
 - **Write single-machine code, train at any scale**: the same training code scales from one GPU to a cluster, with distribution and rollout scheduling driven by configuration.
 - **Model coverage**: training, inference, and deployment for 600+ text-only and 400+ multimodal models, with Day0 support for trending models.
@@ -19,19 +19,19 @@ SWIFT is ModelScope's framework for training, inference, and deployment of large
 
 Choose packages for your needs; you do not need to install everything on the same machine. An isolated Python 3.12 environment is recommended.
 
-### Local training with SWIFT
+### Local training with ms-swift
 
-Install SWIFT v5 on the training machine. `twinkle-kit` is installed as a dependency, so no separate installation is needed:
+Install ms-swift v5 on the training machine. `twinkle-kit` is installed as a dependency, so no separate installation is needed:
 
 ```bash
 pip install 'ms-swift>=5.0.0'
 ```
 
-For development checkouts, follow [Source installation](./installation.mdx#source-installation) to install Twinkle and SWIFT from their repositories.
+For development checkouts, follow [Source installation](./installation.mdx#source-installation) to install Twinkle and ms-swift from their repositories.
 
 See [Installation](./installation.mdx) for environment requirements, [Docker](./docker.mdx) for containers, and [Models and Datasets](./models-and-datasets.mdx) for selection and data sources.
 
-SWIFT supports the following training algorithms:
+ms-swift supports the following training algorithms:
 
 | Training mode | Command | Paper | Examples |
 |---|---|---|---|
@@ -199,7 +199,7 @@ if __name__ == '__main__':
     main()
 ```
 
-The examples use the `Qwen/Qwen3.5-4B` model. SWIFT downloads models through ModelScope by default. Add `--use_hf true` to SWIFT commands to use Hugging Face.
+The examples use the `Qwen/Qwen3.5-4B` model. ms-swift downloads models through ModelScope by default. Add `--use_hf true` to ms-swift commands to use Hugging Face.
 
 ### GRPO: reward-based online learning
 
@@ -353,7 +353,7 @@ This tokenizer example fetches tokenizer files from Hugging Face without downloa
 
 For access from another machine, set `TWINKLE_SERVER_URL` to the server address. With authentication enabled, provide the server-issued credentials through `TWINKLE_SERVER_TOKEN`. The returned `twinkle://` URI identifies a server-side checkpoint, not a client-side file path.
 
-twinkle-server also supports the tinker API; see [here](TODO: link to the tinker cookbook).
+twinkle-server also supports the tinker API; see the [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook).
 
 ## Learn more
 

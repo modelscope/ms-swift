@@ -25,15 +25,15 @@ General examples use `Qwen/Qwen3.5-4B`, a multimodal model family. Text-only sam
 ### Model, task, and template
 
 - `model`: the weight ID or local directory.
-- `model_type`: the SWIFT family identifier selecting loading and adaptation. It is normally inferred; specify it for an ambiguous model or custom local directory.
+- `model_type`: the ms-swift family identifier selecting loading and adaptation. It is normally inferred; specify it for an ambiguous model or custom local directory.
 - `template`: the conversation encoder for roles, separators, tool calls, and multimodal inputs.
 - `task_type`: the task, such as `causal_lm`, `seq_cls`, `embedding`, `reranker`, `generative_reranker`, or `decision`.
 
-Do not interchange a checkpoint name, a Transformers config's `model_type`, and a SWIFT registry name. The example's SWIFT family and template are both `qwen3_5`. A task-specific model needs the corresponding task and data contract, not just a changed checkpoint name.
+Do not interchange a checkpoint name, a Transformers config's `model_type`, and a ms-swift registry name. The example's ms-swift family and template are both `qwen3_5`. A task-specific model needs the corresponding task and data contract, not just a changed checkpoint name.
 
 ### Download sources
 
-SWIFT downloads models and datasets through ModelScope by default. Select Hugging Face with `--use_hf true`:
+ms-swift downloads models and datasets through ModelScope by default. Select Hugging Face with `--use_hf true`:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 swift infer \
@@ -43,7 +43,7 @@ CUDA_VISIBLE_DEVICES=0 swift infer \
     --max_new_tokens 512
 ```
 
-Use a bare ID in the SWIFT CLI's `--model`. The `ms://` and `hf://` resource schemes belong to particular twinkle APIs, not this CLI parameter.
+Use a bare ID in the ms-swift CLI's `--model`. The `ms://` and `hf://` resource schemes belong to particular twinkle APIs, not this CLI parameter.
 
 The selected hub manages downloads and caching. Set `MODELSCOPE_CACHE` for ModelScope caches; pass a directory to use existing local weights.
 
@@ -1073,7 +1073,7 @@ The table below lists the models supported by ms-swift:
 
 ## Datasets
 
-SWIFT includes pretraining, instruction, preference, multimodal, and task-specific datasets. See the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset) for built-in IDs and preprocessors.
+ms-swift includes pretraining, instruction, preference, multimodal, and task-specific datasets. See the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset) for built-in IDs and preprocessors.
 
 `--dataset` accepts registered datasets, hub IDs, or local files, and supports mixing sources:
 
