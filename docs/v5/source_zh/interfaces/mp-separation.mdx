@@ -1,17 +1,17 @@
 ---
 title: 🧩 组件与 MP 分离
-description: 理解 Mechanism / Policy separation，代码组件与 TrainBench 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，remote 三种执行方式仅修改一处配置。
+description: 理解 Mechanism / Policy separation，代码组件与 TrainBench 拖拽组件各自的作用与输入输出，用组件组装 GRPO 训练并替换 loss 与 advantage，以及 local，ray，训练服务三种执行方式仅修改一处配置。
 ---
 
 ms-swift 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 TrainBench 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，ms-swift 负责模型与数据适配，配置解析和常用训练流程的组装。
 
-本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，remote 三种执行方式下同一份代码需要修改的配置。
+本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，训练服务三种执行方式下同一份代码需要修改的配置。
 
 本文中的 MP **不是 model parallelism**，也不是 pipeline parallelism；Policy 是软件设计中的决策逻辑，不仅指强化学习里的 policy model。训练器与采样器分离是一个应用场景，但不是 M/P 分离的全部含义。
 
 ![ms-swift 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
 
-蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 ms-swift 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，remote 三种形态，切换形态仅修改执行配置，组件代码不变。
+蓝色表示配置与控制，绿色表示训练数据流，虚线表示权重同步。命令行，Python 和 TrainBench 画布共用 ms-swift 的 Config，builders 与 recipe；twinkle 组件将计算交给 infra。infra 有 local，ray，训练服务三种形态，切换形态仅修改执行配置，组件代码不变。
 
 ## 📐 原理与边界
 
@@ -88,7 +88,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | 模型 | Loss | `__call__(inputs, outputs, **kwargs)` | 训练目标。`model.set_loss` 接注册名，类或可调用对象；注册表含 cross_entropy，grpo，ppo，dpo 等。 | `inputs`：当前 micro-batch 的 `list[trajectory]`；`outputs`：同一批的 `model_output`（`logps` 等） | `loss_output` |
 | 模型 | Metric | `accumulate(inputs, outputs)` / `calculate()` | 训练指标累计与汇总，例如 GRPOMetric。 | `accumulate` 收 `list[trajectory]` 与 `model_output` | `calculate()` 返回 `metric`；`reset()` 清零 |
 | 生成 | Sampler | `sample(inputs, sampling_params, adapter_name, num_samples=1)` | 常驻生成引擎：vLLMSampler，SGLangSampler，TransformersSampler；支持按 adapter 加载 LoRA。 | `inputs`：prompt 已编码的 `list[trajectory]`；`sampling_params`：temperature，max_tokens 等；`adapter_name`；`num_samples`：每条采样数 | `list[sample_response]`，每条的 `sequences` 含 `num_samples` 条 |
-| 生成 | Rollout | `__call__(trajectories)` / `step(traj, episode_id)` | 在环境 lease 内通过 sampler 与 tools 多轮生成 episode。 | 带工具与环境配置的 `list[trajectory]` | `__call__` 返回 `list[trajectory]`：`messages` 追加完整多轮，`response_token_ids`，`rollout_logps`，`turns`，`stop_reason` 已写入；`step` 推进一轮，返回该轮行与 RolloutStatus |
+| 生成 | Rollout | `__call__(trajectories)` / `step(traj, episode_id)` | 在环境 lease 内通过 sampler 与 tools 多轮生成样本（Sample）。 | 带工具与环境配置的 `list[trajectory]` | `__call__` 返回 `list[trajectory]`：`messages` 追加完整多轮，`response_token_ids`，`rollout_logps`，`turns`，`stop_reason` 已写入；`step` 推进一轮，返回该轮行与 RolloutStatus |
 | 生成 | CheckpointEngineManager | `sync_weights(merge_and_sync=True)` | 将训练后的权重同步到 sampler。 | `merge_and_sync`：True 将 LoRA 合并进基座后同步整体权重；False 首次同步基座，之后只同步 LoRA 权重 | 无返回；sampler 权重更新，`policy_version` 前移 |
 | 算法 | Reward | `__call__(trajectories, **kwargs)` | 规则评分函数，内置 math，format，gsm8k 等；自定义时继承 `RewardRule`。 | `list[trajectory]`，读取 `messages` 与标签列 | `list[float]`，driver 写入 `score` 的 `rewards.orm[评分器名]` |
 | 算法 | Advantage | `__call__(trajs, scores=..., ref_out=..., value_out=...)` | 优势估计：grpo，gae，rloo，remax，gpg 等；自定义时继承 `GRPOAdvantage` 覆写 `_per_sequence`。 | `trajs`：`list[trajectory]`；`scores`：driver 交付的 `list[score]`；`ref_out`（KL 用的参考 logps），`teacher_out`，`old_out`（更新前策略的 logps），`value_out`（gae 的 critic 值）：均为 `output_frame='response'` 的 `model_output`，可选 | `list[trajectory]` 的副本，写入 `advantages`（gae 另写 `returns`）；以及日志 dict |
@@ -111,7 +111,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | 算法 | group_rule | 完整组准入规则，例如零方差组重采。 | 无 | `rule` |
 | 算法 | code_component | 自定义组件，自行声明入口名，端口与副作用。 | 自声明 | 自声明 |
 | 算法 | challenger | 自动出题器，一次产出同批的出题与解题两路轨迹。 | `backend`，`solver_rollout`（可选），`env`，`api`（可选） | `list[trajectory]`（questions 与 answers 两路），`source` |
-| 算法 | generate | 仅生成 episode，不评分也不筛选。 | `list[trajectory]`，`engine` 或 `episode` | `list[trajectory]` |
+| 算法 | generate | 仅生成样本（Sample），不评分也不筛选。 | `list[trajectory]`，`engine` 或 `episode` | `list[trajectory]` |
 | 算法 | score | 对连接的每个评分器计算分数，分数写回 `trajectory` 的 `rewards`。 | `list[trajectory]`，`scorers` | `list[trajectory]`，`list[score]`，`metric` |
 | 算法 | model_forward | 一次独立前向，outputs 声明要 logps，values，logits 还是 embeddings。 | `model`，`list[trajectory]` | `model_output` |
 | 算法 | privileged_view | 按行内 teacher_prompt 重编码出教师视图，策略主 `trajectory` 不回写。 | `list[trajectory]` | `list[trajectory]` |
@@ -119,7 +119,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 | 算法 | select | 样本筛选，规则选 threshold，top_k 或 best_of_n；成对与完整组不拆散。 | `list[trajectory]`，`list[score]`（可选），`model_output`（可选） | `list[trajectory]`，`list[score]`，`model_output`，`metric` |
 | 算法 | train_step | 执行 forward_backward 与 optimizer step，配置优化器，学习率，调度器，梯度累积与裁剪。 | `model`，`loss`，`list[trajectory]`，`reference_output`，`teacher_output`，`model_output`（均可选，`model_output` 为 lanes 路），`after`（可选） | `step`，`model`，`metric`，`then` |
 | 运行 | dataloader | 常驻游标，管理 epoch 与随机种子。source 选 prompts（移除末轮 assistant 消息，供生成侧使用）或 rows（完整训练行）。 | `data`，`after`（可选） | `list[trajectory]`，`source` |
-| 运行 | streaming_driver | 流式采样的控制面：采样准入，最大滞后，背压与批次确认。连接 scorers 时逐 episode 评分。 | `prompts`，`engine`（可选），`episode`（可选），`scorers`（可选），`groups`（可选），`after`（可选） | `list[trajectory]`，`source` |
+| 运行 | streaming_driver | 流式采样的控制面：采样准入，最大滞后，背压与批次确认。连接 scorers 时逐样本评分。 | `prompts`，`engine`（可选），`episode`（可选），`scorers`（可选），`groups`（可选），`after`（可选） | `list[trajectory]`，`source` |
 | 运行 | weight_sync | 将训练后的权重同步到 sampler，cadence 设同步间隔，同步完成后才确认。 | `model`，`targets`，`source`（可选），`step`（可选），`after`（可选） | `sync`，`then` |
 | 运行 | weight_average | 两个模型间的 copy 或 EMA。 | `source`，`target`，`step` | `sync` |
 | 运行 | checkpoint | 保存模型权重（profile=model）或完整训练快照（profile=training，需接 step 与 source）。 | `model`，`step`（可选），`source`（可选），`after`（可选） | `artifact` |
@@ -353,7 +353,7 @@ if __name__ == '__main__':
 
 该脚本未包含 recipe 中的 DP 负载均衡，动态采样，轨迹过滤，周期日志，保存与恢复。需要这些能力时复用 `swift/dev/recipe/policy/run_policy.py` 中的对应函数，或调用 `run_policy(configs)`。
 
-## 🌍 local，ray，remote：同一份代码仅修改一处配置
+## 🌍 local，ray，训练服务：同一份代码仅修改一处配置
 
 上面的脚本只有一处与执行方式有关：`DistributedConfig(mode=...)`。三种形态下其余代码完全相同：
 
@@ -375,8 +375,8 @@ DistributedConfig(
 直接运行时的改动清单：
 
 - **local → ray**：只修改 `mode='ray'`，设置 `nproc_per_node` 与 `CUDA_VISIBLE_DEVICES`。安装 Ray 依赖后用 `python` 启动，不使用 torchrun。
-- **ray → remote**：修改 `mode='remote'`，设置 `server_base_url` 与 `server_api_key`，去掉 `nproc_per_node`。在线 RL 另有两处：`RolloutConfig(sampler_mode='disaggregated')` 或不填（服务端采样器独占设备，没有共卡时的设备释放与回收流程）；`rollout_sampler` 保持默认的 `vllm`（服务端采样接口目前只有 vLLM）。服务端先按[远程训练与 twinkle-server](./server-client.mdx)启动，客户端需要 `ms-swift`，两端的 `twinkle` 与 `twinkle-client` 版本要匹配。
-- **remote / ray → local**：仅适用于不含在线采样的训练。SFT，DPO 这类训练与推理可以 `mode='local'`；GRPO，PPO 等在线 RL 只在 ray 与 remote 下运行，`mode='local'` 在校验阶段被拒绝。
+- **ray → remote**：修改 `mode='remote'`，设置 `server_base_url` 与 `server_api_key`，去掉 `nproc_per_node`。在线 RL 另有两处：`RolloutConfig(sampler_mode='disaggregated')` 或不填（服务端采样器独占设备，没有共卡时的设备释放与回收流程）；`rollout_sampler` 保持默认的 `vllm`（服务端采样接口目前只有 vLLM）。服务端先按[训练服务（twinkle-server）](./server-client.mdx)启动，客户端需要 `ms-swift`，两端的 `twinkle` 与 `twinkle-client` 版本要匹配。
+- **remote / ray → local**：仅适用于不含在线采样的训练。SFT，DPO 这类训练与推理可以 `mode='local'`；GRPO，PPO 等在线 RL 只在 ray 与训练服务下运行，`mode='local'` 在校验阶段被拒绝。
 
 三端一致的原因在于组件接口与执行方式无关：`forward_backward`，`sample`，`sync_weights` 在三种形态下签名相同，区别只在组件内部如何分发。因此自定义组件也须遵守同一规则：跨进程或服务边界的组件配置只传可序列化的规格，注册名或可导入的类名，不依赖客户端对远端模型内部对象的直接访问；自定义插件必须在执行侧可加载，客户端进程内的 monkey patch 不构成远端组件实现。远程接口有独立的能力边界，本机可用的参数组合不表示服务端同样支持，非法组合由配置校验拒绝。
 

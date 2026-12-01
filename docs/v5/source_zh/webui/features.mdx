@@ -18,7 +18,7 @@ TrainBench 的页面分为三组：任务页（训练，评测，导出，部署
 
 训练表单内置三项规划工具。并行规划器按 DeviceGroup 调节 `parallel_spec`，维度词表按后端过滤（transformers 为 dp / fsdp / ep / ul，megatron 为全套），同步给出卡间拓扑与每卡显存估算；在线 RL 的 GPU 规划器管理 actor 与 sampler 两组的放置形态（colocate 时间分片或 `disaggregated` 独立分片）；显存估算按权重，梯度，优化器状态的字节公式加激活经验系数计算，用于规划，不替代真实分配。
 
-运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数，提交多机训练；`remote` 填 twinkle-server 地址与 api key，任务以 `--mode remote` 在服务端执行，本机无 GPU 也可训练。设置页可保存 twinkle-server 的全局默认端点，任务级参数优先。
+运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数，提交多机训练；`remote` 填训练服务地址与 api key，任务以 `--mode remote` 在服务端执行，本机无 GPU 也可训练。设置页可保存 twinkle-server 的全局默认端点，任务级参数优先。
 
 五类任务共用创建，列表，详情的操作方式，状态保存在 `SWIFT_WEBUI_HOME` 下的文件中，关闭浏览器不终止任务。每个任务目录含 `run.sh`，可脱离页面重放。
 
@@ -67,7 +67,7 @@ Challenger 组件带三条护栏：生成组件不得读取评测集目录；新
 
 编码只有一个入口：`train_step` 与 `model_forward` 的数据口只收已编码输入（`encode` 节点的 features，或 rollout 交付的轨迹），不再持有 tokenizer 参数；原始行直接接入会在节点上被拒并指向 encode 节点，旧编排升级时同样提示补接。ray 模式下 session（driver）不搬运前向载荷：`model_forward` 的输出口交付的是句柄加 `outputs` 声明的通道名，`train_step` 按通道名选 lane 后把句柄原样交给模型 worker 解析（微批切分也是一次远端投影），`encode` 的 tokenize 与 `kl_estimate` 的 logps 相减都在 numeric 组的 worker 上执行，session 只收回特征行引用与 z_KL 标量。served（twinkle-server）模式没有 numeric 组，这些工作在 session 进程内完成。
 
-运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（twinkle-server 地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（训练服务地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
 ## 🤖 AI 小助手
 
