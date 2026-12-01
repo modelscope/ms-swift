@@ -63,6 +63,9 @@ class _SaveModel:
         self.save_calls.append((args, kwargs))
         return types.SimpleNamespace(twinkle_path=self._path)
 
+    def save_tracked(self, name, *, on_outcome_unknown, **kwargs):
+        return self.save(name, **kwargs)
+
 
 # --- RemoteWeightSync: the save -> adapter_uri weight channel -----------------------------
 
@@ -96,7 +99,8 @@ def test_remote_weight_sync_reclaims_previous_snapshot_after_lease():
     second = 'twinkle://run/sampler_weights/second'
     model = _SaveModel(first)
     deleted = []
-    model.client = SimpleNamespace(delete_checkpoint=lambda run, name: deleted.append((run, name)))
+    model.client = SimpleNamespace(
+        delete_checkpoint=lambda run, name, **_: deleted.append((run, name)) or SimpleNamespace(success=True))
     sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
     engine = RemoteWeightSync(model, sampler, versioned=True)
 
@@ -129,8 +133,8 @@ def test_remote_weight_sync_recovers_save_after_wait_timeout():
     model = Model()
     task = SimpleNamespace(status='running', result=None)
     model.client = SimpleNamespace(
-        retrieve_task=lambda request_id: task,
-        delete_checkpoint=lambda run, name: deleted.append((run, name)))
+        retrieve_task=lambda request_id, **_: task,
+        delete_checkpoint=lambda run, name, **_: deleted.append((run, name)) or SimpleNamespace(success=True))
     sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
     engine = RemoteWeightSync(model, sampler, versioned=True)
 
@@ -155,11 +159,12 @@ def test_remote_weight_sync_rejects_old_uri_during_deletion(delete_times_out):
     model = _SaveModel(first)
     deleting, finish = Event(), Event()
 
-    def delete(*args):
+    def delete(*args, **_):
         deleting.set()
         assert finish.wait(5)
         if delete_times_out:
             raise TimeoutError('delete outcome is unknown')
+        return SimpleNamespace(success=True)
 
     model.client = SimpleNamespace(delete_checkpoint=delete)
     sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
@@ -191,8 +196,8 @@ def test_remote_weight_sync_only_defers_reclamation_for_unresolved_samples():
     deleted = []
     task = SimpleNamespace(status='running')
     model.client = SimpleNamespace(
-        retrieve_task=lambda request_id: task,
-        delete_checkpoint=lambda run, name: deleted.append(name))
+        retrieve_task=lambda request_id, **_: task,
+        delete_checkpoint=lambda run, name, **_: deleted.append(name) or SimpleNamespace(success=True))
     sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
     engine = RemoteWeightSync(model, sampler, versioned=True)
 
@@ -209,6 +214,120 @@ def test_remote_weight_sync_only_defers_reclamation_for_unresolved_samples():
     task.execution_finished = True
     engine.close()
     assert deleted == ['sampler_weights/first', 'sampler_weights/second']
+
+
+def test_remote_async_rejects_a_client_without_tracked_saves():
+    from types import SimpleNamespace
+
+    model = SimpleNamespace(client=object())
+    sampler = SimpleNamespace(adapter_lease=None, on_adapter_task_unknown=None)
+    with pytest.raises(RuntimeError, match='save_tracked'):
+        RemoteWeightSync(model, sampler, versioned=True)
+    assert sampler.adapter_lease is None
+
+
+def test_remote_close_retries_after_lost_delete_reply():
+    from types import SimpleNamespace
+
+    uri = 'twinkle://run/sampler_weights/final'
+    model = _SaveModel(uri)
+    attempts = []
+    exists = True
+
+    def delete(run, name, *, missing_ok, timeout):
+        nonlocal exists
+        assert missing_ok is True and 0 < timeout <= 2
+        attempts.append((run, name))
+        if exists:
+            exists = False
+            raise TimeoutError('checkpoint deleted; response lost')
+        return SimpleNamespace(success=True)
+
+    model.client = SimpleNamespace(delete_checkpoint=delete)
+    sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
+    engine = RemoteWeightSync(model, sampler, versioned=True)
+    engine.sync_weights()
+    engine.close(reconcile_timeout=2)
+    engine.close(reconcile_timeout=2)
+    assert attempts == [('run', 'sampler_weights/final')] * 2
+
+
+def test_remote_close_shares_deadline_between_query_and_delete(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from swift.dev.builder import remote as remote_mod
+
+    now = 0.0
+    uri = 'twinkle://run/sampler_weights/final'
+    model = _SaveModel(uri)
+    warn = Mock()
+    monkeypatch.setattr(remote_mod.logger, 'warning', warn)
+    monkeypatch.setattr(remote_mod, 'monotonic', lambda: now)
+
+    def retrieve(request_id, *, timeout):
+        nonlocal now
+        assert request_id == 'sample'
+        assert timeout == 1.0
+        now = 0.75
+        return SimpleNamespace(status='completed', execution_finished=True)
+
+    def delete(run, name, *, missing_ok, timeout):
+        nonlocal now
+        assert (run, name) == ('run', 'sampler_weights/final')
+        assert missing_ok is True and timeout == 0.25
+        now += timeout
+        raise TimeoutError('delete consumed the remaining budget')
+
+    model.client = SimpleNamespace(retrieve_task=retrieve, delete_checkpoint=Mock(side_effect=delete))
+    sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
+    engine = RemoteWeightSync(model, sampler, versioned=True)
+    engine.sync_weights()
+    with sampler.adapter_lease(None) as active:
+        sampler.on_adapter_task_unknown(active, 'sample')
+    engine.close(reconcile_timeout=1.0)
+    assert model.client.delete_checkpoint.call_count == 1
+    message, snapshots, saves, samples = warn.call_args.args
+    assert 'snapshots still pending after shutdown' in message
+    assert snapshots == (uri,) and saves == samples == {}
+
+
+def test_remote_close_returns_while_delete_is_still_in_flight(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from swift.dev.builder import remote as remote_mod
+
+    uri = 'twinkle://run/sampler_weights/final'
+    model = _SaveModel(uri)
+    started, release = Event(), Event()
+    warn = Mock()
+    monkeypatch.setattr(remote_mod.logger, 'warning', warn)
+
+    def delete(run, name, *, missing_ok, timeout):
+        started.set()
+        assert release.wait(5)
+        raise TimeoutError('delete reply lost')
+
+    model.client = SimpleNamespace(delete_checkpoint=delete)
+    sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
+    engine = RemoteWeightSync(model, sampler, versioned=True)
+    engine.sync_weights()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        closing = executor.submit(engine.close, reconcile_timeout=0.3)
+        try:
+            assert started.wait(2)
+            closing.result(timeout=1)
+            message, snapshots, saves, samples = warn.call_args.args
+            assert 'snapshots still pending after shutdown' in message
+            assert snapshots == (uri,) and saves == samples == {}
+        finally:
+            release.set()
+    with engine._publish_lock:
+        assert engine._snapshots == {uri: 0}
 
 
 def test_remote_weight_sync_fails_loudly_without_a_twinkle_path():
@@ -551,17 +670,18 @@ def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_fin
         assert lose_reply.wait(5)
         raise requests.ReadTimeout('first POST response lost')
 
-    def retrieve(request_id):
+    def retrieve(request_id, **_):
         status, finished = states[request_id]
         return SimpleNamespace(status=status, execution_finished=finished)
 
-    def delete(run, name):
+    def delete(run, name, **_):
         paths[f'twinkle://{run}/{name}'].unlink()
+        return SimpleNamespace(success=True)
 
     class Model:
         client = SimpleNamespace(retrieve_task=retrieve, delete_checkpoint=delete)
 
-        def save(self, name, **kwargs):
+        def save_tracked(self, name, *, on_outcome_unknown, **kwargs):
             ref = f'twinkle://run/sampler_weights/{name}'
             paths[ref] = tmp_path/name
             paths[ref].write_text(name)
@@ -615,11 +735,13 @@ def test_remote_close_rechecks_unconfirmed_sampling_before_reclaim():
         SimpleNamespace(status='failed', execution_finished=True),
     ])
 
-    def retrieve(request_id):
+    def retrieve(request_id, **_):
         assert deleted == []
         return next(replies)
 
-    model.client = SimpleNamespace(retrieve_task=retrieve, delete_checkpoint=lambda run, name: deleted.append(name))
+    model.client = SimpleNamespace(
+        retrieve_task=retrieve,
+        delete_checkpoint=lambda run, name, **_: deleted.append(name) or SimpleNamespace(success=True))
     sampler = SimpleNamespace(adapter_path=None, adapter_lease=None, on_adapter_task_unknown=None)
     engine = RemoteWeightSync(model, sampler, versioned=True)
     engine.sync_weights()

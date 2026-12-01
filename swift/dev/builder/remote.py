@@ -17,8 +17,10 @@ ships a serialized ``TemplateSpec`` so the server rebuilds the dev Template itse
 """
 from __future__ import annotations
 import threading
+from concurrent.futures import Future
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, Dict, Optional
 from uuid import uuid4
 
@@ -361,6 +363,8 @@ class RemoteWeightSync:
         if versioned:
             if not hasattr(sampler, 'on_adapter_task_unknown') or getattr(model, 'client', None) is None:
                 raise RuntimeError('Remote async GRPO requires a Twinkle HTTP sampler with adapter lease support.')
+            if not callable(getattr(model, 'save_tracked', None)):
+                raise RuntimeError('Remote async GRPO requires Twinkle tracked checkpoint saving (save_tracked).')
             sampler.adapter_lease = self._lease_adapter
             sampler.on_adapter_task_unknown = self._note_unknown_sample
 
@@ -405,9 +409,8 @@ class RemoteWeightSync:
         perf = os.environ.get('TWINKLE_PERF') == '1'
         start = time.perf_counter() if perf else None
         name = f'remote-sampler-weights-{uuid4().hex}' if self._versioned else 'remote-sampler-weights'
-        save_tracked = getattr(self.model, 'save_tracked', None) if self._versioned else None
-        if save_tracked is not None:
-            response = save_tracked(
+        if self._versioned:
+            response = self.model.save_tracked(
                 name,
                 save_optimizer=False,
                 is_sampler=True,
@@ -431,10 +434,10 @@ class RemoteWeightSync:
             if self._versioned:
                 self._snapshots[uri] = 0
         if self._versioned:
-            self._reclaim_snapshots(keep=uri)
+            self._reclaim_snapshots(keep=None if self._closed else uri)
 
-    def _reclaim_snapshots(self, *, keep=None) -> None:
-        self._reconcile_tasks()
+    def _reclaim_snapshots(self, *, keep=None, deadline: float | None = None) -> None:
+        self._reconcile_tasks(deadline=deadline)
         with self._snapshot_lock:
             candidates = [
                 uri for uri, count in self._snapshots.items()
@@ -444,13 +447,22 @@ class RemoteWeightSync:
             with self._snapshot_lock:
                 if self._snapshots[uri] or uri in self._unconfirmed:
                     continue
+                timeout_options = {}
+                if deadline is not None:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        return
+                    timeout_options['timeout'] = remaining
                 del self._snapshots[uri]
                 self._retiring.add(uri)
             try:
                 run_id, kind, name = uri.removeprefix('twinkle://').split('/')
                 if not uri.startswith('twinkle://') or kind != 'sampler_weights':
                     raise ValueError(f'Unexpected sampler checkpoint URI: {uri!r}')
-                self.model.client.delete_checkpoint(run_id, f'{kind}/{name}')
+                response = self.model.client.delete_checkpoint(run_id, f'{kind}/{name}', missing_ok=True,
+                                                               **timeout_options)
+                if not response.success:
+                    raise RuntimeError(response.message)
             except Exception as exc:
                 # Failed deletions are retried at the next publication or close.
                 logger.warning(f'Could not reclaim remote sampler snapshot {uri}: {exc}')
@@ -462,21 +474,27 @@ class RemoteWeightSync:
                 with self._snapshot_lock:
                     self._retiring.remove(uri)
 
-    def _retrieve_task(self, request_id):
+    def _retrieve_task(self, request_id, *, deadline: float | None = None):
         from requests import RequestException
 
         if request_id is None:
             return None
+        timeout_options = {}
+        if deadline is not None:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                return None
+            timeout_options['timeout'] = min(2.0, remaining)
         try:
-            return self.model.client.retrieve_task(request_id)
+            return self.model.client.retrieve_task(request_id, **timeout_options)
         except (RequestException, ValueError):
             return None
 
-    def _reconcile_tasks(self) -> None:
+    def _reconcile_tasks(self, *, deadline: float | None = None) -> None:
         from twinkle.protocol.types.lifecycle import TERMINAL_STATUSES
 
         for name, request_id in tuple(self._pending_saves.items()):
-            task = self._retrieve_task(request_id)
+            task = self._retrieve_task(request_id, deadline=deadline)
             if task is None or task.status not in TERMINAL_STATUSES:
                 continue
             if task.status == 'completed':
@@ -493,7 +511,7 @@ class RemoteWeightSync:
                                if self._snapshots[uri] == 0]
         for uri, request_ids in unknown_samples:
             for request_id in request_ids:
-                task = self._retrieve_task(request_id)
+                task = self._retrieve_task(request_id, deadline=deadline)
                 if task is not None and task.status in TERMINAL_STATUSES and (
                         task.status == 'completed' or getattr(task, 'execution_finished', None) is True):
                     with self._snapshot_lock:
@@ -505,24 +523,55 @@ class RemoteWeightSync:
         return self._version
 
     def close(self, *, reconcile_timeout: float = 30.0) -> None:
-        import time
-
         if not self._versioned:
             return
-        deadline = time.monotonic() + reconcile_timeout
-        while True:
-            with self._publish_lock:
+        deadline = monotonic() + reconcile_timeout
+        with self._snapshot_lock:
+            self._closed = True
+        if reconcile_timeout > 0:
+            outcome = Future()
+
+            def reconcile():
+                try:
+                    self._close_snapshots(deadline)
+                except BaseException as exc:
+                    outcome.set_exception(exc)
+                    if monotonic() >= deadline:
+                        logger.exception('Remote sampler cleanup failed after shutdown returned')
+                else:
+                    outcome.set_result(None)
+
+            # Requests bounds idle time. A slow response must not hold the caller past the deadline.
+            cleanup = threading.Thread(target=reconcile, name='remote-snapshot-cleanup', daemon=True)
+            cleanup.start()
+            cleanup.join(timeout=max(0.0, deadline - monotonic()))
+            if not cleanup.is_alive():
+                outcome.result()
+
+        with self._snapshot_lock:
+            remaining_snapshots = tuple(sorted(self._snapshots.keys() | self._retiring))
+            unresolved_samples = {uri: set(ids) for uri, ids in self._unconfirmed.items()}
+        pending_saves = self._pending_saves.copy()
+        if pending_saves or remaining_snapshots or self._publish_lock.locked():
+            logger.warning(
+                'Remote sampler snapshots still pending after shutdown: snapshots=%s, saves=%s, samples=%s',
+                remaining_snapshots, pending_saves, unresolved_samples)
+
+    def _close_snapshots(self, deadline: float) -> None:
+        while (remaining := deadline - monotonic()) > 0:
+            if not self._publish_lock.acquire(timeout=remaining):
+                break
+            try:
+                self._reclaim_snapshots(deadline=deadline)
                 with self._snapshot_lock:
-                    self._closed = True
-                self._reclaim_snapshots()
-                if not self._pending_saves and not self._unconfirmed:
-                    return
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    logger.warning('Keeping remote sampler snapshots with unresolved server tasks: saves=%s, samples=%s',
-                                   self._pending_saves, self._unconfirmed)
-                    return
-            time.sleep(min(0.25, remaining))
+                    if not self._pending_saves and not self._snapshots:
+                        return
+            finally:
+                self._publish_lock.release()
+            remaining = deadline - monotonic()
+            if remaining > 0:
+                sleep(min(0.25, remaining))
+
 
 
 def configure_remote_metric(model: Any, task_type: Optional[str] = None) -> None:
