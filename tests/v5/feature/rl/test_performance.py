@@ -219,8 +219,8 @@ def test_failed_optimizer_never_records_a_successful_update(tmp_path, monkeypatc
     mod = importlib.import_module("swift.dev.recipe.policy.run_policy")
 
     def failed_step(**kwargs):
-        # clip_grad_and_step is declared sync=True on both model backends, so a worker
-        # failure surfaces AT the call site -- the recipe no longer wraps it in collect().
+        # Stands for a worker failure surfaced at the call site (twinkle raises an unread
+        # failed result at the next call on the handle) -- the recipe must not record the step.
         raise RuntimeError("optimizer failed")
 
     model = NS(

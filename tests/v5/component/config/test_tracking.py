@@ -8,7 +8,8 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from swift.dev.config import LoggingConfig
-from swift.dev.recipe.utils import RunTracker, _public_config, fit_supervised
+from swift.dev.recipe.supervised import fit_supervised
+from swift.dev.recipe.utils import RunTracker, _public_config
 
 
 class _TensorBoardWriter:

@@ -313,6 +313,8 @@ from swift.dev.config import (
     RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.utils import (
     initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
 from swift.dev.utils.scoring import copy_inputs
@@ -379,7 +381,7 @@ def main():
     for trajs, _ in driver:
         for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
             update = trajs[lo:hi]
-            signal = dict(cluster.worker.forward_kwargs(update, True))
+            signal = teacher_signal(cluster, update, True)
             cluster.model.forward_backward(
                 inputs=copy_inputs(update), gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size, **signal)
@@ -393,7 +395,7 @@ if __name__ == '__main__':
     main()
 ```
 
-The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers and the training-signal worker; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/).
+The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/).
 
 ## ✨ Usage
 

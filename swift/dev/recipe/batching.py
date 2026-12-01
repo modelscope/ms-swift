@@ -1,5 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Controller-side DP balancing for post-rollout training batches."""
+"""Controller-side batch grouping: dataloader GA windows and DP balancing for post-rollout batches."""
 
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
@@ -137,3 +137,25 @@ def balance_lanes(
     for position, index in enumerate(plan.order):
         restore[index] = position
     return [trajs[index] for index in plan.order], plan.order, restore
+
+
+def optimizer_batch_slices(num_samples: int, train_batch_size: int, ga: int):
+    """Yield full GA update windows, dropping samples that cannot fill one GBS."""
+    update_batch_size = train_batch_size * ga
+    usable = (num_samples // update_batch_size) * update_batch_size
+    for start in range(0, usable, update_batch_size):
+        yield start, start + update_batch_size
+
+
+def grouped_training_batches(dataloader: Any, ga: int):
+    """Yield concatenated samples and their dataloader batch count, keeping the final shorter group."""
+    group, count = [], 0
+    for batch in dataloader:
+        group.extend(batch)
+        count += 1
+        if count == ga:
+            yield group, count
+            group, count = [], 0
+    if group:
+        # trailing partial group
+        yield group, count

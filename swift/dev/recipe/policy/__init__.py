@@ -2,7 +2,6 @@
 """Shared policy-gradient training, including estimators that require a critic."""
 
 from .run_policy import (
-    PolicyUpdate,
     prepare_policy_batch,
     record_reward_metric,
     run_policy,
@@ -11,7 +10,6 @@ from .run_policy import (
 )
 
 __all__ = [
-    "PolicyUpdate",
     "prepare_policy_batch",
     "record_reward_metric",
     "run_policy",

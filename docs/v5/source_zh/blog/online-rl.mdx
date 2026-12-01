@@ -152,7 +152,7 @@ one_step_off 提前一个 batch 采样，版本差固定为 1。fully_async 持�
 
 评估使用 held-out 任务集，固定采样温度与最大生成 token 数，使用与训练一致的评分器。训练集 reward 达到 0.95 不代表 held-out 分数达到 0.95，两者差值取决于 prompt 集合的覆盖面。
 
-以下代码来自 [examples/v5/rl/grpo/grpo_component.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/grpo/grpo_component.py)。脚本把 rollout，打分，advantage，更新四个阶段写在一个循环里，每个阶段对应一个可替换的组件：loss 是 `model.set_loss` 选中的 twinkle Loss，advantage 是 `GRPOAdvantage` 实例，奖励是 `RewardConfig(orm=[...])` 列出的规则名，更新是 `forward_backward` 加 `clip_grad_and_step`，放置由 `RolloutConfig.sampler_mode` 与 `DistributedConfig.mode` 决定。
+以下代码来自 [examples/v5/rl/grpo/grpo.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/grpo/grpo.py)。脚本把 rollout，打分，advantage，更新四个阶段写在一个循环里，每个阶段对应一个可替换的组件：loss 是 `model.set_loss` 选中的 twinkle Loss，advantage 是 `GRPOAdvantage` 实例，奖励是 `RewardConfig(orm=[...])` 列出的规则名，更新是 `forward_backward` 加 `clip_grad_and_step`，放置由 `RolloutConfig.sampler_mode` 与 `DistributedConfig.mode` 决定。
 
 ### 🛠️ 配置
 
@@ -203,7 +203,8 @@ from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
-from swift.dev.recipe.utils import initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset
+from swift.dev.recipe.batching import optimizer_batch_slices
+from swift.dev.recipe.utils import initialize_rl_devices, prompt_rows_from_dataset
 from swift.dev.utils.scoring import copy_inputs
 
 configs = build_configs()

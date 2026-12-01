@@ -114,6 +114,8 @@ from swift.dev.config import (
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
 from swift.dev.recipe.offload import sleep_for_rollout
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.utils import (
     effective_colocate, initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset,
     stream_batch_size)
@@ -150,8 +152,8 @@ def main():
         output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl_config))
 
-    # 3. Cluster: the student (LoRA), the vLLM sampler, the frozen teachers, and the worker that
-    #    turns each teacher forward into the training signal.
+    # 3. Cluster: the student (LoRA), the vLLM sampler and the frozen teachers (the loop's
+    #    teacher_signal issues their forward).
     train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
     batch_size = stream_batch_size(
         colocate=effective_colocate(rollout_config, resource_plan),
@@ -184,7 +186,7 @@ def main():
             cluster.model.reload_to_gpu()
         for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
             update = trajs[lo:hi]
-            signal = dict(cluster.worker.forward_kwargs(update, True))
+            signal = teacher_signal(cluster, update, True)
             cluster.model.forward_backward(
                 inputs=copy_inputs(update), gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size, **signal)

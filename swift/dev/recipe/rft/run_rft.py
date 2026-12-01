@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, List, Optional
 
 import json
 
-from swift.dev.recipe.batching import balance_update
+from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rft.assembly import build_rft_driver, initialize_rft_cluster, rft_group_requests
 from swift.dev.recipe.utils import (
@@ -16,7 +16,6 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    optimizer_batch_slices,
     prompt_rows_from_dataset,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
@@ -573,16 +572,8 @@ def run_rft(
         # guarded teardown, and a cleanup error cannot mask the in-flight training exception.
         finalize_rl_resources(
             state,
-            model=cluster.model,
-            sampler=cluster.sampler,
-            engine=cluster.engine,
-            rollout=cluster.rollout,
+            resources=cluster,
             remote_run=remote_run,
-            auxiliary_closers=[
-                (f"orm_scorers[{i}]", id(scorer), close)
-                for i, scorer in enumerate(cluster.orm_scorers)
-                if callable(close := getattr(scorer, "close", None))
-            ],
             finish=lambda: state.finish_metrics(status="failed" if sys.exc_info()[0] is not None else "loop_completed"),
             recipe="RFT",
         )

@@ -9,7 +9,7 @@
 #   * the OBJECTIVE      -> the sft_loss closure below (swap configure_loss arguments to change it);
 #   * the UPDATE         -> model.forward_backward + model.clip_grad_and_step inside the batch loop;
 #   * the DATA CADENCE   -> grouped_training_batches (gradient accumulation grouping);
-#   * the CHECKPOINT     -> the save closure + save_final_checkpoint at the end.
+#   * the CHECKPOINT     -> the Checkpointer (ckpts.save in the step tail, ckpts.final at the end).
 #
 # RAY MODE: DistributedConfig(mode='ray') places the model on a Ray worker; this driver process
 # orchestrates and holds no GPU. nproc_per_node=1 mirrors train.sh's single card -- raise it (and
@@ -40,13 +40,10 @@ from swift.dev.config import (
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
+    Checkpointer,
     StepState,
-    build_save_knobs,
-    grouped_training_batches,
-    save_final_checkpoint,
-    save_training_step,
-    snapshot_initial_adapter,
     write_ckpt_args_json,
 )
 # MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
@@ -116,23 +113,9 @@ def main() -> None:
         max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
         output_dir=output_dir, save_steps=checkpoint_config.save_steps)
 
-    # CHECKPOINT knobs + closure: save_training_step writes the twinkle-native checkpoint (adapter
-    # weights for LoRA), the converted portable adapter, and the data position for a later resume.
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
-                                  output_dir=output_dir)
-
-    def save(name: str, is_final: bool = False) -> str:
-        state.publish_state()
-        # Under ray the dataloader is a proxy: its position is only readable via the remote call.
-        get_state = getattr(dataloader, 'get_state', None)
-        dataloader_state = get_state() if get_state is not None else {}
-        return save_training_step(
-            model, state.handler, name, save_knobs,
-            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
-            component_states={'dataloader': dataloader_state}, is_final=is_final)
-
-    # A base-modifying LoRA init (pissa...) needs its initial snapshot before the first step.
-    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    ckpts = Checkpointer(model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
+                         output_dir=output_dir, dataloader=dataloader)
+    ckpts.snapshot_initial_adapter()
     state.publish_state()
     state.handler.on_train_begin()
 
@@ -148,9 +131,7 @@ def main() -> None:
         if hasattr(dataloader, 'set_epoch'):
             dataloader.set_epoch(epoch)
         for group, batch_count in grouped_training_batches(dataloader, ga):
-            state.micro_step += batch_count
-            state.publish_state()
-            state.handler.on_step_begin()
+            state.begin_step(batch_count)
             # FORWARD + BACKWARD: the whole group is submitted as one call; the backend splits it
             # into per-rank micro-batches of per_device_train_batch_size internally and accumulates
             # gradients across them (gradient_accumulation_steps=1: accumulation already happened
@@ -158,21 +139,17 @@ def main() -> None:
             model.forward_backward(
                 inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size)
-            state.handler.on_pre_optimizer_step()
+            state.before_optimizer_step()
             # OPTIMIZER STEP: clip gradients to max_grad_norm, then apply the update + LR schedule.
             model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
-            state.handler.on_optimizer_step()
-            # Record one step: reads model.calculate_metric (loss/grad_norm/lr), logs it, counts up.
-            state.record()
-            # Step tail: periodic save at save_steps boundaries + on_step_end callbacks.
-            state.step_tail(save=save)
+            state.end_step(save=ckpts.save)
             if state.reached_max() or state.should_stop():
                 break
 
     state.handler.on_train_end()
     # FINAL CHECKPOINT (synchronous) + args.json: the latter records model/template/tuner so
     # `swift infer --adapters <ckpt>` can rebuild the run without any flags.
-    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    ckpt_dir = ckpts.final()
     write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
                          quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
     state.finish_metrics(status='loop_completed')

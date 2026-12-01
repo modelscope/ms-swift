@@ -21,6 +21,21 @@ def copy_inputs(features: Sequence[Any]) -> List[Any]:
     return [copy.deepcopy(feature) for feature in features]
 
 
+def response_ids_from_feature(feature: Dict[str, Any]) -> List[int]:
+    """The response token ids of an encoded feature, recovered from its (next-token shifted) labels.
+
+    Labels hold the response token ids at trainable positions and ``-100`` elsewhere, so filtering
+    ``-100`` yields exactly the sampled response -- the tokens the teacher must re-score.
+    """
+    labels = feature.get('labels')
+    if labels is None:
+        raise ValueError('OPSD/MOPD teacher scoring requires a labelled feature to recover the response token ids.')
+    response_ids = [int(label) for label in labels if int(label) != -100]
+    if not response_ids:
+        raise ValueError('OPSD/MOPD feature contains no response tokens to score.')
+    return response_ids
+
+
 def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
     """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
 

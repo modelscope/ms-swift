@@ -172,49 +172,9 @@ def test_build_teachers_mopd_builds_k_weighted_teachers(monkeypatch):
     assert options['teacher_weights'] is None
 
 
-def test_distill_worker_init_avoids_infra_reserved_placements_kwarg():
-    """Root-cause guard for the MOPD multi-teacher ``string indices must be integers`` crash.
-
-    ``remote_class`` forwards a constructor's ``placements`` keyword straight to
-    ``RayHelper.create_workers`` as the RAY PLACEMENT DICTS: it pops instance_id / remote_group /
-    extra_torch_kwargs / max_concurrency before forwarding, but NOT placements. A remote component
-    that names a DOMAIN parameter ``placements`` therefore (1) starves its own ``__init__`` (the value
-    is consumed by create_workers) and (2) hands create_workers a list of group-name STRINGS, which
-    dies at ``placements[0]['placement_group']`` (ray_helper.py) with ``string indices must be
-    integers, not 'str'`` -- at construction, before any teacher forward runs.
-
-    DistillWorker's per-teacher group names must ride a NON-reserved keyword (``teacher_groups``).
-    The reserved name is read off the infra's OWN create_workers signature, so a rename back to
-    ``placements``翻红 here deterministically without a GPU.
-    """
-    import inspect
-
-    from twinkle.infra._ray.ray_helper import RayHelper
-
-    from swift.dev.recipe.distill.worker import DistillWorker
-
-    # twinkle 58b2b979 ("ray-boundary plan batch") split create_workers into a public rollback wrapper
-    # ``create_workers(*args, creation_timeout=None, **kwargs)`` delegating to ``_create_workers``, which
-    # now DECLARES the reserved constructor kwargs (instance_id / extra_torch_kwargs / max_concurrency /
-    # placements). remote_class (infra/dispatch.py) still pops only instance_id/remote_group/
-    # extra_torch_kwargs before forwarding, so a domain ``placements`` kwarg still reaches
-    # _create_workers as ray placement dicts -- the crash this guards is unchanged. Read the reserved
-    # set off the method that actually declares it (_create_workers), not the *args/**kwargs wrapper.
-    reserved = set(inspect.signature(RayHelper._create_workers).parameters) - {
-        'worker_cls', 'group', 'execute', 'args', 'kwargs'
-    }
-    assert 'placements' in reserved, 'infra contract changed: re-derive the reserved-kwarg guard'
-    init_params = set(inspect.signature(DistillWorker.__init__).parameters)
-    assert 'placements' not in init_params, (
-        'DistillWorker.__init__ declares the infra-reserved `placements` kwarg; remote_class would '
-        'forward it to create_workers as ray placement dicts and crash on the group-name strings. '
-        'Use teacher_groups.')
-    assert 'teacher_groups' in init_params
-
-
 def test_build_teachers_mopd_options_key_is_not_infra_reserved(monkeypatch):
-    """The teacher_options dict fed to DistillWorker must key the group names under teacher_groups,
-    never the infra-reserved placements (which create_workers would intercept)."""
+    """The teacher options key the per-teacher group names under teacher_groups (read by
+    teacher_signal to serialise same-group forwards and overlap the rest)."""
     _stub_teachers(monkeypatch)
     _, options = _build(RLConfig(rl_type='mopd', teacher_model=['a', 'b'], teacher_weights=[0.6, 0.4]))
     assert 'placements' not in options

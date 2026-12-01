@@ -31,13 +31,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
+    Checkpointer,
     StepState,
-    build_save_knobs,
-    grouped_training_batches,
-    save_final_checkpoint,
-    save_training_step,
-    snapshot_initial_adapter,
     write_ckpt_args_json,
 )
 # MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 2 card(s), 2026-11-24)
@@ -93,21 +90,9 @@ def main() -> None:
         model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
         max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
         output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
-                                  output_dir=output_dir)
-
-    def save(name: str, is_final: bool = False) -> str:
-        state.publish_state()
-        # Under ray the dataloader is a proxy: its position is only readable via the remote call.
-        get_state = getattr(dataloader, 'get_state', None)
-        dataloader_state = get_state() if get_state is not None else {}
-        return save_training_step(
-            model, state.handler, name, save_knobs,
-            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
-            component_states={'dataloader': dataloader_state}, is_final=is_final)
-
-    # A base-modifying LoRA init (pissa...) needs its initial snapshot before the first step.
-    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    ckpts = Checkpointer(model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
+                         output_dir=output_dir, dataloader=dataloader)
+    ckpts.snapshot_initial_adapter()
     state.publish_state()
     state.handler.on_train_begin()
 
@@ -121,28 +106,23 @@ def main() -> None:
         if hasattr(dataloader, 'set_epoch'):
             dataloader.set_epoch(epoch)
         for group, batch_count in grouped_training_batches(dataloader, ga):
-            state.micro_step += batch_count
-            state.publish_state()
-            state.handler.on_step_begin()
+            state.begin_step(batch_count)
             # FORWARD + BACKWARD: the whole group is one call; the backend splits it into per-rank
             # micro-batches of per_device_train_batch_size and accumulates gradients across them.
             model.forward_backward(
                 inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size)
-            state.handler.on_pre_optimizer_step()
+            state.before_optimizer_step()
             # OPTIMIZER STEP: clip gradients to max_grad_norm, then apply the update + LR schedule.
             model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
-            state.handler.on_optimizer_step()
-            # Record one step (model.calculate_metric -> console + tensorboard) + periodic save.
-            state.record()
-            state.step_tail(save=save)
+            state.end_step(save=ckpts.save)
             if state.reached_max() or state.should_stop():
                 break
 
     state.handler.on_train_end()
     # FINAL CHECKPOINT + args.json (model/template/tuner recorded so `swift infer --adapters` can
     # rebuild the run without flags).
-    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    ckpt_dir = ckpts.final()
     write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
                          quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
     state.finish_metrics(status='loop_completed')

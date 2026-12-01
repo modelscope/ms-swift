@@ -138,7 +138,7 @@ This partial assembly example reuses the configurations above. Put the imports a
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
-from swift.dev.recipe.utils import grouped_training_batches
+from swift.dev.recipe.batching import grouped_training_batches
 
 
 def sft_loss(model):

@@ -142,16 +142,20 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 ## 🎯 组件化的 GRPO 训练
 
-下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo_component.py`。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo_component.py`：
+下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo.py`。先按[快速启动](../get-started/quick-start.mdx)安装 SWIFT，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo.py`：
 
 ```python
+# Copyright (c) ModelScope Contributors. All rights reserved.
+# GRPO with the whole training process written out: rollout -> reference logps -> advantage ->
+# forward_backward + clip_grad_and_step -> weight publication, with the recipe's step metrics and
+# checkpointing attached.
+# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/grpo/grpo.py
+# Remote server: mode='remote' + server_base_url (+ server_api_key), and sampler_mode='disaggregated'.
 import math
 
 from twinkle.advantage import GRPOAdvantage
 
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
-from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import CONTROL_GROUP
+from swift.dev.builder import build_prompt_dataloader, resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
@@ -167,40 +171,40 @@ from swift.dev.config import (
     TunerConfig,
 )
 from swift.dev.config.process import policy_replay_count
+from swift.dev.recipe.batching import micro_batch_config_from, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import PolicyMetrics, record_reward_metric
 from swift.dev.recipe.utils import (
-    effective_colocate,
+    Checkpointer,
+    RolloutStepState,
+    close_driver_preserving_error,
+    finalize_rl_resources,
     initialize_rl_devices,
-    optimizer_batch_slices,
     prompt_rows_from_dataset,
-    resolve_generation_batch_size,
-    stream_batch_size,
+    rollout_batch_geometry,
 )
 from swift.dev.utils.naming import register_loss
 from swift.dev.utils.scoring import copy_inputs
 
-OUTPUT_DIR = 'output/grpo-component'
+OUTPUT_DIR = 'output/grpo'
 
 
-# 定制点 1：自定义 loss。twinkle 的 Loss 读取 micro-batch 的 list[trajectory] 与 model_output，返回 loss_output
-# （loss 标量与 num_tokens）。继承一个已注册的 loss 并用 register_loss 按名字注册，
-# 在 ray 与 remote 下组件在另一个进程构建，只能传递类名与构造参数。
-# from twinkle.loss import GRPOLoss
+# CUSTOM LOSS (optional): subclass a registered twinkle loss and register the class by NAME so every
+# transport (Ray worker, remote server) resolves the same class; `model.set_loss` below selects it.
 # @register_loss('my_grpo')
 # class MyGRPOLoss(GRPOLoss):
-#     ...  # 修改聚合或裁剪逻辑；构造参数经 set_loss 传入
+#     ...  # override the aggregation / clipping; constructor kwargs arrive via set_loss
 
-# 定制点 2：自定义 advantage。估计器是普通子类，`_per_sequence` 是组内基线，
-# 覆写该方法即修改每条样本优势的计算方式。
+# CUSTOM ADVANTAGE (optional): estimators are plain subclasses; `_per_sequence` is the group baseline.
 # class MyAdvantage(GRPOAdvantage):
 #     def _per_sequence(self, rewards, num_generations=1, scale='group', **kwargs):
 #         ...
 
 
 def build_configs() -> RecipeConfigs:
-    """与 grpo.sh 相同的参数，写成类型化的 Config 对象。"""
+    """The run as typed Config objects: the same knob values as grpo.sh."""
     return RecipeConfigs(
         model=ModelConfig(model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
         template=TemplateConfig(
@@ -208,28 +212,29 @@ def build_configs() -> RecipeConfigs:
             system='You are a helpful math assistant. Please reason step by step, and put your final answer within \\boxed{}.',
         ),
         dataset=DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#5000']),
-        # per_device_train_batch_size x gradient_accumulation_steps x dp = 一次 optimizer update 的样本数。
-        # 此处要求 max_steps > 0：学习率调度与下文循环均读取该值。
+        # per_device_train_batch_size x gradient_accumulation_steps x dp = rows per optimizer update.
+        # max_steps > 0 is required here: the LR schedule and the loop below both read it.
         train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True,
         ),
-        # 执行方式唯一的开关：'ray'（本机，训练模型与采样器是 Ray actor）或 'remote'
-        # （twinkle-server 持有两者，另加 server_base_url / server_api_key）。在线 RL 不能用 'local'。
+        # THE ONLY SWITCH between execution modes: 'ray' (this machine: trainer and sampler are Ray
+        # actors) or 'remote' (a twinkle-server holds both; add server_base_url / server_api_key).
+        # Online RL does not run in mode='local'.
         distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
-        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=100, save_total_limit=2),
+        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        # 算法参数：一组 = 每个 prompt 采样 num_generations 条；beta 是对参考模型的 KL 权重；
-        # epsilon 是 GRPO loss 的裁剪范围。
+        # Algorithm knobs: one group = num_generations samples per prompt; beta is the KL weight
+        # against the reference model; epsilon is the PPO-style clip range of the GRPO loss.
         rl=RLConfig(
             rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
             max_completion_length=2048,
         ),
-        # 定制点 3：自定义 reward。orm 列表可混合规则注册名（accuracy，format 等），RewardRule 子类，或奖励模型 id。
+        # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate：训练模型与采样器共卡，按阶段切换；disaggregated：二者各使用独立 GPU。
-        # mode='remote' 要求 disaggregated（或不填）。
+        # colocate: trainer and sampler share the GPUs and switch by phase; disaggregated: separate
+        # GPUs. mode='remote' requires disaggregated (or leaving this unset).
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
         generation=GenerationConfig(temperature=1.0),
     )
@@ -237,107 +242,135 @@ def build_configs() -> RecipeConfigs:
 
 def main() -> None:
     configs = build_configs()
-    train, rl, rollout = configs.train, configs.rl, configs.rollout
-    max_grad_norm = resolve_max_grad_norm(train)
+    train, rollout, rl = configs.train, configs.rollout, configs.rl
+    ga, repeats = train.gradient_accumulation_steps, policy_replay_count(rl)
 
-    # 数据：数据集的 prompt 行（剥掉末轮 assistant）与 reward 规则要读的标签列（这里是 solution）。
+    # DATA: the prompt rows of the dataset (the assistant turn stripped) plus the label columns
+    # the reward rules read (here: `solution`).
     prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
 
-    # 设备：启动运行时，估算训练模型，采样器与参考模型的放置，构建模板。'ray' 下本进程不占 GPU。
+    # DEVICES: start the runtime, plan the placement of the trainer, the sampler and the reference
+    # model, and build the template. No GPU work happens in this process under 'ray'.
     template, resource_plan, meshes = initialize_rl_devices(
-        configs,
-        output_dir=OUTPUT_DIR,
-        prompt_rows=prompt_rows,
+        configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
         group_requests=lambda: policy_group_requests(configs),
     )
 
-    # 批次尺寸：dp 来自放置结果；一次交付 = 够整数次 optimizer update 的样本数。
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
-    train_batch_size, ga = train.per_device_train_batch_size * dp, train.gradient_accumulation_steps
-    repeats = policy_replay_count(rl)
-    generation_batch_size = resolve_generation_batch_size(
-        rollout.generation_batch_size,
-        num_prompts=len(prompts), num_generations=rl.num_generations, num_iterations=repeats,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+    # BATCH SHAPE: one optimizer update = train_batch_size (= per_device x dp) x ga rows; one
+    # delivery batch fills whole updates; max_steps derives from the prompts x group size.
+    geometry = rollout_batch_geometry(
+        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        num_generations=rl.num_generations, num_iterations=repeats, recipe='grpo-example',
     )
-    batch_size = stream_batch_size(
-        colocate=effective_colocate(rollout, resource_plan),
-        generation_batch_size=generation_batch_size, num_generations=rl.num_generations,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
-    )
-    steps_per_batch = max(1, batch_size * repeats // (train_batch_size * ga))
+    train_batch_size = geometry.train_batch_size
 
-    # 组件：训练模型（已设置 loss，优化器与学习率调度），采样器，rollout，权重同步引擎，
-    # 参考模型，评分器与 advantage 估计器，全部由上述 Config 构建。
+    # COMPONENTS: trainer (loss, optimizer, LR schedule attached), sampler, rollout, weight-sync
+    # engine, reference model, reward scorers and the advantage estimator -- all from the configs.
     resources = build_policy_objects(
-        configs, template, max_steps=train.max_steps, batch_size=batch_size,
+        configs, template, max_steps=geometry.max_steps, batch_size=geometry.batch_size,
         resource_plan=resource_plan, auxiliary_meshes=meshes,
     )
-    model, sampler, reference, advantage = resources.model, resources.sampler, resources.reference, resources.advantage
-    colocate = resources.colocate
-
-    # 定制点 1（续）：替换 build_policy_objects 按 RLConfig 设置的 loss。传入注册名与构造参数，
-    # 无论模型放置在哪个进程都能到达 worker。
+    model, reference, advantage = resources.model, resources.reference, resources.advantage
     # model.set_loss('my_grpo', epsilon=rl.epsilon, beta=rl.beta)
-    # model.set_loss('GRPOLoss', epsilon=rl.epsilon, beta=rl.beta, loss_type='bnpo')  # twinkle 内置变体
+    # advantage = MyAdvantage(num_generations=rl.num_generations, scale_rewards='group', remote_group=<the control group>)
 
-    # 定制点 2（续）：替换按 advantage_estimator 构建的估计器。估计器在 ray 下运行于控制 worker，
-    # 因此需要传入 CONTROL_GROUP。
-    # advantage = MyAdvantage(num_generations=rl.num_generations, scale_rewards='group', beta=rl.beta,
-    #                          remote_group=CONTROL_GROUP)
-    # advantage = GRPOAdvantage(num_generations=rl.num_generations, scale_rewards='none', remote_group=CONTROL_GROUP)
-
-    # 数据流：prompt dataloader → streaming driver。driver 每次迭代采样一批轨迹并完成 orm 打分，
-    # 返回 (rows, facts)。
+    # STREAM: prompt dataloader -> streaming driver. Each iteration samples one batch of
+    # trajectories with `orm` scoring applied and returns (rows, facts).
     dataloader = build_prompt_dataloader(
         prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
-        batch_size=generation_batch_size,
+        batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(
-        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train.num_train_epochs), max_steps=math.ceil(train.max_steps / steps_per_batch),
+        resources, configs, prompt_dataloader=dataloader, batch_size=geometry.batch_size,
+        num_train_epochs=geometry.epochs, max_steps=math.ceil(geometry.max_steps / geometry.steps_per_batch),
     )
 
+    # STEP METRICS + CHECKPOINTS: the recipe's step cadence (loss / lr records to the logging
+    # backend, a checkpoint every save_steps and at the end) plus the rollout-level reward records.
+    metrics = PolicyMetrics(None, driver)
+    state = RolloutStepState(
+        model, train, padding_free=configs.template.padding_free, gradient_accumulation_steps=ga,
+        max_steps=geometry.max_steps, max_grad_norm=resolve_max_grad_norm(train),
+        logging_config=configs.logging, output_dir=OUTPUT_DIR, save_steps=configs.checkpoint.save_steps,
+        extra_metrics_fn=metrics.extra_metrics, extra_metrics_granularity='iteration',
+    )
+    ckpts = Checkpointer(
+        model, state, configs.checkpoint, configs.dataset, configs.distributed, configs.tuner,
+        output_dir=OUTPUT_DIR, component_states=lambda: {'training': {'micro_step': state.micro_step}},
+    )
+    ckpts.snapshot_initial_adapter()
+
     temperature = float(resources.sampling_params.get('temperature', 1.0))
-    micro_batch_size = train.per_device_train_batch_size
-    global_step = 0
-    publish_policy(resources.engine, rollout, colocate=colocate)  # 训练前同步初始权重到采样器
+    batching = micro_batch_config_from(train)  # micro_batch_size + the dynamic-batching fields
+    lent = False
+
+    def mark_lent() -> None:
+        nonlocal lent
+        lent = True
+
+    def sync() -> None:
+        # WEIGHT PUBLICATION: push the policy weights to the sampler. Under colocate the publication
+        # wakes the sampler and it takes the GPUs; the trainer stays offloaded until reclaim().
+        publish_policy(resources.engine, rollout, colocate=resources.colocate, on_lend=mark_lent)
+
+    def reclaim() -> None:
+        # COLOCATE HANDOVER: sleep the sampler and reload the trainer for the update.
+        nonlocal lent
+        if lent:
+            reclaim_training_devices(model, resources.sampler, rollout)
+            lent = False
+
+    state.handler.on_train_begin()
     try:
-        for rows, facts in driver:
-            if colocate:
-                # 共卡：前向之前将显存从采样器交还给训练模型。
-                reclaim_training_devices(model, sampler, rollout)
-            # 参考模型 logps：loss 中的 KL 项读取该值。LoRA 且没有单独 ref_model 时，
-            # 参考模型即禁用 adapter 的训练模型自身。
-            ref_out = None
-            if reference is not None:
-                ref_out = reference.forward_only(
-                    inputs=copy_inputs(rows), output_frame='response', output_fields=('logps',),
-                    temperature=temperature, micro_batch_size=micro_batch_size,
-                    **({'disable_lora': True} if reference is model else {}),
-                )
-            # 优势估计：scores → 每条样本的 advantage，写在 rows 的副本上。
-            targets, summary = advantage(rows, ref_out=ref_out, scores=facts['scores'], global_step=global_step)
-            # 更新：以 train_batch_size x ga 的整数窗口执行 optimizer update。
-            # 定制点 4：修改更新节奏在此处，例如修改切分方式，或在 clip_grad_and_step 前后插入逻辑。
-            for lo, hi in optimizer_batch_slices(len(targets), train_batch_size, ga):
-                model.forward_backward(
-                    inputs=copy_inputs(targets[lo:hi]), gradient_accumulation_steps=ga,
-                    micro_batch_size=micro_batch_size, temperature=temperature,
-                )
-                model.clip_grad_and_step(max_grad_norm=max_grad_norm, gradient_accumulation_steps=ga)
-                global_step += 1
-                if train.max_steps > 0 and global_step >= train.max_steps:
+        try:
+            sync()  # INITIAL PUBLICATION: the sampler must start from the policy's weights.
+            for rows, facts in driver:
+                reclaim()
+                # REWARD METRIC: fold this batch's ORM scores into the reward aggregate.
+                record_reward_metric(facts, orm_weights=configs.reward.orm_weights, reward_metric=metrics.reward_metric)
+                # REFERENCE LOGPS: the KL term reads them. With LoRA and no separate ref_model the
+                # reference is the trainer itself with the adapter disabled.
+                ref = None
+                if reference is not None:
+                    ref = reference.forward_only(
+                        inputs=copy_inputs(rows), output_frame='response', output_fields=('logps',),
+                        temperature=temperature, **batching,
+                        **({'disable_lora': True} if reference is model else {}),
+                    )
+                # ADVANTAGE: scores -> per-sample advantages, written onto copies of the rows.
+                targets, summary = advantage(rows, ref_out=ref, scores=facts['scores'], global_step=state.global_step)
+                metrics.fold(summary, facts, facts.get('version_spans') or ())
+                # UPDATE: whole optimizer-update windows of train_batch_size x ga rows (``repeats`` replays
+                # of the batch; the tail that cannot fill one update is dropped).
+                for lo, hi in optimizer_batch_slices(len(targets) * max(1, repeats), train_batch_size, ga):
+                    if state.reached_max() or state.should_stop():
+                        break
+                    indices = [index % len(targets) for index in range(lo, hi)]
+                    state.begin_step((hi - lo) // train_batch_size)
+                    model.forward_backward(
+                        inputs=copy_inputs([targets[index] for index in indices]),
+                        gradient_accumulation_steps=1, temperature=temperature, **batching,
+                    )
+                    state.before_optimizer_step()
+                    model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+                    state.record_rollout_training(indices)
+                    state.rollout_memory_metrics()
+                    state.end_step(save=ckpts.save)
+                sync()  # the next rollouts come from the updated policy
+                print(f'step {state.global_step}: reward={summary}')
+                if state.reached_max() or state.should_stop():
                     break
-            # 同步：将更新后的权重推送到采样器，下一轮 rollout 使用新权重。
-            publish_policy(resources.engine, rollout, colocate=colocate)
-            print(f'step {global_step}: {summary}')
-            if train.max_steps > 0 and global_step >= train.max_steps:
-                break
-        ckpt_dir = model.save('checkpoint-final', output_dir=OUTPUT_DIR)
+        finally:
+            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
+            # error must not mask a training exception), then close the tracker, save the final
+            # checkpoint and release every actor the cluster owns.
+            state.stream_stats = close_driver_preserving_error(driver)
+            reclaim()
+        state.handler.on_train_end()
+        ckpts.final()
     finally:
-        driver.close()
-    print(f'GRPO finished: {global_step} optimizer steps; checkpoint at {ckpt_dir}')
+        finalize_rl_resources(state, resources=resources, remote_run=False, driver=driver, recipe='GRPO-example')
+    print(f'GRPO finished: {state.global_step} optimizer steps; checkpoints under {OUTPUT_DIR}')
 
 
 if __name__ == '__main__':

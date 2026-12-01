@@ -5,14 +5,18 @@ from __future__ import annotations
 import math
 import os
 import sys
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from twinkle.perf import span as perf_span
 
-from swift.dev.builder.streaming import effective_colocate
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
-from swift.dev.recipe.batching import balance_lanes, balance_update, micro_batch_config_from
+from swift.dev.recipe.batching import (
+    balance_lanes,
+    balance_update,
+    micro_batch_config_from,
+    optimizer_batch_slices,
+)
 from swift.dev.recipe.chord import chord_forward_backward, expert_batches, load_chord_features
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import fit_rollout
@@ -26,24 +30,19 @@ from swift.dev.recipe.utils import (
     filter_perf_actors,
     finalize_rl_resources,
     initialize_rl_devices,
-    optimizer_batch_slices,
     prompt_rows_from_dataset,
     restore_rollout_state,
+    rollout_batch_geometry,
     rollout_component_states,
-    resolve_generation_batch_size,
-    resolve_rollout_max_steps,
     resume_training,
-    rollout_step_budget,
     save_training_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
-    stream_batch_size,
 )
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.storage import local_run_dir
 
 if TYPE_CHECKING:
-    from twinkle.metric import CompletionRewardMetric
     from twinkle.processor import RoutingReplay
     from twinkle_agentic.async_rl import StreamingDriver
 
@@ -322,38 +321,6 @@ def record_reward_metric(batch_facts, *, orm_weights, reward_metric):
     reward_metric.accumulate(rewards=rewards, completion_lengths=list(batch_facts.get("response_lengths") or ()))
 
 
-def _policy_extra_metrics(
-    critic: Optional[TrainingModel],
-    driver: Optional[StreamingDriver],
-    reward_metric: CompletionRewardMetric,
-    versions: list[int],
-    advantage_summary: dict,
-    correction: dict,
-) -> dict:
-    extra = reward_metric.calculate()
-    extra.update({f"advantage/{key}": value for key, value in advantage_summary.items()})
-    extra.update({f"rollout_correction/{key}": value for key, value in correction.items()})
-    if versions:
-        extra.update(
-            partial_ratio=sum(v > 0 for v in versions) / len(versions),
-            max_partial_span=max(versions),
-            version_span_mean=sum(versions) / len(versions),
-        )
-    if critic is not None:
-        for key, value in (critic.calculate_metric(is_training=True) or {}).items():
-            extra[{"loss": "value_loss", "grad_norm": "value_grad_norm"}.get(key, key)] = value
-    elif driver is not None:
-        stats = driver.stats()
-        extra.update(
-            trainer_idle_ratio=stats["train_idle_ratio"],
-            dropped_stale=stats["dropped_stale"],
-            policy_version=stats["version"],
-            no_slot=stats["no_slot"],
-            no_slot_dropped=stats["no_slot_dropped"],
-        )
-    return extra
-
-
 def _spec_decode_metrics(sampler, rollout_config) -> dict:
     """Rollout-side speculative-decoding acceptance for this step, or {} when spec is off.
 
@@ -411,8 +378,7 @@ class PolicyMetrics:
 
     One instance lives for the whole run. :meth:`fold` merges what each prepared batch's advantage
     call reported; ``StepState(extra_metrics_fn=metrics.extra_metrics)`` reads the result between
-    steps. :class:`PolicyUpdate` and a hand-written loop share this one object, so both log the
-    same keys.
+    steps. ``run_policy`` and a hand-written loop share this one object, so both log the same keys.
     """
 
     def __init__(self, critic: Optional[TrainingModel], driver: Optional[StreamingDriver] = None):
@@ -451,110 +417,36 @@ class PolicyMetrics:
         self.correction.update(summary.get("rollout_correction") or {})
 
     def extra_metrics(self, driver: Optional[StreamingDriver] = None) -> dict:
-        return _policy_extra_metrics(
-            self.critic,
-            driver if driver is not None else self.driver,
-            self.reward_metric,
-            self.versions,
-            self.advantage_summary,
-            self.correction,
-        )
-
-
-class PolicyUpdate:
-    """What ``fit_rollout`` hands each delivered rollout batch to: the default policy update.
-
-    Calling it with the driver's ``(rows, facts)`` runs the whole update for that batch. Every step
-    it chains is public, so a hand-written loop keeps the ones it wants and replaces the others:
-    :func:`record_reward_metric`, :func:`prepare_policy_batch`, :func:`train_mini_batches`. One
-    instance lives for the whole run: its :class:`PolicyMetrics` carries what the logged
-    ``advantage/`` and ``rollout_correction/`` metrics read between steps (:meth:`extra_metrics`).
-    """
-
-    def __init__(
-        self,
-        resources: PolicyResources,
-        configs: RecipeConfigs,
-        state: RolloutStepState,
-        *,
-        train_batch_size: int,
-        repeats: int,
-        batching: dict,
-        output_dir: str = "output",
-        ema=None,
-        save: Optional[Callable] = None,
-        chord_fn: Optional[Callable] = None,
-        completion_log=None,
-    ):
-        rl = configs.rl
-        assert rl is not None
-        self.resources, self.configs, self.state = resources, configs, state
-        self.train_batch_size, self.repeats, self.batching = train_batch_size, repeats, batching
-        #: The reference's EMA handle (``sync_ref_model``), or ``None``.
-        self.ema = ema
-        #: The run's checkpoint closure, handed to every optimizer step's tail.
-        self.save = save
-        self.chord_fn = chord_fn
-        self.completion_log = completion_log
-        self.completions_path = (
-            os.path.join(local_run_dir(output_dir), "completions.jsonl") if rl.log_completions else None
-        )
-        self.metrics = PolicyMetrics(resources.critic)
-
-    def extra_metrics(self, driver: Optional[StreamingDriver] = None) -> dict:
-        """The metrics only this update knows: reward, advantage, correction, driver idleness.
-
-        Speculative-decoding acceptance rides here too: it is a rollout-side number the sampler
-        owns, and draining it once per logged step is what makes target/draft drift visible.
-        """
-        extra = self.metrics.extra_metrics(driver)
-        extra.update({
-            f"rollout/{key}": value
-            for key, value in _spec_decode_metrics(self.resources.sampler, self.configs.rollout).items()
-        })
+        driver = driver if driver is not None else self.driver
+        extra = self.reward_metric.calculate()
+        extra.update({f"advantage/{key}": value for key, value in self.advantage_summary.items()})
+        extra.update({f"rollout_correction/{key}": value for key, value in self.correction.items()})
+        if self.versions:
+            versions = self.versions
+            extra.update(
+                partial_ratio=sum(v > 0 for v in versions) / len(versions),
+                max_partial_span=max(versions),
+                version_span_mean=sum(versions) / len(versions),
+            )
+        if self.critic is not None:
+            for key, value in (self.critic.calculate_metric(is_training=True) or {}).items():
+                extra[{"loss": "value_loss", "grad_norm": "value_grad_norm"}.get(key, key)] = value
+        elif driver is not None:
+            stats = driver.stats()
+            extra.update(
+                trainer_idle_ratio=stats["train_idle_ratio"],
+                dropped_stale=stats["dropped_stale"],
+                policy_version=stats["version"],
+                no_slot=stats["no_slot"],
+                no_slot_dropped=stats["no_slot_dropped"],
+            )
         return extra
-
-    def __call__(self, rows, facts) -> None:
-        state, resources, rl = self.state, self.resources, self.configs.rl
-        with perf_span("_logging"):
-            if self.completion_log is not None:
-                logged = self.completion_log(
-                    rows,
-                    step=state.global_step + 1,
-                    scores=facts.get("scores"),
-                    path=self.completions_path,
-                )
-                if state.tracker.logs_prompts:
-                    state.tracker.log_prompts(logged, state.global_step + 1)
-        reward = self.configs.reward
-        record_reward_metric(
-            facts, orm_weights=reward.orm_weights if reward is not None else None, reward_metric=self.metrics.reward_metric
-        )
-        targets, lengths, summary, kept = prepare_policy_batch(
-            self.resources, self.configs, state, rows, facts, train_batch_size=self.train_batch_size, batching=self.batching
-        )
-        self.metrics.fold(summary, kept, facts.get("version_spans") or ())
-        train_mini_batches(
-            state,
-            rl,
-            targets,
-            lengths,
-            train_batch_size=self.train_batch_size,
-            temperature=float(resources.sampling_params.get("temperature", 1.0)),
-            repeats=self.repeats,
-            batching_kwargs=self.batching,
-            critic=resources.critic,
-            chord_fn=self.chord_fn,
-            ema_manager=self.ema,
-            save=self.save,
-            group_size=rl.num_generations if rl.rl_type == "real" else 1,
-        )
 
 
 def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_final: bool = True) -> list[dict]:
     from twinkle.perf import Perf
 
-    from swift.dev.builder import build_prompt_dataloader, is_megatron_backend, resolve_rl_dp_size
+    from swift.dev.builder import build_prompt_dataloader, is_megatron_backend
     from swift.dev.builder.optimizer import resolve_max_grad_norm
 
     if configs.reward is None:
@@ -573,35 +465,17 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         prompt_rows=prompt_rows,
         group_requests=lambda: policy_group_requests(configs),
     )
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
-    train_batch_size, ga = train.per_device_train_batch_size * dp, train.gradient_accumulation_steps
-    generation_batch_size = resolve_generation_batch_size(
-        rollout.generation_batch_size,
+    geometry = rollout_batch_geometry(
+        configs,
+        resource_plan=resource_plan,
         num_prompts=len(prompts),
         num_generations=rl.num_generations,
         num_iterations=repeats,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga,
+        recipe="run_policy",
     )
-    batch_size = stream_batch_size(
-        colocate=effective_colocate(rollout, resource_plan),
-        generation_batch_size=generation_batch_size,
-        num_generations=rl.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga,
-    )
-    epochs = math.ceil(train.num_train_epochs)
-    budget = rollout_step_budget(
-        num_prompts=len(prompts),
-        num_generations=rl.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga,
-        num_train_epochs=epochs,
-        generation_batch_size=generation_batch_size,
-        num_iterations=repeats,
-        stream_batch_rows=batch_size,
-    )
-    max_steps = resolve_rollout_max_steps(train.max_steps, budget, recipe="run_policy")
+    dp, train_batch_size, batch_size, max_steps, epochs = (
+        geometry.dp, geometry.train_batch_size, geometry.batch_size, geometry.max_steps, geometry.epochs)
+    ga = train.gradient_accumulation_steps
     resources = build_policy_objects(
         configs,
         template,
@@ -617,16 +491,22 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         extras,
         seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle,
-        batch_size=generation_batch_size,
+        batch_size=geometry.generation_batch_size,
     )
-    steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
 
     # The driver is built AFTER the resume block below: it pickles the prompt dataloader into its
     # ray actor, so the restored read position must already be on the dataloader when it is built.
+    metrics = PolicyMetrics(resources.critic)
+
     def extra_metrics():
-        # Late-bound on purpose: the update is built once the loop's last pieces (batching, save, ema,
-        # the completion log) exist, and the state first reads this when a step is recorded.
-        return update.extra_metrics(driver)
+        # Late-bound on purpose: the driver is built after the resume block below, and the state first
+        # reads this when a step is recorded.
+        extra = metrics.extra_metrics(driver)
+        extra.update({
+            f"rollout/{key}": value
+            for key, value in _spec_decode_metrics(resources.sampler, rollout).items()
+        })
+        return extra
 
     state = RolloutStepState(
         resources.model,
@@ -737,7 +617,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         prompt_dataloader=dataloader,
         batch_size=batch_size,
         num_train_epochs=epochs,
-        max_steps=math.ceil(max_steps / steps_per_batch),
+        max_steps=math.ceil(max_steps / geometry.steps_per_batch),
     )
     chord_fn = None
     if features:
@@ -765,19 +645,45 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             )
         )
 
-    update = PolicyUpdate(
-        resources,
-        configs,
-        state,
-        train_batch_size=train_batch_size,
-        repeats=repeats,
-        batching=batching,
-        output_dir=output_dir,
-        ema=ema,
-        save=save,
-        chord_fn=chord_fn,
-        completion_log=completion_log,
-    )
+    completions_path = os.path.join(local_run_dir(output_dir), "completions.jsonl") if rl.log_completions else None
+
+    # The update fit_rollout hands each delivered rollout batch to (the whole GRPO / PPO update for
+    # that batch). Every step it chains is public, so a hand-written loop keeps the ones it wants and
+    # replaces the others.
+    def train_batch(rows, facts):
+        with perf_span("_logging"):
+            if completion_log is not None:
+                logged = completion_log(
+                    rows,
+                    step=state.global_step + 1,
+                    scores=facts.get("scores"),
+                    path=completions_path,
+                )
+                if state.tracker.logs_prompts:
+                    state.tracker.log_prompts(logged, state.global_step + 1)
+        reward = configs.reward
+        record_reward_metric(
+            facts, orm_weights=reward.orm_weights if reward is not None else None, reward_metric=metrics.reward_metric
+        )
+        targets, lengths, summary, kept = prepare_policy_batch(
+            resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching
+        )
+        metrics.fold(summary, kept, facts.get("version_spans") or ())
+        train_mini_batches(
+            state,
+            rl,
+            targets,
+            lengths,
+            train_batch_size=train_batch_size,
+            temperature=float(resources.sampling_params.get("temperature", 1.0)),
+            repeats=repeats,
+            batching_kwargs=batching,
+            critic=resources.critic,
+            chord_fn=chord_fn,
+            ema_manager=ema,
+            save=save,
+            group_size=rl.num_generations if rl.rl_type == "real" else 1,
+        )
 
     state.handler.on_train_begin()
     try:
@@ -790,8 +696,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 rollout,
                 colocate=resources.colocate,
                 companion_models=() if resources.critic is None else (resources.critic,),
-                train_batch=update,
-                sync_every=rollout.parameter_sync_step if resources.critic is None else None,
+                train_batch=train_batch,
             )
         state.handler.on_train_end()
         if _save_final:
@@ -800,35 +705,14 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 resources.critic.wait_async_saves()
             save("checkpoint-final", is_final=True)
     finally:
-        auxiliary = [
-            ("adapter", resources.adapter),
-            ("reference", resources.reference),
-            ("teacher", resources.teacher),
-            ("advantage", resources.advantage),
-            ("routing", resources.routing),
-            ("privileged", resources.privileged),
-            ("traj_filter", resources.traj_filter),
-            ("prm_segment", resources.prm_segment),
-            ("traj_update", resources.traj_update),
-            *((f"orm_scorers[{i}]", scorer) for i, scorer in enumerate(resources.orm_scorers)),
-            *((f"prm_scorers[{i}]", scorer) for i, scorer in enumerate(resources.prm_scorers)),
-        ]
         finalize_rl_resources(
             state,
-            model=resources.model,
-            sampler=resources.sampler,
-            engine=resources.engine,
-            rollout=resources.rollout,
-            value_model=resources.critic,
+            resources=resources,
             remote_run=remote,
             driver=driver,
+            value_model=resources.critic,
             companions=(ema,),
             recipe="policy",
-            auxiliary_closers=[
-                (label, id(resource), close)
-                for label, resource in auxiliary
-                if resource is not None and callable(close := getattr(resource, "close", None))
-            ],
             finish=lambda: (
                 state.finish_rollout_metrics(
                     stream_stats=state.stream_stats,

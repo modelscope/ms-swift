@@ -313,6 +313,8 @@ from swift.dev.config import (
     RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.utils import (
     initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
 from swift.dev.utils.scoring import copy_inputs
@@ -349,7 +351,7 @@ def main():
         output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl_config))
 
-    # 3. 集群：学生（LoRA），vLLM 采样器，冻结的教师，以及把教师 forward 转成训练信号的 worker。
+    # 3. 集群：学生（LoRA），vLLM 采样器，冻结的教师（由循环里的 `teacher_signal` 发起教师 forward）。
     train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
     batch_size = stream_batch_size(
         colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
@@ -378,7 +380,7 @@ def main():
     for trajs, _ in driver:
         for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
             update = trajs[lo:hi]
-            signal = dict(cluster.worker.forward_kwargs(update, True))
+            signal = teacher_signal(cluster, update, True)
             cluster.model.forward_backward(
                 inputs=copy_inputs(update), gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size, **signal)
@@ -392,7 +394,7 @@ if __name__ == '__main__':
     main()
 ```
 
-脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师与训练信号 worker；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)。
+脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)。
 
 ## ✨ 如何使用
 

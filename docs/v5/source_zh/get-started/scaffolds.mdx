@@ -87,10 +87,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -225,10 +225,10 @@ from swift.dev.config import (
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -361,10 +361,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -498,10 +498,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -632,10 +632,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -766,10 +766,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -899,10 +899,10 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1040,10 +1040,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1180,10 +1180,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1320,10 +1320,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1460,10 +1460,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1600,10 +1600,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1739,10 +1739,10 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_save_knobs,
-    grouped_training_batches,
     save_final_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
@@ -1883,7 +1883,7 @@ from swift.dev.config import (
     TunerConfig,
 )
 from swift.dev.config.process import normalize_rl_type, policy_replay_count
-from swift.dev.recipe.batching import micro_batch_config_from
+from swift.dev.recipe.batching import grouped_training_batches, micro_batch_config_from
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
@@ -2704,7 +2704,6 @@ def main() -> None:
         save_final_checkpoint(cluster.model, save, enabled=True)
     finally:
         owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
-        owned.append(('worker', cluster.worker))
         finalize_rl_resources(
             state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
             rollout=cluster.rollout, remote_run=False, driver=driver, recipe='GKD-example',
@@ -2916,7 +2915,6 @@ def main() -> None:
         save_final_checkpoint(cluster.model, save, enabled=True)
     finally:
         owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
-        owned.append(('worker', cluster.worker))
         finalize_rl_resources(
             state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
             rollout=cluster.rollout, remote_run=False, driver=driver, recipe='OPSD-example',
@@ -3124,7 +3122,6 @@ def main() -> None:
         save_final_checkpoint(cluster.model, save, enabled=True)
     finally:
         owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
-        owned.append(('worker', cluster.worker))
         finalize_rl_resources(
             state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
             rollout=cluster.rollout, remote_run=False, driver=driver, recipe='MOPD-example',

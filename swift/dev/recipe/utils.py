@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from swift.dev.model import TrainableModel
     from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.recipe.online import RolloutSampler, WeightSync
+    from swift.dev.recipe.resources import OnlineResources
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
 
@@ -59,10 +60,10 @@ def close_driver_preserving_error(driver: StreamingDriver) -> Dict[str, Any]:
 def finalize_rl_resources(
     state: StepState,
     *,
-    model: TrainingModel,
-    sampler: RolloutSampler,
-    engine: WeightSync,
-    rollout: MultiTurnRollout,
+    model: Optional[TrainingModel] = None,
+    sampler: Optional[RolloutSampler] = None,
+    engine: Optional[WeightSync] = None,
+    rollout: Optional[MultiTurnRollout] = None,
     remote_run: bool,
     auxiliary_closers: Sequence[tuple[str, int, Callable[[], None]]] = (),
     value_model: Optional[TrainingModel] = None,
@@ -70,8 +71,12 @@ def finalize_rl_resources(
     driver: Optional[StreamingDriver] = None,
     companions: Sequence[Optional[WeightSync]] = (),
     recipe: str = "rl",
+    resources: Optional["OnlineResources"] = None,
 ) -> None:
     """Teardown in fixed order; a cleanup error must not mask the in-flight training exception.
+
+    ``resources`` is the family's resource bundle: it supplies the model / sampler / engine / rollout
+    and the auxiliary closers (its ``owned()`` actors), so a hand-written loop passes one object.
 
     ``finish`` is the recipe's terminal metric record (it reads sys.exc_info() itself for the
     run status); it runs first so a later cleanup failure cannot skip it. On the success path a
@@ -80,6 +85,9 @@ def finalize_rl_resources(
     """
     from twinkle.perf import Perf
 
+    if resources is not None:
+        model, sampler, engine, rollout = resources.model, resources.sampler, resources.engine, resources.rollout
+        auxiliary_closers = (*auxiliary_closers, *resources.closers())
     orig = sys.exc_info()
     errors = []
 
@@ -956,6 +964,27 @@ class StepState:
         control.should_evaluate = False
         control.should_log = False
 
+    def begin_step(self, batch_count: int) -> None:
+        """Open one optimizer step: count its micro-batches, publish the loop position, fire on_step_begin."""
+        self.micro_step += batch_count
+        self.publish_state()
+        self.handler.on_step_begin()
+
+    def before_optimizer_step(self) -> None:
+        """Between forward_backward and the optimizer step: fire on_pre_optimizer_step."""
+        self.handler.on_pre_optimizer_step()
+
+    def end_step(
+        self,
+        save: Optional[Callable[[str], Any]] = None,
+        evaluate: Optional[Callable[[], Any]] = None,
+        extra_metrics: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Close one optimizer step: on_optimizer_step, the step record (plus ``extra_metrics``), the step tail."""
+        self.handler.on_optimizer_step()
+        self.record(extra_metrics=extra_metrics)
+        self.step_tail(save=save, evaluate=evaluate)
+
     def finish_metrics(self, *, status: str = "completed") -> None:
         """Emit the terminal run record, which is what takes the persisted summary out of 'running'.
 
@@ -1359,6 +1388,82 @@ def rollout_step_budget(
         optimizer_steps += (num_samples * max(1, num_iterations)) // global_batch_size
 
     return optimizer_steps
+
+
+class RolloutGeometry(NamedTuple):
+    """What one streaming rollout run derives from its configs before anything is built."""
+    #: The data-parallel width the training ranks form.
+    dp: int
+    #: Rows one optimizer update trains: per_device_train_batch_size x dp.
+    train_batch_size: int
+    #: Prompts (x generations) one generation batch holds; fills whole optimizer updates.
+    generation_batch_size: int
+    #: Rows the streaming driver hands out per delivery (colocate amortizes the hand-over).
+    batch_size: int
+    #: Whole passes over the prompt set the driver makes.
+    epochs: int
+    #: The optimizer-step budget, i.e. the LR scheduler horizon.
+    max_steps: int
+    #: Optimizer updates one delivered batch fills.
+    steps_per_batch: int
+
+
+def rollout_batch_geometry(
+    configs: "RecipeConfigs",
+    *,
+    resource_plan,
+    num_prompts: int,
+    num_generations: int,
+    num_iterations: int,
+    recipe: str,
+) -> RolloutGeometry:
+    """Derive every batch size and the step budget of a streaming rollout run (policy / distill)."""
+    from swift.dev.builder import resolve_rl_dp_size
+    from swift.dev.builder.streaming import effective_colocate
+
+    train, rollout = configs.train, configs.rollout
+    assert train is not None and rollout is not None
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train.per_device_train_batch_size * dp
+    ga = train.gradient_accumulation_steps
+    # One resolved value feeds BOTH the step budget and the prompt dataloader: the derived default
+    # fills whole optimizer updates (never the whole dataset -- see resolve_generation_batch_size).
+    generation_batch_size = resolve_generation_batch_size(
+        rollout.generation_batch_size,
+        num_prompts=num_prompts,
+        num_generations=num_generations,
+        num_iterations=num_iterations,
+        train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga,
+    )
+    batch_size = stream_batch_size(
+        colocate=effective_colocate(rollout, resource_plan),
+        generation_batch_size=generation_batch_size,
+        num_generations=max(1, num_generations),
+        train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga,
+    )
+    epochs = math.ceil(train.num_train_epochs)
+    # The driver combines all passes before dropping its delivery tail.
+    budget = rollout_step_budget(
+        num_prompts=num_prompts,
+        num_generations=num_generations,
+        train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga,
+        num_train_epochs=epochs,
+        generation_batch_size=generation_batch_size,
+        num_iterations=num_iterations,
+        stream_batch_rows=batch_size,
+    )
+    return RolloutGeometry(
+        dp=dp,
+        train_batch_size=train_batch_size,
+        generation_batch_size=generation_batch_size,
+        batch_size=batch_size,
+        epochs=epochs,
+        max_steps=resolve_rollout_max_steps(train.max_steps, budget, recipe=recipe),
+        steps_per_batch=max(1, batch_size * max(1, num_iterations) // (train_batch_size * ga)),
+    )
 
 
 def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: str) -> int:
@@ -2525,25 +2630,8 @@ def _coerce_scalar(value: Any) -> Optional[float]:
     return _finite_number(value)
 
 
-def coerce_metric_scalars(metrics: Dict[str, Any]) -> Dict[str, float]:
-    """Reduce a raw component-metric dict to its finite numeric scalars, dropping non-numeric entries.
-
-    Use this only where a pure numeric table is required. It drops genuinely textual telemetry --
-    ``TrainMetric``'s ``'total time elapse'`` and ``'speed'`` are formatted strings -- so a per-step
-    record meant for the metric reporter should go through :func:`normalize_metric_values` instead,
-    which coerces the same way and keeps the rest; the reporter files non-numeric values under
-    ``attributes.non_numeric_values`` rather than in the numeric table.
-    """
-    result: Dict[str, float] = {}
-    for key, value in metrics.items():
-        number = _coerce_scalar(value)
-        if number is not None:
-            result[key] = number
-    return result
-
-
 def normalize_metric_values(metrics: Dict[str, Any]) -> Dict[str, Any]:
-    """The same numeric normalization as :func:`coerce_metric_scalars`, keeping non-numeric values.
+    """Coerce display strings to numbers, keeping genuinely textual values.
 
     A recipe's extra metrics are a mixed dict: PPO's critic objective arrives as LossMetric's display
     string ``'0.89551'`` beside genuinely textual telemetry such as ``speed='0.36 iters/s'``, and a
@@ -2846,68 +2934,6 @@ def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optio
     return teacher_model[0]
 
 
-def optimizer_batch_slices(num_samples: int, train_batch_size: int, ga: int):
-    """Yield full GA update windows, dropping samples that cannot fill one GBS."""
-    update_batch_size = train_batch_size * ga
-    usable = (num_samples // update_batch_size) * update_batch_size
-    for start in range(0, usable, update_batch_size):
-        yield start, start + update_batch_size
-
-
-def grouped_training_batches(dataloader: Any, ga: int):
-    """Yield concatenated samples and their dataloader batch count, keeping the final shorter group."""
-    group, count = [], 0
-    for batch in dataloader:
-        group.extend(batch)
-        count += 1
-        if count == ga:
-            yield group, count
-            group, count = [], 0
-    if group:
-        # trailing partial group
-        yield group, count
-
-
-def fit_supervised(
-    state: StepState,
-    dataloader: Any,
-    train_config: "TrainConfig",
-    *,
-    start_epoch: int,
-    update_step: Callable[[list], None],
-) -> None:
-    """Run the shared epoch/update cadence; the model owns every micro-batch schedule."""
-    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
-    for epoch in range(start_epoch, epochs):
-        if state.reached_max() or state.should_stop():
-            break
-        state.epoch = epoch
-        # Reshuffle each epoch (twinkle's EpochSampler derives each epoch's order from its
-        # number, and only set_epoch advances it); resume replays it the same way.
-        if hasattr(dataloader, "set_epoch"):
-            dataloader.set_epoch(epoch)
-        state.publish_state()
-        state.handler.on_epoch_begin()
-        updates = 0
-        for group, batch_count in grouped_training_batches(dataloader, state.ga):
-            state.micro_step += batch_count
-            update_step(group)
-            updates += 1
-            if state.reached_max() or state.should_stop():
-                break
-        resumed_tail = epoch == start_epoch and state.global_step > 0
-        if not updates and not resumed_tail and not state.reached_max() and not state.should_stop():
-            raise ValueError(f"Epoch {epoch} yielded no training batches; no optimizer update is possible.")
-        state.publish_state()
-        state.handler.on_epoch_end()
-        if state.history:
-            # history[-1] is the record the last state.record() already persisted, so this call is a
-            # re-emission for the epoch-boundary fan-out only.
-            state.tracker.log(state.history[-1], state.global_step, epoch_end=True, persist=False)
-        if state.should_stop():
-            break
-
-
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
     """Flush asynchronous writes before the optional synchronous final checkpoint."""
     if enabled:
@@ -2919,3 +2945,63 @@ def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool
             wait_async()
         return save("checkpoint-final", is_final=True)
     return None
+
+
+class Checkpointer:
+    """One run's checkpoint writes for a hand-written loop.
+
+    Binds the save knobs, the model and the ``StepState`` once, so the loop only hands ``ckpts.save``
+    to :meth:`StepState.end_step` and never re-derives them. The data position saved with every
+    checkpoint comes from ``component_states`` when given (the online family), else from the
+    dataloader's own state (the offline family).
+    """
+
+    def __init__(
+        self,
+        model: Any,
+        state: "StepState",
+        checkpoint_config: Optional["CheckpointConfig"],
+        dataset_config: Optional["DatasetConfig"],
+        distributed_config: "DistributedConfig",
+        tuner_config: Optional["TunerConfig"],
+        *,
+        output_dir: str,
+        dataloader: Any = None,
+        component_states: Optional[Callable[[], Dict[str, dict]]] = None,
+    ) -> None:
+        self.model, self.state = model, state
+        self.knobs = build_save_knobs(
+            checkpoint_config, dataset_config, distributed_config, tuner_config, output_dir=output_dir
+        )
+        self._dataloader = dataloader
+        self._component_states = component_states
+
+    def save(self, name: str, is_final: bool = False) -> str:
+        """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
+        state = self.state
+        state.publish_state()
+        if self._component_states is not None:
+            consumed, components = state.global_step, self._component_states()
+        else:
+            # Under ray the dataloader is a proxy: its position is only readable via the remote call.
+            get_state = getattr(self._dataloader, "get_state", None)
+            dataloader_state = get_state() if get_state is not None else {}
+            consumed = int(dataloader_state.get("consumed_train_samples", 0))
+            components = {"dataloader": dataloader_state}
+        return save_training_step(
+            self.model,
+            state.handler,
+            name,
+            self.knobs,
+            consumed_train_samples=consumed,
+            component_states=components,
+            is_final=is_final,
+        )
+
+    def snapshot_initial_adapter(self) -> None:
+        """Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot."""
+        snapshot_initial_adapter(self.model, self.knobs.initial_adapter_dir)
+
+    def final(self, enabled: bool = True) -> Optional[str]:
+        """The synchronous final checkpoint, after every asynchronous write is flushed."""
+        return save_final_checkpoint(self.model, self.save, enabled=enabled)

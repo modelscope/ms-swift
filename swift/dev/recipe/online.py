@@ -109,7 +109,6 @@ def fit_rollout(  # noqa: C901
     train_batch: Callable[[TrainingRows, dict], None],
     companion_models: Sequence[TrainingModel] = (),
     before_rollout: Optional[Callable[[], bool]] = None,
-    sync_every: Optional[int] = None,
 ) -> None:
     """Train delivered batches and publish by delivery count, not optimizer-step count."""
     from twinkle.perf import span as perf_span
@@ -121,7 +120,6 @@ def fit_rollout(  # noqa: C901
         f"fit_rollout needs a RolloutStepState to carry the streaming driver's state, got {type(state).__name__}"
     )
     lent = False
-    rollout_state = state
 
     def mark_lent() -> None:
         nonlocal lent
@@ -130,7 +128,7 @@ def fit_rollout(  # noqa: C901
     def sync(*, measured: bool = False) -> None:
         span = (
             perf_span("update_weights")
-            if measured and rollout_state is not None and not companion_models
+            if measured and not companion_models
             else nullcontext()
         )
         with span:
@@ -157,40 +155,34 @@ def fit_rollout(  # noqa: C901
             return
         if not initial_outside:
             sync()
-        if rollout_state is not None and rollout_state.resume_driver_state is not None:
+        if state.resume_driver_state is not None:
             # After the publication above and before the first batch: the saved queries come back
             # as fresh rollouts, so they must generate with the restored weights.
-            driver.load_state_dict(rollout_state.resume_driver_state)
-            rollout_state.resume_driver_state = None
-        if rollout_state is not None:
-            rollout_state.begin_rollout_iteration()
+            driver.load_state_dict(state.resume_driver_state)
+            state.resume_driver_state = None
+        state.begin_rollout_iteration()
         for rows, facts in driver:
             if colocate:
                 reclaim()
-            if rollout_state is not None:
-                rollout_state.observe_rollout_batch(facts)
+            state.observe_rollout_batch(facts)
             train_batch(rows, facts)
             batches += 1
             if before_rollout is not None and not before_rollout():
                 break
             finished = state.reached_max() or state.should_stop()
-            interval = rollout_config.parameter_sync_step if sync_every is None else sync_every
+            interval = rollout_config.parameter_sync_step
             publish = not finished and batches % interval == 0
             if publish:
                 sync(measured=True)
-            if rollout_state is not None:
-                rollout_state.fold_iteration_metrics(publications=int(publish), terminal=finished)
+            state.fold_iteration_metrics(publications=int(publish), terminal=finished)
             if finished:
                 break
-            if rollout_state is not None:
-                rollout_state.begin_rollout_iteration()
+            state.begin_rollout_iteration()
     finally:
-        if rollout_state is not None:
-            # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
-            # the driver's state beforehand so the final checkpoint save can persist it.
-            rollout_state.final_driver_state = streaming_driver_state(driver)
+        # close() releases the driver's actor pool, after which state_dict() is unreadable. Capture
+        # the driver's state beforehand so the final checkpoint save can persist it.
+        state.final_driver_state = streaming_driver_state(driver)
         stats = close_driver_preserving_error(driver)
-        if rollout_state is not None:
-            state.stream_stats = stats
+        state.stream_stats = stats
         if lent:
             reclaim()

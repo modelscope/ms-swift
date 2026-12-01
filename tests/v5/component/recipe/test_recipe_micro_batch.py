@@ -20,8 +20,8 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
 from swift.dev.recipe.sft.run_sft import _supervised_micro_kwargs
 from swift.dev.recipe.supervised import run_supervised
+from swift.dev.recipe.supervised import fit_supervised
 from swift.dev.recipe.utils import (
-    fit_supervised,
     plan_supervised_steps,
     resume_training,
     rollout_step_budget,
@@ -485,7 +485,7 @@ def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, co
 
 
 def test_unsized_dataloader_submits_its_short_ga_tail():
-    from swift.dev.recipe.utils import grouped_training_batches
+    from swift.dev.recipe.batching import grouped_training_batches
 
     batches = iter([[0, 1], [2, 3], [4, 5], [6, 7], [8, 9]])
     assert list(grouped_training_batches(batches, ga=4)) == [(list(range(8)), 4), ([8, 9], 1)]

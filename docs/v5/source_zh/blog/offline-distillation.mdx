@@ -128,6 +128,8 @@ from swift.dev.config import (
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState, build_save_knobs, grouped_training_batches, save_final_checkpoint, save_training_step,
 )
@@ -211,7 +213,7 @@ def main() -> None:
 
 ### ⚗️ 在线蒸馏
 
-GKD 在同一组组件上增加教师。教师是独立的冻结 Ray actor，独占一组 DeviceGroup，与学生共享 tokenizer；学生的每条轨迹由教师 `forward_only(return_logits=True)` 重新打分，DistillWorker 把结果打包为训练 kwargs 返回，driver 不接触教师张量：
+GKD 在同一组组件上增加教师。教师是独立的冻结 Ray actor，独占一组 DeviceGroup，与学生共享 tokenizer；学生的每条轨迹由教师 `forward_only(return_logits=True)` 重新打分；这次前向由 driver 经 `teacher_signal` 发起，返回的全词表 logits 以引用形式随训练 kwargs 传到训练 rank，driver 不持有教师张量：
 
 ```python
 'rl_config': RLConfig(
@@ -231,13 +233,13 @@ for trajs, batch_facts in driver:
         update, balance_metrics = balance_update(state, trajs[lo:hi], lengths[lo:hi],
                                                  micro_batch_kwargs={'micro_batch_size': micro_batch_size})
         # use_student=True：教师对学生自己采样的 response token 打分，不附加 SFT 项
-        signal = dict(cluster.worker.forward_kwargs(update, use_student=True))
+        signal = teacher_signal(cluster, update, use_student=True)
         cluster.model.forward_backward(inputs=copy_inputs(update), gradient_accumulation_steps=1,
                                        micro_batch_size=micro_batch_size, **signal)
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
 ```
 
-OPSD 复用同一循环与 DistillWorker，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_dataset_rows` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
+OPSD 复用同一循环与 `teacher_signal`，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_dataset_rows` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
 
 ```python
 'rl_config': RLConfig(

@@ -5,10 +5,9 @@ import math
 import random
 import sys
 from itertools import count
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, List, Optional
 
-from swift.dev.builder.streaming import effective_colocate
-from swift.dev.recipe.batching import balance_update
+from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
@@ -17,32 +16,24 @@ from swift.dev.recipe.distill.assembly import (
     distill_group_requests,
     initialize_distill_cluster,
 )
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.online import fit_rollout
 from swift.dev.recipe.resources import DistillResources
 from swift.dev.recipe.utils import (
+    Checkpointer,
     RolloutStepState,
-    build_save_knobs,
-    close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    optimizer_batch_slices,
     prompt_rows_from_dataset,
     restore_rollout_state,
+    rollout_batch_geometry,
     rollout_component_states,
-    resolve_generation_batch_size,
-    resolve_rollout_max_steps,
     resume_training,
-    rollout_step_budget,
-    save_final_checkpoint,
-    save_training_step,
-    snapshot_initial_adapter,
-    stream_batch_size,
 )
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import copy_inputs
 
 if TYPE_CHECKING:
-    from twinkle_agentic.async_rl import StreamingDriver
-
     from swift.dev.config import (
         CheckpointConfig,
         DatasetConfig,
@@ -98,9 +89,8 @@ def train_distill_rows(
             None if lengths is None else lengths[lo:hi],
             micro_batch_kwargs={"micro_batch_size": micro_batch_size},
         )
-        # The worker runs the teacher forward -- the driver never sees the full-vocab logits or the
-        # logps, only the light kwargs carrying them as refs.
-        signal = dict(cluster.worker.forward_kwargs(update, use_student))
+        # The driver issues the teacher forward; its logits / logps stay references inside these kwargs.
+        signal = teacher_signal(cluster, update, use_student)
         # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
         state.handler.on_step_begin()
@@ -114,62 +104,6 @@ def train_distill_rows(
         optimizer_steps += 1
         state.step_tail(save=save)
     return optimizer_steps
-
-
-def fit_distill(
-    cluster: DistillResources,
-    configs: RecipeConfigs,
-    driver: "StreamingDriver",
-    dataset_rows: List[Dict[str, Any]],
-    state: RolloutStepState,
-    *,
-    train_batch_size: int,
-    batch_size: int,
-    save: Optional[Callable[[str], Any]],
-) -> None:
-    """One loop over the driver; off-policy blocks are drawn in between.
-
-    Every block of ``batch_size`` rows draws its source: with probability ``lmbda`` the student's
-    next driver batch (on-policy), otherwise the next ``batch_size`` dataset completions
-    (off-policy, GKD adds its supervised CE term). The draws before each on-policy block run first,
-    so the weight sync -- which, colocated, hands the devices to the sampler -- happens only right
-    before the driver is asked for a batch.
-    """
-    rl_config, rollout_config = configs.rl, configs.rollout
-    assert rl_config is not None and rollout_config is not None
-    seed = configs.train.seed
-    draws = count()
-    dataset_offset = 0
-
-    def train_off_policy() -> bool:
-        """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
-        nonlocal dataset_offset
-        while not (state.reached_max() or state.should_stop()):
-            if random.Random(seed + next(draws)).random() < rl_config.lmbda:
-                return True
-            rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(batch_size)]
-            dataset_offset = (dataset_offset + batch_size) % len(dataset_rows)
-            train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=save)
-        return False
-
-    from swift.dev.recipe.online import fit_rollout
-
-    def train_batch(batch, batch_facts):
-        lengths = [
-            p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
-        ]
-        train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=save)
-
-    fit_rollout(
-        state,
-        driver,
-        cluster.sampler,
-        cluster.engine,
-        rollout_config,
-        colocate=cluster.colocate,
-        train_batch=train_batch,
-        before_rollout=train_off_policy,
-    )
 
 
 def run_distill(
@@ -235,43 +169,18 @@ def run_distill(
             "privileged context (reference/rubric). None of the rows provide it. Add it "
             "via a dataset plugin (see examples/rl/opsd), or use --rl_type gkd."
         )
-    # the optimizer's LR-scheduler horizon, derived BEFORE the cluster builds the optimizer.
-    from swift.dev.builder import resolve_rl_dp_size
-
     remote_run = distributed_config.mode == "remote"
-    dp_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size)
-    train_batch_size = train_config.per_device_train_batch_size * dp_size
-    # One resolved value feeds BOTH the step budget and the dataloader: the derived default fills
-    # whole optimizer updates (never the whole dataset -- see resolve_generation_batch_size).
     # Distillation replays each batch once (no num_iterations analogue).
-    generation_batch_size = resolve_generation_batch_size(
-        rollout_config.generation_batch_size,
+    geometry = rollout_batch_geometry(
+        configs,
+        resource_plan=resource_plan,
         num_prompts=len(prompts),
         num_generations=rl_config.num_generations,
         num_iterations=1,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps,
+        recipe="run_distill",
     )
-    batch_size = stream_batch_size(
-        colocate=effective_colocate(rollout_config, resource_plan),
-        generation_batch_size=generation_batch_size,
-        num_generations=max(1, rl_config.num_generations),
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps,
-    )
-    num_train_epochs = math.ceil(train_config.num_train_epochs)
-    # The driver combines all passes before dropping its delivery tail; off-policy blocks spend the
-    # same step budget, they only replace some of the on-policy batches.
-    budget = rollout_step_budget(
-        num_prompts=len(prompts),
-        num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps,
-        num_train_epochs=num_train_epochs,
-        generation_batch_size=generation_batch_size,
-        stream_batch_rows=batch_size,
-    )
-    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe="run_distill")
+    train_batch_size, batch_size, max_steps = geometry.train_batch_size, geometry.batch_size, geometry.max_steps
+    num_train_epochs = geometry.epochs
     # segment 3: the cluster -- every actor distillation trains with, built explicitly, nothing hidden.
     cluster = initialize_distill_cluster(
         configs,
@@ -292,10 +201,8 @@ def run_distill(
         prompt_extras,
         seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle,
-        batch_size=generation_batch_size,
+        batch_size=geometry.generation_batch_size,
     )
-    # A batch feeds batch_size / (train_batch_size * GA) optimizer steps.
-    steps_per_batch = max(1, batch_size // (train_batch_size * train_config.gradient_accumulation_steps))
 
     # A RolloutStepState, like the policy recipes: the loop runs through ``fit_rollout``, which hands
     # the restored driver state back and leaves the pre-close snapshot here for the final save.
@@ -315,24 +222,14 @@ def run_distill(
         empty_cache_steps=train_config.torch_empty_cache_steps,
     )
 
-    save_knobs = build_save_knobs(
-        checkpoint_config, dataset_config, distributed_config, tuner_config, output_dir=output_dir
+    # Same contract as the policy recipes: the driver's own state is what a resume hands back.
+    ckpts = Checkpointer(
+        cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
+        output_dir=output_dir,
+        component_states=lambda: rollout_component_states(driver, cluster.engine, final_driver_state=state.final_driver_state),
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
-    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
-
-    def save(name: str, is_final: bool = False) -> str:
-        """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
-        return save_training_step(
-            cluster.model,
-            state.handler,
-            name,
-            save_knobs,
-            consumed_train_samples=state.global_step,
-            # Same contract as the policy recipes: the driver's own state is what a resume hands back.
-            component_states=rollout_component_states(driver, cluster.engine, final_driver_state=state.final_driver_state),
-            is_final=is_final,
-        )
+    ckpts.snapshot_initial_adapter()
 
     if checkpoint_config.resume_from_checkpoint:
         progress = resume_training(
@@ -354,7 +251,7 @@ def run_distill(
         prompt_dataloader=dataloader,
         batch_size=batch_size,
         num_train_epochs=num_train_epochs,
-        max_steps=math.ceil(max_steps / steps_per_batch),
+        max_steps=math.ceil(max_steps / geometry.steps_per_batch),
     )
     from twinkle.perf import Perf
 
@@ -370,41 +267,53 @@ def run_distill(
         )
     ):
         logger.info("[perf] profiling enabled for the online %s loop.", rl_config.rl_type.upper())
-    # segment 5: ONE visible loop (every placement and lmbda rides the stream).
+    # segment 5: ONE visible loop (every placement and lmbda rides the stream). Every block of
+    # ``batch_size`` rows draws its source: with probability ``lmbda`` the student's next driver batch
+    # (on-policy), otherwise the next ``batch_size`` dataset completions (off-policy, GKD adds its
+    # supervised CE term). The draws before each on-policy block run first, so the weight sync --
+    # which, colocated, hands the devices to the sampler -- happens only right before the driver is
+    # asked for a batch.
+    seed, draws, dataset_offset = configs.train.seed, count(), 0
+
+    def train_off_policy() -> bool:
+        """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
+        nonlocal dataset_offset
+        while not (state.reached_max() or state.should_stop()):
+            if random.Random(seed + next(draws)).random() < rl_config.lmbda:
+                return True
+            rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(batch_size)]
+            dataset_offset = (dataset_offset + batch_size) % len(dataset_rows)
+            train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=ckpts.save)
+        return False
+
+    def train_batch(batch, batch_facts):
+        lengths = [
+            p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
+        ]
+        train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+
     state.handler.on_train_begin()
     try:
-        fit_distill(
-            cluster,
-            configs,
-            driver,
-            dataset_rows,
+        fit_rollout(
             state,
-            train_batch_size=train_batch_size,
-            batch_size=batch_size,
-            save=save,
+            driver,
+            cluster.sampler,
+            cluster.engine,
+            rollout_config,
+            colocate=cluster.colocate,
+            train_batch=train_batch,
+            before_rollout=train_off_policy,
         )
         state.handler.on_train_end()
-        save_final_checkpoint(cluster.model, save, enabled=_save_final)
+        ckpts.final(enabled=_save_final)
     finally:
         finalize_rl_resources(
             state,
-            model=cluster.model,
-            sampler=cluster.sampler,
-            engine=cluster.engine,
-            rollout=cluster.rollout,
+            resources=cluster,
             remote_run=remote_run,
-            auxiliary_closers=[
-                (label, id(resource), close)
-                for label, resource in (
-                    ("adapter", cluster.adapter),
-                    *((f"teachers[{i}]", teacher) for i, teacher in enumerate(cluster.teachers)),
-                    ("worker", cluster.worker),
-                )
-                if resource is not None and callable(close := getattr(resource, "close", None))
-            ],
-            finish=lambda: state.finish_metrics(status="failed" if sys.exc_info()[0] is not None else "loop_completed"),
             driver=driver,
             recipe=rl_config.rl_type.upper(),
+            finish=lambda: state.finish_metrics(status="failed" if sys.exc_info()[0] is not None else "loop_completed"),
         )
     return state.history
 

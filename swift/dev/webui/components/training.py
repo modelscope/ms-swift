@@ -377,9 +377,9 @@ class TrainStepStage(StageComponent):
             for index, (start, stop) in enumerate(bounds):
                 mini_kwargs = {key: part[index] for key, part in pieces.items()}
                 self._micro_step = getattr(self, '_micro_step', 0) + 1
-                # forward_backward / clip_grad_and_step are declared sync=True on both
-                # backends: a worker-side failure raises at the call itself -- a step
-                # never silently no-ops behind an unread handle.
+                # not sync: a worker-side failure surfaces at the next call on the model handle
+                # (twinkle's unread-result check) -- a step never silently no-ops behind an
+                # unread handle.
                 model.forward_backward(inputs=features[start:stop], loss_key=loss_key,
                                         gradient_accumulation_steps=ga,
                                         **task_kwargs,

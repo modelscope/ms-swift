@@ -365,11 +365,12 @@ def test_policy_extra_metrics_reports_advantage_degeneracy():
     is centered to exactly zero and contributes no gradient. These two keys are what separate them, so
     they have to survive the trip from the estimator's summary into the record the step logs.
     """
-    from swift.dev.recipe.policy.run_policy import _policy_extra_metrics
+    from swift.dev.recipe.policy.run_policy import PolicyMetrics
 
-    reward_metric = NS(calculate=lambda: {})
-    extra = _policy_extra_metrics(None, None, reward_metric, [],
-                                  {'absmean': 0.5, 'zero_rows': 0.25}, {})
+    metrics = PolicyMetrics(None, None)
+    metrics.reward_metric = NS(calculate=lambda: {})
+    metrics.advantage_summary = {'absmean': 0.5, 'zero_rows': 0.25}
+    extra = metrics.extra_metrics(None)
     assert extra['advantage/absmean'] == 0.5
     assert extra['advantage/zero_rows'] == 0.25
 
@@ -380,7 +381,9 @@ def test_policy_extra_metrics_omits_advantage_keys_when_nothing_was_estimated():
     ``zero_rows=0.0`` says every row contributed a gradient, which is a claim; an empty holder means
     no advantage call has landed yet, and the keys stay absent instead of asserting either way.
     """
-    from swift.dev.recipe.policy.run_policy import _policy_extra_metrics
+    from swift.dev.recipe.policy.run_policy import PolicyMetrics
 
-    extra = _policy_extra_metrics(None, None, NS(calculate=lambda: {}), [], {}, {})
+    metrics = PolicyMetrics(None, None)
+    metrics.reward_metric = NS(calculate=lambda: {})
+    extra = metrics.extra_metrics(None)
     assert not [key for key in extra if key.startswith('advantage/')]

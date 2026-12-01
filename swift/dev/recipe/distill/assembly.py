@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.worker import DistillWorker
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import DistillResources
 from swift.dev.recipe.utils import TEACHER_GROUP, auxiliary_mesh, build_rl_sampler, teacher_group
@@ -116,7 +115,7 @@ def initialize_distill_cluster(
     resource_plan: Optional[RLResourcePlan] = None,
     auxiliary_meshes: Optional[Dict[str, Optional[DeviceMesh]]] = None,
 ) -> DistillResources:
-    """Assemble the policy, teacher placement and distillation worker against the resolved budget."""
+    """Assemble the policy, the teacher placement and the teacher-signal options against the resolved budget."""
     model_config = configs.model
     template_config = configs.template
     train_config = configs.train
@@ -129,7 +128,6 @@ def initialize_distill_cluster(
     assert rl_config is not None and rollout_config is not None
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import (
-        CONTROL_GROUP,
         effective_colocate,
         build_rollout,
         inflight_rows,
@@ -192,16 +190,6 @@ def initialize_distill_cluster(
     teachers, teacher_options = _build_teachers(
         configs, model=model, template=template, signal=signal, auxiliary_meshes=auxiliary_meshes
     )
-    worker = DistillWorker(
-        teachers=teachers,
-        signal=signal,
-        template=template,
-        gkd_logits_topk=rl_config.gkd_logits_topk,
-        sft_alpha=rl_config.sft_alpha,
-        train_batch_size=train_batch_size,
-        remote_group=None if remote_run else CONTROL_GROUP,
-        **teacher_options,
-    )
     return DistillResources(
         model=model,
         sampler=sampler,
@@ -209,7 +197,14 @@ def initialize_distill_cluster(
         engine=engine,
         adapter=adapter,
         teachers=teachers,
-        worker=worker,
+        signal=signal,
+        teacher_options={
+            **teacher_options,
+            "template": template,
+            "gkd_logits_topk": rl_config.gkd_logits_topk,
+            "sft_alpha": rl_config.sft_alpha,
+            "train_batch_size": train_batch_size,
+        },
         sampling_params=params,
         colocate=colocate,
     )
@@ -223,10 +218,10 @@ def _build_teachers(
     signal: str,
     auxiliary_meshes: Optional[Dict[str, Optional[DeviceMesh]]],
 ) -> Tuple[List[TrainingModel], Dict[str, Any]]:
-    """Resolve the bare frozen teachers plus the plain worker options that describe them.
+    """Resolve the bare frozen teachers plus the plain options that describe them to the teacher signal.
 
     GKD/OPSD build ONE teacher: the LoRA student's adapter-disabled base (the policy itself, so the
-    worker forwards it with ``disable_lora``), a separate frozen model (``teacher_model``), or --
+    teacher forward runs with ``disable_lora``), a separate frozen model (``teacher_model``), or --
     OPSD's default -- the student's CURRENT weights (dynamic self-distillation). MOPD builds K.
     """
     from swift.dev.builder import build_ref_model
@@ -286,8 +281,6 @@ def _build_teachers(
                 "built; they must match, or leave teacher_weights unset for uniform weights."
             )
         # pack shares the ONE teacher group (serial forwards); spread gives each its own (parallel).
-        # The key must NOT be `placements`: remote_class forwards that keyword to create_workers as
-        # ray placement dicts, so a domain kwarg of that name crashes construction (string indices).
         teacher_groups = [(teacher_group(index) if spread else TEACHER_GROUP) for index in range(len(teachers))]
         return teachers, {"teacher_groups": teacher_groups, "teacher_weights": weights}
 
@@ -310,7 +303,7 @@ def _build_teachers(
                 "(tuner_config), since it distils from the adapter-disabled base of that "
                 "same model."
             )
-        # the teacher IS the policy actor with its adapter off -- the worker forwards it disable_lora
+        # the teacher IS the policy actor with its adapter off -- the teacher forward runs with disable_lora
         return [model], {"disable_lora": True}
     teacher_model = single_teacher_id(rl_config.teacher_model, algo="distill")
     if teacher_model is None:
@@ -363,7 +356,7 @@ def build_distill_driver(
     """Assemble twinkle's StreamingDriver over the cluster for the on-policy updates.
 
     Distillation scores no outcome channel and has no group verdict: the driver only streams the
-    student's rollouts; the teacher scoring happens in the DistillWorker per update.
+    student's rollouts; the driver issues the teacher forward per update (:func:`teacher_signal`).
     """
     rl_config = configs.rl
     rollout_config = configs.rollout

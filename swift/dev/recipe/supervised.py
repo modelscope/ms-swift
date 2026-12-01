@@ -2,17 +2,18 @@
 """Shared supervised training for SFT, classification, embedding, ranking, and preference recipes."""
 
 from __future__ import annotations
+import math
 import sys
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
     StepState,
     build_generative_eval,
     build_save_knobs,
     evaluate_generate,
     evaluate_loss,
-    fit_supervised,
     load_best_model,
     resume_training,
     save_final_checkpoint,
@@ -294,6 +295,46 @@ class _Evaluation:
             self.evaluate()
 
 
+def fit_supervised(
+    state: StepState,
+    dataloader: Any,
+    train_config: "TrainConfig",
+    *,
+    start_epoch: int,
+    update_step: Callable[[list], None],
+) -> None:
+    """Run the shared epoch/update cadence; the model owns every micro-batch schedule."""
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(start_epoch, epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        # Reshuffle each epoch (twinkle's EpochSampler derives each epoch's order from its
+        # number, and only set_epoch advances it); resume replays it the same way.
+        if hasattr(dataloader, "set_epoch"):
+            dataloader.set_epoch(epoch)
+        state.publish_state()
+        state.handler.on_epoch_begin()
+        updates = 0
+        for group, batch_count in grouped_training_batches(dataloader, state.ga):
+            state.micro_step += batch_count
+            update_step(group)
+            updates += 1
+            if state.reached_max() or state.should_stop():
+                break
+        resumed_tail = epoch == start_epoch and state.global_step > 0
+        if not updates and not resumed_tail and not state.reached_max() and not state.should_stop():
+            raise ValueError(f"Epoch {epoch} yielded no training batches; no optimizer update is possible.")
+        state.publish_state()
+        state.handler.on_epoch_end()
+        if state.history:
+            # history[-1] is the record the last state.record() already persisted, so this call is a
+            # re-emission for the epoch-boundary fan-out only.
+            state.tracker.log(state.history[-1], state.global_step, epoch_end=True, persist=False)
+        if state.should_stop():
+            break
+
+
 def run_supervised(
     cluster: OfflineResources,
     configs: RecipeConfigs,
@@ -418,8 +459,9 @@ def run_supervised(
         _dump_train_tensors(state.global_step, samples)
         # forward_backward / clip_grad_and_step carry @timed at their twinkle definition
         # site, so the span is recorded on the rank that actually runs them. forward_backward is
-        # declared sync=True on the model: an actor-side failure raises at this call, failing THIS
-        # step instead of riding an unread handle into a green-looking failed run.
+        # not sync: the actor-side failure of a rank surfaces at the next call on the model
+        # handle (twinkle's unread-result check), failing THIS step instead of riding an unread
+        # handle into a green-looking failed run.
         model.forward_backward(**micro_step_fn(samples, micro_batch_size=train_config.per_device_train_batch_size))
         handler.on_pre_optimizer_step()
         model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
