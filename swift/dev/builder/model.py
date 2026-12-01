@@ -1453,7 +1453,13 @@ def _resolve_deepspeed_config(distributed_config: DistributedConfig) -> Optional
 
 
 def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> None:
-    """Forward the Multi-Token Prediction knobs into mcore-bridge's ModelConfig.
+    """Forward the Multi-Token Prediction knobs to the worker-side model.
+
+    Most of them are mcore-bridge ModelConfig fields. ``mtp_freeze`` is NOT: it is a twinkle switch
+    (carry the heads, keep them out of the optimizer, mute their loss), consumed by
+    ``MegatronModel.__init__`` before the bridge config is built -- forwarding it into the config is
+    a TypeError. Training needs no switch at all: ``mtp_num_layers`` is the mcore field that builds
+    the heads, and mcore trains any heads it builds.
 
     ``mtp_num_layers`` gates the rest; each knob is forwarded only when set so an unset
     mtp_loss_scaling_factor keeps mcore's own default (None would override it).
@@ -1463,7 +1469,6 @@ def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
     values = {
         "mtp_num_layers": model_config.mtp_num_layers,
         "mtp_loss_scaling_factor": model_config.mtp_loss_scaling_factor,
-        "enable_mtp_training": model_config.enable_mtp_training,
         "mtp_freeze": model_config.mtp_freeze,
         "mtp_decoder_input_detach": model_config.mtp_decoder_input_detach,
         "mtp_shared_weights": model_config.mtp_shared_weights,

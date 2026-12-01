@@ -80,7 +80,7 @@ class RolloutConfig:
     # on a slow link.
     weight_sync_timeout: Optional[int] = None
     # One weight publication every K recorded steps; 1 = every step (historical cadence), K > 1
-    # publishes sparsely (verl's trigger_parameter_sync_step). Inert on the sync fallback.
+    # publishes sparsely. Inert on the sync fallback.
     parameter_sync_step: int = 1
     # Colocate vLLM sleep, same meaning as swift v4. 0 leaves the engine resident, 1 offloads
     # its weights and discards the KV cache, 2 discards both. Ignored when the sampler is not

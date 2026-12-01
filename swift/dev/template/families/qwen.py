@@ -740,7 +740,6 @@ class Qwen3_5Template(Qwen3VLTemplate):
         if inputs.get("pixel_values") is not None or inputs.get("pixel_values_videos") is not None:
             return Template._get_inputs_embeds_hf(inputs_embeds, inputs, visual, processor, config)
         # Keep the zero-gradient vision path for distributed training, without processing a PIL image.
-        # Match verl's Qwen3.5 dummy: 16 patches, already on the model device.
         vision_config = config.vision_config
         patch_dim = vision_config.in_channels * vision_config.temporal_patch_size * vision_config.patch_size**2
         pixels = torch.zeros((16, patch_dim), dtype=visual.dtype, device=inputs_embeds.device)

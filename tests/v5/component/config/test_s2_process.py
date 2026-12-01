@@ -593,18 +593,22 @@ def test_login_hub_only_with_token(monkeypatch):
 
 
 def test_mtp_compat_fix(monkeypatch):
-    """S2-26: the megatron shim derives enable_mtp_training from mtp_num_layers, and clears the
-    loss scaling factor when there are no MTP layers."""
+    """S2-26: the megatron shim clears the loss scaling factor when there are no MTP layers.
+
+    ``--mtp_num_layers`` is the whole switch on both surfaces (build means train), so there is nothing
+    to derive on the MTP side -- but a stray scaling factor on a non-MTP run must still be dropped, or
+    validate_configs rejects an otherwise ordinary run.
+    """
     from swift.dev.cli._megatron_compat import _fix_mtp
 
     monkeypatch.delenv('WORLD_SIZE', raising=False)
     model = ModelConfig(mtp_num_layers=None, mtp_loss_scaling_factor=0.1)
     _fix_mtp(model)
-    assert model.mtp_loss_scaling_factor is None and model.enable_mtp_training is False
+    assert model.mtp_loss_scaling_factor is None
 
-    model = ModelConfig(mtp_num_layers=1)
+    model = ModelConfig(mtp_num_layers=1, mtp_loss_scaling_factor=0.1)
     _fix_mtp(model)
-    assert model.enable_mtp_training is True
+    assert model.mtp_loss_scaling_factor == 0.1 and not model.mtp_freeze
 
 
 def test_rlhf_teacher_self_distillation_detection():

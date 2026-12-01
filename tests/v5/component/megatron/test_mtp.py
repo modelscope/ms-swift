@@ -56,14 +56,18 @@ def test_loading_mtp_without_training_it_is_a_valid_combination():
     _validate(mtp_num_layers=1, mtp_freeze=True)
 
 
-def test_joint_training_is_accepted():
-    _validate(mtp_num_layers=1, enable_mtp_training=True, mtp_loss_scaling_factor=0.2)
-    _validate(mtp_num_layers=2, enable_mtp_training=True, mtp_decoder_input_detach=True)
+def test_joint_training_is_the_default_when_a_depth_is_set():
+    """``mtp_num_layers`` alone trains the heads -- the same contract SFT has always had.
+
+    No second enable flag: SFT never needed one (megatron derives the MTP targets from input_ids
+    when no labels reach the model), and RL should not either.
+    """
+    _validate(mtp_num_layers=1, mtp_loss_scaling_factor=0.2)
+    _validate(mtp_num_layers=2, mtp_decoder_input_detach=True)
 
 
 @pytest.mark.parametrize('attr, value', [
     ('mtp_loss_scaling_factor', 0.2),
-    ('enable_mtp_training', True),
     ('mtp_freeze', True),
     ('mtp_decoder_input_detach', True),
 ])
@@ -82,18 +86,10 @@ def test_mtp_is_rejected_on_the_transformers_backend():
         validate_configs(**kwargs)
 
 
-def test_freeze_and_train_are_mutually_exclusive():
-    """One drops the MTP gradient and the other asks for it; obeying either silently would mislead."""
-    with pytest.raises(ValueError, match='contradictory'):
-        _validate(mtp_num_layers=1, mtp_freeze=True, enable_mtp_training=True)
-
-
-@pytest.mark.parametrize('attr', ['mtp_loss_scaling_factor', 'mtp_decoder_input_detach'])
-def test_loss_shaping_knobs_require_training_to_be_on(attr):
-    """Both describe the MTP *loss*, which is never computed unless joint training is enabled."""
-    value = 0.2 if attr == 'mtp_loss_scaling_factor' else True
-    with pytest.raises(ValueError, match='enable_mtp_training'):
-        _validate(mtp_num_layers=1, **{attr: value})
+def test_loss_scaling_cannot_be_combined_with_a_frozen_head():
+    """Both knobs describe the MTP loss; freezing mutes every target, so the factor scales zero."""
+    with pytest.raises(ValueError, match='mtp_freeze'):
+        _validate(mtp_num_layers=1, mtp_freeze=True, mtp_loss_scaling_factor=0.2)
 
 
 def test_zero_layers_is_rejected_rather_than_read_as_off():
@@ -102,7 +98,7 @@ def test_zero_layers_is_rejected_rather_than_read_as_off():
         _validate(mtp_num_layers=0, )
 
 
-def test_lora_plus_joint_training_warns_instead_of_failing(caplog):
+def test_lora_plus_joint_training_warns_instead_of_failing():
     """LoRA freezes base params, and the MTP layers are base params -- but an adapter *may* cover them.
 
     Undecidable from ``target_modules`` alone (it may be 'all-linear'), so this warns here and twinkle
@@ -113,13 +109,13 @@ def test_lora_plus_joint_training_warns_instead_of_failing(caplog):
     """
     from swift.dev.config import ModelConfig, TunerConfig
     from swift.dev.config.validate import _check_mtp
-    with caplog.at_level('WARNING'):
-        _check_mtp(
-            ModelConfig(model='dummy', mtp_num_layers=1, enable_mtp_training=True),
+    messages = _warnings_from(
+        lambda: _check_mtp(
+            ModelConfig(model='dummy', mtp_num_layers=1),
             is_megatron=True,
             tuner_config=TunerConfig(tuner='lora'),
-        )
-    assert 'enable_mtp_training' in caplog.text
+        ))
+    assert any('mtp_num_layers' in message for message in messages)
 
 
 # === The builder mapping (ModelConfig -> mcore-bridge ModelConfig kwargs) ===
@@ -144,7 +140,6 @@ def test_unset_scaling_factor_is_not_forwarded_as_none():
     carry their own (False) defaults through -- only None means "leave mcore's default alone"."""
     assert _mtp_kwargs(mtp_num_layers=1) == {
         'mtp_num_layers': 1,
-        'enable_mtp_training': False,
         'mtp_freeze': False,
         'mtp_decoder_input_detach': False,
         'mtp_shared_weights': False,
@@ -155,12 +150,10 @@ def test_unset_scaling_factor_is_not_forwarded_as_none():
 def test_each_knob_reaches_the_bridge_under_its_own_name():
     assert _mtp_kwargs(
         mtp_num_layers=2,
-        enable_mtp_training=True,
         mtp_loss_scaling_factor=0.2,
         mtp_decoder_input_detach=True,
     ) == {
         'mtp_num_layers': 2,
-        'enable_mtp_training': True,
         'mtp_loss_scaling_factor': 0.2,
         'mtp_decoder_input_detach': True,
         'mtp_freeze': False,
@@ -177,7 +170,7 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
 
     The accepted names are the union of two class bodies, because ``ModelConfig`` subclasses megatron's
     ``TransformerConfig``: ``mtp_num_layers`` and ``mtp_loss_scaling_factor`` are megatron's, while
-    ``mtp_freeze`` / ``enable_mtp_training`` / ``mtp_decoder_input_detach`` are mcore-bridge's own.
+    ``mtp_freeze`` / ``mtp_decoder_input_detach`` are mcore-bridge's own.
 
     Read statically rather than by importing: ``import mcore_bridge`` pulls in megatron.core, which
     needs a working CUDA/TE stack, so an import-based check would skip on exactly the machines where
@@ -191,14 +184,20 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
     forwarded = set(
         _mtp_kwargs(
             mtp_num_layers=2,
-            enable_mtp_training=True,
             mtp_loss_scaling_factor=0.2,
             mtp_decoder_input_detach=True,
         ))
     accepted = bridge_fields | megatron_fields
-    assert forwarded <= accepted, f'not accepted by mcore-bridge ModelConfig: {forwarded - accepted}'
+    # ``mtp_freeze`` is deliberately NOT in this set: it is a twinkle switch (carry the heads, mute
+    # their loss) that MegatronModel pops from its kwargs before the bridge sees them. Every
+    # remaining knob must be a real config field, or the build dies with a TypeError on a GPU.
+    bridge_consumed = forwarded - {'mtp_freeze'}
+    assert 'mtp_freeze' not in accepted, (
+        'mtp_freeze became a config field; twinkle pops it, so the forwarded dict and this test would '
+        'both need revisiting')
+    assert bridge_consumed <= accepted, f'not accepted by mcore-bridge ModelConfig: {bridge_consumed - accepted}'
     # The knobs mcore-bridge owns must be its own, not silently satisfied by an upstream namesake.
-    assert {'mtp_freeze', 'enable_mtp_training', 'mtp_decoder_input_detach'} <= bridge_fields
+    assert {'mtp_decoder_input_detach', 'mtp_shared_weights', 'mtp_allow_random_init'} <= bridge_fields
 
 
 def _bridge_config_source():
@@ -236,11 +235,11 @@ def _dataclass_fields_from_source(source, class_name: str):
 # === The training gate (which passes feed the MTP heads) ===
 
 
-def _gate(*, enable=True, **call):
+def _gate(*, depth=1, **call):
     """Call MegatronModel._mtp_training_enabled unbound, against a stub holding only what it reads.
 
     Unbound because constructing a MegatronModel needs a live Megatron process group; the gate itself
-    reads nothing but ``strategy.config`` and its own arguments.
+    reads nothing but ``strategy.config.mtp_num_layers`` and its own arguments.
     """
     pytest.importorskip('twinkle', reason='needs twinkle for MegatronModel')
     from twinkle.model.megatron.megatron import MegatronModel
@@ -248,7 +247,8 @@ def _gate(*, enable=True, **call):
 
     stub = SimpleNamespace(
         strategy=SimpleNamespace(
-            config=SimpleNamespace(enable_mtp_training=enable),
+            # ``mtp_num_layers`` is megatron/mcore-bridge's own field: the depth IS the switch.
+            config=SimpleNamespace(mtp_num_layers=depth),
             # the first gated-in pass inspects the built model's MTP blocks; [] = none present,
             # which keeps the one-shot trainability check quiet without a real model.
             unwrap_model=lambda model: []),
@@ -264,9 +264,9 @@ def test_gate_open_on_a_plain_training_pass():
     assert _gate() is True
 
 
-def test_gate_closed_when_not_configured():
+def test_gate_closed_when_no_depth_is_configured():
     """The default, and the reason an MTP-free run pays nothing for this feature existing."""
-    assert _gate(enable=False) is False
+    assert _gate(depth=None) is False
 
 
 def test_gate_closed_on_forward_only():
@@ -289,13 +289,74 @@ def test_gate_closed_on_the_base_policy_pass_of_a_lora_run():
     assert _gate(disable_lora=True) is False
 
 
-def test_gate_tolerates_a_config_without_the_field():
-    """A twinkle model built against an older bridge config must read as "off", not raise."""
+def test_a_frozen_head_never_enters_the_forward_graph():
+    """``mtp_freeze`` skips the MTP block outright rather than computing a zero loss.
+
+    megatron runs its MTP block only when a mask (or the labels) arrives, so *not* feeding one is
+    what keeps a frozen head out of the pass: no loss, no gradient into the trunk, and no wasted
+    vocabulary projection every microbatch.
+    """
     pytest.importorskip('twinkle', reason='needs twinkle for MegatronModel')
     from twinkle.model.megatron.megatron import MegatronModel
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
-    stub = SimpleNamespace(strategy=SimpleNamespace(config=SimpleNamespace()), _mtp=MtpTrainingState())
+
+    state = MtpTrainingState()
+    state.frozen = True
+    stub = SimpleNamespace(
+        strategy=SimpleNamespace(config=SimpleNamespace(mtp_num_layers=1), unwrap_model=lambda model: []),
+        model=SimpleNamespace(),
+        _mtp=state,
+    )
     assert MegatronModel._mtp_training_enabled(stub, forward_only=False, task='causal_lm', disable_lora=False) is False
+
+
+def test_the_loss_mask_is_unrolled_into_input_order():
+    """megatron rolls the mask one step with the derived labels, so it must arrive unrolled.
+
+    twinkle's ``completion_mask`` shares the labels' index (``mask[i]`` belongs to
+    ``label[i] = input[i + 1]``); megatron rolls it again to align with the derived targets, so
+    handing it over untouched would shift the response boundary by one token.
+    """
+    import torch
+
+    from twinkle.model.megatron.mtp.mtp import MtpTrainingState
+
+    state = MtpTrainingState()
+    completion_mask = torch.tensor([[0, 0, 1, 1]])
+    # rolled right by one: position i now carries label[i-1]'s validity
+    assert state.loss_mask(completion_mask, None).tolist() == [[1.0, 0.0, 0.0, 1.0]]
+    # labels are the fallback when a caller carries no completion_mask
+    labels = torch.tensor([[-100, -100, 5, 6]])
+    assert state.loss_mask(None, labels).tolist() == [[1.0, 0.0, 0.0, 1.0]]
+    assert state.loss_mask(None, None) is None
+
+
+def test_freeze_drops_the_heads_out_of_the_optimizer_but_keeps_them():
+    """``mtp_freeze`` means "carry them to the export, keep them out of Adam", not "delete them"."""
+    from twinkle.model.megatron.mtp.mtp import MtpTrainingState
+
+    class _Param:
+
+        def __init__(self):
+            self.requires_grad = True
+
+        def requires_grad_(self, flag):
+            self.requires_grad = flag
+
+    class _Heads:
+
+        def __init__(self, count):
+            self.params = [_Param() for _ in range(count)]
+
+        def parameters(self):
+            return iter(self.params)
+
+    heads = _Heads(3)
+    frozen = MtpTrainingState().freeze([SimpleNamespace(mtp=heads)])
+    assert frozen == 3
+    assert not any(parameter.requires_grad for parameter in heads.params)
+    # The parameters are still there: the export reads them for the rollout weight sync.
+    assert len(heads.params) == 3
 
 
 # === The step recorder's metric drain ===
@@ -387,9 +448,9 @@ def test_each_step_drains_exactly_once():
 
 
 # --- The legacy Megatron CLI bridge -----------------------------------------------------------------
-# args_to_configs copies same-name fields, and the two surfaces disagree about MTP in two ways: the
-# scaling factor is non-Optional on the legacy side (so its default reads as an explicit choice), and
-# enable_mtp_training has no legacy flag at all (legacy passes labels, so it never needed one).
+# args_to_configs copies same-name fields, and the two surfaces disagree about the MTP loss scale: it
+# is non-Optional on the legacy side, so its default reads as an explicit choice. Nothing else needs
+# deriving -- ``--mtp_num_layers`` means "build and train" on BOTH surfaces.
 
 
 class _LegacyArgs:
@@ -439,7 +500,6 @@ def test_a_legacy_run_without_mtp_stays_without_mtp():
     model_config = _bridged()
     assert model_config.mtp_num_layers is None
     assert model_config.mtp_loss_scaling_factor is None
-    assert model_config.enable_mtp_training is False
     _validate_bridged(model_config)  # must not raise
 
 
@@ -447,13 +507,12 @@ def test_legacy_mtp_num_layers_alone_still_trains_the_mtp_heads():
     """--mtp_num_layers means "train them" on the legacy surface and must keep meaning that.
 
     legacy's trainer hands ``labels`` to the model, so the MTP loss is computed and logged off that one
-    flag (megatron/trainers/base.py tracks it whenever mtp_num_layers is set). dev withholds labels, so
-    without deriving enable_mtp_training the same command line would build MTP layers, never train
-    them, and report no mtp_loss -- silently.
+    flag. dev's twinkle now has the same contract: the depth is the switch, nothing to derive -- but a
+    derivation that silently dropped the flag would be a regression, hence this test.
     """
     model_config = _bridged(mtp_num_layers=1)
-    assert model_config.enable_mtp_training is True
     assert model_config.mtp_loss_scaling_factor == 0.1
+    assert not model_config.mtp_freeze
     _validate_bridged(model_config)
 
 
@@ -463,3 +522,150 @@ def test_legacy_mtp_knobs_survive_the_bridge():
     assert model_config.mtp_loss_scaling_factor == 0.2
     assert model_config.mtp_decoder_input_detach is True
     _validate_bridged(model_config)
+
+
+# === The rollout contract: a spec rollout is three pieces, not one knob ===
+
+
+def _validate_rollout(**rollout_overrides):
+    from swift.dev.config import RolloutConfig, validate_configs
+    configs = _configs(**rollout_overrides.pop('model', {}))
+    configs['rollout_config'] = RolloutConfig(**rollout_overrides)
+    validate_configs(**configs)
+
+
+_MTP_SPEC = {'method': 'mtp', 'num_speculative_tokens': 1}
+
+
+def test_spec_off_is_accepted():
+    _validate_rollout()
+
+
+def test_a_draft_with_a_synced_head_is_accepted():
+    """The supported shape: heads built, trained, and carried by the full weight sync."""
+    _validate_rollout(
+        model={'mtp_num_layers': 1},
+        vllm_speculative_config=_MTP_SPEC,
+    )
+
+
+def test_mtp_spec_without_a_built_head_is_rejected():
+    """No head means no mtp.* tensors in the export, so the draft never follows the policy."""
+    from swift.dev.config import RolloutConfig, validate_configs
+    configs = _configs()
+    configs['rollout_config'] = RolloutConfig(vllm_speculative_config=_MTP_SPEC)
+    with pytest.raises(ValueError, match='mtp_num_layers is unset'):
+        validate_configs(**configs)
+
+
+def test_an_eagle_drafter_needs_no_mtp_head():
+    """EAGLE brings its own checkpoint; only method='mtp' drafts from the model's own heads."""
+    _validate_rollout(vllm_speculative_config={'method': 'eagle', 'model': 'draft-id', 'num_speculative_tokens': 2})
+
+
+def test_the_family_spelled_methods_are_recognised_as_model_native():
+    """vLLM names the same idea per family ('qwen3_next_mtp', 'deepseek_mtp'), not only 'mtp'."""
+    from swift.dev.config import RolloutConfig, validate_configs
+    configs = _configs()
+    configs['rollout_config'] = RolloutConfig(
+        vllm_speculative_config={'method': 'qwen3_next_mtp', 'num_speculative_tokens': 1})
+    with pytest.raises(ValueError, match='mtp_num_layers is unset'):
+        validate_configs(**configs)
+
+
+def _warnings_from(call):
+    """The ``swift.dev`` warnings ``call`` emits.
+
+    ``swift.dev`` sets ``propagate = False`` (it has its own stderr handler), so pytest's caplog
+    never sees these records; a temporary handler on that exact logger does.
+    """
+    import logging
+
+    messages = []
+    handler = logging.Handler()
+    handler.emit = lambda record: messages.append(record.getMessage())
+    logger = logging.getLogger('swift.dev')
+    logger.addHandler(handler)
+    try:
+        call()
+    finally:
+        logger.removeHandler(handler)
+    return messages
+
+
+def test_a_vllm_spec_config_on_the_sglang_sampler_is_rejected():
+    with pytest.raises(ValueError, match='is a vLLM engine argument'):
+        _validate_rollout(model={'mtp_num_layers': 1}, rollout_sampler='sglang', vllm_speculative_config=_MTP_SPEC)
+
+
+def test_a_delta_weight_sync_cannot_carry_the_draft():
+    with pytest.raises(ValueError, match='delta_sharded'):
+        _validate_rollout(
+            model={'mtp_num_layers': 1},
+            weight_sync_backend='delta_sharded',
+            vllm_speculative_config=_MTP_SPEC,
+        )
+
+
+def test_colocate_sleep_may_offload_but_not_discard():
+    """Level 2 throws the drafter away and vLLM rebuilds it from the checkpoint, not the sync."""
+    _validate_rollout(
+        model={'mtp_num_layers': 1},
+        sampler_mode='colocate',
+        sleep_level=1,
+        vllm_speculative_config=_MTP_SPEC,
+    )
+    with pytest.raises(ValueError, match='sleep_level <= 1'):
+        _validate_rollout(
+            model={'mtp_num_layers': 1},
+            sampler_mode='colocate',
+            sleep_level=2,
+            vllm_speculative_config=_MTP_SPEC,
+        )
+
+
+def test_a_frozen_head_with_a_full_finetune_warns_about_drift():
+    """A LoRA run never moves the base weights, so its frozen head stays valid; a full one drifts."""
+    messages = _warnings_from(
+        lambda: _validate_rollout(
+            model={'mtp_num_layers': 1, 'mtp_freeze': True}, vllm_speculative_config=_MTP_SPEC))
+    assert any('acceptance rate decays' in message for message in messages)
+
+
+def test_a_trained_head_does_not_warn_about_drift():
+    """The default: the head rides the same weight sync as the policy, so nothing goes stale."""
+    messages = _warnings_from(
+        lambda: _validate_rollout(model={'mtp_num_layers': 1}, vllm_speculative_config=_MTP_SPEC))
+    assert not any('acceptance rate decays' in message for message in messages)
+
+
+def test_deeper_drafting_than_the_heads_is_warned():
+    messages = _warnings_from(
+        lambda: _validate_rollout(
+            model={'mtp_num_layers': 1},
+            vllm_speculative_config={'method': 'mtp', 'num_speculative_tokens': 3},
+        ))
+    assert any('exceeds mtp_num_layers' in message for message in messages)
+
+
+def test_a_vllm_without_the_spec_features_is_rejected(monkeypatch):
+    """The acceptance metrics and the drafter loader are engine features, not config knobs."""
+    import importlib.metadata as metadata
+
+    monkeypatch.setattr(metadata, 'version', lambda name: '0.20.0')
+    with pytest.raises(ValueError, match='vLLM >='):
+        _validate_rollout(model={'mtp_num_layers': 1}, vllm_speculative_config=_MTP_SPEC)
+
+
+def test_the_verified_vllm_is_accepted(monkeypatch):
+    import importlib.metadata as metadata
+
+    monkeypatch.setattr(metadata, 'version', lambda name: '0.25.1')
+    _validate_rollout(model={'mtp_num_layers': 1}, vllm_speculative_config=_MTP_SPEC)
+
+
+def test_sglang_spec_is_flagged_as_unverified():
+    """SGLang syncs the draft through its own selector, so the requirement is a build, not a knob."""
+    messages = _warnings_from(
+        lambda: _validate_rollout(model={'mtp_num_layers': 1}, sglang_speculative_algorithm='EAGLE'))
+    assert any('SGLang' in message for message in messages)

@@ -42,15 +42,10 @@ class ModelConfig:
     # === Multi-Token Prediction (Megatron only) ===
     # Depths from the checkpoint; unset silently drops the MTP weights on load.
     mtp_num_layers: Optional[int] = None
-    # MTP loss weight (mcore 0.1, slime 0.2 for RL); only read when enable_mtp_training is set.
+    # MTP loss weight against the main loss
     mtp_loss_scaling_factor: Optional[float] = None
-    # Train the MTP heads jointly; costs an extra transformer layer + full-vocab projection per
-    # depth on every pass. Without it the heads load and export but never update.
-    enable_mtp_training: bool = False
-    # Cut the MTP heads out of the optimizer (carry them to the export without Adam state, and
-    # away from weight decay eroding zero-gradient heads).
     mtp_freeze: bool = False
-    # Stop the MTP gradient at the main hidden states (verl's detach_encoder): only the heads
+    # Stop the MTP gradient at the main hidden states: only the heads
     # learn; safer for RL -- the policy is provably unaffected.
     mtp_decoder_input_detach: bool = False
     # Full-finetune checkpoints without MTP keys fail loud unless this is set (mcore-bridge

@@ -105,6 +105,7 @@ def validate_configs(
     _check_attn_dtype_support(model_config, is_megatron)
     _check_padding_free_attn(model_config, template_config, dataset_config, is_megatron)
     _check_mtp(model_config, is_megatron, tuner_config)
+    _check_mtp_rollout(model_config, rollout_config, tuner_config)
     _check_quantization(model_config, distributed_config, is_megatron)
     _check_load_quantization(
         model_config, distributed_config, tuner_config, quantize_config, is_megatron, training=training
@@ -2356,7 +2357,6 @@ def _check_mtp(model_config: "ModelConfig", is_megatron: bool, tuner_config: Opt
     """
     mtp_dependents = (
         "mtp_loss_scaling_factor",
-        "enable_mtp_training",
         "mtp_freeze",
         "mtp_decoder_input_detach",
         "mtp_shared_weights",
@@ -2384,32 +2384,127 @@ def _check_mtp(model_config: "ModelConfig", is_megatron: bool, tuner_config: Opt
             f"ModelConfig.mtp_num_layers={model_config.mtp_num_layers} must be >= 1, or None to disable MTP entirely."
         )
 
-    if model_config.mtp_freeze and model_config.enable_mtp_training:
+    if model_config.mtp_freeze and model_config.mtp_loss_scaling_factor is not None:
         raise ValueError(
-            "ModelConfig.mtp_freeze and ModelConfig.enable_mtp_training are contradictory: the first "
-            "drops the MTP gradient, the second asks for it. Set exactly one."
+            "ModelConfig.mtp_loss_scaling_factor cannot be combined with ModelConfig.mtp_freeze: "
+            "freezing mutes every MTP target, so the loss is exactly zero and the factor scales nothing."
         )
 
-    if model_config.mtp_loss_scaling_factor is not None and not model_config.enable_mtp_training:
-        raise ValueError(
-            "ModelConfig.mtp_loss_scaling_factor only has an effect with "
-            "ModelConfig.enable_mtp_training=True; on its own the MTP loss is never computed, so the "
-            "factor scales nothing."
-        )
-
-    if model_config.mtp_decoder_input_detach and not model_config.enable_mtp_training:
-        raise ValueError(
-            "ModelConfig.mtp_decoder_input_detach describes where the MTP gradient stops, so it needs "
-            "ModelConfig.enable_mtp_training=True to mean anything."
-        )
-
-    if model_config.enable_mtp_training and has_adapter(tuner_config):
+    if has_adapter(tuner_config) and not model_config.mtp_freeze:
         # Not an error: trainable if the adapter targets the MTP modules, which target_modules alone
         # cannot decide. twinkle re-checks against the built model and warns if nothing ended up trainable.
         logger.warning(
-            "enable_mtp_training with tuner=%r: the MTP layers are base parameters, so they only "
-            "train if the adapter covers them. Otherwise the MTP loss is computed and discarded.",
+            "mtp_num_layers with tuner=%r: the MTP layers are base parameters, so they only train if "
+            "the adapter covers them. Otherwise the MTP loss is computed and discarded -- set "
+            "mtp_freeze to say you meant that.",
             tuner_config.tuner,
+        )
+
+
+#: Oldest vLLM this spec path is verified against (stat-loggers + the MTP drafter loader).
+_MIN_VERIFIED_VLLM = "0.25.1"
+
+
+def _check_spec_backend(rollout_config: "RolloutConfig") -> None:
+    """Reject or flag spec configurations the installed engine cannot honour.
+
+    vLLM is pinned to the oldest release this path is verified against: it needs
+    ``AsyncLLM(stat_loggers=...)`` for the acceptance metrics and a drafter loader that accepts the
+    checkpoint's MTP tensors. SGLang receives the draft weights through its own ``update_weights``
+    selector, so it depends on the installed build rather than on anything here -- warned, not
+    enforced.
+    """
+    if rollout_config.vllm_speculative_config:
+        try:
+            from importlib.metadata import version as installed_version
+            from packaging.version import parse as parse_version
+
+            installed = installed_version("vllm")
+        except Exception:  # not installed locally: a remote sampler pins its own version
+            return
+        if parse_version(installed) < parse_version(_MIN_VERIFIED_VLLM):
+            raise ValueError(
+                f"Speculative decoding needs vLLM >= {_MIN_VERIFIED_VLLM} (acceptance metrics come from "
+                f"AsyncLLM(stat_loggers=...), and the drafter must load the checkpoint's MTP tensors); "
+                f"found {installed}."
+            )
+    elif rollout_config.sglang_speculative_algorithm:
+        logger.warning(
+            "SGLang speculative decoding: the draft weights follow the trainer only through SGLang's own "
+            "update_weights selector, whose MTP path needs a build carrying the weight-update OOM fix. "
+            "This repository does not verify that path."
+        )
+
+
+def _check_mtp_rollout(
+    model_config: "ModelConfig",
+    rollout_config: Optional["RolloutConfig"],
+    tuner_config: Optional["TunerConfig"] = None,
+) -> None:
+    """Reject speculative-decoding rollouts whose draft cannot survive the run.
+
+    A model-native MTP rollout is three coupled pieces, not one knob: the engine-side spec config
+    (here), the trainer-side head (``mtp_num_layers``) and the draft half of the weight sync (the
+    bridge widens the export to the checkpoint's MTP layers -- ``mtp.*`` for Qwen3-Next style
+    families, extra ``model.layers.<N>`` blocks for DeepSeek/Qwen2 style ones). Each failure below
+    is one of them silently missing -- the run then drafts with weights that stopped tracking the
+    policy, which costs throughput without touching any loss.
+    """
+    spec = rollout_config.vllm_speculative_config if rollout_config is not None else None
+    if rollout_config is None:
+        return
+    _check_spec_backend(rollout_config)
+    if not spec:
+        return
+    if not isinstance(spec, dict):
+        # vLLM also accepts a path/JSON string; the checks below need the mapping form.
+        return
+    if rollout_config.rollout_sampler != "vllm":
+        raise ValueError(
+            f"--vllm_speculative_config is a vLLM engine argument, but rollout_sampler="
+            f"{rollout_config.rollout_sampler!r}; SGLang names its own knobs "
+            "(--sglang_speculative_algorithm / -num_steps / -eagle_topk / -num_draft_tokens)."
+        )
+    if rollout_config.weight_sync_backend == "delta_sharded":
+        raise ValueError(
+            "Speculative decoding and weight_sync_backend='delta_sharded' are mutually exclusive: "
+            "twinkle's delta transfer engine has no draft-model lane, so the MTP head would keep the "
+            "weights it started with. Use weight_sync_backend='full' for a spec rollout."
+        )
+    if rollout_config.sampler_mode == "colocate" and rollout_config.sleep_level == 2:
+        raise ValueError(
+            "Speculative decoding needs sleep_level <= 1 under sampler_mode='colocate': level 2 "
+            "discards the weights outright, and vLLM re-initialises the draft head from its own "
+            "checkpoint, not from the trainer, so a head that only exists in the sync stream comes "
+            "back stale. Level 1 offloads instead and restores both models."
+        )
+    method = str(spec.get("method") or "").lower()
+    # vLLM names the model-native drafter per family: 'mtp', 'deepseek_mtp', 'qwen3_next_mtp', ...
+    # EAGLE / ngram / suffix drafters bring their own checkpoint instead.
+    if method != "mtp" and not method.endswith("_mtp"):
+        return
+    if model_config.mtp_num_layers is None:
+        raise ValueError(
+            f"vllm_speculative_config.method={method!r} drafts from the model's own MTP head, but "
+            "ModelConfig.mtp_num_layers is unset: no head is built, so the weight sync carries no "
+            "MTP tensors and the draft keeps the checkpoint it was launched with. Set "
+            "--mtp_num_layers to the depth the checkpoint ships (0 heads means MTP spec cannot run)."
+        )
+    if model_config.mtp_freeze and not has_adapter(tuner_config):
+        # A LoRA run never moves the base weights, so its frozen head stays valid there; a full
+        # fine-tune does move them, and the draft falls behind one step at a time.
+        logger.warning(
+            "MTP speculative decoding is on but the MTP head is frozen (mtp_freeze) while the full "
+            "model updates: the draft keeps the checkpoint's weights, so the acceptance rate decays "
+            "over the run."
+        )
+    depths = spec.get("num_speculative_tokens")
+    if isinstance(depths, int) and depths > model_config.mtp_num_layers:
+        logger.warning(
+            "vllm_speculative_config.num_speculative_tokens=%d exceeds mtp_num_layers=%d: the engine "
+            "can only draft as deep as the heads exist, and rejects deeper configs at startup.",
+            depths,
+            model_config.mtp_num_layers,
         )
 
 
