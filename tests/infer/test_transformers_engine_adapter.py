@@ -1,15 +1,39 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import sys
 import tempfile
 import torch
 import torch.nn as nn
 import unittest
+from contextlib import ExitStack, contextmanager
 from peft import LoraConfig, TaskType, get_peft_model
-from threading import RLock
+from threading import RLock, Thread
 from transformers import GenerationConfig, PretrainedConfig
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from swift.infer_engine import AdapterRequest, InferRequest, RequestConfig, TransformersEngine
 from swift.tuners import AdapterConfig, Swift
+
+
+@contextmanager
+def _guard_incompatible_torchao():
+    """Avoid PEFT's torchao version check breaking plain nn.Linear tests when an older torchao is pre-installed."""
+    try:
+        from peft import import_utils as peft_import_utils
+        from peft.tuners.lora import torchao as peft_lora_torchao  # noqa: F401
+    except ImportError:
+        yield
+        return
+    try:
+        peft_import_utils.is_torchao_available()
+    except ImportError:
+        with ExitStack() as stack:
+            for name, module in list(sys.modules.items()):
+                if name.startswith('peft') and hasattr(module, 'is_torchao_available'):
+                    stack.enter_context(patch.object(module, 'is_torchao_available', return_value=False))
+            yield
+    else:
+        yield
 
 
 class _DummyVLM(nn.Module):
@@ -164,6 +188,11 @@ def _build_engine(model, *, task_type='causal_lm', preloaded_pool=True, thread_e
 
 
 class TestTransformersEngineAdapterContext(unittest.TestCase):
+
+    def setUp(self):
+        ctx = _guard_incompatible_torchao()
+        ctx.__enter__()
+        self.addCleanup(ctx.__exit__, None, None, None)
 
     def test_vlm_packed_patches_full_generation_adapters_and_base(self):
         model = _build_peft_vlm()
@@ -453,6 +482,77 @@ class TestTransformersEngineAdapterContext(unittest.TestCase):
                     torch.allclose(torch.tensor(responses[0].data[0].embedding), torch.tensor(expected_vec)))
                 self.assertEqual(model.active_adapter, 'a1')
                 self.assertFalse(getattr(model, '_adapters_disabled', False))
+
+    def test_infer_stream_cpu_model_on_npu_host_and_worker_error_no_hang(self):
+        model = _build_peft_vlm()
+        engine = _build_engine(model)
+        a2 = engine._adapters_pool['a2']
+        inputs = {
+            'input_ids': torch.tensor([[1, 2]]),
+            'attention_mask': torch.tensor([[1, 1]]),
+            'pixel_values': torch.ones((12, 8)),
+        }
+        gen_cfg = GenerationConfig(max_new_tokens=2, num_beams=1, num_return_sequences=1, output_logits=False)
+
+        def _run_stream_with_timeout(target_engine, adapter_req):
+            outcome = {'chunks': None, 'error': None}
+
+            def _runner():
+                try:
+                    outcome['chunks'] = list(
+                        target_engine._infer_stream(
+                            inputs,
+                            generation_config=gen_cfg,
+                            adapter_request=adapter_req,
+                            request_config=RequestConfig(stream=True),
+                            template_inputs=[SimpleNamespace(images=[])]))
+                except Exception as exc:
+                    outcome['error'] = exc
+
+            worker = Thread(target=_runner, daemon=True)
+            worker.start()
+            worker.join(timeout=3.0)
+            self.assertFalse(worker.is_alive(), '_infer_stream hung waiting on streamer')
+            return outcome
+
+        # 1. CPU-resident model on an NPU-enabled host must not call torch.npu.set_device(cpu) or hang.
+        set_device_calls = []
+
+        def _fake_set_device(dev):
+            set_device_calls.append(dev)
+            if not isinstance(dev, int) and getattr(dev, 'type', None) != 'npu':
+                raise RuntimeError(f'Expected a npu device, but got: {dev}')
+
+        fake_npu = SimpleNamespace(set_device=_fake_set_device)
+        with patch(
+                'swift.infer_engine.transformers_engine.is_torch_npu_available', return_value=True), patch.object(
+                    torch, 'npu', fake_npu, create=True):
+            outcome = _run_stream_with_timeout(engine, a2)
+            self.assertIsNone(outcome['error'])
+            self.assertEqual(set_device_calls, [])
+            text = ''.join(c[0].choices[0].delta.content for c in outcome['chunks'] if c[0] is not None)
+            self.assertEqual(text, '66')
+            self.assertEqual(model.active_adapter, 'a1')
+
+            # 2. Real NPU device or integer NPU device index still calls torch.npu.set_device(device).
+            for npu_dev in (SimpleNamespace(type='npu'), 0):
+                set_device_calls.clear()
+                npu_stub = SimpleNamespace(device=npu_dev, generate=model.generate)
+                npu_engine = _build_engine(npu_stub, preloaded_pool=False)
+                outcome_npu = _run_stream_with_timeout(npu_engine, None)
+                self.assertIsNone(outcome_npu['error'])
+                self.assertEqual(set_device_calls, [npu_dev])
+
+        # 3. Worker-thread error before streamer.end() must propagate promptly and restore active adapter.
+        def _failing_generate(m, *args, **kwargs):
+            raise RuntimeError('stream worker boom')
+
+        engine.template.generate = _failing_generate
+        outcome_err = _run_stream_with_timeout(engine, a2)
+        self.assertIsInstance(outcome_err['error'], RuntimeError)
+        self.assertEqual(str(outcome_err['error']), 'stream worker boom')
+        self.assertEqual(model.active_adapter, 'a1')
+        self.assertFalse(getattr(model, '_adapters_disabled', False))
 
 
 if __name__ == '__main__':

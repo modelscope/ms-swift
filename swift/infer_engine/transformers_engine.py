@@ -273,11 +273,20 @@ class TransformersEngine(InferEngine):
             logits_streamer = LogitsStreamer()
             generate_kwargs['logits_processor'] = LogitsProcessorList([logits_streamer])
 
+        thread_error = None
+
         def _model_generate(**kwargs):
-            if is_torch_npu_available():
-                torch.npu.set_device(self.model.device)
-            with self._adapter_context(adapter_request):
-                self.template.generate(self.model, **kwargs)
+            nonlocal thread_error
+            try:
+                device = getattr(self.model, 'device', None)
+                if is_torch_npu_available() and (isinstance(device, int) or getattr(device, 'type', None) == 'npu'):
+                    torch.npu.set_device(device)
+                with self._adapter_context(adapter_request):
+                    self.template.generate(self.model, **kwargs)
+            except Exception as exc:
+                thread_error = exc
+            finally:
+                streamer.end()
 
         generate_kwargs = self.template.prepare_generate_kwargs(generate_kwargs, model=self.model)
         # Generation runs ahead in another thread; keep independent stop-word state.
@@ -318,6 +327,8 @@ class TransformersEngine(InferEngine):
             except StopIteration:
                 all_is_finished = True
                 thread.join()
+                if thread_error is not None:
+                    raise thread_error
 
             batched_generate_ids = self.template.get_generate_ids(raw_batched_generate_ids, num_prompt_tokens)
             self._update_batched_logprobs(batched_logprobs, logits_streamer, batched_generate_ids,
