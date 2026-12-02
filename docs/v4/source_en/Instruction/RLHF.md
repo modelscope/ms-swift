@@ -20,7 +20,7 @@ Reference the training script [here](https://github.com/modelscope/ms-swift/tree
 ## DPO
 [Paper on arXiv](https://arxiv.org/abs/2305.18290)
 
-Swift's `DPOTrainer` does not support precomputing reference log probabilities. When using the Python API, keep the inherited `DPOConfig.precompute_ref_log_probs` option at its default value of `False`; setting it to `True` raises a `ValueError` when constructing the trainer. Reference log probabilities are computed during training. This option is not exposed by the Swift CLI.
+Swift's `DPOTrainer` does not support precomputing reference log probabilities. When using the Python API, keep the inherited `DPOConfig.precompute_ref_log_probs` option at its default value of `False`; setting it to `True` raises a `ValueError` when constructing the trainer. Reference log probabilities are computed during training. On the CLI, `--precompute_ref_log_probs` is only supported for KTO.
 
 Hyperparameters:
 
@@ -97,6 +97,7 @@ Hyperparameters:
 - beta: KL regularization coefficient. A larger value leads to a greater penalty for deviation from the reference model. Default is 0.1.
 - desirable_weight: The $\lambda_D$ term in the loss function represents the loss weight for the preferred response samples, with a default value of 1.0.
 - undesirable_weight: The $\lambda_U$ term in the loss function represents the loss weight for rejected samples, with a default value of 1.0.
+- precompute_ref_log_probs: Compute the reference model's log probabilities for the training set once before training instead of at every step. Default is False.
 
 Let $n_D$ and $n_U$ represent the number of preferred and rejected samples in the dataset, respectively. For hyperparameters $\lambda_D$ and $\lambda_U$, the authors recommend setting $\frac{\lambda_D n_D}{\lambda_U n_U} \in [1, \frac{4}{3}]$.
 
