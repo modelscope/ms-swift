@@ -147,20 +147,26 @@ class TemperatureCalibrationCallback(TrainCallback):
         self._eval_batches: Optional[Callable[[], Iterable[Tuple[Dict, Any]]]] = None
         self._base_metrics: Optional[Dict[str, float]] = None
         self._base_items = 0
+        self.adapter_name = 'default'
 
-    def bind(self, model, eval_batches: Optional[Callable[[], Iterable[Tuple[Dict, Any]]]] = None) -> None:
+    def bind(self, model, eval_batches: Optional[Callable[[], Iterable[Tuple[Dict, Any]]]] = None,
+             *, adapter_name: str = 'default') -> None:
         """Attach the model (for head discovery + buffer writes) and the eval batch provider.
 
         ``eval_batches`` yields ``(inputs, outputs)`` pairs already run in eval mode; the recipe's
         eval loop is the natural provider (outputs carry logits / option_mask / kinds / counts,
-        inputs carry the padded target distribution as ``labels``).
+        inputs carry the padded target distribution as ``labels``). ``adapter_name`` names the
+        tenant whose head is calibrated: the temperature read and the buffer write address that
+        tenant's head on a multi-tenant host (``task_head_temperatures(adapter_name=...)``); the
+        eval forward itself runs under the recipe's active adapter.
         """
         self._model = model
         self._eval_batches = eval_batches
+        self.adapter_name = adapter_name
 
     def _served(self) -> Tuple[Optional[float], Optional[Dict[int, float]]]:
         """(global T or None, per-kind EFFECTIVE temperature) as currently served."""
-        state = self._model.task_head_temperatures()['temperatures']
+        state = self._model.task_head_temperatures(adapter_name=self.adapter_name)['temperatures']
         if state is None:
             return None, None
         global_t, relative = state['global_temperature'], state['kind_temperatures']
@@ -276,10 +282,11 @@ class TemperatureCalibrationCallback(TrainCallback):
         # The write goes through the same mode-blind face; the ack carries the values now in
         # effect, and persistence rides the final checkpoint (the head-save callback locally,
         # the server's own save remotely).
-        applied = self._model.task_head_temperatures(update=dict(
-            global_temperature=head_clamped if has_global else None,
-            kind_temperatures=kind_values,
-        ))['temperatures']
+        applied = self._model.task_head_temperatures(
+            adapter_name=self.adapter_name,
+            update=dict(global_temperature=head_clamped if has_global else None,
+                        kind_temperatures=kind_values),
+        )['temperatures']
         if (applied is None or (applied['global_temperature'] is not None) != has_global
                 or len(applied['kind_temperatures']) != n_kinds):
             raise ValueError("The decision head did not acknowledge every fitted temperature.")

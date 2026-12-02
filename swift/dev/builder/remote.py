@@ -243,12 +243,13 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
 
 
 def _remote_task_head_kwargs(task_type: Optional[str], model_config: Optional['ModelConfig']) -> Dict[str, Any]:
-    """The ``add_adapter_to_model`` kwargs that build the task's readout head server-side.
+    """The ``add_adapter_to_model`` kwargs that bind the task's readout head server-side.
 
     No head at all for causal_lm / embedding / generative_reranker (pooling or the vocab head
-    already serve the task). seq_cls and reranker build the standard Linear head (reranker is a
-    single-score one); decision replays the family loader's build through its (module, class)
-    NAME -- the same names the local Megatron path ships across the Ray boundary.
+    already serve the task). seq_cls and reranker bind the host's pre-allocated standard Linear
+    head and narrow it to ``num_labels`` (reranker is a single-score one); decision binds the
+    family head the host pre-allocated from its (module, class) loader NAME -- the same names
+    the local Megatron path ships across the Ray boundary.
     """
     if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
         return {}
