@@ -342,8 +342,10 @@ class KimiK3Template(Template):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
         if not self.use_chat_template:
             return res_context_list, loss_scale_list, answer_len
-        # single entry: the jinja always renders it, defaulting to `max`
-        thinking_effort = self._get_thinking_effort(inputs) or 'max'
+        # `encoding_k3.py` renders this frame only when `thinking_effort` is passed
+        thinking_effort = self._get_thinking_effort(inputs)
+        if thinking_effort is None:
+            return res_context_list, loss_scale_list, answer_len
         # before all messages, but after the tool-declare message when tools are present
         context = ('<|open|>message role="system" type="thinking-effort"<|sep|>'
                    '`thinking_effort` guides on how much to think in your '

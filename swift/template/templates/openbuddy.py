@@ -3,23 +3,7 @@
 from ..base import Template
 from ..constant import LLMTemplateType
 from ..register import TemplateMeta, register_template
-
-
-class OpenBuddyTemplate(Template):
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if not self._processor_inited:  # constructed without a processor (unit tests, late init)
-            return
-        # the jinja writes the eos as text (this tokenizer splits it); resolved once, `encode` is concurrent
-        ids = self._tokenize('x</s>\n')[1:]
-        if ids:
-            self.template_meta.chat_sep = [ids]
-
-    def _query_turn_boundary(self) -> str:
-        # only assistant turns are closed with eos; a user turn just ends with its newline
-        return '\nUser: '
-
+from ..template_inputs import StdTemplateInputs
 
 OPENBUDDY_DEFAULT_SYSTEM = (
     'You are a helpful, respectful and honest INTP-T AI Assistant named Buddy. You are talking to a human User.\n'
@@ -40,13 +24,28 @@ register_template(
         LLMTemplateType.openbuddy,
         prefix=[],
         prompt=['User: {{QUERY}}\nAssistant:'],
-        # no bos; the eos text is resolved per tokenizer in `__init__`
+        chat_sep=['\n'],
+        default_system=OPENBUDDY_DEFAULT_SYSTEM,
+        system_prefix=['{{SYSTEM}}\n\n'],
+        auto_add_bos=True))
+
+
+class OpenBuddyV18Template(Template):
+
+    def _query_turn_boundary(self) -> str:
+        # two user turns are two `User:` blocks; no eos in between
+        return '\n' + self._query_turn_prefix()
+
+
+register_template(
+    TemplateMeta(
+        LLMTemplateType.openbuddy_v18,
+        prefix=[],
+        prompt=['User: {{QUERY}}\nAssistant:'],
         chat_sep=['</s>\n'],
-        # no system turn when the sample has none
-        system_prefix=['{{SYSTEM}}\n'],
         suffix=[],
-        template_cls=OpenBuddyTemplate,
-        auto_add_bos=False))
+        system_prefix=['{{SYSTEM}}\n'],
+        template_cls=OpenBuddyV18Template))
 
 OPENBUDDY2_DEFAULT_SYSTEM = (
     'You(assistant) are a helpful, respectful and honest INTP-T AI Assistant named Buddy. '

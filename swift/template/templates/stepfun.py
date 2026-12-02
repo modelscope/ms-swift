@@ -309,7 +309,7 @@ class Step3VLTemplate(Template):
     placeholder_tokens = ['<im_patch>']
 
     def _non_thinking_prefix_start(self, messages) -> int:
-        # the jinja wraps every assistant turn after the last query, tool-call turns included
+        # a tool follow-up carries a real user turn, so it counts as the last query
         return self._get_last_user_index(messages)
 
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
@@ -415,6 +415,7 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
+        agent_template='step3_vl',
         default_system=None,
         is_thinking=True,
         force_thinking=True,

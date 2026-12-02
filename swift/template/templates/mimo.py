@@ -15,7 +15,8 @@ from .utils import ChatmlTemplateMeta
 
 @dataclass
 class MiMoV2TemplateMeta(ChatmlTemplateMeta):
-    # no system turn when the sample has none; the assistant frame opens with the think block
+    # V2.5 injects this system when the sample has none; V2.6 uses `MiMoV26TemplateMeta`
+    default_system: Optional[str] = 'You are MiMo, a helpful AI assistant engineered by Xiaomi.'
     non_thinking_prefix: str = '<think></think>'
     auto_add_bos: bool = False
     # single vocabulary tokens; a per-context encode would otherwise split them
@@ -231,4 +232,10 @@ class MiMoV2Template(Template):
         return res
 
 
+@dataclass
+class MiMoV26TemplateMeta(MiMoV2TemplateMeta):
+    default_system: Optional[str] = None
+
+
 register_template(MiMoV2TemplateMeta(MLLMTemplateType.mimo_v2, template_cls=MiMoV2Template))
+register_template(MiMoV26TemplateMeta(MLLMTemplateType.mimo_v2_6, template_cls=MiMoV2Template))
