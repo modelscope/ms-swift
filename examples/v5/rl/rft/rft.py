@@ -8,7 +8,8 @@
 # Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/rft/rft.py
 import torch
 
-from swift.dev.builder import build_prompt_dataloader, resolve_max_grad_norm, resolve_rl_dp_size
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,

@@ -431,7 +431,7 @@ DRIVER_STATE_KEY = "streaming_driver"
 MANAGER_STATE_KEY = "checkpoint_manager"
 
 
-def streaming_driver_state(driver: Any) -> Optional[dict]:
+def streaming_driver_state(driver: Any, *, trained_rows: int = 0) -> Optional[dict]:
     """The driver's component state, or ``None`` when it cannot be read.
 
     ``collect='first'`` normally materializes the single worker's dict; once the driver is closed
@@ -440,14 +440,15 @@ def streaming_driver_state(driver: Any) -> Optional[dict]:
     training error, so the failure is reported, not raised.
     """
     try:
-        state = driver.state_dict()
+        state = driver.state_dict(trained_rows=trained_rows)
     except Exception:
         logger.exception("The streaming driver's state could not be read; it is left out of this checkpoint.")
         return None
     return state if isinstance(state, dict) else None
 
 
-def rollout_component_states(driver: Any, engine: Any, *, final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
+def rollout_component_states(driver: Any, engine: Any, *, trained_rows: int = 0,
+                              final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
     """What an online recipe saves beside the training state: the rollout's own resume state.
 
     ``StreamingDriver.state_dict`` holds the prompt stream as the driver sees it -- the dataloader
@@ -457,11 +458,13 @@ def rollout_component_states(driver: Any, engine: Any, *, final_driver_state: Op
     runs a serialized copy), so it has no position of its own to save. ``final_driver_state`` is
     the snapshot taken before ``fit_rollout`` closed the driver. An engine without a
     ``state_dict`` (the remote weight sync) carries no version: then neither is saved.
+    ``trained_rows`` is how many rows of the delivery being trained the checkpoint already covers
+    (``RolloutGeometry.trained_rows``); the driver records it only while a delivery is unacknowledged.
     """
     manager_state = getattr(engine, "state_dict", None)
     if not callable(manager_state):
         return {}
-    driver_state = final_driver_state if final_driver_state is not None else streaming_driver_state(driver)
+    driver_state = final_driver_state if final_driver_state is not None else streaming_driver_state(driver, trained_rows=trained_rows)
     if driver_state is None:
         return {}
     return {DRIVER_STATE_KEY: driver_state, MANAGER_STATE_KEY: manager_state()}
@@ -985,7 +988,7 @@ class StepState:
         self.record(extra_metrics=extra_metrics)
         self.step_tail(save=save, evaluate=evaluate)
 
-    def finish_metrics(self, *, status: str = "completed") -> None:
+    def finish_metrics(self, *, stream_stats=None, status: str = "completed") -> None:
         """Emit the terminal run record, which is what takes the persisted summary out of 'running'.
 
         The reducer advances its run status only on a ``stage='run'`` record
@@ -1006,15 +1009,21 @@ class StepState:
         """
         from twinkle.metric import MetricRecord
 
+        values = {
+            "train_steps": self.global_step,
+            "micro_steps": self.micro_step,
+            "max_steps": self.max_steps,
+        }
+        # The remote RL run states its terminal record here; the driver's stream totals travel with
+        # it the same way they do in ``RolloutStepState.finish_rollout_metrics``.
+        values.update(
+            {f"stream/{key}": value for key, value in (stream_stats or {}).items() if isinstance(value, (int, float))}
+        )
         self.tracker.record(
             MetricRecord(
                 stage="run",
                 optimizer_step=self.global_step,
-                values={
-                    "train_steps": self.global_step,
-                    "micro_steps": self.micro_step,
-                    "max_steps": self.max_steps,
-                },
+                values=values,
                 status="failed" if status == "failed" else "completed",
                 attributes={"step_unit": "run_summary", "loop_status": status},
             )
@@ -1407,6 +1416,17 @@ class RolloutGeometry(NamedTuple):
     #: Optimizer updates one delivered batch fills.
     steps_per_batch: int
 
+    def trained_rows(self, global_step: int) -> int:
+        """Rows of the delivery being trained that ``global_step`` optimizer steps already cover.
+
+        Every delivery fills exactly ``steps_per_batch`` updates, so the offset inside the current
+        one is ``global_step % steps_per_batch`` and each update consumes ``batch_size //
+        steps_per_batch`` rows (``train_batch_size`` x GA). A remainder of 0 is a batch tail: the
+        whole delivery is trained.
+        """
+        steps = global_step % self.steps_per_batch
+        return self.batch_size if steps == 0 else steps * (self.batch_size // self.steps_per_batch)
+
 
 def rollout_batch_geometry(
     configs: "RecipeConfigs",
@@ -1478,6 +1498,24 @@ def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: s
             "--max_steps explicitly."
         )
     return budget
+
+
+def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
+                                resume_driver_state: Optional[dict], global_step: int) -> int:
+    """The StreamingDriver's budget in handed batches, resume-aware.
+
+    A checkpoint taken inside a delivered batch records that batch as handed while the trainer has
+    only run part of its optimizer steps. The driver's state already counts that batch as not
+    handed (it replays the delivery and hands it out again), so the budget is the batches already
+    handed PLUS the batches the remaining steps still need -- otherwise ``handed >=
+    ceil(max_steps / steps_per_batch)`` holds at restore and the run resumes into zero updates with
+    a clean exit.
+    """
+    if resume_driver_state is None:
+        return math.ceil(max_steps / steps_per_batch)
+    handed = int(resume_driver_state.get('handed') or 0)
+    remaining = max(0, max_steps - global_step)
+    return handed + math.ceil(remaining / steps_per_batch)
 
 
 def plan_device_groups(
@@ -2331,10 +2369,16 @@ def evaluate_loss(
         gc.collect()
 
     def _forward(chunk: list) -> None:
-        model.forward_only(**micro_step_kwargs(chunk, micro_batch_size=micro_batch_size))
+        kwargs = micro_step_kwargs(chunk, micro_batch_size=micro_batch_size)
+        model.forward_only(**kwargs)
         # Transformers computes the loss here from the recorded forward; Megatron reports
         # the loss its fused forward already produced. The return value is unused either way.
-        model.calculate_loss()
+        # The loss INPUTS ride in the call kwargs, not in the recorded inputs/outputs: an offline
+        # preference batch carries ref_logps (and KTO label/z_kl) alongside `inputs`.
+        # forward_backward hands its own **kwargs to both forward and calculate_loss, so eval must
+        # hand over the same ones -- calling calculate_loss() bare dropped ref_logps and every
+        # offline DPO eval raised "DPO requires ref_logps unless reference_free=True".
+        model.calculate_loss(**{k: v for k, v in kwargs.items() if k != "inputs"})
 
     group: list = []
     consumed = 0

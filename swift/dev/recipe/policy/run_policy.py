@@ -2,7 +2,6 @@
 """Shared policy training with optional value estimation and critic updates."""
 
 from __future__ import annotations
-import math
 import os
 import sys
 from typing import TYPE_CHECKING, Callable, Optional
@@ -51,6 +50,21 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
 
 logger = get_logger()
+
+
+def finish_policy_metrics(state: RolloutStepState, *, remote: bool) -> None:
+    """The terminal run record of a policy run, for ``finalize_rl_resources(finish=)``.
+
+    Remote skips setup_rollout_metrics (the perf device groups are the server's), so
+    finish_rollout_metrics would return early and the run would never state a terminal record:
+    summary.json stayed 'running' for a completed remote RL run. The client's own step counters
+    and the driver's stream totals are real, so it states the offline family's record with them.
+    """
+    status = "failed" if sys.exc_info()[0] is not None else "loop_completed"
+    if remote:
+        state.finish_metrics(stream_stats=state.stream_stats, status=status)
+    else:
+        state.finish_rollout_metrics(stream_stats=state.stream_stats, status=status)
 
 
 def _check_policy_value_step_alignment(global_step: int, value_state: Optional[dict]) -> None:
@@ -549,8 +563,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             component_states={
                 "training": {"micro_step": state.micro_step},
                 # The prompt stream is iterated by the StreamingDriver actor on its own copy of the
-                # dataloader, so the driver's own state is what a resume hands back to it.
-                **rollout_component_states(driver, resources.engine, final_driver_state=state.final_driver_state),
+                # dataloader, so the driver's own state is what a resume hands back to it; the
+                # rows of the delivery in training the checkpoint already covers travel with it.
+                **rollout_component_states(driver, resources.engine, trained_rows=geometry.trained_rows(state.global_step),
+                                           final_driver_state=state.final_driver_state),
             },
             is_final=is_final,
             requantize_source=configs.model.model
@@ -611,13 +627,16 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             )
             _check_policy_value_step_alignment(state.global_step, value_state)
     # Built after the resume, so the driver starts from the restored run.
+    from swift.dev.recipe.utils import resolve_driver_batch_budget
     driver = build_policy_driver(
         resources,
         configs,
         prompt_dataloader=dataloader,
         batch_size=batch_size,
         num_train_epochs=epochs,
-        max_steps=math.ceil(max_steps / geometry.steps_per_batch),
+        max_steps=resolve_driver_batch_budget(
+            max_steps, geometry.steps_per_batch,
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
     )
     chord_fn = None
     if features:
@@ -713,13 +732,6 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             value_model=resources.critic,
             companions=(ema,),
             recipe="policy",
-            finish=lambda: (
-                state.finish_rollout_metrics(
-                    stream_stats=state.stream_stats,
-                    status="failed" if sys.exc_info()[0] is not None else "loop_completed",
-                )
-                if not remote
-                else None
-            ),
+            finish=lambda: finish_policy_metrics(state, remote=remote),
         )
     return state.history

@@ -5,9 +5,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Sequence, Tuple
 
-from twinkle.data_format import ground_truth
-
-from swift.dev.utils.scoring import copy_inputs, encode_privileged_feature, response_ids_from_feature, response_token_scores
+from swift.dev.utils.scoring import collect, copy_inputs, response_token_scores
 
 if TYPE_CHECKING:
     from swift.dev.recipe.resources import DistillResources
@@ -50,32 +48,28 @@ def _response_logps(scorer: Any, features: List[dict], *, train_batch_size: int,
     """Score ``features`` with ``forward_only`` -> one response-token logp list per feature.
 
     The features form one update, so one whole-batch call -- the dispatch splits it per rank --
-    is the whole story. ``response_token_scores`` resolves the pending return, so a teacher that
-    failed raises here.
+    is the whole story. The response projection runs on the scoring ranks (``output_frame``), so
+    this process never opens a feature: under ray the rows travel as references.
+    ``response_token_scores`` resolves the pending return, so a teacher that failed raises here.
     """
-    frame = scorer.forward_only(inputs=features, **_forward_kwargs(scorer, train_batch_size, disable_lora))
+    frame = scorer.forward_only(
+        inputs=features, output_frame='response', output_fields=('logps',),
+        **_forward_kwargs(scorer, train_batch_size, disable_lora))
     return response_token_scores(frame, features)
-
-
-def _privileged_feature(template: Any, traj: Dict[str, Any]) -> dict:
-    """Encode this trajectory's privileged teacher view (``teacher_prompt`` + the shared response tokens)."""
-    teacher_prompt = ground_truth(traj, 'teacher_prompt')
-    if not teacher_prompt:
-        raise ValueError('OPSD requires a per-sample `teacher_prompt` carrying the privileged context; '
-                         'a row in this batch has none.')
-    return encode_privileged_feature(
-        template, list(traj.get('messages') or []), teacher_prompt, response_ids_from_feature(traj), traj)
 
 
 def teacher_signal(cluster: "DistillResources", trajs: List[Dict[str, Any]], use_student: bool) -> Dict[str, Any]:
     """One update's teacher signal in the cluster's ``signal`` form, as the loss kwargs that consume it.
 
     The teacher forward is issued HERE, by the driver: ``forward_only`` returns a pending handle
-    whose payload stays a reference, so the full-vocab logits (GKD) or the response-only logps
-    (OPSD / MOPD) never materialise in this process -- the training ranks dereference them when
-    ``forward_backward`` consumes these kwargs. ``trajs`` are rollout trajectories (on-policy) or
-    encoded dataset rows (off-policy). ``use_student`` is the update's on/off-policy flag -- only
-    GKD reads it (``apply_sft_loss`` adds the supervised CE term to a dataset-sourced update).
+    whose payload stays a reference, so the full-vocab logits (GKD) never materialise in this
+    process -- the training ranks dereference them when ``forward_backward`` consumes these kwargs.
+    The response-only logps (OPSD / MOPD) are resolved here, one float per response token, so a
+    teacher that failed raises in the driver. ``trajs`` are rollout trajectories (on-policy) or
+    encoded dataset rows (off-policy); under ray they travel as references, so every read of their
+    contents happens on a carrier's actor, never here. ``use_student`` is the update's on/off-policy
+    flag -- only GKD reads it (``apply_sft_loss`` adds the supervised CE term to a dataset-sourced
+    update).
     """
     options = cluster.teacher_options
     train_batch_size = options['train_batch_size']
@@ -97,15 +91,20 @@ def teacher_signal(cluster: "DistillResources", trajs: List[Dict[str, Any]], use
             'apply_sft_loss': bool(options.get('sft_alpha', 0.0) > 0 and not use_student),
         }
     if cluster.signal == 'logps':
-        privileged = [_privileged_feature(options['template'], traj) for traj in trajs]
+        # The privileged re-encode reads each row's messages / response tokens, so it runs on the
+        # carrier's actor -- the driver holds the rows as references and never opens one.
+        privileged = collect(cluster.privileged(trajs, require_teacher_prompt=True))
         return {
             'teacher_logps': _response_logps(
                 cluster.teachers[0], privileged, train_batch_size=train_batch_size, disable_lora=options.get('disable_lora', False))
         }
     # K response-only channels, overlapped across disjoint placements, plus the mixture weights.
     # A dict keeps the teacher axis separate from DP/micro-batch slicing of each sample channel.
+    # ``teacher`` must be bound per task: a free loop variable is late-binding, so every channel
+    # would score with the LAST teacher and the mixture would silently collapse to K copies of it.
     tasks = [
-        (options['teacher_groups'][index], lambda index=index: _response_logps(teacher, trajs, train_batch_size=train_batch_size))
+        (options['teacher_groups'][index],
+         lambda index=index, teacher=teacher: _response_logps(teacher, trajs, train_batch_size=train_batch_size))
         for index, teacher in enumerate(cluster.teachers)
     ]
     signal_kwargs: Dict[str, Any] = {'teacher_logps': dict(enumerate(_run_grouped(tasks)))}

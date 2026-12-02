@@ -16,7 +16,8 @@ import os
 
 from twinkle.advantage import GRPOAdvantage
 
-from swift.dev.builder import build_prompt_dataloader, resolve_max_grad_norm
+from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,

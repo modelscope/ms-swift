@@ -86,7 +86,7 @@ def main() -> None:
             tuner=tuner_config, logging=logging_config, quantize=quantize_config,
         ),
         recipe='run_embedding', configure_loss=objective, output_dir=output_dir,
-        configure_metric=configure_embedding_metric),
+        configure_metric=configure_embedding_metric)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 

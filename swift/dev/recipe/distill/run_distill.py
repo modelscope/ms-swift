@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # The distillation recipes' visible training main: five segments, then ONE loop over the streaming driver.
 from __future__ import annotations
-import math
 import random
 import sys
 from itertools import count
@@ -222,11 +221,14 @@ def run_distill(
         empty_cache_steps=train_config.torch_empty_cache_steps,
     )
 
-    # Same contract as the policy recipes: the driver's own state is what a resume hands back.
+    # Same contract as the policy recipes: the driver's own state is what a resume hands back,
+    # with the rows of the delivery in training the checkpoint already covers.
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
         output_dir=output_dir,
-        component_states=lambda: rollout_component_states(driver, cluster.engine, final_driver_state=state.final_driver_state),
+        component_states=lambda: rollout_component_states(
+            driver, cluster.engine, trained_rows=geometry.trained_rows(state.global_step),
+            final_driver_state=state.final_driver_state),
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
     ckpts.snapshot_initial_adapter()
@@ -245,13 +247,16 @@ def run_distill(
         # state waits for fit_rollout, which applies it once the restored weights are published.
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
     # The driver is built after the resume, so it starts from the restored run.
+    from swift.dev.recipe.utils import resolve_driver_batch_budget
     driver = build_distill_driver(
         configs,
         cluster=cluster,
         prompt_dataloader=dataloader,
         batch_size=batch_size,
         num_train_epochs=num_train_epochs,
-        max_steps=math.ceil(max_steps / geometry.steps_per_batch),
+        max_steps=resolve_driver_batch_budget(
+            max_steps, geometry.steps_per_batch,
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
     )
     from twinkle.perf import Perf
 

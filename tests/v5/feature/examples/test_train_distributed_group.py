@@ -51,6 +51,7 @@ def _launch(cmd, env, *, timeout=1200):
     return proc.returncode, out, err
 
 
+@pytest.mark.multi_device
 def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
     """examples/train/multi-gpu/torchrun/train.sh: the FULL chain a user runs -- ``swift sft``
     with NPROC_PER_NODE=2 relaunches under torchrun with ``--parallel_spec dp2``. Asserting on
@@ -58,6 +59,7 @@ def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
     training and the merged final save."""
     out_dir = str(tmp_path / 'mg_torchrun_out')
     argv = [
+        '--mode', 'local',
         '--model', MODEL_INSTRUCT,
         '--task_type', 'causal_lm',
         '--torch_dtype', 'bfloat16',
@@ -96,6 +98,7 @@ def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
     assert finals, f'no final checkpoint under {out_dir}'
 
 
+@pytest.mark.multi_device
 def test_multi_gpu_ray_example_smokes(tmp_path, sft_rows):
     """examples/train/multi-gpu/ray/train.sh: ``--mode ray --nproc_per_node 2`` in-process Ray
     driver, argv verbatim (per_device_train_batch_size 2 >= dp 2, as the script pins)."""

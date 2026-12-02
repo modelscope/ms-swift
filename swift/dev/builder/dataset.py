@@ -20,7 +20,8 @@ def build_dataset(dataset_config: DatasetConfig,
                   *,
                   encode: bool = True,
                   template_config: Optional[TemplateConfig] = None,
-                  device_mesh: Optional['DeviceMesh'] = None) -> Any:
+                  device_mesh: Optional['DeviceMesh'] = None,
+                  validate_raw: bool = False) -> Any:
     """Load train (+val) once and return ``(train_loader, val_loader)`` (either may be None).
 
     ``encode`` pre-tokenizes now (SFT) or defers to train/rollout time (GRPO/GKD: False);
@@ -63,11 +64,11 @@ def build_dataset(dataset_config: DatasetConfig,
     train_loader = _build_split_loader(
         train_raw, template, dataset_config, train_config, distributed_config,
         encode=encode, encode_mode=encode_mode, is_val=False, cached=cached_train,
-        device_mesh=device_mesh)
+        device_mesh=device_mesh, validate_raw=validate_raw)
     val_loader = _build_split_loader(
         val_raw, template, dataset_config, train_config, distributed_config,
         encode=encode, encode_mode=encode_mode, is_val=True, cached=cached_val,
-        device_mesh=device_mesh)
+        device_mesh=device_mesh, validate_raw=validate_raw)
     return train_loader, val_loader
 
 
@@ -171,7 +172,8 @@ def _build_split_loader(raw: Any,
                         encode_mode: Optional[str],
                         is_val: bool,
                         cached: Optional[list] = None,
-                        device_mesh: Optional['DeviceMesh'] = None) -> Any:
+                        device_mesh: Optional['DeviceMesh'] = None,
+                        validate_raw: bool = False) -> Any:
     """Encode -> merge cached -> optional pack -> dataloader for one split (None+no cache -> None)."""
     if raw is None and not cached:
         return None
@@ -180,6 +182,20 @@ def _build_split_loader(raw: Any,
         enc = None
     elif not encode:
         enc = raw
+        if validate_raw and not dataset_config.streaming:
+            # The preference family defers encoding to the train-time batch encoder, so a raw read
+            # never raises and twinkle's MapRetryDataset never gets to substitute an over-length row
+            # -- the run then dies mid-training on MaxLengthError. Validate at read time (the same
+            # seam LazyLLMDataset gives the lazy SFT path) and hand back the RAW row, because the
+            # preference encoder still needs the unencoded messages to synthesize KTO's mismatched
+            # KL side. len(dataset) is unchanged, so batch geometry and DP divisibility stand.
+            from swift.dev.dataset import LazyLLMDataset
+
+            def _validate_raw(row: Dict[str, Any], return_length: bool = False) -> Dict[str, Any]:
+                template.encode(row)
+                return row
+
+            enc = LazyLLMDataset(raw, _validate_raw)
     else:
         enc = _encode(
             raw, template, mode=encode_mode, num_proc=dataset_config.dataset_num_proc,

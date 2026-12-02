@@ -371,16 +371,16 @@ def test_ppo_continuous_replay_keeps_all_signals_aligned(count, replays):
         )
 
 
-def test_distillation_submits_one_teacher_signal_batch_per_update():
+def test_distillation_submits_one_teacher_signal_batch_per_update(monkeypatch):
     recipe = import_module("swift.dev.recipe.distill.run_distill")
     model = Model(2)
     progress = state(model)
-    worker = SimpleNamespace(
-        forward_kwargs=lambda rows, use_student: {"teacher_logits": tuple(rows)}
-    )
+    # 2642f97e7 replaced the DistillWorker actor with the driver-side teacher_signal; this test pins
+    # the update's micro-batch slicing, so the signal is stubbed at its new seam.
+    monkeypatch.setattr(recipe, "teacher_signal", lambda cluster, rows, use_student: {"teacher_logits": tuple(rows)})
     assert (
         recipe.train_distill_rows(
-            SimpleNamespace(model=model, worker=worker), progress, list(range(44)), None, True,
+            SimpleNamespace(model=model), progress, list(range(44)), None, True,
             train_batch_size=4, save=None
         )
         == 2
@@ -450,11 +450,10 @@ def test_rft_keeps_round_saves_deferred_when_dropping_the_tail():
 
 @pytest.mark.parametrize("recipe_name", ["ppo", "distill", "rft"])
 @pytest.mark.parametrize("count", [0, 3, 4, 15, 16, 20, 32, 35])
-def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, count):
+def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, count, monkeypatch):
     progress = state()
     rows = [SimpleNamespace(encoded={"input_ids": [i]}) for i in range(count)]
-    worker = SimpleNamespace(forward_kwargs=lambda rows, use_student: {"teacher_logits": tuple(rows)})
-    cluster = SimpleNamespace(model=progress.model, value_model=Model(2), worker=worker)
+    cluster = SimpleNamespace(model=progress.model, value_model=Model(2))
     if recipe_name == "ppo":
         recipe = import_module("swift.dev.recipe.policy.run_policy")
         config = RLConfig(rl_type="ppo", num_ppo_epochs=1)
@@ -472,6 +471,7 @@ def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, co
         )
     elif recipe_name == "distill":
         recipe = import_module("swift.dev.recipe.distill.run_distill")
+        monkeypatch.setattr(recipe, "teacher_signal", lambda cluster, rows, use_student: {"teacher_logits": tuple(rows)})
         recipe.train_distill_rows(cluster, progress, rows, [1] * count, True, train_batch_size=4, save=None)
     else:
         recipe = import_module("swift.dev.recipe.rft.run_rft")

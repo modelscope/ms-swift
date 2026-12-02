@@ -1,0 +1,61 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""The StreamingDriver batch budget must survive a checkpoint taken inside a delivered batch."""
+import pytest
+
+from swift.dev.recipe.utils import RolloutGeometry, resolve_driver_batch_budget
+
+# The snapshot states below are what ``StreamingDriver.state_dict`` writes: ``handed`` already
+# excludes a delivery the resume will hand out again, and ``replay_skip_rows`` says how many of
+# its rows the trainer had trained (0 at a batch tail, where the delivery is dropped instead).
+MID_BATCH = {'handed': 0, 'consumed_batches': 0, 'replay_skip_rows': 32}
+BATCH_TAIL = {'handed': 1, 'consumed_batches': 0, 'replay_skip_rows': 64}
+
+
+def test_fresh_run_rounds_the_step_budget_up_to_whole_batches():
+    assert resolve_driver_batch_budget(7, 8, resume_driver_state=None, global_step=0) == 1
+    assert resolve_driver_batch_budget(8, 8, resume_driver_state=None, global_step=0) == 1
+    assert resolve_driver_batch_budget(9, 8, resume_driver_state=None, global_step=0) == 2
+
+
+def test_mid_batch_resume_keeps_budget_for_the_replayed_delivery():
+    # checkpoint-4 of a 7-step run: the only batch handed is replayed, so it is not counted.
+    assert resolve_driver_batch_budget(7, 8, resume_driver_state=MID_BATCH, global_step=4) == 1
+
+
+def test_batch_tail_resume_adds_only_the_remaining_batches():
+    # checkpoint-8 of a 16-step run: one batch trained in full and dropped from the replay.
+    assert resolve_driver_batch_budget(16, 8, resume_driver_state=BATCH_TAIL, global_step=8) == 2
+
+
+def test_completed_run_resumes_into_no_further_batches():
+    # A save after the run's last step: the driver hands out nothing more.
+    assert resolve_driver_batch_budget(7, 8, resume_driver_state=BATCH_TAIL, global_step=7) == 1
+
+
+@pytest.mark.parametrize('global_step', [8, 9])
+def test_progress_past_the_budget_never_goes_negative(global_step):
+    assert resolve_driver_batch_budget(7, 8, resume_driver_state=BATCH_TAIL, global_step=global_step) == 1
+
+
+@pytest.mark.parametrize(
+    'train_batch_size,batch_size,steps_per_batch,global_step,expected',
+    [
+        # ga=1: one update = train_batch_size rows
+        (16, 64, 4, 0, 64),  # the driver's snapshot before the first delivery: nothing to skip
+        (16, 64, 4, 1, 16),  # one optimizer update inside the delivery
+        (16, 64, 4, 3, 48),
+        (16, 64, 4, 4, 64),  # batch tail: the delivery is trained in full
+        (16, 64, 4, 5, 16),  # one update into the next delivery
+        # ga=2: one update consumes train_batch_size x 2 rows, not train_batch_size
+        (16, 64, 2, 1, 32),
+        (16, 64, 2, 3, 32),
+    ],
+)
+def test_trained_rows_follows_the_global_step_inside_the_delivery(
+    train_batch_size, batch_size, steps_per_batch, global_step, expected
+):
+    geometry = RolloutGeometry(
+        dp=2, train_batch_size=train_batch_size, generation_batch_size=batch_size, batch_size=batch_size,
+        epochs=1, max_steps=7, steps_per_batch=steps_per_batch,
+    )
+    assert geometry.trained_rows(global_step) == expected

@@ -128,11 +128,13 @@ def initialize_distill_cluster(
     assert rl_config is not None and rollout_config is not None
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import (
+        CONTROL_GROUP,
         effective_colocate,
         build_rollout,
         inflight_rows,
     )
     from swift.dev.loss import configure_rl_loss
+    from swift.dev.utils.scoring import PrivilegedView
 
     sp = template_config.sequence_parallel_size
     # mode='remote' runs ONE client process: the student AND every teacher are served-model handles.
@@ -190,6 +192,12 @@ def initialize_distill_cluster(
     teachers, teacher_options = _build_teachers(
         configs, model=model, template=template, signal=signal, auxiliary_meshes=auxiliary_meshes
     )
+    # OPSD re-encodes every row under its privileged teacher_prompt. That reads the row's contents,
+    # which under ray travel as references, so it runs on a carrier actor like the policy path's.
+    privileged = (
+        PrivilegedView(template=template, remote_group=None if remote_run else CONTROL_GROUP)
+        if signal == "logps" else None
+    )
     return DistillResources(
         model=model,
         sampler=sampler,
@@ -198,6 +206,7 @@ def initialize_distill_cluster(
         adapter=adapter,
         teachers=teachers,
         signal=signal,
+        privileged=privileged,
         teacher_options={
             **teacher_options,
             "template": template,

@@ -93,7 +93,7 @@ def main() -> None:
             tuner=tuner_config, logging=logging_config, quantize=quantize_config,
             megatron=megatron_config,
         ),
-        recipe='run_sft', configure_loss=objective, output_dir=output_dir),
+        recipe='run_sft', configure_loss=objective, output_dir=output_dir)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 

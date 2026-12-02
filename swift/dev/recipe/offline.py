@@ -28,6 +28,7 @@ def build_offline_objects(
     configure_metric: Optional[Callable[[TrainingModel], None]] = None,
     output_dir: str = "output",
     encode: bool = True,
+    validate_raw: bool = False,
     template_mode: Optional[str] = None,
     auxiliary_groups: Sequence[tuple[str, int]] = (),
     forward_task: Optional[str] = None,
@@ -98,6 +99,7 @@ def build_offline_objects(
         template_config=template_config,
         device_mesh=sp_mesh,
         **({"encode": False} if not encode else {}),
+        validate_raw=validate_raw,
     )
     steps = plan_supervised_steps(recipe, train_config, dataloader)
     resolve_step_intervals(train_config, configs.checkpoint, steps)

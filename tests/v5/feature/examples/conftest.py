@@ -21,6 +21,43 @@ MODEL_BASE = 'Qwen/Qwen2.5-0.5B'
 MODEL_THINK = 'Qwen/Qwen3-0.6B'
 
 
+def pytest_configure(config):
+    config.addinivalue_line(
+        'markers',
+        'multi_device: the example script pins more than one GPU (multi-gpu/*), so the '
+        'single-rank replay fixture must not force its width down to one.')
+
+
+@pytest.fixture(autouse=True)
+def _replay_example_device_width(request, monkeypatch):
+    """Replay the example's own launch width instead of the ambient pytest card count.
+
+    Every single-node ``examples/v5/train/*/train.sh`` pins ``CUDA_VISIBLE_DEVICES=0`` -- ONE rank.
+    These smokes used to inherit the multi-card environment the tier runs under, so they executed a
+    DP1 example at DP2. With the 16-row fixture, the scripts' ``--split_dataset_ratio 0.01`` leaves 15
+    train rows, which DP2 splits [8, 7]; the product then correctly refuses unequal micro-batch counts
+    across DP ranks (and packing / padding_free instead leave worker 1 with no element at all). The
+    guard is right and the examples are right -- the replay was unfaithful.
+
+    Pin ``NPROC_PER_NODE``, NOT ``CUDA_VISIBLE_DEVICES``. These smokes call ``sft_main(argv)``
+    IN-PROCESS, so all of them share one interpreter: ``config/process.py`` resolves the ray model
+    DeviceGroup width as ``NPROC_PER_NODE or _visible_device_count()``, and the latter is
+    ``torch.cuda.device_count()`` -- cached for the whole process once CUDA is up, so rewriting
+    ``CUDA_VISIBLE_DEVICES`` per test cannot shrink it. Worse, a per-test rewrite that lands before
+    the first CUDA init pins that cache at ONE device for every later test, breaking the genuinely
+    two-card ``multi_device`` smokes. ``NPROC_PER_NODE=1`` is read first, gives exactly the width the
+    script's ``CUDA_VISIBLE_DEVICES=0`` yields, and leaves torch's device view untouched.
+    ``multi_device``-marked tests keep the ambient width because their scripts pin ``0,1``.
+
+    A megatron smoke whose script splits the model (tp / pp / cp > 1) MUST carry ``multi_device``
+    too: under this fixture its world would be forced to one rank and the tp * pp * cp validation
+    would refuse the launch -- a harness artefact, not a product failure.
+    """
+    if request.node.get_closest_marker('multi_device'):
+        return
+    monkeypatch.setenv('NPROC_PER_NODE', '1')
+
+
 @pytest.fixture
 def sft_rows(tmp_path):
     """Sixteen chat rows standing in for the examples' hub datasets -- small enough to keep a

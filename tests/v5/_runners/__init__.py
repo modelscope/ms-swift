@@ -7,6 +7,7 @@ live here under a private name and are addressed by path, never imported.
 import os
 import signal
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import List
 
@@ -37,19 +38,32 @@ class Runners:
         itself, but the worker grandchildren inherit the pipes, so ``communicate()`` keeps blocking for
         EOF and the timeout never takes effect (one such run hung for 12 hours instead of 30 minutes).
         Giving torchrun its own process group and killing the whole group is what makes it bounded.
+
+        The group kill is still not sufficient on its own: ray's raylet and workers daemonize into
+        their OWN session (measured sid/pgid 1340672 vs the agent's 1340427, reparented to init), so
+        ``killpg`` cannot reach them and they hold the inherited pipe open forever -- the post-kill
+        ``communicate()`` then blocked 45 min and counting. Redirecting to temporary FILES removes the
+        EOF dependency entirely: ``wait()`` returns as soon as torchrun itself exits, so the bound is
+        real regardless of what escaped the group.
         """
-        proc = subprocess.Popen(
-            cmd,
-            env=dict(os.environ),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            start_new_session=True)
-        try:
-            out, err = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as expired:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-            out, err = proc.communicate()
-            raise AssertionError(f'torchrun exceeded {timeout}s and was killed: {" ".join(cmd)}\n'
-                                 f'stdout tail:\n{out[-2000:]}\nstderr tail:\n{err[-3000:]}') from expired
-        return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+        with tempfile.TemporaryFile(mode='w+') as out_file, tempfile.TemporaryFile(mode='w+') as err_file:
+            proc = subprocess.Popen(
+                cmd,
+                env=dict(os.environ),
+                stdout=out_file,
+                stderr=err_file,
+                text=True,
+                start_new_session=True)
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as expired:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                proc.wait()
+                out_file.seek(0)
+                err_file.seek(0)
+                out, err = out_file.read(), err_file.read()
+                raise AssertionError(f'torchrun exceeded {timeout}s and was killed: {" ".join(cmd)}\n'
+                                     f'stdout tail:\n{out[-2000:]}\nstderr tail:\n{err[-3000:]}') from expired
+            out_file.seek(0)
+            err_file.seek(0)
+            return subprocess.CompletedProcess(cmd, proc.returncode, out_file.read(), err_file.read())

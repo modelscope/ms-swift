@@ -7,7 +7,8 @@
 # Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/mopd/mopd.py
 import math
 
-from swift.dev.builder import build_prompt_dataloader, resolve_max_grad_norm
+from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,

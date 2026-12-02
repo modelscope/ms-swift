@@ -14,7 +14,8 @@ import math
 import random
 from itertools import count
 
-from swift.dev.builder import build_prompt_dataloader, resolve_max_grad_norm
+from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,

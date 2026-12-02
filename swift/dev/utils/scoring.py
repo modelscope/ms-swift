@@ -21,21 +21,6 @@ def copy_inputs(features: Sequence[Any]) -> List[Any]:
     return [copy.deepcopy(feature) for feature in features]
 
 
-def response_ids_from_feature(feature: Dict[str, Any]) -> List[int]:
-    """The response token ids of an encoded feature, recovered from its (next-token shifted) labels.
-
-    Labels hold the response token ids at trainable positions and ``-100`` elsewhere, so filtering
-    ``-100`` yields exactly the sampled response -- the tokens the teacher must re-score.
-    """
-    labels = feature.get('labels')
-    if labels is None:
-        raise ValueError('OPSD/MOPD teacher scoring requires a labelled feature to recover the response token ids.')
-    response_ids = [int(label) for label in labels if int(label) != -100]
-    if not response_ids:
-        raise ValueError('OPSD/MOPD feature contains no response tokens to score.')
-    return response_ids
-
-
 def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
     """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
 
@@ -184,7 +169,9 @@ def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
     ``outputs`` is the forward's return (a pending handle is resolved here) -- a dict whose
     ``output_key`` channel (``'logps'`` for a causal scorer, ``'logits'`` / ``'values'`` for a value
     head) may contain a batch tensor or variable-length microbatches, including their JSON form.
-    Full-sequence, right-padded rows are indexed at each feature's response positions.
+    Full-sequence, right-padded rows are indexed at each feature's response positions. A forward
+    that already declared ``output_frame='response'`` returns the finished rows, which are passed
+    through without reading a single feature.
     """
     outputs = collect(outputs)
     values = outputs.get(output_key) if isinstance(outputs, dict) else outputs
@@ -194,6 +181,15 @@ def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
     values = collect(values)
     if values is None:
         raise RuntimeError(f'the forward returned no {output_key!r} channel.')
+    frames = outputs.get('field_frames') if isinstance(outputs, dict) else None
+    if isinstance(frames, dict) and frames.get(output_key) == 'response':
+        # The scoring ranks projected every row onto its own response positions, so these rows ARE
+        # the per-feature scores. Nothing here opens a feature: under ray the features are references.
+        rows = [collect(row) for row in values]
+        if len(rows) != len(features):
+            raise RuntimeError(f'forward returned {len(rows)} rows for {len(features)} features; '
+                               'per-row alignment is impossible.')
+        return [[float(value) for value in row] for row in rows]
     if not (isinstance(values, (list, tuple)) and values
             and isinstance(values[0], (list, tuple, np.ndarray, torch.Tensor))):
         values = [values]

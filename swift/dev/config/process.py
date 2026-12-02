@@ -208,6 +208,7 @@ def process_and_validate_configs(
         # Fold the legacy ``async_generate`` bool into ``async_mode`` BEFORE validation reads it, so
         # ``async_mode`` is the one source of truth downstream (process modifies, validate only reads).
         _derive_async_mode(rollout_config)
+        _derive_colocate_sleep_level(rollout_config)
         # max_turns lives on the RolloutConfig itself; rl_config tells _check_async_mode and
         # _check_rollout_tools the training surface (None = sampling).
         validate_rollout_config(rollout_config, configs.get("rl_config"))
@@ -605,6 +606,28 @@ def _derive_async_mode(rollout_config: "RolloutConfig") -> None:
     """
     if rollout_config.async_generate and rollout_config.async_mode == "none":
         rollout_config.async_mode = "one_step_off"
+
+
+def _derive_colocate_sleep_level(rollout_config: "RolloutConfig") -> None:
+    """Colocate shares one device, so the engine must sleep unless the caller explicitly said not to.
+
+    ``sleep_level`` defaults to 0 (engine resident), which is only viable when the sampler owns its
+    GPUs. Under ``sampler_mode='colocate'`` the product's own contract says the opposite --
+    ``_check_parameter_sync``: "the sampler sleeps while the trainer holds the shared GPUs" -- and
+    the product's own colocate manager already sleeps at level 1 (``CheckpointEngineManager(
+    sleep_level=1)`` in recipe/utils.py). Only the config default disagreed, so a colocate run that
+    did not spell the knob out kept the engine resident and OOM'd the trainer: measured on the OPSD
+    example (4B student, vllm_gpu_memory_utilization=0.5), rank 0 died allocating 8.07 GiB with
+    0.48 GiB free while the engine still held 50.8 GiB of the 97.9 GiB card. An EXPLICIT sleep_level
+    -- including an explicit 0 -- is left alone. Idempotent.
+    """
+    if rollout_config.sampler_mode != "colocate":
+        return
+    from .validate import _changed_fields
+
+    if "sleep_level" in _changed_fields(rollout_config):
+        return
+    rollout_config.sleep_level = 1
 
 
 def _derive_rl_task_type(model_config: "ModelConfig", rl_config: Optional["RLConfig"]) -> None:

@@ -57,9 +57,13 @@ class TestRolloutComponentStates:
 
     def test_open_driver_reads_its_own_state(self):
         engine = SimpleNamespace(state_dict=lambda: MANAGER_STATE)
-        driver = SimpleNamespace(state_dict=lambda: DRIVER_STATE)
+        seen = []
+        driver = SimpleNamespace(state_dict=lambda trained_rows=0: seen.append(trained_rows) or DRIVER_STATE)
         assert rollout_component_states(driver, engine) == {
             "streaming_driver": DRIVER_STATE, "checkpoint_manager": MANAGER_STATE}
+        # The rows of the delivery the checkpoint already covered travel with the state request.
+        assert rollout_component_states(driver, engine, trained_rows=32)["streaming_driver"] is DRIVER_STATE
+        assert seen == [0, 32]
 
     def test_closed_driver_uses_the_snapshot_taken_before_close(self):
         calls = []
@@ -72,7 +76,7 @@ class TestRolloutComponentStates:
         # An engine with no version (the remote weight sync) and a driver whose state is gone
         # (closed, snapshot missed) each leave the pair out: one half cannot be resumed.
         assert rollout_component_states(SimpleNamespace(), SimpleNamespace()) == {}
-        assert rollout_component_states(SimpleNamespace(state_dict=lambda: []),
+        assert rollout_component_states(SimpleNamespace(state_dict=lambda trained_rows=0: []),
                                         SimpleNamespace(state_dict=lambda: MANAGER_STATE)) == {}
 
         def boom():

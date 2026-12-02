@@ -216,6 +216,39 @@ def test_batch_helpers_are_noops_without_initialization():
     assert state._iteration_facts is None  # cleared, not deleted: the field is permanent now
 
 
+def test_a_remote_shaped_state_still_states_a_terminal_run_record(tmp_path):
+    """Remote RL skips setup_rollout_metrics (the perf device groups are the server's), so
+    finish_rollout_metrics is a no-op there. The run must still state a terminal record, or
+    summary.json reports a completed remote run as 'running' -- the offline family's old defect.
+    Goes through run_policy's own finish callable: the record is emitted from there, not from a
+    hand-written stand-in, and the driver's stream totals travel with it."""
+    from swift.dev.recipe.policy.run_policy import finish_policy_metrics
+    from swift.dev.recipe.utils import RolloutStepState
+
+    state = RolloutStepState.__new__(RolloutStepState)
+    state.global_step, state.micro_step, state.max_steps = 3, 6, 3
+    state._run_metric = None
+    state.stream_stats = {"batches_handed": 3, "idle_ratio": 0.25, "labels": [1, 2]}
+    state.tracker = RunTracker(None, str(tmp_path))
+
+    def run_rows():
+        state.tracker._metric_reporter.flush()
+        rows = [json.loads(line) for line in (tmp_path / 'metrics_raw.jsonl').read_text().splitlines()]
+        return [row for row in rows if row['stage'] == 'run']
+
+    state.finish_rollout_metrics()
+    assert run_rows() == []
+    finish_policy_metrics(state, remote=True)
+    rows = run_rows()
+    assert len(rows) == 1 and rows[0]['status'] == 'completed'
+    values = rows[0]['values']
+    assert values['train_steps'] == 3
+    # Numeric stream totals travel under stream/; non-numeric entries stay out of the metric record.
+    assert values['stream/batches_handed'] == 3 and values['stream/idle_ratio'] == 0.25
+    assert 'stream/labels' not in values
+    state.tracker.close()
+
+
 def test_nested_logging_excludes_overlap_once(tmp_path, perf_clock):
     # The exclusion band lives in twinkle.perf (TimeRecorder.phase_totals); the raw span
     # stream stays in the recorder (dumpable via perf), no longer copied into records.

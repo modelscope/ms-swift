@@ -13,7 +13,6 @@ from swift.dev.recipe.distill.assembly import (
 from swift.dev.recipe.distill.run_distill import run_distill, run_gkd, run_mopd, run_opsd, train_distill_rows
 from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.resources import DistillResources
-from swift.dev.utils.scoring import response_ids_from_feature
 
 __all__ = [
     "DISTILL_SIGNALS",
@@ -23,7 +22,6 @@ __all__ = [
     "distill_group_requests",
     "distill_sampling_params",
     "initialize_distill_cluster",
-    "response_ids_from_feature",
     "run_distill",
     "run_gkd",
     "run_mopd",

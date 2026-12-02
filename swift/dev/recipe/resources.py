@@ -95,10 +95,12 @@ class DistillResources(OnlineResources):
     signal: str
     teacher_options: dict[str, Any]
     adapter: Optional[ClusterAdapter] = None
+    privileged: Optional[PrivilegedView] = None
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
             ("adapter", self.adapter),
+            ("privileged", self.privileged),
             *((f"teachers[{i}]", teacher) for i, teacher in enumerate(self.teachers)),
         ]
 
