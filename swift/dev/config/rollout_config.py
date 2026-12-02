@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class RolloutConfig:
+class RolloutConfig(Config):
     """Rollout/inference engine configuration, scheduling, and weight synchronization."""
 
     # === vLLM Engine Parameters ===

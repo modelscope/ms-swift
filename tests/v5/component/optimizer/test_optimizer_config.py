@@ -233,11 +233,13 @@ def test_hf_optimizer_name_is_refused_on_megatron():
     configure_optimizer always asks twinkle for Megatron's own distributed optimizer, so before this
     check optim='sgd' trained with Adam and said nothing. Megatron's own non-Adam types (sgd, muon,
     dist_muon in legacy) are not wired either, so this is the message a user asking for one gets.
-    The default is legal on both backends -- and it is legacy SftArguments' default too, so a
-    Megatron run through the CLI carries it without tripping.
+    The untouched default is legal on both backends -- it is legacy SftArguments' default too, so a
+    Megatron run that never names optim carries it without tripping. Naming it is a different act:
+    Config records the fields its holder named, so an explicit optim is refused on megatron even
+    when the value equals the default, exactly as spelling --optim on the CLI is.
     """
-    _validate(optim='adamw_torch_fused')
-    for name in ('sgd', 'muon'):
+    _validate()
+    for name in ('adamw_torch_fused', 'sgd', 'muon'):
         with pytest.raises(ValueError, match='optim'):
             _validate(optim=name)
 

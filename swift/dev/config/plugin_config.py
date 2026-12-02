@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import List
 
+from .base import Config
+
 
 @dataclass
-class PluginConfig:
+class PluginConfig(Config):
     """User plugin sources imported before anything is built, so their ``@register`` calls run.
 
     Cross-cutting (one source may register a model, template, dataset, reward or loss).

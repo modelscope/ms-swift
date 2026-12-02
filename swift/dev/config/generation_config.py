@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
+from .base import Config
+
 
 @dataclass
-class GenerationConfig:
+class GenerationConfig(Config):
     """Sampling, beam search, streaming, and structured output settings."""
 
     max_new_tokens: Optional[int] = None

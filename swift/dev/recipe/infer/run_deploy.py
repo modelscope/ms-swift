@@ -73,10 +73,12 @@ def run_deploy(
         )
 
     public_name = _public_name(deploy_config, model_config)
-    address = deploy_config.ray_address
-    if address is None and distributed_config.mode == "ray":
-        address = "auto"
-    ensure_ray_cluster(namespace=deploy_config.ray_namespace, address=address, persistent=deploy_config.detach)
+    # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches.
+    # mode no longer implies 'auto' -- it is the default now, and a plain deploy must still be able
+    # to start its own cluster.
+    ensure_ray_cluster(
+        namespace=deploy_config.ray_namespace, address=deploy_config.ray_address, persistent=deploy_config.detach
+    )
 
     routes = _serve_routes()
     route_prefix = deploy_config.route_prefix.rstrip("/")
@@ -107,7 +109,7 @@ def run_deploy(
         config=config,
         ray_namespace=deploy_config.ray_namespace,
         blocking=not deploy_config.detach,
-        ray_address=address,
+        ray_address=deploy_config.ray_address,
         persistent_cluster=deploy_config.detach,
     )
     if deploy_config.detach:

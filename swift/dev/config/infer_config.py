@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class InferConfig:
+class InferConfig(Config):
     """Engine choice, result handling, and best-of-n synthesis knobs for an offline inference run.
 
     Reward channels live on RewardConfig (orm/prm + companions), not fields of their own here.

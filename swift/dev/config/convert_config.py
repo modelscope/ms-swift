@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class ConvertConfig:
+class ConvertConfig(Config):
     """HF <-> mcore conversion; parallel sizes still come from DistributedConfig (the layout needs them)."""
 
     # === direction ===

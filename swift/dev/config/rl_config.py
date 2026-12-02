@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Literal, Optional
 
+from .base import Config
+
 # The f-divergences DPO can stand in for the KL; validate derives its accepted set from this alias
 # via typing.get_args, so the static type and the validator cannot drift apart.
 F_DIVERGENCE_TYPE = Literal["reverse_kl", "forward_kl", "js_divergence", "alpha_divergence"]
@@ -25,7 +27,7 @@ STREAMING_RL_TYPES = POLICY_RL_TYPES | DISTILL_RL_TYPES
 
 
 @dataclass
-class RLConfig:
+class RLConfig(Config):
     """RLHF algorithm hyperparameters for all supported rl_type variants."""
 
     # === Core ===

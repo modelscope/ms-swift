@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class TunerConfig:
+class TunerConfig(Config):
     """LoRA (+QLoRA/DoRA/rsLoRA), AdaLoRA, and TrainableTokens settings.
 
     Only tuners with real-world use on text/multimodal LLMs; quantization knobs live in QuantizeConfig.

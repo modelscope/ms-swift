@@ -62,20 +62,6 @@ def policy_clip_range(rl_config: "RLConfig") -> float:
     return _policy_alias(rl_config, "epsilon", "cliprange")
 
 
-def default_training_mode(distributed_config: "DistributedConfig") -> None:
-    """Training (pt / sft / rl) runs on Ray actors by default; the driver holds no GPU.
-
-    Every backend is included: a Megatron rank is a Ray actor as well and initialises its own
-    torch.distributed process group (twinkle.infra._torch_setup.apply_in_worker), so the mcore
-    collectives do not need torchrun to have launched the process. Only an explicit --mode (or a
-    yaml mode) opts out; remote stays remote. Non-training commands (infer / merge / export /
-    deploy / eval) keep the Config default 'local'.
-    """
-    if distributed_config.mode == "remote" or "mode" in getattr(distributed_config, "_explicit_fields", set()):
-        return
-    distributed_config.mode = "ray"
-
-
 def process_configs(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",

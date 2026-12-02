@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .base import Config
+
 
 @dataclass
-class EvalConfig:
+class EvalConfig(Config):
     """EvalScope Native datasets, generation, output, and result selection.
 
     Runs in-process off a twinkle sampler through EvalScope's Native runner; with
