@@ -143,6 +143,9 @@ TEACHER_GROUP = "teacher"
 #: A FULL-PARAMETER frozen reference is an independent weight copy: its own DeviceGroup. A LoRA /
 #: disable_adapter reference reuses the policy's base and plans no group.
 REF_GROUP = "ref"
+#: The PPO critic is a second TRAINABLE model: its own optimizer state and gradients live beside the
+#: policy's for the whole run, so it gets its own DeviceGroup instead of the policy's cards.
+CRITIC_GROUP = "critic"
 
 
 #: The console cadence when no LoggingConfig was supplied (legacy logging_steps=1: every step).

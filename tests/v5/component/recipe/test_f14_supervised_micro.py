@@ -148,3 +148,17 @@ def test_15d3_raising_on_train_end_does_not_fail_a_completed_run(tmp_path):
         output_dir=str(tmp_path), _save_final=False, wire_callbacks=wire)
     assert fired == [True]  # the callback really ran and really raised
     assert model.steps == len(history) == 2  # the run still counts as completed
+
+
+def test_15f5_ppo_critic_plans_its_own_device_group():
+    """The critic is a second trainable model: it never shares the policy's DeviceGroup.
+
+    Kills: a PPO run whose critic is built in the policy's 'model' group (no 'critic' request ->
+    the row goes red). Reverse: an algorithm without a critic must not plan the group.
+    """
+    from swift.dev.recipe.policy.assembly import policy_group_requests
+
+    ppo = policy_group_requests(_configs(rl=RLConfig(rl_type='ppo', num_generations=4), reward=RewardConfig(orm=['a'])))
+    assert ('critic', None) in ppo
+    grpo = policy_group_requests(_configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'])))
+    assert 'critic' not in [name for name, _ in grpo]

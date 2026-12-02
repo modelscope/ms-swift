@@ -714,7 +714,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 resources.engine,
                 rollout,
                 colocate=resources.colocate,
-                companion_models=() if resources.critic is None else (resources.critic,),
+                companion_models=(),
                 train_batch=train_batch,
             )
         state.handler.on_train_end()

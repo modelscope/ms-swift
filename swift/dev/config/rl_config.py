@@ -40,6 +40,9 @@ class RLConfig:
     # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
     # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
     ref_parallel_spec: Optional[str] = None
+    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
+    # always plans its own group, whatever this is.
+    critic_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
     # Storage dtype of the online policy's parameters on the transformers backend. 'float32' keeps

@@ -12,6 +12,7 @@ from swift.dev.recipe.online import build_policy_stream
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import PolicyResources
 from swift.dev.recipe.utils import (
+    CRITIC_GROUP,
     REF_GROUP,
     TEACHER_GROUP,
     auxiliary_mesh,
@@ -43,6 +44,8 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple[str, Optional[st
     normalize_rl_type(rl)
     requests = []
     disable = has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model
+    if needs_critic(rl):
+        requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if needs_critic(rl) or (rl.beta and rl.calculate_KL is not False):
         if not disable and (rl.ref_model or needs_critic(rl)):
             spec = (
@@ -115,7 +118,9 @@ def build_advantage(
     return ESTIMATORS[rl.advantage_estimator](**options)
 
 
-def build_critic(configs: RecipeConfigs, template: Template, max_steps: int) -> TrainingModel:
+def build_critic(
+    configs: RecipeConfigs, template: Template, max_steps: int, *, device_mesh: Optional["DeviceMesh"] = None
+) -> TrainingModel:
     from swift.dev.builder import build_model
     from swift.dev.builder.model import derive_model_config
     from swift.dev.builder.optimizer import configure_optimizer
@@ -154,6 +159,8 @@ def build_critic(configs: RecipeConfigs, template: Template, max_steps: int) -> 
             configs.train,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
+            device_mesh=device_mesh,
+            remote_group=CRITIC_GROUP,
             instance_id="value",
             torch_dtype="float32",
         )
@@ -226,7 +233,14 @@ def build_policy_objects(
         configure_loss=lambda model: configure_rl_loss(model, rl),
         configure_metric=metric,
     )
-    critic = build_critic(configs, template, max_steps) if needs_critic(rl) else None
+    critic = (
+        build_critic(
+            configs,
+            template,
+            max_steps,
+            device_mesh=auxiliary_mesh(CRITIC_GROUP, rl.critic_parallel_spec, auxiliary_meshes),
+        ) if needs_critic(rl) else None
+    )
     colocate = effective_colocate(rollout_config, resource_plan)
     sampler = build_rl_sampler(
         model_config=configs.model,
@@ -238,8 +252,9 @@ def build_policy_objects(
         distributed_config=configs.distributed,
         template_config=configs.template,
     )
+    # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(
-        model, sampler, rollout_config, configs.distributed, resource_plan, colocate=colocate, lend=critic is None
+        model, sampler, rollout_config, configs.distributed, resource_plan, colocate=colocate
     )
     params = rollout_sampling_params(rl.max_completion_length, configs.generation)
     if rl.score_centering:
