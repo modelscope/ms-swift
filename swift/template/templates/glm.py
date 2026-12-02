@@ -343,12 +343,7 @@ class GLM4_5Template(GLM4Template):
         return super()._jinja_encode(inputs)
 
 
-register_template(
-    GLM4_5TemplateMeta(
-        LLMTemplateType.glm4_5,
-        template_cls=GLM4_5Template,
-        # the jinja stops after the response text
-        suffix=[]))
+register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template))
 
 
 @dataclass

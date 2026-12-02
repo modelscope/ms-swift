@@ -133,8 +133,6 @@ class Template(ProcessorMixin):
         self.enable_thinking = self._normalize_enable_thinking(enable_thinking)
         self.preserve_thinking = preserve_thinking
         self.add_non_thinking_prefix = add_non_thinking_prefix
-        # declared by the family to match its official renderer; not a user switch
-        self.sanitize_content = template_meta.sanitize_content
         self.chat_template_kwargs = {}
         self.remove_unused_columns = remove_unused_columns
         self.template_backend = template_backend
@@ -377,7 +375,7 @@ class Template(ProcessorMixin):
                 tool_content = agent_template._format_tool_calls(tool_call_msgs)
                 pre_message = messages[i_start - 1] if i_start > 0 else None
                 tool_content = agent_template._add_tool_call_prefix(tool_content, pre_message)
-                merged_message = {'role': 'assistant', 'content': tool_content, '_content_kinds': ['tool_call']}
+                merged_message = {'role': 'assistant', 'content': tool_content}
                 # Preserve loss/loss_scale fields from the first tool_call message.
                 for msg in tool_call_msgs:
                     for key in ['loss', 'loss_scale']:
@@ -951,29 +949,6 @@ class Template(ProcessorMixin):
             image.save(img_path)
         return img_path
 
-    def _sanitize_content_tokens(self, text: str) -> Optional[List[int]]:
-        """Split control tokens inside system/query content, or None to keep the text as is.
-
-        The response is excluded: the loss stage compares it with the message content.
-        """
-        if any(token in text for token in self.special_tokens):
-            # media placeholders are substituted later, so they must stay text
-            return None
-        boundary = self._query_turn_boundary()
-        if boundary and boundary in text:
-            # the injected turn boundary is structure; splitting it would break the turn
-            logger.warning_once('sanitize_content skips a merged user turn: the injected turn boundary '
-                                'must keep its control tokens.')
-            return None
-        if not any(token and token in text for token in getattr(self.tokenizer, 'all_special_tokens', ())):
-            return None
-        try:
-            return self._tokenize(text, split_special_tokens=True)
-        except TypeError:
-            logger.warning_once('The tokenizer rejects `split_special_tokens`; content-side control '
-                                'tokens are left unsanitized.')
-            return None
-
     def _concat_context_list(
             self,
             context_list: List[Context],
@@ -1001,17 +976,6 @@ class Template(ProcessorMixin):
                     if new_str is None or old_str not in context:
                         continue
                     assert isinstance(new_str, str), f'new_str: {new_str}'
-                    tokens = None
-                    if self.sanitize_content and old_str in ('{{SYSTEM}}', '{{QUERY}}'):
-                        tokens = self._sanitize_content_tokens(new_str)
-                    if tokens is not None:
-                        head, _, tail = context.partition(old_str)
-                        if not any(placeholder in head + tail for placeholder in old_str_list):
-                            pieces = [piece for piece in (head, tokens, tail) if piece != '']
-                            res_context_list += pieces
-                            res_context_type += [ContextType.OTHER] * len(pieces)
-                            context = ''
-                            break
                     context = context.replace(old_str, new_str)
             if len(context) == 0:
                 continue
@@ -1081,7 +1045,7 @@ class Template(ProcessorMixin):
         return res
 
     def _tokenize(self, context, **kwargs):
-        # a sanitized content must not be turned back into control tokens by the wire map
+        # a family-declared marker is emitted as its id, as whole-text tokenization would
         wire = self._wire_token_id_map() if isinstance(context, str) and not kwargs.get('split_special_tokens') else {}
         if not wire or not any(marker in context for marker in wire):
             return self.tokenizer(context, return_attention_mask=False, add_special_tokens=False, **kwargs)['input_ids']
@@ -1517,14 +1481,11 @@ class Template(ProcessorMixin):
             elif pre_role == 'assistant' and role == 'assistant':
                 # Consecutive assistant messages are one response; merge them into one turn.
                 if self.template_backend == 'swift':
-                    content_kinds = self._merge_content_kinds(pre_message, message)
                     for key in ['content', 'loss', 'loss_scale']:
                         pre_val = pre_message.get(key)
                         cur_val = message.get(key)
                         pre_message[key] = (pre_val if isinstance(pre_val, list) else [pre_val]) + \
                             (cur_val if isinstance(cur_val, list) else [cur_val])
-                    # a frame-style template renders the agent-formatted tool block differently
-                    pre_message['_content_kinds'] = content_kinds
                 else:
                     pre_message['content'] = pre_content + content
                 messages.pop(i)
@@ -1554,86 +1515,6 @@ class Template(ProcessorMixin):
                 return context.split('{{QUERY}}', 1)[0]
         return ''
 
-    @staticmethod
-    def _content_segments_of(content) -> List[Context]:
-        """Content segments: one per `str` entry, or a single token-id segment."""
-        if isinstance(content, list) and not (content and isinstance(content[0], int)):
-            return content
-        return [content]
-
-    @classmethod
-    def _message_content_kinds(cls, message) -> List[str]:
-        """Kind of each segment: `text`, or `tool_call` for an agent-formatted tool block."""
-        n_segments = len(cls._content_segments_of(message.get('content')))
-        kinds = message.get('_content_kinds') or []
-        return kinds + ['text'] * (n_segments - len(kinds))
-
-    @classmethod
-    def _merge_content_kinds(cls, first, second) -> List[str]:
-        return cls._message_content_kinds(first) + cls._message_content_kinds(second)
-
-    @classmethod
-    def _content_segments(cls, message) -> List[Tuple[str, Context]]:
-        """`(kind, segment)` pairs in render order; a token-id list is a single segment."""
-        return list(zip(cls._message_content_kinds(message), cls._content_segments_of(message.get('content'))))
-
-    def _get_request_frames(self, inputs: StdTemplateInputs) -> List[Tuple[str, Context]]:
-        """Request-level frames as `(position, context)`, position in {'before_prefix', 'after_prefix'}.
-
-        Anchored to the rendered prefix block, not to the system message (a template that renders
-        the system turn elsewhere still only gets that position).
-        """
-        return []
-
-    def _insert_request_frames(self, inputs: StdTemplateInputs, res_context_list: List[Context],
-                               res_context_types: List[ContextType], prefix_start: int) -> None:
-        before = []
-        for position, context in self._get_request_frames(inputs):
-            assert position in {'before_prefix', 'after_prefix'}, f'position: {position}'
-            (before if position == 'before_prefix' else res_context_list).append(context)
-            if position == 'after_prefix':
-                res_context_types.append(ContextType.OTHER)
-        for offset, context in enumerate(before):
-            res_context_list.insert(prefix_start + offset, context)
-            res_context_types.insert(prefix_start + offset, ContextType.OTHER)
-
-    def _prepare_message_frames(self, inputs: StdTemplateInputs) -> None:
-        """Rewrite prepared messages into this template's frames (swift backend, after merging).
-
-        Write back through `_set_message_frames` so a segmented `loss`/`loss_scale` stays aligned.
-        """
-        return
-
-    def _set_message_frames(
-        self,
-        message,
-        frames: List[Context],
-        sources: Optional[List[Optional[int]]] = None,
-    ) -> None:
-        """Replace a response with its frames, one segment each, keeping one `{{RESPONSE}}` context.
-
-        `sources[i]` is the source segment of frame `i` (`None` = new frame, inherits the last), and
-        is required when the frame count differs from the segment count. `loss`/`loss_scale` are
-        remapped from per-segment values; assign per-frame values after this call instead.
-        """
-        n_segments = len(self._content_segments_of(message.get('content')))
-        list_keys = [key for key in ('loss', 'loss_scale') if isinstance(message.get(key), list)]
-        if sources is None:
-            if len(frames) != n_segments:
-                raise ValueError(f'{len(frames)} frames for {n_segments} content segments: pass `sources` to say which '
-                                 'segment each frame derives from (a front-inserted, split or dropped frame must not '
-                                 'inherit the supervision of an unrelated segment).')
-            sources = list(range(n_segments))
-        else:
-            assert len(sources) == len(frames), f'len(sources)={len(sources)} != len(frames)={len(frames)}'
-        for key in list_keys:
-            values = message[key]
-            if len(values) != n_segments:
-                raise ValueError(f'{key} has {len(values)} entries for {n_segments} content segments: per-frame '
-                                 'values must be assigned after `_set_message_frames` returns')
-            message[key] = [values[index] if index is not None else values[-1] for index in sources]
-        message['content'] = list(frames)
-
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -1646,7 +1527,6 @@ class Template(ProcessorMixin):
         else:
             system = None
         self._get_std_messages(inputs.messages)
-        self._prepare_message_frames(inputs)
         n_round = len(inputs.messages) // 2
         if n_round > 1 and not self.template_meta.support_multi_round:
             logger.warning_once(
@@ -1668,13 +1548,11 @@ class Template(ProcessorMixin):
                 res_context_list.append(bos_token)
                 res_context_types.append(ContextType.OTHER)
 
-        prefix_start = len(res_context_list)
         if self.template_meta.is_post_system or not system:
             prefix = template_meta.prefix
         else:
             prefix = template_meta.system_prefix
         self._concat_context_list(prefix, res_context_list, res_context_types, system=system)
-        self._insert_request_frames(inputs, res_context_list, res_context_types, prefix_start)
 
         assert len(inputs.messages) > 0, f'inputs.messages: {inputs.messages}'
         n_round = len(inputs.messages) // 2
