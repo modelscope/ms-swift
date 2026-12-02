@@ -55,6 +55,8 @@ class TemplateMeta:
     history_thinking_prefix: str = ''
     # Markers the tokenizer may split: a piece equal to one is emitted as its id, as whole-text does.
     wire_tokens: List[str] = field(default_factory=list)
+    # Markers that stay ordinary text inside content: the official encoder uses `allow_special=False`.
+    text_tokens: List[str] = field(default_factory=list)
 
     def to_generate_template_meta(self) -> 'TemplateMeta':
         self = deepcopy(self)

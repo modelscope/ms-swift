@@ -949,6 +949,23 @@ class Template(ProcessorMixin):
             image.save(img_path)
         return img_path
 
+    def _text_content_tokens(self, text: str) -> Optional[List[int]]:
+        """Content text with the family's markers kept as ordinary characters, or None to tokenize as usual."""
+        markers = getattr(self.template_meta, 'text_tokens', None)
+        if not markers or not any(marker in text for marker in markers):
+            return None
+        pattern = '|'.join(re.escape(marker) for marker in sorted(markers, key=len, reverse=True))
+        res: List[int] = []
+        for piece in re.split(f'({pattern})', text):
+            if not piece:
+                continue
+            if piece in markers:
+                for char in piece:
+                    res.extend(self._tokenize(char))
+            else:
+                res.extend(self._tokenize(piece))
+        return res
+
     def _concat_context_list(
             self,
             context_list: List[Context],
@@ -976,6 +993,16 @@ class Template(ProcessorMixin):
                     if new_str is None or old_str not in context:
                         continue
                     assert isinstance(new_str, str), f'new_str: {new_str}'
+                    # only user/round text: `{{SYSTEM}}` already carries this family's structural markers
+                    tokens = self._text_content_tokens(new_str) if old_str == '{{QUERY}}' else None
+                    if tokens is not None:
+                        head, _, tail = context.partition(old_str)
+                        if not any(placeholder in head + tail for placeholder in old_str_list):
+                            pieces = [piece for piece in (head, tokens, tail) if piece != '']
+                            res_context_list += pieces
+                            res_context_type += [ContextType.OTHER] * len(pieces)
+                            context = ''
+                            break
                     context = context.replace(old_str, new_str)
             if len(context) == 0:
                 continue
