@@ -9,11 +9,13 @@ import time
 import torch
 import torch.nn.functional as F
 import transformers
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from packaging import version
+from peft import PeftModel
 from PIL import Image
 from queue import Queue
-from threading import Thread
+from threading import RLock, Thread
 from torch import nn
 from tqdm import tqdm
 from transformers import GenerationConfig, LogitsProcessorList
@@ -24,7 +26,7 @@ from swift.metrics import Metric
 from swift.model import get_model_processor
 from swift.template import Template
 from swift.template.utils import StopWordsCriteria
-from swift.tuners import Swift
+from swift.tuners import Swift, SwiftModel
 from swift.utils import get_last_valid_indices, patch_kernels, safe_snapshot_download, to_device
 from .infer_engine import InferEngine
 from .protocol import (ChatCompletionResponse, ChatCompletionResponseChoice, ChatCompletionResponseStreamChoice,
@@ -121,6 +123,7 @@ class TransformersEngine(InferEngine):
         self._queue = Queue()
         self._task_pool = {}
         self._adapters_pool = {}
+        self._adapter_lock = RLock()
         self._task_thread = None
 
     def _get_model_processor(self, model_id_or_path, **kwargs):
@@ -196,6 +199,8 @@ class TransformersEngine(InferEngine):
 
     def _add_adapter(self, adapter_path: str, adapter_name: Optional[str] = None) -> None:
         self.model = Swift.from_pretrained(self.model, adapter_path, adapter_name)
+        if getattr(getattr(self, 'template', None), 'use_model', False):
+            self.template.model = self.model
         # `decision` task_type: overlay a trained scoring_head shipped beside the adapter
         from swift.model.decision_head import maybe_load_trained_scoring_head
         maybe_load_trained_scoring_head(self.model, adapter_path)
@@ -258,9 +263,9 @@ class TransformersEngine(InferEngine):
             'streamer': streamer,
             **inputs,
         }
-        adapter_names = self._get_adapter_names(adapter_request)
-        if adapter_names is not None:
-            generate_kwargs['adapter_names'] = adapter_names
+        lock = getattr(self, '_adapter_lock', None)
+        with nullcontext() if lock is None else lock:
+            self._get_adapter_names(adapter_request)
         num_prompt_tokens = self._get_num_tokens(inputs)
 
         logits_streamer = None
@@ -271,7 +276,8 @@ class TransformersEngine(InferEngine):
         def _model_generate(**kwargs):
             if is_torch_npu_available():
                 torch.npu.set_device(self.model.device)
-            self.template.generate(self.model, **kwargs)
+            with self._adapter_context(adapter_request):
+                self.template.generate(self.model, **kwargs)
 
         generate_kwargs = self.template.prepare_generate_kwargs(generate_kwargs, model=self.model)
         # Generation runs ahead in another thread; keep independent stop-word state.
@@ -311,6 +317,7 @@ class TransformersEngine(InferEngine):
                     dim=1)
             except StopIteration:
                 all_is_finished = True
+                thread.join()
 
             batched_generate_ids = self.template.get_generate_ids(raw_batched_generate_ids, num_prompt_tokens)
             self._update_batched_logprobs(batched_logprobs, logits_streamer, batched_generate_ids,
@@ -381,15 +388,108 @@ class TransformersEngine(InferEngine):
             self._adapters_pool[adapter_name] = adapter_request
         return [adapter_name]
 
+    @contextmanager
+    def _adapter_context(self, adapter_request: Optional[AdapterRequest]):
+        lock = getattr(self, '_adapter_lock', None)
+        with nullcontext() if lock is None else lock:
+            adapter_names = self._get_adapter_names(adapter_request)
+            if adapter_names is None:
+                yield
+                return
+
+            model = self.model
+            target_adapter = None if adapter_names[0] == '__base__' else adapter_names[0]
+
+            if isinstance(model, SwiftModel):
+                prev_adapters = list(model.active_adapters)
+                target_adapters = [] if target_adapter is None else [target_adapter]
+                changed = set(prev_adapters) != set(target_adapters)
+                if changed:
+                    model.set_active_adapters(target_adapters)
+                try:
+                    yield
+                finally:
+                    if changed:
+                        model.set_active_adapters(prev_adapters)
+                return
+
+            if isinstance(model, PeftModel):
+                if target_adapter is None:
+                    if getattr(model, '_adapters_disabled', False):
+                        yield
+                    else:
+                        with model.disable_adapter():
+                            yield
+                    return
+
+                prev_adapter = getattr(model, 'active_adapter', None)
+                prev_adapters = list(getattr(model, 'active_adapters', ()))
+                was_disabled = getattr(model, '_adapters_disabled', False)
+                if not was_disabled and hasattr(model, 'get_model_status'):
+                    try:
+                        was_disabled = model.get_model_status().enabled is False
+                    except Exception:
+                        pass
+
+                adapter_changed = prev_adapters != [target_adapter] or prev_adapter != target_adapter
+                if was_disabled:
+                    if hasattr(model, 'enable_adapter_layers'):
+                        model.enable_adapter_layers()
+                    if hasattr(model, '_adapters_disabled'):
+                        model._adapters_disabled = False
+                if adapter_changed:
+                    model.set_adapter(target_adapter)
+                try:
+                    yield
+                finally:
+                    if adapter_changed:
+                        if len(prev_adapters) > 1 and hasattr(model.base_model, 'set_adapter'):
+                            model.base_model.set_adapter(prev_adapters)
+                            if prev_adapter is not None:
+                                model.active_adapter = prev_adapter
+                        elif isinstance(prev_adapter, str) and prev_adapter in getattr(model, 'peft_config', {}):
+                            model.set_adapter(prev_adapter)
+                    if was_disabled:
+                        if hasattr(model, 'disable_adapter_layers'):
+                            model.disable_adapter_layers()
+                        if hasattr(model, '_adapters_disabled'):
+                            model._adapters_disabled = True
+                return
+
+            if target_adapter is None:
+                if hasattr(model, 'disable_adapter'):
+                    with model.disable_adapter():
+                        yield
+                elif hasattr(model, 'disable_adapters') and hasattr(model, 'enable_adapters'):
+                    model.disable_adapters()
+                    try:
+                        yield
+                    finally:
+                        model.enable_adapters()
+                else:
+                    yield
+                return
+
+            if hasattr(model, 'set_adapter'):
+                prev_adapter = getattr(model, 'active_adapter', None)
+                adapter_changed = prev_adapter != target_adapter
+                if adapter_changed:
+                    model.set_adapter(target_adapter)
+                try:
+                    yield
+                finally:
+                    if adapter_changed and prev_adapter is not None:
+                        model.set_adapter(prev_adapter)
+                return
+
+            yield
+
     def _infer_forward(self, inputs: Dict[str, Any], adapter_request: Optional[AdapterRequest],
                        request_config: RequestConfig, **kwargs):
-        call_kwargs = {}
         top_logprobs = request_config.top_logprobs or 20
-        adapter_names = self._get_adapter_names(adapter_request)
-        if adapter_names is not None:
-            call_kwargs['adapter_names'] = adapter_names
         inputs.pop('labels', None)
-        output = self.model(**inputs, **call_kwargs)
+        with self._adapter_context(adapter_request):
+            output = self.model(**inputs)
         if hasattr(output, 'logits'):
             logits = output.logits
         elif 'last_hidden_state' in output:
@@ -445,12 +545,10 @@ class TransformersEngine(InferEngine):
                     template_inputs) -> List[ChatCompletionResponse]:
         # bos_token TODO: encoder-decoder
         generate_kwargs = {'generation_config': generation_config, **inputs}
-        adapter_names = self._get_adapter_names(adapter_request)
-        if adapter_names is not None:
-            generate_kwargs['adapter_names'] = adapter_names
         num_prompt_tokens = self._get_num_tokens(inputs)
-        generate_kwargs = self.template.prepare_generate_kwargs(generate_kwargs, model=self.model)
-        output = dict(self.template.generate(self.model, **generate_kwargs))
+        with self._adapter_context(adapter_request):
+            generate_kwargs = self.template.prepare_generate_kwargs(generate_kwargs, model=self.model)
+            output = dict(self.template.generate(self.model, **generate_kwargs))
         output.pop('past_key_values', None)
         output.pop('cache', None)
         batched_generate_ids = output['sequences']
@@ -574,7 +672,8 @@ class TransformersEngine(InferEngine):
             inputs = to_device(self.template.data_collator(batched_inputs), self.model.device)
             self.template.debug_logger(inputs)  # debug
             if self.model_meta.is_multimodal:
-                _, inputs = self.template.pre_forward_hook(self.model, None, inputs)
+                with self._adapter_context(adapter_request):
+                    _, inputs = self.template.pre_forward_hook(self.model, None, inputs)
             if self.model_info.task_type == 'causal_lm':
                 self.set_default_max_tokens(request_config, inputs)
                 generation_config = self._prepare_generation_config(request_config)
