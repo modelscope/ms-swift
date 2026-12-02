@@ -24,21 +24,21 @@ def prepare(prepared, output, official_schema):
         'splits': {},
     }
     for split in ('train', 'validation', 'calibration', 'test'):
-        source = prepared / f"{split}.jsonl"
+        source = prepared / f'{split}.jsonl'
         cases = [json.loads(line) for line in source.read_text().splitlines()]
         rows, ids, inputs = [], set(), set()
         for case in cases:
             compiled = compile_row(case)
             reference = official.compile_row(case)
             if compiled.messages != reference.messages or compiled.targets != reference.targets:
-                raise ValueError(f"Official compiler mismatch in {split}")
+                raise ValueError(f'Official compiler mismatch in {split}')
             if compiled.messages != compile_row(case, include_targets=False).messages:
                 raise ValueError('Targets leaked into input messages')
             if len(compiled.targets) != len(compiled.fields):
                 raise ValueError('All fields must have one supervised answer')
             identity = hashlib.sha256(json.dumps(compiled.messages, ensure_ascii=False).encode()).hexdigest()
             if case['id'] in ids or identity in inputs:
-                raise ValueError(f"Duplicate case in {split}")
+                raise ValueError(f'Duplicate case in {split}')
             ids.add(case['id'])
             inputs.add(identity)
             rows.append({
@@ -61,7 +61,7 @@ def prepare(prepared, output, official_schema):
         }
     output.mkdir(parents=True)
     for split, payload in splits.items():
-        (output / f"{split}.jsonl").write_text(payload)
+        (output / f'{split}.jsonl').write_text(payload)
     (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     return manifest
 

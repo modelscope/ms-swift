@@ -53,7 +53,7 @@ def _options(question: Mapping[str, Any]) -> list[tuple[str, str]]:
             'The answer is no (negative, or disagree with the claim).',
         )
         return [('no', no), ('yes', yes)]
-    raise ValueError(f"unsupported question type: {kind!r}")
+    raise ValueError(f'unsupported question type: {kind!r}')
 
 
 def _answer_value(question: Mapping[str, Any], target: Mapping[str, Any] | None = None) -> str | None:
@@ -67,7 +67,7 @@ def _answer_value(question: Mapping[str, Any], target: Mapping[str, Any] | None 
         value = answer['label']
         if kind == 'noul':
             if str(value).lower() not in {'yes', 'true', '1', 'no', 'false', '0'}:
-                raise ValueError(f"Invalid noul label: {value!r}")
+                raise ValueError(f'Invalid noul label: {value!r}')
             return 'yes' if str(value).lower() in {'yes', 'true', '1'} else 'no'
         return str(value)
     if kind == 'choice':
@@ -120,14 +120,14 @@ def compile_row(row: Mapping[str, Any], include_targets: bool = True) -> Compile
         if not options:
             raise ValueError(f"{row.get('id', '<missing id>')}: question {field!r} has no options")
         if len(options) > len(ANSWER_SYMBOLS):
-            raise ValueError(f"At most {len(ANSWER_SYMBOLS)} single-token answer symbols are supported")
+            raise ValueError(f'At most {len(ANSWER_SYMBOLS)} single-token answer symbols are supported')
         field_name = str(field)
         fields.append(field_name)
         field_symbols = tuple(ANSWER_SYMBOLS[:len(options)])
         symbols[field_name] = field_symbols
         schema_lines.append(f"{field_name}: {question.get('instructions', '')}")
         for symbol, (value, description) in zip(field_symbols, options):
-            schema_lines.append(f"    {symbol} = {value}: {description}")
+            schema_lines.append(f'    {symbol} = {value}: {description}')
         if include_targets:
             answer = _answer_value(question, row_targets.get(field))
             if answer is not None:
@@ -140,7 +140,7 @@ def compile_row(row: Mapping[str, Any], include_targets: bool = True) -> Compile
     state = _json(row.get('state'))
     user_text = ('Return one answer for every field using the supplied answer symbols.\n\n'
                  '## State\n'
-                 f"{state}\n"
+                 f'{state}\n'
                  '## Decision schema\n' + '\n'.join(schema_lines))
     if DECISION_TOKEN in user_text:
         raise ValueError('Reserved decision marker appears in input evidence')
