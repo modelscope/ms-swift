@@ -21,7 +21,11 @@ def main(spec: dict) -> None:
     template_config = TemplateConfig(**spec['template'])
     dataset_config = DatasetConfig(**spec['dataset'])
     train_config = TrainConfig(**spec['train'])
-    distributed_config = DistributedConfig(**spec['distributed'])
+    distributed_config = DistributedConfig(mode='local', **spec['distributed'])
+    # This runner is launched under torchrun, so the training mode must be local. Passing mode to
+    # the constructor is NOT enough: default_training_mode only opts out when 'mode' is in
+    # _explicit_fields, which the CLI parser sets and a programmatic config does not.
+    distributed_config._explicit_fields = set(getattr(distributed_config, '_explicit_fields', set())) | {'mode'}
     checkpoint_config = CheckpointConfig()
     process_configs(model_config, template_config, dataset_config, train_config, distributed_config,
                     checkpoint_config)

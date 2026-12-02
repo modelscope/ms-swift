@@ -38,6 +38,7 @@ from swift.dev.config.validate import (
     _check_megatron_runtime_configs,
     _check_micro_batch_order,
     _check_mopd_teacher,
+    _check_mtp_rollout,
     _check_multi_turn,
     _check_offload_knobs,
     _check_online_rl_val_dataset,
@@ -53,6 +54,7 @@ from swift.dev.config.validate import (
     _check_score_centering,
     _check_segments,
     _check_sp_hf_feasibility,
+    _check_spec_backend,
     _check_streaming_publication,
     _check_train_mixing,
     _check_trainable_tokens_head,
@@ -880,6 +882,53 @@ def test_hf_sequence_parallel_refuses_ray_mode():
     with pytest.raises(NotImplementedError, match='only wired for mode="local"'):
         _check_hf_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
                                     DistributedConfig(mode='ray'), False)
+
+
+# --- speculative rollouts -------------------------------------------------------------------
+
+
+def test_spec_backend_refuses_an_engine_older_than_the_verified_one(monkeypatch):
+    """Kills: a vLLM too old for AsyncLLM(stat_loggers=...) and the MTP drafter loader is accepted for a
+    speculative rollout. The installed version is patched, so the result does not depend on the host.
+    Reverse: delete the raise in _check_spec_backend -> the pytest.raises goes red."""
+    import importlib.metadata
+
+    spec = {"method": "mtp", "num_labels": 2}
+    monkeypatch.setattr(importlib.metadata, 'version', lambda _name: '0.0.1')
+    with pytest.raises(ValueError, match='Speculative decoding needs vLLM >='):
+        _check_spec_backend(RolloutConfig(vllm_speculative_config=spec))
+    monkeypatch.setattr(importlib.metadata, 'version', lambda _name: '9999.0')
+    _check_spec_backend(RolloutConfig(vllm_speculative_config=spec))
+
+
+def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
+    """Kills: a vLLM spec config under another sampler, an MTP draft over delta_sharded sync (no draft
+    lane), or an MTP draft with no trainer-side head to sync from. Reverse: delete any of the three
+    raises in _check_mtp_rollout -> its pytest.raises goes red."""
+    import importlib.metadata
+
+    # The engine version has its own guard; keep it out of the way here.
+    monkeypatch.setattr(importlib.metadata, 'version', lambda _name: '9999.0')
+    spec = {"method": "mtp", "num_labels": 2}
+    head = ModelConfig(model='m', mtp_num_layers=1)
+
+    _check_mtp_rollout(head, RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec))
+    with pytest.raises(ValueError, match='is a vLLM engine argument'):
+        _check_mtp_rollout(head, RolloutConfig(rollout_sampler='sglang', vllm_speculative_config=spec))
+    with pytest.raises(ValueError, match="weight_sync_backend='delta_sharded' are mutually exclusive"):
+        _check_mtp_rollout(
+            head,
+            RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec,
+                          weight_sync_backend='delta_sharded'))
+    with pytest.raises(ValueError, match='ModelConfig.mtp_num_layers is unset'):
+        _check_mtp_rollout(ModelConfig(model='m'), RolloutConfig(vllm_speculative_config=spec))
+    # Level 2 discards the weights; vLLM would re-initialise the draft head from its own checkpoint.
+    with pytest.raises(ValueError, match='sleep_level <= 1'):
+        _check_mtp_rollout(head, RolloutConfig(sampler_mode='colocate', sleep_level=2,
+                                               vllm_speculative_config=spec))
+    # A drafter that brings its own checkpoint does not need the trainer-side head.
+    _check_mtp_rollout(ModelConfig(model='m'),
+                       RolloutConfig(vllm_speculative_config={"method": "eagle", "model": "draft"}))
 
 
 # --- meta: every raising guard is exercised by name ----------------------------------------

@@ -208,6 +208,10 @@ def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypa
     monkeypatch.setattr(validate_mod.logger, 'warning', lambda msg, *a: warnings.append(msg))
 
     def check(train_kwargs, dist_kwargs):
+        # data_parallel_sharding_strategy='no_shard' keeps the unrelated Megatron-FSDP loud warning
+        # (validate.py:2136-2148) silent: this case pins the RECOMPUTE flags, and the shipped default
+        # sharding strategy would otherwise add one warning to every sub-case.
+        dist_kwargs = {'data_parallel_sharding_strategy': 'no_shard', **dist_kwargs}
         validate_configs(
             ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), TrainConfig(**train_kwargs),
             DistributedConfig(backend='megatron', mode='local', nproc_per_node=1, **dist_kwargs))
