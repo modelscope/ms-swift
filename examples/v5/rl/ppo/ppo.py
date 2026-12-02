@@ -207,6 +207,7 @@ def main() -> None:
                     critic.forward_backward(
                         inputs=copy_inputs(update), gradient_accumulation_steps=1, task='value',
                         micro_batch_size=batching['micro_batch_size'])
+                    critic.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
                     state.end_step(save=save)
                 sync()  # the next rollouts come from the updated policy
                 print(f'step {state.global_step}: reward={summary.get("reward_totals")}')
