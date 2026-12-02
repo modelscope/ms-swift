@@ -320,7 +320,8 @@ class Preprocessor:
         """An :class:`IterableDataset` may not know its columns yet; force them so ``map`` can run."""
         if dataset.features is None:
             assert isinstance(dataset, HfIterableDataset)
-            dataset = dataset._resolve_features()
+            from ..storage.formats import resolve_features_shared
+            dataset = resolve_features_shared(dataset)
         return dataset
 
     @staticmethod

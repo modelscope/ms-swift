@@ -130,6 +130,7 @@ Save it as `sft.yaml` and run `swift sft sft.yaml`. The `ENV` section is written
 - streaming: read and process the dataset in a streaming fashion. Default: False.
   - Note: the length of a streaming dataset cannot be obtained, so `--max_steps` must be set.
   - Note: preprocessing of a streaming dataset runs only on rank0 and is distributed to the other processes. With a large world_size, preprocessing becomes the bottleneck.
+  - `s3://` (and `oss://`) datasets stream in place with `--streaming true`: a jsonl / json / parquet file, a glob, or a directory holding one of these formats (not mixed). The schema is inferred once per node. On a multi-GPU node local rank 0 reads the stream once and hands each local rank its share of every global batch (`TWINKLE_STREAMING_NODE_READER=0` makes every rank read; packed streams always read per rank). S3 jsonl is read in 8 MiB blocks, about one download of each file; set `default_block_size` in `--storage_options` to change it. Use at least as many files as `dataloader_num_workers`.
 - interleave_prob: list of sampling probabilities when combining several datasets. When set, `interleave_datasets` is used. By default `concatenate_datasets` is used. Does not take effect on `--val_dataset`. Default: None.
 - stopping_strategy: stopping strategy of `interleave_datasets`. Options are `first_exhausted`, `all_exhausted`. Default: `first_exhausted`.
 - shuffle_buffer_size: shuffle buffer size of a streaming dataset. Effective only when `dataset_shuffle` is True. Default: 1000.

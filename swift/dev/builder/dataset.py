@@ -148,6 +148,14 @@ def _load_cached_datasets(dataset_config: DatasetConfig, template_config: Any) -
     return train_datasets, val_datasets
 
 
+def _is_remote_stream(dataset_config: DatasetConfig) -> bool:
+    """Whether the training split streams from object storage (every entry an oss:// / s3:// path)."""
+    if not dataset_config.streaming or not dataset_config.dataset:
+        return False
+    from swift.dev.utils.storage import is_remote_url
+    return all(is_remote_url(str(entry)) for entry in dataset_config.dataset)
+
+
 def _encode_mode(dataset_config: DatasetConfig, template: Any) -> Literal['stream', 'eager', 'lazy']:
     if dataset_config.streaming:
         return 'stream'
@@ -252,6 +260,11 @@ def _build_split_loader(raw: Any,
     return DataLoader(
         enc,
         batch_size=global_batch_size,
+        # An object-store stream is read once per node and scattered to the local ranks (see
+        # twinkle's DataLoader._node_reader_iter) instead of once per rank.
+        # Packing runs serially (num_workers=0) and packs the whole stream; on the node reader the leader
+        # would do it for every local rank, so packed streams keep the per-rank read.
+        node_local_reader=_is_remote_stream(dataset_config) and not dataset_config.packing,
         device_mesh=device_mesh,
         data_seed=dataset_config.data_seed,
         group_by_length=group_by_length,

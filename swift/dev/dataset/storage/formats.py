@@ -15,6 +15,139 @@ __all__ = [
 ]
 
 
+
+#: Set once this process streams from object storage; ``resolve_features_shared`` then shares the
+#: schema each ``resolve_features`` call infers. ``calls`` numbers those calls, which every rank makes in
+#: the same order, so it identifies the same dataset across the node's ranks.
+_OBJECT_STORE_STREAMS = {'active': False, 'calls': 0}
+
+
+def _wait_for_features(features_file: str, what: str):
+    import time
+
+    from datasets import Features
+    timeout = float(os.environ.get('SWIFT_STREAM_FEATURES_TIMEOUT', '1800'))
+    deadline = time.monotonic() + timeout
+    while not os.path.exists(features_file):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f'local rank 0 did not publish the schema of {what} within {timeout:.0f}s '
+                               f'({features_file}); set SWIFT_STREAM_FEATURES_TIMEOUT to wait longer.')
+        time.sleep(0.5)
+    with open(features_file) as f:
+        return Features.from_dict(json.load(f))
+
+
+def _publish_features(features_file: str, features) -> None:
+    tmp = f'{features_file}.{os.getpid()}.tmp'
+    with open(tmp, 'w') as f:
+        json.dump(features.to_dict(), f)
+    os.replace(tmp, features_file)
+
+
+def resolve_features_shared(dataset):
+    """``dataset._resolve_features()``, inferred once per node for object-store streams.
+
+    Resolving the schema of a mapped stream runs its first batch, i.e. reads data from the bucket, and
+    every rank would repeat it. Local rank 0 infers and publishes it; the other ranks attach it the
+    way HF's ``_resolve_features`` does, without reading.
+    """
+    local_rank = int(os.environ.get('LOCAL_RANK', '0') or 0)
+    local_world = int(os.environ.get('LOCAL_WORLD_SIZE', '1') or 1)
+    if not _OBJECT_STORE_STREAMS['active'] or local_world <= 1 or dataset.features is not None:
+        return dataset._resolve_features()
+    _OBJECT_STORE_STREAMS['calls'] += 1
+    features_file = _features_file('resolve', f"call-{_OBJECT_STORE_STREAMS['calls']}")
+    if local_rank == 0:
+        dataset = dataset._resolve_features()
+        _publish_features(features_file, dataset.features)
+        return dataset
+    import copy
+
+    from datasets.iterable_dataset import IterableDataset as HfIterableDataset
+    info = dataset.info.copy()
+    info.features = _wait_for_features(features_file, 'a mapped stream')
+    return HfIterableDataset(
+        ex_iterable=dataset._ex_iterable,
+        info=info,
+        split=dataset._split,
+        formatting=dataset._formatting,
+        distributed=copy.deepcopy(dataset._distributed),
+        token_per_repo_id=dataset._token_per_repo_id)
+
+
+def _is_object_store(path: str) -> bool:
+    from swift.dev.utils.storage import is_remote_url
+    return is_remote_url(path)
+
+
+def _features_file(builder: str, path: str) -> str:
+    """Node-local file the leader publishes the resolved schema to, keyed by source and run.
+
+    The run key must differ between runs, or a follower reads a previous run's schema before the leader
+    rewrites it: TORCHELASTIC_RUN_ID is the literal 'none' without a rendezvous id, and the master
+    address / port repeat. Every local rank of one launch is a child of the same torchrun agent, so the
+    agent's pid (plus the elastic restart count) identifies this run on this node and no other.
+    """
+    import hashlib
+    run = (f"{os.getppid()}|{os.environ.get('TORCHELASTIC_RESTART_COUNT', '0')}|"
+           f"{os.environ.get('TORCHELASTIC_RUN_ID', '')}")
+    key = hashlib.sha1(f'{builder}|{path}|{run}'.encode()).hexdigest()
+    root = os.environ.get('TWINKLE_REMOTE_CACHE_DIR') or os.path.expanduser('~/.cache/twinkle-remote-cache')
+    os.makedirs(os.path.join(root, 'stream-features'), exist_ok=True)
+    return os.path.join(root, 'stream-features', f'{key}.json')
+
+
+# s3fs block size for streaming json / jsonl from S3 (see ``read_object_store_stream``).
+_JSON_STREAM_BLOCK_SIZE = 8 << 20
+
+
+def read_object_store_stream(builder: str, path: str, *, split: str = 'train', **kwargs) -> Any:
+    """Stream ``path`` (an ``oss://`` / ``s3://`` file or glob) with the HF ``builder``, read in place.
+
+    * The object-store options (region, ...) reach the fsspec filesystem HF opens.
+    * Parquet streams with ``pre_buffer`` so a row group's column chunks are fetched together.
+    * JSON lines stream from S3 with an 8 MiB s3fs block, so the file is downloaded about once.
+    * Schema inference reads data (the json builder parses a file; resolving the features runs a first
+      map batch), and every rank would repeat it. Only local rank 0 infers; it publishes the schema to a
+      node-local file and the other ranks open the stream with ``features=`` set, which skips both
+      probes. In a node-local-reader run those ranks never read the stream at all.
+    """
+    from datasets import load_dataset as hf_load_dataset
+
+    from swift.dev.utils.storage import storage_options
+
+    if not kwargs.get('streaming'):
+        raise ValueError(f'{path}: object-store datasets are read through the local cache unless streaming.')
+    _OBJECT_STORE_STREAMS['active'] = True
+    scheme = path.split('://', 1)[0] + '://'
+    options = storage_options(scheme)
+    if builder == 'json' and scheme == 's3://':
+        import fsspec.config
+
+        # The json builder reads 10 MiB chunks, and s3fs's readahead cache (50 MiB blocks by default) re-fetches
+        # the overlap on every refill: a 200 MiB jsonl downloads ~900 MiB. A block below the chunk size
+        # keeps it at ~1x. A default_block_size in --storage_options or FSSPEC_S3 still overrides this.
+        if 'default_block_size' not in options and 'default_block_size' not in (fsspec.config.conf.get('s3') or {}):
+            options['default_block_size'] = _JSON_STREAM_BLOCK_SIZE
+    if options and 'storage_options' not in kwargs:
+        kwargs['storage_options'] = options
+    if builder == 'parquet' and 'fragment_scan_options' not in kwargs:
+        import pyarrow.dataset as pa_ds
+        kwargs['fragment_scan_options'] = pa_ds.ParquetFragmentScanOptions(pre_buffer=True)
+    local_rank = int(os.environ.get('LOCAL_RANK', '0') or 0)
+    local_world = int(os.environ.get('LOCAL_WORLD_SIZE', '1') or 1)
+    features_file = _features_file(builder, path)
+    if local_world <= 1 or local_rank == 0 or kwargs.get('features') is not None:
+        dataset = hf_load_dataset(builder, data_files=path, split=split, **kwargs)
+        if dataset.features is None:
+            dataset = dataset._resolve_features()
+        if local_world > 1 and local_rank == 0 and dataset.features is not None:
+            _publish_features(features_file, dataset.features)
+        return dataset
+    features = _wait_for_features(features_file, path)
+    return hf_load_dataset(builder, data_files=path, split=split, features=features, **kwargs)
+
+
 @register_storage
 class ArrowStorage(DatasetStorage):
     """The ``save_to_disk`` store: a directory holding an Arrow table plus ``state.json``/``dataset_info.json``.
@@ -69,6 +202,10 @@ class JsonlStorage(DatasetStorage):
 
     def read(self, path: str, *, split: str = 'train', **kwargs) -> Any:
         from datasets import load_dataset as hf_load_dataset
+        # An empty dump (a run that produced no rows) is degenerate but legal; the HF json
+        # builder raises StopIteration on a 0-byte file, so answer 0 rows here.
+        if _is_object_store(path):
+            return read_object_store_stream('json', path, split=split, **kwargs)
         # An empty dump (a run that produced no rows) is degenerate but legal; the HF json
         # builder raises StopIteration on a 0-byte file, so answer 0 rows here.
         if os.path.getsize(path) == 0:
@@ -217,6 +354,8 @@ class DatasetsBuilderStorage(DatasetStorage):
 
         extension = os.path.splitext(path)[1].lstrip('.') or 'json'
         extension = {'jsonl': 'json', 'txt': 'text'}.get(extension, extension)
+        if _is_object_store(path):
+            return read_object_store_stream(extension, path, split=split, **kwargs)
         if extension == 'csv':
             kwargs['na_filter'] = False
         return hf_load_dataset(extension, data_files=path, split=split, **kwargs)

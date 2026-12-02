@@ -27,7 +27,8 @@ dependencies = [
     "aiohttp",
     "binpacking",
     "dacite",
-    "datasets>=4.0,<4.8.5",
+    # >=4.2: parquet streaming takes fragment_scan_options (S3 range pre-buffering)
+    "datasets>=4.2,<4.8.5",
     "einops",
     "fastapi",
     "huggingface_hub",
