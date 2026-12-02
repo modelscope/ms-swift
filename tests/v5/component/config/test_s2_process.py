@@ -410,9 +410,25 @@ def test_rlhf_loss_scale_derivation():
     _derive_rl_loss_scale(template, RLConfig(rl_type='ppo'))  # single-turn ppo stays last_round
     assert template.loss_scale == 'last_round'
 
-    template = _explicit(TemplateConfig(loss_scale='all'), 'loss_scale')
+    template = TemplateConfig(loss_scale='all')  # named programmatically: no parser, still explicit
     _derive_rl_loss_scale(template, RLConfig(rl_type='dpo'))
     assert template.loss_scale == 'all'
+
+
+def test_mode_defaults_to_ray_on_both_entries():
+    """The Config default is ray for every entry, so a programmatic run and the CLI agree; naming
+    mode in the constructor is what opts out, without a parser-side _explicit_fields patch."""
+    assert DistributedConfig().mode == 'ray'
+    assert DistributedConfig()._explicit_fields == set()
+    local = DistributedConfig(mode='local')
+    assert local.mode == 'local' and local._explicit_fields == {'mode'}
+    # The parser keeps the argv spelling as the record: a default it filled in is NOT explicit.
+    from swift.dev.cli.parser import parse_configs
+
+    (parsed, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
+    (parsed, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
+    assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
 
 
 def test_rlhf_ref_model_derivation():

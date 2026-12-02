@@ -8,6 +8,8 @@ _check_mtp's 16 cases arrive with the megatron suite (S2-49 / S13). Test ids in 
 """
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from swift.dev.config import (
@@ -933,6 +935,14 @@ def test_changed_fields_reports_only_user_touched():
     explicit_default = TrainConfig()
     explicit_default._explicit_fields = {'learning_rate'}  # an explicit --learning_rate 1e-5
     assert _changed_fields(explicit_default) == ['learning_rate']
+
+    # Construction records the same thing for a programmatic holder: a field named in the
+    # constructor counts even at its default value, a positional argument binds by declaration
+    # order, an unnamed field never does, and a deepcopy keeps the record.
+    assert _changed_fields(TrainConfig(learning_rate=1e-5)) == ['learning_rate']
+    assert _changed_fields(TrainConfig(2e-5)) == ['learning_rate']
+    assert _changed_fields(TrainConfig(lr_scheduler='cosine', warmup_steps=0)) == ['lr_scheduler', 'warmup_steps']
+    assert _changed_fields(copy.deepcopy(TrainConfig(learning_rate=1e-5))) == ['learning_rate']
 
     # the diff-vs-defaults path is for holders without _explicit_fields (None): anything that
     # differs from the default is reported -- the parser never relies on it, but the guards can.
