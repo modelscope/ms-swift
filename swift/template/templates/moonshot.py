@@ -254,6 +254,13 @@ class KimiK3Template(Template):
         """
         if text.startswith(self.think_open):  # already converted
             return text
+        if not self.enable_thinking:
+            # non-thinking mode carries no think channel
+            body = text
+            for marker in (self.think_open, self.think_close, self.response_open):
+                if body.startswith(marker):
+                    body = body[len(marker):]
+            return self.response_open + body + (self.response_close if complete else '')
         if text.startswith('<think>'):
             body = text[len('<think>'):]
             think, sep, response = body.partition('</think>')
@@ -296,7 +303,10 @@ class KimiK3Template(Template):
                 message['content'] = self._thinking_to_xtml(message['content'])
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+        if self.enable_thinking:
+            return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+        return super()._add_non_thinking_prefix(
+            inputs, thinking_prefix=self.response_open, non_thinking_prefix=self.response_open)
 
     def _remove_thinking_content(self, content: str, thinking_suffix='</think>') -> str:
         content = content.split(self.think_close)[-1].strip()
@@ -320,6 +330,9 @@ class KimiK3Template(Template):
         return system
 
     def _get_response_prefix(self, inputs=None):
+        if not self.enable_thinking:
+            response_prefix = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+            return self.response_open if response_prefix is None else response_prefix
         response_prefix = super()._get_response_prefix(inputs)
         if not response_prefix:
             return response_prefix

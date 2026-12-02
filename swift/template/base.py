@@ -1366,9 +1366,13 @@ class Template(ProcessorMixin):
     def _is_add_non_thinking_round(self, messages, i: int, start_idx: int):
         return i >= start_idx and messages[i]['role'] == 'assistant'
 
-    def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
+    def _add_non_thinking_prefix(self,
+                                 inputs,
+                                 thinking_prefix='<think>',
+                                 non_thinking_prefix: Optional[str] = None) -> None:
         messages = inputs.messages
-        non_thinking_prefix = self.template_meta.non_thinking_prefix
+        if non_thinking_prefix is None:
+            non_thinking_prefix = self.template_meta.non_thinking_prefix
         if non_thinking_prefix:
             prefixes = (thinking_prefix, non_thinking_prefix)
             start_idx = self._non_thinking_prefix_start(messages)
