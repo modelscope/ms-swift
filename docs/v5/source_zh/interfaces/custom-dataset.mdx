@@ -45,7 +45,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 | --- | --- | --- |
 | 预训练，SFT，推理，评测 | `messages` | `system`，`tools`，`objects`，`chat_template_kwargs`，`channel` |
 | DPO，ORPO，CPO，SimPO，RM | `messages` + `rejected_messages` | `margin`，`rejected_tools` |
-| KTO | `messages` + `label` | `rejected_messages` |
+| KTO | `messages` + `label` | |
 | PPO，GRPO，GKD 等在线算法 | `messages`（最后一轮为 user） | 额外列透传给奖励函数 |
 | 序列分类，回归 | `messages` + `label` | |
 | Embedding | `messages` + `positive_messages` | `negative_messages`，`label` |
@@ -110,11 +110,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
   └─ false ──────────────────────► 逐 token 输出 loss_scale 字段（非二值权重需要）
 ```
 
-TODO
-
 `--loss_scale` 的写法是 `基础策略+加权配置`，例如 `last_round+hermes+ignore_empty_think`。`--enable_channel_loss` 只影响 loss 的分组统计，不改变 token 权重。
-
-
 
 ```jsonl
 {"messages": [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好，有什么可以帮助你的吗？", "loss": false}, {"role": "user", "content": "1+1 等于几？"}, {"role": "assistant", "content": "等于 2", "loss": true}]}
@@ -207,7 +203,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 
 ### 🎯 KTO
 
-`label` 为布尔值或 0/1 整数，表示该回复是正例还是负例；`rejected_messages` 可选：
+`label` 为布尔值或 0/1 整数，表示该回复是正例还是负例。KTO 是非配对算法，每行只有一条完成，不使用 `rejected_messages`；loss 所需的 KL 参考点由训练循环用 batch 内其他行的回复错配构造，无需在数据中提供：
 
 ```jsonl
 {"messages": [{"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "我不知道"}], "label": false}
@@ -288,6 +284,12 @@ class MyReward(RewardRule):
 
 依次为单标签，多标签，单回归和多回归任务；多标签 `label` 为类别索引列表，多回归 `label` 为浮点数列表。
 
+多模态分类同样支持：`messages` 里写 content parts（图片用 `image_url`，视频用 `video_url`，音频用 `audio_url`，写法见[多模态](#多模态)），模型选带 `vision` / `video` / `audio` 标签且支持 `seq_cls` 的多模态模型。编码走与 SFT 相同的媒体路径，媒体 token 在分类头之前进入序列：
+
+```jsonl
+{"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dining.jpg"}}, {"type": "text", "text": "这张图适合做餐厅广告吗？"}]}], "label": 1}
+```
+
 ### 🧭 Embedding
 
 `messages` 为锚点，`positive_messages` 为正例，`negative_messages` 为难负例；正例和负例都是**会话列表**，每个元素是一条完整对话。`label` 可选，作为锚点与正例的相似度分数（默认 1.0），每个负例的分数为 0.0。训练只使用第一个正例：
@@ -299,6 +301,12 @@ class MyReward(RewardRule):
 
 InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此不提供 `negative_messages` 也能训练。示例见 [examples/v5/train/embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding)。
 
+多模态 embedding 同样支持，模型选多模态 embedding 模型（如 `Qwen/Qwen3-VL-Embedding-2B`，`iic/gme-Qwen2-VL-2B-Instruct`）。锚点、正例、负例的对话里都可以写 content parts，写法与 SFT 多模态相同，锚点与候选可以是不同模态（文搜图，图搜文）：
+
+```jsonl
+{"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dog.png"}}]}], "positive_messages": [[{"role": "user", "content": "一只狗在草地上奔跑"}]], "negative_messages": [[{"role": "user", "content": "一只猫在沙发上睡觉"}]]}
+```
+
 ### 📊 Reranker
 
 `messages` 为查询，`positive_messages` 和 `negative_messages` 为候选文档，至少提供一种；每个候选是一条完整对话，编码时拼在查询之后，正例标签为 1，负例为 0。查询的 system 作为整条输入的指令：
@@ -308,6 +316,12 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 ```
 
 示例见 [examples/v5/train/reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker)。
+
+多模态 reranker 同样支持，模型选多模态 reranker 模型（如 `Qwen/Qwen3-VL-Reranker-2B`）。查询和候选文档里都可以写 content parts；编码时查询与候选拼成一条序列，查询侧与候选侧的媒体按先后顺序一起送入模型，因此可以是跨模态查询（文本查询检索图片，或图片查询检索文本）：
+
+```jsonl
+{"messages": [{"role": "user", "content": "一段适合做桌面壁纸的风景"}], "positive_messages": [[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/lake.jpg"}}]}]], "negative_messages": [[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/office.jpg"}}]}]]}
+```
 
 ### 📍 grounding
 

@@ -7,7 +7,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 
 ![twinkle-server 架构](../../assets/twinkle-server.zh.svg)
 
-图分三区。左列是客户端：`swift --mode remote` 的 CLI 与 recipe，`twinkle_client`，以及复用同一 gateway 的 OpenAI 客户端与 Tinker SDK；数据与 tokenizer 在客户端编码后提交。中列是 gateway：API key 认证与 RPS / TPS 限流，session 与 model 句柄，future 异步结果，twinkle / tinker / OpenAI bridge 三类协议 handler，以及 memory 或 redis 后端的 ServerState。右列是 Ray Serve 上的计算应用：model application（transformers 或 megatron 后端，多 LoRA 驻留，TaskQueue 准入），sampler application（vLLM 或 SGLang 引擎，`enable_lora` 按 adapter 采样），processor application（CPU 编码），以及返回 `twinkle://` URI 的 checkpoint 管理。
+图分三区。左列是客户端：`twinkle_client`，Tinker SDK，复用 sampler application 的 OpenAI 客户端，以及 `swift --mode remote` 的 CLI 与 recipe；数据与 tokenizer 在客户端编码后提交。中列是 gateway：API key 认证与 RPS / TPS 限流，session 与 model 句柄，future 异步结果，twinkle / tinker / OpenAI bridge 三类协议 handler，以及 memory 或 redis 后端的 ServerState。右列是 Ray Serve 上的计算应用：model application（transformers 或 megatron 后端，多 LoRA 驻留，TaskQueue 准入），sampler application（vLLM 或 SGLang 引擎，`enable_lora` 按 adapter 采样），processor application（CPU 编码），以及返回 `twinkle://` URI 的 checkpoint 管理。
 
 实线蓝色是控制请求，绿色是 future 结果轮询，虚线是 model 到 sampler 的权重 / adapter 同步与 checkpoint 引用。所有请求与结果都经 gateway，gateway 只处理 HTTP / JSON。model 和 sampler 的 GPU 资源由服务配置决定，不由客户端可见 GPU 数决定。
 
@@ -207,30 +207,42 @@ adapter_config:
 
 sampler application 同样支持 `min_replicas`，`max_replicas`，`target_ongoing_requests` 与 `idle_timeout_s`：请求增多时按 `target_ongoing_requests`（每实例目标在途请求数）扩容，额外实例连续空闲后关闭。采样所需的 LoRA checkpoint 按请求加载，客户端无需指定实例。
 
-## 📡 使用 ms-swift CLI 训练
+### 🧠 任务类型
 
-```bash
-swift sft \
-    --mode remote \
-    --server_base_url http://127.0.0.1:8000 \
-    --model Qwen/Qwen3.5-4B \
-    --model_type qwen3_5 \
-    --template qwen3_5 \
-    --dataset 'swift/self-cognition#600' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --per_device_train_batch_size 1 \
-    --gradient_accumulation_steps 8 \
-    --learning_rate 1e-4 \
-    --max_length 2048 \
-    --max_steps 30 \
-    --output_dir output/remote-sft
+model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用这一种头。一个 application 只服务一种任务；同一基座要同时提供多种任务时，配置多个 model application，各用不同的 `name`，`route_prefix` 与 `model_id`，客户端按模型名选择。
+
+```yaml
+  - name: models-Qwen3.5-4B-seq-cls
+    route_prefix: /api/v1/model/Qwen3.5-4B-seq-cls
+    import_path: model
+    args:
+      backend: transformers
+      model_id: ms://Qwen/Qwen3.5-4B
+      task_type: seq_cls          # 宿主的读出头任务
+      num_labels: 3               # seq_cls 必填
+      train_mode: lora
+      max_loras: 2
+      nproc_per_node: 1
 ```
 
-`server_base_url` 是 gateway 根地址，不带 `/api/v1`。启用认证时用 `server_api_key` 提供服务端签发的 token。训练服务下客户端是单进程 driver，不使用 torchrun，不在客户端配置服务端 DeviceMesh。
+| 任务 | 读出方式 | 配置方式 | 用途 |
+|---|---|---|---|
+| `causal_lm` | vocab head | 默认，无需配置 | PT、SFT、RLHF；DPO / GRPO 等 loss 由客户端设置 |
+| `seq_cls` | Linear 头，`[B, num_labels]` | 宿主 `task_type: seq_cls`，`num_labels` 必填 | 序列分类与回归；奖励模型训练用 |
+| `reranker` | 单分数 Linear 头 | 宿主 `task_type: reranker`，`num_labels` 默认 1 | 查询与候选的相关性打分 |
+| `value` | 单分数 Linear 头，逐 token `[B, T]` | 宿主 `task_type: value`，`num_labels` 默认 1 | PPO critic |
+| `decision` | 由模型家族的 loader 构建 | 宿主 `task_type: decision`，`model_loader` 须带 `task_head_loader` | JEV 决策打分 |
+| `embedding` | pooling，lm_head 置为 identity | 前向时传 `task='embedding'`，不建头 | 句向量 |
+| `generative_reranker` | 正负 token 的 logit 差 | 前向时传 `task='generative_reranker'`，不建头；正负 token 默认 `yes` / `no` | 生成式 reranker |
 
-`--backend` 对应服务端训练引擎，`--model` 是已经部署的模型名。更换 CLI 的模型参数不会自动创建一个未部署的 GPU 模型。LoRA rank 和同时训练的 adapter 数量不能超过服务端 `max_r` 与 `max_loras`。
+`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端只做一致性校验：与宿主的 `task_type` 不一致时报错，一致或不传则正常创建。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
+
+```python
+# 宿主 task_type 为 seq_cls 时
+model.add_adapter_to_model('cls', LoraConfig(target_modules='all-linear'), task='seq_cls')
+# 宿主为默认 causal_lm 时无需 task
+model.add_adapter_to_model('sft', LoraConfig(target_modules='all-linear'))
+```
 
 ## 📡 Twinkle 客户端
 
@@ -329,7 +341,34 @@ training_client = service_client.create_lora_training_client(base_model='Qwen/Qw
 # 训练，保存与采样按 Tinker SDK 原有接口使用
 ```
 
-Tinker SDK 中的 `create_sampling_client(model_path=...)` 直接接受 `twinkle://` URI。Tinker 服务介绍见 [服务介绍](/zh/services/tinker)。
+Tinker SDK 中的 `create_sampling_client(model_path=...)` 直接接受 `twinkle://` URI。Tinker 服务介绍见 [Tinker 训练服务](/zh/services/tinker/)。
+
+## 📡 用 ms-swift 命令行接入
+
+不写客户端代码时，`swift` 命令行以 `--mode remote` 接入同一服务端：命令行与 recipe 在客户端运行，数据读取与模板编码留在客户端进程，模型计算发往服务端。这是 Twinkle 客户端与 Tinker SDK 之外的第三种入口，服务端不需要为此额外配置。
+
+```bash
+swift sft \
+    --mode remote \
+    --server_base_url http://127.0.0.1:8000 \
+    --model Qwen/Qwen3.5-4B \
+    --model_type qwen3_5 \
+    --template qwen3_5 \
+    --dataset 'swift/self-cognition#600' \
+    --tuner lora \
+    --lora_rank 8 \
+    --lora_alpha 32 \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 8 \
+    --learning_rate 1e-4 \
+    --max_length 2048 \
+    --max_steps 30 \
+    --output_dir output/remote-sft
+```
+
+`server_base_url` 是 gateway 根地址，不带 `/api/v1`。启用认证时用 `server_api_key` 提供服务端签发的 token。训练服务下客户端是单进程 driver，不使用 torchrun，不在客户端配置服务端 DeviceMesh。
+
+`--backend` 对应服务端训练引擎，`--model` 是已经部署的模型名。更换 CLI 的模型参数不会自动创建一个未部署的 GPU 模型。LoRA rank 和同时训练的 adapter 数量不能超过服务端 `max_r` 与 `max_loras`。`--task_type` 对应服务端配置一节的任务名，带读出头的任务要求服务端已按同一 `task_type` 部署宿主。
 
 ## 💡 完整示例
 

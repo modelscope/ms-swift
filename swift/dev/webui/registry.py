@@ -22,6 +22,13 @@ LOSS_OPTIONS = ('cross_entropy', 'channel', 'mse', 'chunked_cross_entropy', 'grp
 #: (``swift.dev.dataset.schema.TASK_KEY_SPEC``). Each names WHAT the rows are, never an algorithm.
 ENCODE_FORMATS = ('conversation', 'preference_pairs', 'kto', 'seq_cls', 'embedding', 'reranker',
                   'decision')
+#: Optimizer / lr-scheduler names as TrainConfig spells them (``optim`` / ``lr_scheduler``):
+#: the keys of ``swift.dev.utils.naming._OPTIM_NAME_MAP`` / ``_SCHED_NAME_MAP``. Hand-written here
+#: like LOSS_OPTIONS (this module stays a pure declaration), and pinned against naming by
+#: tests/v5/webui/test_components.py so the two cannot drift.
+OPTIM_OPTIONS = ('adamw_torch_fused', 'adamw_torch', 'adamw', 'adam', 'sgd', 'adafactor', 'muon')
+SCHEDULER_OPTIONS = ('cosine', 'linear', 'constant', 'cosine_with_min_lr', 'constant_with_warmup',
+                     'cosine_with_restarts', 'polynomial', 'inverse_sqrt')
 P = PortSpec
 Q = ParamSpec
 D = ComponentDescriptor
@@ -280,9 +287,9 @@ TRAIN_STEP = D('train_step', '训练步骤', 'Stage', '真实 forward_backward �
                P('then', 'CTRL', '更新完成')),
     params=(Q('model_config', '模型加载配置', {}, type='dict',
               doc='与模型节点自身一致；task_type 决定前向任务（causal_lm / seq_cls / embedding / reranker / generative_reranker / decision）'),
-            Q('optim', '优化器族', 'adamw'),
+            Q('optim', '优化器族', 'adamw', options=OPTIM_OPTIONS),
             Q('lr', '学习率', 1e-5, type='float', minimum=0),
-            Q('lr_scheduler_type', '调度器', 'cosine'),
+            Q('lr_scheduler_type', '调度器', 'cosine', options=SCHEDULER_OPTIONS),
             Q('num_training_steps', 'Scheduler 总步数', 1000, type='int', minimum=1),
             Q('warmup_ratio', '预热比例', 0.05, type='float', minimum=0, maximum=1),
             Q('weight_decay', '权重衰减', 0.0, type='float', minimum=0),

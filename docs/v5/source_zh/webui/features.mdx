@@ -16,65 +16,108 @@ TrainBench 的页面分为三组：任务页（训练，评测，导出，部署
 | 评测 | 评测 | 对模型配置中的端点以 `--eval_url` 运行 `swift eval`，或以本地直评模式加载底座与 adapter 评测，结果落 `results.jsonl` | 评测集与 `limit`，被测模型，本地直评的底座 / adapter / GPU，生成参数 |
 | 模型配置 | 模型 | 登记 API 服务与本地部署的访问方式，供对话，评测与研究页选择 | `baseUrl`，`apiKey`（前端掩码），模型 ID，默认模型 |
 
-训练表单内置三项规划工具。并行规划器按 DeviceGroup 调节 `parallel_spec`，维度词表按后端过滤（transformers 为 dp / fsdp / ep / ul，megatron 为全套），同步给出卡间拓扑与每卡显存估算；在线 RL 的 GPU 规划器管理 actor 与 sampler 两组的放置形态（colocate 时间分片或 `disaggregated` 独立分片）；显存估算按权重，梯度，优化器状态的字节公式加激活经验系数计算，用于规划，不替代真实分配。
+![新建训练：左侧表单填参数，右侧实时显示将要执行的命令](../../assets/trainbench-train-form.zh.png)
 
-运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数，提交多机训练；`remote` 填训练服务地址与 api key，任务以 `--mode remote` 在服务端执行，本机无 GPU 也可训练。设置页可保存 twinkle-server 的全局默认端点，任务级参数优先。
+以训练页为例：左侧表单选运行位置，任务类型（SFT / PT / RL），模型，数据集与 tuner，右侧同步显示最终要执行的命令，附加参数按空白分隔直接追加到命令尾。运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数；`remote` 填训练服务地址与 api key，本机无 GPU 也可训练。表单旁的并行规划器按卡数与后端给出 dp / fsdp / tp / pp / ep 组合与每卡显存估算，在线 RL 的 GPU 规划器管理 actor 与 sampler 两组的放卡。
 
 五类任务共用创建，列表，详情的操作方式，状态保存在 `SWIFT_WEBUI_HOME` 下的文件中，关闭浏览器不终止任务。每个任务目录含 `run.sh`，可脱离页面重放。
 
+## 🧰 agent 工具
+
+对话页的 agent 按场景挂载工具，同一工具在研究循环与手动页面走同一执行面（训练，评测，部署等动作由 TrainBench 的任务执行器完成）。“可用场景”列中，对话 = 对话页任意模式常驻；研究 = 开启“研究”模式或会话已绑定 AutoResearch 会话；搜索 = 开启 web 搜索；页面助手 = 任务页内嵌的助手。
+
+知识工具：
+
+| 工具 | 作用 | 可用场景 |
+|---|---|---|
+| `read_skill` | 读技能文档（`skills/swift-usage` 与 modelscope-skills） | 对话 |
+| `list_catalog` | 列出内置模型与数据集目录 | 对话 |
+| `search_models` | 按名称搜索模型配置与 Hub 模型 | 对话 |
+| `env_info` | 读取当前环境的 GPU，驱动，已安装包版本 | 对话 |
+| `read_swift_source` | 读 ms-swift 框架源码 | 对话 |
+| `web_search` | 检索网络 | 搜索 |
+
+工作台工具（任务创建与任务表）：
+
+| 工具 | 作用 | 可用场景 |
+|---|---|---|
+| `create_train` / `create_eval` / `create_export` / `create_deploy` | 按参数生成对应页面的任务创建卡，用户点确认后进入表单 | 对话 |
+| `start_train_batch` | 批量启动一组对照实验：公共基础配置 + 每个实验的差异字段，数个任务一起进训练列表 | 对话 |
+| `list_tasks` / `read_task_log` / `stop_task` / `delete_task` / `rename_task` | 跨五类任务（训练，评测，导出，部署，脚本）读状态与日志，停止，删除，改名 | 对话 |
+
+工作空间工具（文件与脚本）：
+
+| 工具 | 作用 | 可用场景 |
+|---|---|---|
+| `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` | 在工作空间内读，写，改，列目录与正则搜索；可切换到偏好设置里登记的外部数据目录 | 研究 |
+| `dataset_profile` | 数据集探针：行数，列名，字段值分布 | 研究 |
+| `run_script` / `read_script_log` / `stop_script` | 在脚本页的执行器上后台运行 Python 脚本，读实时日志，随时停止 | 研究 |
+| `shell` | 在工作空间内执行 shell 命令 | 研究 |
+
+研究工具（AutoResearch 循环）：
+
+| 工具 | 作用 | 可用场景 |
+|---|---|---|
+| `create_research` / `update_research` | 落研究会话；每轮记 note 并维护 `iterations` 数组（index / dataVersion / trainTaskId / score） | 研究 |
+| `start_train` | 启动一轮训练，弹一次审批；合并会话快照与调用参数，剥除 `output_dir` 等属地键避免重复 flag；支持 `resume_from_checkpoint` 续跑 | 研究 |
+| `list_checkpoints` / `prune_checkpoints` | 列出任务输出目录下的断点；清理旧版本 | 研究 |
+| `list_challengers` / `install_challenger` | 列出并安装内置的数据生成脚本模板 | 研究 |
+| `deploy_checkpoint` / `export_checkpoint` | 将最佳 checkpoint 部署为可对话服务，或固化后推送 Hub | 研究 |
+
+页面助手另有两个表单工具：`set_form_fields` 按参数区的全部字段出修改卡片，逐条应用或提交时自动应用；`submit_form` 走审批卡。工具调用受会话级审批控制，审批卡可勾选总是允许同名命令；脚本类工具在工作空间内不弹审批，预算与调研面由指引约束。
+
 ## 🤖 AutoResearch
 
-AutoResearch 把围绕一个训练问题的实验循环交给 agent：访谈目标，设计数据与训练方案，发起训练，评测，对照阈值迭代，达标或预算耗尽后总结。研究会话保存目标，评测计划，预算与每轮迭代记录，可跨轮次继续。
+AutoResearch 由 agent 执行一次调优实验的完整循环：根据用户目标确定评测标准，迭代数据版本，提交训练，读取评测分数，直到达标或预算耗尽。入口为对话页的“研究”开关。
 
-### 🧩 工具列表
+### 📄 输入与输出
 
-研究模式在对话页挂载以下工具，执行面走 TrainBench 的任务执行器，与手动页面共享同一训练路径：
-
-| 工具 | 作用 |
+| | 内容 |
 |---|---|
-| `create_research` / `update_research` | 落研究会话；每轮记 note 并维护 `iterations` 数组（index / dataVersion / trainTaskId / score） |
-| `start_train` | 启动一轮训练，弹一次审批；合并会话快照与调用参数，剥除 `output_dir` 等属地键避免重复 flag；支持 `resume_from_checkpoint` 续跑 |
-| `list_checkpoints` / `prune_checkpoints` | 列出任务输出目录下的断点；清理旧版本 |
-| `list_challengers` / `install_challenger` | 查看与安装 Challenger 数据生成组件（错误驱动，原始数据派生，judge 打分） |
-| `deploy_checkpoint` / `export_checkpoint` | 将最佳 checkpoint 部署为可对话服务，或固化后推送 Hub |
-| `list_tasks` / `read_task_log` | 读取任务状态与日志，用于失败归因 |
+| 用户提供 | 目标描述（如“用 NuminaMath 将 Qwen3.5-4B 的数学准确率提升到 60%”），底座模型，可用数据集，训练预算 |
+| 访谈后确定 | 达标 metric（评测集，判分方式，阈值，方向）；评测时机（`during` 训练自带评测 / `parallel` 有空闲卡时并行评测 / `checkpoint` 训练完成后评测最新 checkpoint）；最大迭代轮数 |
+| 产出 | 研究会话。迭代账本记录每轮的数据版本，训练任务 id 与评测分数；事件流记录状态跃迁与 agent 决策；最佳 checkpoint 可经 `deploy_checkpoint` 部署为对话服务，或经 `export_checkpoint` 固化后推送 Hub |
 
-### 📐 Skills 与机制
+### 📋 使用步骤
 
-agent 的行为约束来自注入研究模式的 `AUTORESEARCH_GUIDE`，核心是访谈四步：目标与数据现状；达标标准量化为机械可执行的 metric（冻结的 held-out 评测数据，判分方式，阈值，方向）；评测时机三选一（`during` 训练自带评测，`parallel` 有空卡时并行评，`checkpoint` 训完后对最新 checkpoint 评）；预算与决策规则。领域知识由 `read_skill` 读取 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 的七份文档（CLI 参数，组件，自定义数据，插件，Ray，服务端与客户端，recipe 入口），排障结论写入工作空间的 `EXPERIMENTS.md`，该文件头部常驻注入上下文。
+1. 在对话页开启“研究”并描述目标。agent 追问达标标准与预算，确认后调用 `create_research` 创建研究会话。
+2. 每轮迭代由 agent 执行：在工作空间内用脚本页运行数据处理脚本，生成新的数据版本 → 调用 `start_train` 提交训练（首次提交弹审批卡，勾选“会话内总是允许”后循环内自动执行）→ 训练完成后按评测计划起评 → 读取分数，决定下一轮修改数据还是修改训练参数。
+3. 分数达标或轮数耗尽后，agent 输出总结。在研究页查看迭代账本与事件流，部署或导出最佳 checkpoint。
 
-运行机制是事件驱动。研究会话创建后 agent 回合结束进入挂起，TrainBench 的 watcher 每 2 秒检查任务状态跃迁（训练完成按评测计划起评，失败推事件并附日志尾，任务失联引导断点续训），事件进入对话页的唤醒队列，自动触发下一回合；审批卡等待用户点击，用户不在时停在该处。迭代账本与事件流分别存储，事件被消费后历史仍可在研究页查看。
+训练与评测支持本机，Ray 集群与远端训练服务三种运行位置，训练参数与训练页表单一致。评测默认使用 evalscope 基准；`metric_kind=custom` 时，训练完成事件将评测交还 agent，由脚本页的判分脚本产出分数并写回迭代账本。
 
-Challenger 组件带三条护栏：生成组件不得读取评测集目录；新数据必须落新版本目录；数据须通过行级校验才进入训练。
-
-### 🪟 脚本页面与实验页面
-
-脚本页运行工作空间内的 Python 脚本：来源为已有路径（单文件，或按 `main.py` / `run.py` / `__main__.py` 找入口的目录）或直接粘贴代码。执行是后台任务，不限时长，实时日志，随时停止。agent 通过 `run_script`，`read_script_log`，`stop_script` 操作同一执行器，数据预处理，探针与自建判分脚本都在此运行；脚本完成事件同样进入唤醒队列。
-
-实验页面即研究页的详情，两个 Tab：迭代账本列出每轮的数据版本，训练任务与分数；事件流按时间列出状态跃迁与 agent 结论。评测计划（模式，metric，阈值）与预算显示在元信息条，研究的停止只断开 watcher 关联，不杀正在运行的训练。
-
-### 🌍 本地与远程
-
-研究循环内的训练由 `start_train` 提交，参数与训练页同一表单，`local` / `cluster` / `remote` 三种运行位置均可；评测对应两种：evalscope 基准由平台在训练完成后自动起评，对模型配置中的端点以 `--eval_url` 运行或本地直评底座与 adapter；自建判分（`metric_kind=custom`）时训练完成事件把评测交还 agent，由脚本页的判分脚本产出分数写回迭代账本。
 
 ## 🖱️ 拖拽编排
 
-编排页是 swift.dev 组件面之上的画布。节点来自与代码 API 同一份注册表（33 个组件，20 个通道）：模型，数据集，dataloader，encode，采样器，rollout，loss，scorer，advantage，model_forward，train_step，weight_sync，checkpoint，merge，quantize，deploy，eval 等；端口按数据类型校验，非法连线在编辑期被拒。资源变量（模型，采样器）默认经作用域隐式传递，只有数据流线与必要的顺序线需要显式连接。
+编排页将组件注册为画布节点，节点之间的连线表示数据流；点击任意节点时，TrainBench 按依赖顺序运行该节点的全部上游节点并停在当前节点。同一张图可切换到“代码”视图，得到等价的 Python 脚本。
 
-新建编排时先选训练类型（LoRA 或全参）再选脚手架：GRPO，PPO，RFT，OPSD，RSI 自博弈，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision（JEV）。同一脚手架按训练类型生成两种拓扑：LoRA 全图只有一个模型节点，参考模型与自教师就是策略自身（参考前向关掉 adapter），产物经 merge 折进底座；全参的参考是独立冻结模型节点（PPO 另加 EMA 参考），checkpoint 导出即产物。
+### �� 使用步骤
 
-离线算法（SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision）的数据一律经 `encode` 节点：`format` 参数显式声明数据格式（`conversation`，`preference_pairs`，`kto`，`seq_cls`，`embedding`，`reranker`，`decision`，见[自定义数据集](../interfaces/custom-dataset.mdx)），编出的特征批同时喂训练步与前向，参考模型的 logps 由此与训练步读同一份交错布局。KTO 另出 mismatched KL 批与逐行 label，`kl_estimate` 节点把策略与参考在 KL 批上的两路 logps 相减得到 z_KL 参考点。`dataloader` 的 `num_epochs` 控制离线训练轮数。同一循环内采样温度必须与 train_step / model_forward 的 `temperature` 同值，不一致在提交期被拒。画布产出的配置与表单产出的相同，每次运行有独立目录与定义快照，运行结果在输出预览面板按需读取。
+1. 新建编排，选择训练类型（LoRA / 全参），再从“换示例”选择脚手架：GRPO，PPO，RFT，OPSD，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision。
+2. 编辑画布：点击节点，在面板中修改参数（模型 id，数据集，学习率，loss 的 epsilon / beta）；从左侧面板拖入新节点，拖线连接端口。端口按数据类型校验，非法连线在编辑期被拒绝。
+3. 在左上角“全局配置”选择运行位置：本机选卡，集群卡数，或远端训练服务。
+4. 点击任意节点运行到该节点，在右侧面板查看该节点的实际输出（采样引擎交付的样本，优势估计写回的优势值，训练步的回执）；“运行全部”执行完整图。
 
-编码只有一个入口：`train_step` 与 `model_forward` 的数据口只收已编码输入（`encode` 节点的 features，或 rollout 交付的轨迹），不再持有 tokenizer 参数；原始行直接接入会在节点上被拒并指向 encode 节点，旧编排升级时同样提示补接。ray 模式下 session（driver）不搬运前向载荷：`model_forward` 的输出口交付的是句柄加 `outputs` 声明的通道名，`train_step` 按通道名选 lane 后把句柄原样交给模型 worker 解析（微批切分也是一次远端投影），`encode` 的 tokenize 与 `kl_estimate` 的 logps 相减都在 numeric 组的 worker 上执行，session 只收回特征行引用与 z_KL 标量。served（twinkle-server）模式没有 numeric 组，这些工作在 session 进程内完成。
+### 📖 读图
 
-运行位置同样为 `local`（选卡），`cluster`（Ray 集群地址与卡数）或 `remote`（训练服务地址与 api key）。画布侧的 AI 小助手提供 `set_node_param`，`add_node`，`add_edge`，`flow_control`，`describe_component` 五个工具，可按对话修改节点参数与连线。组件与接口的对应关系见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+连线有三种：紫色为资源线（数据集，模型，采样器等资源沿连线共享给下游；上游只有一个同类资源时，不连线也自动解析）；彩色为数据流（样本批，特征批，打分器输出，模型输出），数据流构成算法本身；虚线为顺序（`then` / `after`），仅在两个节点之间没有数据边表达先后关系时使用。
+
+![SFT 脚手架：数据集 → 数据加载器 → 数据编码 → 训练步 → 保存 → 产物合并 → 批量推理](../../assets/trainbench-workflow-sft.zh.png)
+
+SFT 的主链是一条直线：数据集接入数据加载器的 `rows` 面；数据编码节点按 tokenizer 将 messages 编码为特征批；训练步接模型与 loss（cross_entropy）执行前向与反向；`then` 回到数据加载器取下一批，直到 `max_steps`；保存节点写入 checkpoint；产物合并将 LoRA 合并进底座；批量推理对合并后的模型运行一次以验证效果。
+
+![GRPO 脚手架：数据加载器 → 批量生成 → 评分 → 优势估计 → 训练步 → 保存，权重同步回到采样引擎形成闭环](../../assets/trainbench-workflow-grpo.zh.png)
+
+GRPO 相比 SFT 多一个闭环，节点按从左到右的顺序执行：数据集与数据加载器以 `prompts` 面交付 prompt 批；批量生成节点接采样引擎（vLLM）与分组采样规则，对每个 prompt 生成一组回复；评分节点连接打分器（accuracy）为每组打分；模型前向输出参考策略的 logps（关闭 adapter，即 KL 参考点）；优势估计按组计算优势并写回样本；训练步接模型与损失（grpo）更新参数；保存节点写入 checkpoint；权重同步将新权重同步到采样引擎；`then` 回到数据加载器进入下一轮。虚线框标出训练循环体。替换算法即在闭环上替换节点：优势估计的 estimator 从 grpo 改为 rloo / gae，损失节点换为 ppo 或自定义 loss，打分器换为其他 reward。
+
+### 🧩 定制新算法
+
+- **替换现有组件**：修改节点参数，不写代码。例如优势估计的 estimator，损失的 kind，打分器的 scorers，采样引擎的 temperature。
+- **插入自定义计算**：拖入“代码组件”节点，声明入口名与端口，在其中编写一段 Python。
+- **编写完整训练循环**：切换到“代码”视图，复制生成的 Python 脚本并改为自定义训练循环；组件接口与代码式训练一致，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+
+离线算法（SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision）的数据统一经“数据编码”节点编码，`format` 参数显式声明数据格式（`conversation`，`preference_pairs`，`kto`，`seq_cls`，`embedding`，`reranker`，`decision`，见[自定义数据集](../interfaces/custom-dataset.mdx)）；训练步与模型前向只接收已编码输入，原始行直接接入时在节点上被拒绝并提示接入编码节点。
 
 ## 🤖 AI 小助手
 
-小助手在每个页面可用，形态分三种。
-
-对话页的 agent 对话带完整工具面：工作空间工具（`run_script`，`write_file`，`edit_file`，`read_file`，`list_dir`，`grep`，`shell`）；知识工具（`read_skill` 读技能文档，`web_search` 检索网络，`read_swift_source` 读框架源码）；平台工具（`list_tasks`，`start_train_batch`，`read_task_log`，`stop_task`，`delete_task`，`rename_task`，`search_models`，`dataset_profile`，`env_info`，`list_catalog`）。技能来自 ms-swift 的 `skills/swift-usage` 与 modelscope-skills，构建时同步，源仓库是编辑位置。工具调用受会话级审批控制，审批卡可勾选总是允许同名命令；脚本类工具在工作空间内不弹审批，预算与调研面由指引约束。
-
-训练，评测，导出，部署，脚本五类页面的新建页与列表，详情页内嵌页面助手，可读写当前表单：`set_form_fields` 按参数区的全部字段出修改卡片，逐条应用或提交时自动应用；`submit_form` 走审批卡。配置模式下助手只读技能文档与 CLI 参数说明，不读源码，回复保持简短。
-
-编排页与对话页研究模式各有专用工具面，见上文两节。任务页助手与对话页助手共用同一消息渲染，思考过程与工具调用折叠显示。
+小助手在每个页面可用。对话页的 agent 按场景挂载工具，完整清单见[agent 工具](#-agent-工具)；训练，评测，导出，部署，脚本五类页面的助手可读写当前表单（`set_form_fields` 生成修改卡片逐条应用，`submit_form` 提交审批卡）；编排页的助手可按对话增删节点与连线。工具调用受会话级审批控制，审批卡可勾选总是允许同名命令。

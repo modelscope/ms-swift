@@ -5,9 +5,7 @@ description: 理解 Mechanism / Policy separation，代码组件与 TrainBench �
 
 ms-swift 的命令行不是唯一使用入口。用户可以直接调用训练 recipe，也可以复用模型，数据，采样，loss，reward 等组件编写自己的训练流程，还可以在 TrainBench 画布上拖拽组件，连线后运行。三种入口最终使用同一套组件：底层组件由 twinkle 提供，ms-swift 负责模型与数据适配，配置解析和常用训练流程的组装。
 
-本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，训练服务三种执行方式下同一份代码需要修改的配置。
-
-本文中的 MP **不是 model parallelism**，也不是 pipeline parallelism；Policy 是软件设计中的决策逻辑，不仅指强化学习里的 policy model。训练器与采样器分离是一个应用场景，但不是 M/P 分离的全部含义。
+本文介绍 Mechanism / Policy separation（M/P 分离）：将算法决策与系统执行分离，使算法修改，组件替换与分布式放置尽量独立。Policy 指软件设计中的决策逻辑，不限于强化学习里的 policy model。然后列出代码组件与 TrainBench 拖拽组件两类组件的作用与输入输出，用一个组件化的 GRPO 训练脚本说明如何替换 loss，advantage 与 reward，最后说明 local，ray，训练服务三种执行方式下同一份代码需要修改的配置。
 
 ![ms-swift 组件化与 M/P 分离架构](../../assets/mp-separation.zh.svg)
 

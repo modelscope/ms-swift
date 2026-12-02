@@ -73,6 +73,17 @@ Swift 5 围绕一条设计原则重建：**写单机代码，训任意规模**�
 - 🖥️ **TrainBench**：全新 WebUI，包含训练任务，AutoResearch（模型驱动的调优实验）与拖拽式工作流编排。
 - ⚡ **全流程能力**：vLLM / SGLang / transformers 采样，OpenAI 兼容部署与自动扩缩容，EvalScope / OpenCompass 评测，GPTQ / AWQ / FP8 / BNB 量化导出，一条命令推送 ModelScope 或 Hugging Face。
 
+Swift 5 提供五种使用方式，共用同一组配置、模型、数据集与模板，差别只在入口与运行位置：
+
+| 方式 | 入口 | 适用场景 |
+| --- | --- | --- |
+| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数即配置字段 |
+| Python API | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward；实验与 vibe coding |
+| [TrainBench AutoResearch](https://github.com/modelscope/ms-webui) | `trainbench` | 从一句实验需求开始，由模型完成数据与训练方案设计、训练评测与迭代 |
+| [TrainBench 拖拽式训练](https://github.com/modelscope/ms-webui) | `trainbench` | 画布连接组件并运行，节点输出逐步可查 |
+| [远程训练](#远程训练) | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
+
+
 ## 🔄 Swift 5 与 Swift 4
 
 `ms-swift>=5.0.0` 在一个包内**同时携带两套命令行**，由环境变量 `USE_SWIFT_V5` 决定 `swift <命令>` 运行哪一套：
@@ -202,15 +213,6 @@ uv pip install -e . --torch-backend=auto
 
 
 ## 🚀 快速开始
-
-Swift 5 提供四种使用方式，共用同一组配置、模型、数据集与模板，差别只在入口与运行位置：
-
-| 方式 | 入口 | 适用场景 |
-| --- | --- | --- |
-| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数即配置字段 |
-| Python API | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward；实验与 vibe coding |
-| [TrainBench](#trainbenchwebui) | `trainbench` 网页工作台 | 表单创建任务、日志与曲线监控、拖拽编排工作流 |
-| [远程训练](#远程训练) | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
 
 下面按命令行、TrainBench、Python 的顺序给出可直接运行的最小示例。
 

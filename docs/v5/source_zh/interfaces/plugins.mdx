@@ -7,6 +7,8 @@ description: 奖励，过程奖励分段，回调，参数分组，工具，harn
 
 加载顺序是：`--external_plugins` 导入 Python 文件并执行其中的注册 → Config 用注册名选择 → builder 构造对象或可序列化规则 → recipe 使用组件。Ray worker 启动时会重新导入已配置的外部源；多机运行时，每台机器都必须能访问插件代码及其依赖。
 
+ms-swift 5 支持代码式训练：用 Python 直接组装 Config，builders 和 recipe，训练循环完全可见，API 不要求理解分布式机制，并行与远程由框架处理。在这种形式下定制训练过程不需要任何插件，直接在循环里调用组件即可，见[MP 分离与组件化训练](./mp-separation.mdx#-组件化的-grpo-训练)。
+
 ## 🧩 扩展点一览
 
 所有扩展点都在同一个 `--external_plugins` 文件里注册，区别只在用哪张注册表：前七个用 `PluginRegistry.register(kind, name)`，其余用各自的注册函数或映射表。

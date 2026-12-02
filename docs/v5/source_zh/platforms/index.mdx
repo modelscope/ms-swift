@@ -9,3 +9,5 @@ description: 在 AMD GPU，昇腾 NPU，沐曦 MetaX 与摩尔线程 MUSA 上安
 - [昇腾 NPU 支持](./npu-support.mdx)：CANN 与 torch-npu 版本，镜像，Megatron 与推理引擎扩展，FAQ。
 - [沐曦 MetaX GPU 支持](./metax-support.mdx)：MACA 环境，镜像与训练脚本。
 - [摩尔线程 MUSA GPU 支持](./musa-support.mdx)：MUSA 环境，镜像与训练脚本。
+
+除上述四个平台外，昆仑芯 XPU，平头哥，Apple MPS 与 CPU 也在支持范围内。这些平台与 CUDA GPU 生态兼容，安装对应的 PyTorch 设备后端后按通用流程运行，不需要专门的镜像与推理引擎配置；目前没有单独页面，训练与推理命令与 NVIDIA GPU 相同。

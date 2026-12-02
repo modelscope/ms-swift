@@ -12,7 +12,7 @@ from swift.dev.webui.component import ComponentError
 from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
 from swift.dev.webui.components.resources import LossComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
-from swift.dev.webui.registry import REGISTRY, LOSS_OPTIONS
+from swift.dev.webui.registry import REGISTRY, LOSS_OPTIONS, OPTIM_OPTIONS, SCHEDULER_OPTIONS
 
 from ._fakes import MODEL_ID
 
@@ -131,6 +131,13 @@ class TestRegistrySurface:
         # Control: a name outside every registry is refused, not defaulted.
         with pytest.raises(NotImplementedError):
             resolve_loss('no_such_loss')
+
+    def test_optim_and_scheduler_options_mirror_naming(self):
+        # registry.py is a pure declaration layer and does not import naming; this pins the two
+        # hand-written option tuples to the maps TrainConfig actually resolves through.
+        from swift.dev.utils import naming
+        assert set(OPTIM_OPTIONS) == set(naming._OPTIM_NAME_MAP)
+        assert set(SCHEDULER_OPTIONS) == set(naming._SCHED_NAME_MAP)
 
     def test_driver_dead_knobs_stay_gone(self):
         params = {p.name for p in REGISTRY['streaming_driver'].params}
