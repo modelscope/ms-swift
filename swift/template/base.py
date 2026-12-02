@@ -1957,6 +1957,9 @@ class Template(ProcessorMixin):
         label = [b['label'] for b in batch if b.get('label') is not None]
         if label:
             res['label'] = label
+        for key in ['reference_logps', 'reference_KL_logps']:
+            if key in batch[0]:
+                res[key] = torch.tensor([b[key] for b in batch])
         return res
 
     def _embedding_data_collator(self,
