@@ -413,6 +413,16 @@ def split_hub_scheme(value: str) -> tuple:
     return None, value
 
 
+# Training state inside an object-store checkpoint dir that building a model never reads.
+_CHECKPOINT_STATE_PATTERNS = (
+    'iter_*/*',
+    'global_step*/*',
+    'latest',
+    'zero_to_fp32.py',
+    'zero_to_torch.py',
+)
+
+
 def safe_snapshot_download(model_id_or_path: str,
                            revision: Optional[str] = None,
                            download_model: bool = True,
@@ -443,22 +453,19 @@ def safe_snapshot_download(model_id_or_path: str,
     from twinkle.utils import processing_lock
     from twinkle.utils.storage import is_remote_url, to_local
 
-    if is_remote_url(model_id_or_path):
-        # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder):
-        # materialize it into the local cache, which every model consumer then reads.
-        return to_local(model_id_or_path)
     # The hub-choice schemes are understood here too, so every entry point (model / adapter /
     # resume) accepts them whether or not the caller pre-split them.
     scheme_hf, model_id_or_path = split_hub_scheme(model_id_or_path)
     if scheme_hf is not None:
         use_hf = scheme_hf
     scheme, sep, _ = model_id_or_path.partition('://')
-    if sep:
+    if sep and not is_remote_url(model_id_or_path):
         # A scheme left at this point has no resolver here. Falling through would send it to the
         # hub as an organisation name and surface a 404 that says nothing about the real mistake.
+        # oss:// / s3:// pass: they are resolved below, once the download filters are known.
         raise ValueError(f'{model_id_or_path!r} is not a source this function resolves: use a local directory, '
                          'a hub repo id (optionally prefixed hf:// or ms://), or an oss:// / s3:// URL.')
-    if check_local:
+    if check_local and not is_remote_url(model_id_or_path):
         model_suffix = model_id_or_path.rsplit('/', 1)[-1]
         if os.path.exists(model_suffix):
             model_dir = os.path.abspath(os.path.expanduser(model_suffix))
@@ -472,6 +479,13 @@ def safe_snapshot_download(model_id_or_path: str,
     if not download_model:
         # Rebind instead of `+=`: the caller's list must not be extended in place.
         ignore_patterns = [*ignore_patterns, '*.bin', '*.safetensors']
+    if is_remote_url(model_id_or_path):
+        # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder):
+        # materialize it into the local cache, which every model consumer then reads. The same
+        # filters as a hub download apply, so a config-only resolve does not pull the weights.
+        # A checkpoint dir also holds training state no model build reads (resume fetches it itself):
+        # Megatron dist-ckpt shards and DeepSpeed's optimizer partitions / helper files.
+        return to_local(model_id_or_path, ignore_patterns=[*ignore_patterns, *_CHECKPOINT_STATE_PATTERNS])
     hub = get_hub(use_hf)
     if model_id_or_path.startswith('~'):
         model_id_or_path = os.path.abspath(os.path.expanduser(model_id_or_path))
