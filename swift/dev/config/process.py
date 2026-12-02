@@ -233,6 +233,8 @@ def bootstrap_run(
     remote_mode: bool = False,
 ) -> None:
     """Apply CLI runtime side effects after processing and validation."""
+    from swift.dev.utils.storage import configure_storage
+    configure_storage(checkpoint_config)  # before the first remote access (output dir, resume, model)
     if seed is not None:
         from swift.dev.utils import seed_everything
 

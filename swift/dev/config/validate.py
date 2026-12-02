@@ -3240,6 +3240,22 @@ def _check_checkpoint_runtime(
     # window async_save leaves the write in flight; the two cannot compose. hub_strategy='end' is the
     # exception: save_final_checkpoint flushes the background writes (wait_async_saves) and the final
     # save itself is synchronous (async_save is disabled for it), so that upload reads landed files.
+    remote_limit = checkpoint_config.remote_save_total_limit
+    if remote_limit is not None and remote_limit != -1 and remote_limit < 1:
+        raise ValueError(f'remote_save_total_limit must be >= 1, or -1 to keep every checkpoint, got {remote_limit}.')
+    from swift.dev.utils.storage import is_remote_url as _is_remote_output
+    if not _is_remote_output(checkpoint_config.output_dir) and (
+            remote_limit is not None or checkpoint_config.upload_mode != 'sync'):
+        logger.warning('remote_save_total_limit / upload_mode only apply to an oss:// / s3:// output_dir; '
+                       'ignored for a local output_dir.')
+    if checkpoint_config.upload_mode != 'sync' and checkpoint_config.push_to_hub \
+            and _is_remote_output(checkpoint_config.output_dir) \
+            and checkpoint_config.hub_strategy != 'end':
+        # Same window as async_save below: the per-save hub push reads the checkpoint while its upload
+        # is still in flight. The final save always uploads synchronously, so hub_strategy=end is safe.
+        raise ValueError(f'upload_mode={checkpoint_config.upload_mode!r} is incompatible with push_to_hub except '
+                         'hub_strategy=end: a per-save push would read the checkpoint before its background '
+                         'upload finished. Set --hub_strategy end or --upload_mode sync.')
     if checkpoint_config.async_save and checkpoint_config.push_to_hub and checkpoint_config.hub_strategy != "end":
         raise ValueError(
             "async_save is incompatible with push_to_hub except hub_strategy=end: a per-save "

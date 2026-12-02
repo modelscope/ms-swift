@@ -2998,16 +2998,21 @@ def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optio
 
 
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
-    """Flush asynchronous writes before the optional synchronous final checkpoint."""
+    """Flush asynchronous writes around the optional final checkpoint."""
+    # The remote handle has no background writer (each client save blocks to the terminal state), so the
+    # wait is a no-op there.
+    wait_async = getattr(model, "wait_async_saves", None)
+    wait_async = wait_async if callable(wait_async) else (lambda: None)
+    path = None
     if enabled:
-        # The final save is synchronous, and its args.json must land after every earlier
-        # checkpoint's background write finished. The remote handle has no background writer
-        # (each client save blocks to the terminal state), so the wait is a no-op there.
-        wait_async = getattr(model, "wait_async_saves", None)
-        if callable(wait_async):
-            wait_async()
-        return save("checkpoint-final", is_final=True)
-    return None
+        # The final save's args.json must land after every earlier checkpoint's background write finished.
+        wait_async()
+        path = save("checkpoint-final", is_final=True)
+    # Join (and seal) what is still in flight even when no final checkpoint is written: an async_save or a
+    # background upload (--upload_mode background / memory) is only sealed -- completion markers, rotation
+    # -- at a join, and without this one the last checkpoint would never be marked complete.
+    wait_async()
+    return path
 
 
 class Checkpointer:
