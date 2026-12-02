@@ -1,4 +1,11 @@
 {
-  "title": "Interfaces and Components",
-  "pages": ["index", "cli", "custom-dataset", "template", "plugins", "mp-separation", "server-client"]
+  "title": "🧩 Interfaces and Components",
+  "pages": [
+    "cli",
+    "custom-dataset",
+    "template",
+    "plugins",
+    "mp-separation",
+    "server-client"
+  ]
 }

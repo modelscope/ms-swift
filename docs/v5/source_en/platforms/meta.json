@@ -1,4 +1,10 @@
 {
   "title": "💻 Hardware Platforms",
-  "pages": ["amd-support"]
+  "pages": [
+    "index",
+    "amd-support",
+    "npu-support",
+    "metax-support",
+    "musa-support"
+  ]
 }

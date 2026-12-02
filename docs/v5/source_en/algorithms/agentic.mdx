@@ -7,6 +7,12 @@ Agentic training teaches a model to call tools, read observations and continue m
 
 ## Data flow and components
 
+![Agentic training components and data flow: Ray and the remote training service](../../assets/agentic-rollout-flow.en.gif)
+
+Steps 1–5 above mark five logical stages — admission, multi-turn interaction, scoring and readiness, policy update, and weight sync — not a sequential playback. The animation illustrates `async_mode=fully_async` with `sampler_mode=disaggregated`: samples advance independently, complete groups enter the ready queue, and training on the previous batch overlaps sampling of new samples. The continuously moving dashes show data flow; weights are published periodically, and `max_staleness` bounds the policy-version gap.
+
+The animation shows Ray first, then the remote training service (`--mode remote`); node tags state where each component runs. Under Ray, `StreamingDriver` runs in a `control` CPU actor. Under the remote service, scheduling, rollout, tools and advantage stay in the local driver, while models and the sampling engine run on the remote twinkle-server (purple dashed box). `ClusterAdapter` replica scaling and GPU lending are optional Ray adaptive capabilities, not part of the asynchronous execution shown.
+
 ```text
 Task prompt → model generation → tool call → environment → tool observation
                     ↑                                      │

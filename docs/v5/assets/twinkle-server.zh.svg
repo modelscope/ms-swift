@@ -1,14 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
 <title id="title">twinkle-server 远程训练架构</title>
-<desc id="desc">客户端在 CPU 进程运行 swift recipe 或 twinkle_client，经 HTTP 把控制请求发给 gateway。gateway 负责认证，限流，会话与模型句柄，future 与 server state，再转发给 model，sampler，processor 三个计算应用。采样 token，logprobs 与训练指标作为 future 结果回到客户端，checkpoint 以 twinkle 协议 URI 引用，model 应用向 sampler 应用同步权重。</desc>
+<desc id="desc">客户端在 CPU 进程运行 swift recipe 或 twinkle_client，经 HTTP 把控制请求发给 gateway；gateway 负责认证，限流，会话与模型句柄，future 与 server state，再转发给 model，sampler，processor 三个计算应用。采样 token，logprobs 与训练指标作为 future 结果回到客户端，checkpoint 以 twinkle 协议 URI 引用，model 应用向 sampler 应用同步权重。</desc>
 <defs>
 <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfdff"/><stop offset="1" stop-color="#eef3f9"/></linearGradient>
 <filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#1d3557" flood-opacity="0.10"/></filter>
 <marker id="b" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#3b6fd8"/></marker>
 <marker id="g" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#1f9d74"/></marker>
 <marker id="k" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#6b7f99"/></marker>
-<style>
-text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#1e2f47}
+<style>text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#1e2f47}
 .t{font-size:26px;font-weight:700}.st{font-size:14px;fill:#5b6f88}.h{font-size:16px;font-weight:700;fill:#fff}.ct{font-size:15px;font-weight:700}.cs{font-size:12.5px;fill:#5b6f88}.cl{font-size:13px;font-weight:600}.cm{font-size:12.5px}.sm{font-size:12px;fill:#5b6f88}
 .zone{fill:#fff;stroke:#d7e0ea;stroke-width:1.5;filter:url(#shadow)}.card{fill:#f4f7fb;stroke:#dfe7f0;stroke-width:1.2}.cardg{fill:#f2faf7;stroke:#cfe8df;stroke-width:1.2}
 .c{fill:none;stroke:#3b6fd8;stroke-width:2.2;marker-end:url(#b)}.r{fill:none;stroke:#1f9d74;stroke-width:2.2;marker-end:url(#g)}.s{fill:none;stroke:#6b7f99;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#k)}
@@ -17,51 +16,59 @@ text{font-family:system-ui,-apple-system,"Segoe UI","PingFang SC","Noto Sans CJK
 <rect width="1280" height="820" rx="18" fill="url(#bg)"/>
 <text class="t" x="48" y="54">twinkle-server：远程训练的服务端架构</text>
 <text class="st" x="48" y="82">客户端只运行算法与数据；权重，优化器与采样引擎常驻服务端。控制请求与结果都经 gateway，checkpoint 以 twinkle:// URI 引用。</text>
-
-<!-- client zone -->
-<rect class="zone" x="40" y="120" width="280" height="560" rx="18"/>
-<rect x="40" y="120" width="280" height="44" rx="18" fill="#3b6fd8"/><rect x="40" y="146" width="280" height="18" fill="#3b6fd8"/>
-<text class="h" x="60" y="148">客户端（CPU 进程）</text>
-<rect class="card" x="60" y="196" width="240" height="84" rx="10"/><text class="ct" x="76" y="224">swift dev --mode remote</text><text class="cs" x="76" y="250">CLI / recipe / 自定义训练循环</text>
+<rect class="zone" x="40" y="120" width="280" height="560" rx="18"/><rect x="40" y="120" width="280" height="44" rx="18" fill="#3b6fd8"/><rect x="40" y="146" width="280" height="18" fill="#3b6fd8"/><text class="h" x="60" y="148">客户端（CPU 进程）</text>
+<rect class="card" x="60" y="196" width="240" height="84" rx="10"/><text class="ct" x="76" y="224">swift CLI / Python</text><text class="cs" x="76" y="250">--mode remote：recipe 与训练循环</text>
 <rect class="card" x="60" y="296" width="240" height="84" rx="10"/><text class="ct" x="76" y="324">twinkle_client</text><text class="cs" x="76" y="350">HTTP 客户端，不加载基础权重</text>
 <rect class="card" x="60" y="396" width="240" height="84" rx="10"/><text class="ct" x="76" y="424">OpenAI 客户端 / Tinker SDK</text><text class="cs" x="76" y="450">兼容入口，走同一个 gateway</text>
 <rect class="card" x="60" y="496" width="240" height="84" rx="10"/><text class="ct" x="76" y="524">数据 / tokenizer</text><text class="cs" x="76" y="550">输入在客户端编码后提交</text>
 <rect class="card" x="60" y="596" width="240" height="84" rx="10"/><text class="ct" x="76" y="624">日志，指标，checkpoint URI</text><text class="cs" x="76" y="650">twinkle:// 引用，不是本地路径</text>
-
-<!-- gateway zone -->
-<rect class="zone" x="400" y="120" width="300" height="560" rx="18"/>
-<rect x="400" y="120" width="300" height="44" rx="18" fill="#6d5bd0"/><rect x="400" y="146" width="300" height="18" fill="#6d5bd0"/>
-<text class="h" x="420" y="148">Gateway（/api/v1）</text>
+<rect class="zone" x="400" y="120" width="300" height="560" rx="18"/><rect x="400" y="120" width="300" height="44" rx="18" fill="#6d5bd0"/><rect x="400" y="146" width="300" height="18" fill="#6d5bd0"/><text class="h" x="420" y="148">Gateway（/api/v1）</text>
 <rect class="card" x="420" y="196" width="260" height="84" rx="10"/><text class="ct" x="436" y="224">认证与限流</text><text class="cs" x="436" y="250">API key 中间件；rps / tps 配额</text>
 <rect class="card" x="420" y="296" width="260" height="84" rx="10"/><text class="ct" x="436" y="324">Session / Model 句柄</text><text class="cs" x="436" y="350">SessionManager，ModelManager 路由</text>
 <rect class="card" x="420" y="396" width="260" height="84" rx="10"/><text class="ct" x="436" y="424">Future 异步结果</text><text class="cs" x="436" y="450">FutureManager：提交后轮询</text>
 <rect class="card" x="420" y="496" width="260" height="84" rx="10"/><text class="ct" x="436" y="524">协议 handler</text><text class="cs" x="436" y="550">twinkle / tinker / OpenAI bridge</text>
 <rect class="card" x="420" y="596" width="260" height="84" rx="10"/><text class="ct" x="436" y="624">ServerState</text><text class="cs" x="436" y="650">memory 或 redis 后端</text>
-
-<!-- compute zone -->
-<rect class="zone" x="760" y="120" width="480" height="560" rx="18"/>
-<rect x="760" y="120" width="480" height="44" rx="18" fill="#1f9d74"/><rect x="760" y="146" width="480" height="18" fill="#1f9d74"/>
-<text class="h" x="780" y="148">计算应用（Ray Serve：GPU / CPU worker）</text>
-<rect class="cardg" x="780" y="196" width="210" height="150" rx="10"/><text class="ct" x="796" y="222">Model app</text><text class="cm" x="796" y="246">TrainingRuntime：transformers / megatron</text><text class="cm" x="796" y="270">多 LoRA（max_loras）常驻</text><text class="cm" x="796" y="294">forward / optimizer step</text><text class="cm" x="796" y="318">TaskQueue：排队与并发准入</text>
-<rect class="cardg" x="1010" y="196" width="210" height="150" rx="10"/><text class="ct" x="1026" y="222">Sampler app</text><text class="cm" x="1026" y="246">vLLM / SGLang 引擎</text><text class="cm" x="1026" y="270">enable_lora：按 adapter 采样</text><text class="cm" x="1026" y="294">返回 token 与 logprobs</text><text class="cm" x="1026" y="318">采样会话与并发控制</text>
-<rect class="cardg" x="780" y="376" width="210" height="96" rx="10"/><text class="ct" x="796" y="402">Processor app（CPU）</text><text class="cm" x="796" y="426">tokenize / encode</text><text class="cm" x="796" y="450">模板与多模态预处理</text>
-<rect class="cardg" x="1010" y="376" width="210" height="96" rx="10"/><text class="ct" x="1026" y="402">Checkpoint 管理</text><text class="cm" x="1026" y="426">训练运行与 checkpoint 记录</text><text class="cm" x="1026" y="450">返回 twinkle:// URI</text>
-<rect class="cardg" x="780" y="502" width="440" height="96" rx="10"/><text class="ct" x="796" y="528">任务执行与结果</text><text class="cm" x="796" y="552">每个请求进入 TaskQueue 排队，执行完成后结果写入 future</text><text class="cm" x="796" y="576">客户端轮询 future 取回 token，logprobs 与训练指标</text>
-<rect class="card" x="780" y="626" width="440" height="54" rx="10"/><text class="cm" x="796" y="649">Telemetry（OTLP） · 资源分配 · 副本注册 · server 启动器（ServerLauncher）</text><text class="sm" x="796" y="669">对应配置：examples/v5/server/server_config.yaml 的 server / model / sampler / processor 四个 application</text>
-
-<!-- flows -->
-<path class="c" d="M320 300H400"/><text class="cl" x="326" y="292" fill="#3b6fd8">HTTP</text><text class="sm" x="326" y="318">控制请求</text>
-<path class="r" d="M400 376H320"/><text class="cl" x="326" y="368" fill="#1f9d74">future</text><text class="sm" x="326" y="394">结果轮询</text>
-<path class="c" d="M700 300H760"/><text class="sm" x="706" y="292">内部转发</text>
-<path class="c" d="M700 424H730V600H760"/><text class="sm" x="706" y="470" fill="#3b6fd8" transform="rotate(90 740 470)" display="none"/>
-<path class="s" d="M885 196V180H1115V196"/><text class="sm" x="920" y="176" fill="#6b7f99">权重 / adapter 同步</text>
-<path class="s" d="M990 320H1010"/><text class="sm" x="992" y="312" fill="#6b7f99" display="none"></text>
-<path class="s" d="M960 346V366H1010"/><text class="sm" x="826" y="360" fill="#6b7f99">保存 / 加载</text>
-
-<!-- legend -->
+<rect class="zone" x="760" y="120" width="480" height="560" rx="18"/><rect x="760" y="120" width="480" height="44" rx="18" fill="#1f9d74"/><rect x="760" y="146" width="480" height="18" fill="#1f9d74"/><text class="h" x="780" y="148">计算应用（Ray Serve：GPU / CPU worker）</text>
+<rect class="cardg" x="780" y="196" width="210" height="150" rx="10"/><text class="ct" x="796" y="222">Model app</text>
+<text class="cm" x="796" y="246">transformers / megatron</text>
+<text class="cm" x="796" y="270">多 LoRA（max_loras）常驻</text>
+<text class="cm" x="796" y="294">forward / optimizer step</text>
+<text class="cm" x="796" y="318">TaskQueue：排队与并发准入</text>
+<rect class="cardg" x="1010" y="196" width="210" height="150" rx="10"/><text class="ct" x="1026" y="222">Sampler app</text>
+<text class="cm" x="1026" y="246">vLLM / SGLang 引擎</text>
+<text class="cm" x="1026" y="270">enable_lora：按 adapter 采样</text>
+<text class="cm" x="1026" y="294">返回 token 与 logprobs</text>
+<text class="cm" x="1026" y="318">采样会话与并发控制</text>
+<rect class="cardg" x="780" y="376" width="210" height="96" rx="10"/><text class="ct" x="796" y="402">Processor app（CPU）</text>
+<text class="cm" x="796" y="426">tokenize / encode</text>
+<text class="cm" x="796" y="450">模板与多模态预处理</text>
+<rect class="cardg" x="1010" y="376" width="210" height="96" rx="10"/><text class="ct" x="1026" y="402">Checkpoint 管理</text>
+<text class="cm" x="1026" y="426">训练运行与 checkpoint 记录</text>
+<text class="cm" x="1026" y="450">返回 twinkle:// URI</text>
+<rect class="cardg" x="780" y="502" width="440" height="96" rx="10"/><text class="ct" x="796" y="528">任务执行与结果</text>
+<text class="cm" x="796" y="552">每个请求进入 TaskQueue 排队，执行完成后结果写入 future</text>
+<text class="cm" x="796" y="576">客户端轮询 future 取回 token，logprobs 与训练指标</text>
+<rect class="card" x="780" y="626" width="440" height="54" rx="10"/><text class="cm" x="796" y="649">Telemetry（OTLP）· 资源分配 · 副本注册 · ServerLauncher</text><text class="sm" x="796" y="669">对应配置：examples/v5/server/server_config.yaml</text>
+<path class="c" d="M320 300H400"/>
+<text class="cl" x="326" y="292" fill="#3b6fd8">HTTP</text>
+<text class="sm" x="326" y="318">控制请求</text>
+<path class="r" d="M400 376H320"/>
+<text class="cl" x="326" y="368" fill="#1f9d74">future</text>
+<text class="sm" x="326" y="394">结果轮询</text>
+<path class="c" d="M700 300H760"/>
+<text class="sm" x="706" y="292">内部转发</text>
+<path class="c" d="M700 424H730V600H760"/>
+<path class="s" d="M885 196V180H1115V196"/>
+<text class="sm" x="920" y="176" fill="#6b7f99">权重 / adapter 同步</text>
+<path class="s" d="M990 320H1010"/>
+<path class="s" d="M960 346V366H1010"/>
+<text class="sm" x="826" y="360" fill="#6b7f99">保存 / 加载</text>
 <rect x="40" y="748" width="1200" height="48" rx="12" fill="#fff" stroke="#e1e8f0"/>
-<path class="c" d="M64 772H112"/><text class="cm" x="122" y="777">控制请求（HTTP / JSON）</text>
-<path class="r" d="M344 772H392"/><text class="cm" x="402" y="777">结果与数据</text>
-<path class="s" d="M552 772H600"/><text class="cm" x="610" y="777">权重同步 / checkpoint 引用</text>
-<text class="sm" x="860" y="777">多租户：session 标识调用方，per_token_model_limit 与 max_loras 限制句柄与 adapter 容量</text>
+<path class="c" d="M64 772H112"/>
+<text class="cm" x="122" y="777">控制请求（HTTP / JSON）</text>
+<path class="r" d="M344 772H392"/>
+<text class="cm" x="402" y="777">结果与数据</text>
+<path class="s" d="M552 772H600"/>
+<text class="cm" x="610" y="777">权重同步 / checkpoint 引用</text>
+<text class="sm" x="860" y="777">多租户：session 标识调用方 · max_loras 限制 adapter 容量</text>
 </svg>

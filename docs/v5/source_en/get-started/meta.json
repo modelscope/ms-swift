@@ -1,7 +1,8 @@
 {
-  "title": "Get Started",
+  "title": "🚀 Get Started",
   "pages": [
     "quick-start",
+    "scaffolds",
     "installation",
     "docker",
     "models-and-datasets",

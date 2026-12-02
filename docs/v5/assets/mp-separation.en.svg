@@ -1,28 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 680" role="img" aria-labelledby="title desc">
-<title id="title">SWIFT, twinkle and execution infrastructure</title>
-<desc id="desc">Entry points share Config, builders and recipes. twinkle supplies components and infrastructure; remote execution crosses twinkle-server. Data feeds model updates and weights synchronize to the sampler.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 900" role="img" aria-labelledby="title desc">
+<title id="title">SWIFT componentization and mechanism / policy separation</title>
+<desc id="desc">Three entry points share the SWIFT layer: the CLI, Python and the TrainBench canvas all pass through Config, Builders and Recipe. SWIFT calls twinkle components, which hand distributed execution to twinkle infra. infra has three modes: a local process, Ray workers, or remote through twinkle-server. The TrainBench canvas reads the same component registry, lets users drag components and connect them by channel type, and still lands on the same builders at run time.</desc>
 <defs>
-<marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#3566a0"/></marker>
-<marker id="g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8" fill="#277a60"/></marker>
-<style>text{font-family:system-ui,sans-serif;fill:#20354e;font-size:17px}.box{fill:#edf4fb;stroke:#9bb7d0;stroke-width:1.5}.ctrl{fill:none;stroke:#3566a0;stroke-width:2;marker-end:url(#b)}.data{fill:none;stroke:#277a60;stroke-width:2;marker-end:url(#g)}.sync{fill:none;stroke:#3566a0;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#b)}</style>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fbfdff"/><stop offset="1" stop-color="#eef3f9"/></linearGradient>
+<filter id="shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#1d3557" flood-opacity="0.10"/></filter>
+<marker id="b" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#3b6fd8"/></marker>
+<marker id="g" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#1f9d74"/></marker>
+<marker id="k" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#6b7f99"/></marker>
+<style>text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;fill:#1e2f47}
+.t{font-size:26px;font-weight:700}.st{font-size:14px;fill:#5b6f88}.h{font-size:16px;font-weight:700;fill:#fff}.ct{font-size:15px;font-weight:700}.cs{font-size:12.5px;fill:#5b6f88}.zh{font-size:15px;font-weight:700;fill:#3b6fd8}
+.zone{fill:#fff;stroke:#d7e0ea;stroke-width:1.5;filter:url(#shadow)}
+.card{fill:#f4f7fb;stroke:#dfe7f0;stroke-width:1.2}.cardb{fill:#eaf1fd;stroke:#c9d9f5;stroke-width:1.2}.cardg{fill:#f2faf7;stroke:#cfe8df;stroke-width:1.2}.cardy{fill:#fff8e8;stroke:#f1dfae;stroke-width:1.2}
+.c{fill:none;stroke:#3b6fd8;stroke-width:2.2;marker-end:url(#b)}.r{fill:none;stroke:#1f9d74;stroke-width:2.2;marker-end:url(#g)}.s{fill:none;stroke:#6b7f99;stroke-width:2;stroke-dasharray:6 5;marker-end:url(#k)}
+</style>
 </defs>
-<rect width="1000" height="680" rx="16" fill="#fff"/>
-<text x="40" y="38" font-size="23">SWIFT v5: Mechanism / Policy separation</text>
-<rect class="box" x="40" y="65" width="175" height="50" rx="8"/><text x="66" y="97">CLI / Python</text>
-<rect class="box" x="260" y="65" width="175" height="50" rx="8"/><text x="307" y="97">TrainBench</text>
-<rect class="box" x="40" y="155" width="395" height="70" rx="8"/><text x="65" y="185">SWIFT Config → builders → recipe</text><text x="65" y="210">Adaptation, objectives, updates, saving</text>
-<path class="ctrl" d="M128 115V155"/><path class="ctrl" d="M348 115V155"/>
-<rect x="25" y="260" width="610" height="215" rx="12" fill="#f5f9fc" stroke="#9bb7d0"/><text x="45" y="290">twinkle reusable components</text>
-<rect class="box" x="45" y="320" width="165" height="60" rx="8"/><text x="58" y="345">Dataset / Template</text><text x="72" y="368">DataLoader</text>
-<rect class="box" x="250" y="320" width="145" height="60" rx="8"/><text x="272" y="357">Model / Loss</text>
-<rect class="box" x="440" y="320" width="165" height="60" rx="8"/><text x="455" y="357">Sampler / Rollout</text>
-<rect class="box" x="250" y="410" width="355" height="45" rx="8"/><text x="268" y="439">Reward / Advantage / Optimizer</text>
-<path class="ctrl" d="M238 225V245H323V320"/>
-<path class="data" d="M210 350H250"/><path class="sync" d="M395 337H440"/><path class="data" d="M523 380V410"/><path class="data" d="M250 432H225V365H250"/>
-<rect class="box" x="680" y="170" width="280" height="135" rx="8"/><text x="702" y="202">twinkle-server boundary</text><text x="702" y="235">gateway / model / sampler</text><text x="702" y="265">processor / session / queue</text>
-<path class="ctrl" d="M435 190H680"/><text x="485" y="177">remote / HTTP</text>
-<path class="ctrl" d="M820 305V355H635"/>
-<rect class="box" x="40" y="520" width="920" height="85" rx="8"/><text x="65" y="550">twinkle infra: placement, DeviceMesh, remote calls, weight sync, checkpoint storage</text><text x="65" y="583">Local / Ray / server workers → Transformers or Megatron → CPU / GPU / NPU</text>
-<path class="ctrl" d="M323 475V520"/><path class="ctrl" d="M820 355V520"/>
-<path class="ctrl" d="M45 640H95"/><text x="108" y="646">Control</text><path class="data" d="M300 640H350"/><text x="363" y="646">Training data</text><path class="sync" d="M565 640H615"/><text x="628" y="646">Weight sync</text>
+<rect width="1280" height="900" rx="18" fill="url(#bg)"/>
+<text class="t" x="48" y="54">SWIFT: components and algorithm / execution separation</text>
+<text class="st" x="48" y="82">SWIFT owns configuration, adaptation and the training flow; twinkle provides reusable components and execution. Three entry points land on the same components.</text>
+<text class="zh" x="48" y="118">Entry points</text>
+<rect class="card" x="40" y="132" width="384" height="76" rx="10"/><text class="ct" x="60" y="160">CLI</text><text class="cs" x="60" y="186">swift sft / grpo / infer commands</text>
+<rect class="card" x="448" y="132" width="384" height="76" rx="10"/><text class="ct" x="468" y="160">Python</text><text class="cs" x="468" y="186">Config + recipe, or components and custom loops</text>
+<rect class="card" x="856" y="132" width="384" height="76" rx="10"/><text class="ct" x="876" y="160">TrainBench canvas</text><text class="cs" x="876" y="186">Drag components, connect by channel type, run a node</text>
+<rect x="40" y="236" width="1200" height="40" rx="10" fill="#3b6fd8"/><text class="h" x="60" y="262">SWIFT layer</text>
+<rect class="cardb" x="40" y="276" width="1200" height="112" rx="10"/>
+<rect class="card" x="60" y="292" width="268" height="80" rx="8"/><text class="ct" x="76" y="318">Config</text><text class="cs" x="76" y="342">Model, data, training, parallel knobs</text><text class="cs" x="76" y="360">Defaults and combination checks</text>
+<rect class="card" x="348" y="292" width="268" height="80" rx="8"/><text class="ct" x="364" y="318">Builders</text><text class="cs" x="364" y="342">Model family detection, template, dataset</text><text class="cs" x="364" y="360">Plugin registry and component building</text>
+<rect class="card" x="636" y="292" width="268" height="80" rx="8"/><text class="ct" x="652" y="318">Recipe</text><text class="cs" x="652" y="342">Assemble components, define the objective</text><text class="cs" x="652" y="360">Training loop, logging, checkpointing</text>
+<rect class="card" x="924" y="292" width="296" height="80" rx="8"/><text class="ct" x="940" y="318">TrainBench session</text><text class="cs" x="940" y="342">Reads registry, validates connections</text><text class="cs" x="940" y="360">Schedules components by node dependency</text>
+<path class="c" d="M232 208V292"/>
+<path class="c" d="M640 208V292"/>
+<path class="c" d="M1048 208V292"/>
+<rect x="40" y="412" width="1200" height="40" rx="10" fill="#1f9d74"/><text class="h" x="60" y="438">twinkle components: placement-agnostic</text>
+<rect x="40" y="452" width="1200" height="150" rx="10" fill="#f2faf7" stroke="#cfe8df" stroke-width="1.2"/>
+<rect class="cardg" x="60" y="470" width="268" height="114" rx="8"/><text class="ct" x="76" y="496">Data</text><text class="cs" x="76" y="520">Dataset / PackingDataset</text><text class="cs" x="76" y="538">Template / Preprocessor</text><text class="cs" x="76" y="556">DataLoader</text>
+<rect class="cardg" x="348" y="470" width="268" height="114" rx="8"/><text class="ct" x="364" y="496">Model</text><text class="cs" x="364" y="520">TransformersModel / MegatronModel</text><text class="cs" x="364" y="538">Loss / Metric</text><text class="cs" x="364" y="556">forward_backward / clip_grad_and_step</text>
+<rect class="cardg" x="636" y="470" width="268" height="114" rx="8"/><text class="ct" x="652" y="496">Generation</text><text class="cs" x="652" y="520">vLLMSampler / SGLangSampler</text><text class="cs" x="652" y="538">Rollout / Env / Tool</text><text class="cs" x="652" y="556">CheckpointEngineManager</text>
+<rect class="cardg" x="924" y="470" width="296" height="114" rx="8"/><text class="ct" x="940" y="496">Algorithms</text><text class="cs" x="940" y="520">Reward / Scorer</text><text class="cs" x="940" y="538">Advantage (grpo / gae / rloo ...)</text><text class="cs" x="940" y="556">Custom formulas and code components</text>
+<path class="r" d="M330 527H348"/>
+<path class="r" d="M618 527H636"/>
+<path class="s" d="M906 527H924"/>
+<path class="c" d="M482 388V470"/>
+<rect x="40" y="626" width="1200" height="40" rx="10" fill="#6b7f99"/><text class="h" x="60" y="652">twinkle infra: one component code base, three execution modes</text>
+<rect x="40" y="666" width="1200" height="150" rx="10" fill="#f6f7f9" stroke="#dde3ea" stroke-width="1.2"/>
+<rect class="card" x="40" y="684" width="384" height="114" rx="8"/><text class="ct" x="56" y="710">local</text><text class="cs" x="56" y="734">In-process or torchrun multi-process</text><text class="cs" x="56" y="752">DeviceMesh decides dp / tp / pp / fsdp</text><text class="cs" x="56" y="770">For single-node training and debugging</text>
+<rect class="card" x="448" y="684" width="384" height="114" rx="8"/><text class="ct" x="464" y="710">ray</text><text class="cs" x="464" y="734">DeviceGroup places Ray actors, remote_class calls</text><text class="cs" x="464" y="752">Model, sampler and auxiliary models form groups</text><text class="cs" x="464" y="770">Default for single- and multi-node RL</text>
+<rect class="card" x="856" y="684" width="384" height="114" rx="8"/><text class="ct" x="872" y="710">remote</text><text class="cs" x="872" y="734">twinkle_client handles reach twinkle-server over HTTP</text><text class="cs" x="872" y="752">Weights, optimizer and sampler stay on the server</text><text class="cs" x="872" y="770">Client keeps only algorithms and data</text>
+<path class="c" d="M195 602V684"/>
+<path class="c" d="M640 602V684"/>
+<path class="c" d="M1048 602V684"/>
+<rect class="cardy" x="40" y="836" width="1200" height="44" rx="8"/>
+<text class="cs" x="60" y="863">Legend:</text>
+<path class="c" d="M110 858H160"/><text class="cs" x="172" y="863">Configuration &amp; control</text>
+<path class="r" d="M330 858H380"/><text class="cs" x="392" y="863">Training data</text>
+<path class="s" d="M540 858H590"/><text class="cs" x="602" y="863">Weight sync</text>
+<text class="cs" x="760" y="863">Components are replaceable; switching infra only changes execution config</text>
 </svg>
