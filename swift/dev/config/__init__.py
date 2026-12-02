@@ -28,7 +28,7 @@ from .rollout_config import RolloutConfig
 from .runtime_config import RuntimeConfig
 from .template_config import TemplateConfig
 from .train_config import TrainConfig
-from .validate import validate_configs
+from .validate import validate_configs, validate_rollout_configs
 
 __all__ = [
     "CheckpointConfig",
@@ -62,4 +62,5 @@ __all__ = [
     "process_and_validate_configs",
     "process_configs",
     "validate_configs",
+    "validate_rollout_configs",
 ]

@@ -150,6 +150,12 @@ def process_configs(
     _derive_virtual_pipeline(distributed_config, is_megatron)
     _derive_grad_accum_dtype(model_config, train_config, is_megatron)
     _derive_per_token_loss(model_config, train_config, rl_config, is_megatron)
+    if rollout_config is not None:
+        # Both entry points run this function: the CLI through process_and_validate_configs, and the
+        # recipe path (initialize_rl_devices) on its own. A rollout derivation kept only in the
+        # former is a no-op for every example that builds RecipeConfigs in Python.
+        _derive_async_mode(rollout_config)
+        _derive_colocate_sleep_level(rollout_config)
 
 
 def process_and_validate_configs(
@@ -199,19 +205,11 @@ def process_and_validate_configs(
     )
     rollout_config = configs.get("rollout_config")
     if rollout_config is not None:
-        from .validate import validate_multi_turn_config
+        from .validate import validate_rollout_configs
 
-        validate_multi_turn_config(rollout_config)
-    if rollout_config is not None:
-        from .validate import validate_rollout_config
-
-        # Fold the legacy ``async_generate`` bool into ``async_mode`` BEFORE validation reads it, so
-        # ``async_mode`` is the one source of truth downstream (process modifies, validate only reads).
-        _derive_async_mode(rollout_config)
-        _derive_colocate_sleep_level(rollout_config)
-        # max_turns lives on the RolloutConfig itself; rl_config tells _check_async_mode and
-        # _check_rollout_tools the training surface (None = sampling).
-        validate_rollout_config(rollout_config, configs.get("rl_config"))
+        # ``async_mode`` and ``sleep_level`` were derived by process_configs above; validation only
+        # reads them. The recipe path runs the same checks from initialize_rl_devices.
+        validate_rollout_configs(rollout_config, configs.get("rl_config"))
     infer_config = configs.get("infer_config")
     if infer_config is not None:
         from .validate import validate_infer_config

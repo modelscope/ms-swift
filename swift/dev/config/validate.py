@@ -760,6 +760,16 @@ def validate_rollout_config(rollout_config: Optional["RolloutConfig"], rl_config
     _check_weight_sync_backend(rollout_config, rl_config)
 
 
+def validate_rollout_configs(rollout_config, rl_config=None) -> None:
+    """The rollout checks every entry point shares, run after process_configs and validate_configs.
+
+    The CLI (``process_and_validate_configs``) and the recipe path (``initialize_rl_devices``) both
+    call this, so a config built in Python is held to the same contract as a parsed one.
+    """
+    validate_multi_turn_config(rollout_config)
+    validate_rollout_config(rollout_config, rl_config)
+
+
 # Recipes whose training loop pushes the policy into the rollout sampler through a checkpoint
 # engine: only these read weight_sync_backend.
 _ROLLOUT_SYNC_TYPES = frozenset(ONLINE_RL_TYPES)

@@ -24,6 +24,7 @@ from swift.dev.config import (
     TemplateConfig,
     TrainConfig,
     TunerConfig,
+    process_configs,
 )
 from swift.dev.config.process import (
     _derive_async_mode,
@@ -319,6 +320,35 @@ def test_async_mode_folding():
     rollout = RolloutConfig(async_generate=False, async_mode='none')
     _derive_async_mode(rollout)
     assert rollout.async_mode == 'none'
+
+
+def test_rollout_derivations_reach_the_recipe_entry_point():
+    """Kills: the colocate sleep level and the legacy async folding living only in
+    process_and_validate_configs, so initialize_rl_devices (process_configs + validate_configs) never
+    ran them and a colocate example built in Python kept its engine resident until the trainer OOM'd.
+    Goes through process_configs itself, which both entry points share. Reverse: drop the rollout
+    block from process_configs -> red."""
+    def run(rollout):
+        process_configs(
+            ModelConfig(model='m'),
+            TemplateConfig(),
+            DatasetConfig(),
+            TrainConfig(),
+            DistributedConfig(),
+            TunerConfig(tuner='lora'),
+            RLConfig(rl_type='grpo'),
+            rollout_config=rollout,
+        )
+        return rollout
+
+    rollout = run(RolloutConfig(sampler_mode='colocate', async_generate=True))
+    assert rollout.sleep_level == 1
+    assert rollout.async_mode == 'one_step_off'
+
+    # An explicit sleep level, 0 included, is the caller's decision.
+    assert run(_explicit(RolloutConfig(sampler_mode='colocate'), 'sleep_level')).sleep_level == 0
+    # A sampler that does not time-share the trainer's GPUs keeps the engine resident.
+    assert run(RolloutConfig(sampler_mode='disaggregated')).sleep_level == 0
 
 
 def test_rm_task_type_derivation():
