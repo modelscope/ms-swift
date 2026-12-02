@@ -420,8 +420,6 @@ register_template(
         is_thinking=True,
         force_thinking=True,
         thinking_prefix='<think>\n',
-        # single vocabulary tokens; a per-context encode would otherwise split them
-        wire_tokens=['<think>', '</think>'],
         # prefix when the turn has no reasoning content
         non_thinking_prefix='<think>\n\n</think>\n',
     ))

@@ -949,13 +949,13 @@ class Template(ProcessorMixin):
             image.save(img_path)
         return img_path
 
-    def _text_content_tokens(self, text: str) -> Optional[List[int]]:
+    def _encode_content_text(self, text: str) -> Optional[List[int]]:
         """Content text encoded as ordinary BPE, or None to tokenize as usual.
 
         Matches the official renderers that pass `allow_special=False`: the whole text is encoded once with
         special tokens disallowed, so markers merge with the surrounding text instead of becoming control ids.
         """
-        markers = getattr(self.template_meta, 'text_tokens', None)
+        markers = getattr(self.template_meta, 'content_text_markers', None)
         if not markers or not any(marker in text for marker in markers):
             return None
         bpe = getattr(self.tokenizer, 'model', None)
@@ -994,7 +994,7 @@ class Template(ProcessorMixin):
                         continue
                     assert isinstance(new_str, str), f'new_str: {new_str}'
                     # only user/round text: `{{SYSTEM}}` already carries this family's structural markers
-                    tokens = self._text_content_tokens(new_str) if old_str == '{{QUERY}}' else None
+                    tokens = self._encode_content_text(new_str) if old_str == '{{QUERY}}' else None
                     if tokens is not None:
                         head, _, tail = context.partition(old_str)
                         if not any(placeholder in head + tail for placeholder in old_str_list):
@@ -1058,35 +1058,8 @@ class Template(ProcessorMixin):
                 loss_scale_res.append(loss_scale)
         return res, loss_scale_res
 
-    def _wire_token_id_map(self) -> Dict[str, int]:
-        """`{marker text: token id}` for the family's declared control markers."""
-        markers = getattr(self.template_meta, 'wire_tokens', None)
-        if not markers:
-            return {}
-        decoder = getattr(self.tokenizer, 'added_tokens_decoder', None) or {}
-        res = {}
-        for index, added in decoder.items():
-            content = getattr(added, 'content', added if isinstance(added, str) else None)
-            if content in markers:
-                res[content] = int(index)
-        return res
-
     def _tokenize(self, context, **kwargs):
-        # a family-declared marker is emitted as its id, as whole-text tokenization would
-        wire = self._wire_token_id_map() if isinstance(context, str) and not kwargs.get('split_special_tokens') else {}
-        if not wire or not any(marker in context for marker in wire):
-            return self.tokenizer(context, return_attention_mask=False, add_special_tokens=False, **kwargs)['input_ids']
-        pattern = '|'.join(re.escape(marker) for marker in sorted(wire, key=len, reverse=True))
-        res = []
-        for piece in re.split(f'({pattern})', context):
-            if not piece:
-                continue
-            if piece in wire:
-                res.append(wire[piece])
-            else:
-                res.extend(
-                    self.tokenizer(piece, return_attention_mask=False, add_special_tokens=False, **kwargs)['input_ids'])
-        return res
+        return self.tokenizer(context, return_attention_mask=False, add_special_tokens=False, **kwargs)['input_ids']
 
     def _remove_response_separator_overlap(self, response: Context,
                                            extra_context_list: Optional[List[Context]]) -> List[Context]:

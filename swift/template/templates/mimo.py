@@ -19,8 +19,6 @@ class MiMoV2TemplateMeta(ChatmlTemplateMeta):
     default_system: Optional[str] = 'You are MiMo, a helpful AI assistant engineered by Xiaomi.'
     non_thinking_prefix: str = '<think></think>'
     auto_add_bos: bool = False
-    # single vocabulary tokens; a per-context encode would otherwise split them
-    wire_tokens: List = field(default_factory=lambda: ['<think>', '</think>'])
     stop_words: List[Word] = field(default_factory=lambda: ['<|endoftext|>'])
     prefix: Prompt = field(default_factory=list)
     prompt: Prompt = field(default_factory=lambda: ['<|im_start|>user\n{{QUERY}}<|im_end|><|im_start|>assistant\n'])
