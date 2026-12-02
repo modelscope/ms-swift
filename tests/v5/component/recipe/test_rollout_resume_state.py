@@ -100,7 +100,7 @@ class _Driver:
         self.log.append("load")
         self.loaded = state
 
-    def state_dict(self):
+    def state_dict(self, trained_rows=0):
         if self.closed:
             return []  # the dispatch's raw per-worker list after close
         self.log.append("state")
@@ -177,7 +177,7 @@ def test_a_failed_state_read_before_close_does_not_mask_the_training_error(loop)
 
     class _Broken(_Driver):
 
-        def state_dict(self):
+        def state_dict(self, trained_rows=0):
             raise RuntimeError("actor died")
 
     driver = _Broken(loop, DRIVER_STATE)
