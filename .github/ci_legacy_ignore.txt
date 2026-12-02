@@ -1,0 +1,42 @@
+# Paths excluded from the regular CI run on a legacy GPU (V100 / sm70, 2 cards).
+# Read by .github/ci_pytest.sh; one repo-relative path per line, '#' starts a comment.
+# A modern box ignores this file entirely. Extend it from the first red run on the V100 box.
+#
+# Kept on purpose: the CPU-only config / template / processor / recipe-stub tests, including
+# the ones that merely mention megatron in a config dict or a docstring. They are the basic
+# functionality this CI tier is meant to prove.
+
+# --- Megatron: not run at all on the regular CI (user decision 2026-12-03) -------------
+# Whole directory, including the CPU-only conversion tests it also holds.
+tests/v5/component/megatron
+# These import megatron / mcore at module level or launch a megatron run.
+tests/v5/component/dataset/test_api.py
+tests/v5/component/optimizer/test_lr_schedule.py
+tests/v5/feature/sft/test_e2e.py
+
+# --- GPU cases: bf16 matmul / flash-attention / real device runs -----------------------
+# tests/v5/tiny.py writes bf16 weights, so any case that trains on the device needs sm80.
+tests/v5/capability/test_capability.py                  # two-process torchrun launches
+tests/v5/component/dataset/test_s3_additions.py         # accel(1)
+tests/v5/component/export/test_export_e2e.py            # accel(1), bf16 merge oracle
+tests/v5/component/model/test_model.py                  # accel(1)
+tests/v5/component/model/test_model_loading_e2e.py      # torchrun, bf16 + flash_attn
+tests/v5/component/model/test_model_r1r2.py             # accel(1)
+tests/v5/component/processor/test_packing.py            # accel(1)
+tests/v5/component/processor/test_padding_free_equivalence.py  # accel(1)
+tests/v5/component/processor/test_vl_mm.py              # accel(1)
+tests/v5/component/recipe/test_recipe_micro_batch.py    # accel(1)
+tests/v5/feature/rl/test_algorithms_e2e.py              # accel(1)
+tests/v5/feature/rl/test_async_e2e.py                   # accel(1)
+tests/v5/feature/rl/test_backends_e2e.py                # accel(2), megatron arm
+tests/v5/feature/rl/test_eval_checkpoint.py             # accel(1)
+tests/v5/feature/rl/test_multimodal_e2e.py              # accel(1)
+tests/v5/feature/rl/test_placement_e2e.py               # accel(2)
+tests/v5/feature/rl/test_router_replay_e2e.py           # accel(1), mcore routing replay
+tests/v5/feature/rl/test_samplers_e2e.py                # accel(1), engine on device
+tests/v5/feature/sft/test_alignment.py                  # accel(1)
+tests/v5/feature/sft/test_distributed.py                # torchrun, megatron arm
+tests/v5/feature/sft/test_eval_sampler.py               # torchrun + engine placement
+tests/v5/feature/sft/test_task_types.py                 # accel(2)
+tests/v5/test_s0_infra.py                               # torchrun runners, bf16 Accelerator
+tests/v5/webui/test_ray_e2e.py                          # accel(1)

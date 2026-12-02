@@ -27,7 +27,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [master, "release/**"]
+    branches: [main, "release/**"]
   schedule:
     - cron: "0 18 * * *"   # 02:00 Beijing, daily full suite
     - cron: "0 18 * * 0"   # Sunday 02:00 Beijing: also the weekly compatibility matrix
@@ -42,8 +42,9 @@ concurrency:
 
 env:
   # swift/dev imports twinkle, which no requirements file declares; pin the ref instead of
-  # relying on whatever copy happens to be installed on a runner.
-  TWINKLE_REF: master
+  # relying on whatever copy happens to be installed on a runner. twinkle's trunk is `main`
+  # (there is no `master` branch -- naming it here failed the checkout step outright).
+  TWINKLE_REF: main
   MODELSCOPE_ENVIRONMENT: ci
   MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
   GPUS_PER_SLOT: 2
@@ -97,7 +98,10 @@ jobs:
       # tree imports it -- 54 files assign CUDA_VISIBLE_DEVICES at import time.
       # SWIFT_UT_STRICT_SKIP (tests/v5/conftest.py) fails the PR tier on any whole-file or
       # model-not-available skip: a case that silently skipped is a case the PR was not tested for.
-      - run: pytest ${{ github.event_name == 'schedule' && '' || 'tests/v5 -m "not slow"' }}
+      # ci_pytest.sh applies the legacy-GPU exclusions (.github/ci_legacy_ignore.txt) when the
+      # box has no bf16 matmul (V100); on a modern box it is a plain pytest passthrough. The
+      # exclusions are --ignore, so nothing is collected and STRICT_SKIP sees no new skips.
+      - run: .github/ci_pytest.sh ${{ github.event_name == 'schedule' && '' || 'tests/v5 -m "not slow"' }}
         env:
           SWIFT_UT_STRICT_SKIP: ${{ github.event_name == 'schedule' && '' || '1' }}
       # The container is root, the runner is not: leave the workspace deletable or the next run
@@ -112,8 +116,8 @@ jobs:
   #   oldest: transformers~=5.8.0 peft~=0.11.0 accelerate==1.14.0 megatron-core~=0.18.0
   #           mcore-bridge==1.6.5, twinkle at vars.CI_TWINKLE_OLDEST_REF (repo variable -- the
   #           oldest twinkle ref dev claims to support; unset => the job fails loudly, not silently
-  #           tests master twice).
-  #   latest: -U within the declared upper bounds, twinkle at master.
+  #           tests the trunk twice).
+  #   latest: -U within the declared upper bounds, twinkle at main.
   compat:
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 18 * * 0'
     strategy:
@@ -134,7 +138,7 @@ jobs:
             test -n "${{ vars.CI_TWINKLE_OLDEST_REF }}" || { echo 'set repo variable CI_TWINKLE_OLDEST_REF to the oldest supported twinkle ref'; exit 1; }
             echo "TWINKLE_REF=${{ vars.CI_TWINKLE_OLDEST_REF }}" >> "$GITHUB_ENV"
           else
-            echo "TWINKLE_REF=master" >> "$GITHUB_ENV"
+            echo "TWINKLE_REF=main" >> "$GITHUB_ENV"
           fi
       - uses: actions/checkout@v4
         with:
