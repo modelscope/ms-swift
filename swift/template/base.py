@@ -950,21 +950,21 @@ class Template(ProcessorMixin):
         return img_path
 
     def _text_content_tokens(self, text: str) -> Optional[List[int]]:
-        """Content text with the family's markers kept as ordinary characters, or None to tokenize as usual."""
+        """Content text encoded as ordinary BPE, or None to tokenize as usual.
+
+        Matches the official renderers that pass `allow_special=False`: the whole text is encoded once with
+        special tokens disallowed, so markers merge with the surrounding text instead of becoming control ids.
+        """
         markers = getattr(self.template_meta, 'text_tokens', None)
         if not markers or not any(marker in text for marker in markers):
             return None
-        pattern = '|'.join(re.escape(marker) for marker in sorted(markers, key=len, reverse=True))
-        res: List[int] = []
-        for piece in re.split(f'({pattern})', text):
-            if not piece:
-                continue
-            if piece in markers:
-                for char in piece:
-                    res.extend(self._tokenize(char))
-            else:
-                res.extend(self._tokenize(piece))
-        return res
+        bpe = getattr(self.tokenizer, 'model', None)
+        if bpe is not None and hasattr(bpe, 'encode'):
+            try:
+                return list(bpe.encode(text, disallowed_special=()))
+            except TypeError:
+                pass
+        return self._tokenize(text, split_special_tokens=True)
 
     def _concat_context_list(
             self,

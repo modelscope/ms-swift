@@ -449,7 +449,7 @@ class KimiK3TemplateMeta(TemplateMeta):
         default_factory=lambda: ['<|open|>message {{SYSTEM}}<|close|>message<|sep|><|end_of_msg|>'])
     default_system: Optional[str] = None
     # `encoding_k3.py` encodes structural markers with `allow_special=True` and user/tool text with
-    # `allow_special=False`: keep these markers as ordinary text when they appear in content.
+    # `allow_special=False`. Only these markers are listed: they are the ones a content string can carry.
     text_tokens: List[str] = field(default_factory=lambda: ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>'])
 
 
