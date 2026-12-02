@@ -78,6 +78,7 @@
 - streaming: 流式读取并处理数据集，默认False。（流式数据集的随机并不彻底，可能导致loss波动剧烈。）
   - 注意：需要额外设置`--max_steps`，因为流式数据集无法获得其长度。你可以通过设置`--save_strategy epoch`并设置较大的max_steps来实现与`--num_train_epochs`等效的训练。或者，你也可以设置`max_epochs`确保训练到对应epochs时退出训练，并对权重进行验证和保存。
   - 注意：流式数据集可以跳过预处理等待，将预处理时间与训练时间重叠。流式数据集的预处理只在rank0上进行，并通过数据分发的方式同步到其他进程，**其通常效率不如非流式数据集采用的数据分片读取方式**。当训练的world_size较大时，预处理和数据分发将成为训练瓶颈。
+  - `s3://` / `oss://` 数据集会直接从对象存储流式读取（jsonl / json / parquet 文件、通配路径，或只含其中一种格式的目录），不会先下载到本地。单节点多卡时，由 local rank 0 读取一次数据流，再把每个全局 batch 中属于各 rank 的部分分发给本节点的其他 rank，远程流量不随每节点的卡数增长（设置 `TWINKLE_STREAMING_NODE_READER=0` 可改回每个 rank 各自读取）。从 S3 读取 jsonl / json 时默认使用 8 MiB 的 s3fs 块，下载量约为文件大小（s3fs 默认的 50 MiB 预读会重复下载，约为文件的 4.5 倍），可通过 `FSSPEC_S3='{"default_block_size": ...}'` 修改；文件数建议不少于 `dataloader_num_workers`。
 - interleave_prob: 默认值为 None。在组合多个数据集时，默认使用datasets库的 `concatenate_datasets` 函数；如果设置了该参数，则会使用 `interleave_datasets` 函数。该参数通常用于流式数据集的组合，并会作为参数传入 `interleave_datasets` 函数中。该参数不对`--val_dataset`生效。
 - stopping_strategy: 可选为"first_exhausted", "all_exhausted"，默认为"first_exhausted"。传入`interleave_datasets`函数中。该参数不对`--val_dataset`生效。
 - shuffle_buffer_size: 该参数用于指定**流式数据集**的随机buffer大小，默认为1000。该参数只在`dataset_shuffle`设置为true时有效。
@@ -286,6 +287,15 @@ ENV:
 - 🔥eval_steps: 默认为None，如果存在评估数据集，则跟随`save_steps`的策略。
 - eval_on_start: 是否在训练前执行一次评估步骤，以确保验证步骤能正常工作。默认为False。
 - 🔥save_total_limit: 最多保存的checkpoint数，会将过期的checkpoint进行删除。默认为None，保存所有的checkpoint。若设置为2，则保存best checkpoint和last checkpoint。
+- storage_region: `s3://` 路径（模型、adapter、数据集、`output_dir`、`resume_from_checkpoint`）所在 bucket 的区域，例如 `ap-northeast-1`。默认为`None`。优先级高于 `FSSPEC_S3` 和 `AWS_DEFAULT_REGION`；三者都没设置时，访问 `us-east-1` 以外的 bucket 会报 `Forbidden`。
+  - 凭证走 AWS 默认凭证链（环境变量、`~/.aws`、Web Identity、容器凭证、实例角色）。多进程同时访问 S3 时，建议设置 `AWS_METADATA_SERVICE_TIMEOUT=5` 和 `AWS_METADATA_SERVICE_NUM_ATTEMPTS=5`，避免从实例角色取凭证超时；在 EC2 上的容器里运行时，需要把 IMDSv2 的跳数限制调到 2。
+  - 传输调优（环境变量）：`TWINKLE_STORAGE_MAX_FILES`（同时传输的文件数，默认 16）、`TWINKLE_STORAGE_MAX_CONCURRENCY`（单个大文件内并发的分片/范围数，默认 10）、`TWINKLE_STORAGE_CHUNKSIZE`（大文件下载的范围大小，默认 32 MiB）、`TWINKLE_REMOTE_STAGING_DIR`（远程保存的本地暂存目录，默认 `$TWINKLE_REMOTE_CACHE_DIR/staging`，否则为系统临时目录；需要能放下两个 checkpoint。每个进程第一次远程保存前，会删除崩溃的保存遗留下的暂存目录：判断依据是该目录的属主锁已无进程持有，所以不会误删同一台机器上其他仍在运行的任务的目录；暂存目录需要在本地盘上，NFS 上的文件锁不可靠）。
+  - 本地缓存：从对象存储读取的模型、checkpoint、数据集文件缓存在 `TWINKLE_REMOTE_CACHE_DIR`（默认 `~/.cache/twinkle-remote-cache`），按 URL 分目录。设置 `TWINKLE_REMOTE_CACHE_MAX_GB` 后，下载前若缓存会超出上限，按最近使用时间淘汰最久未用的目录；正在被某个进程使用的目录（例如已加载其权重的训练任务）、远程 `output_dir` 的运行日志目录和本次要读取的目录不会被淘汰；剩下的都在使用中时继续下载并打警告。默认不限制。
+- remote_save_total_limit: `output_dir` 为 `oss://` / `s3://` 时，bucket 中最多保留的完整 checkpoint 数。默认为`None`，即使用 `save_total_limit`。设为 `-1` 时保留全部 checkpoint。远程模式下本地不保留 checkpoint 副本。`output_dir` 为本地路径时忽略。
+- storage_options: 传给 fsspec 文件系统（以及 HF datasets 流式读取）的额外参数，JSON 格式，例如 `'{"client_kwargs": {"endpoint_url": "http://minio:9000"}, "max_concurrency": 16}'`，可用于 S3 兼容存储或调整传输参数。默认为`None`。`client_kwargs` 与 `FSSPEC_S3` 中的按键合并；`storage_region` 优先于其中的 `region_name`。
+- upload_mode: `output_dir` 为 `oss://` / `s3://` 时生效。`'sync'`（默认）在保存过程中上传，训练需要等待；`'background'` 先把 checkpoint 写到本地，立即回到训练，再在后台上传。checkpoint 在下一次保存或训练结束时封存（写入完成标记、执行轮转），封存之前续训不会选中它。`'memory'` 与 `'background'` 相同，但 checkpoint 暂存在内存（tmpfs，`TWINKLE_MEMORY_STAGING_DIR`，默认 `/dev/shm/twinkle-staging`）而不是本地盘，全程不落盘；tmpfs 需要能放下本节点的两个 checkpoint（一个正在上传、一个正在写入），容器内需要足够大的 `/dev/shm`（`--ipc=host` 或 `--shm-size`）。最后一个 checkpoint 总是同步上传（`'memory'` 模式下仍从内存上传）。与 `push_to_hub` 同时使用时，`'background'` / `'memory'` 要求 `hub_strategy=end`。`output_dir` 为本地路径时忽略。
+- optimizer_format: 仅 FSDP2（`--fsdp`）。`'full'`（默认）在 rank 0 上汇总优化器状态，写成一个 `optimizer.pt`；`'dcp'` 由各 rank 并行写自己的分片（PyTorch Distributed Checkpoint，`optimizer_dcp/`），省去 rank 0 的汇总。续训会自动识别两种格式，已有 checkpoint 不受影响；`'dcp'` 格式的 checkpoint 需要本版本及以后才能续训。
+- remote_direct_io: 仅 Megatron 后端、仅 `s3://`。通过 NVIDIA Multi-Storage Client（`pip install "multi-storage-client[boto3]"`）把分布式 checkpoint 分片（`iter_*/`）直接写入 bucket，续训时也直接从 bucket 读取，每个 rank 只读自己需要的字节范围，分片全程不落盘。HF 格式权重和小文件仍按 `upload_mode` 处理。默认为`False`。4× T4 实测：直写保存的阻塞时间比 `upload_mode=memory` 长（36 GiB checkpoint 为 64 秒对 28 秒）；2 节点直读续训时每节点下载量约减半（8.6 GB 对 13.1 GB），本地盘只占 4 GB（原为 13 GB），但耗时 73 秒（原为 56 秒）。适合本地盘受限的场景，不是为了提速。与该选项无关：从对象存储续训时不再下载 HF 格式权重（模型从分片恢复），只加载权重时也不再下载分片。
 - max_steps: 最大训练的steps数。在数据集为流式时需要被设置。默认为-1。
 - 🔥warmup_ratio: 默认为0.。
 - save_on_each_node: 在每一个节点都进行权重保存。默认为False。该参数在多机训练时需要被考虑。

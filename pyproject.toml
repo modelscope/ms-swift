@@ -27,7 +27,8 @@ dependencies = [
     "aiohttp",
     "binpacking",
     "dacite",
-    "datasets>=4.0,<4.8.5",
+    # >=4.2: parquet streaming takes fragment_scan_options (S3 range pre-buffering)
+    "datasets>=4.2,<4.8.5",
     "einops",
     "fastapi",
     "huggingface_hub",
@@ -63,7 +64,8 @@ dependencies = [
 
 [project.optional-dependencies]
 # megatron is CUDA-bound and therefore not part of all; transformer-engine stays opt-in (install_all.sh).
-megatron = ["mcore-bridge>=1.6.5", "megatron-core>=0.18,<0.21", "peft>=0.15,<0.23"]
+# nvidia-resiliency-ext: Megatron-Core 0.20 moved async checkpointing there (--async_save)
+megatron = ["mcore-bridge>=1.6.5", "megatron-core>=0.18,<0.21", "peft>=0.15,<0.23", "nvidia-resiliency-ext>=0.7"]
 eval = ["evalscope>=1.0.0", "evalscope[opencompass]", "evalscope[vlmeval]"]
 # Installing an extra always brings the base dependencies, so all only adds eval.
 all = ["evalscope>=1.0.0", "evalscope[opencompass]", "evalscope[vlmeval]"]

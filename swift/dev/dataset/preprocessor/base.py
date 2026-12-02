@@ -16,6 +16,8 @@ from .._diagnostics import note_row_error
 __all__ = ["MessagesRepairPreprocessor", "Preprocessor"]
 
 logger = get_logger()
+# Per-class count of preprocessing passes, used as the cross-rank lock key (see ``__call__``).
+_PREPROCESS_CALLS: Dict[str, int] = {}
 
 
 class Preprocessor:
@@ -166,7 +168,13 @@ class Preprocessor:
         else:
             map_kwargs["batch_size"] = batch_size if batch_size is not None else 16
 
-        lock_key = f'dataset_preprocess/{getattr(dataset, "_fingerprint", "unknown")}/{type(self).__name__}'
+        # The key must be identical on every rank and name this dataset. ``_fingerprint`` is not
+        # rank-invariant: for local files it folds in the file mtime, so nodes holding their own copy of
+        # the same data (or an S3 dataset each node downloaded) disagree, and node masters wait forever on
+        # a flag rank 0 never sets. A map-style dataset gets a digest of what it holds (row count, schema,
+        # first and last row), the same on every node. A stream cannot be indexed, so it falls back to
+        # the per-class pass count, which relies on every rank running the same pipeline.
+        lock_key = f'dataset_preprocess/{type(self).__name__}/{self._rank_invariant_key(dataset)}'
         with self.pin_features(), self.serialised(lock_key, sticky=True):
             mapped = dataset.map(
                 self.batched_preprocess,
@@ -290,6 +298,24 @@ class Preprocessor:
         return self.rows_to_batched(new_rows)
 
     @staticmethod
+    def _rank_invariant_key(dataset) -> str:
+        """A name for ``dataset`` that every rank on every node computes identically (see ``__call__``)."""
+        import hashlib
+
+        import json as _json
+
+        if isinstance(dataset, HfDataset):
+            digest = hashlib.sha1()
+            digest.update(f'{len(dataset)}|{_json.dumps(dataset.features.to_dict(), sort_keys=True)}'.encode())
+            for index in sorted({0, len(dataset) - 1} if len(dataset) else ()):
+                digest.update(_json.dumps(dataset[index], sort_keys=True, default=str).encode())
+            return digest.hexdigest()[:16]
+        name = 'stream'
+        call_index = _PREPROCESS_CALLS.get(name, 0)
+        _PREPROCESS_CALLS[name] = call_index + 1
+        return f'{name}-{call_index}'
+
+    @staticmethod
     def serialised(key: str = "dataset_preprocess", sticky: bool = False):
         """Let one rank run the pass and write its cache first, then the rest read it.
 
@@ -320,7 +346,8 @@ class Preprocessor:
         """An :class:`IterableDataset` may not know its columns yet; force them so ``map`` can run."""
         if dataset.features is None:
             assert isinstance(dataset, HfIterableDataset)
-            dataset = dataset._resolve_features()
+            from ..storage.formats import resolve_features_shared
+            dataset = resolve_features_shared(dataset)
         return dataset
 
     @staticmethod

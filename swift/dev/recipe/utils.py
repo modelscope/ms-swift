@@ -191,6 +191,11 @@ class SaveKnobs(NamedTuple):
     save_total_limit: Optional[int]
     #: Offloads the staged file I/O to a background writer; the final save is always synchronous.
     async_save: bool
+    #: Remote output_dir: completed checkpoints kept in the bucket (None -> save_total_limit, -1 -> all).
+    remote_save_total_limit: Optional[int]
+    #: Remote output_dir: 'background' uploads after the local write without blocking training;
+    #: 'memory' does the same from a RAM staging dir.
+    upload_mode: str
     #: output_dir/initial_model for a base-modifying LoRA init (pissa ...), else None.
     initial_adapter_dir: Optional[str]
     #: Uploads one checkpoint dir to the hub (None when pushing is off); 'end' defers to the final.
@@ -200,6 +205,10 @@ class SaveKnobs(NamedTuple):
     #: the local-dir branches (converted adapter, hub push, async writer) are all off. Derived
     #: from DistributedConfig.mode -- backend identity is read off the config, never the model.
     remote: bool = False
+    #: Megatron: dist-checkpoint shards written in place on s3:// (CheckpointConfig.remote_direct_io).
+    mcore_direct_io: bool = False
+    #: FSDP2: 'dcp' writes the optimizer as per-rank shards (CheckpointConfig.optimizer_format).
+    optimizer_format: str = 'full'
 
 
 def build_save_knobs(
@@ -220,10 +229,14 @@ def build_save_knobs(
         max_shard_size=ckpt.max_shard_size if ckpt else "5GB",
         save_total_limit=ckpt.save_total_limit if ckpt else None,
         async_save=bool(ckpt and ckpt.async_save),
+        remote_save_total_limit=ckpt.remote_save_total_limit if ckpt else None,
+        upload_mode=ckpt.upload_mode if ckpt else 'sync',
         initial_adapter_dir=initial_adapter_dir(tuner_config, distributed_config, output_dir),
         hub_pusher=build_hub_pusher(ckpt, dataset_config),
         hub_strategy=ckpt.hub_strategy if ckpt else "every_save",
         remote=distributed_config.mode == "remote",
+        mcore_direct_io=bool(ckpt and ckpt.remote_direct_io),
+        optimizer_format=ckpt.optimizer_format if ckpt else "full",
     )
 
 
@@ -549,6 +562,13 @@ def save_training_step(
         safe_serialization=knobs.safe_serialization,
         max_shard_size=knobs.max_shard_size,
         save_total_limit=knobs.save_total_limit,
+        remote_save_total_limit=knobs.remote_save_total_limit,
+        # The final save uploads synchronously, like it writes synchronously; 'memory' keeps its RAM
+        # staging either way.
+        upload_mode='sync' if is_final else ('background' if knobs.upload_mode == 'memory' else knobs.upload_mode),
+        staging='memory' if knobs.upload_mode == 'memory' else 'disk',
+        mcore_direct_io=knobs.mcore_direct_io,
+        optimizer_format=knobs.optimizer_format,
         # dev's CheckpointSaver gate: the final save is synchronous, every earlier one may hand its
         # file I/O to the background writer (async_save x save_total_limit is rejected upstream).
         async_save=knobs.async_save and not is_final,
@@ -607,6 +627,8 @@ def _restore_training(
             no_load_rng=checkpoint_config.no_load_rng,
             data_parallel_random_init=bool(megatron_config and megatron_config.data_parallel_random_init),
         )
+        if checkpoint_config.remote_direct_io:
+            resume_kwargs["mcore_direct_io"] = True
     adapter_name = "default" if has_adapter(tuner_config) else None
     if adapter_name is not None:
         resume_kwargs["adapter_name"] = adapter_name
@@ -2628,6 +2650,11 @@ def save_training_checkpoint(
     save_total_limit: Optional[int] = None,
     async_save: bool = False,
     requantize_source: Optional[str] = None,
+    remote_save_total_limit: Optional[int] = None,
+    upload_mode: str = "sync",
+    staging: str = "disk",
+    mcore_direct_io: bool = False,
+    optimizer_format: str = "full",
 ) -> str:
     """Save one trainable model, then retain only the newest numbered/final checkpoints."""
     kwargs = {
@@ -2636,6 +2663,11 @@ def save_training_checkpoint(
         "safe_serialization": safe_serialization,
         "max_shard_size": max_shard_size,
         "save_total_limit": save_total_limit,
+        "remote_save_total_limit": remote_save_total_limit,
+        "upload_mode": upload_mode,
+        "staging": staging,
+        **({"mcore_direct_io": True} if mcore_direct_io else {}),
+        **({"optimizer_format": optimizer_format} if optimizer_format != "full" else {}),
         # TransformersModel accepts extra save kwargs; MegatronModel consumes this one.
         "no_save_rng": no_save_rng,
         "async_save": async_save,
@@ -2983,13 +3015,15 @@ def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optio
 
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
     """Flush asynchronous writes before the optional synchronous final checkpoint."""
+    # Join (and seal) every background write/upload even when no final checkpoint is written:
+    # otherwise the last async_save / upload_mode='background' checkpoint would never get its
+    # completion markers. The final save is synchronous, and its args.json must land after every
+    # earlier checkpoint's background write finished. The remote handle has no background writer
+    # (each client save blocks to the terminal state), so the wait is a no-op there.
+    wait_async = getattr(model, "wait_async_saves", None)
+    if callable(wait_async):
+        wait_async()
     if enabled:
-        # The final save is synchronous, and its args.json must land after every earlier
-        # checkpoint's background write finished. The remote handle has no background writer
-        # (each client save blocks to the terminal state), so the wait is a no-op there.
-        wait_async = getattr(model, "wait_async_saves", None)
-        if callable(wait_async):
-            wait_async()
         return save("checkpoint-final", is_final=True)
     return None
 

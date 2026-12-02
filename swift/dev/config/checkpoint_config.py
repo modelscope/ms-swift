@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Any, Dict, Literal, Optional
 
 
 @dataclass
@@ -46,6 +46,28 @@ class CheckpointConfig:
     # Background write after a frozen CPU staging snapshot; completion markers land post-write.
     # Incompatible with save_total_limit.
     async_save: bool = False
+
+    # === Object storage (oss:// / s3:// output_dir, resume, model, dataset) ===
+    # S3 bucket region; overrides FSSPEC_S3 / AWS_DEFAULT_REGION. Needed for buckets outside us-east-1
+    # when the environment does not configure one.
+    storage_region: Optional[str] = None
+    # Extra fsspec filesystem options as JSON, e.g. '{"endpoint_url": "...", "max_concurrency": 16}'
+    # (S3-compatible stores, transfer tuning). client_kwargs merge with FSSPEC_S3; storage_region wins.
+    storage_options: Optional[Dict[str, Any]] = None
+    # Remote output_dir only: how many completed checkpoints to keep in the bucket (-1 keeps all).
+    # None falls back to save_total_limit. A remote run keeps no local checkpoint copies.
+    remote_save_total_limit: Optional[int] = None
+    # Remote output_dir only: 'sync' uploads inside the save (training waits); 'background' writes the
+    # checkpoint locally, returns to training, and uploads in the background (sealed at the next save);
+    # 'memory' is 'background' staged in RAM (tmpfs, TWINKLE_MEMORY_STAGING_DIR) so nothing touches disk.
+    upload_mode: Literal['sync', 'background', 'memory'] = 'sync'
+    # Megatron backend, s3:// only: write and resume the dist-checkpoint shards (iter_*/) in place
+    # through NVIDIA Multi-Storage Client (pip install "multi-storage-client[boto3]"), each rank
+    # reading only its byte ranges; the shards never touch local disk.
+    remote_direct_io: bool = False
+    # FSDP2 only: 'dcp' saves the optimizer as per-rank shards (torch.distributed.checkpoint, optimizer_dcp/)
+    # written in parallel, instead of gathering it on rank 0 into one optimizer.pt. Resume reads either.
+    optimizer_format: Literal['full', 'dcp'] = 'full'
     # The runtime always emits HF-format safetensors on both backends; False is rejected.
     save_safetensors: bool = True
 
