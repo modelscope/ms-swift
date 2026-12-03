@@ -135,6 +135,7 @@ def build_critic(
     # policy's portable id too (repointing it at the resolved snapshot dir would match no family).
     value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
     value_config.task_type, value_config.num_labels = "seq_cls", 1
+    value_dist = configs.distributed
     if configs.distributed.mode == "remote":
         from peft import LoraConfig
 
@@ -153,9 +154,20 @@ def build_critic(
         )
         configure_remote_processor(value, configs.template, value_config, configs.distributed)
     else:
+        # The critic owns its DeviceGroup (sized by critic_parallel_spec; None = single rank), so it
+        # builds with its OWN placement, not the policy's: the policy's nproc/parallel layout would
+        # hand a world-1 critic a dp=N mesh, and MegatronOptimizerGroup would then dist.new_group
+        # ranks outside the critic's process group ("new group's world size should be less or equal").
+        # Complements auxiliary_mesh's single-rank default (the MESH side): this is the CONFIG side,
+        # which build_model reads for nproc_per_node/parallel_spec. Keep the run's training knobs
+        # (distributed optimizer / overlap / recompute) -- the critic trains too.
+        critic_world = device_mesh.world_size if device_mesh is not None else 1
+        value_dist = copy.copy(configs.distributed)
+        value_dist.nproc_per_node = critic_world
+        value_dist.parallel_spec = rl.critic_parallel_spec or f"dp{critic_world}"
         value = build_model(
             value_config,
-            configs.distributed,
+            value_dist,
             configs.train,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
@@ -165,7 +177,7 @@ def build_critic(
             torch_dtype="float32",
         )
         value.set_processor(
-            InputProcessor, **input_processor_kwargs(template, configs.template, configs.distributed, value_config)
+            InputProcessor, **input_processor_kwargs(template, configs.template, value_dist, value_config)
         )
         value.set_template(template)
     configure_ppo_value_loss(value, rl)
@@ -173,7 +185,7 @@ def build_critic(
         value,
         configs.train,
         num_training_steps=max_steps,
-        distributed_config=configs.distributed,
+        distributed_config=value_dist,
         tuner_config=None,
         plugin_config=None,
     )
