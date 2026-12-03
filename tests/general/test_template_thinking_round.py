@@ -180,7 +180,8 @@ class TestThinkingPolicyUnits(unittest.TestCase):
             'qwen3_5': ([1, 3, 5], [5]),
             'qwen3': ([5], [5]),
             'deepseek_v3_1': ([1, 5], [5]),
-            'gemma4': ([1, 5], [5]),
+            # the jinja renders training turns bare; the empty channel belongs to the response prefix
+            'gemma4': ([], []),
             'minicpm5_2b': ([1, 3, 5], [1, 3, 5]),
             'minicpmv4_6': ([5], [5]),
             'minicpmv4_7': ([1, 3, 5], [5]),

@@ -688,6 +688,11 @@ class Qwen3_5Template(Qwen3VLTemplate):
 
 
 class Qwen3_8Template(Qwen3_5Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn, history and tool-call turns included
+        return -1
+
     reasoning_effort_instructions = {
         'xhigh': ('Reasoning effort is set to xhigh. Please think carefully through the task, validate key '
                   'assumptions, consider plausible alternatives, and prioritize correctness, consistency, '
