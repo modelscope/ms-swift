@@ -116,6 +116,28 @@ class GmmFunction(torch.autograd.Function):
         return grad_input, grad_weight, None
 
 
+def npu_xing4_0_experts_forward(self, hidden_states: torch.Tensor, top_k_index: torch.Tensor,
+                                top_k_weights: torch.Tensor) -> torch.Tensor:
+    num_tokens, hidden_dim = hidden_states.shape
+    top_k = top_k_index.shape[-1]
+    expert_ids, order = torch.sort(top_k_index.reshape(-1))
+    permuted_states = hidden_states[order // top_k]
+    tokens_per_expert = torch.histc(
+        expert_ids.float(), bins=self.num_experts, min=0, max=self.num_experts - 1).to(torch.int64)
+
+    # Xing4 stores [E, 2I, H] / [E, H, I]; inferring the layout is ambiguous when H == 2I.
+    gate_up_weight = self.gate_up_proj.transpose(1, 2)
+    down_weight = self.down_proj.transpose(1, 2)
+    gate, up = GmmFunction.apply(permuted_states.to(gate_up_weight.dtype), gate_up_weight, tokens_per_expert).chunk(
+        2, dim=-1)
+    output = GmmFunction.apply((self.act_fn(gate) * up).to(down_weight.dtype), down_weight, tokens_per_expert)
+    # Preserve the router's FP32 weighting and accumulation before the final output cast.
+    output = output * top_k_weights.reshape(-1)[order, None]
+    inverse_order = torch.empty_like(order)
+    inverse_order[order] = torch.arange(order.numel(), device=hidden_states.device)
+    return output[inverse_order].view(num_tokens, top_k, hidden_dim).sum(dim=1).to(hidden_states.dtype)
+
+
 def _normalize_packed_expert_weights(module, input_dtype: torch.dtype, hidden_dim: int):
     gate_up_proj = module.gate_up_proj.to(input_dtype)
     down_proj = module.down_proj.to(input_dtype)
@@ -678,5 +700,19 @@ def apply_patch() -> None:
 
     for _group_name, module, patches, optional_patches in patch_groups:
         apply_patch_map(module, _build_patch_map(module, patches, optional_patches))
+
+    from ..models.xing4_0 import Xing4_0Experts
+
+    original_forward = Xing4_0Experts.forward
+
+    @wraps(original_forward)
+    def xing4_forward(self, hidden_states, *args, **kwargs):
+        # Preserve the original forward for expert-sharded configurations.
+        if (hidden_states.device.type == 'npu' and self.config._experts_implementation == 'grouped_mm'
+                and self.num_experts == self.config.n_routed_experts):
+            return npu_xing4_0_experts_forward(self, hidden_states, *args, **kwargs)
+        return original_forward(self, hidden_states, *args, **kwargs)
+
+    apply_patch_map(Xing4_0Experts, {'forward': xing4_forward})
 
     _APPLIED = True
