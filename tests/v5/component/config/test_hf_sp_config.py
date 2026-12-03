@@ -104,17 +104,17 @@ def test_sp_with_unwired_rl_type_is_rejected(rl_type):
         )
 
 
-def test_sp_with_ppo_is_rejected_for_the_critic_slicing_reason():
-    """PPO is singled out with its own message: the SP policy would slice_dp each forward at a
-    different data_world_size than the SP=1 value-head critic and starve the critic's ranks."""
-    with pytest.raises(ValueError, match="value-head critic"):
-        _validate(
-            rl_type="ppo",
-            **{
-                "template_config.sequence_parallel_size": 2,
-                "distributed_config.nproc_per_node": 2,
-            },
-        )
+def test_sp_with_ppo_is_accepted_because_the_critic_uses_its_own_mesh():
+    """PPO no longer refuses SP: the critic forwards the whole batch through its own mesh and the
+    per-sample values line up with the policy's by sample order, whatever either data_world_size is.
+    Pinned as accepted so re-adding the refusal is a visible decision, not a silent one."""
+    _validate(
+        rl_type="ppo",
+        **{
+            "template_config.sequence_parallel_size": 2,
+            "distributed_config.nproc_per_node": 2,
+        },
+    )
 
 
 @pytest.mark.parametrize("rl_type", ["dpo", "grpo", "rft"])
@@ -168,14 +168,15 @@ def test_wired_rl_fsdp_sp_is_accepted(rl_type):
     })
 
 
-def test_rft_fsdp_sp_is_rejected():
-    with pytest.raises(NotImplementedError, match="fsdp"):
-        _validate(rl_type="rft", **{
-            "template_config.sequence_parallel_size": 2,
-            "distributed_config.mode": "ray",
-            "distributed_config.nproc_per_node": 2,
-            "distributed_config.fsdp": "full_shard",
-        })
+def test_rft_fsdp_sp_is_accepted_because_they_are_two_mesh_dimensions():
+    """FSDP and Ulysses compose as fsdp_size x ulysses_size (build_dp_mesh); rft builds that same
+    mesh, so the former refusal was stale."""
+    _validate(rl_type="rft", **{
+        "template_config.sequence_parallel_size": 2,
+        "distributed_config.mode": "ray",
+        "distributed_config.nproc_per_node": 2,
+        "distributed_config.fsdp": "full_shard",
+    })
 
 
 def test_sp_with_left_padding_is_rejected():
