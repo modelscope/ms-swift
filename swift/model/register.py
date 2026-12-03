@@ -214,6 +214,9 @@ class ModelLoader(BaseModelLoader):
             model_kwargs['dtype'] = self.torch_dtype
         else:
             model_kwargs['torch_dtype'] = self.torch_dtype
+        if version.parse(transformers.__version__) >= version.parse('5.25'):
+            # TODO: remove it when modelscope_hub release
+            model_kwargs['use_kernels'] = False
         _patch_awq_compat(model_info)
 
     def _postprocess_config(self, config):

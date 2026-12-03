@@ -107,11 +107,15 @@ class Gemma3VisionTemplate(Gemma3Template):
     @staticmethod
     def _get_images_kwargs(processor) -> Dict[str, Any]:
         # transformers>=5.23 moves the processing defaults from ProcessorKwargs._defaults onto the processor class.
+        # transformers>=5.25 exposes an empty Gemma3ProcessorKwargs._defaults and removes it in 5.29.
         processor_kwargs = getattr(processor, 'images_kwargs', None)
         if processor_kwargs is not None:
             return processor_kwargs
-        from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
-        return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+        try:
+            from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
+            return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+        except (ImportError, AttributeError):
+            return {}
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
