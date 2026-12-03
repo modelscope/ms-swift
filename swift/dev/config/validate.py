@@ -1522,7 +1522,8 @@ def _check_score_centering(
     train_config: "TrainConfig",
     rollout_config: Optional["RolloutConfig"],
 ) -> None:
-    """The centering term reads full training logits plus sampler top-k heads; GPG only."""
+    """The centering term reads full training logits plus sampler top-k heads (vLLM and SGLang both
+    return them); GPG only."""
     if not cfg.score_centering:
         return
     from inspect import signature
@@ -1536,12 +1537,11 @@ def _check_score_centering(
         raise ValueError("score_centering does not compose with rollout importance sampling.")
     if not 1 <= cfg.score_centering_top_k <= 20:
         raise ValueError(
-            f"score_centering_top_k must be in [1, 20] (vLLM max_logprobs default), got {cfg.score_centering_top_k}."
+            f"score_centering_top_k must be in [1, 20] (the samplers' max_logprobs default), "
+            f"got {cfg.score_centering_top_k}."
         )
     if train_config.use_liger_kernel:
         raise ValueError("score_centering needs full-vocabulary logits; disable use_liger_kernel.")
-    if rollout_config is not None and rollout_config.rollout_sampler != "vllm":
-        raise ValueError("score_centering requires the vLLM sampler for top-k logprobs.")
     if "score_centering" not in signature(GRPOLoss.__init__).parameters:
         raise NotImplementedError(
             "This Twinkle build lacks GRPOLoss(score_centering=...) and the rollout "
@@ -3449,8 +3449,6 @@ def _check_sp_hf_feasibility(
     distributed_config: "DistributedConfig",
     is_megatron: bool,
     sp: int,
-    *,
-    allow_fsdp: bool = False,
 ) -> None:
     """Backend/layout feasibility guards shared by the SFT (local) and RL (ray) SP paths.
 
@@ -3466,12 +3464,8 @@ def _check_sp_hf_feasibility(
             "instead, or switch DistributedConfig.backend."
         )
 
-    if distributed_config.fsdp and not allow_fsdp:
-        raise NotImplementedError(
-            f"sequence_parallel_size={sp} with DistributedConfig.fsdp is not supported yet: "
-            "this recipe has not wired an FSDP x Ulysses mesh. Use DDP/accelerate "
-            "(the default strategy), or set sequence_parallel_size=1."
-        )
+    # FSDP and Ulysses are two mesh dimensions (fsdp_size x ulysses_size, see build_dp_mesh) and
+    # compose without a guard here.
 
     # Legacy asserts this at collate time (swift/template/base.py); dev fails fast at validation.
     if template_config.padding_side != "right":
@@ -3508,15 +3502,9 @@ def _check_rl_sequence_parallel(
         return
     sp = template_config.sequence_parallel_size
     rl_type = getattr(rl_config, "rl_type", None)
-    from .process import normalize_advantage_estimator
-
-    normalize_advantage_estimator(rl_config)
-    if rl_config.advantage_estimator == "gae":
-        raise ValueError(
-            f"The value-head critic does not support sequence_parallel_size={sp}: "
-            "an SP policy and an SP=1 critic would have different data_world_size. "
-            "Set sequence_parallel_size=1 for estimators that require the critic."
-        )
+    # No critic guard: the critic forwards the same whole batch through its own mesh and the
+    # collected per-sample values align with the policy's by sample order, whatever either
+    # data_world_size is.
     if rl_type not in _RL_SP_WIRED_TYPES:
         raise ValueError(
             f"rl_type={rl_type!r} does not support sequence_parallel_size={sp} on the dev path: "
@@ -3531,7 +3519,6 @@ def _check_rl_sequence_parallel(
         distributed_config,
         is_megatron,
         sp,
-        allow_fsdp=rl_type in POLICY_RL_TYPES or rl_type == "dpo",
     )
     nproc = distributed_config.nproc_per_node
     if nproc is None or nproc < 2:
@@ -3566,7 +3553,7 @@ def _check_hf_sequence_parallel(
         return
 
     _check_sp_hf_feasibility(
-        model_config, template_config, dataset_config, distributed_config, is_megatron, sp, allow_fsdp=True
+        model_config, template_config, dataset_config, distributed_config, is_megatron, sp
     )
 
     if distributed_config.mode != "local":

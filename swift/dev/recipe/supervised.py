@@ -211,6 +211,10 @@ class _Evaluation:
         self.manual_gc, self.manual_gc_eval = manual_gc, manual_gc_eval
         self.predict_with_generate = train_config.predict_with_generate
         self.eval_iters = train_config.eval_iters
+        # eval_strategy='no' means no evaluation at all, final pass included; a val dataset alone only
+        # makes the run eval-CAPABLE. process_configs has already settled the value ('no' when there is
+        # nothing to evaluate, else the save cadence), so it is read as is.
+        self.eval_enabled = train_config.eval_strategy != "no"
         self.metric_for_best_model = train_config.metric_for_best_model
         self.greater_is_better = greater_is_better
         # Tasks whose forward output is not one row per record: decision's labels/decision_meta
@@ -233,8 +237,10 @@ class _Evaluation:
         self.best_step, self.best_ckpt, self.warned_eval_dp = 0, None, False
 
     def eval_capable(self) -> bool:
-        """Whether an eval path is wired: val-loss needs a dataloader, generative a sampler."""
-        return self.generative is not None if self.predict_with_generate else self.eval_dataloader is not None
+        """Whether an eval runs: eval_strategy is not 'no' and an eval path is wired (val-loss needs a
+        dataloader, generative a sampler)."""
+        return self.eval_enabled and (
+            self.generative is not None if self.predict_with_generate else self.eval_dataloader is not None)
 
     def evaluate(self) -> Optional[dict]:
         """Run one evaluation pass (val-loss or generative) and track the best checkpoint.

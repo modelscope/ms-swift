@@ -2153,7 +2153,7 @@ def _resolve_eval_steps(train_config: "TrainConfig", total_steps: int) -> Option
     'no' when the run has nothing to evaluate); 'epoch' maps to the per-epoch share of the budget,
     'steps' (or a bare ``--eval_steps``) to the configured interval.
     """
-    strategy = (train_config.eval_strategy or "").lower()
+    strategy = train_config.eval_strategy
     if strategy == "no":
         return None
     if strategy == "epoch":
