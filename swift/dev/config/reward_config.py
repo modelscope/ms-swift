@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Optional
 
+from .base import Config
+
 
 @dataclass
-class RewardConfig:
+class RewardConfig(Config):
     """The --orm/--prm reward channels, their models, and the rule plugins' hyperparameters.
 
     One shared surface for online RL (GRPO/PPO/RFT) and best-of-n synthesis, so neither business

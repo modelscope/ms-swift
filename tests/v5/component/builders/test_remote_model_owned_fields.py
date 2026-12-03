@@ -8,7 +8,7 @@ from swift.dev.builder import build_model
 from swift.dev.config import DistributedConfig, ModelConfig
 
 REFUSED = ['torch_dtype', 'max_model_len', 'new_special_tokens', 'init_strategy', 'attn_impl', 'rope_scaling']
-READ_BY_CLIENT = ['model', 'model_type', 'num_labels']
+READ_BY_CLIENT = ['model', 'model_type', 'num_labels', 'task_type', 'problem_type']
 
 
 @pytest.mark.parametrize('name', REFUSED)
@@ -36,12 +36,15 @@ def test_remote_mode_refuses_locally_owned_model_knobs(monkeypatch, name):
 @pytest.mark.parametrize('name', READ_BY_CLIENT)
 def test_remote_mode_reads_the_fields_it_declares(monkeypatch, name):
     """The consumed set is a declaration, not a hand-picked refusal list: an explicit field the client
-    itself reads (the served id, the family key of the readout head, num_labels) reaches the client
-    builder, and every ModelConfig field is either read or refused -- nothing is silently dropped.
+    itself reads (the served id, the family key of the readout head, the task type and problem type
+    that select the head and the loss, num_labels) reaches the client builder, and every ModelConfig
+    field is either read or refused -- nothing is silently dropped.
 
     Kills: a field added to ModelConfig outside both sets (the completeness assertion fails); a consumed
     name missing from the declaration (the second test refuses it). Reverse: add ``'attn_impl'`` to
-    ``_REMOTE_CLIENT_MODEL_FIELDS`` -> the refused ``attn_impl`` row goes red.
+    ``_REMOTE_CLIENT_MODEL_FIELDS`` -> the refused ``attn_impl`` row goes red; drop ``'task_type'``
+    -> the ``task_type`` row goes red and a remote seq_cls / reranker / decision run cannot name its
+    task (the head and the loss are both selected by it).
     """
     from swift.dev.builder.model import _REMOTE_CLIENT_MODEL_FIELDS
 

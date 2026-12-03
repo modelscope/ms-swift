@@ -304,16 +304,21 @@ class CheckpointConverter(BaseWeightTransform):
         apply_patch(None, MegatronDCPValidationPatch())
 
     def _conversion_mesh(self):
-        """DistributedConfig -> DeviceMesh; the launcher's WORLD_SIZE when the config is unset."""
+        """DistributedConfig -> DeviceMesh; the launcher's WORLD_SIZE unless a layout was requested.
+
+        process_configs derives nproc_per_node for every ray run, so the value being set says nothing
+        about the user's intent; whether nproc_per_node / parallel_spec was NAMED does (Config records
+        the fields its holder named, the parser the flags that were spelled).
+        """
         from swift.dev.builder.model import build_parallel_mesh
 
-        if self.distributed_config is not None and (self.distributed_config.parallel_spec
-                                                    or self.distributed_config.nproc_per_node is not None):
-            return build_parallel_mesh(self.distributed_config)
+        config = self.distributed_config
+        if config is not None and {'parallel_spec', 'nproc_per_node'} & set(getattr(config, '_explicit_fields', ())):
+            return build_parallel_mesh(config)
         from twinkle import DeviceMesh
 
-        # Direct CheckpointConverter use without a DistributedConfig: mirror the launcher's world size so
-        # the mesh cannot disagree with the process group _init_conversion_parallel just built.
+        # No layout requested: mirror the launcher's world size so the mesh cannot disagree with the
+        # process group _init_conversion_parallel just built.
         return DeviceMesh.from_sizes(world_size=int(os.environ.get('WORLD_SIZE', '1') or 1))
 
     def _resolved_task(self, source_args: Optional[Dict[str, Any]]) -> Tuple[str, Optional[int]]:

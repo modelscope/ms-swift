@@ -21,7 +21,9 @@ def main(spec: dict) -> None:
     template_config = TemplateConfig(**spec['template'])
     dataset_config = DatasetConfig(**spec['dataset'])
     train_config = TrainConfig(**spec['train'])
-    distributed_config = DistributedConfig(**spec['distributed'])
+    # This runner is launched under torchrun, so the training mode must be local; naming it in the
+    # constructor is what opts out of the training default (Config records the named fields).
+    distributed_config = DistributedConfig(mode='local', **spec['distributed'])
     checkpoint_config = CheckpointConfig()
     process_configs(model_config, template_config, dataset_config, train_config, distributed_config,
                     checkpoint_config)

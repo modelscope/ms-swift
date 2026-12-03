@@ -6,7 +6,7 @@
 # trainable value head over the reward model's base, clipped value loss). GAE (gamma / lam) turns the
 # critic's pre-update values into advantages; kl_coef is the per-token KL penalty against the frozen
 # reference; num_ppo_epochs replays each batch.
-# Run (online RL runs on Ray; the critic lives on the trainer cards):
+# Run (online RL runs on Ray; the critic gets its own single-card DeviceGroup):
 #   CUDA_VISIBLE_DEVICES=0,1,2 python examples/v5/rl/ppo/ppo.py
 # Convergence signal: train/total_reward climbing and the critic's explained_variance rising.
 import math
@@ -70,7 +70,8 @@ def build_configs() -> RecipeConfigs:
             cliprange=0.2, cliprange_value=0.2, gamma=1.0, lam=0.95, kl_coef=0.05,
             max_completion_length=512,
         ),
-        # The critic also lives on these cards under colocate, hence the lower memory share.
+        # The policy shares its cards with the sampler under colocate, hence the lower memory share;
+        # the critic plans its own single-card group (critic_parallel_spec sizes it).
         rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.4),
         # A reward MODEL id (not a rule): a frozen scorer on its own GPU group; the critic's value
         # head is initialized from this same base.
@@ -138,7 +139,7 @@ def main() -> None:
 
     temperature = float(resources.sampling_params.get('temperature', 1.0))
     batching = micro_batch_config_from(train)  # micro_batch_size + the dynamic-batching fields
-    companions = (critic, )  # the critic lives on the trainer cards: it rides every colocate handover
+    companions = ()  # the critic has its own GPU group: nothing on the trainer cards rides the handover
     lent = False
 
     def mark_lent() -> None:
@@ -146,12 +147,12 @@ def main() -> None:
         lent = True
 
     def sync() -> None:
-        # WEIGHT PUBLICATION: offload the critic, push the policy weights to the sampler; under
-        # colocate the sampler then takes the GPUs until reclaim().
+        # WEIGHT PUBLICATION: push the policy weights to the sampler; under colocate the sampler
+        # then takes the policy's GPUs until reclaim(). The critic keeps its own cards throughout.
         publish_policy(resources.engine, rollout, colocate=resources.colocate, companion_models=companions, on_lend=mark_lent)
 
     def reclaim() -> None:
-        # COLOCATE HANDOVER: sleep the sampler, reload the policy and the critic.
+        # COLOCATE HANDOVER: sleep the sampler, reload the policy.
         nonlocal lent
         if lent:
             reclaim_training_devices(model, resources.sampler, rollout, companion_models=companions)
@@ -207,6 +208,7 @@ def main() -> None:
                     critic.forward_backward(
                         inputs=copy_inputs(update), gradient_accumulation_steps=1, task='value',
                         micro_batch_size=batching['micro_batch_size'])
+                    critic.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
                     state.end_step(save=save)
                 sync()  # the next rollouts come from the updated policy
                 print(f'step {state.global_step}: reward={summary.get("reward_totals")}')

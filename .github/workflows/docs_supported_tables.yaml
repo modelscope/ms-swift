@@ -25,7 +25,7 @@ permissions:
 
 env:
   # swift/dev imports twinkle, which no requirements file declares; pin the ref like ci.yaml does.
-  TWINKLE_REF: master
+  TWINKLE_REF: main
 
 jobs:
   regenerate:

@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, List, Literal, Optional
 
+from .base import Config
+
 # The f-divergences DPO can stand in for the KL; validate derives its accepted set from this alias
 # via typing.get_args, so the static type and the validator cannot drift apart.
 F_DIVERGENCE_TYPE = Literal["reverse_kl", "forward_kl", "js_divergence", "alpha_divergence"]
@@ -25,7 +27,7 @@ STREAMING_RL_TYPES = POLICY_RL_TYPES | DISTILL_RL_TYPES
 
 
 @dataclass
-class RLConfig:
+class RLConfig(Config):
     """RLHF algorithm hyperparameters for all supported rl_type variants."""
 
     # === Core ===
@@ -40,6 +42,9 @@ class RLConfig:
     # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
     # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
     ref_parallel_spec: Optional[str] = None
+    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
+    # always plans its own group, whatever this is.
+    critic_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
     # Storage dtype of the online policy's parameters on the transformers backend. 'float32' keeps

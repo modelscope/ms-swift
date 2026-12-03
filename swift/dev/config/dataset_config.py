@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class DatasetConfig:
+class DatasetConfig(Config):
     """Dataset sources, caching, column mapping, packing, and dataloader settings."""
 
     # === Dataset Sources ===

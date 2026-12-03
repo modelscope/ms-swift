@@ -22,7 +22,7 @@ pip install 'ms-swift>=5.0.0'
 
 ### 🏋️ 训练
 
-- **训练默认 Ray**：`pt` / `sft` / `rl` 不写 `--mode` 时以 ray 运行，本进程只做驱动；`--mode local` 回到 torchrun 本地多进程，`--backend megatron` 固定 local。ray 下 `--nproc_per_node` 缺省取 `NPROC_PER_NODE` 或可见设备数。
+- **默认 Ray**：所有命令不写 `--mode` 时以 ray 运行，本进程只做驱动；`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。ray 下 `--nproc_per_node` 缺省取 `NPROC_PER_NODE` 或可见设备数。
 - **同一命令远程训练**：`--mode remote` 连接训练服务（twinkle-server），本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见[服务端与客户端](../interfaces/server-client.mdx)。
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
 - **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。

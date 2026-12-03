@@ -143,6 +143,9 @@ TEACHER_GROUP = "teacher"
 #: A FULL-PARAMETER frozen reference is an independent weight copy: its own DeviceGroup. A LoRA /
 #: disable_adapter reference reuses the policy's base and plans no group.
 REF_GROUP = "ref"
+#: The PPO critic is a second TRAINABLE model: its own optimizer state and gradients live beside the
+#: policy's for the whole run, so it gets its own DeviceGroup instead of the policy's cards.
+CRITIC_GROUP = "critic"
 
 
 #: The console cadence when no LoggingConfig was supplied (legacy logging_steps=1: every step).
@@ -1594,7 +1597,7 @@ def initialize_rl_devices(
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.sandbox import SANDBOX
     from swift.dev.builder.streaming import CONTROL_GROUP, ENV_GROUP, ROLLOUT_GROUP
-    from swift.dev.config import process_configs, validate_configs
+    from swift.dev.config import process_configs, validate_configs, validate_rollout_configs
 
     model_config, template_config, dataset_config = configs.model, configs.template, configs.dataset
     train_config, distributed_config, checkpoint_config = configs.train, configs.distributed, configs.checkpoint
@@ -1631,6 +1634,9 @@ def initialize_rl_devices(
         megatron_config=megatron_config,
         moe_config=moe_config,
     )
+    # The CLI runs the rollout checks from process_and_validate_configs; this is the recipe path's
+    # equivalent, so a config built in Python is rejected for the same contradictions as a parsed one.
+    validate_rollout_configs(rollout_config, rl_config)
     from swift.dev.recipe.preparation import prepare_template
 
     _, template = prepare_template(

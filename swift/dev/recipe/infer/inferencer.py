@@ -95,7 +95,11 @@ class Inferencer(Recipe):
         self.rollout_config = rollout_config
         self.backend = backend
         self.engine_args = engine_args
-        self.distributed_config = distributed_config
+        # No DistributedConfig given is the Config default, the same one the CLI parses: a ray run
+        # whose width is every visible device. There is no second 'local when omitted' default here.
+        from swift.dev.config import DistributedConfig
+
+        self.distributed_config = distributed_config or DistributedConfig()
         self.adapters = adapters
         self.quantize_config = quantize_config
         self.max_rows = max_rows
@@ -129,7 +133,7 @@ class Inferencer(Recipe):
         infer_config = self.infer_config
         reward_config = self.reward_config
         distributed_config = self.distributed_config
-        if distributed_config is not None and distributed_config.mode == "remote":
+        if distributed_config.mode == "remote":
             # Every infer path samples or forwards through an engine built in this process; a served
             # engine is reached through the server's OpenAI API instead, not through swift infer.
             raise ValueError(REMOTE_MODE_REFUSAL)
@@ -174,7 +178,7 @@ class Inferencer(Recipe):
                 "cannot load a reward LoRA. Point --orm at an http(s) judge endpoint instead."
             )
         reward_groups = _reward_device_groups(orm_plan, prm_plan, distributed_config)
-        if reward_groups and (distributed_config is None or distributed_config.mode != "ray"):
+        if reward_groups and (distributed_config.mode != "ray"):
             raise ValueError(
                 f"reward channel(s) {[name for name, _, _ in reward_groups]} keep their own model "
                 "resident on GPU and need a dedicated DeviceGroup, which only "
@@ -208,7 +212,7 @@ class Inferencer(Recipe):
             from twinkle.utils import Platform
 
             local_world = max(1, int(Platform.get_world_size()))
-            if local_world > 1 and (distributed_config is None or distributed_config.mode != "ray"):
+            if local_world > 1 and (distributed_config.mode != "ray"):
                 # The checkpoint writer owns one tmp file and one state file and gathers nothing:
                 # under a multi-rank torchrun launch every rank would open the same tmp at its own
                 # offset and corrupt it, so reject the multi-rank local launch up front.
@@ -265,12 +269,12 @@ class Inferencer(Recipe):
                     # mandatory under ray (_initialize_for_sampling), so the mesh is always sized.
                     device_mesh=build_parallel_mesh(
                         distributed_config,
-                        none_if_single_rank=(distributed_config is None or distributed_config.mode != "ray"),
+                        none_if_single_rank=(distributed_config.mode != "ray"),
                     ),
                     template=template,
                     adapters=sampler_adapters or None,
                     remote_group=(
-                        SAMPLER_GROUP if distributed_config is not None and distributed_config.mode == "ray" else None
+                        SAMPLER_GROUP if distributed_config.mode == "ray" else None
                     ),
                     quantize_config=self.quantize_config,
                 )
@@ -836,17 +840,16 @@ def _initialize_for_sampling(
     import twinkle
     from twinkle import DeviceGroup, Platform
 
-    if distributed_config is None or distributed_config.mode != "ray":
-        # None is the run-wide default (single process, no ray): the sampler builds plainly, and
-        # the caller has already refused any GPU-resident reward channel that would need a group.
+    from swift.dev.builder.model import _visible_device_count
+
+    if distributed_config.mode != "ray":
+        # An in-process run (torchrun or a single process): the sampler builds plainly, and the
+        # caller has already refused any GPU-resident reward channel that would need a group.
         twinkle.initialize(mode="local")
         return
-    sampler_ranks = distributed_config.nproc_per_node
-    if sampler_ranks is None:
-        raise ValueError(
-            "DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the "
-            "sampler's Ray DeviceGroup). Pass it explicitly -- there is no default."
-        )
+    # The group's width is nproc_per_node, else every visible device -- the same rule process_configs
+    # applies to a ray run, so a programmatic run_infer with the Config default needs no extra knob.
+    sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
     groups: List[Tuple[str, List[int], int]] = [(SAMPLER_GROUP, list(range(sampler_ranks)), 1)]
     start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:
@@ -891,11 +894,11 @@ def _build_scorers(
     from twinkle.reward import FunctionWorker
 
     from swift.dev.builder import build_reward_model
-    from swift.dev.config import DistributedConfig, RolloutConfig
+    from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
 
-    ray = distributed_config is not None and distributed_config.mode == "ray"
-    dist = distributed_config or DistributedConfig(mode="local")
+    ray = distributed_config.mode == "ray"
+    dist = distributed_config
     rollout_config = RolloutConfig()
 
     def _channel_funcs(plan: Any, name: str) -> Tuple[List[Any], List[str]]:
@@ -1418,16 +1421,13 @@ def _initialize_for_forward(distributed_config: "DistributedConfig") -> None:
     import twinkle
     from twinkle import DeviceGroup, Platform
 
+    from swift.dev.builder.model import _visible_device_count
+
     extra_torch_kwargs = {"seed": 42, "full_determinism": False, "tf32": None}
     if distributed_config.mode != "ray":
         twinkle.initialize(mode="local", extra_torch_kwargs=extra_torch_kwargs)
         return
-    nproc = distributed_config.nproc_per_node
-    if nproc is None:
-        raise ValueError(
-            "DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the Ray "
-            "'model' DeviceGroup). Pass it explicitly -- there is no default."
-        )
+    nproc = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
     twinkle.initialize(
         mode="ray",
         extra_torch_kwargs=extra_torch_kwargs,
@@ -1534,9 +1534,9 @@ def _forward_sampler(
         backend=backend,
         engine_args=engine_args,
         # Same ray contract as the main infer sampler: keep the real dp=1 mesh under ray
-        # (nproc_per_node is mandatory there, see _initialize_for_forward).
+        # (the group width is nproc_per_node, else every visible device, see _initialize_for_forward).
         device_mesh=build_parallel_mesh(
-            distributed_config, none_if_single_rank=(distributed_config is None or distributed_config.mode != "ray")
+            distributed_config, none_if_single_rank=(distributed_config.mode != "ray")
         ),
         template=template,
         adapters=adapters,
@@ -1597,7 +1597,6 @@ def _forward_via_transformers(
     materialise every encoded input and every output tensor at once.
     """
     from swift.dev.builder import build_model, build_template, load_model_processor
-    from swift.dev.config import DistributedConfig
 
     task_type = model_config.task_type
     _, processor = load_model_processor(model_config)
@@ -1606,7 +1605,7 @@ def _forward_via_transformers(
     # encoders read contrastive-only ``positive_messages`` / ``negative_messages`` columns; the
     # inference mode below takes the anchor-only branch a forward pass wants.
     template.set_mode("transformers")
-    model = build_model(model_config, distributed_config or DistributedConfig(), quantize_config=quantize_config)
+    model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
         # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
         # adapter is loaded here rather than built -- apply_tuner would create a fresh, untrained one.
@@ -1660,7 +1659,6 @@ def _decision_via_transformers(
       one-tensor-per-row unpacking of the pooling heads.
     """
     from swift.dev.builder import build_model, build_template, load_model_processor
-    from swift.dev.config import DistributedConfig
     from swift.dev.processor import InputProcessor, fp8_seq_align_option, processor_kwargs
 
     # 'decision' is a first-class forward task in twinkle's task registry
@@ -1669,15 +1667,14 @@ def _decision_via_transformers(
     _, processor = load_model_processor(model_config)
     template = build_template(template_config, processor, task_type="decision")
     template.set_mode("transformers")
-    dist = distributed_config or DistributedConfig()
-    model = build_model(model_config, dist, quantize_config=quantize_config)
+    model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
         # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
         # adapter (LoRA + its sidecar scoring_head) is loaded here rather than built.
         for index, adapter in enumerate(adapters):
             model.add_adapter_to_model(f"adapter_{index}" if index else "default", adapter)
     model.set_processor(
-        InputProcessor, seq_align_to=fp8_seq_align_option(model_config, dist), **processor_kwargs(template))
+        InputProcessor, seq_align_to=fp8_seq_align_option(model_config, distributed_config), **processor_kwargs(template))
     model.set_template(template)
 
     batch_size = max_batch_size or len(rows) or 1

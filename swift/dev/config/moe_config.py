@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import List, Literal, Optional, Union
 
+from .base import Config
+
 
 @dataclass
-class MoEConfig:
+class MoEConfig(Config):
     """MoE routing/dispatch/capacity knobs (Megatron backend only; sizes live in DistributedConfig)."""
 
     # === Auxiliary losses ===

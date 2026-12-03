@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class DeployConfig:
+class DeployConfig(Config):
     """How the server starts, listens, authenticates, and identifies itself (generation is
     GenerationConfig's job, engine choice InferConfig's)."""
 

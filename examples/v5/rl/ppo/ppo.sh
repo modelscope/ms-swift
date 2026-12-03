@@ -50,8 +50,9 @@
 #
 # Placement: PPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, like GRPO/RFT. The dev CLI
 # forces vllm_mode (colocate by default) and mode=ray; --nproc_per_node IS required (the driver
-# holds no GPU). Device budget = nproc_per_node (policy + critic share one mesh, sampler colocates on them)
-# PLUS one disjoint GPU per full-parameter reward model -- so nproc_per_node 2 below needs 3 cards. PPO runs
+# holds no GPU). Device budget = nproc_per_node for the policy (the sampler colocates on it) PLUS one
+# disjoint GPU for the critic (--critic_parallel_spec sizes it) PLUS one per full-parameter reward model --
+# so nproc_per_node 2 below needs 4 cards. PPO runs
 # SP=1: the per-token value head does not cover sequence-parallel/packed layouts, and --sequence_parallel_size
 # > 1 is rejected. --padding_free/--packing are likewise not used by the critic path.
 #

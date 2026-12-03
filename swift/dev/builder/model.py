@@ -493,11 +493,12 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
 
 
 #: ModelConfig fields the remote CLIENT itself reads: the served model's id, the family key that picks
-#: the readout head, and num_labels for seq_cls / reranker. Every other field (dtype, context length,
-#: attention impl, rope scaling, added tokens, initial weights, ...) describes the server's build and
-#: would never reach the engine from here; build_model refuses it instead of dropping it silently.
+#: the readout head, the task type that selects it (and the loss), num_labels for seq_cls / reranker,
+#: and problem_type for the seq_cls loss. Every other field (dtype, context length, attention impl,
+#: rope scaling, added tokens, initial weights, ...) describes the server's build and would never reach
+#: the engine from here; build_model refuses it instead of dropping it silently.
 #: Declared as the consumed set, so a field added to ModelConfig is covered without touching this.
-_REMOTE_CLIENT_MODEL_FIELDS = frozenset({'model', 'model_type', 'num_labels'})
+_REMOTE_CLIENT_MODEL_FIELDS = frozenset({'model', 'model_type', 'num_labels', 'task_type', 'problem_type'})
 
 
 def build_model(

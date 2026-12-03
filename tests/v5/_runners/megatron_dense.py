@@ -160,7 +160,10 @@ def _run_dev_cli(model, datasets, out_dir, steps):
 
     StepState.record = patched_record
     try:
-        history = dev_megatron_sft_main([*_dense_argv(model, datasets, out_dir, steps), '--backend', 'megatron'])
+        history = dev_megatron_sft_main(
+            [*_dense_argv(model, datasets, out_dir, steps), '--backend', 'megatron',
+             # Launched under torchrun above: the training mode is local, not the ray default.
+             '--mode', 'local'])
     finally:
         StepState.record = orig_record
     if trace and int(os.environ.get('RANK', '0')) == 0:

@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
+from .base import Config
+
 
 @dataclass
-class ModelConfig:
+class ModelConfig(Config):
     """Model path, architecture, dtype, and device mapping."""
 
     model: Optional[str] = None

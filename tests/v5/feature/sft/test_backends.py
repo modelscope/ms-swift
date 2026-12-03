@@ -72,6 +72,10 @@ def _build_dev_argv(tmp_out, **overrides):
     values = _sft_values(tmp_out, **overrides)
     # Tracker setup is still fail-loud; logging_steps itself is consumed by the dev training loop.
     values.pop('report_to')
+    # Training defaults to ray, which sizes the 'model' group by the visible devices when
+    # nproc_per_node is unset, while the legacy entry is called in-process as ONE rank. Pin the width
+    # so both pipelines take the same global batch on a multi-card host.
+    values.setdefault('nproc_per_node', 1)
     argv = []
     for name, value in values.items():
         argv.append(f'--{name}')
