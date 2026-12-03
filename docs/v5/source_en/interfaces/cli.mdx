@@ -357,9 +357,9 @@ These arguments act on encoding and are not sampler configuration. See [Template
 
 ## ⚙️ Distributed arguments
 
-- 🔥mode: how to run. Options are `local`, `ray`, `remote`. All commands default to `ray`: this process only drives, and the model / sampler / GPU-resident reward models are Ray actors in their own DeviceGroups. The width defaults to `NPROC_PER_NODE` or the number of visible devices. `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). When `--mode` is written explicitly, the written value is used.
+- 🔥mode: how to run. Options are `local`, `ray`, `remote`. pt/sft/rl/infer/deploy/export default to `ray` (eval/merge do not take this argument): this process only drives, and the model / sampler / GPU-resident reward models are Ray actors in their own DeviceGroups. The width defaults to `NPROC_PER_NODE` or the number of visible devices. `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). When `--mode` is written explicitly, the written value is used.
   - `remote`: the training/inference process runs inside twinkle-server, and this process is a single-process twinkle_client driver. `--model` takes the server-side model name, and `--backend` specifies the server-side engine.
-  - Note: `swift rl` requires `ray` mode.
+  - Note: `swift rl` forces `ray` for online RL and preference learning; `remote` mode is the exception.
 - nproc_per_node: [v5] number of processes per node (the width of the training group under ray). Default: None. With `local` it is decided by the launcher. With `ray` it takes the `NPROC_PER_NODE` environment variable, and the number of currently visible devices when that is not set.
 - ray_exp_name: Ray experiment name, used as the prefix of cluster and worker names. Default: None. Read only with `mode='ray'`.
 - server_base_url: [v5] gateway root address of twinkle-server when `mode='remote'` (required, without `/api/v1`, which the client appends automatically). Default: None.
@@ -409,7 +409,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - tp_comm_overlap: overlap TP communication with GEMM. Requires Transformer Engine and userbuffer configuration. Default: False.
 - nccl_comm_warmup: run a warmup collective for every NCCL communicator. Default: False.
 
-Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 ms-swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 ms-swift sft --mode local sft.yaml`. For remote deployment see [Server and client](./server-client.mdx).
+Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft --mode local sft.yaml`. For remote deployment see [Server and client](./server-client.mdx).
 
 ## ⚙️ Megatron arguments
 
@@ -959,7 +959,7 @@ Environment variables can be set before the launch command, or written in the EN
 
 - CUDA_VISIBLE_DEVICES: control which GPUs are used. By default all GPUs are used.
 - ASCEND_RT_VISIBLE_DEVICES: control which NPUs are used. Only effective for Ascend cards. By default all cards are used.
-- NPROC_PER_NODE: number of processes per machine. After NPROC_PER_NODE or NNODES is set, the pt/sft/rl/infer/export commands restart with torchrun. Default: 1.
+- NPROC_PER_NODE: number of processes per machine. The infer/export commands and training commands with `--mode local` or the megatron backend restart with torchrun once NPROC_PER_NODE or NNODES is set; pt/sft/rl default to ray mode and are not relaunched by this variable, and remote mode is never relaunched. Default: 1.
 - NNODES: number of nodes in multi-node training.
 - NODE_RANK: index of the current node in multi-node training.
 - MASTER_ADDR: address of the master node in multi-node training.
@@ -984,8 +984,7 @@ Environment variables can be set before the launch command, or written in the EN
 
 - LOG_LEVEL: log level. Default: 'INFO'. Can be set to 'WARNING', 'ERROR', etc.
 - LOG_ONLY_MASTER: print logs only in the master process. The other processes print only ERROR, which makes it easier to troubleshoot problems that occur only in non-master processes. Default: True.
-- SWIFT_DEBUG: when set to '1', the transformers sampler prints the content of input_ids and generate_ids, for debugging and alignment. Default: '0'.
-- SWIFT_ENABLE_NPU_MODEL_PATCH: whether to enable the Ascend model layer patch. Enabled automatically in the Ascend environment. It can be set to '0' when troubleshooting the native transformers behavior.
+- SWIFT_ENABLE_NPU_MODEL_PATCH: switch of the Ascend model layer patch. v5 sets it from the platform (on for Ascend, off for other hardware); an external value that disagrees with the platform is overridden with a warning, so setting '0' cannot disable the patch for comparison troubleshooting. See [NPU support](../platforms/npu-support.mdx).
 - TWINKLE_PERF: when set to '1', output the time statistics of each twinkle stage. Default: '0'.
 - OPENAI_API_KEY: api_key used when calling an OpenAI-compatible model service (for example LLM-as-a-judge).
 
@@ -998,25 +997,25 @@ Environment variables can be set before the launch command, or written in the EN
 The resolution and frame count of multimodal inputs are preferably set through `--vision_process_kwargs`. The environment variables below override the global defaults of the model preprocessing.
 
 - MAX_PIXELS / MIN_PIXELS: maximum/minimum resolution of images for the Qwen-VL series. Multiples of 28*28 are recommended. MAX_PIXELS defaults to 16384 * 28 * 28. Lowering it can avoid OOM.
-- VIDEO_MAX_PIXELS / VIDEO_MIN_PIXELS / VIDEO_TOTAL_PIXELS: maximum/minimum resolution of a single frame and total resolution of the whole video for the Qwen-VL series. The defaults are 768 * 28 * 28, 128 * 28 * 28, and 24576 * 28 * 28 respectively.
+- VIDEO_MAX_PIXELS / VIDEO_MIN_PIXELS: maximum/minimum resolution of a single video frame for the Qwen-VL series. The defaults are 768 * 28 * 28 and 128 * 28 * 28 respectively.
 - IMAGE_MAX_TOKEN_NUM / IMAGE_MIN_TOKEN_NUM / VIDEO_MAX_TOKEN_NUM / VIDEO_MIN_TOKEN_NUM: the Qwen3-VL series controls resolution and frame count by token count. Setting the PIXELS variables automatically converts them into the TOKEN_NUM variables.
 - SPATIAL_MERGE_SIZE: number of adjacent tokens merged for the Qwen3-VL series. Default: 2.
 - ENABLE_AUDIO_OUTPUT: whether the Qwen-Omni series creates and loads the audio output (talker) part. Default: the value in config.json. Setting it to False is recommended when only fine-tuning the thinker part, to lower GPU memory usage.
 - THINKING_BUDGET / SEED_USE_THINKING / SEED_USE_BUDGET_INTERVAL: thinking token budget, whether to enable thinking, and budget interval for the thinking models of the Seed series.
-- GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: tokens used by the generative reranker to output the Yes/No verdict. Default: 'Yes' and 'No'.
+- GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: tokens used by the generative reranker to output the Yes/No verdict. Default: 'yes' and 'no'.
 
 ### 📡 twinkle
 
 Connection configuration of the twinkle server and client. For usage see [Server and client](./server-client.mdx).
 
-- TWINKLE_SERVER_URL: twinkle service address. Default: 'http://localhost:8000'.
-- TWINKLE_SERVER_TOKEN: token for accessing the twinkle service. Default: None.
+- TWINKLE_SERVER_URL: twinkle service address. Default: 'http://127.0.0.1:8000'.
+- TWINKLE_SERVER_TOKEN: token for accessing the twinkle service. Default: the 'EMPTY_TOKEN' placeholder, i.e. no real token configured.
 - TWINKLE_SERVER_CONFIG: path of the YAML configuration file read when the twinkle server starts. Default: None.
 - TWINKLE_RAY_NAMESPACE: Ray namespace used by twinkle. Default: None.
 - TWINKLE_TRUST_REMOTE_CODE: whether twinkle trusts remote code. When set to '0', Callable and Type inputs are rejected. Default: '1'.
 - TWINKLE_DEFAULT_SAVE_DIR: default output directory when submitting training through twinkle. Default: './outputs'.
 - TWINKLE_PER_USER_PROCESSOR_LIMIT: maximum number of processors per user on the twinkle server. Default: 20.
-- TWINKLE_POLL_INTERVAL: interval in seconds at which the client polls the task status. Default: 0.5.
+- TWINKLE_POLL_INTERVAL: interval in seconds at which the client polls the task status. Default: 0.05.
 - TWINKLE_LONG_POLL_TIMEOUT: client long-polling timeout in seconds. Default: 30.
 - TWINKLE_AUTO_VISIBLE_DEVICES_FROM_ENV: whether twinkle automatic training uses the devices specified by CUDA_VISIBLE_DEVICES. Default: '1'.
 - TWINKLE_PERSISTENCE_MODE: how server state is stored. Options are 'memory' or 'redis'. Default: 'memory'.

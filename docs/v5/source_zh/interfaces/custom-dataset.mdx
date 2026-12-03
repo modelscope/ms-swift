@@ -366,7 +366,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 | `openai` | 有 `messages`，`conversation` 或 `conversations` 列 | sharegpt，OpenAI `tool_calls`，OpenAI 多模态 content parts，Anthropic 内容块 |
 | `preference` | 有 `chosen` 或 `rejected` 列 | 顶层偏好对 |
 | `alpaca` | 同时有 `instruction` 和 `input` 列 | instruction 与 input 合并为用户输入 |
-| `response` | 兜底：有 `response` 列或其别名 | query，response 与多轮 history |
+| `response` | 最后匹配：有 `response` 列或其别名 | query，response 与多轮 history |
 
 以下格式都会转换成标准 `messages`，可直接用 `--dataset` 接入。实现见 [format_converter](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset/format_converter)。
 

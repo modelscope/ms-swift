@@ -3,7 +3,7 @@ title: 🤖 Agentic 训练
 description: 多轮在线 RL：StreamingDriver 的按样本调度，异构放置与 colocate，四类环境，harness，ORM/PRM 奖励通道，Ray 与训练服务通用性，资源自动扩缩容，以及完整的 AgentENV RL 代码。
 ---
 
-Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务——调用工具，读取观察，继续决策——训练器根据环境给出的奖励更新策略。GRPO 的算法原理见[在线学习](../alignment/online-rl.mdx)，本文介绍多轮 rollout 的调度，放置，环境，奖励通道，以及它们在 Ray 与训练服务下的运行方式。
+Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务——调用工具，读取观察，继续决策——训练器根据环境给出的奖励更新策略。GRPO 的算法原理见[在线学习](../algorithms/online-rl.mdx)，本文介绍多轮 rollout 的调度，放置，环境，奖励通道，以及它们在 Ray 与训练服务下的运行方式。
 
 ## 🧩 组件与数据流
 
@@ -32,7 +32,7 @@ Agentic 训练是在线 RL 的一种：当前策略在环境中执行任务—�
 - **单成员容错**：失败的样本（Sample）只重新生成自身对应的样本槽（`max_group_regenerations` 次），已评分的同组成员保留；超过 `max_staleness` 的成员按单条剔除并重生成，不影响整组。env 没有空闲 session 时，`step` 以 `session_wait=0` 立即返回无 slot 标记，该成员按指数退避重试，不计入失败也不占再生预算。
 - **组级回调**：`on_group` 读取整组的 `RolloutStatus`（只含元数据与分数），可以返回新轨迹替换整组（动态采样），或返回一条 baseline 轨迹（ReMax）。
 
-driver 是整个 RL 任务中唯一的全局单点，但不承压：它只维护准入窗口与就绪队列，一次 `rollout.step` 的返回值里轨迹以 ObjectRef 透传（`stash`），driver 不打开轨迹内容，完成回调只把状态放回事件队列。路由与负载均衡由 infra 完成，driver 与 recipe 不感知副本：
+driver 是整个 RL 任务中唯一的全局单点，但开销很小：它只维护准入窗口与就绪队列，一次 `rollout.step` 的返回值里轨迹以 ObjectRef 透传（`stash`），driver 不打开轨迹内容，完成回调只把状态放回事件队列。路由与负载均衡由 infra 完成，driver 与 recipe 不感知副本：
 
 - **粘滞路由**：`rollout.step` 声明 `sticky_key` 为 样本 id，同一样本（Sample）的所有轮次落到同一 rollout 副本，该副本持有样本（Sample）状态与 `TurnLedger`。rollout 调用 `sampler.sample` 时传 `session_id=episode_id`，sampler 的 `sample` 同样声明为粘滞，同一样本（Sample）的多轮生成落到同一 vLLM DP 副本；token-in-token-out 保证前缀逐 token 不变，该副本的 prefix cache 直接命中。绑定表保存在调用方进程内（LRU，空闲过期），副本下线时重新绑定。
 - **负载均衡**：没有绑定的新 key 由 infra 按各副本在途请求数最少优先分配（`_PoolView.assign`），一次调用只落一个副本，不扇出到全部副本。`--rollout_num_workers` 与采样器 DP 副本数随并发样本数扩展，吞吐随副本数线性增长，driver 的成本只随完成事件数增长。
@@ -461,4 +461,4 @@ SFT 重放已有轨迹，训练期间不执行工具。训练与部署必须使�
 
 工具插件继承 `ToolPlugin`，`build()` 返回工具列表；通过 `--external_plugins` 加载并用 `--tools 注册名` 选择（可与 `sandbox` 并列）。环境工具由 rollout 绑定到样本（Sample） session，自定义工具若持有可变状态也要按样本（Sample）隔离。完整合同见[插件](../interfaces/plugins.mdx#工具与-harness)，推理期例子见 [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic)，本地沙箱与 OpenEnv 的 RL 例子见 [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic)。
 
-远程模型与采样服务部署见[服务端与客户端](../interfaces/server-client.mdx)，GRPO 原理见[在线学习](../alignment/online-rl.mdx)。
+远程模型与采样服务部署见[服务端与客户端](../interfaces/server-client.mdx)，GRPO 原理见[在线学习](../algorithms/online-rl.mdx)。

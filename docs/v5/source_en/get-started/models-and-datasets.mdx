@@ -1359,4 +1359,4 @@ For the full format, column mapping, and registration examples see [Custom datas
 - The model must have the input modalities and output head that the task needs. A model supporting vision does not mean that text-only training needs a placeholder image inserted.
 - Fix the model, the template, and the data preprocessing first, then change the sampler or the parallel strategy. They are different configuration dimensions.
 - Multimodal media paths must be reachable by the process that actually reads the data. A file visible on the client machine is not necessarily reachable by a remote worker.
-- When comparing experiments, keep the data split, the number of samples, and the effective batch the same. For how speed and curves are compared see [Performance testing and benchmarks](../performance.mdx).
+- When comparing experiments, keep the data split, the number of samples, and the effective batch the same. For how speed and curves are compared see [Performance testing and benchmarks](./performance.mdx).

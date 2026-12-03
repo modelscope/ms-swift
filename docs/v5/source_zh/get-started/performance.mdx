@@ -1,0 +1,377 @@
+---
+title: 📊 性能与训练回归
+description: ms-swift v5 的 GRPO 吞吐、122B MoE 多机 LoRA 训练、与 v4 的数值回归及复现配置。
+---
+
+ms-swift v5 的性能测试覆盖小模型训练、多机 MoE 训练和采样训练异步执行。本页给出训练速度、数值一致性和连续运行结果；AutoResearch 的研究效率见 [AutoResearch 评测](/zh/webui/benchmarks)。
+
+- **GRPO 吞吐**：35B-A3B 的同步 / fully_async 步时分别为 10.60 / 8.07 s，token 吞吐分别为 v4 server 对照的 **2.49 / 2.57 倍**。
+- **超大模型训练**：122B-A10B 在 **32 卡上完成 50 次 GRPO 更新**，处理 9,600 条生成序列；训练 reward 从 0.057 升至 0.932，梯度和损失全程有限。
+- **训练结果一致性**：4B 与 35B SFT 的七组对照中，loss 中位相对偏差 **不超过 1.5%**，终点差 **不超过 4%**。
+
+除 122B 实验使用 PPU-ZW810 外，其余测试使用 NVIDIA H20 96GB。步时统计使用 optimizer step 之间的实际耗时；SFT 取第 6–30 步，15 步 GRPO 取第 6–15 步。表中 ± 表示标准差，模型加载与首轮预热不计入稳态。
+
+## GRPO：同步与异步吞吐
+
+Qwen3.5-35B-A3B 使用 4 卡：2 卡运行 TP2 采样器，2 卡训练。v4 server 和 v5 ray 均为采样与训练分卡部署，v4 使用 DeepSpeed ZeRO-3，v5 使用 FSDP2。每步处理 2 条 prompt × 8 条生成结果，共 16 条序列。
+
+| 形态 | 稳态步时（s/步） | tokens/s | completion 均长（token） | MathAccuracy |
+|---|---|---|---|---|
+| v4 server（offload 开） | 32.623 ± 2.958 | 138.51 | 308.5 | 0.9570 |
+| v4 server（offload 关） | 32.068 ± 2.771 | 128.46 | 284.5 | 0.9453 |
+| v5 ray 同步 | **10.597 ± 2.979** | **319.37** | 218.2 | 0.9208 |
+| v5 ray fully_async | **8.069 ± 0.736** | **329.66** | 195.3 | 0.9542 |
+
+以 v4 无卸载配置为基准，v5 同步与异步的步时加速比分别为 **3.03×、3.97×**。两侧使用同一个 GSM8K 数据文件，但取样顺序不同，v4 的平均输出更长；按 token 吞吐比较，提升为 **2.49×、2.57×**。这仍是本配置的实测结果，长度分布和采样差异没有完全消除。
+
+所有配置均完成 15 步，15 步梯度范数均大于 0。v4 开关卸载的步时仅相差 1.7%，小于各自的波动范围，本次未测出明显卸载开销。
+
+### 性能提升来自哪里
+
+**异步执行减少采样等待。** 同步训练依次执行生成、训练和权重发布；fully_async 允许生成与训练重叠，限制样本相对当前权重版本的延迟不超过 1。相对 v5 同步配置，异步步时缩短 **23.9%**。
+
+| 指标 | v5 同步 | v5 fully_async |
+|---|---|---|
+| trainer 空闲率（稳态均值） | 31.6% | **3.3%** |
+| version_span > 0 的步数 | 0 / 15 | 14 / 15 |
+| dropped_stale 合计 | 0 | 24 |
+
+14 个训练步使用了部分上一版权重生成的样本；超过延迟上限的 24 条样本被丢弃。这些记录说明采样与训练确实发生了重叠。
+
+**部署方式与训练实现需分开比较。** colocate 把采样和训练放在同一组 GPU 上分时执行，适合卡数受限的场景；分卡部署能独立分配采样与训练资源，但同步执行仍会等待。上表两侧都是分卡部署，不能把 3.03× 的差异归因于分卡本身。训练实现和微批切分也不同（v4：1×8×DP2；v5：2×4×DP2），尚无逐项 profile 支持更细的归因。
+
+共同配置：GSM8K main/train 前 5,000 条转为 JSONL，每行包含 `query`、`response` 和 `solution`；LoRA r8 / α32，仅训练 q/k/v/o；bf16、FlashAttention 2、gradient checkpointing；`beta=0.04`、clip 0.2、lr 1e-4、cosine scheduler；accuracy + cosine 奖励；thinking 关闭，最大总长度 3,072、生成长度 2,048。seed 和 data_seed 均为 42，temperature 为 1.0。
+
+## 122B MoE：多机 LoRA GRPO
+
+**Qwen3.5-122B-A10B 在 4 台机器、32 张 PPU-ZW810 上完成 50 次更新，包含 12 次周期性 checkpoint 保存和最终 adapter 保存。** 本次使用 Megatron 训练、vLLM 采样和同步权重发布，验证了长序列、MoE 专家 LoRA、多机训练与 checkpoint 导出的完整流程。
+
+### 模型与资源配置
+
+| 项目 | 配置 |
+|---|---|
+| 模型 | Qwen3.5-122B-A10B；按模型配置计算约 124.0B 总参、9.27B 激活参数 |
+| MoE | 48 层，256 个路由专家，每 token 激活 8 个专家 |
+| 硬件 | 4×8 PPU-ZW810，单卡 **96 GiB** 显存，节点间高速互联 |
+| 训练 | 16 卡，Megatron TP4 / EP8 / PP1 / CP1，DP4 |
+| 采样 | 16 卡，2 个 vLLM TP8 副本，显存使用比例 0.85 |
+| LoRA | r8 / α32 / dropout 0，all-linear，含注意力、共享专家与 MoE 专家；冻结视觉塔 |
+| 显存配置 | bf16、全层 activation recompute、sequence parallel、分片优化器 |
+| 数据 | DAPO-Math 2,048 条，固定行序；每步 24 prompt × 8 generations = 192 条序列 |
+| 长度与采样 | 总长度 9,216，生成上限 8,192，thinking 开，temperature 1.0 / top_p 1.0 / top_k −1 |
+| 优化 | GRPO，lr 5e-5 恒定，clip 0.2 / 0.28，token 级重要性采样校正阈值 2.0；beta 0，不加载 reference model |
+| 保存 | 每 4 步保存 adapter，保留最近 2 份；结束时另存最终 adapter |
+
+50 步共提交 **1,200 个 prompt 组、9,600 条生成序列**，处理约 **4,468 万个 prompt + response token**。9,600 是生成序列数，不是原始题目数，也不表示完成了 5 个 epoch。
+
+### 学习过程
+
+训练中的 MathAccuracy reward 从 **0.057 → 0.932**，峰值 **0.984**，50 步中有 **13 步 ≥ 0.9**。下面按每 5 步取均值，减少单批采样波动。
+
+| steps | 1–5 | 6–10 | 11–15 | 16–20 | 21–25 | 26–30 | 31–35 | 36–40 | 41–45 | 46–50 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| reward | 0.180 | 0.598 | 0.738 | 0.840 | 0.850 | 0.896 | 0.952 | 0.844 | 0.829 | 0.820 |
+
+reward 在第 31–35 步达到最高的区间均值，随后回落到 0.82–0.89。平均响应长度从 8,094 降到 2,875 token；前三步各有超过 90% 的响应达到生成上限，最后五步的平均截断率降至 **1.35%**。这说明输出长度分布发生了明显变化；本次没有独立评测推理质量，不能仅由长度下降推断推理能力提升。
+
+这些是训练过程中生成样本的 reward，**不是独立测试集准确率**。本实验验证训练可执行性与数值稳定性，不作为数学 benchmark 排名。
+
+### 数值与执行稳定性
+
+![122B LoRA GRPO 的梯度范数与代理损失，50 次更新](../../assets/grpo-122b-stability.zh.svg)
+
+**50 步的损失与梯度均无 NaN / Inf，采样错误、未评分样本和过期样本丢弃均为 0。** policy_version 从 1 递增到 50，version_span 全程为 0，与同步执行配置一致。
+
+| 指标 | 实测值 | 含义 |
+|---|---|---|
+| grad_norm | 均值 **0.01297**；非零范围 0.00779–0.02143 | 第 26 步为 0，其余 49 步均有非零梯度 |
+| GRPO 代理损失 | −3e-5–5e-5 | 接近 0 本身不代表收敛，需结合 reward 和梯度判断 |
+| approx_kl | 均值 4.49e-4；最大 1.11e-3 | 本次记录中更新前后策略差异较小 |
+| clip_ratio | 均值 0.0245%；最大 0.0454% | 被 PPO/GRPO 比率裁剪的 token 比例较低 |
+| rollout_correction/k3_kl | 均值 5.69e-4；最大 6.76e-4 | 采样与训练 logprob 的差异记录，非 reference-model KL |
+| reward_std | 均值 0.357；最小 0.124 | 每批 reward 均有方差 |
+| 零优势行比例 | 均值 76.3%；末步 79.2% | 同组 reward 相同的序列没有组内优势信号 |
+| episode_errors / unscored rows | **0 / 0** | 采样与奖励计算均完成 |
+| dropped_stale / no_slot | **0 / 0** | 无过期样本丢弃或容量不足记录 |
+
+第 26 步全部组内优势为 0，因此梯度为 0；该步 reward 为 0.958，并非数值异常。零优势比例高表示同组奖励趋于一致，既可能全对，也可能全错，不能仅凭这一指标判定任务已经收敛。
+
+**长序列的数据并行负载得到有效均衡。** 记录中的 workload_imbalance 均值由分配前的 **1.525 降至 1.00007**，50 步内分配后的最大值为 1.00213；每个数据并行 rank 保持 48 个微批。该结果说明本次 token 工作量分配接近均衡，不单独换算为训练加速比。
+
+### 吞吐、权重同步与 checkpoint
+
+![122B LoRA GRPO 的逐步耗时与平均生成长度](../../assets/grpo-122b-performance.zh.svg)
+
+| 项目 | 实测值 | 统计范围 |
+|---|---|---|
+| 稳态步时 | **499.3 s/步** | 第 2–49 步，剔除 12 个保存步，共 36 步 |
+| rollout 时间 | 184.1 s/步 | 同一稳态窗口，含生成、奖励计算和数据回传 |
+| 稳态吞吐 | **54.8 tokens/s/卡** | 全部 32 卡，逐步吞吐均值 |
+| 全程吞吐 | **54.9 tokens/s/卡** | 总 token / 迭代总时长 / 32 卡 |
+| 50 步迭代总时长 | **423.5 min** | 包括首轮预热和周期保存，不含循环外启动及最终保存 |
+| 完整作业时长 | 约 7 h 21 min | 包括启动和最终保存 |
+| 首个迭代窗口 | 1,026.3 s | 含首轮执行与预热，不等于作业启动总时长 |
+| 保存步均值 | 508.3 s | 每 4 步保存，共 12 次；不同训练步的序列长度不相同 |
+| 权重接收时间 | 每副本约 137.7 s | 首次约 134.3 s；后续同步均值 |
+| 权重发布量 | 每副本约 245.1 GB | LoRA 合并后传输完整权重 |
+| 最终 adapter | **每份约 4.7 GB** | 保存步 48 和最终版本；共 74,472 个 LoRA tensor |
+
+最终迭代没有再次发布权重，耗时 309.4 s，因此不纳入稳态窗口。保存步均值与普通步均值之差还受生成长度影响，不能直接视为 checkpoint 保存耗时。
+
+本次权重接收约占稳态步时的 27.6%，是可见的通信开销。trainer 空闲率逐步均值为 35.5%，它与权重接收不是同一计时指标，不作相加或直接归因。此次未测试 adapter-only 权重发布，不把预计优化收益计入实测吞吐。
+
+10 步预运行也完成了相同部署配置：训练 reward 从 0.083 升至 0.380，普通步均值约 588 s。两次运行的输出长度不同，不能把 10 步和 50 步的步时差当作版本加速。
+
+### 复现配置
+
+在 4 节点 Ray 集群中使用 16 张训练卡和 16 张采样卡。下面保留本次主要训练参数；模型、数据和输出使用公开模型标识或本地文件名，不包含实验机器路径。
+
+<details>
+<summary>查看 122B 多机 LoRA GRPO 配置</summary>
+
+```yaml
+model: Qwen/Qwen3.5-122B-A10B
+model_type: qwen3_5_moe
+template: qwen3_5
+dataset: dapo_math.jsonl
+orm: [accuracy]
+rl_type: grpo
+tuner: lora
+lora_rank: 8
+lora_alpha: 32
+lora_dropout: 0.0
+target_modules: [all-linear]
+freeze_vit: true
+backend: megatron
+bridge_backend: mcore-bridge
+torch_dtype: bfloat16
+attn_impl: flash
+gradient_checkpointing: true
+recompute_granularity: full
+recompute_method: uniform
+recompute_num_layers: 1
+tensor_model_parallel_size: 4
+pipeline_model_parallel_size: 1
+context_parallel_size: 1
+expert_model_parallel_size: 8
+sequence_parallel: true
+use_distributed_optimizer: true
+data_parallel_sharding_strategy: optim_grads_params
+accumulate_allreduce_grads_in_fp32: true
+nproc_per_node: 16
+sampler_mode: disaggregated
+vllm_tensor_parallel_size: 8
+vllm_data_parallel_size: 2
+vllm_pipeline_parallel_size: 1
+vllm_gpu_memory_utilization: 0.85
+rollout_sampler: vllm
+vllm_max_model_len: 9216
+vllm_max_num_seqs: 256
+vllm_enforce_eager: false
+vllm_enable_prefix_caching: false
+vllm_engine_kwargs: {max_num_batched_tokens: 8192, enable_chunked_prefill: true, seed: 42}
+vllm_limit_mm_per_prompt: {image: 0, video: 0}
+rollout_importance_sampling_mode: token_truncate
+rollout_importance_sampling_threshold: 2.0
+log_rollout_offpolicy_metrics: true
+async_mode: none
+parameter_sync_step: 1
+weight_sync_backend: full
+resource_mode: manual
+num_generations: 8
+per_device_train_batch_size: 1
+gradient_accumulation_steps: 48
+generation_batch_size: 24
+advantage_estimator: grpo
+loss_type: grpo
+epsilon: 0.2
+epsilon_high: 0.28
+num_iterations: 1
+beta: 0
+scale_rewards: group
+temperature: 1.0
+top_p: 1.0
+top_k: -1
+enable_thinking: true
+max_completion_length: 8192
+max_length: 9216
+learning_rate: 5.0e-5
+lr_scheduler: constant
+warmup_ratio: 0
+adam_beta1: 0.9
+adam_beta2: 0.999
+adam_epsilon: 1.0e-8
+weight_decay: 0.01
+max_grad_norm: 1.0
+max_steps: 50
+num_train_epochs: 1
+seed: 42
+dataset_num_proc: 8
+dataset_shuffle: false
+train_dataloader_shuffle: false
+logging_steps: 1
+log_completions: false
+report_to: [tensorboard]
+save_steps: 4
+save_total_limit: 2
+save_only_model: true
+add_version: false
+output_dir: output/grpo-122b
+```
+
+启动方式：在已初始化的多机 Ray 集群中，由 driver 执行 `USE_SWIFT_V5=1 RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray`。本次环境使用 Python 3.12、PyTorch 2.10.0+PPU、vLLM 0.19.0 PPU 版、Transformers 5.12.1、Megatron-Core 0.19.0 和 PEFT 0.19.1。
+
+</details>
+
+## SFT 速度与其他任务
+
+SFT 的 v4 与 v5 ray 训练速度接近。分片后端、batch 和部署方式不同的结果单独列出，不使用不可比的计时计算加速比。
+
+| 任务 | v4 | ray | remote |
+|---|---|---|---|
+| 4B SFT，LoRA r8，2 卡 DP，30 步 | 4.957 ± 0.117 s/步，总 145.5 s | **4.480 ± 0.500 s/步**，总 151.4 s | 未测试 |
+| 35B-A3B SFT，LoRA r8，2 卡 DP，30 步 | 6.90 ± 0.10 s/步 | **6.56 ± 0.57 s/步** | 11.36 ± 0.79 s/步 |
+| 35B-A3B GRPO，4 卡，15 步 | 40.9 s/步，colocate 全周期 | 19.92 ± 5.61 s/步，分卡部署 | 27.08 ± 6.22 s/步，分卡部署 |
+| 35B-A3B router replay，4 卡，15 步 | 未测试 | 23.77 ± 6.04 s/步，R2 | 41.8 s/步，R3 服务端计算段 |
+| 4B GRPO，15 步 | 26.71 s/步，colocate 全周期 | 1.12 s/步，仅训练计算段 | 2.25 ± 0.61 s/步，仅训练计算段 |
+| JEV-9B decision，30 步 | 约 7.09 s/步 | **4.25 ± 0.43 s/步** | 总用时约 305 s，无逐步记录 |
+
+SFT 的 v5 ray 步时数值低约 5%–10%；4B 的短训练总时长则因启动开销略高于 v4。remote 服务的 SFT 步时高于本地训练，涉及服务端计算、请求和分片配置，不能只归因为 HTTP 传输。4B GRPO 的训练计算段不含 rollout，不能与全周期步时相除。
+
+## 与 v4 的训练结果对照
+
+### SFT 数值一致性
+
+4B 与 35B 各训练 30 步，比较逐步 loss。**七组对照的中位相对偏差不超过 1.5%，终点差不超过 4%**，满足本次终点差小于 5%、无持续发散的判定条件。
+
+| 模型 | 对比 | 中位偏差 | 最大偏差 | 终点差 |
+|---|---|---|---|---|
+| 4B | v4 vs ray | **1.186%** | 4.003% | **3.877%** |
+| 4B | v4 vs remote（ga16） | **0.959%** | 3.167% | **3.014%** |
+| 4B | ray vs remote（ga16） | **0.516%** | 1.825% | **0.898%** |
+| 4B | ray 同配置复跑 | **0.000%** | 0.000% | **0.000%** |
+| 35B-A3B | v4 vs ray | **1.001%** | 3.416% | **3.416%** |
+| 35B-A3B | v4 vs remote（ga16） | **0.736%** | 3.782% | **2.308%** |
+| 35B-A3B | ray vs remote（ga16） | **1.424%** | 3.344% | **1.071%** |
+
+4B ray 同配置复跑的 30 步 loss 完全一致。跨实现差异与 bf16 计算及归约顺序不同相容，但单次复跑不足以排除所有非确定性来源。remote 的梯度累积必须按服务端 DP 分片后的有效 batch 对齐，不能只比较客户端参数。
+
+### GRPO reward 与任务覆盖
+
+比较各运行的前 5 步与后 5 步均值。v4 colocate 起始 reward 已较高，v5 ray / remote 的多数运行从较低值上升；每步 prompt 数少，不要求逐步曲线重合。
+
+| 模型 | 形态 | reward 早 → 晚 | grad_norm 范围 |
+|---|---|---|---|
+| 4B | v4 colocate | 0.775 → 0.775 | 0–0.2216 |
+| 4B | ray | **0.50 → 0.96** | 有限 |
+| 4B | remote | 0.475 → 0.875 | 0.0032–0.2539 |
+| 35B-A3B | v4 colocate | 0.8 → 0.8 | 0–0.032 |
+| 35B-A3B | ray | **0.5625 → 0.95** | 0.0004–0.0439 |
+| 35B-A3B | remote | **0.5875 → 0.9875** | 0.0007–0.0449 |
+| 35B-A3B router replay | ray（R2） | **0.5875 → 0.975** | 0.0006–0.0469 |
+| 35B-A3B router replay | remote（R3） | **0.625 → 1.0** | 0.0005–0.0511 |
+
+八组运行均完成 15 次更新，梯度范数全程有限；不把所有曲线描述为单调收敛。JEV-9B decision 的 30 步监督 loss 也在 v4、ray、remote 三种运行方式下下降到接近 0。
+
+router replay 的模型、后端和算法组合检查及奖励超时保护均纳入回归。冻结 router / expert 的 attention-only LoRA 对照中，replay 与 recompute 未观察到明显指标差异；该配置不用于证明 replay 的收益。
+
+## 示例验证记录
+
+较早的一轮全量回归记录为 1,135 项通过，126 个已记录问题修复后复验通过。另一次示例验证在 2026-11-24 执行，每个示例运行 2–6 步并检查 checkpoint、loss、梯度和奖励。它是当日的历史记录，不能替代后续版本的验证。
+
+<details>
+<summary>查看示例验证结果与当时的问题记录</summary>
+
+| 类别 | 通过 | 失败 | 环境阻塞或待重跑 |
+|---|---|---|---|
+| train，shell | 30 | 0 | 1 |
+| train，Python 组件入口 | 15 | 9 | 0 |
+| RL，shell | 14 | 2 | 1 |
+| RL，Python 组件入口 | 7 | 2 | 4 项待重跑 |
+| infer | 9 | 1 | 1 |
+| deploy | 5 | 3 | 1 |
+| export | 4 | 1 | 7 |
+| eval | 3 | 0 | 0 |
+| server | 1 | 0 | 0 |
+| models | 2 | 2 | 5 |
+
+环境阻塞包括可选 FlashAttention / SGLang / OpenEnv、量化依赖或模型权重缺失。记录的问题包括 RFT 引用计数错误、Agentic 任务无进度、部分 pooling 推理接口错误、部分 Python 入口不支持 full tuner、PRM 资源配置、模型适配和导出参数问题；一次 async 运行超过预定步数，需单独核对停止条件。
+
+已修复并复验的项包括 FlashAttention 与冻结 fp32 模块的精度处理、奖励计算硬超时、MoE 显存配置及部分优化器与模型适配问题。
+
+</details>
+
+## GRPO 对照的复现命令
+
+下面是 35B GSM8K 对照的原始训练参数，模型与数据路径改为本地占位名。JSONL 的 `solution` 用于奖励计算，不作为生成提示的末轮答案。
+
+<details>
+<summary>查看 v4 server 与 v5 ray 命令</summary>
+
+v4：先启动 rollout 服务，再启动训练。rollout 和 trainer 都关闭 thinking。
+
+```bash
+USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=4,5 swift rollout \
+    --model Qwen/Qwen3.5-35B-A3B \
+    --infer_backend vllm --enable_thinking false \
+    --vllm_tensor_parallel_size 2 --vllm_gpu_memory_utilization 0.85 \
+    --vllm_max_model_len 3072 --host 127.0.0.1 --port 8033
+```
+
+```bash
+USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=6,7 NPROC_PER_NODE=2 swift rlhf \
+    --model Qwen/Qwen3.5-35B-A3B --dataset gsm8k.jsonl \
+    --seed 42 --data_seed 42 \
+    --system 'You are a helpful math assistant. Solve the problem with minimal but correct reasoning and put your final answer within \boxed{}.' \
+    --enable_thinking false --max_length 3072 --max_completion_length 2048 \
+    --num_generations 8 --advantage_estimator grpo --epsilon 0.2 --num_iterations 1 --beta 0.04 \
+    --temperature 1.0 --learning_rate 1e-4 --lr_scheduler_type cosine --warmup_steps 0 \
+    --num_train_epochs 1 --max_steps 15 --logging_steps 1 \
+    --save_steps 15 --save_total_limit 2 --log_completions true \
+    --gradient_checkpointing true --report_to tensorboard \
+    --lora_rank 8 --lora_alpha 32 --target_modules q_proj k_proj v_proj o_proj \
+    --torch_dtype bfloat16 --attn_impl flash_attention_2 \
+    --rlhf_type grpo --cosine_max_len 2048 --tuner_type lora --reward_funcs accuracy cosine \
+    --use_vllm true --vllm_mode server --vllm_server_host 127.0.0.1 \
+    --vllm_server_port 8033 --vllm_server_group_port 51416 \
+    --vllm_tensor_parallel_size 2 --vllm_max_model_len 3072 \
+    --deepspeed zero3 --move_model_batches 10 \
+    --per_device_train_batch_size 1 --gradient_accumulation_steps 8 \
+    --offload_model true --offload_optimizer true --output_dir output/grpo-v4-server
+```
+
+无卸载配置显式设置 `--offload_model false --offload_optimizer false`。
+
+v5 同步：
+
+```bash
+USE_SWIFT_V5=1 RAY_ADDRESS=local CUDA_VISIBLE_DEVICES=4,5,6,7 swift rl \
+    --model Qwen/Qwen3.5-35B-A3B --dataset gsm8k.jsonl \
+    --seed 42 --data_seed 42 \
+    --system 'You are a helpful math assistant. Solve the problem with minimal but correct reasoning and put your final answer within \boxed{}.' \
+    --enable_thinking false --max_length 3072 --max_completion_length 2048 \
+    --num_generations 8 --advantage_estimator grpo --epsilon 0.2 --num_iterations 1 --beta 0.04 \
+    --temperature 1.0 --learning_rate 1e-4 --lr_scheduler_type cosine --warmup_steps 0 \
+    --num_train_epochs 1 --max_steps 15 --logging_steps 1 \
+    --save_steps 15 --save_total_limit 2 --log_completions true \
+    --gradient_checkpointing true --report_to tensorboard \
+    --lora_rank 8 --lora_alpha 32 --target_modules q_proj k_proj v_proj o_proj \
+    --torch_dtype bfloat16 --attn_impl flash_attention_2 \
+    --rlhf_type grpo --cosine_max_len 2048 --tuner lora --orm accuracy cosine \
+    --mode ray --sampler_mode disaggregated \
+    --vllm_tensor_parallel_size 2 --vllm_gpu_memory_utilization 0.85 \
+    --nproc_per_node 2 --fsdp fsdp2 \
+    --per_device_train_batch_size 2 --gradient_accumulation_steps 4 --output_dir output/grpo-v5-sync
+```
+
+fully_async 使用同一组训练参数，再添加：
+
+```bash
+    --async_mode fully_async \
+    --max_staleness 1 \
+    --rollout_importance_sampling_mode token_truncate
+```
+
+</details>
+
+参数和部署说明见 [CLI](../interfaces/cli.mdx)、[服务端与客户端](../interfaces/server-client.mdx)及公开 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。

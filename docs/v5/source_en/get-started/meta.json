@@ -6,6 +6,7 @@
     "installation",
     "docker",
     "models-and-datasets",
-    "migration"
+    "migration",
+    "performance"
   ]
 }

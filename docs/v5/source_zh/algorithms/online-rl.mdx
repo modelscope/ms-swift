@@ -106,7 +106,7 @@ Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步�
 
 - MoE 的 LoRA 显式列出 `target_modules`（attention 投影），不要用 all-linear：打包成三维张量的专家层也会被包进 adapter，adapter 体积与采样侧权重同步开销随之失控。
 - 启动前先算五块显存：权重、优化器状态、梯度、激活、KV cache。采样侧 KV cache 无剩余时 vLLM 会直接拒绝启动（`No available memory for the cache blocks`），加 TP 或下调显存利用率与最大长度；训练侧单卡放不下 master 权重时用 FSDP2 分片。框架在启动期拒绝不可行配置是正确行为，不要绕过。
-- 奖励函数的耗时上限必须在奖励进程之外强制：验证器放进持久子进程、以墙钟时间设硬超时，超时记 0 并落日志。Ray worker 的非主线程里 `signal.alarm` 不生效，不能用作超时保护。
+- 奖励函数的耗时上限必须在奖励进程之外强制：验证器放进持久子进程、按实际运行时间设硬超时，超时记 0 并落日志。Ray worker 的非主线程里 `signal.alarm` 不生效，不能用作超时保护。
 - 精度路径要统一：fp32 master 权重的前向（如 PPO critic）须经 autocast 再进 FlashAttention；bf16 backward 出现 NaN 时，固定数据与 seed 后替换 attention 实现做二分定位。
 - k3 代理梯度含 `exp(teacher_logp - student_logp)` 指数项，教师与学生分歧大的 token 被放大，lr 容忍区间比 JSD 形式窄；grad_norm 尖峰先降 lr，再查超长与空样本。
 
@@ -115,9 +115,9 @@ Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步�
 - 起点选 Instruct 而非基模：格式奖励更快到位，RL 只负责推高正确率；基模应先 SFT 补格式与对话模板再进 RL。
 - 长度即成本：`max_completion_length` 与采样侧最大模型长度越大，显存越高、单步越慢，单步耗时与最大生成长度近似线性；按任务难度设上限，并监控 `clipped_ratio`。
 - 用两个公式规划训练：总 batch = 进程数 × 单卡 batch × 梯度累积；总步数 = epochs × 数据量 × `num_generations` ÷ 总 batch。lr 调度与 warmup 按总步数设置。
-- lr 与 KL 权重 beta 是稳定性双旋钮：越大收敛越快但越易震荡。数学任务的一组可用起点是 lr 5e-7、beta 1e-3；lr 1e-6 配 beta 0.04 曾在约 200 步出现 reward 与格式分骤降的震荡。beta 是 GRPO 损失的构造参数（`set_loss('grpo', beta=...)`），震荡时两者一起下调。
+- lr 与 KL 权重 beta 是两个稳定性参数：越大收敛越快但越易震荡。数学任务的一组可用起点是 lr 5e-7、beta 1e-3；lr 1e-6 配 beta 0.04 曾在约 200 步出现 reward 与格式分骤降的震荡。beta 是 GRPO 损失的构造参数（`set_loss('grpo', beta=...)`），震荡时两者一起下调。
 - 奖励函数分层：格式奖励用内置 `format`，任务正确性自定义 ORM 插件；除 completions 外的入参按数据集列名透传，任务变动只改数据集与奖励两处；解析失败或异常记 0，不抛错中断整批。
-- 读曲线：`reward_std` 长期不收敛说明仍有提升空间；`frac_reward_zero_std` 偏高说明 prompt 难度与当前模型不匹配；`completion_length` 先降后升通常是思考策略转变而非退化。指标口径见「监控指标与评估」。
+- 读曲线：`reward_std` 长期不收敛说明仍有提升空间；`frac_reward_zero_std` 偏高说明 prompt 难度与当前模型不匹配；`completion_length` 先降后升通常是思考策略转变而非退化。指标定义见「监控指标与评估」。
 
 ## 🌐 部署形态与每步耗时
 
@@ -125,7 +125,7 @@ GRPO 每步耗时由采样，训练，权重同步三部分构成，部署形态
 
 35B-A3B，4 张 H20：训练与采样共卡（colocate，训练时 offload 优化器，采样时让 vLLM sleep 并唤醒）全周期每步 40.9 秒；采样与训练各用 2 张卡，每步 19.9 秒；采样与训练不在同一节点，远程权重同步，每步 27.1 秒。共卡慢一倍的原因是每步都需要在两种角色之间搬运权重，以及 sleep 与唤醒的固定开销，不是算力减少。
 
-常见的统计错误是用 trainer 的纯计算时间对比另一系统的全周期时间。4B 上 trainer compute 每步 1.12 秒，一个共卡实现的全周期 26.7 秒，直接相除得到 24 倍。两个数字口径不同。对比时统一为全周期或纯计算段，并注明是否包含采样与同步。
+常见的统计错误是用 trainer 的纯计算时间对比另一系统的全周期时间。4B 上 trainer compute 每步 1.12 秒，一个共卡实现的全周期 26.7 秒，直接相除得到 24 倍。两个数字的统计方式不同。对比时统一为全周期或纯计算段，并注明是否包含采样与同步。
 
 ## ⏱️ 异步与数据新鲜度
 
@@ -189,7 +189,7 @@ def build_configs() -> RecipeConfigs:
     )
 ```
 
-配置项与前文经验的对应：`sampler_mode` 对应部署形态一节，共卡与分卡的每步耗时差异由该项切换；`vllm_gpu_memory_utilization` 与 `nproc_per_node` 对应显存预算一节，采样侧 TP 与利用率，训练侧分片方式由此决定；`target_modules` 对应 MoE 一节；`attn_impl` 对应 attention kernel 一节；`num_generations=8` 与 `max_completion_length` 对应动态采样与长度监控两节的指标口径。
+配置项与前文经验的对应：`sampler_mode` 对应部署形态一节，共卡与分卡的每步耗时差异由该项切换；`vllm_gpu_memory_utilization` 与 `nproc_per_node` 对应显存预算一节，采样侧 TP 与利用率，训练侧分片方式由此决定；`target_modules` 对应 MoE 一节；`attn_impl` 对应 attention kernel 一节；`num_generations=8` 与 `max_completion_length` 对应动态采样与长度监控两节的指标定义。
 
 ### 🎯 训练循环
 
@@ -285,7 +285,7 @@ from twinkle.reward.gsm8k import _HardTimeoutMathScorer
 class BoxedAccuracy(RewardRule):
     def __init__(self, args=None, timeout: float = 5.0, **kwargs):
         super().__init__(args)  # 插件统一以 cls(args=...) 构造，args 为当前运行的 Config
-        # 验证在持久子进程中执行，每次调用有墙钟上限；参数经 Ray 序列化到奖励 worker
+        # 验证在持久子进程中执行，每次调用有时间上限；参数经 Ray 序列化到奖励 worker
         self.scorer = _HardTimeoutMathScorer(timeout=timeout, precision=1e-6, try_extract_without_anchor=True, tail_chars=0)
 
     def __call__(self, trajectories: List[Any], **kwargs: Any) -> List[float]:
@@ -304,4 +304,4 @@ class BoxedAccuracy(RewardRule):
 
 ## 🔗 参考
 
-训练脚本见 [examples/v5/rl/grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo)，耗时与回归数据见[性能说明](../performance.mdx)，离线路径的对照见[离线蒸馏](./offline-distillation.mdx)。
+训练脚本见 [examples/v5/rl/grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo)，耗时与回归数据见[性能说明](../get-started/performance.mdx)，离线路径的对照见[离线蒸馏](./offline-distillation.mdx)。

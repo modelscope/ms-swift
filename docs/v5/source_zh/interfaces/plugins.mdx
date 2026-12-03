@@ -82,7 +82,7 @@ CUDA_VISIBLE_DEVICES=0,1 swift rl \
     --output_dir output/reward-plugin
 ```
 
-`--orm` 的每一项可以是注册名，插件类，也可以是奖励模型 id；模型 id 走独立的奖励模型通道，用 `--orm_weights` 对齐权重，相关参数见[命令行参数](./cli.mdx)和[在线 RL](../alignment/online-rl.mdx)。奖励不要依赖 batch 内顺序。长度类奖励只用于演示接口，实际任务应同时约束正确性，格式和无效输出，避免模型仅通过延长回答提高分数。
+`--orm` 的每一项可以是注册名，插件类，也可以是奖励模型 id；模型 id 走独立的奖励模型通道，用 `--orm_weights` 对齐权重，相关参数见[命令行参数](./cli.mdx)和[在线 RL](../algorithms/online-rl.mdx)。奖励不要依赖 batch 内顺序。长度类奖励只用于演示接口，实际任务应同时约束正确性，格式和无效输出，避免模型仅通过延长回答提高分数。
 
 内置奖励：
 

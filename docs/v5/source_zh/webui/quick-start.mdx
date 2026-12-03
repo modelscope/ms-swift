@@ -14,6 +14,22 @@ TrainBench 是 ms-swift 与 twinkle 的网页工作台。训练，评测，导�
 - **拖拽编排**：画布节点即 swift.dev 注册的组件，预设覆盖 GRPO，PPO，SFT，DPO 等算法。
 - **页面助手**：每个页面内的 AI 助手可读写当前表单，查阅文档与技能，启动任务。
 
+## AutoResearch 流程演示
+
+从对话中提出训练目标，查看完成后的结果回复，再检查脚本日志、研究事件与迭代记录。录屏约 88 秒，保留两个片段的原速；中间的训练等待过程未录制。
+
+<video
+  src="../../assets/trainbench-autoresearch.mp4"
+  poster="../../assets/trainbench-autoresearch-poster.png"
+  controls
+  playsInline
+  preload="metadata"
+  width={1280}
+  height={696}
+  className="w-full rounded-xl"
+  aria-label="TrainBench AutoResearch 流程演示"
+/>
+
 ## 📦 环境安装
 
 先在执行训练的 Python 环境安装 ms-swift，再安装 TrainBench：
@@ -79,7 +95,7 @@ swift sft \
 | 部署 | 启动 attached `swift deploy`，支持挂载多个 adapter |
 | 脚本 | 运行工作空间内的 Python 脚本或多文件入口，后台执行，实时日志 |
 | 对话 | 与模型配置中的端点对话，agent 工具调用，多模型并排比较 |
-| 研究 | AutoResearch 会话列表，迭代账本与事件流 |
+| 研究 | AutoResearch 会话列表，迭代记录与事件流 |
 | 编排 | 拖拽画布组合组件并运行 |
 | 模型 | API 服务与本地部署的端点配置 |
 | 插件 | `--external_plugins` 来源登记 |

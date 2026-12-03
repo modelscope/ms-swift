@@ -76,15 +76,15 @@ AutoResearch 由 agent 执行一次调优实验的完整循环：根据用户目
 |---|---|
 | 用户提供 | 目标描述（如“用 NuminaMath 将 Qwen3.5-4B 的数学准确率提升到 60%”），底座模型，可用数据集，训练预算 |
 | 访谈后确定 | 达标 metric（评测集，判分方式，阈值，方向）；评测时机（`during` 训练自带评测 / `parallel` 有空闲卡时并行评测 / `checkpoint` 训练完成后评测最新 checkpoint）；最大迭代轮数 |
-| 产出 | 研究会话。迭代账本记录每轮的数据版本，训练任务 id 与评测分数；事件流记录状态跃迁与 agent 决策；最佳 checkpoint 可经 `deploy_checkpoint` 部署为对话服务，或经 `export_checkpoint` 固化后推送 Hub |
+| 产出 | 研究会话。迭代记录包括每轮的数据版本的数据版本，训练任务 id 与评测分数；事件流记录状态跃迁与 agent 决策；最佳 checkpoint 可经 `deploy_checkpoint` 部署为对话服务，或经 `export_checkpoint` 固化后推送 Hub |
 
 ### 📋 使用步骤
 
 1. 在对话页开启“研究”并描述目标。agent 追问达标标准与预算，确认后调用 `create_research` 创建研究会话。
 2. 每轮迭代由 agent 执行：在工作空间内用脚本页运行数据处理脚本，生成新的数据版本 → 调用 `start_train` 提交训练（首次提交弹审批卡，勾选“会话内总是允许”后循环内自动执行）→ 训练完成后按评测计划起评 → 读取分数，决定下一轮修改数据还是修改训练参数。
-3. 分数达标或轮数耗尽后，agent 输出总结。在研究页查看迭代账本与事件流，部署或导出最佳 checkpoint。
+3. 分数达标或轮数耗尽后，agent 输出总结。在研究页查看迭代记录与事件流，部署或导出最佳 checkpoint。
 
-训练与评测支持本机，Ray 集群与远端训练服务三种运行位置，训练参数与训练页表单一致。评测默认使用 evalscope 基准；`metric_kind=custom` 时，训练完成事件将评测交还 agent，由脚本页的判分脚本产出分数并写回迭代账本。
+训练与评测支持本机，Ray 集群与远端训练服务三种运行位置，训练参数与训练页表单一致。评测默认使用 evalscope 基准；`metric_kind=custom` 时，训练完成事件将评测交还 agent，由脚本页的判分脚本产出分数并写回迭代记录。
 
 
 ## 🖱️ 拖拽编排
@@ -106,9 +106,9 @@ AutoResearch 由 agent 执行一次调优实验的完整循环：根据用户目
 
 SFT 的主链是一条直线：数据集接入数据加载器的 `rows` 面；数据编码节点按 tokenizer 将 messages 编码为特征批；训练步接模型与 loss（cross_entropy）执行前向与反向；`then` 回到数据加载器取下一批，直到 `max_steps`；保存节点写入 checkpoint；产物合并将 LoRA 合并进底座；批量推理对合并后的模型运行一次以验证效果。
 
-![GRPO 脚手架：数据加载器 → 批量生成 → 评分 → 优势估计 → 训练步 → 保存，权重同步回到采样引擎形成闭环](../../assets/trainbench-workflow-grpo.zh.png)
+![GRPO 脚手架：数据加载器 → 批量生成 → 评分 → 优势估计 → 训练步 → 保存，权重同步回到采样引擎，形成循环](../../assets/trainbench-workflow-grpo.zh.png)
 
-GRPO 相比 SFT 多一个闭环，节点按从左到右的顺序执行：数据集与数据加载器以 `prompts` 面交付 prompt 批；批量生成节点接采样引擎（vLLM）与分组采样规则，对每个 prompt 生成一组回复；评分节点连接打分器（accuracy）为每组打分；模型前向输出参考策略的 logps（关闭 adapter，即 KL 参考点）；优势估计按组计算优势并写回样本；训练步接模型与损失（grpo）更新参数；保存节点写入 checkpoint；权重同步将新权重同步到采样引擎；`then` 回到数据加载器进入下一轮。虚线框标出训练循环体。替换算法即在闭环上替换节点：优势估计的 estimator 从 grpo 改为 rloo / gae，损失节点换为 ppo 或自定义 loss，打分器换为其他 reward。
+GRPO 相比 SFT 多一个循环，节点按从左到右的顺序执行：数据集与数据加载器以 `prompts` 面交付 prompt 批；批量生成节点接采样引擎（vLLM）与分组采样规则，对每个 prompt 生成一组回复；评分节点连接打分器（accuracy）为每组打分；模型前向输出参考策略的 logps（关闭 adapter，即 KL 参考点）；优势估计按组计算优势并写回样本；训练步接模型与损失（grpo）更新参数；保存节点写入 checkpoint；权重同步将新权重同步到采样引擎；`then` 回到数据加载器进入下一轮。虚线框标出训练循环体。替换算法就是在这个循环上替换节点：优势估计的 estimator 从 grpo 改为 rloo / gae，损失节点换为 ppo 或自定义 loss，打分器换为其他 reward。
 
 ### 🧩 定制新算法
 

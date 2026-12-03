@@ -256,35 +256,61 @@ def test_strategy_check_tolerates_a_mesh_without_a_cp_attribute():
 # === megatron's class surface: what the guards above are guarding against ===
 
 
-def test_fsdp_provides_every_wrapper_method_twinkle_calls():
-    pytest.importorskip('megatron.core')
-    from megatron.core.distributed import FullyShardedDataParallel as FSDP
+def _fsdp_classes():
+    """The real Megatron-FSDP implementation classes.
 
-    for name in ('broadcast_params', 'no_sync', 'start_grad_sync', 'finish_grad_sync', 'zero_grad_buffer',
-                 'sharded_state_dict'):
-        assert hasattr(FSDP, name), f'Megatron-FSDP is missing {name}, which twinkle calls unconditionally'
-
-
-def test_fsdp_lacks_start_param_sync_which_is_why_it_is_guarded():
-    """The reason finish_param_config checks before wiring config.param_sync_func.
-
-    If megatron ever adds it, the guard becomes dead code and can go -- this test is what will say so.
+    On megatron-core>=0.20 ``FullyShardedDataParallel`` is a factory FUNCTION, so probing it with
+    hasattr/issubclass either raises TypeError or answers about the function object rather than the
+    wrapper -- a vacuous pass. Resolve the same way twinkle's unwrap_model does.
     """
     pytest.importorskip('megatron.core')
+    try:
+        from megatron.core.distributed.fsdp.mcore_fsdp_adapter import (FullyShardedDataParallelV1,
+                                                                      FullyShardedDataParallelV2)
+        return [FullyShardedDataParallelV1, FullyShardedDataParallelV2]
+    except ImportError:  # megatron-core<0.20: the exported name is itself the class
+        from megatron.core.distributed import FullyShardedDataParallel
+        return [FullyShardedDataParallel]
+
+
+def test_fsdp_provides_every_wrapper_method_twinkle_calls():
+    for cls in _fsdp_classes():
+        for name in ('broadcast_params', 'no_sync', 'start_grad_sync', 'finish_grad_sync', 'zero_grad_buffer',
+                     'sharded_state_dict'):
+            assert hasattr(cls, name), \
+                f'{cls.__name__} is missing {name}, which twinkle calls unconditionally'
+
+
+def test_fsdp_param_sync_hook_is_probed_per_instance_not_assumed():
+    """finish_param_config guards config.param_sync_func with hasattr on each model chunk.
+
+    That per-instance probe is the contract, not "FSDP never has start_param_sync": V1 lacks the
+    hook while V2 provides it, so a blanket assumption would be wrong on one of them. Pin that the
+    guard exists and that the two implementations really do differ, which is what makes it necessary.
+    """
+    import inspect
+    strategy_mod = pytest.importorskip('twinkle.model.megatron.strategy.megatron')
     from megatron.core.distributed import DistributedDataParallel as DDP
-    from megatron.core.distributed import FullyShardedDataParallel as FSDP
 
     assert hasattr(DDP, 'start_param_sync')
-    assert not hasattr(FSDP, 'start_param_sync')
+    source = inspect.getsource(strategy_mod.MegatronStrategy.finish_param_config)
+    assert "hasattr(m, 'start_param_sync')" in source, \
+        'finish_param_config no longer probes each chunk before wiring param_sync_func'
+
+    classes = _fsdp_classes()
+    if len(classes) > 1:
+        presence = {cls.__name__: hasattr(cls, 'start_param_sync') for cls in classes}
+        assert len(set(presence.values())) > 1, \
+            f'the implementations no longer differ on start_param_sync ({presence}); ' \
+            'the per-instance guard may now be simplifiable'
 
 
 def test_fsdp_is_not_a_ddp_subclass():
     """Which is why unwrap_model has to name it explicitly instead of relying on the DDP isinstance."""
-    pytest.importorskip('megatron.core')
     from megatron.core.distributed import DistributedDataParallel as DDP
-    from megatron.core.distributed import FullyShardedDataParallel as FSDP
 
-    assert not issubclass(FSDP, DDP)
+    for cls in _fsdp_classes():
+        assert not issubclass(cls, DDP), f'{cls.__name__} became a DDP subclass'
 
 
 def test_strategy_unwrap_names_the_fsdp_class():
