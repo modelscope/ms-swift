@@ -405,6 +405,9 @@ class KimiK3Template(Template):
         return system
 
     def _get_response_prefix(self, inputs=None):
+        if not self.use_chat_template:
+            # non-chat models continue the raw text, there is no channel to open
+            return ''
         if not self.enable_thinking:
             response_prefix = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
             return self.response_open if response_prefix is None else response_prefix

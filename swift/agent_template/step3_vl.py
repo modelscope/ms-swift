@@ -6,9 +6,11 @@ from .base import BaseAgentTemplate
 
 class Step3VLAgentTemplate(BaseAgentTemplate):
     """Step3-VL tool syntax: a `<tool_calls>` block of `<tool_call>` JSON objects, and a
-    `<|im_start|>tool_response` turn carrying `<tool_response>` wrappers."""
+    `<|im_start|>tool_response` turn carrying `<tool_response>` wrappers.
 
-    supports_tool_schema = True
+    Arguments are rendered as JSON, so their types survive the round trip and no schema-aware
+    decoding is needed (`supports_tool_schema` stays off).
+    """
 
     _TOOLS_HEADER = ('# Tools\n\nYou may call one or more functions to assist with the user query.\n\n'
                      'You are provided with function signatures within <tools></tools> XML tags:\n<tools>')
