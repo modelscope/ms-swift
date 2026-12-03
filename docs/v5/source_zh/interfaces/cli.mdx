@@ -357,9 +357,9 @@ ENV:
 
 ## ⚙️ 分布式参数
 
-- 🔥mode: 运行方式，可选为 `local`，`ray`，`remote`，所有命令默认为 `ray`：本进程只做驱动，模型 / sampler / GPU 常驻的奖励模型是各自 DeviceGroup 里的 Ray actor，宽度缺省取 `NPROC_PER_NODE` 或可见设备数。`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。显式写 `--mode` 时以所写值为准。
+- 🔥mode: 运行方式，可选为 `local`，`ray`，`remote`，pt/sft/rl/infer/deploy/export 默认为 `ray`（eval/merge 无此参数）：本进程只做驱动，模型 / sampler / GPU 常驻的奖励模型是各自 DeviceGroup 里的 Ray actor，宽度缺省取 `NPROC_PER_NODE` 或可见设备数。`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。显式写 `--mode` 时以所写值为准。
   - `remote`：训练/推理进程运行在 twinkle-server 中，本进程是单进程的 twinkle_client 驱动，`--model` 填服务端模型名，`--backend` 指定服务端引擎。
-  - 注意：`swift rl` 要求 `ray` 模式。
+  - 注意：`swift rl` 的在线 RL 与偏好学习强制 `ray`，`remote` 模式除外。
 - nproc_per_node: [v5] 每个节点的进程数（ray 下即训练组宽度）。默认为None：`local` 由启动器决定，`ray` 取 `NPROC_PER_NODE` 环境变量，未设置时取当前可见设备数。
 - ray_exp_name: Ray 实验名，作为 cluster 与 worker 名称的前缀。默认为None，仅 `mode='ray'` 读取。
 - server_base_url: [v5] `mode='remote'` 时 twinkle-server 的网关根地址（必填，不带 `/api/v1`，客户端会自动拼接）。默认为None。
@@ -409,7 +409,7 @@ ENV:
 - tp_comm_overlap: TP 通信与 GEMM 重叠，需要 Transformer Engine 与 userbuffer 配置。默认为False。
 - nccl_comm_warmup: 对每个 NCCL 通信器做预热集合通信。默认为False。
 
-训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 ms-swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `NPROC_PER_NODE=2` 或 `--nproc_per_node 2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 ms-swift sft --mode local sft.yaml`。远程部署见[服务端与客户端](./server-client.mdx)。
+训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `NPROC_PER_NODE=2` 或 `--nproc_per_node 2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft --mode local sft.yaml`。远程部署见[服务端与客户端](./server-client.mdx)。
 
 ## ⚙️ Megatron 参数
 
@@ -959,7 +959,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - CUDA_VISIBLE_DEVICES: 控制使用哪些GPU卡，默认使用所有卡。
 - ASCEND_RT_VISIBLE_DEVICES: 控制使用哪些NPU卡，只对昇腾卡生效，默认使用所有卡。
-- NPROC_PER_NODE: 单机进程数。设置了NPROC_PER_NODE或NNODES后，pt/sft/rl/infer/export命令会以torchrun重新启动。默认为1。
+- NPROC_PER_NODE: 单机进程数。infer/export 以及 `--mode local` 或 megatron 后端的训练命令，在设置 NPROC_PER_NODE 或 NNODES 后会以 torchrun 重新启动；pt/sft/rl 默认 ray 模式，不由该变量触发重启，remote 模式同样不重启。默认为1。
 - NNODES: 多机训练的节点数。
 - NODE_RANK: 多机训练中当前节点的编号。
 - MASTER_ADDR: 多机训练的主节点地址。
@@ -984,8 +984,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - LOG_LEVEL: 日志级别，默认为'INFO'，可设置为'WARNING'，'ERROR'等。
 - LOG_ONLY_MASTER: 只在主进程输出日志，其他进程只输出ERROR，便于排查只在非主进程出现的问题。默认为True。
-- SWIFT_DEBUG: 设置为'1'时，transformers采样器打印input_ids与generate_ids的内容，便于调试与对齐。默认为'0'。
-- SWIFT_ENABLE_NPU_MODEL_PATCH: 是否启用昇腾模型层patch，默认在昇腾环境下自动开启。排查transformers原生行为时可以设置为'0'。
+- SWIFT_ENABLE_NPU_MODEL_PATCH: 昇腾模型层patch开关。v5按平台自动设置（昇腾开启，其他硬件关闭），外部设置与平台不符时会被覆盖并打印告警，不能靠设置'0'关闭patch做对比排查，见[NPU支持](../platforms/npu-support.mdx)。
 - TWINKLE_PERF: 设置为'1'时输出twinkle各阶段的耗时统计。默认为'0'。
 - OPENAI_API_KEY: 调用OpenAI兼容的模型服务（例如LLM-as-a-judge）时使用的api_key。
 
@@ -998,25 +997,25 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 多模态输入的分辨率与帧数优先通过`--vision_process_kwargs`设置，下面的环境变量用于覆盖模型预处理的全局默认值。
 
 - MAX_PIXELS / MIN_PIXELS: Qwen-VL系列图像的最大/最小分辨率，建议设置为28*28的倍数。MAX_PIXELS默认为16384 * 28 * 28，调小可避免OOM。
-- VIDEO_MAX_PIXELS / VIDEO_MIN_PIXELS / VIDEO_TOTAL_PIXELS: Qwen-VL系列视频单帧的最大/最小分辨率与整段视频的总分辨率。默认分别为768 * 28 * 28，128 * 28 * 28，24576 * 28 * 28。
+- VIDEO_MAX_PIXELS / VIDEO_MIN_PIXELS: Qwen-VL系列视频单帧的最大/最小分辨率。默认分别为768 * 28 * 28，128 * 28 * 28。
 - IMAGE_MAX_TOKEN_NUM / IMAGE_MIN_TOKEN_NUM / VIDEO_MAX_TOKEN_NUM / VIDEO_MIN_TOKEN_NUM: Qwen3-VL系列按token数控制分辨率与帧数，设置PIXELS变量时会自动换算为TOKEN_NUM变量。
 - SPATIAL_MERGE_SIZE: Qwen3-VL系列的相邻token合并数，默认为2。
 - ENABLE_AUDIO_OUTPUT: Qwen-Omni系列是否创建与加载音频输出（talker）部分，默认使用config.json中的值。只微调thinker部分时建议设置为False，降低显存占用。
 - THINKING_BUDGET / SEED_USE_THINKING / SEED_USE_BUDGET_INTERVAL: Seed系列思考模型的思考token预算，是否开启思考，预算区间。
-- GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: 生成式reranker输出Yes/No verdict使用的token，默认为'Yes'与'No'。
+- GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: 生成式reranker输出Yes/No verdict使用的token，默认为'yes'与'no'。
 
 ### 📡 twinkle
 
 twinkle服务端与客户端的连接配置，使用方式见[服务端与客户端](./server-client.mdx)。
 
-- TWINKLE_SERVER_URL: twinkle服务地址，默认为'http://localhost:8000'。
-- TWINKLE_SERVER_TOKEN: 访问twinkle服务的token。默认为None。
+- TWINKLE_SERVER_URL: twinkle服务地址，默认为'http://127.0.0.1:8000'。
+- TWINKLE_SERVER_TOKEN: 访问twinkle服务的token。默认为'EMPTY_TOKEN'占位值，即未配置真实token。
 - TWINKLE_SERVER_CONFIG: twinkle服务端启动时读取的YAML配置文件路径。默认为None。
 - TWINKLE_RAY_NAMESPACE: twinkle使用的Ray命名空间。默认为None。
 - TWINKLE_TRUST_REMOTE_CODE: twinkle是否信任远端代码，设置为'0'时拒绝 Callable 与 Type 输入。默认为'1'。
 - TWINKLE_DEFAULT_SAVE_DIR: 通过twinkle提交训练时的默认输出目录，默认为'./outputs'。
 - TWINKLE_PER_USER_PROCESSOR_LIMIT: twinkle服务端单个用户的最大processor数。默认为20。
-- TWINKLE_POLL_INTERVAL: 客户端轮询任务状态的间隔，单位为秒，默认为0.5。
+- TWINKLE_POLL_INTERVAL: 客户端轮询任务状态的间隔，单位为秒，默认为0.05。
 - TWINKLE_LONG_POLL_TIMEOUT: 客户端长轮询的超时时间，单位为秒，默认为30。
 - TWINKLE_AUTO_VISIBLE_DEVICES_FROM_ENV: twinkle自动训练是否使用CUDA_VISIBLE_DEVICES指定的设备。默认为'1'。
 - TWINKLE_PERSISTENCE_MODE: 服务端状态的存储方式，可选为'memory'或'redis'。默认为'memory'。
