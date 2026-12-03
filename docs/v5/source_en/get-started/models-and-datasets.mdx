@@ -1,51 +1,43 @@
 ---
-title: Supported Models & Datasets
-description: Select model and data sources, and match model families, templates, and tasks.
+title: 🤖 Supported Models and Datasets
+description: Choose models and data sources, and understand how model types, templates, and tasks map to each other.
 ---
 
-## Models
+## 🤖 Models
 
-ms-swift supports training, inference, and deployment of text-only, multimodal, and task-specific models. Families include Qwen, DeepSeek, Llama, InternLM, and GLM. Multimodal models accept text, images, video, or audio according to their own capabilities.
+ms-swift supports the training, inference, and deployment of text-only LLMs, multimodal LLMs, and task-dedicated models. Model families include Qwen, DeepSeek, Llama, InternLM, GLM, and others. Multimodal models can process text, images, video, or audio, and the exact inputs depend on the capability of the model itself.
 
-To train another model, change `--model`. It accepts a ModelScope / Hugging Face model ID or a local model directory.
-
-```bash
-CUDA_VISIBLE_DEVICES=0 swift infer \
-    --model Qwen/Qwen3.5-4B \
-    --model_type qwen3_5 \
-    --template qwen3_5 \
-    --sampler transformers \
-    --torch_dtype bfloat16 \
-    --attn_impl flash_attention_2 \
-    --max_new_tokens 512
-```
-
-General examples use `Qwen/Qwen3.5-4B`, a multimodal model family. Text-only samples do not require images or video. See the [model registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/model/loader) for the complete families and checkpoint lists.
-
-### Model, task, and template
-
-- `model`: the weight ID or local directory.
-- `model_type`: the ms-swift family identifier selecting loading and adaptation. It is normally inferred; specify it for an ambiguous model or custom local directory.
-- `template`: the conversation encoder for roles, separators, tool calls, and multimodal inputs.
-- `task_type`: the task, such as `causal_lm`, `seq_cls`, `embedding`, `reranker`, `generative_reranker`, or `decision`.
-
-Do not interchange a checkpoint name, a Transformers config's `model_type`, and a ms-swift registry name. The example's ms-swift family and template are both `qwen3_5`. A task-specific model needs the corresponding task and data contract, not just a changed checkpoint name.
-
-### Download sources
-
-ms-swift downloads models and datasets through ModelScope by default. Select Hugging Face with `--use_hf true`:
+To train with another model, change `--model`. The model can be a ModelScope / Hugging Face model ID or a local model directory:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift infer \
+CUDA_VISIBLE_DEVICES=0 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --sampler transformers \
-    --use_hf true \
-    --max_new_tokens 512
+    --dataset 'swift/self-cognition#600' \
+    --max_length 2048 \
+    --output_dir output/sft
 ```
 
-Use a bare ID in the ms-swift CLI's `--model`. The `ms://` and `hf://` resource schemes belong to particular twinkle APIs, not this CLI parameter.
+### 🤖 Models / tasks and templates
 
-The selected hub manages downloads and caching. Set `MODELSCOPE_CACHE` for ModelScope caches; pass a directory to use existing local weights.
+- `model`: the ID or local path of the model weights.
+- `model_type`: the model family identifier of ms-swift. It decides how the model is loaded and adapted. It is usually recognized automatically from the model ID. A local custom directory or an ambiguous model can be specified explicitly.
+- `template`: the chat encoding template. It decides how roles, delimiters, tool calls, and multimodal inputs are encoded. It also defaults to automatic recognition.
+- `task_type`: the task type, such as `causal_lm`, `seq_cls`, `embedding`, `reranker`, `generative_reranker`, or `decision`.
+
+When an explicit choice is needed, append `--model_type qwen3_5 --template qwen3_5` to the command above. The model name, the `model_type` in the Transformers config, and the registered name of ms-swift should not be mixed up. For the model in this page, the ms-swift registered name and the template name are both `qwen3_5`. Task-dedicated models must be used with the matching task and input format. Changing only the name does not make them usable as plain chat models.
+
+### 🤖 Download sources
+
+By default, models and datasets are downloaded from ModelScope. There are two ways to use Hugging Face: add an `hf://` prefix to the ID (for example `--model hf://Qwen/Qwen3.5-4B`), which affects only that ID, or specify `--use_hf true` on the same training command, and model IDs and dataset IDs are then resolved against Hugging Face:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --dataset <Hugging Face dataset ID> \
+    --use_hf true
+```
+
+Caching and downloads are managed by the corresponding hub. The ModelScope cache can be set with `MODELSCOPE_CACHE`. When local weights already exist, pass the model directory directly. IDs in `--model` and `--adapters` accept the `ms://` / `hf://` prefix to specify the hub explicitly, which takes precedence over `--use_hf`. IDs without a prefix are resolved according to `--use_hf`.
 
 {/* BEGIN AUTO-GENERATED: models */}
 ### Model list
@@ -56,10 +48,10 @@ The table below lists the models supported by ms-swift:
 - Model ID: the ModelScope model id (linked)
 - Model Type: the model type
 - Default Template: the default chat template
-- Task Type: the training task the family is bound to (`--task_type`). `causal_lm` is a general generative model that can also take a `seq_cls`, `embedding`, `reranker` or `generative_reranker` head; `seq_cls` is a reward model family; `seq_cls / embedding` is a bare encoder backbone (it cannot generate); any other value is a task-dedicated model (multimodal embedding / reranker included) that only serves that task
-- Requires: extra dependencies for this model (**if you hit a transformers version mismatch during training, check the `transformers_version` field in the model `config.json`**)
+- Task Type: the training task that the model family is bound to (`--task_type`). `causal_lm` is a general generative model, which can switch to a `seq_cls`, `embedding`, `reranker`, or `generative_reranker` task head as needed. `seq_cls` is a reward model family. `seq_cls / embedding` is a bare encoder backbone (it cannot generate). Any other value is a task-dedicated model (including multimodal embedding / reranker) that can only be used for that task
+- Requires: extra dependencies for using this model (**if you hit a transformers version mismatch during training, check the `transformers_version` field in the model `config.json`**)
 - Support Megatron: whether Megatron training is supported
-- Tags: the model tags (see the Tags Legend at the end of this page)
+- Tags: the tags of the model (values are explained in Tags at the end of this page)
 - HF Model ID: the HuggingFace model id (linked)
 
 #### Large language models (594)
@@ -1071,11 +1063,11 @@ The table below lists the models supported by ms-swift:
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
 {/* END AUTO-GENERATED: models */}
 
-## Datasets
+## 📚 Datasets
 
-ms-swift includes pretraining, instruction, preference, multimodal, and task-specific datasets. See the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset) for built-in IDs and preprocessors.
+ms-swift ships with pretraining, instruction fine-tuning, preference alignment, multimodal, and task-dedicated datasets. For the built-in IDs and preprocessing definitions see the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset).
 
-`--dataset` accepts registered datasets, hub IDs, or local files, and supports mixing sources:
+`--dataset` can take a built-in dataset, a hub dataset, or a local file, and supports mixing several datasets:
 
 ```bash
 --dataset 'swift/self-cognition#600'
@@ -1085,17 +1077,17 @@ ms-swift includes pretraining, instruction, preference, multimodal, and task-spe
 --dataset train.jsonl extra.jsonl
 ```
 
-`#600` samples 600 records; it does not mean 600 training steps. Specify validation data with `--val_dataset`, or use `--split_dataset_ratio` to split training data.
+`#600` means sampling 600 rows, not the number of training steps. `--val_dataset` specifies the validation data. When there is no separate validation set, `--split_dataset_ratio` can split one out of the training data.
 
-### Example data
+### 📚 Example data
 
 | Data | Purpose | Input and target |
 | --- | --- | --- |
-| `swift/self-cognition` | Model name and author instruction tuning | Complete user / assistant conversations |
-| `AI-MO/NuminaMath-TIR` | Mathematical online learning | Problem as prompt; solution for the mathematical reward |
-| Local JSONL | Custom tasks | messages, labels, or reward reference fields as required |
+| `swift/self-cognition` | Instruction fine-tuning of the model name and author | Full user / assistant conversation |
+| `AI-MO/NuminaMath-TIR` | Math online learning | The problem as the prompt, and solution left for the math reward |
+| Local JSONL | Custom task | Messages, labels, or reward reference fields provided according to the task |
 
-`--model_name` and `--model_author` apply only to preprocessors that read them. They do not automatically modify answers in every dataset.
+`--model_name` and `--model_author` only take effect when the relevant data preprocessing reads these fields. They do not automatically modify the answers in all data.
 
 {/* BEGIN AUTO-GENERATED: datasets */}
 ### Dataset list
@@ -1104,10 +1096,10 @@ ms-swift includes pretraining, instruction, preference, multimodal, and task-spe
 
 The table below lists the datasets supported by ms-swift:
 - Dataset ID: the ModelScope dataset id (linked)
-- Subset Name: the subset names
-- Dataset Size: the number of rows
-- Statistic (token): token-count statistics, useful for tuning `max_length`; tokenized with the qwen2.5 tokenizer, so the numbers differ across tokenizers
-- Tags: the dataset tags (see the Tags Legend at the end of this page)
+- Subset Name: the subset name
+- Dataset Size: the dataset size
+- Statistic (token): the size of the dataset measured in tokens, which helps when tuning `max_length`. Tokenized with the qwen2.5 tokenizer, so the statistics differ across tokenizers
+- Tags: the tags of the dataset (values are explained in Tags at the end of this page)
 - HF Dataset ID: the HuggingFace dataset id (linked)
 
 | Dataset ID | Subset Name | Dataset Size | Statistic (token) | Tags | HF Dataset ID |
@@ -1331,40 +1323,40 @@ The table below lists the datasets supported by ms-swift:
 {/* END AUTO-GENERATED: datasets */}
 
 {/* BEGIN AUTO-GENERATED: tags */}
-### Tags Legend
+### Tags
 
-`tags` come from a controlled vocabulary (single source of truth: `swift/dev/utils/tags.py`). Registering a model or dataset with a tag outside it raises, so the list below is the complete set of allowed tags:
+`tags` come from a controlled vocabulary (the single source of truth: `swift/dev/utils/tags.py`). Registering a model or dataset with a tag outside the vocabulary raises an error directly, so the table below is the complete set of tags currently allowed:
 
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
 
-## Custom formats
+## 📚 Custom formats
 
-There are three integration methods, with increasing preprocessing control and implementation effort:
+There are three ways to bring in a custom dataset. Control over the preprocessing function increases step by step, and so does the difficulty of bringing it in:
 
-1. Pass a file directly, such as `--dataset train.jsonl`. Automatic preprocessors accept standard messages, query/response, and Alpaca formats; `--columns` renames fields.
-2. Use an external `dataset_info.json` through `--custom_dataset_info` to define an ID, path, and column mapping.
-3. Register a dataset loader or preprocessing logic, import it with `--external_plugins`, and select its registered name.
+1. Pass a file path directly, for example `--dataset train.jsonl`. Standard messages, sharegpt, query/response, Alpaca, and other formats are recognized by column name by the format converter and turned into standard rows. `--columns` can rename columns.
+2. Use an external `dataset_info.json`, and define the dataset ID, path, and column mapping through `--custom_dataset_info`.
+3. Register a custom dataset loader or preprocessing logic, import it through `--external_plugins`, and select it by registered name.
 
-A supervised sample:
+A standard supervised fine-tuning sample:
 
 ```jsonl
 {"messages": [{"role": "user", "content": "Who are you?"}, {"role": "assistant", "content": "I am swift-robot, developed by swift."}]}
 ```
 
-An online sample contains only the pre-generation conversation and reference fields needed by rewards:
+An online learning sample takes the conversation before generation as the prompt and keeps the fields the reward needs. The trailing assistant reply is removed automatically, so SFT-format data can be reused directly:
 
 ```jsonl
 {"messages": [{"role": "user", "content": "What is 1 + 1?"}], "solution": "2"}
 ```
 
-Preprocessing, encoding, and sampling are distinct steps. Assistant content is the SFT target; online responses are generated by the sampler, and fields such as `solution` are consumed by rewards. Do not leak reference answers into generation prompts.
+Preprocessing, encoding, and sampling are different steps. In SFT the assistant content is the training target. In online learning the reply is generated by the sampler, and fields such as `solution` are for the reward function. Do not put the reference answer into the prompt generated online.
 
-See [Custom Datasets](../interfaces/custom-dataset.mdx) for formats, mapping, and registration, and [Templates](../interfaces/template.mdx) for encoding settings.
+For the full format, column mapping, and registration examples see [Custom datasets](../interfaces/custom-dataset.mdx). For template arguments see [Template](../interfaces/template.mdx).
 
-## Usage notes
+## 📖 Usage tips
 
-- A model must support the task's input modality and output head. Vision support does not require placeholder images for text-only training.
-- Fix the model, template, and preprocessing before changing samplers or parallelism; these are independent configuration dimensions.
-- Media paths must be accessible to the process actually reading them. A client-local file may not be accessible to a remote worker.
-- Compare experiments with the same data split, sample count, and effective batch. See [Performance & Leaderboard](../performance.mdx) for speed and curve comparison protocols.
+- The model must have the input modalities and output head that the task needs. A model supporting vision does not mean that text-only training needs a placeholder image inserted.
+- Fix the model, the template, and the data preprocessing first, then change the sampler or the parallel strategy. They are different configuration dimensions.
+- Multimodal media paths must be reachable by the process that actually reads the data. A file visible on the client machine is not necessarily reachable by a remote worker.
+- When comparing experiments, keep the data split, the number of samples, and the effective batch the same. For how speed and curves are compared see [Performance testing and benchmarks](../performance.mdx).

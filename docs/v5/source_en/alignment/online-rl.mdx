@@ -1,21 +1,21 @@
 ---
-title: Online RL
-description: Run GRPO through sampling, rewards, and policy updates; configure colocated, disaggregated, and asynchronous training.
+title: 🎯 Online Learning
+description: Use GRPO for sampling, rewards, and policy updates. Configure colocated GPUs, disaggregated sampling, and asynchronous training.
 ---
 
-Online learning generates responses with the current model during training, then updates the model using rewards or teacher feedback. Unlike SFT on fixed answers or DPO on fixed preference pairs, its training data changes as the model evolves.
+Online learning uses the current model to generate replies during training, and then updates the model from rewards or teacher feedback. Unlike SFT, which fits fixed replies directly, or DPO, which uses fixed preference pairs, the training data changes as the model is updated.
 
-ms-swift v5 provides GRPO, PPO, RFT, and online distillation workflows such as GKD/OPSD/MOPD. This guide uses GRPO on a mathematical task to introduce data preparation, rewards, training commands, and rollout scheduling.
+ms-swift provides the online training pipelines GRPO, PPO, RFT, and GKD/OPSD/MOPD. This page uses a GRPO math task as the example and covers data preparation, the reward function, the training command, and sampling scheduling.
 
-## How GRPO works
+## 🎯 The GRPO principle
 
-GRPO (Group Relative Policy Optimization) samples multiple responses for each prompt and estimates advantages from their relative rewards. It does not require an additional trained value model.
+GRPO (Group Relative Policy Optimization) samples several replies for the same prompt and estimates the advantage from the relative differences of rewards within the group. It does not need an extra value model to be trained.
 
-The training data flow is:
+The data flow of one training run is as follows:
 
 ```text
-Prompt → sample multiple responses → score rewards → group-relative advantages
-       → compute token log-probabilities with the training model → policy update → sync weights to sampler
+prompt → sample several replies → reward scoring → group-relative advantage
+       → compute the token log-probability of the training model → policy update → sync weights to the sampler
 ```
 
 The default group normalization can be summarized as:
@@ -24,53 +24,53 @@ The default group normalization can be summarized as:
 A_i = (R_i - mean(R)) / (std(R) + ε)
 ```
 
-`R_i` is the reward for response i, and `R` contains the rewards of all responses to the same prompt. `A_i` measures that response relative to its peers. Here, `ε` is a numerical stability term, not the clipping parameter `--epsilon`.
+`R_i` is the reward of the i-th reply, and `R` is the reward of all replies under the same prompt. `A_i` is the advantage of that reply relative to the other replies. The `ε` here is a numerical stability term, not the clipping argument `--epsilon`.
 
-Training uses the probability ratio between the new and old policies in a clipped objective to constrain update magnitude. `--epsilon` controls clipping, and `--beta` controls an optional reference-policy KL term. Setting `--beta 0` disables that term but changes the objective; it is not an equivalent memory optimization.
+During training, the probability ratio of the new and old policies is used to build a clipped objective that bounds the size of a single update. `--epsilon` controls the clip range, and `--beta` controls the optional reference-model KL term. `--beta 0` turns that term off, but it changes the training objective and should not be treated as an equivalent configuration that merely saves GPU memory.
 
-The following is a conceptual outline, not line-by-line framework code:
+The following is a sketch of the pipeline, not a line-by-line account of the framework implementation:
 
 ```text
-Initialize training model, sampler, and reward functions
-Sync initial weights
+Initialize the training model, the sampler and the reward function
+Sync the initial weights
 Repeat:
-    Sample G responses for each prompt
-    Score each response and compute advantages grouped by prompt
-    Form training batches; run forward/backward and optimizer updates
-    Publish updated weights to the sampler according to configuration
+    sample G replies for each prompt
+    score each reply and compute the advantage per prompt group
+    assemble the samples into a training batch, run forward/backward and the optimizer update
+    publish the updated weights to the sampler as configured
 ```
 
-When every response in a group receives the same reward, its group-relative advantages are zero. Such a group provides no learning signal from reward differentiation. Reward design, task difficulty, and response diversity therefore matter directly.
+If all replies in a group get exactly the same reward, the group-relative advantage is zero, and that group carries no learning signal from reward discrimination. Reward design, problem difficulty, and reply diversity therefore directly affect the training result.
 
-## Installation
+## 📦 Environment setup
 
-Install ms-swift as described in [Quick Start](../get-started/quick-start.mdx). Online training also needs the sampling and reward dependencies:
+First install ms-swift as in [Quick start](../get-started/quick-start.mdx). Online training also needs the sampling and reward dependencies:
 
 ```bash
 pip install vllm math-verify
 ```
 
-vLLM handles online generation sampling, Ray is installed with twinkle, and math-verify is used for the mathematical rewards below. Even with `async_mode=none`, current GRPO can execute through streaming scheduling components. Synchronous training does not imply that scheduling dependencies are unnecessary.
+vLLM handles online generation and sampling, Ray is installed automatically with twinkle, and math-verify is used by the math reward below. Even with `async_mode=none`, the current GRPO may still run through the streaming scheduling component. Do not take "synchronous training" to mean that the scheduling dependency is not needed.
 
-Local online training uses Ray to manage the trainer and sampler. `--mode remote` instead connects to an existing twinkle-server, which manages model resources. The commands here use local Ray and do not require a separate legacy v4 rollout server.
+Local online training uses Ray to manage the trainer and the sampler. `--mode remote` instead connects to a deployed training service, where the server manages the model resources. The commands in this page use local Ray and do not need the legacy v4 rollout server to be started separately.
 
-## Data preparation
+## 📚 Data preparation
 
-GRPO needs at least a prompt. Include any reference answers, test cases, or other fields required by your rewards. The mathematical correctness reward `accuracy` reads `solution` by default.
+GRPO needs at least a prompt. Fields that the reward function needs, such as reference answers and test cases, should be provided with the data. The math-correctness reward `accuracy` reads `solution` by default.
 
-Save custom data as `prompts.jsonl`:
+Custom data can be saved as `prompts.jsonl`:
 
 ```jsonl
-{"messages": [{"role": "user", "content": "Compute 17 × 23. Put the final answer in \\boxed{}."}], "solution": "391"}
-{"messages": [{"role": "user", "content": "Solve 2x + 3 = 11. Put the final answer in \\boxed{}."}], "solution": "4"}
+{"messages": [{"role": "user", "content": "计算 17 × 23，将最终答案放在 \\boxed{} 中。"}], "solution": "391"}
+{"messages": [{"role": "user", "content": "解方程 2x + 3 = 11，将最终答案放在 \\boxed{} 中。"}], "solution": "4"}
 ```
 
-- `messages` contains the conversation before generation; no prewritten assistant response is needed.
-- `solution` is used for scoring. Do not insert the reference answer into the prompt sent to the model.
-- `accuracy` parses and compares mathematical answers with math-verify. Using `\boxed{...}` to identify the final answer is recommended, but it is not the only accepted format.
-- These two records illustrate the format. Real training needs sufficiently many problems with varied difficulty.
+- `messages` provides the conversation before the model generates. No assistant reply needs to be written in advance.
+- `solution` is used for reward computation. The reference answer should not be concatenated into the prompt sent to the model.
+- `accuracy` uses math-verify to parse and compare math answers. Asking the model to put the final answer in `\boxed{...}` is recommended, but that is not the only accepted format.
+- The two rows above only illustrate the format. Real training should prepare enough problems with a range of difficulty.
 
-If you do not have your own data, load 5000 records from `AI-MO/NuminaMath-TIR` on Hugging Face and explicitly separate prompts from reference answers as above. Save this script as `prepare_data.py` and run `python prepare_data.py`:
+If you have no data of your own, you can load 5000 samples of `AI-MO/NuminaMath-TIR` from Hugging Face and explicitly reshape them into the format above, with the prompt and the reference answer separated. Save the following script as `prepare_data.py` and run `python prepare_data.py`:
 
 ```python
 import json
@@ -87,13 +87,13 @@ with open('prompts.jsonl', 'w', encoding='utf-8') as f:
         f.write(json.dumps(sample, ensure_ascii=False) + '\n')
 ```
 
-The command below uses this `prompts.jsonl`. With existing custom data, skip downloading and conversion; ensure your rewards can read the required reference fields.
+The training commands below use this `prompts.jsonl`. If you already have custom data, you can skip the download and conversion. Just make sure the reward function can read the matching reference field.
 
-## Training example
+## 💡 Training examples
 
-### Two GPUs with disaggregated sampling
+### 🎲 Disaggregated sampling on two GPUs
 
-This example uses LoRA, with one GPU for training and one for the vLLM sampler:
+This example uses LoRA, with one GPU each for the trainer and the vLLM sampler:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
@@ -137,36 +137,36 @@ swift rl \
     --output_dir output/grpo
 ```
 
-`nproc_per_node` counts trainer GPUs, not all GPUs in the RL job. Under this example's manual layout, the trainer uses GPU 0 and the sampler uses GPU 1, numbered in the visible order defined by `CUDA_VISIBLE_DEVICES`.
+`nproc_per_node` is the number of trainer GPUs, not the total number of GPUs of the whole RL job. Under the manual resource layout of this example, the trainer occupies GPU 0 and the sampler occupies GPU 1. GPU numbers follow the visible order of `CUDA_VISIBLE_DEVICES`.
 
-For an ordinary LoRA reference policy using the same base, disabling the adapter reuses the training model's base without allocating another reference-model GPU. Full-parameter training, an independent reference, teachers, or model-based reward channels may require additional resources. Do not infer total resource needs from `nproc_per_node` alone.
+For a plain LoRA reference policy on the same base model, the base of the training model can be reused by disabling the adapter, and no extra reference-model GPU is needed. Full-parameter training, an independent reference policy, a teacher, or a model reward channel may need extra resources. Do not judge the total resource requirement from `nproc_per_node` alone.
 
-Key parameters:
+Main arguments:
 
-| Parameter | Description |
+| Argument | Description |
 |---|---|
-| `rl_type` | Online training workflow; `grpo` in this example. |
-| `num_generations` | Responses per prompt; GRPO needs multiple responses in each group. |
-| `generation_batch_size` | Prompts per generation batch, not responses. |
-| `max_completion_length` | Maximum generated tokens per response. |
-| `orm` | Outcome reward channel: registered rewards, plugins, or reward-model IDs. |
-| `beta` / `epsilon` | Reference-policy KL coefficient and clipping range. |
-| `sampler_mode` | GPU placement for training and sampling. |
-| `rollout_sampler` | Online sampling engine: `vllm` or `sglang` locally; the training backend is configured separately. |
-| `async_mode` | Synchronization regime, independent of GPU placement. |
+| `rl_type` | Selects the online training pipeline. `grpo` in this example. |
+| `num_generations` | Number of replies per prompt. GRPO needs several replies in the same group. |
+| `generation_batch_size` | Number of prompts in one generation batch, not the number of replies. |
+| `max_completion_length` | Maximum generated tokens of a single reply. |
+| `orm` | Outcome reward channel. Can be a registered reward name, a plugin, or a reward model ID. |
+| `beta` / `epsilon` | Coefficient of the reference-model KL term and the clip range of the policy objective. |
+| `sampler_mode` | GPU placement of training and sampling. |
+| `rollout_sampler` | Online sampling engine. `vllm` or `sglang` locally. The training backend is configured separately. |
+| `async_mode` | Degree of synchronization between sampling and training. An independent dimension from GPU placement. |
 
 The batch units in this example are:
 
 ```text
-Generation batch: 8 prompts × 4 responses each = 32 responses
-Training update: 1 response per rank × DP 1 × 8 accumulation steps = 8 responses
+Generation batch: 8 prompts × 4 replies each = 32 replies
+Training update: 1 per GPU × DP 1 × 8 accumulation steps = 8 replies
 ```
 
-A generation batch can feed multiple optimizer updates. `generation_batch_size` is not the training batch size. When omitted, the framework derives it from the training batch, gradient accumulation, `num_generations`, and `num_iterations`. Set it explicitly when first adjusting resource usage.
+One generation batch can feed several optimizer updates, so `generation_batch_size` is not the training batch size. When omitted, the framework derives the generation batch from the training batch, the gradient accumulation, `num_generations`, and `num_iterations`. Setting it explicitly is recommended when adjusting resources for the first time.
 
-### Single-GPU colocation
+### 🏋️ Colocated on a single GPU
 
-With one GPU, change the command above to a single visible GPU and replace or add these settings:
+With only one GPU, change the command above to a single GPU and replace or add the following arguments:
 
 ```bash
 CUDA_VISIBLE_DEVICES=0
@@ -182,28 +182,28 @@ CUDA_VISIBLE_DEVICES=0
 --offload_optimizer true
 ```
 
-The first line replaces the environment assignment in the original command; the following arguments replace or extend its settings. They are not standalone commands. Colocation alternates generation and training. Asynchronous sampling cannot make them run concurrently on the same GPU.
+Here the first line replaces the environment variable setting of the original command, and the following arguments replace or supplement the original command. They are not commands to run on their own. Colocated mode switches between generation and training. Asynchronous sampling cannot make the two use the same GPU at the same time.
 
-- `sleep_level` controls the sampler: `0` keeps it resident; `1` offloads weights and discards the KV cache; `2` discards both weights and KV cache.
-- `offload_model` and `offload_optimizer` independently control offloading of the training model and optimizer state.
-- These settings free GPU space between colocated phases; disaggregated sampling does not need this phase switching.
-- Colocation does not guarantee that an arbitrary model fits on one GPU. CPU offloading also increases host memory and transfer costs.
+- `sleep_level` controls the sampler: `0` keeps it resident, `1` unloads the weights and drops the KV cache, `2` drops the weights and the KV cache.
+- `offload_model` and `offload_optimizer` control the offloading of the training model and of the optimizer state respectively. They can be set independently.
+- These arguments are only used to free GPU space under colocated placement. Disaggregated sampling does not need this stage switching.
+- Colocation does not guarantee that any model fits on a single GPU. CPU offloading also adds memory and transfer overhead.
 
-The local CLI defaults to `disaggregated`. With explicit `colocate`, the sampler's parallel size cannot exceed the trainer's GPU allocation.
+The local CLI defaults to `disaggregated`. After `colocate` is specified explicitly, the parallel size of the sampler cannot exceed the number of GPUs the trainer holds.
 
-## Reward functions
+## 🏅 Reward functions
 
-### Built-in and model-based rewards
+### 🏅 Built-in rewards and model rewards
 
-`--orm accuracy` is suitable for mathematical tasks with reference answers. Other registered rewards include `repetition`, `soft_overlong`, and `code_execution`. Each has its own data and parameter requirements; changing the reward name alone does not configure a complete task. For example, code execution rewards need test cases in the data and an appropriate execution environment.
+`--orm accuracy` suits math tasks with a reference answer. Other registered rewards include `repetition`, `soft_overlong`, and `code_execution`. Each has its own data and argument requirements, and replacing the reward name alone does not complete the configuration. For example, the code-execution reward needs test cases in the data and a matching execution environment.
 
-You can also pass reward-model IDs through `--orm`. This path loads a frozen scoring model. For scalar rewards, use a checkpoint with a trained scoring head and its matching template. `--orm_task_type seq_cls` selects a scalar task head but does not turn an ordinary language model into a reliable trained reward model.
+A reward model ID can also be given through `--orm`. A model ID path loads a frozen scoring model. If a scalar reward model is used, make sure the checkpoint has a trained scoring head and a matching template. `--orm_task_type seq_cls` can select a scalar task head, but it does not automatically turn a plain language model into a reliable reward model.
 
-GRPO can additionally use the process reward channel `--prm`. It scores intermediate steps and blends them with outcome rewards using `--prm_orm_mix`. This requires appropriate step segmentation and scoring configuration.
+GRPO can also use the `--prm` process reward channel. It scores the intermediate steps of a reply and blends with the outcome reward through `--prm_orm_mix`. Step splitting and a suitable scorer need to be configured separately.
 
-### Custom rewards
+### 🏅 Custom rewards
 
-Save the following as `my_reward.py`:
+Save the following code as `my_reward.py`:
 
 ```python
 from swift.dev.reward.reward import RewardRule
@@ -216,9 +216,9 @@ class LengthBonus(RewardRule):
         return [min(len(self.completion(t)) / 100.0, 1.0) for t in trajectories]
 ```
 
-The reward receives `trajectories` and returns one numeric value per trajectory. `self.completion(t)` retrieves the final assistant text; use `self.column(t, 'solution')` for a reference answer from the sample.
+The reward function receives `trajectories` and returns one number per trajectory. `self.completion(t)` returns the text of the last assistant message. When the reference answer of a sample is needed, read it with `self.column(t, 'solution')`.
 
-Replace or add these arguments in the training command:
+Replace or add in the training command:
 
 ```bash
 --external_plugins ./my_reward.py \
@@ -226,28 +226,28 @@ Replace or add these arguments in the training command:
 --orm_weights 1.0 0.1
 ```
 
-Plugins load before components are constructed. Synchronous rewards use `def __call__`; asynchronous I/O rewards can use `async def __call__`, without a separate `AsyncORM` base class.
+Plugins are loaded before the components are built. Synchronous rewards use a plain `def __call__`. Rewards with asynchronous I/O can use `async def __call__`, with no need for another `AsyncORM` base class.
 
-This length reward only demonstrates the interface: length is not correctness. With multiple rewards, inspect their scales, weights, and actual outputs to prevent meaningless verbosity from earning high scores. Plugins execute Python code; load only trusted files.
+The length reward above only demonstrates the interface. Length is not correctness. When using several rewards, check the scale, weight, and actual output of each channel to keep the model from scoring high with meaningless verbosity. Plugins are executable Python code. Load trusted files only.
 
-## Synchronous and asynchronous training
+## ⏱️ Synchronous and asynchronous training
 
-`sampler_mode` controls GPU placement, while `async_mode` controls synchronization:
+GPU placement and the degree of synchronization are controlled by `sampler_mode` and `async_mode` respectively:
 
-| `async_mode` | Behavior | Requirements |
+| `async_mode` | Behavior | Condition |
 |---|---|---|
-| `none` | No lookahead window; synchronous cadence. Current GRPO can use streaming scheduling with staleness 0. | Colocated or disaggregated sampling. |
-| `one_step_off` | One lookahead window, allowing sampling and training to overlap. | Disaggregated sampling; staleness fixed at 1. |
-| `fully_async` | Deeper sampling buffers, with permitted lag controlled by `max_staleness`. | Disaggregated sampling; currently GRPO/PPO, with `max_staleness` at least 1. |
+| `none` | No look-ahead sampling window. Runs at a synchronous rhythm. The current GRPO can use streaming scheduling with staleness 0. | Colocated or disaggregated sampling. |
+| `one_step_off` | Allows one look-ahead window so that sampling overlaps with training. | Disaggregated sampling. Staleness fixed at 1. |
+| `fully_async` | Uses a deeper sampling buffer. `max_staleness` controls the allowed lag. | Disaggregated sampling. Currently for GRPO/PPO, with `max_staleness` at least 1. |
 
-In the two-GPU GRPO command, replace or add:
+In the two-GPU GRPO command above, you can replace or add:
 
 ```bash
 --async_mode one_step_off \
 --rollout_importance_sampling_mode token_truncate
 ```
 
-For a deeper asynchronous buffer:
+A deeper asynchronous buffer can use:
 
 ```bash
 --async_mode fully_async \
@@ -255,68 +255,68 @@ For a deeper asynchronous buffer:
 --rollout_importance_sampling_mode token_truncate
 ```
 
-Asynchronous GRPO trains on relatively stale samples, so `rollout_importance_sampling_mode` is required for off-policy correction. More overlap does not necessarily mean faster convergence; inspect policy lag, rewards, and clipping metrics.
+Asynchronous GRPO uses sampling data that lags behind, so `rollout_importance_sampling_mode` is needed for off-policy correction. A higher degree of asynchrony does not necessarily converge faster. Also check the policy lag, reward, and clipping metrics.
 
 Notes:
 
-- Asynchronous modes cannot be combined with `colocate`, `dynamic_sample`, or the ReMax advantage estimator.
-- Colocation requires `parameter_sync_step=1`, publishing weights at each training step.
-- Asynchronous GKD/OPSD/MOPD requires `lmbda=1` and uses `one_step_off`. RFT does not use these asynchronous settings.
-- `--async_generate` is a legacy spelling. Use `--async_mode` in new configurations.
+- Asynchrony cannot be combined with `colocate`, `dynamic_sample`, or the ReMax advantage estimator.
+- Colocated mode requires `parameter_sync_step=1`, publishing weights at every training step.
+- Asynchronous training of GKD/OPSD/MOPD requires `lmbda=1` and uses `one_step_off`. RFT does not use these asynchronous settings.
+- `--async_generate` is the old argument name. New configurations use `--async_mode`.
 
-## Results and checkpoints
+## 📉 Observing results and saving
 
-Watch:
+Focus on:
 
-- `train/total_reward` and individual reward channels: whether rewards improve or an auxiliary channel dominates.
-- `train/completion_length`: whether responses keep growing or frequently hit the length cap.
-- `train/clip_ratio` and `train/approx_kl`: abnormal update magnitude or policy drift.
-- Accuracy and actual responses on independent validation data: avoid optimizing only training rewards.
+- `train/total_reward` and each reward channel: whether the reward improves, and whether it is dominated by one auxiliary reward.
+- `train/completion_length`: whether replies keep getting longer and frequently hit the length limit.
+- `train/clip_ratio` and `train/approx_kl`: whether the update size and policy drift are abnormal.
+- Accuracy and actual replies on an independent validation set. Avoid improving only the training-set reward.
 
-Policy-gradient loss need not decrease continuously, nor is it guaranteed to oscillate around zero. Loss alone cannot tell you whether GRPO works. Higher training rewards also do not replace independent evaluation.
+The policy-gradient loss does not need to keep falling and is not guaranteed to oscillate around zero. The loss alone cannot tell whether GRPO is working. A rising training reward cannot replace independent evaluation either.
 
-`save_steps` and `save_total_limit` control checkpoints; normal completion saves `checkpoint-final`. For LoRA inference, use `swift infer --adapters`. Resume with `--resume_from_checkpoint` and preserved training state; see [Quick Start](../get-started/quick-start.mdx).
+Checkpoints are controlled by `save_steps` and `save_total_limit`, and `checkpoint-final` is saved on normal exit. LoRA inference uses `swift infer --adapters`. To resume training, use `--resume_from_checkpoint` to keep the training state. See [Quick start](../get-started/quick-start.mdx).
 
-Common issues:
+Common problems:
 
 | Symptom | Check first |
 |---|---|
-| Rewards stay at zero | Is `solution` preserved? Are answers parseable? Does the reward match the task? |
-| Nonzero rewards but weak learning | Are all responses in a group correct or incorrect? Are tasks too easy or samples too similar? |
-| Startup waits for GPUs | Do visible GPUs cover the trainer, sampler, and auxiliary models, not just `nproc_per_node`? |
-| Training or generation runs out of memory | Inspect training micro-batches/encoded lengths separately from sampling concurrency/generated lengths/KV cache budget. |
-| Asynchronous configuration is rejected | Check disaggregated placement, GRPO off-policy correction, and mutually exclusive features. |
+| Reward is always zero | Whether `solution` is kept, whether the answer format can be parsed, and whether the reward function suits the task. |
+| Reward has values but the update has little effect | Whether replies in a group are all correct or all wrong, whether the problems are too easy, and whether sampling lacks diversity. |
+| Waits for GPU resources at startup | Whether the number of visible GPUs covers the trainer, the sampler, and auxiliary models, not just `nproc_per_node`. |
+| Out of GPU memory during training or generation | Check the training micro-batch/encoded length and the sampling concurrency/generation length/KV cache budget separately. |
+| Asynchronous configuration rejected | Whether sampling is disaggregated, whether GRPO has off-policy correction configured, and whether a mutually exclusive feature is enabled. |
 
-## Router replay
+## 🔁 Routing replay
 
-MoE routing replay (GRPO only, MoE policies only) drives the training forward with the routing that produced each rollout token instead of re-routing under the drifted weights, so the importance ratio is measured on the expert mixture that actually generated the token. `--router_replay_mode` selects where the replayed routing comes from:
+MoE routing replay (GRPO only, MoE policies only) makes the training forward use the routing from when the rollout tokens were generated, instead of re-routing under weights that have already drifted. The importance ratio is therefore computed on the expert combination that actually produced the token. `--router_replay_mode` decides where the replayed routing comes from:
 
 | Value | Source of the replayed routing |
 |---|---|
-| `disabled` (default) | No replay; the training forward re-routes. |
-| `R2` | The training model's own routing, recorded by an extra `forward_only` under the just-synced weights. Works with any sampler; costs one full-sequence forward per window. |
-| `R3` | The routing the sampler exported at generation time. Needs an engine that reports routing (vLLM >= 0.14.0); no extra forward. |
+| `disabled` (default) | No replay. The training forward re-routes. |
+| `R2` | Routing of the training model itself, recorded by one extra `forward_only` on the just-synced weights. Works with any sampling engine. One extra full-sequence forward per window. |
+| `R3` | Routing exported by the sampling engine at generation time. Needs the engine to report routing (vLLM >= 0.14.0). No extra forward. |
 
-Ray-mode R3 asks the vLLM engine to export routing with `--vllm_engine_kwargs '{"enable_return_routed_experts": true}'`; if the engine exports none, the run raises instead of falling back to R2. Both training backends (Transformers, Megatron) replay the routing. A complete command is in `examples/v5/rl/grpo/router_replay/router_replay.sh`.
+In Ray mode, R3 makes vLLM export routing through `--vllm_engine_kwargs '{"enable_return_routed_experts": true}'`. If the engine does not export it, an error is raised outright and there is no fallback to R2. Both the Transformers and the Megatron training backend replay routing. For the full command see `examples/v5/rl/grpo/router_replay/router_replay.sh`.
 
-### Remote R3
+### 🌍 Remote R3
 
-v5 GRPO supports `--mode remote --router_replay_mode R3`. The sampling server returns the original reply tokens, logprobs, and `routed_experts`. The client appends the tokens to its training feature using the existing template, without retokenizing the reply, and sends the routing alongside the training inputs for server-side replay. Text and multimodal prompts use the same flow.
+GRPO supports `--mode remote --router_replay_mode R3`. The sampling server returns the raw reply tokens, logprobs, and `routed_experts`. The client appends the training feature directly with the existing template and does not re-tokenize the reply. The routing is sent with the training inputs to the training server for replay. Text and multimodal use the same flow.
 
-Both client and server must include this protocol support. Enable the following fields in the existing twinkle-server deployment configuration:
+The client and the server must both use versions that include the protocol support, and each side must enable it in its existing training-service configuration:
 
 - `args.enable_router_replay: true` on the model application.
-- `args.engine_args.enable_return_routed_experts: true` on the sampler application (the vLLM engine and MoE model must support routing export).
+- `args.engine_args.enable_return_routed_experts: true` on the sampling application (the vLLM engine and the MoE model must both support exporting routing).
 
-These are server deployment settings; enabling R3 on the client alone is insufficient. Missing routing exports or a server model without replay enabled cause explicit errors, not routing recomputation or a fallback to R2. The training-model recording and routing collection workflow for R2 is not implemented in remote mode; use Ray mode for R2.
+These are server deployment arguments. R3 cannot be enabled on the client alone. If the engine does not export routing or the server model does not have replay enabled, an explicit error is raised. The routing is not recomputed automatically and there is no fallback to R2. The training service does not yet support the training-model recording and routing collection flow of R2. Use Ray mode when R2 is needed.
 
-## Other online workflows
+## 🎯 Other online training pipelines
 
 | `rl_type` | Purpose |
 |---|---|
-| `grpo` | Update the policy using group-relative rewards without training an additional value model. |
-| `ppo` | Estimate advantages with a value model and GAE; rewards can be rules or models, not only a pretrained RM. |
-| `rft` | Generate candidates, select them by reward, and perform supervised updates. |
-| `gkd` / `opsd` / `mopd` | Distill online using teacher distributions or feedback; algorithm settings determine sampling and the distillation objective. |
+| `grpo` | Updates the policy from group-relative rewards without training an extra value model. |
+| `ppo` | Uses a value model and GAE to estimate the advantage. Rewards can come from rules or models and are not limited to a pretrained RM. |
+| `rft` | Generates candidate replies, selects samples by reward, and then does a supervised update. |
+| `gkd` / `opsd` / `mopd` | Online distillation using a teacher distribution or feedback. The sampling and the distillation target are decided by the algorithm configuration. |
 
-Each workflow has its own reward, teacher, or value configuration; switching `rl_type` alone does not define an equivalent experiment. The source directory `examples/v5/rl/` provides commands and Python assembly examples. See [Mechanism / Policy separation](../interfaces/mp-separation.mdx) for component reuse.
+Different pipelines need different reward, teacher, or value configurations. Replacing `rl_type` alone cannot reproduce the same experiment. `examples/v5/rl/` in the source tree provides commands and Python assembly examples for each pipeline. For how components are reused see [Components and MP separation](../interfaces/mp-separation.mdx).

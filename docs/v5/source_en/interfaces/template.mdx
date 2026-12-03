@@ -1,15 +1,15 @@
 ---
-title: Templates
-description: Template selection, messages encoding, multimodal inputs, thinking and loss masks.
+title: 📝 Templates
+description: Template selection, messages encoding, multimodal input, thinking and loss masks.
 ---
 
-The same `messages` need different role markers, separators, stop tokens and media processing for different models. A template converts standard samples to model inputs and determines which tokens contribute to training loss, separating the dataset format from the model protocol.
+The same `messages` need different role markers, separators, end tokens and media handling on different models. A template converts the standard sample into model input and decides which tokens take part in the training loss. The dataset format and the model format can therefore be maintained independently.
 
-Encoding flows through messages and media, template rendering, tokenizer / processor, `input_ids`, `labels` and media tensors, then padding or packing. Inference adds a generation prefix; training preserves target responses and constructs supervision masks.
+The encoding flow is: `messages` and media columns → template rendering → tokenizer / processor → `input_ids`, `labels` and media tensors → batch padding or packing. Inference adds a generation prefix; training keeps the target reply and builds the supervision range. The two are not a plain copy of the same string.
 
-## Select a template
+## 📝 Select a template
 
-ms-swift selects the model registry's default template, or you can specify one:
+ms-swift selects the default template from the model's registration information. It can also be specified explicitly:
 
 ```bash
 swift sft --model Qwen/Qwen3.5-4B \
@@ -22,26 +22,26 @@ swift sft --model Qwen/Qwen3.5-4B \
     --output_dir output/template
 ```
 
-`model_type` selects the loader and `template` selects the encoding protocol; they are not interchangeable. Local checkpoints need the original model's protocol. See [the template registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/template).
+`model_type` selects the model loader and `template` selects the encoding protocol; neither can replace the other. A local checkpoint also needs the template that matches the original model. See [swift/dev/template](https://github.com/modelscope/ms-swift/tree/main/swift/dev/template) for the registered list.
 
-| Parameter | Default | Meaning |
+| Argument | Default | Description |
 |---|---|---|
-| `template` | Automatic | Model registry default |
-| `system` | Template default | Dataset system messages take precedence |
-| `max_length` | `None` | Total length including prompt, responses and media tokens |
-| `truncation_strategy` | `None` | Encoding raises on oversized samples; the dataset stage drops them by default |
-| `padding_side` | `right` | Batch padding direction |
-| `padding_free` | `false` | Requires backend and attention support |
-| `template_backend` | `swift` | `swift` or `jinja` rendering |
-| `loss_scale` | `default` | Token supervision and weighting |
-| `enable_thinking` | `None` | Model-default thinking behavior |
-| `preserve_thinking` | `None` | Template-default handling of historical thinking |
+| `template` | Auto-selected | Use the model's registered default template |
+| `system` | Template default | The system message in the dataset takes precedence |
+| `max_length` | `None` | Total sequence length, including prompt, reply and media tokens |
+| `truncation_strategy` | `None` | Handling of over-length samples; by default encoding reports the excess length and the data processing stage drops the sample |
+| `padding_side` | `right` | Padding direction of the batch |
+| `padding_free` | `false` | Padding-free input; requires backend and attention implementation support |
+| `template_backend` | `swift` | `swift` or `jinja` rendering path |
+| `loss_scale` | `default` | Token supervision and weighting policy |
+| `enable_thinking` | `None` | Use the model's default thinking behavior |
+| `preserve_thinking` | `None` | Use the template's default behavior for keeping historical thinking |
 
-`jinja` uses the checkpoint chat template; `swift` uses a registered template. Changing the renderer does not automatically provide identical training masks or multimodal support.
+`jinja` uses the model's chat template; `swift` uses the registered template. Switching the rendering path does not automatically give the same training mask or multimodal capability; choose according to model support and the task.
 
-## Inspect encoding
+## 🧪 Inspect the encoding result
 
-This component API builds the template and processor without downloading base model weights:
+The component API below builds only the template and its processor and does not download the base model weights:
 
 ```python
 from swift.dev.builder.template import build_template_from_spec, build_template_spec
@@ -55,18 +55,18 @@ spec = build_template_spec(
 template = build_template_from_spec(spec)
 template.set_mode('train')
 encoded = template.encode({'messages': [
-    {'role': 'user', 'content': 'Who are you?'},
-    {'role': 'assistant', 'content': 'I am a helpful assistant.'},
+    {'role': 'user', 'content': '你是谁？'},
+    {'role': 'assistant', 'content': '我是一个有用的助手。'},
 ]})
 print(encoded['input_ids'])
 print(encoded['labels'])
 ```
 
-Tokenizer / processor files must be downloadable or cached, and model-specific media dependencies installed. `TemplateSpec` carries serializable model references and settings so workers rebuild a local template instead of receiving mutable tokenizer or model instances as configuration.
+Network access or an existing tokenizer / processor cache is required, and model-specific media dependencies must also be installed. `TemplateSpec` stores a serializable model reference and template settings, and workers rebuild their local template from it; do not pass a tokenizer or model instance that holds mutable state as distributed configuration.
 
-## Shared component interface
+## 🧩 Shared component interface
 
-`swift.dev.template.Template` inherits `twinkle.template.Template`. ms-swift keeps its existing construction and model-family registry; it does not select twinkle's model templates. Both expose the same `encode`, `batch_encode`, `encode_prompt`, `append_completion`, decoding and batch-hook arguments.
+`swift.dev.template.Template` inherits from `twinkle.template.Template`. ms-swift keeps its original construction chain and model family registry and does not switch to twinkle's model templates. Both sides use consistent arguments for `encode`, `batch_encode`, `encode_prompt`, `append_completion`, decoding and batch hooks.
 
 ```python
 from twinkle.template.contract import TRAIN
@@ -77,30 +77,30 @@ prompt = template.encode_prompt(sample, backend='vllm')
 continued = template.append_completion(prompt, generated_tokens)
 ```
 
-`TRAIN/INFER/ENGINE/SCORE` come from `twinkle.template.contract` and are also exported by `swift.dev.template`. Default/False encoding uses TRAIN; True uses INFER. Inference and scoring omit training labels. Causal labels shift left exactly once; the last position is -100. Returned trajectories retain original conversation and media alongside model fields. List batches return a flat list; columnar batches return equally sized columns.
+`TRAIN/INFER/ENGINE/SCORE` are defined in `twinkle.template.contract` and also exported by `swift.dev.template`. The default or False uses TRAIN, and True uses INFER; inference and scoring do not return training labels. Causal labels shift left only once, and the last position is -100. The returned trajectory keeps the original conversation, media and model fields; a list batch returns a flat list, and a columnar batch returns columns of equal length.
 
-`set_template` accepts an instance, a subclass with its construction arguments, or a registered name. HTTP transfers only the name and configuration; ms-swift uses its existing TemplateSpec and registers SwiftTemplate through the existing worker startup hook. Single encode raises MaxLengthError under delete; batch_encode drops that whole sample, including both sides of a pair. Text split may return several trajectories, which encode_prompt rejects. Multimodal payloads cannot be split safely. Appending generated tokens never truncates recorded history.
+`set_template` accepts an instance, a subclass carrying constructor arguments, or a registered name. Only the name and configuration travel over HTTP; ms-swift reuses the existing TemplateSpec and registers SwiftTemplate through the existing worker startup hook. Under delete, a single `encode` raises MaxLengthError and `batch_encode` drops the whole sample, with both sides of a pair handled together. A text split may return several trajectories, and `encode_prompt` rejects multiple results; a multimodal payload cannot be split safely. Appending generated tokens does not truncate the recorded history.
 
-## Supervision and loss masks
+## 🧮 Supervision range and loss mask
 
-SFT supervises assistant responses by default. Prompt and padding positions use label `-100` and are excluded from cross entropy.
+By default SFT supervises the assistant reply. The `labels` at prompt and padding positions are `-100` and do not take part in the cross-entropy computation.
 
-- `default`: supervise assistant responses.
-- `last_round`: supervise only the final response.
-- `all`: extend supervision to the full text where appropriate.
-- Compose strategies such as `default+ignore_empty_think` to mask empty thinking prefixes.
+- `default`: supervise the assistant reply.
+- `last_round`: supervise only the last turn's reply.
+- `all`: widen the supervision range; suits tasks that need to train on the whole text.
+- Policies can be combined, for example `default+ignore_empty_think`, to avoid supervising an empty thinking prefix.
 
-Samples can override message-level supervision:
+A sample can override message-level supervision:
 
 ```jsonl
-{"messages": [{"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Hello!", "loss": false}, {"role": "user", "content": "1+1?"}, {"role": "assistant", "content": "2", "loss_scale": 2.0}]}
+{"messages": [{"role": "user", "content": "你好"}, {"role": "assistant", "content": "你好！", "loss": false}, {"role": "user", "content": "1+1？"}, {"role": "assistant", "content": "2", "loss_scale": 2.0}]}
 ```
 
-`loss: false` excludes a response; `loss_scale` sets its weight. Set `--is_binary_loss_scale false` to preserve nonbinary weights such as 0.5 or 2.0. A loss mask controls supervision, whereas an attention mask controls visibility. Removing conversation history is not a substitute for masking its loss.
+`loss: false` excludes that reply; `loss_scale` sets a weight for it. To keep non-binary weights, set `--is_binary_loss_scale false`; otherwise 0.5 / 2.0 cannot express lowering or raising the weight. The loss mask and the attention mask mean different things: the former controls supervision positions and the latter controls which positions can be attended to. Do not replace the loss mask by deleting history messages.
 
-## Thinking
+## 💭 Thinking
 
-For supported models, `enable_thinking` controls inference generation prefixes; it does not add reasoning capabilities to another model. `preserve_thinking` controls whether historical thinking is retained. Training traces should match the protocol used at deployment.
+`enable_thinking` controls whether models that support the switch add a thinking generation prefix at inference time; it does not add capability to models without reasoning ability. `preserve_thinking` decides whether the thinking in earlier replies is kept. The reasoning in training data is part of the target content and should be consistent with the template convention used at deployment.
 
 ```bash
 swift infer --model Qwen/Qwen3.5-4B \
@@ -109,20 +109,20 @@ swift infer --model Qwen/Qwen3.5-4B \
     --max_new_tokens 512
 ```
 
-Samples can pass `enable_thinking` and supported media settings in `chat_template_kwargs`. `disable_ignore_empty_think` disables automatic empty-thinking masking, but explicitly composed `loss_scale` strategies still apply.
+`enable_thinking` can also be set in a sample's `chat_template_kwargs`, along with the media arguments the model supports. The automatic empty thinking mask can be turned off with `disable_ignore_empty_think`; policies written explicitly in `loss_scale` still take effect.
 
-## Media and tool messages
+## 🖼️ Multimodal and tool messages
 
 ```jsonl
-{"messages": [{"role": "user", "content": "<image>Describe the image"}, {"role": "assistant", "content": "A cat."}], "images": ["/data/cat.png"], "chat_template_kwargs": {"max_pixels": 1048576}}
+{"messages": [{"role": "user", "content": "<image>描述图片"}, {"role": "assistant", "content": "一只猫。"}], "images": ["/data/cat.png"], "chat_template_kwargs": {"max_pixels": 1048576}}
 ```
 
-Media placeholders correspond to top-level media lists. The processor determines image resizing, video frames, audio features and media token counts. `max_length` must cover the encoded sequence, not just visible text.
+Media placeholders correspond one to one with the top-level media list. The processor decides image scaling, video frame reading, audio features and the number of media tokens; `max_length` must cover the final encoded length and cannot be estimated from the visible text length alone.
 
-A tool trajectory contains an assistant call, a tool observation and a continuing assistant response. Format converters normalize tool messages; templates render tool schemas and calls into the model protocol. Observations are context and normally excluded from response supervision. Supervision of tool actions follows the data and loss policy. See [Agentic](../training/agentic.mdx).
+A tool trajectory has the assistant issue tool calls, the tools return observations, and the assistant continue. The standard data converter handles the tool message structure, and the template renders tool definitions and calls into the model protocol. Tool observations are context and are usually not supervised as model replies; whether the tool call action is supervised is decided by the training data and the loss policy. See [Agentic](../algorithms/agentic.mdx) for examples and entry points.
 
-## Length and batches
+## 📄 Length and batches
 
-Oversized samples support `delete`, `left`, `right` or `split`. Dropping preserves whole-sample semantics but reduces sample counts; truncation can remove the question or answer; splitting can break conversation, media or tool relationships. Inspect effective counts and retained answers before adjusting budgets.
+Over-length data can be handled with `delete`, `left`, `right` or `split`. Deletion keeps the semantics of complete samples but reduces the sample count; truncation may remove the question or the final answer; splitting may break multi-turn, media or tool associations and needs to be checked against the task. Check the number of valid samples and whether replies are kept before adjusting the length.
 
-Packing and padding-free change batch organization, not message protocols. Sequence boundaries, position encoding and loss masks must be preserved by the template and dataloader. See [CLI](./cli.mdx) for parameters and [MP separation](./mp-separation.mdx) for component roles.
+packing / padding-free changes how the batch is organized, not the original message protocol. Sequence boundaries, position encoding and the loss mask must be kept with the batch, and the template and dataloader handle them. See [CLI](./cli.mdx) for the full arguments and [M/P separation](./mp-separation.mdx) for the component division of labor.

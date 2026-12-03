@@ -1,73 +1,89 @@
 ---
-title: Quick Start
-description: Install ms-swift for your use case, run SFT and GRPO, and deploy twinkle-server for client-side training.
+title: ⚡ Quick Start
+description: Learn the basic usage of ms-swift
 ---
 
-ms-swift is ModelScope's framework for training, inference, and deployment of large language and multimodal models. v5 splits its underlying capabilities into the twinkle component library: twinkle provides the model, data, sampling, and distributed components, while ms-swift assembles training workflows on top and exposes them through the CLI, Python API, and TrainBench. twinkle also provides multi-tenant server/client capabilities, so training and sampling can be deployed as a service and driven from any machine.
+ms-swift is a one-stop LLM training framework provided by the ModelScope community. ms-swift aims to support LLM training and post-training with a concise API and to keep new models and new algorithms up to date on day 0.
+So far, ms-swift supports more than a thousand text-only and multimodal LLMs. It natively supports Ray-based agentic RL and can combine various harnesses and sandboxes for asynchronous reinforcement learning training.
 
-**Why ms-swift v5?**
+**Why ms-swift?**
 
-- **Write single-machine code, train at any scale**: the same training code scales from one GPU to a cluster, with distribution and rollout scheduling driven by configuration.
-- **Model coverage**: training, inference, and deployment for 600+ text-only and 400+ multimodal models, with Day0 support for trending models.
-- **Training techniques**: lightweight tuning with LoRA/QLoRA/DoRA, SFT/pretraining, preference learning with DPO/KTO/CPO, and online RL and distillation algorithms such as GRPO, PPO, and GKD.
-- **Three training backends**: transformers, Megatron, and remote service (twinkle-server) share one CLI and Python API.
-- **Datasets**: 150+ built-in datasets plus custom JSONL data; templates handle encoding and loss masks.
-- **Hardware support**: NVIDIA GPUs, AMD GPUs, Ascend NPUs, Apple MPS, and CPUs.
-- **Training as a service**: deploy twinkle-server on a compute machine and train large models without a local GPU.
+- **Write single-machine code, train at any scale**: the same code scales from a single GPU to large clusters. Distribution and sampling scheduling are driven by configuration.
+- **Stability and speed**: supports async RL, delta sync, low-precision training, automatic scaling of the training cluster, and other techniques for efficient and stable training.
+- **Training techniques**: natively supports PT, SFT, GRPO, PPO, OPD, MOPD, OPSD, and other supervised training, reinforcement learning, and distillation methods, and stays highly extensible for new algorithms.
+- **A wide range of training backends**: supports training models from transformers, megatron, unsloth, sentence-transformers, and other frameworks, and can take on more model frameworks.
+- **Datasets**: 150+ built-in task datasets, support for Data Lake formats, and dynamic addition of new datasets.
+- **Hardware support**: in addition to NVIDIA GPU, supports AMD GPU, Ascend NPU, Kunlunxin XPU, T-Head, MetaX, Apple MPS, and other ecosystems.
+- **Training as a Service**: deploy an API-based training service on a compute cluster. Users can connect remotely and train LLMs without a local GPU. Suits individuals and vendors who want to open up a training service.
 
-## Installation
+## Recommended ways to use it
 
-Choose packages for your needs; you do not need to install everything on the same machine. An isolated Python 3.12 environment is recommended.
+1. **Command line**: one command runs training. Supports pretraining, fine-tuning, RLHF, and agentic training, with performance optimizations built in. Suits developers with a stable training pipeline who are used to the command line. See [CLI arguments](../interfaces/cli.mdx).
+2. **TrainBench AutoResearch**: start from a one-sentence experiment requirement. An agent interviews you about the goal, designs the data and training plan, launches training and evaluation, and iterates against the metrics until the target is met. Suits developers who want to hand the whole experiment loop to an agent. See [AutoResearch](/en/webui/features#-autoresearch).
+3. **TrainBench drag-and-drop orchestration**: connect model, data, sampling, loss, reward, and other components on a canvas and run them. Node outputs can be inspected step by step. Suits developers who want to control every step of an algorithm or to understand how training works. See [Drag-and-drop orchestration](/en/webui/features#️-drag-and-drop-orchestration).
+4. **Python train loop**: assemble components and write the training loop directly in Python. The most customizable. The training API of ms-swift 5 does not require awareness of distribution, so the cost of understanding and coding it is not high. See [Components and MP separation](../interfaces/mp-separation.mdx).
 
-### Local training with ms-swift
+The four ways above share the same set of components. All support local training and the [remote training service](../interfaces/server-client.mdx) with the same API, so choose by your hardware. [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) is also provided for AI coding assistants to read. It covers CLI arguments, components, custom data, plugins, Ray, server and client, and recipe entry points.
 
-Install ms-swift v5 on the training machine. `twinkle-kit` is installed as a dependency, so no separate installation is needed:
+## 📦 Environment setup and examples
+
+The architecture of ms-swift involves the following Python packages:
+
+- ms-swift: provides the complete LLM training toolkit. Besides command-line training, it also supports concise code-based training, which is convenient for vibe coding and experiments.
+- twinkle-kit: the underlying algorithm component library, installed automatically with ms-swift.
+
+SaaS features:
+
+- twinkle-server: the serving framework for training. It turns every training type and model that ms-swift supports into a remote HTTP training mode.
+- twinkle-client: the remote training SDK. Natively and fully supports PT, SFT, GRPO, PPO, OPD, MOPD, OPSD, and other training methods.
+
+### 🏋️ Local training
+
+Install ms-swift on the training machine:
 
 ```bash
 pip install 'ms-swift>=5.0.0'
 ```
 
-For development checkouts, follow [Source installation](./installation.mdx#source-installation) to install Twinkle and ms-swift from their repositories.
+When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#source-installation).
 
-See [Installation](./installation.mdx) for environment requirements, [Docker](./docker.mdx) for containers, and [Models and Datasets](./models-and-datasets.mdx) for selection and data sources.
+For the full environment requirements see [Installation](./installation.mdx). For starting containers see [Docker](./docker.mdx). For choosing models and data sources see [Models and datasets](./models-and-datasets.mdx).
 
-ms-swift supports the following training algorithms:
+The training algorithms that ms-swift supports:
 
-| Training mode | Command | Paper | Examples |
+| Training mode | Command | Paper | Example |
 |---|---|---|---|
 | Pretraining | `swift pt` | — | [pretrain](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/pretrain) |
-| Supervised fine-tuning (`--task_type` selects dialogue generation, sequence classification, embedding, reranker, generative reranker, decision scoring) | `swift sft` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
-| DPO (Direct Preference Optimization) | `swift rl --rl_type dpo` | [Direct Preference Optimization](https://arxiv.org/abs/2305.18290) | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
-| ORPO (reference-free preference alignment) | `swift rl --rl_type orpo` | [ORPO](https://arxiv.org/abs/2403.07691) | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
-| SimPO (reference-free preference alignment) | `swift rl --rl_type simpo` | [SimPO](https://arxiv.org/abs/2405.14734) | [simpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/simpo) |
+| Supervised fine-tuning (`--task_type` selects chat generation [`causal_lm`], sequence classification [`seq_cls`], embedding [`embedding`], reranker [`reranker`], generative reranker [`generative_reranker`], or decision scoring [`decision`]) | `swift sft` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| DPO Direct Preference Optimization | `swift rl --rl_type dpo` | [Direct Preference Optimization](https://arxiv.org/abs/2305.18290) | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
+| ORPO preference alignment (no reference model) | `swift rl --rl_type orpo` | [ORPO](https://arxiv.org/abs/2403.07691) | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
+| SimPO preference alignment (no reference model) | `swift rl --rl_type simpo` | [SimPO](https://arxiv.org/abs/2405.14734) | [simpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/simpo) |
 | KTO alignment | `swift rl --rl_type kto` | [KTO](https://arxiv.org/abs/2402.01306) | [kto](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/kto) |
-| CPO (Contrastive Preference Optimization; reference-free -- the paper's reference-policy term is not implemented, as in TRL) | `swift rl --rl_type cpo` | [CPO](https://arxiv.org/abs/2401.08417) | [cpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/cpo) |
+| CPO Contrastive Preference Optimization (no reference model: the reference-policy term in the preference term of the paper is not implemented, consistent with TRL) | `swift rl --rl_type cpo` | [CPO](https://arxiv.org/abs/2401.08417) | [cpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/cpo) |
 | Reward model training | `swift rl --rl_type rm` | [InstructGPT](https://arxiv.org/abs/2203.02155) | [rm](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rm) |
-| PPO (Proximal Policy Optimization) | `swift rl --rl_type ppo` | [PPO](https://arxiv.org/abs/1707.06347) | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
-| GRPO (Group Relative Policy Optimization) | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
-| RFT (rejection sampling fine-tuning) | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
-| GKD (on-policy distillation) | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
-| OPSD (on-policy self-distillation) | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | [opsd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) |
-| MOPD (multi-teacher on-policy distillation) | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | [mopd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) |
+| PPO Proximal Policy Optimization | `swift rl --rl_type ppo` | [PPO](https://arxiv.org/abs/1707.06347) | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
+| GRPO Group Relative Policy Optimization | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
+| RFT Rejection Sampling Fine-tuning | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
+| GKD online distillation | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
+| OPSD online self-distillation | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | [opsd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) |
+| MOPD multi-teacher online distillation | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | [mopd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) |
 
-Non-training capabilities:
+Non-training features:
 
-| Capability | Command | Examples |
+| Feature | Command | Example |
 |---|---|---|
-| Inference (interactive / batch, including embedding, reranker, and reward model heads) | `swift infer` | [infer](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer) |
-| LoRA merging | `swift merge` | [merge](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export/merge) |
-| Serve inference endpoints (vLLM / SGLang, etc.) | `swift deploy` | [deploy](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy) |
+| Inference (interactive / batch, including the embedding, reranker, reward model, and other task heads) | `swift infer` | [infer](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer) |
+| Merge LoRA | `swift merge` | [merge](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export/merge) |
+| Deploy an inference service (vLLM / SGLang, etc.) | `swift deploy` | [deploy](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy) |
 | Export and quantization (GPTQ / AWQ / FP8, etc.) | `swift export` | [export](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export) |
 | Evaluation | `swift eval` | [eval](https://github.com/modelscope/ms-swift/tree/main/examples/v5/eval) |
 
-See the concrete examples below. The local examples use NVIDIA GPUs, BF16, and the FlashAttention 2 kernel. Install PyTorch compatible with your driver and CUDA environment, plus flash-attn (`pip install flash-attn --no-build-isolation`).
-
+SFT example:
 ```bash
 # A simple sft example
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --attn_impl flash_attention_2 \
     --dataset 'swift/self-cognition#600' \
     --model_name swift-robot \
     --model_author swift \
@@ -79,19 +95,20 @@ swift sft \
     --output_dir output/sft
 ```
 
+GRPO example:
 ```bash
 # A simple grpo example
+# pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
 swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
-    --attn_impl flash_attention_2 \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --sampler_mode disaggregated \
     --vllm_gpu_memory_utilization 0.8 \
     --vllm_max_model_len 4096 \
     --generation_batch_size 8 \
-    --num_generations 4 \
+    --num_generations 8 \
     --max_length 2048 \
     --temperature 1.0 \
     --orm accuracy \
@@ -103,8 +120,11 @@ swift rl \
     --output_dir output/grpo
 ```
 
+Code-based MOPD (multi-teacher distillation) example:
 ```python
+# A simple mopd code example
 # pip install vllm
+# CUDA_VISIBLE_DEVICES=0,1 python mopd.py: GPU0 trains, GPU1 runs the vLLM sampler.
 import math
 
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
@@ -113,12 +133,10 @@ from swift.dev.config import (
     RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.offload import sleep_for_rollout
 from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.utils import (
-    effective_colocate, initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset,
-    stream_batch_size)
+    initialize_rl_devices, prompt_rows_from_dataset, stream_batch_size)
 from swift.dev.utils.scoring import copy_inputs
 
 
@@ -128,11 +146,12 @@ def main():
     dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
     train_config = TrainConfig(
         max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=2)
+    # nproc_per_node = trainer GPUs; the sampler takes the GPU right after them.
+    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
     checkpoint_config = CheckpointConfig(output_dir='output/mopd')
     generation_batch_size = 16  # prompts rolled out per batch
     rollout_config = RolloutConfig(
-        sampler_mode='colocate', vllm_gpu_memory_utilization=0.5,
+        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
         generation_batch_size=generation_batch_size)
     # Two frozen teachers score the student's own rollouts; the weights are normalized to sum 1.
     rl_config = RLConfig(
@@ -156,8 +175,7 @@ def main():
     #    teacher_signal issues their forward).
     train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
     batch_size = stream_batch_size(
-        colocate=effective_colocate(rollout_config, resource_plan),
-        generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
+        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
         train_batch_size=train_batch_size,
         gradient_accumulation_steps=train_config.gradient_accumulation_steps)
     cluster = initialize_distill_cluster(
@@ -181,9 +199,6 @@ def main():
     # 5. Loop: roll out, score with the teachers, update, publish the weights to the sampler.
     cluster.engine.sync_weights()
     for trajs, _ in driver:
-        if cluster.colocate:  # hand the GPUs back from the sampler
-            sleep_for_rollout(cluster.sampler, rollout_config.sleep_level)
-            cluster.model.reload_to_gpu()
         for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
             update = trajs[lo:hi]
             signal = teacher_signal(cluster, update, True)
@@ -201,39 +216,15 @@ if __name__ == '__main__':
     main()
 ```
 
-The examples use the `Qwen/Qwen3.5-4B` model. ms-swift downloads models through ModelScope by default. Add `--use_hf true` to ms-swift commands to use Hugging Face.
-
-### GRPO: reward-based online learning
+### 🌐 Deploying the training service
 
 ```bash
-pip install vllm math-verify
+pip install twinkle-server ms-swift
 ```
 
-See [Online RL](/en/blog/online-rl) for colocation, asynchronous sampling, custom rewards, and batch settings.
+Note that twinkle-server is dedicated infrastructure for serving training. It is different from `swift deploy`, which is the sampling service command provided by ms-swift.
 
-### Deploy twinkle-server
-
-Install the server with its dependencies on the machine providing GPU compute:
-
-```bash
-pip install twinkle-server
-```
-
-### Remote training with a client
-
-Install the lightweight client on the machine submitting training work. The server manages model weights and GPU computation; the client does not need a local GPU:
-
-```bash
-pip install twinkle-client
-```
-
-## Remote training
-
-Deploy a single-GPU LoRA training service, then perform a few SFT updates from a client. The server and client can run on different machines.
-
-### Deploy twinkle-server
-
-On the GPU machine, save the following as `server_config.yaml`:
+The training model and the sampling engine are both described by the `server_config.yaml` below:
 
 ```yaml
 http_options:
@@ -247,23 +238,18 @@ applications:
     import_path: server
     args:
       supported_models:
-        - Qwen/Qwen3.5-4B
-  - name: models-Qwen3.5-4B
-    route_prefix: /api/v1/model/Qwen/Qwen3.5-4B
+        - google/gemma-4-E4B-it
+  - name: models-gemma-4-E4B-it
+    route_prefix: /api/v1/model/google/gemma-4-E4B-it
     import_path: model
     args:
       backend: transformers
-      model_id: ms://Qwen/Qwen3.5-4B
+      model_id: ms://google/gemma-4-E4B-it
       model_loader: swift.dev.model.loader:build_model_loader
       train_mode: lora
       min_replicas: 1
-      max_replicas: 1
       nproc_per_node: 1
-      max_loras: 2
-      max_r: 32
       max_length: 2048
-      mixed_precision: bf16
-      gradient_checkpointing: true
       device_group:
         name: model
         ranks: 1
@@ -271,75 +257,114 @@ applications:
       device_mesh:
         device_type: cuda
         dp_size: 1
+  - name: sampler-gemma-4-E4B-it
+    route_prefix: /api/v1/sampler/google/gemma-4-E4B-it
+    import_path: sampler
+    args:
+      model_id: ms://google/gemma-4-E4B-it
+      sampler_type: vllm
+      nproc_per_node: 1
+      engine_args:
+        max_model_len: 4096
+        gpu_memory_utilization: 0.5
+        enable_lora: true
+      device_group:
+        name: sampler
+        ranks: 1
+        device_type: cuda
+      device_mesh:
+        device_type: cuda
+        dp_size: 1
 ```
 
-In a fresh serving environment, start Ray and then the service:
+Start Ray and the service:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 ray start --head --num-gpus=1
-twinkle-server launch --config server_config.yaml
+CUDA_VISIBLE_DEVICES=0,1 ray start --head --num-gpus=2
+# TWINKLE_WORKER_SETUP_HOOK registers the swift template into twinkle-server
+TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-server launch --config server_config.yaml
 ```
 
-If a Ray cluster already exists, connect to it instead of starting another head. Wait for the service to become ready, then run the client in another terminal.
+### 📡 Client for remote training
 
-This configuration deploys only the training model and gateway, using one training GPU without an independent sampler. `max_loras` limits the number of LoRA adapters per model instance; `max_r` is the maximum permitted rank.
-
-The example listens only on localhost. For access from another machine, configure a protected network entry point and authentication before changing the host to `0.0.0.0`. `/api/v1` is the service prefix used by the client.
-
-### Train from the client
-
-The client encodes text and sends inputs such as tokens and labels to the server. This example additionally uses Transformers and PEFT for tokenizer and LoRA configuration preparation:
+The client needs `twinkle-client` to connect to the service, and `ms-swift` for its dataset, template configuration, and reward functions:
 
 ```bash
-pip install transformers peft
+pip install twinkle-client ms-swift
 ```
 
-Save the following as `client_sft.py`:
+Save the following code as `client_grpo.py`. The dataset, template, and reward all come from ms-swift: `prompt_rows_from_dataset` reads the `grpo` view of GSM8K (answers kept in the `solution` column) and packs it into `user_data`. `configure_remote_processor` sends the `TemplateSpec` of ms-swift to the model service. `set_template` pins the same spec to the sampler, so training and sampling encode identically. `MathAccuracy` scores against `solution`. On every turn, the current weights are first published to the sampler, then sampling and scoring run, the advantage is obtained by group normalization, and finally the update runs:
 
 ```python
 import os
 from peft import LoraConfig
-from transformers import AutoTokenizer
 from twinkle_client import init_twinkle_client
 
-model_id = 'Qwen/Qwen3.5-4B'
-tokenizer = AutoTokenizer.from_pretrained(model_id)
-prompt_ids = tokenizer.apply_chat_template(
-    [{'role': 'user', 'content': 'Who are you?'}],
-    tokenize=True,
-    add_generation_prompt=True,
-)
-answer_ids = tokenizer.encode(
-    'I am swift-robot, developed by swift.' + tokenizer.eos_token,
-    add_special_tokens=False,
-)
-tokens = prompt_ids + answer_ids
-inputs = [{
-    'input_ids': tokens[:-1],
-    'labels': [-100] * (len(prompt_ids) - 1) + answer_ids,
-    'attention_mask': [1] * (len(tokens) - 1),
-    'position_ids': list(range(len(tokens) - 1)),
-}]
+from swift.dev.builder import build_prompt_dataloader, resolve_twinkle_template
+from swift.dev.builder.remote import configure_remote_processor
+from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.utils import prompt_rows_from_dataset
+from swift.dev.reward.rules import MathAccuracy
+
+MODEL_ID = 'google/gemma-4-E4B-it'
+NUM_GENERATIONS = 4  # completions per prompt
+MAX_STEPS = 20
+model_config = ModelConfig(model=MODEL_ID)
+# The swift template for gemma-4 E2B/E4B; the server rebuilds it from the same spec, so training and sampling encode identically.
+template_config = TemplateConfig(template='gemma4_nothinking', max_length=2048)
 
 with init_twinkle_client(
     base_url=os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000'),
     api_key=os.environ.get('TWINKLE_SERVER_TOKEN'),
 ) as client:
-    model = client.model(model_id)
+    # 1. Prompts: math problems; the reference answer travels in user_data['solution'] for the reward.
+    _, prompts, prompt_extras = prompt_rows_from_dataset(
+        DatasetConfig(dataset=['modelscope/gsm8k:grpo'], dataset_shuffle=False))
+    dataloader = build_prompt_dataloader(prompts[:2000], prompt_extras[:2000], seed=42, batch_size=8, shuffle=False)
+
+    # 2. Model: LoRA student with the GRPO loss; the dev Template + InputProcessor are rebuilt server-side.
+    model = client.model(MODEL_ID)
+    model.add_adapter_to_model(
+        'default', LoraConfig(r=8, lora_alpha=32, target_modules='all-linear'), gradient_accumulation_steps=1)
+    configure_remote_processor(model, template_config, model_config, DistributedConfig())
+    model.set_loss('GRPOLoss', epsilon=0.2, beta=0.0)
+    model.set_optimizer('Adam', lr=2e-5)
+
+    # 3. Sampler: the vLLM engine the student rolls out on, pinned to the same dev TemplateSpec.
+    sampler = client.sampler(MODEL_ID)
+    sampler.set_template(**resolve_twinkle_template(template_config, model_config))
+    reward_fn = MathAccuracy()
+    sampling_params = {'max_tokens': 1024, 'temperature': 1.0, 'top_p': 0.95}
+
     try:
-        model.add_adapter_to_model(
-            'default',
-            LoraConfig(r=8, lora_alpha=32, target_modules='all-linear'),
-            gradient_accumulation_steps=1,
-        )
-        model.set_processor('InputProcessor')
-        model.set_loss('CrossEntropyLoss')
-        model.set_optimizer('Adam', lr=1e-4)
-        for step in range(10):
-            model.forward_backward(inputs=inputs)
+        for step, prompt_batch in enumerate(dataloader):
+            if step >= MAX_STEPS:
+                break
+            # 4. Publish the current weights to the sampler.
+            weights = model.save(name='grpo-weights', save_optimizer=False, is_sampler=True).twinkle_path
+
+            # 5. Roll out NUM_GENERATIONS completions per prompt.
+            responses = sampler.sample(
+                inputs=prompt_batch, sampling_params=sampling_params, adapter_uri=weights,
+                num_samples=NUM_GENERATIONS)
+            sequences = [seq for response in responses for seq in response.sequences]
+            samples = [seq.new_input_feature for seq in sequences]
+            old_logps = [[lp[0][1] for lp in seq.logprobs] for seq in sequences]
+
+            # 6. Reward each completion, then normalize inside its group.
+            rewards = reward_fn(samples)
+            advantages = []
+            for i in range(0, len(rewards), NUM_GENERATIONS):
+                group = rewards[i:i + NUM_GENERATIONS]
+                mean = sum(group) / len(group)
+                std = (sum((r - mean)**2 for r in group) / len(group))**0.5
+                advantages += [(r - mean) / (std + 1e-4) for r in group]
+
+            # 7. Update.
+            model.forward_backward(inputs=samples, advantages=advantages, old_logps=old_logps)
             model.clip_grad_and_step(max_grad_norm=1.0)
             print(step + 1, model.calculate_metric().result)
-        checkpoint = model.save('quick-start', save_optimizer=True)
+        checkpoint = model.save('quick-start-grpo', save_optimizer=True)
         print(checkpoint.twinkle_path)
     finally:
         model.close()
@@ -348,16 +373,12 @@ with init_twinkle_client(
 Run:
 
 ```bash
-python client_sft.py
+python client_grpo.py
 ```
 
-This tokenizer example fetches tokenizer files from Hugging Face without downloading base model weights. `labels` are already aligned with the next token; `-100` excludes prompt positions so only the answer is trained. Repeating one sample illustrates the API; use your own dataset and batches for real training.
+twinkle-server also supports the tinker syntax. See the [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook).
 
-For access from another machine, set `TWINKLE_SERVER_URL` to the server address. With authentication enabled, provide the server-issued credentials through `TWINKLE_SERVER_TOKEN`. The returned `twinkle://` URI identifies a server-side checkpoint, not a client-side file path.
+## 🚀 Learn more
 
-twinkle-server also supports the tinker API; see the [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook).
-
-## Learn more
-
-- [Online RL](/en/blog/online-rl): GRPO, rewards, and rollout scheduling.
-- [Mechanism / Policy separation](../interfaces/mp-separation.mdx): component reuse and custom training loops.
+- [Online RL](/en/blog/online-rl): the GRPO principle, rewards, and sampling scheduling.
+- [Components and MP separation](../interfaces/mp-separation.mdx): reusing components and modifying the training loop.

@@ -1,0 +1,52 @@
+---
+title: 📏 AutoResearch Benchmarks
+description: The evaluation protocol, budget, metrics and inclusion rules for automated research results.
+---
+
+AutoResearch evaluates the process of "completing research and improving a model under a given goal and budget", not just single-run training speed. The research agent analyzes the goal, chooses data and methods, starts tasks, reads metrics and adjusts experiments. The final result is verified on a held-out evaluation set.
+
+There is no measured AutoResearch leaderboard for this release yet, so no model scores or rankings are shown. The regression comparison against v4 and the training curves and timings of the ray / remote run forms are a separate regression; see the [performance report](../performance.mdx). They cannot stand in for automated research quality.
+
+## 📏 Evaluation flow
+
+```text
+Fixed research task and budget → agent designs experiments → train / validate → adjust experiments
+                                                     ↓
+                               Freeze the final checkpoint → held-out evaluation → inclusion
+```
+
+Before each research task starts, the baseline model, target capability, data license, training set, visible validation set, final held-out evaluation set and stopping condition are fixed. For a reference research flow see the [AutoResearch skill](https://github.com/modelscope/twinkle/blob/main/twinkle_cs/client/src/twinkle_client/skills/bundled/autoresearch.md). It is a description of the flow, not a completed leaderboard result.
+
+## 📏 Evaluation sets and leakage prevention
+
+| Capability | Allowed evaluation types | What must be fixed |
+|---|---|---|
+| Mathematical reasoning | GSM8K, MATH or a task-specific problem set | Dataset revision, split, grader, answer extraction and number of samples |
+| Code generation | HumanEval or task-specific tests | Test version, isolated execution environment, timeout and the pass@k definition |
+| General and domain tasks | A fixed classification, QA or instruction set | Rubric, judge version or exact-match rule |
+| Tool and agent tasks | Task set in an executable environment | Environment image, tool permissions, success condition and maximum number of turns |
+
+These are rules for choosing evaluation sets; they do not mean results have been obtained on these datasets in this release. The final test set provides no answers or per-question feedback to the research agent. Training-data deduplication and contamination checks should cover the evaluation prompts. Existing pre-training contamination in public data also needs to be stated in the report.
+
+## 🛠️ Budget and controlled variables
+
+Published results must record the actual budget: GPU type and count, total GPU time, wall-clock limit, API tokens or cost, maximum number of experiments, data generation overhead and final evaluation overhead. Failed tasks and early-terminated tasks count toward the total budget; only counting the best run is not allowed.
+
+Fix the agent model and version, system prompt, skill ref, tool permissions, starting model revision, seed and sampling parameters. Compared methods use the same allowed resources and data access. Manual intervention is recorded separately and must not be mixed with fully automatic runs. Paid services, long-running training and writes to external resources require the corresponding authorization.
+
+The budget values and the concrete task list will be published with the first batch of results. No unified budget without a real-run basis is set at the moment.
+
+## 📏 Metrics
+
+- **Primary result**: the final held-out set score and its change relative to the baseline, with the number of repeated runs and the variance reported.
+- **Research efficiency**: time to reach the goal, total cost, number of experiments and the share of effective experiments.
+- **Reliability**: task completion rate, failure types, budget overruns and the number of manual interventions.
+- **Reproducibility**: whether the final code / configuration, checkpoint, complete task record and environment versions are all present.
+
+Training loss, reward and TrainBench curves are research feedback and do not automatically equal the final evaluation score. pass@k, accuracy and judge scores follow their own definitions and are not merged into an unexplained total score.
+
+## 📏 Inclusion rules
+
+A result submission should include the research task brief, evaluation set and version, budget record, baseline and final checkpoint, full logs, configuration and random seeds. Only results that have completed the held-out evaluation, have a verifiable budget and have complete provenance enter the leaderboard. Missing results are shown as unpublished; they are not filled with zero, and ranks are not guessed.
+
+Results with different resources, human participation or data permissions are shown in separate groups. Result updates keep the old version and the reason for the change, and failed results are recorded together with successful ones. For how to create a research session and view tasks see [Features](./features.mdx).
