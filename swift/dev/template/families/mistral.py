@@ -224,7 +224,10 @@ class Mistral2512ThinkingTemplate(Mistral2506Template):
         file_path = os.path.join(model_dir, "SYSTEM_PROMPT.txt")
         with open(file_path, "r", encoding="utf-8") as file:
             system_prompt = file.read()
-        return system_prompt
+        # The official template fills the date placeholders; the raw file renders a literal `{today}`.
+        today = datetime.today().strftime("%Y-%m-%d")
+        yesterday = (datetime.today() - timedelta(days=1)).strftime("%Y-%m-%d")
+        return system_prompt.format(today=today, yesterday=yesterday)
 
 
 register_template(

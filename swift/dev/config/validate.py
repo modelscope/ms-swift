@@ -288,7 +288,8 @@ def _check_remote_mode(
     # the frozen model into a LOCAL ray actor. Either way the knob does not do what it says.
     auxiliary_layouts = [
         (f"rl_config.{name}", getattr(rl_config, name, None))
-        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec")
+        # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
+        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec", "critic_parallel_spec")
     ] + [(f"reward_config.{name}", getattr(reward_config, name, None))
          for name in ("orm_parallel_spec", "prm_parallel_spec")]
     spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)

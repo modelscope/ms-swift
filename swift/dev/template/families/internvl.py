@@ -53,7 +53,7 @@ class InternvlTemplate(Template):
 
             idx, idx2 = idx_list[0], idx_list[-1]  # remove [-100, -100]
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * image_bs
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * image_bs
             )
             input_ids = input_ids[:idx] + img_tokens + input_ids[idx2 + 1 :]
             if labels is not None:
@@ -72,7 +72,7 @@ class InternvlTemplate(Template):
         if pixel_values is not None:
             pixel_values = pixel_values.to(device=device)
             vit_embeds = model.extract_feature(pixel_values).to(device=device)
-            selected = input_ids == self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False)[0]
+            selected = input_ids == self._tokenize("<IMG_CONTEXT>")[0]
             inputs_embeds[selected] = vit_embeds.reshape(-1, vit_embeds.shape[-1]).to(dtype=inputs_embeds.dtype)
         elif is_deepspeed_zero3_enabled():
             dummy_pixel_values = torch.zeros((1, 3, 32, 32), device=device, dtype=inputs_embeds.dtype)
@@ -149,7 +149,7 @@ class Internvl2Template(InternvlTemplate):
 
         def _get_new_tokens(i):
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * num_patches[i]
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * num_patches[i]
             )
             return img_tokens
 

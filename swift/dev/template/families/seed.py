@@ -226,7 +226,7 @@ class SailVLTemplate(Template):
 
         def _get_new_tokens(i):
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * num_patches[i]
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * num_patches[i]
             )
             return img_tokens
 

@@ -154,7 +154,7 @@ class OpenAIConverter(FormatConverter):
                 continue
             if content:
                 normalized.append(
-                    {key: value for key, value in message.items() if key in {"role", "content", "loss", "loss_scale"}}
+                    {key: value for key, value in message.items() if key in {"role", "content", "loss", "loss_scale", "reasoning_content"}}
                 )
             for tool_call in tool_calls:
                 function = tool_call.get("function", tool_call)
@@ -257,7 +257,7 @@ class OpenAIConverter(FormatConverter):
         first flushes that accumulated text, then emits its own message, preserving order. Images
         are lifted into ``media`` for ``convert`` to place in the top-level media columns.
         """
-        metadata = {key: message[key] for key in ("loss", "loss_scale") if key in message}
+        metadata = {key: message[key] for key in ("loss", "loss_scale", "reasoning_content") if key in message}
         role = message["role"]
         pending: List[str] = []
         for block in message["content"]:
