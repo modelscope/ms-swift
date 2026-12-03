@@ -12,9 +12,9 @@
 # Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/gkd/gkd.py
 import math
 import random
-from itertools import count
 
-from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder import build_lazy_dataloader, build_prompt_dataloader
+from swift.dev.recipe.distill.run_distill import OFF_POLICY_STATE_KEY
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
@@ -34,7 +34,8 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
     build_distill_driver,
-    distill_dataset_rows,
+    distill_encode_row,
+    distill_off_policy_rows,
     distill_group_requests,
     initialize_distill_cluster,
 )
@@ -46,7 +47,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     rollout_batch_geometry,
 )
 from swift.dev.utils.logger import get_logger
@@ -89,21 +90,21 @@ def main() -> None:
     train, rollout, rl = configs.train, configs.rollout, configs.rl
     ga = train.gradient_accumulation_steps
 
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    prompt_rows = load_prompt_rows(configs.dataset)
     template, resource_plan, meshes = initialize_rl_devices(
         configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl),
     )
-    # The OFF-POLICY rows: dataset rows that carry their own assistant completion, encoded once with
-    # the student's template (lmbda<1 trains some blocks on these instead of rollouts).
-    dataset_rows = distill_dataset_rows(template, prompt_rows)
-    if rl.lmbda < 1.0 and not dataset_rows:
+    # The OFF-POLICY rows: the dataset rows that carry their own assistant completion (lmbda<1 trains
+    # some blocks on these instead of rollouts); each is encoded when a block draws it.
+    off_policy_rows = distill_off_policy_rows(prompt_rows)
+    if rl.lmbda < 1.0 and not len(off_policy_rows):
         raise ValueError(
             'GKD with lmbda < 1 distils some blocks on the dataset\'s own completions, but no dataset '
             'row carries an assistant completion. Add completions, or set lmbda=1 for purely on-policy '
             'distillation.')
     geometry = rollout_batch_geometry(
-        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        configs, resource_plan=resource_plan, num_prompts=len(prompt_rows),
         num_generations=rl.num_generations, num_iterations=1, recipe='gkd-example',
     )
     train_batch_size = geometry.train_batch_size
@@ -117,7 +118,7 @@ def main() -> None:
     dp = cluster.model.device_mesh.data_world_size
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=geometry.generation_batch_size)
     driver = build_distill_driver(
         configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=geometry.batch_size,
@@ -128,14 +129,21 @@ def main() -> None:
         cluster.model, train, padding_free=configs.template.padding_free, gradient_accumulation_steps=ga,
         max_steps=geometry.max_steps, max_grad_norm=resolve_max_grad_norm(train),
         logging_config=configs.logging, output_dir=OUTPUT_DIR, save_steps=configs.checkpoint.save_steps)
+    # The off-policy stream position is this example's own (the driver only tracks the on-policy
+    # stream), so it is saved beside the training state and restored before the loop resumes.
+    off_policy = build_lazy_dataloader(
+        off_policy_rows, distill_encode_row(template), seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle)
+    draws = 0
     ckpts = Checkpointer(
         cluster.model, state, configs.checkpoint, configs.dataset, configs.distributed, configs.tuner,
-        output_dir=OUTPUT_DIR, component_states=lambda: {'training': {'micro_step': state.micro_step}})
+        output_dir=OUTPUT_DIR, component_states=lambda: {
+            'training': {'micro_step': state.micro_step},
+            OFF_POLICY_STATE_KEY: {'draws': draws, 'loader': off_policy.get_state()}})
     ckpts.snapshot_initial_adapter()
 
     micro_batch_size = train_batch_size // dp
     update_batch_size = train_batch_size * ga
-    draws, dataset_offset = count(), 0
 
     def train_update(update, use_student: bool) -> None:
         # ONE OPTIMIZER UPDATE: the driver issues the frozen teacher forward (its logits stay references
@@ -158,12 +166,13 @@ def main() -> None:
 
     def train_off_policy() -> bool:
         """Train dataset blocks until a block draws the student; False once training must stop."""
-        nonlocal dataset_offset
+        nonlocal draws
         while not (state.reached_max() or state.should_stop()):
-            if random.Random(train.seed + next(draws)).random() < rl.lmbda:
+            student_block = random.Random(train.seed + draws).random() < rl.lmbda
+            draws += 1
+            if student_block:
                 return True
-            rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(geometry.batch_size)]
-            dataset_offset = (dataset_offset + geometry.batch_size) % len(dataset_rows)
+            rows = off_policy.next_batch(geometry.batch_size)
             train_update(rows, use_student=False)  # OFF-POLICY: dataset completions, with the CE term
         return False
 

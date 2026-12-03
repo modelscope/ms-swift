@@ -3,7 +3,7 @@
 # Distillation's assembly: teacher group requests, the dataset rows, and the explicit cluster build.
 from __future__ import annotations
 import copy
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.recipe.configs import RecipeConfigs
@@ -31,20 +31,33 @@ logger = get_logger()
 DISTILL_SIGNALS = {"gkd": "logits", "opsd": "logps", "mopd": "multi_logps"}
 
 
-def distill_dataset_rows(template: Any, raw_rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The off-policy training rows: dataset rows that carry their own assistant completion.
+def distill_off_policy_rows(rows: Any) -> Any:
+    """The dataset rows that carry their own assistant completion, as a filtered view.
 
-    Each is encoded once with the student's template (its labels mark the completion's trainable
+    The off-policy training rows of the mix. The filter is evaluated once over the ``messages`` column
+    and keeps the dataset arrow-backed: no row is copied into memory here.
+    """
+
+    def _has_completion(row: Dict[str, Any]) -> bool:
+        messages = row.get("messages") if isinstance(row, dict) else None
+        return bool(messages) and messages[-1].get("role") == "assistant"
+
+    if isinstance(rows, (list, tuple)):
+        return [row for row in rows if _has_completion(row)]
+    return rows.filter(_has_completion, load_from_cache_file=False)
+
+
+def distill_encode_row(template: Any) -> Callable[..., Dict[str, Any]]:
+    """The per-row encoder of the off-policy stream: one completion row -> one trainable feature.
+
+    Each row is encoded with the student's template (its labels mark the completion's trainable
     positions) and keeps the conversation plus the raw prompt inputs the teacher view re-encodes --
-    the same keys a rollout trajectory carries, so an update never branches on its source.
+    the same keys a rollout trajectory carries, so an update never branches on its source. Encoding
+    runs when the row is drawn (``build_lazy_dataloader``), never over the whole dataset up front.
     """
     from twinkle.data_format import attach_user_data, ground_truth, pack_value
 
-    dataset_rows: List[Dict[str, Any]] = []
-    for row in raw_rows:
-        messages = row.get("messages") if isinstance(row, dict) else None
-        if not messages or messages[-1].get("role") != "assistant":
-            continue
+    def encode(row: Dict[str, Any], return_length: bool = False) -> Dict[str, Any]:
         encoded = dict(template.encode(row))
         # The privileged teacher view RE-ENCODES the conversation, so it needs the raw prompt inputs
         # (media references, tools, render kwargs), not the student feature's tensors. Nothing else
@@ -53,12 +66,13 @@ def distill_dataset_rows(template: Any, raw_rows: Sequence[Dict[str, Any]]) -> L
         for key in PROMPT_INPUT_KEYS:
             if row.get(key) is not None:
                 encoded.setdefault(key, copy.deepcopy(row[key]))
-        encoded["messages"] = copy.deepcopy(messages)
+        encoded["messages"] = copy.deepcopy(row["messages"])
         teacher_prompt = ground_truth(row, "teacher_prompt")
         if teacher_prompt is not None:
             encoded = attach_user_data(encoded, teacher_prompt=pack_value(teacher_prompt))
-        dataset_rows.append(encoded)
-    return dataset_rows
+        return encoded
+
+    return encode
 
 
 def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str, Any]:

@@ -594,15 +594,12 @@ class Inferencer(Recipe):
         A ``generative_reranker`` is a causal LM -- generation-scored on vLLM/SGLang, the same HF
         forward on transformers. A ``decision`` (System-1 scoring) model routes by family AND
         backend: the kev / clef families have native SGLang poolers, so ``sampler=sglang`` scores
-        them on the SGLang offline engine; every other decision family (and every other engine
+        them on the SGLang sampler's decision pooler; every other decision family (and every other engine
         backend) takes the transformers forward, honoured as a plain fallback with a log line,
         not an error. Row assembly is shared, label from the row's ``label`` column.
         """
         from swift.dev.builder import build_template_spec, to_trajectory
-        from swift.dev.recipe.infer.sglang_decision import (
-            decision_via_sglang,
-            is_sglang_decision_template,
-        )
+        from swift.dev.recipe.infer.sglang_decision import is_sglang_decision_template
 
         rows = _forward_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio, self.distributed_config)
         reranker_use_activation = self.infer_config.reranker_use_activation
@@ -612,13 +609,14 @@ class Inferencer(Recipe):
             # the same name the template is built under.
             decision_family = build_template_spec(self.template_config, self.model_config).template_type
             if self.backend == "sglang" and is_sglang_decision_template(decision_family):
-                per_row = decision_via_sglang(
+                per_row = _decision_via_sampler(
                     self.model_config,
                     self.template_config,
+                    self.distributed_config,
                     rows,
-                    adapters=self.adapters,
-                    engine_args=self.engine_args,
-                    shutdown=self.shutdown,
+                    decision_family,
+                    self.engine_args,
+                    self.shutdown,
                 )
                 return _finalize_forward_results(
                     rows, per_row, task_type, self.backend, self.output_path, self.infer_config.metric
@@ -1176,7 +1174,8 @@ def _plan_rows(rows: List[Dict[str, Any]], infer_config: "InferConfig") -> List[
     if infer_config.batch_size < 1:
         raise ValueError(f"InferConfig.batch_size must be >= 1, got {infer_config.batch_size}.")
     if infer_config.max_batches:
-        return rows[: infer_config.max_batches * infer_config.batch_size]
+        cut = infer_config.max_batches * infer_config.batch_size
+        return rows[:cut] if isinstance(rows, list) else rows.select(range(min(cut, len(rows))))
     return rows
 
 
@@ -1518,6 +1517,7 @@ def _forward_sampler(
     backend: str,
     engine_args: Optional[Dict[str, Any]],
     shutdown: bool,
+    task_type: Optional[str] = None,
 ):
     """Build a vLLM/SGLang sampler for a forward-pass path, and shut it down afterwards.
 
@@ -1528,7 +1528,9 @@ def _forward_sampler(
     from swift.dev.builder import build_parallel_mesh, build_sampler, build_template, load_model_processor
 
     _, processor = load_model_processor(model_config)
-    template = build_template(template_config, processor)
+    template = build_template(template_config, processor, task_type=task_type)
+    # The request chunk width of the forward paths, not an engine argument.
+    engine_args = {key: value for key, value in (engine_args or {}).items() if key != "max_batch_size"}
     sampler = build_sampler(
         model_config,
         backend=backend,
@@ -1547,6 +1549,45 @@ def _forward_sampler(
     finally:
         if shutdown:
             sampler.shutdown()
+
+
+def _decision_via_sampler(
+    model_config: "ModelConfig",
+    template_config: "TemplateConfig",
+    distributed_config: Optional["DistributedConfig"],
+    rows: Any,
+    decision_family: str,
+    engine_args: Optional[Dict[str, Any]],
+    shutdown: bool,
+) -> List[Any]:
+    """Score the decision rows on the SGLang sampler's decision pooler, one prediction list per row.
+
+    The sampler the pooling path builds (``build_sampler``, so its ray placement too) encodes each
+    record, has the engine score its options and reports the per-question logits back; rows go in
+    chunks of ``max_batch_size`` so a large dataset never holds every encoded record at once. One
+    engine serves a decision checkpoint on one GPU; wider runs add data-parallel replicas.
+    """
+    from swift.dev.builder import to_trajectory
+    from swift.dev.recipe.infer.sglang_decision import row_predictions
+
+    from twinkle.data_format import PoolingParams
+
+    engine_args = dict(engine_args or {})
+    engine_args.setdefault("tensor_parallel_size", 1)
+    width = (engine_args.get("max_batch_size") or len(rows)) or 1
+    params = PoolingParams(task="decision", decision_family=decision_family)
+    per_row: List[Any] = []
+    with _forward_sampler(
+        model_config, template_config, distributed_config, None, None, "sglang", engine_args, shutdown, task_type="decision"
+    ) as (sampler, _processor, _adapter):
+        for start in range(0, len(rows), width):
+            trajectories = [
+                to_trajectory(rows[index], list(rows[index]["messages"]), template_config)
+                for index in range(start, min(start + width, len(rows)))
+            ]
+            responses = sampler.encode(trajectories, params)
+            per_row.extend(row_predictions(response.data, response.meta["n_options"]) for response in responses)
+    return per_row
 
 
 def _pooling_via_sampler(
@@ -1680,7 +1721,7 @@ def _decision_via_transformers(
     batch_size = max_batch_size or len(rows) or 1
     per_row: List[Any] = []
     for start in range(0, len(rows), batch_size):
-        chunk = rows[start : start + batch_size]
+        chunk = [rows[index] for index in range(start, min(start + batch_size, len(rows)))]
         encoded = [template.encode(row) for row in chunk]
         # Decision scoring is a loss-free readout: the transformers forward_only never calls the
         # loss, and the megatron forward_only must likewise skip it (compute_loss=False). Otherwise

@@ -73,7 +73,7 @@ class DataloaderComponent(IteratorComponent):
                 drop_last=drop_last)
         elif face == 'prompts':
             self.obj = build_prompt_dataloader(
-                dataset['prompts'], dataset.get('extras') or [],
+                dataset['rows'],
                 seed=int(self.params.get('seed', '42') or 42),
                 batch_size=int(self.params.get('batch_size', '8') or 8),
                 shuffle=shuffle)

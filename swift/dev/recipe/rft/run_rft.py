@@ -16,7 +16,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     resume_training,
@@ -331,6 +331,7 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
         state.micro_step += (end - start) // train_batch_size
         # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
+        state.publish_state()
         state.handler.on_step_begin()
         cluster.model.forward_backward(
             inputs=copy_inputs(update),
@@ -398,7 +399,8 @@ def run_rft(
         megatron=megatron_config,
         moe=moe_config,
     )
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config, system=template_config.system)
+    # The prompt rows stay the loaded (arrow-backed) dataset; the dataloader reads each row when it is drawn.
+    prompt_rows = load_prompt_rows(dataset_config)
     # segment 2: devices (configs + template + twinkle + perf; an estimate rewrites the parallel sizes).
     template, resource_plan, _ = initialize_rl_devices(
         configs,
@@ -425,7 +427,7 @@ def run_rft(
     # whole dataset -- see resolve_generation_batch_size.
     generation_batch_size = resolve_generation_batch_size(
         rollout_config.generation_batch_size,
-        num_prompts=len(prompts),
+        num_prompts=len(prompt_rows),
         num_generations=num_samples,
         num_iterations=1,
         train_batch_size=train_batch_size,
@@ -438,7 +440,7 @@ def run_rft(
     max_steps = resolve_rollout_max_steps(
         train_config.max_steps,
         rollout_step_budget(
-            num_prompts=len(prompts),
+            num_prompts=len(prompt_rows),
             num_generations=rft_kept_per_prompt(rl_config, num_samples),
             train_batch_size=train_batch_size,
             gradient_accumulation_steps=train_config.gradient_accumulation_steps,
@@ -462,7 +464,11 @@ def run_rft(
 
     # Every round reads the whole prompt set once, in order; generation_batch_size prompts run at once.
     dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size
+        prompt_rows,
+        system=template_config.system,
+        seed=dataset_config.data_seed,
+        shuffle=False,
+        batch_size=generation_batch_size,
     )
 
     selector = RFTSelector(

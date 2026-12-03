@@ -46,7 +46,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     rollout_batch_geometry,
 )
 from swift.dev.utils.naming import register_loss
@@ -120,7 +120,7 @@ def main() -> None:
 
     # DATA: the prompt rows of the dataset (the assistant turn stripped) plus the label columns
     # the reward rules read (here: `solution`).
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    prompt_rows = load_prompt_rows(configs.dataset)
 
     # DEVICES: start the runtime, plan the placement of the trainer, the sampler and the reference
     # model, and build the template. No GPU work happens in this process under 'ray'.
@@ -132,7 +132,7 @@ def main() -> None:
     # BATCH SHAPE: one optimizer update = train_batch_size (= per_device x dp) x ga rows; one
     # delivery batch fills whole updates; max_steps derives from the prompts x group size.
     geometry = rollout_batch_geometry(
-        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        configs, resource_plan=resource_plan, num_prompts=len(prompt_rows),
         num_generations=rl.num_generations, num_iterations=repeats, recipe='agentic-example',
     )
     train_batch_size = geometry.train_batch_size
@@ -150,7 +150,7 @@ def main() -> None:
     # STREAM: prompt dataloader -> streaming driver. Each iteration samples one batch of
     # trajectories with `orm` scoring applied and returns (rows, facts).
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(

@@ -4,8 +4,10 @@ from __future__ import annotations
 from .adapter import SUPPORTED_TUNER_TYPES, apply_tuner
 from .dataset import (
     build_dataset,
+    build_lazy_dataloader,
     build_prompt_dataloader,
     load_prompt_only_rows,
+    prompt_row,
     split_prompt_and_reference,
     to_trajectory,
 )
@@ -43,6 +45,8 @@ __all__ = [
     "apply_tuner",
     "build_dataset",
     "build_prompt_dataloader",
+    "build_lazy_dataloader",
+    "prompt_row",
     "load_prompt_only_rows",
     "split_prompt_and_reference",
     "to_trajectory",

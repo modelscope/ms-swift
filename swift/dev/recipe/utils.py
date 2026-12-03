@@ -1621,6 +1621,7 @@ def initialize_rl_devices(
         tuner_config,
         rl_config,
         rollout_config=rollout_config,
+        reward_config=reward_config,
         quantize_config=quantize_config,
         plugin_config=None,
     )
@@ -1961,23 +1962,42 @@ def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[
     return [{"role": "system", "content": system}] + [m for m in messages if m.get("role") != "system"]
 
 
-def prompt_rows_from_dataset(
-    dataset_config: "DatasetConfig", system: Optional[str] = None
-) -> Tuple[List[Dict[str, Any]], List[List[dict]], List[Dict[str, Any]]]:
-    """Load prompt rows, the prompt message views, and the non-message columns for the rollout.
+def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
+    """The online-RL prompt rows as the loaded dataset (arrow-backed), never a Python list.
 
-    Returns ``(rows, prompts, extras)``: ``rows`` is the raw loaded rows (the resource estimator
-    reads the prompt lengths from them), ``prompts`` the message lists with any trailing assistant
-    turn stripped, ``extras`` everything else (solution/target/teacher_prompt/...) keyed per prompt.
-
-    ``system`` (``TemplateConfig.system``) is written into the messages of both ``rows`` and
-    ``prompts``, so a prompt carries its system turn itself whichever sampler or template encodes it.
+    The resource estimator samples prompt lengths from it by index and the prompt dataloader
+    (:func:`swift.dev.builder.build_prompt_row_dataloader`) reads each row when it is drawn, so a
+    dataset of any size costs no heap. A stream has no row count for the batch geometry or the
+    resume position, so ``streaming=True`` is refused rather than silently read whole.
     """
     from swift.dev.builder import load_prompt_only_rows
 
+    if dataset_config.streaming:
+        raise ValueError(
+            "streaming=True is not supported for online RL: the batch geometry and the resume position "
+            "need the dataset's row count. Load the dataset without streaming (it is memory-mapped, "
+            "not held in memory).")
     rows = load_prompt_only_rows(dataset_config, None, split_dataset_ratio=0.0)
-    if not rows:
+    if not len(rows):
         raise ValueError("online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.")
+    return rows
+
+
+def prompt_rows_from_dataset(
+    dataset_config: "DatasetConfig", system: Optional[str] = None
+) -> Tuple[Any, List[List[dict]], List[Dict[str, Any]]]:
+    """The loaded prompt rows with their prompt message views and non-message columns.
+
+    Returns ``(rows, prompts, extras)``: ``rows`` is the loaded dataset (see :func:`load_prompt_rows`),
+    ``prompts`` the message lists with any trailing assistant turn stripped, ``extras`` everything
+    else (solution/target/teacher_prompt/...) keyed per prompt. ``prompts`` / ``extras`` ARE Python
+    lists, one entry per row -- for a UI that indexes them; a training loop reads ``rows`` through a
+    dataloader instead.
+
+    ``system`` (``TemplateConfig.system``) is written into the messages of ``prompts``, so a prompt
+    carries its system turn itself whichever sampler or template encodes it.
+    """
+    rows = load_prompt_rows(dataset_config)
     prompts: List[List[dict]] = []
     extras: List[Dict[str, Any]] = []
     for row in rows:
@@ -1985,7 +2005,6 @@ def prompt_rows_from_dataset(
         if not messages:
             continue
         messages = _messages_under_system(list(messages), system)
-        row["messages"] = messages
         if messages[-1].get("role") == "assistant":
             messages = messages[:-1]
         prompts.append(list(messages))
@@ -2108,6 +2127,7 @@ def process_and_validate(
         tuner_config,
         rl_config,
         rollout_config=None,
+        reward_config=reward_config,
         quantize_config=quantize_config,
         plugin_config=None,
     )

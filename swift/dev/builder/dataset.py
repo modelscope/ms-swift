@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
 
@@ -420,11 +420,16 @@ def _pack(dataset: Any, template: Any, *, streaming: bool, packing_length: Optio
 
 
 def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int],
-                          split_dataset_ratio: float) -> List[Dict[str, Any]]:
+                          split_dataset_ratio: float) -> Any:
     """Load the raw prompt rows the rollout/sampling recipes (infer/gkd/grpo) drive generation from.
 
     ``val_dataset`` wins outright; otherwise only the eval slice of ``dataset`` is used (ratio=0 runs
     all) -- legacy infer's ``_prepare_val_dataset`` semantics.
+
+    Returns the loaded dataset itself, never a Python list: a map-style load is an arrow table backed by
+    the memory-mapped cache file, so a dataset of any size costs no heap; a streaming load is the
+    iterable. Read it by index (``rows[i]``), by length (:func:`num_rows`) or by iteration, and hand it
+    to :func:`build_prompt_row_dataloader` / :func:`build_lazy_dataloader` for a training loop.
     """
     from swift.dev.dataset import load_dataset, register_dataset_info
     # The custom registrations must land before the path/type resolution below, exactly as
@@ -451,68 +456,78 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
             datasets=list(dataset_config.dataset), split_dataset_ratio=0.0,
             shuffle=dataset_config.dataset_shuffle, **kwargs)
 
-    rows = list(rows or [])
-    if max_rows is not None:
-        rows = rows[:max_rows]
+    if max_rows is not None and rows is not None:
+        rows = rows.take(max_rows) if dataset_config.streaming else rows.select(range(min(max_rows, len(rows))))
     return rows
 
 
-def build_prompt_dataloader(prompts: List[List[dict]],
-                            prompt_extras: Optional[List[Dict[str, Any]]],
-                            *,
-                            seed: int,
-                            batch_size: int = 256,
-                            shuffle: bool = True) -> Any:
-    """A twinkle ``DataLoader`` over the online-RL prompt rows (the prompt-side build_dataset).
+def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, Any]:
+    """One raw dataset row -> the prompt row contract a rollout reads.
 
-    No encoding -- the rollout encodes each prompt itself. ``shuffle=False`` preserves input order;
-    otherwise ordering follows the loader seed and epoch. One pass per ``iter()``; drop_last stays
-    off so a partial batch is never a dropped prompt.
-
-    Row contract (twinkle's): ``messages`` plus the encoder's prompt columns stay top-level, every
-    other dataset column (solution, teacher_prompt, ...) are packed into ``user_data``. A preprocessor
-    that already packed its own ``user_data`` has those entries kept (they win over a same-named flat
-    column) and merged with the rest, never nested. A reward reads the result with
-    ``twinkle.data_format.ground_truth(row, key)`` under its own column name.
+    ``system`` replaces the row's own system turn and the trailing assistant turn (a reference answer)
+    is moved off the prompt. The encoder's prompt columns stay top-level; every other column rides as
+    packed ``user_data`` (a preprocessor's own ``user_data`` entries win and are never nested). A
+    reward reads the result with ``twinkle.data_format.ground_truth(row, key)``.
     """
+    from swift.dev.template.conventions import PROMPT_INPUT_KEYS
     from twinkle.data_format import pack_user_data
-    from twinkle.dataset import Dataset, DatasetMeta
+
+    messages = list(row.get('messages') or [])
+    if system:
+        messages = [{'role': 'system', 'content': system}] + [m for m in messages if m.get('role') != 'system']
+    if messages and messages[-1].get('role') == 'assistant':
+        messages = messages[:-1]
+    shaped: Dict[str, Any] = {'messages': messages}
+    labels: Dict[str, Any] = {}
+    for key, value in row.items():
+        if key != 'messages':
+            (shaped if key in PROMPT_INPUT_KEYS else labels)[key] = value
+    packed = dict(labels.pop('user_data', None) or [])
+    if labels or packed:
+        shaped['user_data'] = pack_user_data({**labels, **packed})
+    return shaped
+
+
+def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: int, shuffle: bool = True,
+                          batch_size: int = 1) -> Any:
+    """A twinkle ``DataLoader`` over ``rows`` (a loaded dataset or a list) that shapes each row as it is drawn.
+
+    ``encode_func(row, return_length=True)`` runs in ``__getitem__`` (``LazyLLMDataset``), so nothing
+    but the rows of the current batch is ever held: the on-demand stream of a recipe that trains on
+    dataset rows beside its main loop (distillation's off-policy blocks, CHORD's expert data). One row
+    per step by default, which keeps the loader's resume position exact to the sample for a consumer
+    that draws whole blocks of its own width (``DataLoader.next_batch``).
+    """
+    from swift.dev.dataset import LazyLLMDataset
     from twinkle.dataloader import DataLoader
 
-    from swift.dev.template.conventions import PROMPT_INPUT_KEYS
-
-    if not prompts:
-        raise ValueError('build_prompt_dataloader needs at least one prompt, got an empty sequence.')
     if batch_size <= 0:
         raise ValueError(f'batch_size must be > 0, got {batch_size}.')
-    if prompt_extras is not None and len(prompt_extras) != len(prompts):
-        raise ValueError(
-            f'prompt_extras must align with prompts ({len(prompts)} rows), got {len(prompt_extras)}.')
-    extras = prompt_extras if prompt_extras is not None else [{} for _ in prompts]
-    rows = []
-    for messages, extra in zip(prompts, extras):
-        row = {'messages': messages}
-        # The encoder reads the prompt columns off the top level; anything else is a label.
-        labels = {key: value for key, value in extra.items() if key not in PROMPT_INPUT_KEYS}
-        row.update({key: value for key, value in extra.items() if key in PROMPT_INPUT_KEYS})
-        packed = dict(labels.pop('user_data', None) or [])
-        if labels or packed:
-            row['user_data'] = pack_user_data({**labels, **packed})
-        rows.append(row)
-    dataset = Dataset(DatasetMeta(data=rows))
     return DataLoader(
-        dataset,
+        LazyLLMDataset(rows, encode_func),
         batch_size=batch_size,
-        # The recipes consume a narrower epoch tail (a small dataset, or its last batch): the rollout
-        # budget counts it and the loop trains on it. min_batch_size=1 declares that here, because
-        # twinkle's driver-side ray-mode default (min_batch_size=batch_size) would silently drop every
-        # narrower batch -- a dataset smaller than one generation batch then yields ZERO batches and
-        # the run "completes" without a single optimizer step.
+        # A batch narrower than the configured width (a small dataset, or its last batch) is still
+        # handed out: the consumers count it, none of them may silently drop rows.
         min_batch_size=1,
         data_seed=seed,
         num_workers=0,
         collate_fn=_identity_collate,
         shuffle=shuffle)
+
+
+def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: int, batch_size: int = 256,
+                            shuffle: bool = True) -> Any:
+    """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
+
+    ``rows`` is what :func:`load_prompt_only_rows` returned, or a list of raw rows. Each row is read
+    and shaped by :func:`prompt_row` when it is drawn -- no encoding (the rollout encodes each prompt
+    itself) and no prompt list built up front. ``shuffle=False`` preserves input order; otherwise the
+    order follows the loader seed and epoch. The resume position is the loader's own (``get_state``).
+    """
+    if len(rows) == 0:
+        raise ValueError('build_prompt_dataloader needs at least one prompt row.')
+    return build_lazy_dataloader(
+        rows, lambda row, return_length=False: prompt_row(row, system), seed=seed, shuffle=shuffle, batch_size=batch_size)
 
 
 def to_trajectory(row: Dict[str, Any], messages: List[Dict[str, Any]],

@@ -38,7 +38,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     rollout_batch_geometry,
 )
 from swift.dev.utils.logger import get_logger
@@ -87,14 +87,14 @@ def main() -> None:
     ga = train.gradient_accumulation_steps
 
 
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    prompt_rows = load_prompt_rows(configs.dataset)
 
     template, resource_plan, meshes = initialize_rl_devices(
         configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl),
     )
     geometry = rollout_batch_geometry(
-        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        configs, resource_plan=resource_plan, num_prompts=len(prompt_rows),
         num_generations=rl.num_generations, num_iterations=1, recipe='mopd-example',
     )
     train_batch_size = geometry.train_batch_size
@@ -108,7 +108,7 @@ def main() -> None:
     dp = cluster.model.device_mesh.data_world_size
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=geometry.generation_batch_size)
     driver = build_distill_driver(
         configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=geometry.batch_size,

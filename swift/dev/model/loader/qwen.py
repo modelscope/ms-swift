@@ -437,8 +437,11 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         except Exception as exc:
             error = f'{type(exc).__name__}: {exc}'
         if distributed:
-            errors = [None] * dist.get_world_size()
-            dist.all_gather_object(errors, error)
+            from twinkle.utils import framework_util
+
+            # The platform's object collective: a device backend that cannot carry Python objects
+            # (HCCL) answers with its Gloo group instead of hanging on the default one.
+            errors = framework_util.all_gather_object(error)
             error = next((value for value in errors if value is not None), None)
         if error is not None:
             raise RuntimeError(f'Qwen4Exp PLE cache preparation failed: {error}')
