@@ -296,7 +296,8 @@ class KimiK3Template(Template):
         return response
 
     def _data_ids(self, text: str) -> List[int]:
-        # Channel data is ordinary BPE: a marker literal inside it must not become a control token.
+        # A span between markers is data: encode it as ordinary BPE when a marker literal survived in it,
+        # otherwise a plain tokenize.
         return self._encode_content_text(text) or self._tokenize(text)
 
     def _channel_markers(self) -> List[str]:
@@ -306,7 +307,7 @@ class KimiK3Template(Template):
         ]
 
     def _frame_markers(self) -> List[str]:
-        # The message envelope (`<|open|>`, `<|close|>`, `<|sep|>`, `<|end_of_msg|>`).
+        # This family's declared envelope markers, also used as the separator set by `_scan_xtml`.
         return list(self.template_meta.content_text_markers or [])
 
     def _scan_xtml(self, text: str, markers: List[str]) -> List[Context]:
@@ -536,7 +537,8 @@ class KimiK3TemplateMeta(TemplateMeta):
         default_factory=lambda: ['<|open|>message {{SYSTEM}}<|close|>message<|sep|><|end_of_msg|>'])
     default_system: Optional[str] = None
     # `encoding_k3.py` encodes structural markers with `allow_special=True` and user/tool text with
-    # `allow_special=False`. Only these markers are listed: they are the ones a content string can carry.
+    # `allow_special=False`. These are the markers a content string can carry, and they double as the
+    # message-envelope separators that `_on_messages_ready` scans.
     content_text_markers: List[str] = field(
         default_factory=lambda: ['<|open|>', '<|close|>', '<|sep|>', '<|end_of_msg|>'])
 

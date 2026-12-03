@@ -993,7 +993,8 @@ class Template(ProcessorMixin):
                     if new_str is None or old_str not in context:
                         continue
                     assert isinstance(new_str, str), f'new_str: {new_str}'
-                    # only user/round text: `{{SYSTEM}}` already carries this family's structural markers
+                    # only the query is pre-tokenized as content text; a system value keeps its
+                    # family-specific structure and goes through the normal encode
                     tokens = self._encode_content_text(new_str) if old_str == '{{QUERY}}' else None
                     if tokens is not None:
                         head, _, tail = context.partition(old_str)

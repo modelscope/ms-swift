@@ -343,7 +343,13 @@ class GLM4_5Template(GLM4Template):
         return super()._jinja_encode(inputs)
 
 
-register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template))
+register_template(
+    GLM4_5TemplateMeta(
+        LLMTemplateType.glm4_5,
+        template_cls=GLM4_5Template,
+        # the shipped jinja ends a turn at the response text; the next `<|user|>` belongs to the
+        # following message, so appending one here would emit one token the official render never has
+        suffix=[]))
 
 
 @dataclass
