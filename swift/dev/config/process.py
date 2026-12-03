@@ -240,7 +240,8 @@ def bootstrap_run(
         seed_everything(seed + rank)
     if dataset_config is not None and dataset_config.use_hf:
         os.environ["USE_HF"] = "1"
-    _prepare_output_dir(checkpoint_config, add_version=add_version, create_output_dir=create_output_dir)
+    _prepare_output_dir(checkpoint_config, add_version=add_version, create_output_dir=create_output_dir,
+                        remote_mode=remote_mode)
     _export_model_kwargs(model_config)
     _login_hub(dataset_config)
     if resolve_model and not remote_mode:
@@ -252,7 +253,8 @@ def bootstrap_run(
 
 
 def _prepare_output_dir(
-    checkpoint_config: "CheckpointConfig", *, add_version: Optional[bool], create_output_dir: bool
+    checkpoint_config: "CheckpointConfig", *, add_version: Optional[bool], create_output_dir: bool,
+    remote_mode: bool = False
 ) -> None:
     from swift.dev.utils import add_version_to_work_dir
     from swift.dev.utils.storage import Storage, is_remote_url
@@ -269,10 +271,15 @@ def _prepare_output_dir(
 
     if checkpoint_config.resume_from_checkpoint:
         resume = checkpoint_config.resume_from_checkpoint
-        if not is_remote_url(resume):
-            resume = os.path.abspath(os.path.expanduser(resume))
-        if not Storage.from_url(resume).exists(resume):
-            raise ValueError(f"resume_from_checkpoint does not exist: {resume}")
+        # remote: the handle names a checkpoint in the SERVER's store (a twinkle:// URI or a
+        # server-local dir). Neither is reachable from this filesystem, so abspath would glue the
+        # client cwd onto it and the existence probe would reject a valid handle; the server
+        # resolves it in model.resume_from_checkpoint.
+        if not remote_mode:
+            if not is_remote_url(resume):
+                resume = os.path.abspath(os.path.expanduser(resume))
+            if not Storage.from_url(resume).exists(resume):
+                raise ValueError(f"resume_from_checkpoint does not exist: {resume}")
         checkpoint_config.resume_from_checkpoint = resume
 
 

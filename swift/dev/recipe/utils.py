@@ -1565,14 +1565,20 @@ def plan_device_groups(
     return groups, colocate
 
 
-def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, Any]]) -> Optional[Any]:
-    """The mesh one auxiliary builds with: the planned one, else re-derived from its (rewritten) spec."""
+def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, Any]]) -> Any:
+    """The mesh one auxiliary builds with: the planned one, else re-derived from its (rewritten) spec.
+
+    No spec means a SINGLE-RANK group, which is how the planner sizes it (`mesh.world_size if mesh
+    else 1`). Returning None instead lets _apply_ray_placement synthesize the POLICY's DP mesh, and a
+    one-worker group carrying a two-rank mesh makes slice_dp tile stride 2 over 1 worker: the
+    `stride * length == world_size` check passes, so half the batch is silently never dispatched.
+    """
     mesh = (meshes or {}).get(group)
-    if mesh is not None or not spec:
+    if mesh is not None:
         return mesh
     from twinkle import DeviceMesh
 
-    return DeviceMesh.from_spec(spec)
+    return DeviceMesh.from_spec(spec) if spec else DeviceMesh.from_sizes(world_size=1, dp_size=1)
 
 
 def initialize_rl_devices(
@@ -2384,7 +2390,14 @@ def evaluate_loss(
         # forward_backward hands its own **kwargs to both forward and calculate_loss, so eval must
         # hand over the same ones -- calling calculate_loss() bare dropped ref_logps and every
         # offline DPO eval raised "DPO requires ref_logps unless reference_free=True".
-        model.calculate_loss(**{k: v for k, v in kwargs.items() if k != "inputs"})
+        # What must NOT ride along is the forward's own shaping/planning: `task` selects the readout
+        # and `micro_batch_size` plans the split (both added by sft's `_supervised_micro_kwargs`).
+        # No loss consumes either -- locally they were passed through and ignored -- but the remote
+        # calculate_loss body is an AdapterRequest, which declares neither and has no passthrough,
+        # so mirroring them made every remote seq_cls/reranker eval raise
+        # "AdapterRequest has no field 'task'/'micro_batch_size'".
+        model.calculate_loss(
+            **{k: v for k, v in kwargs.items() if k not in ("inputs", "task", "micro_batch_size")})
 
     group: list = []
     consumed = 0
