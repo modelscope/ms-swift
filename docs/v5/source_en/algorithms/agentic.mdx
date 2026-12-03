@@ -3,7 +3,7 @@ title: 🤖 Agentic Training
 description: Multi-turn online RL - per-sample scheduling in StreamingDriver, heterogeneous placement and colocate, four kinds of env, harness, the ORM/PRM reward channels, portability across Ray and the training service, automatic resource scaling, and a complete AgentENV RL program.
 ---
 
-Agentic training is a kind of online RL: the current policy executes tasks in an environment, calling tools, reading observations, and deciding what to do next, and the trainer updates the policy from the rewards the environment returns. For the GRPO algorithm itself see [Online learning](../alignment/online-rl.mdx). This page covers the scheduling of multi-turn rollouts, placement, environments, reward channels, and how they run on Ray and on the training service.
+Agentic training is a kind of online RL: the current policy executes tasks in an environment, calling tools, reading observations, and deciding what to do next, and the trainer updates the policy from the rewards the environment returns. For the GRPO algorithm itself see [Online learning](../algorithms/online-rl.mdx). This page covers the scheduling of multi-turn rollouts, placement, environments, reward channels, and how they run on Ray and on the training service.
 
 ## 🧩 Components and data flow
 
@@ -461,4 +461,4 @@ SFT replays existing trajectories and does not execute tools during training. Tr
 
 A tool plugin inherits `ToolPlugin`, and `build()` returns a list of tools. Load it through `--external_plugins` and select it with `--tools <registered name>` (it can be listed alongside `sandbox`). Env tools are bound by rollout to the sample's session, and a custom tool that holds mutable state must also be isolated per sample. For the full contract see [Plugins](../interfaces/plugins.mdx#tools-and-harnesses). For inference-time examples see [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic). For RL examples with the local sandbox and OpenEnv see [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic).
 
-For deploying remote model and sampling services see [Server and client](../interfaces/server-client.mdx). For the GRPO algorithm see [Online learning](../alignment/online-rl.mdx).
+For deploying remote model and sampling services see [Server and client](../interfaces/server-client.mdx). For the GRPO algorithm see [Online learning](../algorithms/online-rl.mdx).

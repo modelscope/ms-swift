@@ -3,7 +3,7 @@ title: 🔁 ms-swift 5 快速迁移
 description: ms-swift 5 相对 v4 的新特性与不兼容变化：命令，参数，数据格式，插件与 Python API 的对应关系。
 ---
 
-ms-swift 5 在 v4 已有技术沉淀的基础上，增加了更强的 Agentic RL 和训练服务的训练能力。因此，用户一般可以平滑切换到 v5 上。但部分参数由于训练模式的改变因此不再支持，
+ms-swift 5 在 v4 已有功能的基础上，增加了更强的 Agentic RL 和训练服务的训练能力。因此，用户一般可以平滑切换到 v5 上。但部分参数由于训练模式的改变因此不再支持，
 例如 v4 中的 server RL 模式，对应的参数也一并移除。在本文档中总结了 v5 对比 v4 的主要提升和用户可感知的命令改变。
 
 ## 📦 安装
@@ -27,9 +27,9 @@ pip install 'ms-swift>=5.0.0'
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
 - **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
 - **按 token 预算的动态批处理**：`--dynamic_batching`，`--max_tokens_per_micro_batch`，`--micro_batch_order`，更新量仍由 batch，DP 与梯度累积决定；`--packing_algorithm` 选择装箱算法。
-- **新的优化旋钮**：`--trainable_token_indices`（配合 `--tuner trainable_tokens` 学习新特殊 token），`--param_groups_plugins`（自定义参数分组，例如按塔设置学习率），`--lorap_emb_lr`，`--qk_clip_enabled`/`--qk_clip_tau`，`--dp_balance`，`--label_smoothing_factor`，`--acc_strategy`。
+- **新的优化参数**：`--trainable_token_indices`（配合 `--tuner trainable_tokens` 学习新特殊 token），`--param_groups_plugins`（自定义参数分组，例如按塔设置学习率），`--lorap_emb_lr`，`--qk_clip_enabled`/`--qk_clip_tau`，`--dp_balance`，`--label_smoothing_factor`，`--acc_strategy`。
 - **MTP 训练改为显式开关**（Megatron 后端）：`--enable_mtp_training`，另有 `--mtp_freeze`，`--mtp_decoder_input_detach`，`--mtp_allow_random_init` 控制训练范围。
-- **数据落盘格式可插拔**：`--store_format` 支持 arrow，jsonl，orc，lance，`--store_fields` 选择保存列，可通过 `@register_storage` 新增格式。
+- **数据存储格式可插拔**：`--store_format` 支持 arrow，jsonl，orc，lance，`--store_fields` 选择保存列，可通过 `@register_storage` 新增格式。
 
 ### 🎯 在线 RL 与蒸馏
 

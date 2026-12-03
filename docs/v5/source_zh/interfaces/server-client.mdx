@@ -404,15 +404,15 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 ## ⚡ 远程与本机的效率和效果
 
-同一训练目标不保证相同墙钟时间。HTTP 往返，排队，服务端分片协调和 checkpoint 保存都会增加开销。训练服务的有效 batch 按实际数据分发与梯度累积核算：客户端提交 batch 由服务端 dp 分片后，client 的 `gradient_accumulation_steps` 需等于本机的 dp 数乘以 ga 才能对齐，不能只比较客户端参数值。下表数据来自 `perf_bench_20261124` 的实验记录，SFT 取 30 步稳态窗口，GRPO 取 15 步。
+同一训练目标不保证相同用时。HTTP 往返，排队，服务端分片协调和 checkpoint 保存都会增加开销。训练服务的有效 batch 按实际数据分发与梯度累积核算：客户端提交 batch 由服务端 dp 分片后，client 的 `gradient_accumulation_steps` 需等于本机的 dp 数乘以 ga 才能对齐，不能只比较客户端参数值。下表数据为实测记录，SFT 取 30 步稳态窗口，GRPO 取 15 步。
 
 | 任务 | 本机 ray s/it | remote s/it | 开销来源 |
 |---|---|---|---|
 | Qwen3.5-35B-A3B SFT，LoRA r8α32，2 卡 DP | 6.56 | 11.36 | HTTP 往返与服务端 dp2 分片协调，约 1.65 倍 |
 | Qwen3.5-35B-A3B GRPO，sampler TP2 + trainer FSDP2，4 卡 | 19.92 | 27.08 | rollout 与训练请求的 HTTP 往返，约 1.36 倍 |
-| Qwen3.5-4B GRPO，trainer compute 段 | 1.12 | 2.25 | 该口径不含 rollout；墙钟由采样与 HTTP 等待主导 |
-| Qwen3.5-35B-A3B router replay，4 卡 | 23.77（R2） | 41.8（R3，sample 15.46 + forward_only 16.74 + forward_backward 9.24） | R3 由 sampler 导出路由，服务端计算口径 |
+| Qwen3.5-4B GRPO，trainer compute 段 | 1.12 | 2.25 | 该数字不含 rollout；用时主要由采样与 HTTP 等待决定 |
+| Qwen3.5-35B-A3B router replay，4 卡 | 23.77（R2） | 41.8（R3，sample 15.46 + forward_only 16.74 + forward_backward 9.24） | R3 由 sampler 导出路由，服务端计算耗时 |
 
-训练效果不受速度差影响。35B SFT 的终点 loss 在本机 ray 与 remote 分别为 0.9624 / 0.9520，remote 与本机逐步相对差中位数 1.424%，终点 1.071%；4B SFT 以 ga16 对齐后 remote 与本机终点差 0.898%。35B GRPO 的 reward 在本机 ray 为 0.5625 → 0.95，remote 为 0.5875 → 0.9875，同样趋近 1.0 平台；4B GRPO 的 remote reward 为 0.525 → 0.9。JEV decision 在两种形态下监督 loss 均降到 1e-4 量级，remote 只记录了总墙钟（30 步约 305 秒，含加载与保存）。
+训练效果不受速度差影响。35B SFT 的终点 loss 在本机 ray 与 remote 分别为 0.9624 / 0.9520，remote 与本机逐步相对差中位数 1.424%，终点 1.071%；4B SFT 以 ga16 对齐后 remote 与本机终点差 0.898%。35B GRPO 的 reward 在本机 ray 为 0.5625 → 0.95，remote 为 0.5875 → 0.9875，同样趋近 1.0 平台；4B GRPO 的 remote reward 为 0.525 → 0.9。JEV decision 在两种形态下监督 loss 均降到 1e-4 量级，remote 只记录了总用时（30 步约 305 秒，含加载与保存）。
 
-训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以摊薄，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../performance.mdx) 和 [性能图表](/zh/performance)。
+训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以降低这部分开销的占比，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../get-started/performance.mdx) 和 [性能图表](/zh/docs/5.0.0.dev/get-started/performance)。

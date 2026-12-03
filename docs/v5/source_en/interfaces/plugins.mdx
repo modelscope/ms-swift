@@ -82,7 +82,7 @@ CUDA_VISIBLE_DEVICES=0,1 swift rl \
     --output_dir output/reward-plugin
 ```
 
-Each entry of `--orm` can be a registered name, a plugin class, or a reward model id. Model ids go through a separate reward model channel, with weights aligned through `--orm_weights`; see [Command-line arguments](./cli.mdx) and [Online RL](../alignment/online-rl.mdx) for the related arguments. Rewards should not depend on the order within a batch. Length-based rewards only demonstrate the interface; a real task should constrain correctness, format and invalid output together, so that the model cannot raise its score just by making answers longer.
+Each entry of `--orm` can be a registered name, a plugin class, or a reward model id. Model ids go through a separate reward model channel, with weights aligned through `--orm_weights`; see [Command-line arguments](./cli.mdx) and [Online RL](../algorithms/online-rl.mdx) for the related arguments. Rewards should not depend on the order within a batch. Length-based rewards only demonstrate the interface; a real task should constrain correctness, format and invalid output together, so that the model cannot raise its score just by making answers longer.
 
 Built-in rewards:
 
