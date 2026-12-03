@@ -1519,6 +1519,14 @@ class Template(ProcessorMixin):
                 return context.split('{{QUERY}}', 1)[0]
         return ''
 
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        """Hook after the thinking policy and message pairing, before the contexts are built.
+
+        A family that rewrites message content into its own encoding form does it here, so later
+        passes see the final shape instead of relying on where this call happens to sit.
+        """
+        return
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -1531,6 +1539,7 @@ class Template(ProcessorMixin):
         else:
             system = None
         self._get_std_messages(inputs.messages)
+        self._on_messages_ready(inputs)
         n_round = len(inputs.messages) // 2
         if n_round > 1 and not self.template_meta.support_multi_round:
             logger.warning_once(

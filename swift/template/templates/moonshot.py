@@ -236,6 +236,8 @@ class KimiK3Template(Template):
     think_close = '<|close|>think<|sep|>'
     response_open = '<|open|>response<|sep|>'
     response_close = '<|close|>response<|sep|>'
+    tools_open = '<|open|>tools<|sep|>'
+    tools_close = '<|close|>tools<|sep|>'
     valid_thinking_efforts = {'low', 'high', 'max'}
 
     def __init__(self, *args, **kwargs):
@@ -293,6 +295,49 @@ class KimiK3Template(Template):
             response = self._xtml_to_thinking(response)
         return response
 
+    def _data_ids(self, text: str) -> List[int]:
+        # Channel data is ordinary BPE: a marker literal inside it must not become a control token.
+        return self._encode_content_text(text) or self._tokenize(text)
+
+    def _channel_markers(self) -> List[str]:
+        return [
+            self.think_open, self.think_close, self.response_open, self.response_close, self.tools_open,
+            self.tools_close
+        ]
+
+    def _frame_markers(self) -> List[str]:
+        # The message envelope (`<|open|>`, `<|close|>`, `<|sep|>`, `<|end_of_msg|>`).
+        return list(self.template_meta.content_text_markers or [])
+
+    def _scan_xtml(self, text: str, markers: List[str]) -> List[Context]:
+        """Structure markers as text, the data between them as ordinary-BPE ids.
+
+        Picks the nearest marker at every step, not the next occurrence of a fixed marker, so a marker
+        literal inside the data cannot mask the real closing marker. At equal offsets the longer marker
+        wins, for families that combine a marker with a following tag name. The frame markers are
+        substrings of the channel markers, so keep this tie-break if both sets are ever scanned together.
+        """
+        parts: List[Context] = []
+        pos = 0
+        while pos < len(text):
+            hits = [(index, marker) for marker in markers for index in [text.find(marker, pos)] if index >= 0]
+            if not hits:
+                break
+            index, marker = min(hits, key=lambda hit: (hit[0], -len(hit[1])))
+            if index > pos:
+                parts.append(self._data_ids(text[pos:index]))
+            parts.append(marker)
+            pos = index + len(marker)
+        if pos < len(text):
+            parts.append(self._data_ids(text[pos:]))
+        return parts
+
+    def _flatten(self, parts: List[Context]) -> List[int]:
+        tokens: List[int] = []
+        for part in parts:
+            tokens += self._tokenize(part) if isinstance(part, str) else part
+        return tokens
+
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
         # Convert every assistant message into the XTML think/response channel form
@@ -301,6 +346,35 @@ class KimiK3Template(Template):
         for message in inputs.messages:
             if message['role'] == 'assistant' and isinstance(message['content'], str):
                 message['content'] = self._thinking_to_xtml(message['content'])
+
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        # Runs after the thinking rewrites and the tool responses, so every content is final text
+        # here. Content carrying protocol markers is encoded; anything else keeps its text form,
+        # so non-chat and plain turns are untouched.
+        for message in inputs.messages:
+            role = message['role']
+            if role == 'assistant':
+                # The call/argument frames inside `<|open|>tools` are built from the envelope markers,
+                # so the channel markers alone would leave them as text.
+                markers = self._frame_markers() + self._channel_markers()
+            elif role == 'tool':
+                # Tool results are the largest untrusted payload (file contents, shell output).
+                markers = self._frame_markers()
+            else:
+                continue
+            content = message['content']
+            parts = content if isinstance(content, list) else [content]
+            if not all(isinstance(part, str) for part in parts):
+                continue  # already token-backed or a structured block, leave it alone
+            if not any(marker in part for part in parts for marker in markers):
+                continue
+            tokens: List[int] = []
+            for part in parts:
+                tokens += (
+                    self._flatten(self._scan_xtml(part, markers)) if any(
+                        marker in part for marker in markers) else self._tokenize(part))
+            # A tool turn is rendered from a context list, so it stays a one-item list of ids.
+            message['content'] = [tokens] if role == 'tool' else tokens
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>') -> None:
         if self.enable_thinking:
