@@ -536,7 +536,11 @@ def _derive_eval_schedule(
     """Make the evaluation cadence follow the save cadence, and turn it off when nothing validates it.
 
     Mirrors legacy _init_eval_strategy: no eval data forces 'no'; eval_steps inherits save_steps.
+    The strategy is a free string on the config, so it is lowercased here once and every consumer
+    (the recipe, callbacks, validation) compares it as settled.
     """
+    if train_config.eval_strategy is not None:
+        train_config.eval_strategy = train_config.eval_strategy.lower()
     if train_config.predict_with_generate:
         has_eval_data = bool(train_config.eval_dataset)
     else:

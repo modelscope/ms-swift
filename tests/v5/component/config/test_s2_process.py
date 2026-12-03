@@ -134,6 +134,12 @@ def test_eval_schedule_derivation():
                           CheckpointConfig(save_strategy='steps'))
     assert train.eval_strategy == 'epoch'
 
+    # the strategy is a free string: it is lowercased once here, so every consumer can compare it as is
+    # (reverse: drop the lowercasing -> 'NO' stays upper-case and this row goes red)
+    train = TrainConfig(eval_strategy='NO')
+    _derive_eval_schedule(train, DatasetConfig(dataset=['d'], val_dataset=['v']), CheckpointConfig())
+    assert train.eval_strategy == 'no' and train.eval_steps is None
+
     # an explicit eval_strategy='no' zeroes a positive split ratio (nothing would validate it);
     # a dataset with split_ratio>0 alone would have carved a val split, so eval stays on there
     train = _explicit(TrainConfig(eval_strategy='no'), 'eval_strategy')
