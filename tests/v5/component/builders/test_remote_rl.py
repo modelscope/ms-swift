@@ -15,7 +15,7 @@ from typing import Any, List, Optional, Tuple
 import pytest
 
 from swift.dev.builder.model import build_ref_model
-from swift.dev.builder.remote import RemoteWeightSync
+from swift.dev.builder.remote import RemoteWeightSync, _cp_needs_packing
 from swift.dev.builder.reward import _build_frozen_reward_model
 from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
 from swift.dev.loss.configure import (
@@ -749,3 +749,13 @@ def test_remote_close_rechecks_unconfirmed_sampling_before_reclaim():
         sampler.on_adapter_task_unknown(active, 'request')
     engine.close(reconcile_timeout=2)
     assert deleted == ['sampler_weights/old']
+
+
+def test_megatron_cp_forces_the_packed_path():
+    """Megatron CP must ride the packed (cu_seqlens) path: a dense attention mask is split by twinkle
+    (ids) and again by mcore (the full mask), so the two cuts disagree. Only Megatron with cp > 1
+    packs -- through the explicit size or through parallel_spec; HF never does, whatever its cp."""
+    assert _cp_needs_packing(DistributedConfig(backend='megatron', context_parallel_size=2))
+    assert _cp_needs_packing(DistributedConfig(backend='megatron', parallel_spec='tp2cp2'))
+    assert not _cp_needs_packing(DistributedConfig(backend='megatron'))
+    assert not _cp_needs_packing(DistributedConfig(backend='hf', context_parallel_size=2))

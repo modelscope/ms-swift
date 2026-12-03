@@ -97,6 +97,48 @@ def test_r3_embedding_evaluation_runs_whole_batch():
     assert causal.micro_batch_size == 4
 
 
+def test_r17_final_eval_follows_eval_strategy():
+    """``--eval_strategy no`` means no evaluation at all: a val dataset only makes the run eval-CAPABLE,
+    so the final pass that ``run_supervised`` always attempts must not run. Reverse: drop the
+    ``eval_enabled`` half of ``eval_capable`` -> the 'no' row calls evaluate and goes red."""
+    from swift.dev.recipe.supervised import _Evaluation
+
+    def build(strategy):
+        evaluation = _Evaluation(
+            model=None, eval_dataloader=[1], forward_task='causal_lm', state=None,
+            train_config=TrainConfig(eval_strategy=strategy), generative=None, micro_step_fn=None,
+            output_dir='out', manual_gc=False, manual_gc_eval=False, greater_is_better=True)
+        evaluation.state = SimpleNamespace(global_step=1)
+        calls = []
+        evaluation.evaluate = lambda: calls.append(1)
+        return evaluation, calls
+
+    silent, calls = build('no')
+    silent.final_eval()
+    assert calls == [] and not silent.eval_capable()
+    for strategy in ('steps', None):
+        active, calls = build(strategy)
+        active.final_eval()
+        assert calls == [1], strategy
+
+
+def test_r18_unnamed_actor_param_dtype_stores_a_lora_base_in_the_compute_dtype():
+    """The strategy upcasts only the parameters that require grad, so a frozen LoRA base gains nothing
+    from float32 storage: an UNNAMED default hands over None (compute dtype). A full-parameter policy
+    keeps float32, and a named --actor_param_dtype wins. Reverse: return ``parameter_dtype``
+    unconditionally -> the first assert goes red."""
+    from swift.dev.config import TunerConfig
+    from swift.dev.recipe.preparation import actor_storage_dtype
+
+    unnamed, named = RLConfig(), RLConfig(actor_param_dtype='float32')
+    assert actor_storage_dtype('float32', TunerConfig(tuner='lora'), unnamed) is None
+    assert actor_storage_dtype('float32', TunerConfig(tuner='lora'), named) == 'float32'
+    assert actor_storage_dtype('float32', None, unnamed) == 'float32'
+    assert actor_storage_dtype('float32', TunerConfig(tuner='full'), unnamed) == 'float32'
+    assert actor_storage_dtype('bfloat16', TunerConfig(tuner='lora'), unnamed) == 'bfloat16'
+    assert actor_storage_dtype('float32', TunerConfig(tuner='lora'), None) == 'float32'
+
+
 def test_r16_sentence_transformer_rejects_non_default_micro_options():
     from swift.dev.model.sentence_transformer_model import SentenceTransformerModel
     with pytest.raises(ValueError, match='cannot micro-batch'):

@@ -79,7 +79,7 @@ def test_every_rl_type_routes_to_its_family(rl_type):
          None, None, 'rollout importance sampling'),
         (RLConfig(score_centering=True, loss_type=['gpg'], score_centering_top_k=0), None, None, 'score_centering_top_k'),
         (RLConfig(score_centering=True, loss_type=['gpg'], score_centering_top_k=21), None, None, 'score_centering_top_k'),
-        (RLConfig(score_centering=True, loss_type=['gpg']), None, RolloutConfig(rollout_sampler='sglang'), 'requires the vLLM sampler'),
+        (RLConfig(score_centering=True, loss_type=['gpg']), None, RolloutConfig(rollout_sampler='sglang'), None),
         (RLConfig(score_centering=True, loss_type=['gpg']), TrainConfig(use_liger_kernel=True), None, 'use_liger_kernel'),
     ],
 )

@@ -816,12 +816,12 @@ def test_rlhf_reference_and_layout_gates():
     with pytest.raises(ValueError, match='does not support packing'):
         _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True),
                                RLConfig(rl_type='not_a_real_algo'))
-    # PPO sequence-parallel guard is preserved: packing support did not add SP for the value-head critic.
+    # An SP policy with a value-head critic is accepted: the critic shards the same whole batch on
+    # its own mesh and the collected values align by sample order.
     from swift.dev.config.validate import _check_rl_sequence_parallel
-    with pytest.raises(ValueError, match='does not support sequence_parallel_size'):
-        _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2),
-                                    DatasetConfig(), DistributedConfig(nproc_per_node=2),
-                                    RLConfig(rl_type='ppo'), False)
+    _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2),
+                                DatasetConfig(), DistributedConfig(nproc_per_node=2),
+                                RLConfig(rl_type='ppo'), False)
 
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))

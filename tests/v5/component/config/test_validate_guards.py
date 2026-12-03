@@ -448,12 +448,13 @@ def test_segments_refuses_collect_combinations(cfg, rollout, reward, needle):
          'disable use_liger_kernel'),
         (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(), RolloutConfig(), None),
         (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(),
-         RolloutConfig(rollout_sampler='sglang'), 'requires the vLLM sampler'),
+         RolloutConfig(rollout_sampler='sglang'), None),
     ],
 )
 def test_score_centering_refuses_what_breaks_the_top_k_term(cfg, train, rollout, needle):
     """P07: ``_check_score_centering`` had no test (review: 8 groups). Kills: a precondition of the
-    top-k centering term dropped (loss family, IS composition, k range, fused logits, sampler).
+    top-k centering term dropped (loss family, IS composition, k range, fused logits). SGLang returns
+    top-k logprobs like vLLM, so it is an accepted row.
     Reverse: delete the ``score_centering_top_k`` range gate -> the k=0 / k=21 cases red."""
     if needle is None:
         _check_score_centering(cfg, train, rollout)
@@ -831,32 +832,30 @@ def test_optimizer_specific_fields_refuse_dead_knobs(train, needle):
 
 
 @pytest.mark.parametrize(
-    'template,dataset,distributed,megatron,allow_fsdp,needle',
+    'template,dataset,distributed,megatron,needle',
     [
-        (dict(sequence_parallel_size=2), dict(), dict(), True, True, 'only applies to the transformers backend'),
-        (dict(sequence_parallel_size=2, padding_side='left'), dict(), dict(), False, True,
+        (dict(sequence_parallel_size=2), dict(), dict(), True, 'only applies to the transformers backend'),
+        (dict(sequence_parallel_size=2, padding_side='left'), dict(), dict(), False,
          'requires padding_side="right"'),
-        (dict(sequence_parallel_size=2, padding_free=True), dict(), dict(), False, True,
+        (dict(sequence_parallel_size=2, padding_free=True), dict(), dict(), False,
          'requires a flash attention kernel'),
-        (dict(sequence_parallel_size=2), dict(packing=True), dict(), False, True,
-         'requires a flash attention kernel'),
-        (dict(sequence_parallel_size=2), dict(), dict(fsdp='fsdp2'), False, False, 'is not supported yet'),
-        (dict(sequence_parallel_size=2), dict(), dict(), False, True, None),
+        (dict(sequence_parallel_size=2), dict(packing=True), dict(), False, 'requires a flash attention kernel'),
+        # FSDP and Ulysses are independent mesh dimensions: the combination is accepted.
+        (dict(sequence_parallel_size=2), dict(), dict(fsdp='fsdp2'), False, None),
+        (dict(sequence_parallel_size=2), dict(), dict(), False, None),
     ],
 )
-def test_sp_hf_feasibility_refuses_unsupported_shapes(template, dataset, distributed, megatron, allow_fsdp, needle):
+def test_sp_hf_feasibility_refuses_unsupported_shapes(template, dataset, distributed, megatron, needle):
     """Q04-1: ``_check_sp_hf_feasibility`` had no direct test.
     Kills: SP accepted where it cannot apply (Megatron, left padding, padding_free/packing without a
-    flash kernel) or under FSDP for a recipe that has not wired it. Reverse: delete the
-    ``padding_side`` branch -> that case red. The FSDP-without-wiring branch raises
-    NotImplementedError, the rest ValueError."""
+    flash kernel). Reverse: delete the ``padding_side`` branch -> that case red."""
     args = (ModelConfig(), TemplateConfig(**template), DatasetConfig(**dataset), DistributedConfig(**distributed),
             megatron, 2)
     if needle is None:
-        _check_sp_hf_feasibility(*args, allow_fsdp=allow_fsdp)
+        _check_sp_hf_feasibility(*args)
         return
-    with pytest.raises(NotImplementedError if 'not supported yet' in needle else ValueError, match=needle):
-        _check_sp_hf_feasibility(*args, allow_fsdp=allow_fsdp)
+    with pytest.raises(ValueError, match=needle):
+        _check_sp_hf_feasibility(*args)
 
 
 def test_hf_sequence_parallel_refuses_non_torchrun_and_untiled_worlds(monkeypatch):
