@@ -517,7 +517,7 @@ ENV:
 - undesirable_weight: KTO算法中对undesirable损失的加权系数，默认为1.0。
 - center_rewards_coefficient: RM训练中激励奖励模型输出均值为零的奖励的系数，具体查看[论文](https://huggingface.co/papers/2312.09244)，推荐值0.01。默认为None。
 - calculate_KL: 是否计算当前模型与参考模型之间的KL散度并记录到日志。默认为None，按算法自动决定。
-- f_divergence_type: KL散度的类型，可选值参考[这里](https://github.com/modelscope/ms-swift/blob/main/swift/dev/loss/typing.py)。默认为'reverse_kl'。
+- f_divergence_type: KL散度的类型，可选为'reverse_kl'，'forward_kl'，'js_divergence'，'alpha_divergence'。默认为'reverse_kl'。
 - f_alpha_divergence_coef: [v5] alpha散度的系数，默认为0.5。
 - reference_free: 是否不使用参考模型（reference-free训练）。默认为False。
 - real_tau: loss_type为real时的温度参数。默认为0.5。
@@ -1009,11 +1009,11 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 twinkle服务端与客户端的连接配置，使用方式见[服务端与客户端](./server-client.mdx)。
 
-- TWINKLE_SERVER_URL: twinkle服务地址，默认为'http://127.0.0.1:8000'。
+- TWINKLE_SERVER_URL: twinkle服务地址，默认为'http://localhost:8000'。
 - TWINKLE_SERVER_TOKEN: 访问twinkle服务的token。默认为None。
 - TWINKLE_SERVER_CONFIG: twinkle服务端启动时读取的YAML配置文件路径。默认为None。
 - TWINKLE_RAY_NAMESPACE: twinkle使用的Ray命名空间。默认为None。
-- TWINKLE_TRUST_REMOTE_CODE: twinkle是否信任远端代码。默认为'0'。
+- TWINKLE_TRUST_REMOTE_CODE: twinkle是否信任远端代码，设置为'0'时拒绝 Callable 与 Type 输入。默认为'1'。
 - TWINKLE_DEFAULT_SAVE_DIR: 通过twinkle提交训练时的默认输出目录，默认为'./outputs'。
 - TWINKLE_PER_USER_PROCESSOR_LIMIT: twinkle服务端单个用户的最大processor数。默认为20。
 - TWINKLE_POLL_INTERVAL: 客户端轮询任务状态的间隔，单位为秒，默认为0.5。

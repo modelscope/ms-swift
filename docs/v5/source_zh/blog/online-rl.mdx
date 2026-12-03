@@ -278,6 +278,7 @@ from typing import Any, List
 
 from swift.dev.reward.reward import RewardRule
 from swift.dev.utils.plugin import PluginRegistry
+from twinkle.reward.gsm8k import _HardTimeoutMathScorer
 
 
 @PluginRegistry.register('reward', 'boxed_accuracy')
@@ -295,11 +296,11 @@ class BoxedAccuracy(RewardRule):
             if '\\boxed' not in completion:
                 scores.append(0.0)  # 无结论的回答，不进入验证器
                 continue
-            scores.append(1.0 if self.scorer.score(completion, gold) else 0.0)  # 超时同样记 0
+            scores.append(1.0 if self.scorer.score(completion, gold) else 0.0)  # 超时返回 None，此示例按 0 计
         return scores
 ```
 
-后半部分给出训练回归曲线、工程约束与超参/奖励设计经验。`signal.alarm` 在 Ray worker 的非主线程中不触发，不能用于该场景。
+`_HardTimeoutMathScorer` 的结构对应「工程约束与避坑」中的奖励超时约束：验证在 `mp.get_context('spawn')` 启动的子进程中执行，父进程通过 `Pipe` 发送 `(completion, gold)` 后 `_conn.poll(self._timeout)` 等待结果，超时则 `_kill_worker` 终止子进程并在下次调用时重建，该条返回 `None`（无信号，不计 0 分）并写 warning 日志。`signal.alarm` 在 Ray worker 的非主线程中不触发，不能用于该场景。
 
 ## 🔗 参考
 

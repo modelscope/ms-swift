@@ -1854,7 +1854,7 @@ swift rl \
     --model <model> \
     --dataset '<dataset>' \
     --orm accuracy \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --num_generations 2 \
     --max_completion_length 512 \
     --max_length 2048 \
@@ -2324,7 +2324,7 @@ swift rl \
     --model <model> \
     --dataset '<dataset>' \
     --orm accuracy \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --rft_num_samples 8 \
     --rft_select best_of_n \
     --rft_iterations 3 \
@@ -2504,7 +2504,7 @@ swift rl \
     --lmbda 0.5 \
     --beta 0.5 \
     --num_generations 1 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --max_completion_length 2048 \
     --max_length 8192 \
@@ -2732,7 +2732,7 @@ swift rl \
     --target_modules all-linear \
     --lmbda 1.0 \
     --num_generations 1 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --max_completion_length 2048 \
     --max_length 8192 \
@@ -2943,7 +2943,7 @@ swift rl \
     --target_modules all-linear \
     --lmbda 1.0 \
     --num_generations 1 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --max_completion_length 2048 \
     --max_length 8192 \

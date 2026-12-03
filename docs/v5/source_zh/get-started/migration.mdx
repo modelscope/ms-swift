@@ -37,7 +37,7 @@ pip install 'ms-swift>=5.0.0'
 - **权重同步控制**：`--weight_sync_backend delta_sharded` 只传输变化的权重，`--parameter_sync_step` 控制发布节奏。
 - **资源调度**：`--resource_mode manual|estimate|adaptive`，按显存估算或训练中动态调整采样副本；`--rollout_num_workers` 拆分 rollout 的 CPU 副本。
 - **过程奖励（PRM）通道**：`--prm`，`--prm_weights`，`--prm_scorer`，`--prm_step_delimiter`，`--prm_orm_mix`，与结果奖励按比例逐 token 融合。
-- **多轮，沙箱与 harness**：`--tools`，`--max_turns`，`--max_trajectory_tokens`，`--sandbox_kind` 及 `--sandbox_*`（AgentENV，OpenEnv，本地工作区），`--harness`（codex，ms_agent 等外部 agent 程序），`--segment_policy`，见 [Agentic 训练](../training/agentic.mdx)。
+- **多轮，沙箱与 harness**：`--tools`，`--max_turns`，`--max_trajectory_tokens`，`--sandbox_kind` 及 `--sandbox_*`（AgentENV，OpenEnv，本地工作区），`--harness`（codex，ms_agent 等外部 agent 程序），`--segment_policy`，见 [Agentic 训练](../algorithms/agentic.mdx)。
 - **新的算法与目标**：`--rl_type` 新增 `opsd`，`mopd`，`rft`；GRPO 变体新增 `dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov`；`--enable_sampling_replay` 复用采样 token 训练。
 - **奖励源混排**：`--orm`/`--prm` 的每一项可以是规则名，奖励模型 id 或插件注册名，模型 id 的 LoRA，模板，类型由 `--orm_adapters`，`--orm_template`，`--orm_model_type` 等伴随列表给出；`--judge_template` 配置生成式评审模型；`--env_reward_weight`，`--code_*` 接入环境奖励与代码沙箱奖励。
 
@@ -228,7 +228,7 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
-    StepState, build_save_knobs, grouped_training_batches, save_final_checkpoint, save_training_step,
+    StepState, build_save_knobs, save_final_checkpoint, save_training_step,
 )
 
 # 与命令行一一对应的 Config 对象。

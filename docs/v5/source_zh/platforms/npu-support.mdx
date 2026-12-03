@@ -141,8 +141,8 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 下面以 A2，Python 3.11，CANN 9.0.0，Ubuntu 22.04 标签为例，实际使用时请以 Quay 标签页中适配当前机器和软件栈的最新标签为准：
 
 ```shell
-docker pull quay.io/ascend/ms-swift:v4.3.0-A2-py311-CANN9.0.0-ubuntu22.04
-export IMAGE_NAME=quay.io/ascend/ms-swift:v4.3.0-A2-py311-CANN9.0.0-ubuntu22.04
+docker pull quay.io/ascend/ms-swift:5.0.0-A2-py311-CANN9.0.0-ubuntu22.04
+export IMAGE_NAME=quay.io/ascend/ms-swift:5.0.0-A2-py311-CANN9.0.0-ubuntu22.04
 export WORKSPACE=/path/to/workspace
 ```
 
@@ -163,6 +163,8 @@ DOCKER_REGISTRY=ms-swift python docker/build_image.py \
 ```shell
 export IMAGE_NAME=ms-swift:main-A2-py311-arm
 ```
+
+镜像内已含 ms-swift、twinkle 与 twinkle-server，无需在容器内另行安装；容器内通过 `pip install -U ms-swift` 升级到新版本。
 
 启动容器前建议先确认宿主机暴露的 NPU 设备：
 
@@ -453,7 +455,7 @@ swift sft \
     --dataset $DATASET_ID#1000 \
     --split_dataset_ratio 0.01 \
     --torch_dtype bfloat16 \
-    --tuner_type lora \
+    --tuner lora \
     --target_modules all-linear \
     --lora_rank 8 \
     --lora_alpha 32 \
@@ -476,9 +478,8 @@ swift sft \
 export CKPT_DIR=$(ls -dt $WORK_DIR/*/checkpoint-* | head -n 1)
 
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift export \
-    --adapters $CKPT_DIR \
-    --merge_lora true
+swift merge \
+    --adapters $CKPT_DIR
 
 export MERGED_DIR=${CKPT_DIR}-merged
 ```
@@ -530,7 +531,7 @@ curl http://localhost:8000/v1/chat/completions \
 
 ## 🏋️ 训练
 
-以下介绍 LoRA 微调；全参数微调设置参数 `--tuner_type full`。**更多训练脚本**参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/ascend/train)。如果需要了解预训练，SFT，LoRA，全参数训练，自定义数据集等通用能力，可以继续阅读[预训练与微调文档](https://github.com/modelscope/ms-swift/blob/main/docs/v4/source/Instruction/Pre-training-and-Fine-tuning.md)。
+以下介绍 LoRA 微调；全参数微调设置参数 `--tuner full`。**更多训练脚本**参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train)。预训练，SFT，LoRA，全参数训练，自定义数据集等通用能力见[快速开始](../get-started/quick-start.mdx)与[自定义数据集](../interfaces/custom-dataset.mdx)。
 
 
 | 模型大小 | NPU数量 | deepspeed类型 | 最大显存占用量 |
@@ -559,7 +560,7 @@ swift sft \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
     --num_train_epochs 5 \
-    --tuner_type lora \
+    --tuner lora \
     --output_dir output \
     --learning_rate 1e-4 \
     --gradient_accumulation_steps 16 \
@@ -584,7 +585,7 @@ swift sft \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
     --num_train_epochs 5 \
-    --tuner_type lora \
+    --tuner lora \
     --output_dir output \
     ...
 ```
@@ -605,7 +606,7 @@ swift sft \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
     --num_train_epochs 5 \
-    --tuner_type lora \
+    --tuner lora \
     --output_dir output \
     --deepspeed zero2 \
     ...
@@ -624,7 +625,7 @@ swift sft \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
     --num_train_epochs 5 \
-    --tuner_type lora \
+    --tuner lora \
     --output_dir output \
     --deepspeed zero3 \
     ...
@@ -644,7 +645,7 @@ swift sft \
     --split_dataset_ratio 0.01 \
     --torch_dtype bfloat16 \
     --num_train_epochs 1 \
-    --tuner_type lora \
+    --tuner lora \
     --target_modules all-linear \
     --lora_rank 8 \
     --lora_alpha 32 \
@@ -689,9 +690,8 @@ output/Qwen3.5-4B-NPU/vx-xxx/
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift export \
-    --adapters output/Qwen3.5-4B-NPU/vx-xxx/checkpoint-xxx \
-    --merge_lora true
+swift merge \
+    --adapters output/Qwen3.5-4B-NPU/vx-xxx/checkpoint-xxx
 ```
 
 合并后的模型默认保存在 `checkpoint-xxx-merged` 目录。之后可以像加载普通模型一样使用 `--model checkpoint-xxx-merged`。
@@ -704,7 +704,7 @@ ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh#2000 \
-    --tuner_type lora \
+    --tuner lora \
     --output_dir output/Qwen3.5-4B-NPU \
     --resume_from_checkpoint output/Qwen3.5-4B-NPU/vx-xxx/checkpoint-xxx \
     ...
@@ -755,7 +755,7 @@ LoRA微调后:
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
 
 # Merge LoRA 后部署完整权重
-ASCEND_RT_VISIBLE_DEVICES=0 swift export --adapters xx/checkpoint-xxx --merge_lora true
+ASCEND_RT_VISIBLE_DEVICES=0 swift merge --adapters xx/checkpoint-xxx
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
 ```
 
@@ -772,7 +772,7 @@ pip install vllm-ascend==0.23.0 \
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --model Qwen/Qwen2.5-7B-Instruct \
-    --infer_backend vllm \
+    --sampler_type vllm \
     --max_new_tokens 2048
 ```
 
@@ -781,29 +781,28 @@ LoRA微调后:
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --adapters xxx/checkpoint-xxx \
-    --infer_backend vllm \
+    --sampler_type vllm \
     --max_new_tokens 2048
 
 # Merge LoRA 后部署完整权重
-ASCEND_RT_VISIBLE_DEVICES=0 swift export \
-    --adapters xx/checkpoint-xxx \
-    --merge_lora true
+ASCEND_RT_VISIBLE_DEVICES=0 swift merge \
+    --adapters xx/checkpoint-xxx
 
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --model xxx/checkpoint-xxx-merged \
-    --infer_backend vllm \
+    --sampler_type vllm \
     --max_new_tokens 2048
 ```
 
 ## 📏 评测
-完成训练，推理或部署后，可以使用SWIFT内置的EvalScope能力对原始模型或微调后的checkpoint进行评测，完整参数说明与示例请参考[评测文档](https://github.com/modelscope/ms-swift/blob/main/docs/v4/source/Instruction/Evaluation.md)。
+完成训练，推理或部署后，可以使用 ms-swift 内置的 EvalScope 能力对原始模型或微调后的 checkpoint 进行评测，`swift eval` 的参数见[命令行参数](../interfaces/cli.mdx)。
 
 ## 📄 发布
-如果需要将NPU训练后的checkpoint，合并后的模型或量化后的模型发布到ModelScope/HuggingFace，可以使用`swift export`的推送能力，完整参数说明与示例请参考[导出与推送文档](https://github.com/modelscope/ms-swift/blob/main/docs/v4/source/Instruction/Export-and-push.md#推送模型)。
+如果需要将NPU训练后的checkpoint，合并后的模型或量化后的模型发布到ModelScope/HuggingFace，可以在 `swift export` 或 `swift merge` 时加 `--push_to_hub true --hub_model_id <模型 id>` 直接推送，参数见[命令行参数](../interfaces/cli.mdx)。
 
 ## ⚠️ FAQ
 
-更多通用问题请先查看[常见问题整理](https://github.com/modelscope/ms-swift/blob/main/docs/v4/source/Instruction/Frequently-asked-questions.md)。下面记录 NPU 场景下更常遇到的问题和处理方式。
+下面记录 NPU 场景下更常遇到的问题和处理方式。
 
 ### ❓ Q1: 如何确认当前环境已经正确识别 NPU？
 

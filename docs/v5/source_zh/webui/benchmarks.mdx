@@ -5,7 +5,7 @@ description: 自动研究的评测协议、预算、指标和结果收录规则�
 
 AutoResearch 评测的是“在给定目标与预算下完成研究并改善模型”的过程，不只是单次训练速度。研究 agent 分析目标、选择数据和方法、启动任务、读取指标并调整实验；最终用隔离评测集验证结果。
 
-本期尚无 AutoResearch 实测榜单，因此不展示模型分数或排名。v4 / v5 / remote 的训练曲线与耗时是另一项回归，见[性能报告](../performance.mdx)，不能代替自动研究质量。
+本期尚无 AutoResearch 实测榜单，因此不展示模型分数或排名。与 v4 的回归对比及 ray / remote 两种运行形态的训练曲线与耗时是另一项回归，见[性能报告](../performance.mdx)，不能代替自动研究质量。
 
 ## 📏 评测流程
 
@@ -15,7 +15,7 @@ AutoResearch 评测的是“在给定目标与预算下完成研究并改善模�
                                冻结最终 checkpoint → 隔离评测 → 收录
 ```
 
-每个研究任务在开始前确定基线模型、目标能力、数据许可、训练集、可见验证集、最终隔离评测集和停止条件。参考研究流程见 [AutoResearch skill](https://github.com/modelscope/twinkle/blob/main/src/twinkle_client/skills/bundled/autoresearch.md)；它是流程说明，不是已经完成的榜单结果。
+每个研究任务在开始前确定基线模型、目标能力、数据许可、训练集、可见验证集、最终隔离评测集和停止条件。参考研究流程见 [AutoResearch skill](https://github.com/modelscope/twinkle/blob/main/twinkle_cs/client/src/twinkle_client/skills/bundled/autoresearch.md)；它是流程说明，不是已经完成的榜单结果。
 
 ## 📏 评测集与防泄漏
 

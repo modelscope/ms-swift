@@ -180,12 +180,13 @@ VIDEO_MAX_PIXELS=50176 \
 FPS_MAX_FRAMES=12 \
 SKIP_MULTIMODAL_MTP_VALIDATION=1 \
 USE_MCORE_GDN=1 \
-megatron sft \
+swift sft \
+    --backend megatron \
     --model Qwen/Qwen3.5-35B-A3B \
     --dataset 'AI-ModelScope/LongAlpaca-12k' \
     --save_safetensors true \
     --load_from_cache_file true \
-    --tuner_type full \
+    --tuner full \
     --add_non_thinking_prefix true \
     --split_dataset_ratio 0.01 \
     --tensor_model_parallel_size 1 \
@@ -197,20 +198,19 @@ megatron sft \
     --moe_shared_expert_overlap true \
     --moe_aux_loss_coeff 1e-6 \
     --moe_expert_capacity_factor 2 \
-    --micro_batch_size 1 \
+    --per_device_train_batch_size 1 \
     --global_batch_size 8 \
     --recompute_granularity selective \
     --recompute_modules core_attn mlp moe \
     --gradient_accumulation_fusion false \
     --num_train_epochs 500 \
     --group_by_length true \
-    --finetune true \
     --freeze_llm false \
     --freeze_vit false \
     --freeze_aligner false \
     --cross_entropy_loss_fusion true \
-    --lr 1e-5 \
-    --lr_warmup_fraction 0.05 \
+    --learning_rate 1e-5 \
+    --warmup_ratio 0.05 \
     --min_lr 1e-6 \
     --weight_decay 0.1 \
     --adam_beta2 0.95 \
@@ -224,7 +224,7 @@ megatron sft \
     --no_save_optim true \
     --no_save_rng true \
     --optimizer_cpu_offload false \
-    --attention_backend flash \
+    --attn_impl flash \
     --padding_free false \
     --output_dir ${output_dir} \
     2>&1 | tee ${log_file}
@@ -249,7 +249,7 @@ export NCCL_IB_GID_INDEX=3
 ### 🎯 2.2 使用 ms-swift Megatron 对 Qwen3.5 模型做强化学习训练
 
 ```bash
-# 单机训练样例（v5 CLI：Megatron 不再是独立命令，统一为 swift rl --backend megatron）
+# 单机训练样例
 export HSA_NO_SCRATCH_RECLAIM=1
 export NVTE_USE_GROUPED_GEMM_TRITON=1
 
@@ -315,11 +315,10 @@ swift rl \
     --report_to tensorboard
 ```
 
-> v5 迁移说明：`megatron rlhf` 已并入 `swift rl --backend megatron`；`--rlhf_type`→`--rl_type`、`--reward_funcs`→`--orm`、`--use_vllm true`→`--rollout_sampler vllm`、`--vllm_mode`→`--sampler_mode`、`--tuner_type`→`--tuner`、`--lr`→`--learning_rate`、`--micro_batch_size`→`--per_device_train_batch_size`、`--bf16 true`→`--torch_dtype bfloat16`、`--attention_backend`→`--attn_impl`、`--finetune`→`--resume_only_model true`、`--steps_per_generation`→`--num_iterations`。`--merge_lora`（保存时隐式合并）与 `--offload_bridge`（已退役，无对应项）已移除。RL 走 Ray，进程数用 `--nproc_per_node` 而非 `NPROC_PER_NODE` 环境变量。`--sequence_parallel` 在 v5 要求 TP>1（TP=1 时显式报错，v4 会静默关闭），故此处 TP=1 设为 `false`。完整对应见[快速迁移](../get-started/migration.mdx)。
 
 ## ⚠️ 已知问题
 - 强化学习训练：
   - 在强化学习训练中，如果使用 vLLM 作为推理引擎，需要 vLLM>=0.11.0。建议使用 ROCm7.0 或者我们提供的镜像以避免出现 sleep mode memory leak 问题。
-  - 在使用 [Ray Megatron](https://github.com/modelscope/ms-swift/blob/main/docs/v4/source/Instruction/Ray.md) 而非 `torchrun` 的方式进行多 GPU/Node 训练时，不设置 `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES`等，以避免冲突问题。
+  - 在使用 [Ray 训练](../interfaces/mp-separation.mdx) 而非 `torchrun` 的方式进行多 GPU/Node 训练时，不设置 `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES`等，以避免冲突问题。
 - MoE 模型训练：
   - MoE 模型建议增加环境变量 `NVTE_USE_GROUPED_GEMM_TRITON=1` 和 `--gradient_accumulation_fusion false` 以避免偶发的 GPU 卡死。

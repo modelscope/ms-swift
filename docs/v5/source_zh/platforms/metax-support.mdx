@@ -148,12 +148,12 @@ Train: 100%|██████████████████████�
 
 ```
 ### 📄 3.2. 使用 Megatron-LM 作为 ms-swift 后端
-若希望使用 Megatron-LM 作为 ms-swift 的后端，需设置 `MEGATRON_LM_PATH` 环境变量：
+若希望使用 Megatron-LM 作为 ms-swift 的后端，安装 Megatron 依赖后以 `--backend megatron` 运行：
 
 ```bash
-export MEGATRON_LM_PATH=/workspace/Megatron-LM-0.15.0
+pip install 'ms-swift[megatron]'  # 安装 mcore-bridge 与 megatron-core
 cd /workspace/ms-swift
-bash examples/megatron/pretrain.sh
+bash examples/v5/train/megatron/tp_pp/train.sh
 ```
 
 ### 📄 3.3. 使用其他版本的 ms-swift
@@ -162,7 +162,7 @@ Metax 平台要求使用与 Maca 兼容的软件包。例如，编译可能依�
 默认情况下，安装会覆盖环境中已有的 PyTorch。因此，建议使用 --no-deps 参数进行安装：
 ```bash
 
-git clone -b ${SWIFT_VERSION} https://github.com/modelscope/ms-swift.git
+git clone https://github.com/modelscope/ms-swift.git
 cd ms-swift
 pip install . --no-deps
 

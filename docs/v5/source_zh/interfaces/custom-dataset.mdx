@@ -355,7 +355,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 - `tools` 为工具定义列表，也可以是整个列表的 JSON 字符串。编码时与 system 消息组合成完整的 system 部分。
 - `tool_call` 消息的 `content` 为 `{"name": ..., "arguments": ...}` 对象，也接受 JSON 字符串；连续的 `tool_call` 由 agent_template 转换并合并为一条 assistant 消息，支持并行调用。
 - `tool_response` 与 `tool` 等价，由 agent_template 转换格式；训练时不计算损失，作用等同于 user 消息。
-- 也可以直接把数据处理为只含 system，user，assistant 的 `messages`；agent_template 的作用只是把 `tools`，`tool_call`，`tool_response` 自动映射成这种形式。更多见 [Agentic 训练](../training/agentic.mdx)。
+- 也可以直接把数据处理为只含 system，user，assistant 的 `messages`；agent_template 的作用只是把 `tools`，`tool_call`，`tool_response` 自动映射成这种形式。更多见 [Agentic 训练](../algorithms/agentic.mdx)。
 
 ## 🔁 兼容常见格式
 

@@ -301,7 +301,7 @@ Ray 模式的 R3 通过 `--vllm_engine_kwargs '{"enable_return_routed_experts": 
 
 ### 🌍 Remote R3
 
-v5 GRPO 支持 `--mode remote --router_replay_mode R3`。采样 server 返回原始回复 token，logprobs 和 `routed_experts`，client 使用已有模板直接追加训练 feature，不对回复重新分词；路由随训练 inputs 发送给训练 server 做回放。文本和多模态使用相同流程。
+GRPO 支持 `--mode remote --router_replay_mode R3`。采样 server 返回原始回复 token，logprobs 和 `routed_experts`，client 使用已有模板直接追加训练 feature，不对回复重新分词；路由随训练 inputs 发送给训练 server 做回放。文本和多模态使用相同流程。
 
 client 与 server 必须使用包含该协议支持的版本，并在已有训练服务配置中分别开启：
 

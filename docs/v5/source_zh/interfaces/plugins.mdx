@@ -205,7 +205,7 @@ class MyTools(ToolPlugin):
         return [MyTool()]
 ```
 
-`HarnessPlugin.build()` 返回 `twinkle_agentic.harness.CliAgent`，即每个样本（Sample）启动的外部 CLI agent 程序；内置 `codex` 和 `ms_agent`。rollout 管理样本（Sample）环境，模型回调入口和生成记录，harness 只负责外部程序。完整数据流见 [Agentic 训练](../training/agentic.mdx)。
+`HarnessPlugin.build()` 返回 `twinkle_agentic.harness.CliAgent`，即每个样本（Sample）启动的外部 CLI agent 程序；内置 `codex` 和 `ms_agent`。rollout 管理样本（Sample）环境，模型回调入口和生成记录，harness 只负责外部程序。完整数据流见 [Agentic 训练](../algorithms/agentic.mdx)。
 
 ```python
 from swift.dev.harness import HarnessPlugin

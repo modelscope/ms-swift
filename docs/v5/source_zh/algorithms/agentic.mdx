@@ -247,200 +247,185 @@ CUDA_VISIBLE_DEVICES=0,1 swift rl \
 
 ```python
 import math
+import os
 
-from swift.dev.builder import build_dp_mesh, build_prompt_dataloader
+from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
-                              ModelConfig, QuantizeConfig, RewardConfig, RLConfig, RolloutConfig, TemplateConfig,
-                              TrainConfig, TunerConfig)
-from swift.dev.recipe.batching import balance_lanes, balance_update
-from swift.dev.recipe.grpo.assembly import build_driver, grpo_group_requests, initialize_cluster
-from swift.dev.recipe.offload import sleep_for_rollout
-from swift.dev.recipe.utils import (RolloutStepState, build_save_knobs, close_driver_preserving_error, effective_colocate,
-                                    finalize_rl_resources, initialize_rl_devices, optimizer_batch_slices,
-                                    prompt_rows_from_dataset, resolve_generation_batch_size, resolve_rollout_max_steps,
-                                    rollout_step_budget, save_final_checkpoint, save_training_step,
-                                    snapshot_initial_adapter, stream_batch_size)
+from swift.dev.builder.streaming import CONTROL_GROUP
+from swift.dev.config import (
+    CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig, ModelConfig, RewardConfig,
+    RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig,
+)
+from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.metric import CompletionLog
+from swift.dev.recipe.batching import micro_batch_config_from, optimizer_batch_slices
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import PolicyMetrics, record_reward_metric
+from swift.dev.recipe.utils import (
+    Checkpointer, RolloutStepState, close_driver_preserving_error, finalize_rl_resources, initialize_rl_devices,
+    prompt_rows_from_dataset, rollout_batch_geometry,
+)
 from swift.dev.utils.scoring import copy_inputs
 
+OUTPUT_DIR = 'output/agentenv-grpo'
 
-def build_configs() -> dict:
-    return {
-        'model_config': ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
-        'template_config': TemplateConfig(
+
+def build_configs() -> RecipeConfigs:
+    return RecipeConfigs(
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        template=TemplateConfig(
             max_length=12288,
             system='You are a coding agent. Each command runs in a fresh process; make every snippet '
-                   'self-contained. Finish by passing the tests.'),
-        'dataset_config': DatasetConfig(dataset=['./swe_tasks.jsonl']),
-        'train_config': TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
-            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True, max_steps=200),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
-        'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=50, save_total_limit=2),
-        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        'generation_config': GenerationConfig(temperature=1.0),
-        'rl_config': RLConfig(
-            rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, num_iterations=1,
-            beta=0.04, max_completion_length=1024, log_completions=True),
-        # The agentic face: sandbox tools on an AgentENV microVM, bounded turns / trajectory / concurrency.
-        'rollout_config': RolloutConfig(
-            sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5, sleep_level=1,
+                   'self-contained. Finish by passing the tests.',
+        ),
+        dataset=DatasetConfig(dataset=['./swe_tasks.jsonl']),
+        # per_device_train_batch_size x gradient_accumulation_steps x dp = 每次 optimizer update 的样本数
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
+            warmup_ratio=0.05, max_steps=200, gradient_checkpointing=True,
+        ),
+        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=50, save_total_limit=2),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        rl=RLConfig(
+            rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
+            max_completion_length=1024, log_completions=True,
+        ),
+        # 奖励来自数据集的 ``checks`` 列（rewards.check，在同一沙箱 session 内执行），不配置 ORM
+        reward=RewardConfig(env_reward_weight=1.0),
+        # 沙箱工具绑定到 AgentENV microVM；max_turns 限制每个 episode 的工具调用轮数，
+        # max_trajectory_tokens 限制整条轨迹，sandbox_num_envs 决定并发环境数
+        rollout=RolloutConfig(
+            sampler_mode='colocate', vllm_gpu_memory_utilization=0.5, sleep_level=1,
             tools=['sandbox'], max_turns=8, max_trajectory_tokens=8192,
             sandbox_kind='agentenv', sandbox_template='swift-code', sandbox_api_url='http://10.0.1.20:8000',
             sandbox_timeout=900, sandbox_command_timeout=120, sandbox_num_envs=16, sandbox_num_workers=4,
             generation_batch_size=4),
-        # The dataset's ``checks`` column is the reward channel (rewards.check); no ORM needed.
-        'reward_config': RewardConfig(env_reward_weight=1.0),
-        'quantize_config': QuantizeConfig(),
-    }
+        generation=GenerationConfig(temperature=1.0),
+    )
 
 
 def main() -> None:
-    cfg = build_configs()
-    model_config, template_config = cfg['model_config'], cfg['template_config']
-    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
-    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
-    rollout_config, rl_config = cfg['rollout_config'], cfg['rl_config']
-    reward_config, tuner_config = cfg['reward_config'], cfg['tuner_config']
-    logging_config, generation_config, quantize_config = cfg['logging_config'], cfg['generation_config'], cfg['quantize_config']
-    output_dir = checkpoint_config.output_dir
-    ga = train_config.gradient_accumulation_steps
+    configs = build_configs()
+    train, rollout, rl = configs.train, configs.rollout, configs.rl
+    normalize_rl_type(rl)
+    ga, repeats = train.gradient_accumulation_steps, policy_replay_count(rl)
 
-    # 1. prompts
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
+    # 1. prompts：数据集去掉 assistant 轮次的 prompt 行，以及奖励读取的标签列
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
 
-    # 2. twinkle initialize + template + the device-group plan for every actor
-    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=reward_config, tuner_config=tuner_config, logging_config=logging_config,
-        quantize_config=quantize_config, megatron_config=None, moe_config=None,
-        output_dir=output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: grpo_group_requests(rl_config, reward_config, distributed_config, tuner_config))
+    # 2. twinkle initialize，模板与各角色（trainer，sampler，reference）的设备分组
+    template, resource_plan, meshes = initialize_rl_devices(
+        configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs),
+    )
+    geometry = rollout_batch_geometry(
+        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        num_generations=rl.num_generations, num_iterations=repeats, recipe='agentenv-grpo',
+    )
+    train_batch_size = geometry.train_batch_size
 
-    # batch geometry
-    dp_size = build_dp_mesh(distributed_config, template_config.sequence_parallel_size).data_world_size
-    train_batch_size = train_config.per_device_train_batch_size * dp_size
-    generation_batch_size = resolve_generation_batch_size(
-        rollout_config.generation_batch_size, num_prompts=len(prompts), num_generations=rl_config.num_generations,
-        num_iterations=rl_config.num_iterations, train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
-    colocate = effective_colocate(rollout_config, resource_plan)
-    batch_size = stream_batch_size(
-        colocate=colocate, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
-    budget = rollout_step_budget(
-        num_prompts=len(prompts), num_generations=rl_config.num_generations, train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga, num_train_epochs=math.ceil(train_config.num_train_epochs),
-        generation_batch_size=generation_batch_size, num_iterations=rl_config.num_iterations, stream_batch_rows=batch_size)
-    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='agentenv-grpo')
+    # 3. 组件：trainer（loss，optimizer，LR schedule），sampler，rollout，权重同步引擎，
+    #    reference，奖励打分器与 advantage，均由 configs 构造
+    resources = build_policy_objects(
+        configs, template, max_steps=geometry.max_steps, batch_size=geometry.batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=meshes,
+    )
+    model, reference, advantage = resources.model, resources.reference, resources.advantage
 
-    # 3. every actor GRPO trains with: policy, sampler, reference, advantage, checkpoint engine
-    cluster = initialize_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=reward_config, tuner_config=tuner_config, max_steps=max_steps,
-        batch_size=batch_size, quantize_config=quantize_config, megatron_config=None, moe_config=None,
-        generation_config=generation_config, resource_plan=resource_plan,
-        auxiliary_meshes=auxiliary_meshes, teacher_prompt=False)
-
-    # 4. prompt stream + StreamingDriver (rollout, env pool and scorers are built inside)
+    # 4. prompt dataloader -> streaming driver，每次迭代返回一批轨迹与 scores
     dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    steps_per_batch = max(1, batch_size * max(1, rl_config.num_iterations) // (train_batch_size * ga))
-    driver = build_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config, reward_config=reward_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=math.ceil(max_steps / steps_per_batch))
+        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        batch_size=geometry.generation_batch_size,
+    )
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=geometry.batch_size,
+        num_train_epochs=geometry.epochs, max_steps=math.ceil(geometry.max_steps / geometry.steps_per_batch),
+    )
 
-    # step cadence + checkpoints
+    metrics = PolicyMetrics(None, driver)
     state = RolloutStepState(
-        cluster.model, train_config, padding_free=template_config.padding_free,
-        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
-        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
-                                  output_dir=output_dir)
+        model, train, padding_free=configs.template.padding_free, gradient_accumulation_steps=ga,
+        max_steps=geometry.max_steps, max_grad_norm=resolve_max_grad_norm(train),
+        logging_config=configs.logging, output_dir=OUTPUT_DIR, save_steps=configs.checkpoint.save_steps,
+        extra_metrics_fn=metrics.extra_metrics, extra_metrics_granularity='iteration',
+    )
+    ckpts = Checkpointer(
+        model, state, configs.checkpoint, configs.dataset, configs.distributed, configs.tuner,
+        output_dir=OUTPUT_DIR, component_states=lambda: {'training': {'micro_step': state.micro_step}},
+    )
+    ckpts.snapshot_initial_adapter()
 
-    def save(name: str, is_final: bool = False) -> str:
-        state.publish_state()
-        return save_training_step(cluster.model, state.handler, name, save_knobs,
-                                  consumed_train_samples=state.global_step,
-                                  component_states={'training': {'micro_step': state.micro_step}},
-                                  is_final=is_final)
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    batching = micro_batch_config_from(train)
+    completion_log = CompletionLog(remote_group=CONTROL_GROUP) if rl.log_completions else None
+    completions_path = os.path.join(OUTPUT_DIR, 'completions.jsonl')
+    lent = False
 
-    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
+    def mark_lent() -> None:
+        nonlocal lent
+        lent = True
 
-    # 5. the loop
-    temperature = float(cluster.sampling_params.get('temperature', 1.0))
-    micro_batch_size = max(1, train_batch_size // dp_size)
-    batching = {'micro_batch_size': micro_batch_size}
-    sync_every = rollout_config.parameter_sync_step
-    cluster.engine.sync_weights()
-    batches = 0
+    def sync() -> None:
+        # 把当前 policy 权重发布给 sampler；colocate 下 sampler 随后接管 GPU，trainer 保持卸载直到 reclaim()
+        publish_policy(resources.engine, rollout, colocate=resources.colocate, on_lend=mark_lent)
+
+    def reclaim() -> None:
+        # colocate 交接：休眠 sampler，重载 trainer 做更新
+        nonlocal lent
+        if lent:
+            reclaim_training_devices(model, resources.sampler, rollout)
+            lent = False
+
     state.handler.on_train_begin()
     try:
-        for trajs, facts in driver:
-            if cluster.colocate:
-                sleep_for_rollout(cluster.sampler, rollout_config.sleep_level)
-                cluster.model.reload_to_gpu()
-            lengths = [p + r for p, r in zip(facts.get('prompt_lengths') or (), facts.get('response_lengths') or ())]
-            lane_trajs, lane_order, lane_restore = balance_lanes(
-                state, trajs, lengths, group_size=rl_config.num_generations,
-                micro_batch_kwargs=batching, episode_ids=facts.get('episode_ids'))
-            lane_scores = facts['scores'] if lane_order is None else [facts['scores'][i] for i in lane_order]
-            pad_count = (-len(lane_trajs)) % dp_size
-            if pad_count:
-                dummies = cluster.traj_update.pad_rows(lane_trajs[0], pad_count=pad_count)
-                lane_trajs = list(lane_trajs) + dummies
-                lane_scores = list(lane_scores) + [{} for _ in dummies]
-
-            ref_out = None
-            if cluster.reference is not None:
-                ref_out = cluster.reference.forward_only(
-                    inputs=lane_trajs, output_frame='response', output_fields=('logps',),
-                    temperature=temperature, **batching,
-                    **({'disable_lora': True} if cluster.reference is cluster.model else {}))
-
-            trajs, _ = cluster.advantage(lane_trajs, ref_out=ref_out, global_step=state.global_step, scores=lane_scores)
-            if pad_count:
-                trajs = trajs[:len(trajs) - pad_count]
-            if lane_restore is not None:
-                trajs = [trajs[i] for i in lane_restore]
-
-            total_samples = len(trajs) * max(1, rl_config.num_iterations)
-            for lo, hi in optimizer_batch_slices(total_samples, train_batch_size, ga):
+        try:
+            sync()  # 首次发布：sampler 必须从 policy 权重开始采样
+            for rows, facts in driver:
+                reclaim()
+                if completion_log is not None:
+                    completion_log(rows, step=state.global_step + 1, scores=facts.get('scores'), path=completions_path)
+                record_reward_metric(facts, orm_weights=configs.reward.orm_weights, reward_metric=metrics.reward_metric)
+                # reference logps 供 KL 项读取；LoRA 且无独立 ref_model 时，reference 就是关掉 adapter 的 trainer
+                ref = None
+                if reference is not None:
+                    ref = reference.forward_only(
+                        inputs=copy_inputs(rows), output_frame='response', output_fields=('logps',),
+                        temperature=temperature, **batching,
+                        **({'disable_lora': True} if reference is model else {}),
+                    )
+                # advantage：scores -> 每个样本的 advantage，写到轨迹副本上
+                targets, summary = advantage(rows, ref_out=ref, scores=facts['scores'], global_step=state.global_step)
+                metrics.fold(summary, facts, facts.get('version_spans') or ())
+                # 更新：每次取 train_batch_size x ga 行的一个完整 optimizer update 窗口
+                for lo, hi in optimizer_batch_slices(len(targets) * max(1, repeats), train_batch_size, ga):
+                    if state.reached_max() or state.should_stop():
+                        break
+                    indices = [index % len(targets) for index in range(lo, hi)]
+                    state.begin_step((hi - lo) // train_batch_size)
+                    model.forward_backward(
+                        inputs=copy_inputs([targets[index] for index in indices]),
+                        gradient_accumulation_steps=1, temperature=temperature, **batching,
+                    )
+                    state.before_optimizer_step()
+                    model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+                    state.record_rollout_training(indices)
+                    state.rollout_memory_metrics()
+                    state.end_step(save=ckpts.save)
+                sync()  # 下一批 rollout 使用更新后的 policy
                 if state.reached_max() or state.should_stop():
                     break
-                indices = [i % len(trajs) for i in range(lo, hi)]
-                update, balance_metrics = balance_update(
-                    state, [trajs[i] for i in indices], [lengths[i] for i in indices], micro_batch_kwargs=batching)
-                state.handler.on_step_begin()
-                cluster.model.forward_backward(inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                                               micro_batch_size=micro_batch_size, temperature=temperature)
-                state.handler.on_pre_optimizer_step()
-                cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
-                state.handler.on_optimizer_step()
-                state.micro_step += (hi - lo) // train_batch_size
-                state.record(extra_metrics=balance_metrics)
-                state.step_tail(save=save)
-
-            batches += 1
-            if batches % sync_every == 0 and not (state.reached_max() or state.should_stop()):
-                cluster.engine.sync_weights()
-            if state.reached_max() or state.should_stop():
-                break
+        finally:
+            # 先关 driver 并归还借出的 GPU，清理异常不能掩盖训练异常
+            state.stream_stats = close_driver_preserving_error(driver)
+            reclaim()
         state.handler.on_train_end()
-        save_final_checkpoint(cluster.model, save, enabled=True)
+        ckpts.final()
     finally:
-        state.stream_stats = close_driver_preserving_error(driver)
-        finalize_rl_resources(
-            state, cluster, remote_run=False, driver=driver, recipe='agentenv-grpo',
-            finish=lambda: state.finish_rollout_metrics(stream_stats=state.stream_stats, status='loop_completed'))
+        finalize_rl_resources(state, resources=resources, remote_run=False, driver=driver, recipe='agentenv-grpo')
 
 
 if __name__ == '__main__':

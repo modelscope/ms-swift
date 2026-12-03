@@ -25,7 +25,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 
 | 客户端 | 初始化方式 | 说明 |
 |---|---|---|
-| Twinkle 客户端 | `init_twinkle_client` | 原生客户端，把本地代码的 `from twinkle import` 改为 `from twinkle_client import` 即可远程化 |
+| Twinkle 客户端 | `init_twinkle_client` | 原生客户端，把本地代码中 `twinkle.model`，`twinkle.dataset`，`twinkle.dataloader` 等模块的 import 换到 `twinkle_client` 下的同名子包即可远程化 |
 | Tinker 兼容客户端 | `init_tinker_client` | 对 Tinker SDK 打补丁，已有 Tinker 训练代码无需修改即可复用 |
 
 | 场景 | 推荐 |
@@ -246,14 +246,19 @@ model.add_adapter_to_model('sft', LoraConfig(target_modules='all-linear'))
 
 ## 📡 Twinkle 客户端
 
-本地 Twinkle 代码迁移到远端只改 import：
+本地 Twinkle 代码迁移到远端只改 import，类名与方法不变：
 
 ```python
 # 本地
-from twinkle import MultiLoraTransformersModel, Dataset, LoraConfig
+from twinkle.dataloader import DataLoader
+from twinkle.dataset import Dataset, DatasetMeta
+from twinkle.model import MultiLoraTransformersModel
 
 # 远端
-from twinkle_client import MultiLoraTransformersModel, Dataset, LoraConfig, init_twinkle_client
+from twinkle_client import init_twinkle_client
+from twinkle_client.dataloader import DataLoader
+from twinkle_client.dataset import Dataset
+from twinkle_client.model import MultiLoraTransformersModel
 ```
 
 `init_twinkle_client` 读取 `TWINKLE_SERVER_URL` 与 `TWINKLE_SERVER_TOKEN`（或显式传入 `base_url` 与 `api_key`），在服务端创建 session，之后创建的 model，sampler，dataset 对象自动继承同一配置，每个请求携带 session id，后台线程按固定间隔发送心跳。
@@ -262,9 +267,14 @@ from twinkle_client import MultiLoraTransformersModel, Dataset, LoraConfig, init
 
 ```python
 import os
-from twinkle_client import init_twinkle_client, MultiLoraTransformersModel, Dataset, DatasetMeta, LoraConfig
 
-init_twinkle_client(
+from peft import LoraConfig
+from twinkle_client import init_twinkle_client
+from twinkle_client.dataloader import DataLoader
+from twinkle_client.dataset import Dataset
+from twinkle.dataset import DatasetMeta
+
+client = init_twinkle_client(
     base_url=os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000'),
     api_key=os.environ.get('TWINKLE_SERVER_TOKEN', 'EMPTY_TOKEN'),
 )
@@ -277,8 +287,10 @@ dataset.set_template('Qwen3_5Template', model_id=f'ms://{base_model}', max_lengt
 dataset.map('SelfCognitionProcessor', init_args={'model_name': 'ms-swift', 'model_author': 'ModelScope'})
 dataset.encode(batched=True)
 
+dataloader = DataLoader(dataset=dataset, batch_size=4)
+
 # 模型：绑定远端基础模型并挂载命名 LoRA
-model = MultiLoraTransformersModel(model_id=base_model)
+model = client.model(f'ms://{base_model}')
 model.add_adapter_to_model('default', LoraConfig(target_modules='all-linear'), gradient_accumulation_steps=2)
 model.set_template('Qwen3_5Template')
 model.set_processor('InputProcessor', padding_side='right')
@@ -305,8 +317,8 @@ print(resp.twinkle_path)
 训练完成后，通过 sampler application 用训练好的 LoRA 采样。`adapter_uri` 传入 `save` 返回的 `twinkle://` URI，服务端加载基础模型并叠加该 LoRA；传 `None` 用基础模型采样：
 
 ```python
-from twinkle_client import vLLMSampler
-from twinkle.template import Trajectory
+from twinkle.data_format import Trajectory
+from twinkle_client.sampler import vLLMSampler
 
 sampler = vLLMSampler(model_id=base_model)
 sampler.set_template('Qwen3_5Template', model_id=base_model)
@@ -403,4 +415,4 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 训练效果不受速度差影响。35B SFT 的终点 loss 在本机 ray 与 remote 分别为 0.9624 / 0.9520，remote 与本机逐步相对差中位数 1.424%，终点 1.071%；4B SFT 以 ga16 对齐后 remote 与本机终点差 0.898%。35B GRPO 的 reward 在本机 ray 为 0.5625 → 0.95，remote 为 0.5875 → 0.9875，同样趋近 1.0 平台；4B GRPO 的 remote reward 为 0.525 → 0.9。JEV decision 在两种形态下监督 loss 均降到 1e-4 量级，remote 只记录了总墙钟（30 步约 305 秒，含加载与保存）。
 
-训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以摊薄，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../performance.mdx) 和 [性能图表](/zh/docs/5.0.0.dev/performance)。
+训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以摊薄，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../performance.mdx) 和 [性能图表](/zh/performance)。

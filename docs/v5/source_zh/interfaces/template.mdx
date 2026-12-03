@@ -119,7 +119,7 @@ swift infer --model Qwen/Qwen3.5-4B \
 
 媒体占位符与顶层媒体列表一一对应。processor 决定图像缩放，视频帧读取，音频特征和媒体 token 数量；`max_length` 必须覆盖最终编码长度，不能只按可见文本字数估计。
 
-工具轨迹由 assistant 发出工具调用，工具返回观察，assistant 再继续。标准数据转换器处理工具消息结构，模板负责把工具定义和调用渲染为模型协议。工具观察是上下文，通常不作为模型回复监督；工具调用动作是否监督由训练数据与 loss 策略决定。示例与运行入口见 [Agentic](../training/agentic.mdx)。
+工具轨迹由 assistant 发出工具调用，工具返回观察，assistant 再继续。标准数据转换器处理工具消息结构，模板负责把工具定义和调用渲染为模型协议。工具观察是上下文，通常不作为模型回复监督；工具调用动作是否监督由训练数据与 loss 策略决定。示例与运行入口见 [Agentic](../algorithms/agentic.mdx)。
 
 ## 📄 长度和 batch
 
