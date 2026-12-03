@@ -8,8 +8,8 @@ real generation rather than canned text. The weights are random, so the assertio
 WIRING (how many candidates, which columns, does the file round-trip), never about what the model said.
 
 Two backends live here:
-  - ``transformers``: the reach backend, an in-process HF generate. ``distributed_config=None`` keeps it
-    single-process (a ``DistributedConfig()`` would ask ``build_parallel_mesh`` for ``nproc_per_node``), and
+  - ``transformers``: the reach backend, an in-process HF generate. ``DistributedConfig(mode='local')`` keeps it
+    single-process (a bare ``DistributedConfig()`` is ray now and would ask for ``nproc_per_node``), and
     ``temperature>0`` is required because HF greedy decoding rejects ``num_return_sequences>1``.
   - ``vllm``: the throughput backend, gated behind ``importorskip`` + a real engine build.
 
@@ -44,8 +44,8 @@ def _length_reward(rows, **kwargs):
 def _run_generative(model_dir, data_path, infer_config, *, backend='transformers', reward=None, out_path=None,
                     gen_kwargs=None, engine_args=None):
     """Drive ``run_infer``'s generative path on a real backend and return the rows."""
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
-                                  TemplateConfig)
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  RewardConfig, TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
 
     gen = GenerationConfig(max_new_tokens=8, temperature=0.8, **(gen_kwargs or {}))
@@ -59,7 +59,7 @@ def _run_generative(model_dir, data_path, infer_config, *, backend='transformers
         reward_config=RewardConfig(orm=[reward]) if reward else None,
         backend=backend,
         engine_args=engine_args,
-        distributed_config=None,
+        distributed_config=DistributedConfig(mode='local'),
         split_dataset_ratio=0.0,
         output_path=out_path)
 

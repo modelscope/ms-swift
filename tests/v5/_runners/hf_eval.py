@@ -67,7 +67,7 @@ def _run(data_path, out_dir):
                 eval_steps=1,
                 max_steps=2,
                 max_grad_norm=1.0),
-            DistributedConfig(),
+            DistributedConfig(mode='local'),
             CheckpointConfig(),
             tuner_config=TunerConfig(tuner='lora'),
             output_dir=out_dir,

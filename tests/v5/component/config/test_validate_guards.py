@@ -613,9 +613,11 @@ def test_weight_sync_deepspeed_refuses_the_cpu_offload_tier(deepspeed, rl, needl
     [
         (dict(enable_kernel=True), dict(), True, 'not supported on the Megatron backend'),
         (dict(enable_kernel=True), dict(mode='ray'), False, "cannot run under mode='ray'"),
-        (dict(enable_kernel=True, task_type='embedding'), dict(), False, 'not supported on this build branch'),
-        (dict(enable_kernel=True), dict(backend='unsloth'), False, 'not supported on this build branch'),
-        (dict(enable_kernel=True), dict(), False, None),
+        (dict(enable_kernel=True, task_type='embedding'), dict(mode='local'), False,
+         'not supported on this build branch'),
+        (dict(enable_kernel=True), dict(mode='local', backend='unsloth'), False,
+         'not supported on this build branch'),
+        (dict(enable_kernel=True), dict(mode='local'), False, None),
         (dict(), dict(mode='ray'), False, None),
     ],
 )
@@ -870,10 +872,10 @@ def test_hf_sequence_parallel_refuses_non_torchrun_and_untiled_worlds(monkeypatc
             monkeypatch.setenv('WORLD_SIZE', str(world))
         with pytest.raises(ValueError, match=needle):
             _check_hf_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
-                                        DistributedConfig(), False)
+                                        DistributedConfig(mode='local'), False)
     monkeypatch.setenv('WORLD_SIZE', '4')
     _check_hf_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
-                                DistributedConfig(), False)
+                                DistributedConfig(mode='local'), False)
 
 
 def test_hf_sequence_parallel_refuses_ray_mode():

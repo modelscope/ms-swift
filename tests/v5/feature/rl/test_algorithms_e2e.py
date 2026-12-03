@@ -312,10 +312,10 @@ def test_mopd_e2e_multi_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, tiny_qwen2_5
 
 
 @pytest.mark.slow
-# accel(2): the frozen reward model is a seq_cls Ray actor on its OWN disjoint DeviceGroup (the critic
-# shares the policy mesh and a LoRA reference is the adapter-disabled policy, so neither plans a group) --
-# so PPO needs the policy+critic+sampler card plus one reward-model card.
-@pytest.mark.accel(2)
+# accel(3): the critic trains on its OWN disjoint DeviceGroup (assembly.py:47-48, since 0f5b45088) and
+# the frozen reward model is a seq_cls Ray actor on another one; a LoRA reference is the adapter-disabled
+# policy and plans no group -- so PPO needs the policy+sampler card, one critic card, one reward-model card.
+@pytest.mark.accel(3)
 def test_ppo_e2e_policy_and_value_atomic(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
     """PPO end to end: policy + critic + reference + reward model + per-token GAE, atomically checkpointed.
 
@@ -356,7 +356,11 @@ def test_ppo_e2e_policy_and_value_atomic(tiny_qwen2_5, rl_data, tmp_path, assert
 
 
 @pytest.mark.slow
-@pytest.mark.accel(1)
+# accel(2): this test does NOT pin sampler_mode, so _force_rl_placement gives it the shipped
+# disaggregated default -- the vLLM sampler plans its OWN GPU on top of the policy (conftest.py:44-60).
+# Measured: with 1 card the plan allocates ranks [0, 1] and ResourceManager asserts
+# "required nodes: 2, available: 1". accel(1) under-declared that budget.
+@pytest.mark.accel(2)
 def test_grpo_reference_kl_in_reward_engages_reference(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
     """S7-47: GRPO's reference-KL path (``beta>0`` + ``calculate_KL`` + ``kl_in_reward``) really engages.
 
@@ -500,7 +504,11 @@ def test_grpo_dynamic_sample_regenerates_zero_variance_groups(tiny_qwen2_5, rl_d
 
 
 @pytest.mark.slow
-@pytest.mark.accel(1)
+# accel(2): this test does NOT pin sampler_mode, so _force_rl_placement gives it the shipped
+# disaggregated default -- the vLLM sampler plans its OWN GPU on top of the policy (conftest.py:44-60).
+# Measured: with 1 card the plan allocates ranks [0, 1] and ResourceManager asserts
+# "required nodes: 2, available: 1". accel(1) under-declared that budget.
+@pytest.mark.accel(2)
 def test_grpo_prm_channel_fuses_process_rewards(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
     """S7-45: the PRM channel (``--prm`` + ``prm_scorer`` 'delimiter') segments, scores and FUSES process rewards.
 

@@ -14,7 +14,7 @@ must build the template in an inference mode. ``test_embedding_*`` / ``test_rera
 guard that keeps it there.
 
 All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)`` (real weights + one GPU); run with
-``-m slow``. ``DistributedConfig()`` mirrors ``feature/test_recipes.py``'s seq_cls / embedding rows.
+``-m slow``. ``DistributedConfig(mode='local')`` mirrors ``feature/test_recipes.py``'s seq_cls / embedding rows.
 """
 import json
 
@@ -43,7 +43,7 @@ def _run_pooling(model_dir, data_path, task_type, out_path=None, **model_kwargs)
         InferConfig(),
         GenerationConfig(),
         backend='transformers',
-        distributed_config=DistributedConfig(),
+        distributed_config=DistributedConfig(mode='local'),
         split_dataset_ratio=0.0,
         output_path=out_path)
 

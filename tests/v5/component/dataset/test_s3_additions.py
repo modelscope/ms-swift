@@ -348,7 +348,9 @@ def test_streaming_sft_end_to_end(tmp_path):
         TrainConfig(learning_rate=1e-4, optim='adamw', lr_scheduler='cosine', warmup_ratio=0.0,
                     per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2,
                     max_grad_norm=1.0),
-        DistributedConfig(),
+        # In-process single-card run (accel(1), TinyModel): ray is the default at every entry now,
+        # so the local intent has to be named.
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=str(tmp_path / 'out'),
         _save_final=False,

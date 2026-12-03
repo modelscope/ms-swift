@@ -119,9 +119,10 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
 
     saved = (infra._mode, infra._device_group, infra._device_mesh)
     try:
-        # mode defaults to 'local' and the transformers backend has no Ray path at all, so a default
-        # DistributedConfig (what every HF caller passes) must still init.
-        for dist_config in (DistributedConfig(), DistributedConfig(mode='local'),
+        # The shipped default is now 'ray', which requires nproc_per_node to size the Ray 'model'
+        # DeviceGroup, so a bare DistributedConfig() no longer initializes a local run -- callers
+        # that mean one process must name mode='local'. Both local rows below still have to init.
+        for dist_config in (DistributedConfig(mode='local'),
                             DistributedConfig(backend='megatron', mode='local', nproc_per_node=1)):
             infra._mode, infra._device_group, infra._device_mesh = None, None, None
             initialize_supervised_twinkle(dist_config, seed=42, full_determinism=False, tf32=None)
@@ -270,7 +271,7 @@ def test_run_sft_end_to_end_happy_path(tmp_path):
             gradient_accumulation_steps=1,
             max_steps=4,
             max_grad_norm=1.0),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
@@ -329,7 +330,7 @@ def test_run_sft_short_ga_window_updates(tmp_path):
         TemplateConfig(template='qwen2_5', max_length=512),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False, data_seed=42),
         TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=2, num_train_epochs=1.0, max_steps=None),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=str(tmp_path / 'out'),
         _save_final=False,

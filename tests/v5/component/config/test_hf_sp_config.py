@@ -52,7 +52,7 @@ def _configs(*, rl_type=None, **overrides):
         "template_config": TemplateConfig(template="qwen2_5"),
         "dataset_config": DatasetConfig(dataset=["dummy"]),
         "train_config": TrainConfig(),
-        "distributed_config": DistributedConfig(),
+        "distributed_config": DistributedConfig(mode="local"),
         "checkpoint_config": CheckpointConfig(),
     }
     if rl_type is not None:
@@ -235,7 +235,7 @@ def test_mesh_builder_returns_none_when_sp_is_off():
     from swift.dev.builder import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
-    assert build_dp_mesh(DistributedConfig(), 1) is None
+    assert build_dp_mesh(DistributedConfig(mode="local"), 1) is None
     # Ray mode now BUILDS the dp x ulysses mesh (the online-RL SP path reads it), with dp
     # spanning all nproc_per_node ranks and ulysses at the requested sp size.
     mesh = build_dp_mesh(DistributedConfig(mode="ray", nproc_per_node=4), 2)
@@ -248,7 +248,7 @@ def test_mesh_builder_without_torchrun_raises():
     from swift.dev.config import DistributedConfig
 
     with pytest.raises(ValueError, match="WORLD_SIZE>=2"):
-        build_dp_mesh(DistributedConfig(), 2)
+        build_dp_mesh(DistributedConfig(mode="local"), 2)
 
 
 @pytest.mark.slow

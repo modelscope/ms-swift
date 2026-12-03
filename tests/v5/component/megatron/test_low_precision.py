@@ -273,12 +273,20 @@ def test_fp8_parameters_without_the_distributed_optimizer_are_rejected():
 
 
 def test_the_amax_knobs_are_not_dependency_checked():
-    """Their defaults are non-None, so a dependency check on them would reject every ordinary run.
+    """Their defaults are non-None, so an UNNAMED amax knob must not reject an ordinary run.
 
-    This is the ``mtp_loss_scaling_factor`` lesson applied ahead of time: on a field whose default is
-    not None, "did the user set this?" has no answer, and guessing costs the whole CLI surface.
+    This is the ``mtp_loss_scaling_factor`` lesson: a value equal to a non-None default says nothing
+    about intent. Config now records the fields its holder NAMED, so "did the user set this?" does
+    have an answer -- and the dependency check keys off that record, not off the value.
     """
-    _validate(fp8_amax_history_len=32, fp8_amax_compute_algo='most_recent')
+    _validate()
+
+
+def test_named_amax_knobs_without_a_format_are_rejected():
+    """The other half: naming the amax knobs asks for FP8 tuning, so without fp8_format the run is
+    refused. Reverse: make the dependency check ignore _explicit_fields -> this goes red."""
+    with pytest.raises(ValueError, match='need ModelConfig.fp8_format'):
+        _validate(fp8_amax_history_len=32, fp8_amax_compute_algo='most_recent')
 
 
 def test_fp4_and_fp8_together_are_rejected():

@@ -141,7 +141,12 @@ def _run_dev_cli(data_path, out_dir, steps, lr):
     """
     from swift.dev.cli.sft import sft_main as dev_megatron_sft_main
 
-    history = dev_megatron_sft_main([*_dev_cli_argv(data_path, out_dir, steps, lr), '--backend', 'megatron'])
+    # --mode local is a DEV-ONLY flag, appended here rather than in _dev_cli_argv (which legacy also
+    # parses). Launched under torchrun above, and every training backend now defaults to mode=ray,
+    # megatron included -- ray refuses a torchrun start (twinkle/infra/__init__.py:105). Same pin as
+    # megatron_dense.py::_run_dev_cli.
+    history = dev_megatron_sft_main([*_dev_cli_argv(data_path, out_dir, steps, lr),
+                                     '--backend', 'megatron', '--mode', 'local'])
     return [r['loss'] for r in history]
 
 

@@ -1093,9 +1093,22 @@ class TestValidateConfigs:
     def test_normalized_falsy_off_value_is_not_an_opt_in(self):
         """SftArguments._init_fsdp rewrites an unset fsdp to `[]` while the Config default is None.
         A strict `!=` comparison would flag EVERY Megatron CLI run as having enabled FSDP, so the
-        off-state test must treat all falsy values as 'not requested'."""
+        off-state test must treat all falsy values as 'not requested'.
+
+        The rewrite is a POST-construction assignment (`self.fsdp = []`), not a named constructor
+        field, so it must not land in _explicit_fields: naming a field IS the opt-in now."""
         from swift.dev.config import DistributedConfig
-        self._validate(distributed_config=DistributedConfig(backend='megatron', fsdp=[]))
+        dc = DistributedConfig(backend='megatron')
+        dc.fsdp = []
+        assert 'fsdp' not in dc._explicit_fields
+        self._validate(distributed_config=dc)
+
+    def test_named_falsy_off_value_is_an_opt_in(self):
+        """The other half of the contract: a holder that NAMES fsdp=[] asked for the transformers
+        knob on purpose, so the Megatron run is refused even though the value is falsy."""
+        from swift.dev.config import DistributedConfig
+        with pytest.raises(ValueError, match='only implemented by the transformers backend'):
+            self._validate(distributed_config=DistributedConfig(backend='megatron', fsdp=[]))
 
     def test_real_opt_in_still_caught_for_falsy_defaulted_knob(self):
         """The falsy tolerance above must not swallow a genuine value."""
@@ -1123,15 +1136,24 @@ class TestValidateConfigs:
             self._validate(distributed_config=DistributedConfig(backend='hf', tensor_model_parallel_size=2))
 
     def test_parallel_size_1_on_hf_backend_passes(self):
-        """The off-value (1) must not be mistaken for an opt-in."""
+        """The off-value (1) must not be mistaken for an opt-in -- for a run that did not NAME it.
+        A default HF run leaves the Megatron sizes untouched and must validate."""
         from swift.dev.config import DistributedConfig
-        self._validate(
-            distributed_config=DistributedConfig(
-                backend='hf',
-                tensor_model_parallel_size=1,
-                pipeline_model_parallel_size=1,
-                context_parallel_size=1,
-                expert_model_parallel_size=1))
+        self._validate(distributed_config=DistributedConfig(backend='hf'))
+
+    def test_named_parallel_size_1_on_hf_backend_is_an_opt_in(self):
+        """Naming a Megatron-only size asks for that layout even at the off value, so it is refused.
+        Reverse: drop the `not explicit` half of the guard's condition -> the default-run case above
+        goes red instead."""
+        from swift.dev.config import DistributedConfig
+        with pytest.raises(ValueError, match='only implemented by the megatron backend'):
+            self._validate(
+                distributed_config=DistributedConfig(
+                    backend='hf',
+                    tensor_model_parallel_size=1,
+                    pipeline_model_parallel_size=1,
+                    context_parallel_size=1,
+                    expert_model_parallel_size=1))
 
     def test_megatron_backend_accepts_its_own_knobs(self):
         """The positive case: Megatron-only knobs validate on the Megatron backend."""
@@ -1202,17 +1224,22 @@ class TestValidateConfigs:
         """
         from swift.dev.config import DistributedConfig, TrainConfig, TunerConfig
         from swift.dev.config import validate as validate_module
+        # A DEFAULT run does not name these fields, and the table-integrity test below pins every
+        # row's off value to the dataclass default -- so constructing the holder bare is exactly the
+        # "default Megatron run" this guard is about. Naming the off value would be an opt-in.
         for holder, field_name, off_value in validate_module._HF_ONLY:
             if holder == 'train_config':
-                overrides = {'train_config': TrainConfig(**{field_name: off_value})}
+                overrides = {'train_config': TrainConfig()}
             elif holder == 'tuner_config':
-                overrides = {'tuner_config': TunerConfig(**{field_name: off_value})}
+                overrides = {'tuner_config': TunerConfig()}
             elif holder == 'distributed_config':
                 overrides = {
-                    'distributed_config':
-                    DistributedConfig(backend='megatron', nproc_per_node=1, **{field_name: off_value})
+                    'distributed_config': DistributedConfig(backend='megatron', nproc_per_node=1)
                 }
             else:
                 continue
+            assert getattr(overrides[holder], field_name) == off_value or (
+                not off_value and not getattr(overrides[holder], field_name)), (
+                f'{holder}.{field_name} default drifted from the _HF_ONLY off value {off_value!r}')
             overrides.setdefault('distributed_config', DistributedConfig(backend='megatron', nproc_per_node=1))
             self._validate(**overrides)

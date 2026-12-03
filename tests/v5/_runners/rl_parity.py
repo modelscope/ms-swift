@@ -39,6 +39,15 @@ Probe-only side channel: RL_PARITY_DUMP=<path> makes the shared ORM append every
 import argparse
 import json
 import os
+import sys
+
+# Launched as a SCRIPT (``python .../rl_parity.py``), so sys.path[0] is this file's directory, not the
+# repo root -- and the cwd is not on the path either. ``_run_dev`` imports tests.v5.feature.rl.conftest,
+# which therefore only resolved when the caller happened to export PYTHONPATH. Anchor the root here so
+# the runner owns its own import path, the way tests/v5/test_s0_infra.py does for its subprocess.
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 BETA = 0.1

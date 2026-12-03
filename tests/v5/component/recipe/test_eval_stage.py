@@ -102,3 +102,41 @@ def test_eval_record_step_alignment(tmp_path, monkeypatch):
     assert len(records) == 1
     assert records[0]['optimizer_step'] == 12
     assert records[0]['stage'] == 'evaluation'
+
+
+def test_eval_mirrors_loss_inputs_but_not_the_forward_task():
+    """``evaluate_loss`` hands forward's kwargs to calculate_loss so loss INPUTS (ref_logps, KTO
+    label/z_kl) survive -- but the forward's own shaping/planning (``task`` selects the readout,
+    ``micro_batch_size`` plans the split) is not a loss input. No loss consumes either, yet the
+    remote calculate_loss body is an AdapterRequest declaring neither and with no passthrough, so
+    mirroring them made every remote seq_cls/reranker eval raise
+    "AdapterRequest has no field 'task'/'micro_batch_size'".
+    Reverse: put either key back in the mirrored dict -> the remote request build goes red."""
+    from swift.dev.recipe.utils import evaluate_loss
+
+    seen = {}
+
+    class _Model:
+
+        def forward_only(self, **kwargs):
+            seen['forward'] = kwargs
+
+        def calculate_loss(self, **kwargs):
+            seen['loss'] = kwargs
+
+        def calculate_metric(self, **kwargs):
+            return {'loss': 0.5}
+
+    evaluate_loss(
+        _Model(), [[{'input_ids': [1, 2]}]],
+        eval_iters=1, manual_gc=False, manual_gc_eval=False, global_step=0,
+        micro_step_kwargs=lambda chunk, **_: {
+            'inputs': chunk, 'task': 'seq_cls', 'micro_batch_size': 2,
+            'gradient_accumulation_steps': 1, 'ref_logps': [0.1]})
+
+    assert seen['forward']['task'] == 'seq_cls', 'the forward must still be told its task'
+    assert 'task' not in seen['loss'], 'task shapes the forward, not the loss'
+    assert 'inputs' not in seen['loss']
+    assert 'micro_batch_size' not in seen['loss'], 'micro_batch_size plans the forward split'
+    assert seen['loss']['gradient_accumulation_steps'] == 1, 'a declared AdapterRequest field rides'
+    assert seen['loss']['ref_logps'] == [0.1], 'loss inputs must still ride along'

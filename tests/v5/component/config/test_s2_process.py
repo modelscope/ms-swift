@@ -425,9 +425,11 @@ def test_mode_defaults_to_ray_on_both_entries():
     # The parser keeps the argv spelling as the record: a default it filled in is NOT explicit.
     from swift.dev.cli.parser import parse_configs
 
-    (parsed, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    (configs, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    (parsed,) = configs
     assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
-    (parsed, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
+    (configs, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
+    (parsed,) = configs
     assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
 
 
@@ -612,6 +614,20 @@ def test_prepare_output_dir_versioning(tmp_path):
     assert not os.path.exists(checkpoint.output_dir)
 
     checkpoint = CheckpointConfig(resume_from_checkpoint=str(tmp_path / 'missing'))
+    with pytest.raises(ValueError, match='does not exist'):
+        _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False)
+
+
+def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
+    """remote: the resume handle names a checkpoint in the SERVER's store, so this filesystem
+    cannot probe it. Kills: abspath gluing the client cwd onto a twinkle:// URI and the existence
+    probe then rejecting a valid handle. Reverse: drop the remote_mode guard -> red."""
+    uri = 'twinkle://training_0e1f02a197944f3fbe348bbc4713c9f0/weights/checkpoint-10'
+    checkpoint = CheckpointConfig(output_dir=str(tmp_path / 'run'), resume_from_checkpoint=uri)
+    _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False, remote_mode=True)
+    assert checkpoint.resume_from_checkpoint == uri
+    # The same handle under a local run is still a path that must exist.
+    checkpoint = CheckpointConfig(resume_from_checkpoint=uri)
     with pytest.raises(ValueError, match='does not exist'):
         _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False)
 

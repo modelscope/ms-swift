@@ -84,7 +84,10 @@ def _train(recipe, task_type, assert_trained, *, model_path, data_path, out_dir,
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         TrainConfig(**train_kwargs),
-        distributed or DistributedConfig(),
+        # mode='local' is explicit: this helper drives ONE in-process run on a single card.
+        # The shipped default is now 'ray', which requires nproc_per_node to size the Ray
+        # 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        distributed or DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
@@ -202,7 +205,7 @@ def test_run_seq_cls_lora_saves_classification_head(tmp_path, text_model_path, t
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[tiny_data.seq_cls('single_label', 'single')], dataset_shuffle=False),
         TrainConfig(learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         TunerConfig(tuner='lora'),
         output_dir=out_dir,

@@ -131,7 +131,7 @@ def test_run_sft_vl_image_text_end_to_end(tmp_path, vl_model, assert_trained):
         TemplateConfig(template=VL_TEMPLATE, max_length=512),
         DatasetConfig(dataset=[data], dataset_shuffle=False),
         TrainConfig(learning_rate=1e-5, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
@@ -207,7 +207,7 @@ def test_run_embedding_multimodal_end_to_end(tmp_path, vl_model, assert_trained)
             per_device_train_batch_size=2,
             gradient_accumulation_steps=1,
             max_steps=3),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
@@ -277,7 +277,7 @@ def test_run_sft_omni_audio_end_to_end(tmp_path, omni_model, assert_trained):
         TemplateConfig(template=OMNI_TEMPLATE, max_length=512),
         DatasetConfig(dataset=[data], dataset_shuffle=False),
         TrainConfig(learning_rate=1e-5, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )

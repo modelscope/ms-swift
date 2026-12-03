@@ -40,9 +40,10 @@ from twinkle.data_format import last_assistant_text
 _LN2 = math.log(2.0)
 
 # Megatron needs world_size>=2, so its runs use nproc=2; per_device_train_batch_size must be >= the DP
-# size (twinkle slice_dp splits each driver batch across the DP ranks). optim is reset to its default
-# (adamw_torch_fused) because rl_configs otherwise sets the transformers-only optim='adamw', which the
-# _HF_ONLY backend guard rejects on megatron. fp32 keeps the loss comparable across bridges without a wide
+# size (twinkle slice_dp splits each driver batch across the DP ranks). optim is left UNNAMED so megatron
+# runs with TrainConfig's own default (adamw_torch_fused): naming it -- even at that default -- is an
+# opt-in under the construction-time _explicit_fields contract, which the _HF_ONLY backend guard rejects.
+# fp32 keeps the loss comparable across bridges without a wide
 # bf16 band. num_microbatches = per_device_train_batch_size / micro_batch_size(1) = 2 here, which is what
 # exercises the multi-microbatch loss-reporting path the docstring describes.
 _MEGATRON_NPROC = 2
@@ -50,7 +51,7 @@ _MEGATRON_BS = 2
 
 
 def _megatron_train_over(**extra):
-    return {'per_device_train_batch_size': _MEGATRON_BS, 'optim': 'adamw_torch_fused', **extra}
+    return {'per_device_train_batch_size': _MEGATRON_BS, **extra}
 
 
 def _varied_content_reward(trajectories, **kwargs):
