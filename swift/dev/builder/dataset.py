@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
 
@@ -523,8 +523,7 @@ def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: i
         shuffle=shuffle)
 
 
-def build_prompt_dataloader(rows: Any, prompt_extras: Optional[Sequence[Dict[str, Any]]] = None, *,
-                            system: Optional[str] = None, seed: int, batch_size: int = 256,
+def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: int, batch_size: int = 256,
                             shuffle: bool = True) -> Any:
     """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
 
@@ -532,17 +531,9 @@ def build_prompt_dataloader(rows: Any, prompt_extras: Optional[Sequence[Dict[str
     and shaped by :func:`prompt_row` when it is drawn -- no encoding (the rollout encodes each prompt
     itself) and no prompt list built up front. ``shuffle=False`` preserves input order; otherwise the
     order follows the loader seed and epoch. The resume position is the loader's own (``get_state``).
-
-    ``prompt_extras`` (aligned with ``rows``) are per-row side columns merged into the row by position
-    (prompt columns top-level, the rest as packed ``user_data``); a caller that passes them gets the
-    merged rows built here up front.
     """
     if len(rows) == 0:
         raise ValueError('build_prompt_dataloader needs at least one prompt row.')
-    if prompt_extras is not None:
-        if len(prompt_extras) != len(rows):
-            raise ValueError(f'prompt_extras must align with rows ({len(rows)} rows), got {len(prompt_extras)}.')
-        rows = [{**row, **extra} for row, extra in zip(rows, prompt_extras)]
     return build_lazy_dataloader(
         rows, lambda row, return_length=False: prompt_row(row, system), seed=seed, shuffle=shuffle, batch_size=batch_size)
 
