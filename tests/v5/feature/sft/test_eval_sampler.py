@@ -202,7 +202,7 @@ def test_val_loss_eval_single_card(tmp_path, text_model_path):
                 eval_steps=1,
                 max_steps=2,
                 max_grad_norm=1.0),
-            DistributedConfig(),
+            DistributedConfig(mode='local'),
             CheckpointConfig(),
             tuner_config=TunerConfig(tuner='lora'),
             output_dir=out_dir)
@@ -332,7 +332,7 @@ def test_generative_eval_transformers_sampler_single_card(tmp_path, text_model_p
 
     from swift.dev.config import DistributedConfig
     history, evaluator, out_dir = _run_generative(
-        tmp_path, text_model_path, backend='transformers', distributed_config=DistributedConfig(),
+        tmp_path, text_model_path, backend='transformers', distributed_config=DistributedConfig(mode='local'),
         per_device_batch=1)
     reports = _assert_generative_scored(history, evaluator, out_dir, 'generative/transformers/single')
     print(f'\ngenerative transformers single: reports={[os.path.basename(r) for r in reports]}')

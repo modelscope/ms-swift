@@ -58,7 +58,7 @@ def _run(shape, data_path, out_dir):
                 per_device_train_batch_size=(1 if shape == 'dp2' else 2),
                 gradient_accumulation_steps=1,
                 max_steps=1),
-            DistributedConfig(),
+            DistributedConfig(mode='local'),
             CheckpointConfig(),
             # LoRA on purpose: it is the DDP shape that used to crash outright without
             # ddp_find_unused_parameters, and it exercises the adapter's own OptimizerGroup (a second

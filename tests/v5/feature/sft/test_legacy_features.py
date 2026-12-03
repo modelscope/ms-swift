@@ -146,7 +146,10 @@ def _run_causal_lm(model_path,
         template_config or TemplateConfig(template='qwen2_5', max_length=256),
         dataset_config or DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         train_config,
-        DistributedConfig(),
+        # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
+        # single card. The shipped default is now 'ray', which requires nproc_per_node to size
+        # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        DistributedConfig(mode='local'),
         checkpoint_config or CheckpointConfig(),
         None,
         logging_config,

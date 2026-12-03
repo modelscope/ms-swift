@@ -70,7 +70,10 @@ def _train(model_path, data_path, out_dir, dump_dir):
             DatasetConfig(dataset=[data_path], dataset_shuffle=False),
             TrainConfig(learning_rate=1e-6, per_device_train_batch_size=1,
                         gradient_accumulation_steps=2, max_steps=2),
-            DistributedConfig(),
+            # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
+            # single card. The shipped default is now 'ray', which requires nproc_per_node to size
+            # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+            DistributedConfig(mode='local'),
             CheckpointConfig(save_strategy='steps', save_steps=1),
             logging_config=LoggingConfig(logging_steps=1),
             output_dir=str(out_dir),

@@ -122,6 +122,42 @@ def test_midclose_joins_worker_and_engine_still_generates(tiny_qwen2_5):
         asyncio.run(engine.shutdown())
 
 
+def _force_text_token(engine, word=' hello'):
+    """Make greedy decoding emit printable text every step, so the stream's FIRST delta is non-empty.
+
+    The reverse premise is "the consumer abandons a generation that is still running". The consumer
+    breaks on the first non-empty delta, and the engine rightly skips empty ones -- but the deltas
+    are empty whenever the generated text contains no SPACE: transformers' TextStreamer.put only
+    emits up to ``text.rfind(' ') + 1`` (streamers.py:109), holding the rest back in case the next
+    token completes the word. A random-weight tiny checkpoint decodes byte-level fragments with no
+    spaces, so the consumer never breaks early, the stream runs to completion, and the worker has
+    already exited when liveness is checked. That is a per-session draw: the fixture is unseeded and
+    any earlier test passing a sampling seed calls the global torch.manual_seed (sampling.py:185).
+
+    Two details are load-bearing, both measured:
+      * the word must CARRY A SPACE -- pinning 'hello' still yields 512 empty deltas and one final
+        flush; ' hello' yields ' ', 'hello ', 'hello ', ... from the first step.
+      * the readout is REPLACED, not edited in place: the fixture ties word embeddings, so zeroing
+        lm_head.weight also zeroes the input embedding, and a lone positive row only wins argmax
+        when sum(hidden) > 0. A fresh untied Linear with zero weight and a constant bias makes the
+        chosen token win for ANY hidden state and leaves the input embedding alone.
+    The shared fixture stays unseeded (GKD/MOPD need its weights to stay distinct) and the reverse
+    arm still strips exactly abort+join.
+    """
+    import torch
+
+    ids = engine.tokenizer.encode(word, add_special_tokens=False)
+    assert ids, f'{word!r} must tokenize to at least one token'
+    old = engine.model.get_output_embeddings()
+    head = torch.nn.Linear(old.in_features, old.out_features, bias=True,
+                           device=old.weight.device, dtype=old.weight.dtype)
+    with torch.no_grad():
+        head.weight.zero_()
+        head.bias.fill_(-1e4)
+        head.bias[ids[0]] = 1e4
+    engine.model.set_output_embeddings(head)
+
+
 def test_reverse_no_abort_join_leaves_worker_running(tiny_qwen2_5, monkeypatch):
     """Single-point reverse: strip the fix's ``aborted.set()`` + ``thread.join()`` from the
     finally (test-boundary source re-exec). The abandoned worker must then outlive aclose()."""
@@ -143,8 +179,10 @@ def test_reverse_no_abort_join_leaves_worker_running(tiny_qwen2_5, monkeypatch):
 
     engine = _engine(tiny_qwen2_5)
     try:
+        _force_text_token(engine)
         prompt_ids = _prompt_ids(tiny_qwen2_5)
-        _close_mid_stream(engine, prompt_ids, max_new_tokens=512)
+        first = _close_mid_stream(engine, prompt_ids, max_new_tokens=512)
+        assert first, 'reverse premise failed: no non-empty delta arrived before the stream ended'
         alive = _stream_workers_alive()
         assert alive, 'reverse control failed: without abort+join the worker must still be generating'
         for t in alive:

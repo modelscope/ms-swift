@@ -91,7 +91,7 @@ def _run(shape, data_path, out_dir, padding_free, max_length, sp_size, max_steps
                 gradient_accumulation_steps=1,
                 max_steps=max_steps,
             ),
-            DistributedConfig(),
+            DistributedConfig(mode='local'),
             CheckpointConfig(),
             # LoRA, mirroring the dp runner: exercises a second OptimizerGroup and keeps the run light.
             tuner_config=TunerConfig(tuner="lora"),

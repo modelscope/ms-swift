@@ -83,11 +83,12 @@ def _image_paths(row):
 def _run_vl(model_dir, data_path, *, num_return_sequences=1, batch_size=1, out_path=None):
     """Drive ``run_infer``'s generative path over VL rows on the in-process transformers backend.
 
-    ``distributed_config=None`` keeps it single-process and ``temperature>0`` is required because HF
+    ``DistributedConfig(mode='local')`` keeps it single-process and ``temperature>0`` is required because HF
     greedy decoding rejects ``num_return_sequences>1`` -- the same constraints the text backend tests
     run under.
     """
-    from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
 
     return run_infer(
@@ -97,7 +98,7 @@ def _run_vl(model_dir, data_path, *, num_return_sequences=1, batch_size=1, out_p
         InferConfig(num_return_sequences=num_return_sequences, batch_size=batch_size, output_format='all'),
         GenerationConfig(max_new_tokens=8, temperature=0.8),
         backend='transformers',
-        distributed_config=None,
+        distributed_config=DistributedConfig(mode='local'),
         split_dataset_ratio=0.0,
         output_path=out_path)
 

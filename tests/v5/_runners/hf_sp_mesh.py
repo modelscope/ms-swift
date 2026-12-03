@@ -38,7 +38,7 @@ def main():
     )
 
     world = dist.get_world_size()
-    distributed_config = DistributedConfig()
+    distributed_config = DistributedConfig(mode='local')
     result = {"rank": dist.get_rank(), "world": world}
 
     def _validate(sp):

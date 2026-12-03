@@ -104,7 +104,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
 
     # no mesh, no nproc_per_node: plain torchrun scales by the env world size, mesh stays None
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: 4))
-    assert dataset_module._twinkle_loader_layout(DistributedConfig(), 2) == (8, None)
+    assert dataset_module._twinkle_loader_layout(DistributedConfig(mode='local'), 2) == (8, None)
 
     # megatron + ray: the loader is a bare driver loader (DP scatter happens in forward_backward)
     fake_mesh = SimpleNamespace(data_world_size=3)
@@ -117,9 +117,14 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     dc_local = DistributedConfig(backend='megatron', nproc_per_node=8, mode='local')
     assert dataset_module._twinkle_loader_layout(dc_local, 2) == (6, fake_mesh)
 
-    # an HF Ulysses mesh scales by data_world_size (SP peers get identical samples)
+    # an HF Ulysses mesh scales by data_world_size (SP peers get identical samples). Under ray the
+    # mesh is deliberately NOT handed to the driver loader (dispatch slices on the model workers),
+    # so this local case must name its mode.
     sp_mesh = SimpleNamespace(data_world_size=2)
-    assert dataset_module._twinkle_loader_layout(DistributedConfig(), 4, device_mesh=sp_mesh) == (8, sp_mesh)
+    assert dataset_module._twinkle_loader_layout(
+        DistributedConfig(mode='local'), 4, device_mesh=sp_mesh) == (8, sp_mesh)
+    assert dataset_module._twinkle_loader_layout(
+        DistributedConfig(mode='ray'), 4, device_mesh=sp_mesh) == (8, None)
 
 
 # ---------------------------------------------------------------- prompt-side dataset (S5-21/22)

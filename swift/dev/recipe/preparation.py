@@ -50,6 +50,24 @@ def prepare_template(
     return processor, template
 
 
+def actor_storage_dtype(
+    parameter_dtype: Optional[str], tuner_config, rl_config
+) -> Optional[str]:
+    """The dtype the online actor's parameters are STORED in, for ``build_model(torch_dtype=...)``.
+
+    The training strategy upcasts only the parameters that require grad to a float32 master weight, so
+    a frozen base under an adapter gains nothing from float32 storage and merely doubles its footprint.
+    An UNNAMED ``RLConfig.actor_param_dtype`` therefore stores that base in the compute dtype
+    (``ModelConfig.torch_dtype``, handed over as None here); a full-parameter policy keeps the float32
+    storage, and a named ``--actor_param_dtype`` always wins.
+    """
+    if parameter_dtype != "float32" or rl_config is None or not has_adapter(tuner_config):
+        return parameter_dtype
+    if "actor_param_dtype" in getattr(rl_config, "_explicit_fields", ()):
+        return parameter_dtype
+    return None
+
+
 def prepare_training_model(
     configs: RecipeConfigs,
     template: Template,
@@ -73,6 +91,7 @@ def prepare_training_model(
     remote = distributed_config.mode == "remote"
     build_config = model_config if build_config is None else build_config
     enable_router_replay = configs.rl is not None and configs.rl.router_replay_mode != "disabled"
+    parameter_dtype = actor_storage_dtype(parameter_dtype, tuner_config, configs.rl)
     model = build_model(
         build_config,
         distributed_config,

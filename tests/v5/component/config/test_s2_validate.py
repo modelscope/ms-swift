@@ -8,6 +8,8 @@ _check_mtp's 16 cases arrive with the megatron suite (S2-49 / S13). Test ids in 
 """
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 from swift.dev.config import (
@@ -814,12 +816,12 @@ def test_rlhf_reference_and_layout_gates():
     with pytest.raises(ValueError, match='does not support packing'):
         _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True),
                                RLConfig(rl_type='not_a_real_algo'))
-    # PPO sequence-parallel guard is preserved: packing support did not add SP for the value-head critic.
+    # An SP policy with a value-head critic is accepted: the critic shards the same whole batch on
+    # its own mesh and the collected values align by sample order.
     from swift.dev.config.validate import _check_rl_sequence_parallel
-    with pytest.raises(ValueError, match='does not support sequence_parallel_size'):
-        _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2),
-                                    DatasetConfig(), DistributedConfig(nproc_per_node=2),
-                                    RLConfig(rl_type='ppo'), False)
+    _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2),
+                                DatasetConfig(), DistributedConfig(nproc_per_node=2),
+                                RLConfig(rl_type='ppo'), False)
 
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))
@@ -933,6 +935,14 @@ def test_changed_fields_reports_only_user_touched():
     explicit_default = TrainConfig()
     explicit_default._explicit_fields = {'learning_rate'}  # an explicit --learning_rate 1e-5
     assert _changed_fields(explicit_default) == ['learning_rate']
+
+    # Construction records the same thing for a programmatic holder: a field named in the
+    # constructor counts even at its default value, a positional argument binds by declaration
+    # order, an unnamed field never does, and a deepcopy keeps the record.
+    assert _changed_fields(TrainConfig(learning_rate=1e-5)) == ['learning_rate']
+    assert _changed_fields(TrainConfig(2e-5)) == ['learning_rate']
+    assert _changed_fields(TrainConfig(lr_scheduler='cosine', warmup_steps=0)) == ['lr_scheduler', 'warmup_steps']
+    assert _changed_fields(copy.deepcopy(TrainConfig(learning_rate=1e-5))) == ['learning_rate']
 
     # the diff-vs-defaults path is for holders without _explicit_fields (None): anything that
     # differs from the default is reported -- the parser never relies on it, but the guards can.

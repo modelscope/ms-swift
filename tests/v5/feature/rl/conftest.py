@@ -143,16 +143,20 @@ def rl_configs(
     template_config = _merge(TemplateConfig, template_over, template=template, max_length=1024)
     dataset_config = _merge(
         DatasetConfig, dataset_over, dataset=datasets, dataset_shuffle=False, data_seed=42)
-    train_config = _merge(
-        TrainConfig,
-        train_over,
+    train_base = dict(
         learning_rate=1e-4,
-        optim='adamw',
         per_device_train_batch_size=1,
         gradient_accumulation_steps=1,
         max_steps=max_steps,
         seed=42,
     )
+    # Megatron runs with TrainConfig's OWN default optimizer (adamw_torch_fused). Naming optim --
+    # even at that default -- is an opt-in under the construction-time _explicit_fields contract,
+    # and validate.py's _HF_ONLY row ("train_config", "optim", "adamw_torch_fused") then rejects it.
+    # So leave it unnamed on megatron rather than naming the off value.
+    if backend != 'megatron':
+        train_base['optim'] = 'adamw'
+    train_config = _merge(TrainConfig, train_over, **train_base)
     distributed_config = _merge(
         DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
     checkpoint_config = _merge(

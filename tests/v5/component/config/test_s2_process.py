@@ -134,6 +134,12 @@ def test_eval_schedule_derivation():
                           CheckpointConfig(save_strategy='steps'))
     assert train.eval_strategy == 'epoch'
 
+    # the strategy is a free string: it is lowercased once here, so every consumer can compare it as is
+    # (reverse: drop the lowercasing -> 'NO' stays upper-case and this row goes red)
+    train = TrainConfig(eval_strategy='NO')
+    _derive_eval_schedule(train, DatasetConfig(dataset=['d'], val_dataset=['v']), CheckpointConfig())
+    assert train.eval_strategy == 'no' and train.eval_steps is None
+
     # an explicit eval_strategy='no' zeroes a positive split ratio (nothing would validate it);
     # a dataset with split_ratio>0 alone would have carved a val split, so eval stays on there
     train = _explicit(TrainConfig(eval_strategy='no'), 'eval_strategy')
@@ -410,9 +416,27 @@ def test_rlhf_loss_scale_derivation():
     _derive_rl_loss_scale(template, RLConfig(rl_type='ppo'))  # single-turn ppo stays last_round
     assert template.loss_scale == 'last_round'
 
-    template = _explicit(TemplateConfig(loss_scale='all'), 'loss_scale')
+    template = TemplateConfig(loss_scale='all')  # named programmatically: no parser, still explicit
     _derive_rl_loss_scale(template, RLConfig(rl_type='dpo'))
     assert template.loss_scale == 'all'
+
+
+def test_mode_defaults_to_ray_on_both_entries():
+    """The Config default is ray for every entry, so a programmatic run and the CLI agree; naming
+    mode in the constructor is what opts out, without a parser-side _explicit_fields patch."""
+    assert DistributedConfig().mode == 'ray'
+    assert DistributedConfig()._explicit_fields == set()
+    local = DistributedConfig(mode='local')
+    assert local.mode == 'local' and local._explicit_fields == {'mode'}
+    # The parser keeps the argv spelling as the record: a default it filled in is NOT explicit.
+    from swift.dev.cli.parser import parse_configs
+
+    (configs, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    (parsed,) = configs
+    assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
+    (configs, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
+    (parsed,) = configs
+    assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
 
 
 def test_rlhf_ref_model_derivation():
@@ -596,6 +620,20 @@ def test_prepare_output_dir_versioning(tmp_path):
     assert not os.path.exists(checkpoint.output_dir)
 
     checkpoint = CheckpointConfig(resume_from_checkpoint=str(tmp_path / 'missing'))
+    with pytest.raises(ValueError, match='does not exist'):
+        _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False)
+
+
+def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
+    """remote: the resume handle names a checkpoint in the SERVER's store, so this filesystem
+    cannot probe it. Kills: abspath gluing the client cwd onto a twinkle:// URI and the existence
+    probe then rejecting a valid handle. Reverse: drop the remote_mode guard -> red."""
+    uri = 'twinkle://training_0e1f02a197944f3fbe348bbc4713c9f0/weights/checkpoint-10'
+    checkpoint = CheckpointConfig(output_dir=str(tmp_path / 'run'), resume_from_checkpoint=uri)
+    _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False, remote_mode=True)
+    assert checkpoint.resume_from_checkpoint == uri
+    # The same handle under a local run is still a path that must exist.
+    checkpoint = CheckpointConfig(resume_from_checkpoint=uri)
     with pytest.raises(ValueError, match='does not exist'):
         _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False)
 

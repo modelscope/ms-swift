@@ -164,7 +164,10 @@ def test_r2_record_megatron_moe_grpo(tiny_qwen3_moe, rl_data, tmp_path, assert_r
         nproc=2,
         max_steps=4,
         model_over={'torch_dtype': 'float32'},
-        train_over={'per_device_train_batch_size': 2, 'optim': 'adamw_torch_fused'},
+        # optim is left UNNAMED so megatron runs with TrainConfig's own default (adamw_torch_fused):
+        # naming it -- even at that default -- is an opt-in under the construction-time _explicit_fields
+        # contract, which the _HF_ONLY backend guard rejects (same row as test_backends_e2e).
+        train_over={'per_device_train_batch_size': 2},
         # The documented contract is a COLOCATE vLLM rollout (module docstring rows 1/1b). The fixture
         # default flipped to the shipped 'disaggregated' placement in 62718b5b5 without migrating this
         # accel(2) test: nproc2 + a dedicated sampler rank = 3 GPUs, infeasible on the 2 cards this test

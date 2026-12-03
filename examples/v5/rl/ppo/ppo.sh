@@ -65,14 +65,15 @@
 # -- a kernel NaN, not divergence; reproduced on torch 2.11 / cuDNN 9.19 for the offline-preference family),
 # pin `--attn_impl flash_attention_2` (needs the flash-attn package and an Ampere+ GPU).
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3,5 (2 trainer + 1
-# reward). Adjust CUDA_VISIBLE_DEVICES and --vllm_gpu_memory_utilization to the cards/memory you actually have.
+# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3,5,7
+# (2 trainer + 1 critic + 1 reward). Adjust CUDA_VISIBLE_DEVICES and --vllm_gpu_memory_utilization
+# to the cards/memory you actually have.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy AND reward model (Qwen/Qwen3.5-4B for both), a tiny slice (`#256`),
-# --nproc_per_node 1 (then 2 cards: 1 trainer + 1 reward), --num_generations 2, and cap `--max_steps 4`.
+# --nproc_per_node 1 (then 3 cards: 1 trainer + 1 critic + 1 reward), --num_generations 2, and cap `--max_steps 4`.
 # MEASURED: not run — FAIL: process exited during NCCL init (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3,5 \
+CUDA_VISIBLE_DEVICES=1,3,5,7 \
 swift rl \
     --rlhf_type ppo \
     --model Qwen/Qwen3.5-4B \

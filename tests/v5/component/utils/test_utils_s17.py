@@ -513,3 +513,16 @@ def test_score_gather_keeps_disjoint_duplicate_and_reordered_positions():
     feature = {'labels': [0] * 8}
     for positions in ([2, 3, 4, 5], [2, 3, 3, 5], [5, 2, 3], [], [1, 3, 7]):
         assert row_token_scores(row, positions, feature) == row[positions].tolist()
+
+
+def test_split_hub_scheme_picks_the_hub_and_strips_the_prefix():
+    """``--model`` / ``--adapters`` accept ``hf://`` / ``ms://`` like ``--dataset`` does: the scheme is
+    the hub choice and the download takes the bare id. A local path, a bare id and a bare scheme are
+    left alone (no hub choice is implied)."""
+    from swift.dev.utils.hub import split_hub_scheme
+
+    assert split_hub_scheme('hf://Qwen/Qwen2.5-0.5B-Instruct') == (True, 'Qwen/Qwen2.5-0.5B-Instruct')
+    assert split_hub_scheme('ms://Qwen/Qwen2.5-0.5B-Instruct') == (False, 'Qwen/Qwen2.5-0.5B-Instruct')
+    assert split_hub_scheme('Qwen/Qwen2.5-0.5B-Instruct') == (None, 'Qwen/Qwen2.5-0.5B-Instruct')
+    assert split_hub_scheme('/mnt/nas3/Qwen3___5-35B-A3B') == (None, '/mnt/nas3/Qwen3___5-35B-A3B')
+    assert split_hub_scheme('hf://') == (None, 'hf://')

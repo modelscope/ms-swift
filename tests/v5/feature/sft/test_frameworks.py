@@ -70,7 +70,10 @@ def _run_causal_lm(model_path, data_path, out_dir, train_config):
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         train_config,
-        DistributedConfig(),
+        # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
+        # single card. The shipped default is now 'ray', which requires nproc_per_node to size
+        # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
@@ -161,7 +164,7 @@ def test_run_embedding_sentence_transformers_end_to_end(tmp_path, tiny_data, ass
         TrainConfig(
             loss='infonce', learning_rate=1e-5, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             max_steps=3),
-        DistributedConfig(),
+        DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
