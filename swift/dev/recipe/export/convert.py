@@ -288,17 +288,15 @@ class CheckpointConverter(BaseWeightTransform):
         shard-validation skip); ``MegatronModel`` applies the identical set, keeping training
         and conversion on one code path.
         """
-        import torch.distributed as dist
-        from twinkle import Platform, torch_util
         from twinkle.patch import apply_patch
         from twinkle.patch.megatron_p2p import MegatronBatchedP2PGroupPatch
         from twinkle.patch.torch_dcp_reader import TorchDCPParallelReaderPatch
         from twinkle.patch.torch_dcp_validation import MegatronDCPValidationPatch
+        from twinkle.utils.torch_utils import ensure_default_process_group
 
         os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')  # legacy MegatronArguments.__post_init__
-        if not dist.is_initialized():
-            torch_util.set_device()
-            dist.init_process_group(backend=Platform.device_backend())
+        # The platform handling of a first process group (HCCL socket env, device binding) is twinkle's.
+        ensure_default_process_group(force=True)
         apply_patch(None, MegatronBatchedP2PGroupPatch())
         apply_patch(None, TorchDCPParallelReaderPatch())
         apply_patch(None, MegatronDCPValidationPatch())

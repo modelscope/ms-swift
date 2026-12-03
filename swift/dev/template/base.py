@@ -25,6 +25,7 @@ from torch.nn.utils.rnn import pad_sequence
 from transformers import StoppingCriteriaList
 from transformers.utils import strtobool
 
+from twinkle.utils import to_device
 from twinkle.template.contract import (
     DecodeContext,
     DecodedResponse,
@@ -59,7 +60,7 @@ from twinkle.template.contract.encoding import check_generation_prompt as _check
 from .media import _check_path, load_audio, load_batch, load_image, rescale_image
 from .output import AgentToolParser, OutputCodec
 from .processor import Processor, ProcessorMixin
-from .runtime import get_env_args, get_logger, retry_decorator, to_device
+from .runtime import get_env_args, get_logger, retry_decorator
 from .utils import (
     Context,
     ContextType,

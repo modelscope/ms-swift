@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import json
 
-from swift.dataset.preprocessor.core import RowPreprocessor
+from .base import Preprocessor
 from swift.dev.utils import get_logger
 
 logger = get_logger()
@@ -174,7 +174,7 @@ def augment_decision_row(  # noqa: C901
     return state, questions
 
 
-class ScoringPreprocessor(RowPreprocessor):
+class ScoringPreprocessor(Preprocessor):
     # The augmentation channel this preprocessor consumes; the loader binds the run's
     # ``{'decision': DecisionAugmentConfig}`` entry via ``bind_augment`` (see Preprocessor).
     augment_channel = "decision"
@@ -215,10 +215,6 @@ class ScoringPreprocessor(RowPreprocessor):
         "ordinal": "score",
         "likert": "score",
     }
-
-    def __init__(self, **kwargs) -> None:
-        kwargs.pop("seed", None)
-        super().__init__(**kwargs)
 
     def bind_augment(self, config: DecisionAugmentConfig, seed: int) -> None:
         """Store the run-level augmentation config and the dataset seed backing the per-row RNGs"""

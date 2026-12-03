@@ -7,7 +7,6 @@ import json
 import os
 import platform
 import re
-from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, Union
 
@@ -1018,26 +1017,6 @@ class ModelLoader:
             aligner_paths=tuple(self.model_arch.aligner),
         )
         return MultimodalGraphAdapter((path,), processor, image_token_id)
-
-    @staticmethod
-    @contextmanager
-    def ignore_check_imports():
-        """Skip transformers' remote-code dependency check for the duration of a load.
-
-        ``check_imports`` scans a downloaded ``modeling_*.py`` for third-party imports and raises if
-        one is not installed. Some remote-code checkpoints declare imports that are never reached on
-        the paths we execute, and without relaxing the check the dynamic import fails outright -- so
-        this gates loading rather than papering over behaviour. Used by ``minimax_vl`` and
-        ``florence`` (legacy's ``patch_ignore_check_imports``).
-        """
-        import transformers.dynamic_module_utils as dynamic_module_utils
-
-        _origin_check = dynamic_module_utils.check_imports
-        dynamic_module_utils.check_imports = lambda filename: []
-        try:
-            yield
-        finally:
-            dynamic_module_utils.check_imports = _origin_check
 
     @staticmethod
     def delegate_to_submodel(model, submodel_name: str, func_list: Optional[List[str]] = None) -> None:
