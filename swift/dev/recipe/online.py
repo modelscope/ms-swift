@@ -45,7 +45,7 @@ def build_policy_stream(
     if distributed_config.mode == "remote":
         from swift.dev.builder.remote import RemoteWeightSync
 
-        engine = RemoteWeightSync(model, sampler)
+        engine = RemoteWeightSync(model, sampler, versioned=rollout_config.async_mode != "none")
     else:
         engine = build_checkpoint_manager(model, sampler, rollout_config, remote=True, colocate=colocate)
     adapter = None
