@@ -297,6 +297,7 @@ Other important parameters:
 - 🔥resume_from_checkpoint: Path to resume training from. Default is `None`.
   - Tip: **To resume training, keep other parameters unchanged and add `--resume_from_checkpoint checkpoint_dir`**. Weights and states will be loaded by the trainer.
   - Note: `resume_from_checkpoint` loads model weights, optimizer state, random seed, and resumes training from the last step. Use `--resume_only_model` to load only model weights.
+  - For PEFT LoRA resume from an FSDP2 sharded checkpoint, use `--resume_only_model false` and keep the original LoRA configuration unchanged; no conversion to ordinary adapter format is needed.
 - resume_only_model: Default is `False`. If set to `True` along with `resume_from_checkpoint`, only model weights are resumed, ignoring optimizer state and random seed.
   - Note: **`resume_only_model` skips already-trained data by default**, controlled via the `ignore_data_skip` argument.
 - ignore_data_skip: When `resume_from_checkpoint` and `resume_only_model` are set, this controls whether to skip already-trained data and restore training states (epoch, step count, etc.). Default is `False`. If `True`, training starts from step 0 without loading previous states or skipping data.
