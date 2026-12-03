@@ -9,6 +9,7 @@ from torch.distributed.nn import all_reduce
 from swift.rlhf_trainers import DPOTrainer
 from swift.utils import get_current_device, get_logger
 from .rlhf_mixin import MegatronRLHFTrainer
+from .utils import get_local_cu_seqlens_cp
 
 logger = get_logger()
 
@@ -49,7 +50,10 @@ class MegatronDPOTrainer(MegatronRLHFTrainer):
         if args.rpo_alpha:
             loss_mask = labels != -100
             if args.padding_free:
-                num_tokens = packed_seq_params.cu_seqlens_q[num_samples // 2] // args.context_parallel_size
+                num_tokens = get_local_cu_seqlens_cp(packed_seq_params.cu_seqlens_q[:num_samples // 2 + 1],
+                                                     output_tensor.shape[1], args.context_parallel_size,
+                                                     mpu.get_context_parallel_rank(),
+                                                     args.cp_partition_mode)[-1]
                 loss_mask[:, num_tokens:] = 0
             else:
                 loss_mask[num_samples // 2:] = 0
