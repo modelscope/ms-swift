@@ -1966,17 +1966,12 @@ def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
     """The online-RL prompt rows as the loaded dataset (arrow-backed), never a Python list.
 
     The resource estimator samples prompt lengths from it by index and the prompt dataloader
-    (:func:`swift.dev.builder.build_prompt_row_dataloader`) reads each row when it is drawn, so a
-    dataset of any size costs no heap. A stream has no row count for the batch geometry or the
-    resume position, so ``streaming=True`` is refused rather than silently read whole.
+    (:func:`swift.dev.builder.build_prompt_dataloader`) reads each row when it is drawn, so a
+    dataset of any size costs no heap; ``load_prompt_only_rows`` refuses ``streaming=True`` (a stream has no
+    row count for the batch geometry or the resume position).
     """
     from swift.dev.builder import load_prompt_only_rows
 
-    if dataset_config.streaming:
-        raise ValueError(
-            "streaming=True is not supported for online RL: the batch geometry and the resume position "
-            "need the dataset's row count. Load the dataset without streaming (it is memory-mapped, "
-            "not held in memory).")
     rows = load_prompt_only_rows(dataset_config, None, split_dataset_ratio=0.0)
     if not len(rows):
         raise ValueError("online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.")

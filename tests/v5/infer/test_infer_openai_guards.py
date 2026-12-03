@@ -138,7 +138,6 @@ def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model
     ``decision_family`` with ``self.template_config.template`` -> rows 1-2 flip to the transformers forward.
     """
     import swift.dev.recipe.infer.inferencer as inferencer
-    import swift.dev.recipe.infer.sglang_decision as sglang_decision
 
     routed = []
 
@@ -152,8 +151,8 @@ def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model
 
     monkeypatch.setattr(inferencer, '_forward_rows', lambda *args, **kwargs: [{'label': 0}])
     monkeypatch.setattr(inferencer, '_decision_via_transformers', via_transformers)
+    monkeypatch.setattr(inferencer, '_decision_via_sampler', via_sglang)
     monkeypatch.setattr(inferencer, '_finalize_forward_results', lambda *args, **kwargs: 'FINAL')
-    monkeypatch.setattr(sglang_decision, 'decision_via_sglang', via_sglang)
 
     recipe = inferencer.Inferencer.__new__(inferencer.Inferencer)  # the route reads attributes only
     recipe.model_config = ModelConfig(model=f'x/{model_type}', model_type=model_type)

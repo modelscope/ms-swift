@@ -41,7 +41,7 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
 
-        prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
+        prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]
 
         def loader(shuffle):
@@ -77,7 +77,7 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
 
-        prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
+        prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]
 
         def order(seed):

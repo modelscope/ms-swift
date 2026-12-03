@@ -26,8 +26,6 @@ def build_chord_loader(dataset_config: DatasetConfig, rl_config: RLConfig, templ
     chord_config = copy(dataset_config)
     chord_config.dataset = list(rl_config.chord_sft_dataset)
     chord_config.val_dataset = []
-    if chord_config.streaming:
-        raise ValueError('chord_sft_dataset cannot be streamed: the expert stream resumes by row position.')
     rows = load_prompt_only_rows(chord_config, None, split_dataset_ratio=0.0)
     if not len(rows):
         raise ValueError('chord_sft_dataset produced no rows.')

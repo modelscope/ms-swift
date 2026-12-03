@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 from swift.dev.utils.logger import get_logger
 
@@ -427,11 +427,19 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
     all) -- legacy infer's ``_prepare_val_dataset`` semantics.
 
     Returns the loaded dataset itself, never a Python list: a map-style load is an arrow table backed by
-    the memory-mapped cache file, so a dataset of any size costs no heap; a streaming load is the
-    iterable. Read it by index (``rows[i]``), by length (:func:`num_rows`) or by iteration, and hand it
-    to :func:`build_prompt_row_dataloader` / :func:`build_lazy_dataloader` for a training loop.
+    the memory-mapped cache file, so a dataset of any size costs no heap. Read it by index (``rows[i]``)
+    or by ``len(rows)``, and hand it to :func:`build_prompt_dataloader` / :func:`build_lazy_dataloader`.
     """
     from swift.dev.dataset import load_dataset, register_dataset_info
+
+    # Every reader of a prompt-only load addresses rows by index and count (the batch geometry, the
+    # resume position, infer's cache pass): a stream has neither, and reading it whole to provide
+    # them would hold the dataset in memory after all.
+    if dataset_config.streaming:
+        raise ValueError(
+            'streaming=True is not supported for a prompt-only load (infer, online RL, CHORD): the batch '
+            'geometry, the resume position and the infer cache pass address rows by index and need the row '
+            'count. Load the dataset without streaming (it is memory-mapped, not held in memory).')
     # The custom registrations must land before the path/type resolution below, exactly as
     # build_dataset does: a val/prompt path registered only in a --custom_dataset_info file
     # otherwise falls back to plain rows (its family preprocessor never runs).
@@ -457,7 +465,7 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
             shuffle=dataset_config.dataset_shuffle, **kwargs)
 
     if max_rows is not None and rows is not None:
-        rows = rows.take(max_rows) if dataset_config.streaming else rows.select(range(min(max_rows, len(rows))))
+        rows = rows.select(range(min(max_rows, len(rows))))
     return rows
 
 
@@ -515,7 +523,8 @@ def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: i
         shuffle=shuffle)
 
 
-def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: int, batch_size: int = 256,
+def build_prompt_dataloader(rows: Any, prompt_extras: Optional[Sequence[Dict[str, Any]]] = None, *,
+                            system: Optional[str] = None, seed: int, batch_size: int = 256,
                             shuffle: bool = True) -> Any:
     """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
 
@@ -523,9 +532,17 @@ def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: in
     and shaped by :func:`prompt_row` when it is drawn -- no encoding (the rollout encodes each prompt
     itself) and no prompt list built up front. ``shuffle=False`` preserves input order; otherwise the
     order follows the loader seed and epoch. The resume position is the loader's own (``get_state``).
+
+    ``prompt_extras`` (aligned with ``rows``) are per-row side columns merged into the row by position
+    (prompt columns top-level, the rest as packed ``user_data``); a caller that passes them gets the
+    merged rows built here up front.
     """
     if len(rows) == 0:
         raise ValueError('build_prompt_dataloader needs at least one prompt row.')
+    if prompt_extras is not None:
+        if len(prompt_extras) != len(rows):
+            raise ValueError(f'prompt_extras must align with rows ({len(rows)} rows), got {len(prompt_extras)}.')
+        rows = [{**row, **extra} for row, extra in zip(rows, prompt_extras)]
     return build_lazy_dataloader(
         rows, lambda row, return_length=False: prompt_row(row, system), seed=seed, shuffle=shuffle, batch_size=batch_size)
 
