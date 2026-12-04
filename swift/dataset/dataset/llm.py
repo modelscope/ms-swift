@@ -1035,9 +1035,10 @@ class OpenJevPreprocessor(ScoringPreprocessor):
             return target
 
         if isinstance(self.delegate, JevPreprocessor):
-            canonical = self.delegate.default_options(kind)
-            if canonical is not None:
-                return self._reorder_target(options, target, canonical)
+            # The delegate resolves score options to the record's own arity (3-6 levels), so the
+            # target is already aligned; only noul is rendered on the fixed [false, true] slots.
+            if kind == 'noul':
+                return self._reorder_target(options, target, self.delegate.default_options(kind))
             return target
 
         if isinstance(self.delegate, ClefPreprocessor):

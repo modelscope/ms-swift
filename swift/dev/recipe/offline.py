@@ -44,14 +44,8 @@ def build_offline_objects(
     remote = distributed_config.mode == "remote"
     if rl_config is None:
         Perf.initialize({})
-    if not remote or rl_config is not None:
-        initialize_supervised_twinkle(
-            distributed_config,
-            seed=train_config.seed,
-            full_determinism=train_config.full_determinism,
-            tf32=train_config.tf32,
-            auxiliary_groups=auxiliary_groups,
-        )
+    # Derive and validate first: process_configs is what sizes a ray run's DeviceGroup
+    # (nproc_per_node), and initialize_supervised_twinkle needs that width to declare it.
     process_and_validate(
         model_config,
         template_config,
@@ -67,6 +61,14 @@ def build_offline_objects(
         rl_config=rl_config,
         reward_config=configs.reward,
     )
+    if not remote or rl_config is not None:
+        initialize_supervised_twinkle(
+            distributed_config,
+            seed=train_config.seed,
+            full_determinism=train_config.full_determinism,
+            tf32=train_config.tf32,
+            auxiliary_groups=auxiliary_groups,
+        )
     task_type = model_config.task_type
     if (
         rl_config is None

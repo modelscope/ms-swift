@@ -113,7 +113,7 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
         return False
     loaded = head.load_pretrained(adapter_dir)
     if loaded:
-        from swift.utils import get_logger
+        from swift.dev.utils import get_logger
 
         get_logger().info(f"decision: loaded trained scoring_head from {adapter_dir}.")
     return loaded
@@ -616,7 +616,7 @@ class JevVerbalizerHead(ScoringHead):
                 f"Tokenizer cannot resolve verbalizer token for {text!r} "
                 f"(encodes to {len(ids)} tokens: {ids}) and has no unk_token_id."
             )
-        from swift.utils import get_logger
+        from swift.dev.utils import get_logger
 
         get_logger().warning(
             f"decision: verbalizer label {text!r} encodes to {len(ids)} tokens ({ids}); "
@@ -707,7 +707,7 @@ class StartLuxLetterHead(JevVerbalizerHead):
         if letters is None:
             if tokenizer is None:
                 raise ValueError(f"{head_file} has no letter_token_ids and no tokenizer was passed to resolve them.")
-            from swift.utils import get_logger
+            from swift.dev.utils import get_logger
 
             get_logger().warning(f"{head_file}: letter_token_ids missing; resolving A..Z from the tokenizer.")
             letters = []

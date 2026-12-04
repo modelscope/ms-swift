@@ -35,7 +35,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     resolve_generation_batch_size,
     resolve_rollout_max_steps,
     rollout_step_budget,
@@ -85,7 +85,7 @@ def main() -> None:
     num_samples = rl.rft_num_samples or rl.num_generations
     kept_per_prompt = rft_kept_per_prompt(rl, num_samples)  # best_of_n keeps 1; top_k / threshold more
 
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    prompt_rows = load_prompt_rows(configs.dataset)
     template, resource_plan, _ = initialize_rl_devices(
         configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
         group_requests=lambda: rft_group_requests(configs.reward),
@@ -96,12 +96,12 @@ def main() -> None:
     dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
     train_batch_size = train.per_device_train_batch_size * dp
     generation_batch_size = resolve_generation_batch_size(
-        rollout.generation_batch_size, num_prompts=len(prompts), num_generations=num_samples,
+        rollout.generation_batch_size, num_prompts=len(prompt_rows), num_generations=num_samples,
         num_iterations=1, train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
     max_steps = resolve_rollout_max_steps(
         train.max_steps,
         rollout_step_budget(
-            num_prompts=len(prompts), num_generations=kept_per_prompt, train_batch_size=train_batch_size,
+            num_prompts=len(prompt_rows), num_generations=kept_per_prompt, train_batch_size=train_batch_size,
             gradient_accumulation_steps=ga, num_train_epochs=rl.rft_iterations, num_iterations=1,
             generation_batch_size=generation_batch_size),
         recipe='rft-example')
@@ -115,7 +115,7 @@ def main() -> None:
     # Every round reads the whole prompt set in order. The selector owns the rejection rule AND the
     # round-level reward metric (train/total_reward: one value per round).
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=False, batch_size=generation_batch_size)
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=False, batch_size=generation_batch_size)
     selector = RFTSelector(
         num_generations=num_samples, rft_select=rl.rft_select,
         rft_threshold=rl.rft_threshold, rft_top_k=rl.rft_top_k,

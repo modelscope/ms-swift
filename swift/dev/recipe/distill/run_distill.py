@@ -3,7 +3,6 @@
 from __future__ import annotations
 import random
 import sys
-from itertools import count
 from typing import TYPE_CHECKING, Any, Callable, List, Optional
 
 from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
@@ -11,8 +10,9 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
     build_distill_driver,
-    distill_dataset_rows,
+    distill_encode_row,
     distill_group_requests,
+    distill_off_policy_rows,
     initialize_distill_cluster,
 )
 from swift.dev.recipe.distill.signal import teacher_signal
@@ -23,7 +23,7 @@ from swift.dev.recipe.utils import (
     RolloutStepState,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     restore_rollout_state,
     rollout_batch_geometry,
     rollout_component_states,
@@ -52,6 +52,10 @@ if TYPE_CHECKING:
     )
 
 logger = get_logger()
+
+#: The checkpoint's component key for the off-policy side of the mix: the ``lmbda`` draws taken so far
+#: and the position of the dataset blocks drawn (the loader's own ``get_state``).
+OFF_POLICY_STATE_KEY = "distill_off_policy"
 
 
 def train_distill_rows(
@@ -92,6 +96,7 @@ def train_distill_rows(
         signal = teacher_signal(cluster, update, use_student)
         # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
+        state.publish_state()
         state.handler.on_step_begin()
         cluster.model.forward_backward(
             inputs=copy_inputs(update), gradient_accumulation_steps=1, micro_batch_size=micro_batch_size, **signal
@@ -148,20 +153,22 @@ def run_distill(
     signal = DISTILL_SIGNALS[rl_config.rl_type]
     if not 0.0 <= rl_config.lmbda <= 1.0:
         raise ValueError(f"distillation lmbda must be in [0, 1], got {rl_config.lmbda}.")
-    # segment 1: prompts (the resource estimator reads the prompt lengths off the raw rows).
-    raw_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config, system=template_config.system)
+    # segment 1: prompts (the resource estimator reads the prompt lengths off the loaded rows).
+    raw_rows = load_prompt_rows(dataset_config)
     # segment 2: devices (configs + template + twinkle + perf; an estimate rewrites the parallel sizes).
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
         configs, output_dir=output_dir, prompt_rows=raw_rows, group_requests=lambda: distill_group_requests(rl_config)
     )
-    dataset_rows = distill_dataset_rows(template, raw_rows)
-    if rl_config.lmbda < 1.0 and not dataset_rows:
+    # The OFF-POLICY rows: the dataset rows that carry their own assistant completion. They stay the
+    # loaded dataset (a filtered view); an off-policy block encodes its rows as it draws them.
+    off_policy_rows = distill_off_policy_rows(raw_rows)
+    if rl_config.lmbda < 1.0 and not len(off_policy_rows):
         raise ValueError(
             f"{rl_config.rl_type} with lmbda < 1 distils some rounds on the dataset's own "
             "completions, but no dataset row carries an assistant completion. Add "
             "completions, or set lmbda=1 for purely on-policy distillation."
         )
-    if rl_config.rl_type == "opsd" and not any((extra or {}).get("teacher_prompt") for extra in prompt_extras):
+    if rl_config.rl_type == "opsd" and "teacher_prompt" not in getattr(raw_rows, "column_names", ()):
         # Without a privileged teacher view the distillation signal would be identically zero.
         raise ValueError(
             "OPSD requires a per-sample `teacher_prompt` dataset column carrying the "
@@ -173,7 +180,7 @@ def run_distill(
     geometry = rollout_batch_geometry(
         configs,
         resource_plan=resource_plan,
-        num_prompts=len(prompts),
+        num_prompts=len(raw_rows),
         num_generations=rl_config.num_generations,
         num_iterations=1,
         recipe="run_distill",
@@ -192,12 +199,12 @@ def run_distill(
         auxiliary_meshes=auxiliary_meshes,
     )
     # segment 4: dataloader + the dissolved step cadence + the save closure.
-    from swift.dev.builder import build_prompt_dataloader
+    from swift.dev.builder import build_lazy_dataloader, build_prompt_dataloader
     from swift.dev.builder.optimizer import resolve_max_grad_norm
 
     dataloader = build_prompt_dataloader(
-        prompts,
-        prompt_extras,
+        raw_rows,
+        system=template_config.system,
         seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
@@ -223,12 +230,27 @@ def run_distill(
 
     # Same contract as the policy recipes: the driver's own state is what a resume hands back,
     # with the rows of the delivery in training the checkpoint already covers.
+    # The off-policy stream position is this recipe's own (the driver only tracks the on-policy
+    # stream), so it is saved beside the rollout state and restored before the loop resumes.
+    off_policy = build_lazy_dataloader(
+        off_policy_rows, distill_encode_row(template), seed=dataset_config.data_seed,
+        shuffle=dataset_config.train_dataloader_shuffle)
+    # The lmbda draw sequence: block ``d`` draws from ``Random(seed + d)``, so the count replays it.
+    draws = 0
+    # The driver tracks the on-policy stream only, and its last delivery stays unacknowledged until
+    # the next pull: a checkpoint taken inside an off-policy block must not describe that delivery
+    # -- trained in full already -- as partly trained, or the resume trains its tail rows twice.
+    training_driver_batch = False
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
         output_dir=output_dir,
-        component_states=lambda: rollout_component_states(
-            driver, cluster.engine, trained_rows=geometry.trained_rows(state.global_step),
-            final_driver_state=state.final_driver_state),
+        component_states=lambda: {
+            **rollout_component_states(
+                driver, cluster.engine,
+                trained_rows=geometry.trained_rows(state.global_step) if training_driver_batch else batch_size,
+                final_driver_state=state.final_driver_state),
+            OFF_POLICY_STATE_KEY: {"draws": draws, "loader": off_policy.get_state()},
+        },
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
     ckpts.snapshot_initial_adapter()
@@ -246,6 +268,9 @@ def run_distill(
         # The weight manager's saved version is back before the first publication; the driver's own
         # state waits for fit_rollout, which applies it once the restored weights are published.
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
+        off_policy_state = progress.component_states.get(OFF_POLICY_STATE_KEY) or {}
+        draws = int(off_policy_state.get("draws") or 0)
+        off_policy.load_state(off_policy_state.get("loader"))
     # The driver is built after the resume, so it starts from the restored run.
     from swift.dev.recipe.utils import resolve_driver_batch_budget
     driver = build_distill_driver(
@@ -256,7 +281,8 @@ def run_distill(
         num_train_epochs=num_train_epochs,
         max_steps=resolve_driver_batch_budget(
             max_steps, geometry.steps_per_batch,
-            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step,
+            batch_size=batch_size),
     )
     from twinkle.perf import Perf
 
@@ -278,24 +304,28 @@ def run_distill(
     # supervised CE term). The draws before each on-policy block run first, so the weight sync --
     # which, colocated, hands the devices to the sampler -- happens only right before the driver is
     # asked for a batch.
-    seed, draws, dataset_offset = configs.train.seed, count(), 0
-
     def train_off_policy() -> bool:
         """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
-        nonlocal dataset_offset
+        nonlocal draws
         while not (state.reached_max() or state.should_stop()):
-            if random.Random(seed + next(draws)).random() < rl_config.lmbda:
+            student_block = random.Random(configs.train.seed + draws).random() < rl_config.lmbda
+            draws += 1
+            if student_block:
                 return True
-            rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(batch_size)]
-            dataset_offset = (dataset_offset + batch_size) % len(dataset_rows)
+            rows = off_policy.next_batch(batch_size)
             train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=ckpts.save)
         return False
 
     def train_batch(batch, batch_facts):
-        lengths = [
-            p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
-        ]
-        train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+        nonlocal training_driver_batch
+        training_driver_batch = True
+        try:
+            lengths = [
+                p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
+            ]
+            train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+        finally:
+            training_driver_batch = False
 
     state.handler.on_train_begin()
     try:

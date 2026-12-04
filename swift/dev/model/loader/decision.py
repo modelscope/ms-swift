@@ -4,6 +4,7 @@
 from __future__ import annotations
 import os
 from functools import wraps
+from types import MethodType
 from typing import Any, Dict, Optional, Tuple
 
 import json
@@ -39,7 +40,6 @@ from swift.dev.model.decision_head import (
     maybe_load_trained_scoring_head,
     resolve_h2o_two_way,
 )
-from swift.model.patcher import patch_module_forward  # v5's own patcher lacks get_original_forward
 from .base import ModelArch, ModelLoader, register_model
 from .qwen import Qwen3_5Loader
 
@@ -92,10 +92,27 @@ _register_thx02_autoconfig()
 
 
 def get_original_forward(module):
-    """The module's pre-patch forward (ported from the ms-swift patcher)."""
+    """The module's pre-patch forward."""
     if hasattr(module, "_old_forward"):  # device_map + decision
         return module._old_forward
     return module.forward
+
+
+def patch_module_forward(module, new_forward):
+    """Replace ``module.forward`` with ``new_forward`` bound to the module, once per module.
+
+    A module loaded with ``device_map`` keeps its callable under ``_old_forward`` (hooks dispatch
+    through ``forward``), so the replacement goes there; every other module has its ``forward``
+    replaced. ``get_original_forward`` reads whichever this function left in place.
+    """
+    if getattr(module, "_patched", False):
+        return
+    module._patched = True
+    new_forward_bound = MethodType(new_forward, module)
+    if hasattr(module, "_old_forward"):
+        module._old_forward = new_forward_bound
+    else:
+        module.forward = new_forward_bound
 
 
 def _tokenizer_of(processor) -> Any:

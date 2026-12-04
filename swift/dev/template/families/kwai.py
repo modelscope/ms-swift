@@ -9,7 +9,9 @@ from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import register_template
-from ..runtime import is_deepspeed_zero3_enabled, to_device
+from twinkle.utils import to_device
+
+from ..runtime import is_deepspeed_zero3_enabled
 from ..utils import Context, Word, findall
 from .utils import ChatmlTemplateMeta
 

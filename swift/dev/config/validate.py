@@ -131,6 +131,7 @@ def validate_configs(
     _check_save_total_limit(checkpoint_config, is_megatron)
     _check_logging(logging_config)
     _check_rl_ref_model(tuner_config, rl_config)
+    _check_rl_ref_parallel_spec(tuner_config, rl_config)
     _check_rl_advanced(train_config, rl_config, reward_config, rollout_config, distributed_config, model_config)
     _check_online_rl_val_dataset(dataset_config, rl_config)
     _check_grpo_truncation_strategy(template_config, rl_config)
@@ -288,7 +289,8 @@ def _check_remote_mode(
     # the frozen model into a LOCAL ray actor. Either way the knob does not do what it says.
     auxiliary_layouts = [
         (f"rl_config.{name}", getattr(rl_config, name, None))
-        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec")
+        # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
+        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec", "critic_parallel_spec")
     ] + [(f"reward_config.{name}", getattr(reward_config, name, None))
          for name in ("orm_parallel_spec", "prm_parallel_spec")]
     spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)
@@ -2614,6 +2616,13 @@ def _check_attn_dtype_support(model_config: 'ModelConfig', is_megatron: bool) ->
     architecture (``ModelLoader.unsupported_attn_dtypes``); validation reads it before anything
     loads, so the run fails at start-up with the fix in the message instead of NaNs mid-training.
     Only the transformers backend: Megatron has its own attention stack.
+
+    TODO: the declaration has no environment dimension. The same sdpa + bf16 backward NaN was seen on
+    Qwen2.5 in a torch 2.14.1 / transformers 5.19 environment (results/R/DESIGN-1203/FINDING_f5s4_nan.md)
+    while torch 2.13.0 trains it cleanly, so qwen2_5 cannot be declared broken outright. Once that
+    environment difference is isolated to one package version, add a warn-only tier keyed on it
+    (start-up warning for the combination); independently, a non-finite loss / grad_norm should fail
+    the step instead of letting the run finish with EXIT=0.
     """
     if is_megatron or not model_config.model:
         return
@@ -3329,6 +3338,54 @@ def _check_save_total_limit(checkpoint_config: Optional["CheckpointConfig"], is_
     if checkpoint_config.save_total_limit < 2:
         raise ValueError(
             "CheckpointConfig.save_total_limit must be >= 2 on the Megatron backend, matching the legacy CLI."
+        )
+
+
+def _check_rl_ref_parallel_spec(
+    tuner_config: Optional["TunerConfig"], rl_config: Optional["RLConfig"]
+) -> None:
+    """Reject --ref_parallel_spec where no separate reference device group is planned.
+
+    The refusal half of recipe.policy.assembly.policy_group_requests: the layout is read only for a
+    policy recipe that builds a reference model of its own. A LoRA reference is the adapter-disabled
+    policy, --sync_ref_model sizes its reference by --reference_parallel_spec, and a run without a
+    critic or KL term builds no reference at all. Anywhere else the value would be dropped without
+    a word.
+    """
+    if rl_config is None or rl_config.ref_parallel_spec is None:
+        return
+    # The critic predicate reads the estimator's default (gae for ppo), as the recipe does.
+    from .process import normalize_advantage_estimator
+
+    normalize_advantage_estimator(rl_config)
+    rl_type = getattr(rl_config, "rl_type", None)
+    value = f"RLConfig.ref_parallel_spec={rl_config.ref_parallel_spec!r}"
+    if rl_type not in POLICY_RL_TYPES:
+        raise ValueError(
+            f"{value} is not read by rl_type={rl_type!r}: only the policy recipes "
+            f"({sorted(POLICY_RL_TYPES)}) plan a reference device group with a layout; the other "
+            "recipes build their reference (if any) without one. Remove it."
+        )
+    if rl_config.sync_ref_model:
+        raise ValueError(
+            f"{value} would be ignored under sync_ref_model: the synced reference is sized by "
+            "--reference_parallel_spec (None inherits parallel_spec). Remove --ref_parallel_spec."
+        )
+    if has_adapter(tuner_config) and not rl_config.ref_adapters:
+        raise ValueError(
+            f"{value} would be ignored: a LoRA reference is the policy model with its adapter disabled, "
+            "which has no device group of its own. Remove --ref_parallel_spec, or give the reference "
+            "its own model with --ref_adapters."
+        )
+    # beta=None is not yet derived here and every policy default is nonzero: only an explicit 0
+    # switches the KL term off.
+    critic = rl_config.advantage_estimator == "gae"
+    kl_term = rl_config.beta != 0 and rl_config.calculate_KL is not False
+    if not (critic or kl_term):
+        raise ValueError(
+            f"{value} would be ignored: without a critic and with the KL term switched off "
+            "(beta=0 or calculate_KL=False) this run builds no reference model, so no reference "
+            "device group exists. Remove it."
         )
 
 

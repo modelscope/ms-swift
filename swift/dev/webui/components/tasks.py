@@ -253,7 +253,6 @@ class HubPushTask(TaskComponent):
     type = 'hub_push'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        from swift.hub.hub import get_hub
         artifact = inputs.get('model') or {}
         folder = artifact.get('path') if isinstance(artifact, dict) else None
         if not folder:
@@ -275,8 +274,15 @@ class HubPushTask(TaskComponent):
             raise ComponentError(
                 f'{self.node_id}: no push credential: token_env {token_env or "(unset)"} resolves to no token; '
                 'export the named environment variable before pushing')
-        get_hub(use_hf).push_to_hub(
-            repo_id, folder,
+        from twinkle.hub import HubOperation
+
+        # The same channel `swift export --push_to_hub` uses (recipe/export/hub.py): the repo id
+        # prefix selects the hub; the legacy `swift.hub` layer is not imported here.
+        if use_hf and not repo_id.startswith(('hf://', 'ms://')):
+            repo_id = f'hf://{repo_id}'
+        HubOperation.push_to_hub(
+            repo_id,
+            folder,
             commit_message=str(self.params.get('commit_message') or '') or None,
             private=bool(self.params.get('private', True)),
             revision=str(self.params.get('revision', 'main') or 'main'),

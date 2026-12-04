@@ -6,7 +6,7 @@ import dataclasses
 import math
 import os
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, List, Optional, Sequence, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -205,9 +205,10 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             if auto_model_cls is not None:
                 model_cls = auto_model_cls
             elif info.task_type in ("seq_cls", "reranker"):
-                from transformers import AutoModelForSequenceClassification
+                model_cls_name, _ = _seq_cls_model_cls(config, loader)
+                import transformers
 
-                model_cls = AutoModelForSequenceClassification
+                model_cls = getattr(transformers, model_cls_name, None) or loader.resolve_model_cls(config)
             elif loader is not None:
                 # config rides along so two-layout families (JEV's text-only Qwen3.5) resolve
                 # the layout-correct class for this weightless dummy build.
@@ -762,6 +763,26 @@ def frozen_auxiliary_distributed_config(
     )
 
 
+def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
+    """The class a seq_cls / reranker checkpoint builds with, by name, and whether it is the
+    checkpoint's own (remote-code) class.
+
+    A remote-code reward checkpoint (Qwen2.5-Math-PRM, internlm2-reward) maps only AutoModel in its
+    auto_map and brings its own head, so the forced seq-cls auto class cannot resolve it and
+    from_pretrained raises "Unrecognized configuration class" (defect123). Honor the family loader's
+    declared class when it resolves the config's auto_map instead; the caller then loads with
+    trust_remote_code. One owner for the training build and ``load_model_processor`` (merge /
+    quantize / convert / inspection), which pick the class separately.
+    """
+    model_cls_name = "AutoModelForSequenceClassification"
+    auto_map = getattr(config, "auto_map", None)
+    if model_loader is not None and auto_map and model_cls_name not in auto_map:
+        loader_cls = model_loader.resolve_model_cls(config)
+        if getattr(loader_cls, "__name__", "") in auto_map:
+            return loader_cls.__name__, True
+    return model_cls_name, False
+
+
 def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_loader=None) -> None:
     """Route a seq_cls/reranker model to a num_labels-wide SequenceClassification head.
 
@@ -798,18 +819,9 @@ def _apply_seq_cls_head(kwargs: dict, model_config: ModelConfig, config, model_l
         text_config = getattr(config, "text_config", None)
         if text_config is not None:
             text_config.pad_token_id = config.pad_token_id
-    model_cls_name = "AutoModelForSequenceClassification"
-    # A remote-code reward checkpoint (Qwen2.5-Math-PRM, internlm2-reward) maps only AutoModel in its
-    # auto_map and brings its own head, so the forced seq-cls auto class cannot resolve it and
-    # from_pretrained raises "Unrecognized configuration class" (defect123). Honor the family loader's
-    # declared class when it resolves the config's auto_map instead, and pass trust_remote_code so the
-    # worker-side from_pretrained resolves the checkpoint's own class.
-    auto_map = getattr(config, "auto_map", None)
-    if model_loader is not None and auto_map and model_cls_name not in auto_map:
-        loader_cls = model_loader.resolve_model_cls(config)
-        if getattr(loader_cls, "__name__", "") in auto_map:
-            model_cls_name = loader_cls.__name__
-            kwargs["trust_remote_code"] = True
+    model_cls_name, remote_code = _seq_cls_model_cls(config, model_loader)
+    if remote_code:
+        kwargs["trust_remote_code"] = True
     kwargs["model_cls"] = model_cls_name
     kwargs["config"] = config
 

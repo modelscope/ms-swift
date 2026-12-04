@@ -219,5 +219,5 @@ def preference_log_line(record: dict, loss: float) -> str:
         parts.append(f'rewards/accuracies={accuracies:.1f}%')
     gn = record.get('grad_norm')
     if gn is not None:
-        parts.append(f'grad_norm={gn:.4f}')
+        parts.append(f'grad_norm={gn:.6g}')
     return '  '.join(parts)

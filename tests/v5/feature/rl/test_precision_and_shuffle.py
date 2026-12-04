@@ -41,11 +41,12 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
 
-        prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
+        prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]
+        rows = [{**row, **extra} for row, extra in zip(prompts, extras)]
 
         def loader(shuffle):
-            return build_prompt_dataloader(prompts, extras, seed=42, batch_size=4, shuffle=shuffle)
+            return build_prompt_dataloader(rows, seed=42, batch_size=4, shuffle=shuffle)
 
         def read(dl):
             batches = list(dl)
@@ -77,11 +78,12 @@ class PrecisionAndShuffleTests(unittest.TestCase):
         from swift.dev.builder.dataset import build_prompt_dataloader
         from twinkle.data_format import user_data_get
 
-        prompts = [[{'role': 'user', 'content': str(i)}] for i in range(17)]
+        prompts = [{'messages': [{'role': 'user', 'content': str(i)}]} for i in range(17)]
         extras = [{'id': i} for i in range(17)]
+        rows = [{**row, **extra} for row, extra in zip(prompts, extras)]
 
         def order(seed):
-            dl = build_prompt_dataloader(prompts, extras, seed=seed, batch_size=4, shuffle=True)
+            dl = build_prompt_dataloader(rows, seed=seed, batch_size=4, shuffle=True)
             # 6d82dd8ac: extras packed into user_data; read the decoded id (cf F12 / the ordering test).
             return [user_data_get(row['user_data'], 'id') for batch in dl for row in batch]
 

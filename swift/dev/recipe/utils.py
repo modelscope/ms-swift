@@ -713,7 +713,9 @@ def _log_line(record: dict, loss: float) -> str:
             return str(value)
 
     gn = record.get("grad_norm")
-    gn_str = f"  grad_norm={_fmt(gn)}" if gn is not None else ""
+    # The tracker hands over the metric's own string; reformatting it with .4f rounded a small
+    # nonzero norm (already printed in scientific notation by the metric) back to 0.0000.
+    gn_str = f"  grad_norm={_fmt(gn, '.6g')}" if gn is not None else ""
     # TrainMetric names single-group lr 'learning rate' and multi-group 'learning rate(param group N)'
     # (LoRA runs have several optimizer groups); the head line shows the first group's lr.
     lr = record.get("learning rate")
@@ -1504,7 +1506,8 @@ def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: s
 
 
 def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
-                                resume_driver_state: Optional[dict], global_step: int) -> int:
+                                resume_driver_state: Optional[dict], global_step: int,
+                                batch_size: int) -> int:
     """The StreamingDriver's budget in handed batches, resume-aware.
 
     A checkpoint taken inside a delivered batch records that batch as handed while the trainer has
@@ -1513,11 +1516,23 @@ def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
     handed PLUS the batches the remaining steps still need -- otherwise ``handed >=
     ceil(max_steps / steps_per_batch)`` holds at restore and the run resumes into zero updates with
     a clean exit.
+
+    The replayed delivery is one of those batches, and it only carries the rows the checkpoint had
+    not trained (``replay_skip_rows``), which cover part of the remaining updates by itself: the
+    replayed delivery is counted once and only the updates beyond its rows ask for further
+    deliveries. ``batch_size`` is the number of rows one delivery carries.
     """
     if resume_driver_state is None:
         return math.ceil(max_steps / steps_per_batch)
-    handed = int(resume_driver_state.get('handed') or 0)
+    handed = max(0, int(resume_driver_state.get('handed') or 0))
     remaining = max(0, max_steps - global_step)
+    skip = int(resume_driver_state.get('replay_skip_rows') or 0)
+    if 0 < skip < batch_size:
+        rows_per_step = batch_size // steps_per_batch
+        # The rows the replay still holds cover this many updates (a multiple of rows_per_step).
+        replayed_steps = steps_per_batch - skip // max(rows_per_step, 1)
+        handed += 1
+        remaining = max(0, remaining - replayed_steps)
     return handed + math.ceil(remaining / steps_per_batch)
 
 
@@ -1621,6 +1636,7 @@ def initialize_rl_devices(
         tuner_config,
         rl_config,
         rollout_config=rollout_config,
+        reward_config=reward_config,
         quantize_config=quantize_config,
         plugin_config=None,
     )
@@ -1961,23 +1977,37 @@ def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[
     return [{"role": "system", "content": system}] + [m for m in messages if m.get("role") != "system"]
 
 
-def prompt_rows_from_dataset(
-    dataset_config: "DatasetConfig", system: Optional[str] = None
-) -> Tuple[List[Dict[str, Any]], List[List[dict]], List[Dict[str, Any]]]:
-    """Load prompt rows, the prompt message views, and the non-message columns for the rollout.
+def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
+    """The online-RL prompt rows as the loaded dataset (arrow-backed), never a Python list.
 
-    Returns ``(rows, prompts, extras)``: ``rows`` is the raw loaded rows (the resource estimator
-    reads the prompt lengths from them), ``prompts`` the message lists with any trailing assistant
-    turn stripped, ``extras`` everything else (solution/target/teacher_prompt/...) keyed per prompt.
-
-    ``system`` (``TemplateConfig.system``) is written into the messages of both ``rows`` and
-    ``prompts``, so a prompt carries its system turn itself whichever sampler or template encodes it.
+    The resource estimator samples prompt lengths from it by index and the prompt dataloader
+    (:func:`swift.dev.builder.build_prompt_dataloader`) reads each row when it is drawn, so a
+    dataset of any size costs no heap; ``load_prompt_only_rows`` refuses ``streaming=True`` (a stream has no
+    row count for the batch geometry or the resume position).
     """
     from swift.dev.builder import load_prompt_only_rows
 
     rows = load_prompt_only_rows(dataset_config, None, split_dataset_ratio=0.0)
-    if not rows:
+    if not len(rows):
         raise ValueError("online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.")
+    return rows
+
+
+def prompt_rows_from_dataset(
+    dataset_config: "DatasetConfig", system: Optional[str] = None
+) -> Tuple[Any, List[List[dict]], List[Dict[str, Any]]]:
+    """The loaded prompt rows with their prompt message views and non-message columns.
+
+    Returns ``(rows, prompts, extras)``: ``rows`` is the loaded dataset (see :func:`load_prompt_rows`),
+    ``prompts`` the message lists with any trailing assistant turn stripped, ``extras`` everything
+    else (solution/target/teacher_prompt/...) keyed per prompt. ``prompts`` / ``extras`` ARE Python
+    lists, one entry per row -- for a UI that indexes them; a training loop reads ``rows`` through a
+    dataloader instead.
+
+    ``system`` (``TemplateConfig.system``) is written into the messages of ``prompts``, so a prompt
+    carries its system turn itself whichever sampler or template encodes it.
+    """
+    rows = load_prompt_rows(dataset_config)
     prompts: List[List[dict]] = []
     extras: List[Dict[str, Any]] = []
     for row in rows:
@@ -1985,7 +2015,6 @@ def prompt_rows_from_dataset(
         if not messages:
             continue
         messages = _messages_under_system(list(messages), system)
-        row["messages"] = messages
         if messages[-1].get("role") == "assistant":
             messages = messages[:-1]
         prompts.append(list(messages))
@@ -2108,6 +2137,7 @@ def process_and_validate(
         tuner_config,
         rl_config,
         rollout_config=None,
+        reward_config=reward_config,
         quantize_config=quantize_config,
         plugin_config=None,
     )

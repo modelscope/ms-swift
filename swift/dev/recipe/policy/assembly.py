@@ -165,6 +165,17 @@ def build_critic(
         value_dist = copy.copy(configs.distributed)
         value_dist.nproc_per_node = critic_world
         value_dist.parallel_spec = rl.critic_parallel_spec or f"dp{critic_world}"
+        # The per-axis knobs still describe the POLICY; readers other than the mesh builder (the
+        # processor's padding width, DeepSpeed's batch size) consult them, so spell the critic's
+        # layout there too instead of letting the policy's sizes leak into the critic.
+        from twinkle import DeviceMesh
+
+        axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
+        value_dist.tensor_model_parallel_size = axes.get("tp_size", 1)
+        value_dist.pipeline_model_parallel_size = axes.get("pp_size", 1)
+        value_dist.context_parallel_size = axes.get("cp_size", 1)
+        value_dist.expert_model_parallel_size = axes.get("ep_size", 1)
+        value_dist.sequence_parallel = bool(axes.get("sequence_parallel", False))
         value = build_model(
             value_config,
             value_dist,

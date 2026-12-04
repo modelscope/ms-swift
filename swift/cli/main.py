@@ -95,7 +95,8 @@ def _training_defaults_to_ray(argv: List[str]) -> bool:
     NPROC_PER_NODE/NNODES env must NOT relaunch them under torch.distributed.run -- each torchrun
     child would otherwise start its own Ray driver. Only an explicit --mode local keeps the
     relaunch; the megatron backend is a ray default as well (each rank actor builds its own
-    torch.distributed process group).
+    torch.distributed process group). dev infer is the same: its ray group width comes from
+    nproc_per_node (which reads NPROC_PER_NODE), so the env sizes the group instead of relaunching.
     """
     for index, arg in enumerate(argv):
         value = argv[index + 1] if index + 1 < len(argv) else None
@@ -187,7 +188,7 @@ def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool =
         distributed_methods = distributed_methods | {'export'}
     if (torchrun_args is None or _requests_remote_mode(argv)
             or (not is_megatron and method_name not in distributed_methods)
-            or (is_dev_route and not is_megatron and method_name in {'pt', 'sft', 'rl', 'rlhf'}
+            or (is_dev_route and not is_megatron and method_name in {'pt', 'sft', 'rl', 'rlhf', 'infer'}
                 and _training_defaults_to_ray(argv))):
         args = [python_cmd, '-m', route, *argv] if is_dev_route else [python_cmd, file_path, *argv]
     elif is_dev_route:

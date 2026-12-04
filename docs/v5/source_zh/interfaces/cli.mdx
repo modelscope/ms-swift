@@ -959,7 +959,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - CUDA_VISIBLE_DEVICES: 控制使用哪些GPU卡，默认使用所有卡。
 - ASCEND_RT_VISIBLE_DEVICES: 控制使用哪些NPU卡，只对昇腾卡生效，默认使用所有卡。
-- NPROC_PER_NODE: 单机进程数。infer/export 以及 `--mode local` 或 megatron 后端的训练命令，在设置 NPROC_PER_NODE 或 NNODES 后会以 torchrun 重新启动；pt/sft/rl 默认 ray 模式，不由该变量触发重启，remote 模式同样不重启。默认为1。
+- NPROC_PER_NODE: 单机进程数。infer/export 以及 `--mode local` 或 megatron 后端 的训练命令，在设置 NPROC_PER_NODE 或 NNODES 后会以 torchrun 重新启动；pt/sft/rl 默认 ray 模式，不由该变量触发重启，remote 模式同样不重启。默认为1。
 - NNODES: 多机训练的节点数。
 - NODE_RANK: 多机训练中当前节点的编号。
 - MASTER_ADDR: 多机训练的主节点地址。

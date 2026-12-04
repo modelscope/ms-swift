@@ -145,7 +145,7 @@ class StoreWriter:
 
     def __init__(self, output_path: Optional[str], store_format: str, *,
                  store_fields: Optional[Sequence[str]] = None, checkpoint: bool = False,
-                 resume: bool = False):
+                 resume: bool = False, override: bool = False):
         self._kind = store_writer_kind(output_path, store_format, checkpoint=checkpoint)
         if self._kind == 'batch' and resume:
             raise ValueError(
@@ -156,6 +156,9 @@ class StoreWriter:
         self._fields = store_fields
         self._output_path = output_path
         self._storage = STORAGE_MAPPING[store_format]()
+        # Truncate on the writing rank's first write, not here: every rank constructs a writer.
+        self._truncate = (self._kind == 'incremental' and override and bool(output_path)
+                          and os.path.exists(output_path))
         if self._kind == 'checkpoint':
             output_dir = os.path.dirname(output_path) or 'output'
             os.makedirs(output_dir, exist_ok=True)
@@ -181,8 +184,10 @@ class StoreWriter:
             rows = _gather_rows(rows)
             if rows is None:
                 return  # not the writing rank
-            # Always append: the file's existence at run start already meant "continue it", and on a
-            # fresh path 'a' and 'w' create identically -- so no first-write mode juggling is needed.
+            if self._truncate:
+                open(self._output_path, 'w', encoding='utf-8').close()
+                self._truncate = False
+            # Append by default (an existing result_path is continued); override_exist_file truncates.
             self._storage.append(_filter_fields(rows, self._fields), self._output_path)
             logger.info(f'flushed {len(rows)} rows to {self._output_path}')
         elif self._kind == 'checkpoint':
@@ -208,15 +213,16 @@ class StoreWriter:
 
 def open_store_writer(output_path: Optional[str], store_format: str, *,
                       store_fields: Optional[Sequence[str]] = None, checkpoint: bool = False,
-                      resume: bool = False) -> StoreWriter:
+                      resume: bool = False, override: bool = False) -> StoreWriter:
     """The writer for this run, chosen from the format capability and the run-level policy.
 
     ``checkpoint`` marks a run that wants crash protection ('dpo' or resume); a non-incremental
     format answers 'batch' and the one-write-at-the-end degradation is the caller's to warn about --
     except for ``resume``, which cannot be honoured at all and is refused here.
+    ``override`` truncates an existing incremental output instead of appending to it.
     """
     return StoreWriter(output_path, store_format, store_fields=store_fields, checkpoint=checkpoint,
-                       resume=resume)
+                       resume=resume, override=override)
 
 
 def store_output_complete(output_path: str) -> bool:

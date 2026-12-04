@@ -39,7 +39,7 @@ from swift.dev.recipe.utils import (
     close_driver_preserving_error,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     rollout_batch_geometry,
 )
 from swift.dev.utils.scoring import copy_inputs
@@ -85,13 +85,13 @@ def main() -> None:
     normalize_rl_type(rl)  # the estimator default: ppo -> gae, which is what builds the critic
     ga, repeats = train.gradient_accumulation_steps, policy_replay_count(rl)
 
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    prompt_rows = load_prompt_rows(configs.dataset)
     template, resource_plan, meshes = initialize_rl_devices(
         configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
         group_requests=lambda: policy_group_requests(configs),
     )
     geometry = rollout_batch_geometry(
-        configs, resource_plan=resource_plan, num_prompts=len(prompts),
+        configs, resource_plan=resource_plan, num_prompts=len(prompt_rows),
         num_generations=rl.num_generations, num_iterations=repeats, recipe='ppo-example',
     )
     train_batch_size = geometry.train_batch_size
@@ -107,7 +107,7 @@ def main() -> None:
     assert critic is not None, 'the gae estimator builds the critic'
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(

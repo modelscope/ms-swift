@@ -30,7 +30,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import json
 
-from swift.dataset.preprocessor.core import RowPreprocessor
+from .base import Preprocessor
 from swift.dev.utils import get_logger
 
 logger = get_logger()
@@ -174,7 +174,7 @@ def augment_decision_row(  # noqa: C901
     return state, questions
 
 
-class ScoringPreprocessor(RowPreprocessor):
+class ScoringPreprocessor(Preprocessor):
     # The augmentation channel this preprocessor consumes; the loader binds the run's
     # ``{'decision': DecisionAugmentConfig}`` entry via ``bind_augment`` (see Preprocessor).
     augment_channel = "decision"
@@ -215,10 +215,6 @@ class ScoringPreprocessor(RowPreprocessor):
         "ordinal": "score",
         "likert": "score",
     }
-
-    def __init__(self, **kwargs) -> None:
-        kwargs.pop("seed", None)
-        super().__init__(**kwargs)
 
     def bind_augment(self, config: DecisionAugmentConfig, seed: int) -> None:
         """Store the run-level augmentation config and the dataset seed backing the per-row RNGs"""
@@ -407,7 +403,7 @@ class JevPreprocessor(ScoringPreprocessor):
     KIND_KEYS = ("kind", "type", "question_type")
     QUESTION_KEYS = ("question", "prompt", "query")
     OPTION_KEYS = ("options", "opts", "choices")
-    STATE_KEYS = ("state", "context", "passage", "text")
+    STATE_KEYS = ("state", "context", "passage", "text", "state_json")
     GOLD_KEYS = ("target_probs", "target", "probs", "dist", "distribution", "gold", "label", "answer")
     # Optional: a record that already packs a list of question dicts under one column.
     QUESTIONS_KEYS = ("questions",)
@@ -417,13 +413,50 @@ class JevPreprocessor(ScoringPreprocessor):
     fan_out = True
 
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
-        canonical = self.default_options(question["kind"])
-        if canonical is not None:
-            return canonical
-        return super()._resolve_options(question)
+        """Resolve the option lines the way the JEV readout consumes them.
+
+        The head reads the first ``n_options`` verbalizer slots of the question's kind, so the option
+        list must keep the record's arity for the target distribution to line up with the slots:
+        ``noul`` always maps onto the two ``['false', 'true']`` tokens; ``score`` keeps the record's
+        ordered level descriptions (the published Open-Jev corpus carries 3 to 6) and only defaults
+        to ``['0'..'5']`` when the record carries none; ``choice`` consumes the caller options.
+        """
+        kind = question["kind"]
+        options = question.get("options")
+        if kind == "noul":
+            return self.default_options(kind)
+        if kind == "score" and not options:
+            return self.default_options(kind)
+        resolved = super()._resolve_options(question)
+        max_slots = len(self.default_options(kind) or [])
+        if max_slots and len(resolved) > max_slots:
+            raise ValueError(
+                f"JEV {kind} supports at most {max_slots} ordered levels, got {len(resolved)}: {resolved}")
+        return resolved
+
+    @staticmethod
+    def _decode_state(raw: Any) -> Any:
+        """``state_json`` is a JSON encoding of the original state: decode it back (string or object)."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+
+    @staticmethod
+    def _state_to_text(state: Any) -> str:
+        """JEV renders the state verbatim: a string as-is, a structured value as compact JSON. The base
+        class flattens a dict to its string values, which drops the structure JEV was trained to read."""
+        if isinstance(state, str):
+            return state
+        if state is None:
+            return ""
+        return json.dumps(state, ensure_ascii=False)
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default="")
+        raw_state = self._first(row, self.STATE_KEYS, default=None)
+        state = self._decode_state(raw_state) if raw_state is not None else ""
         return state, self._parse_questions(row)
 
     def _parse_questions(self, row: Dict[str, Any]) -> List[Dict[str, Any]]:

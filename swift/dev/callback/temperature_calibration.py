@@ -479,7 +479,6 @@ class TemperatureCalibrationCallback(TrainCallback):
                 raise ValueError(f'Decision calibration collection failed: {error}')
             return collected
         rank = torch.distributed.get_rank()
-        world_size = torch.distributed.get_world_size()
         mesh = self._model.device_mesh
         # TP/CP/PP peers saw the same records. The mesh selects one last-PP representative
         # per data rank, exactly as the Ray forward collector does.
@@ -493,8 +492,11 @@ class TemperatureCalibrationCallback(TrainCallback):
                 "mask": d["mask"].detach().cpu().tolist(),
                 "record_ids": [int(rid) + rank * 1_000_000_000 for rid in d["record_ids"]],
             }
-        shards = [None for _ in range(world_size)]
-        torch.distributed.all_gather_object(shards, (error, payload))
+        from twinkle.utils import framework_util
+
+        # One entry per rank of the platform's object collective (its Gloo group where the device
+        # backend cannot carry Python objects); every rank must enter it, as the filter above keeps.
+        shards = framework_util.all_gather_object((error, payload), device_mesh=mesh)
         errors = [message for message, _ in shards if message is not None]
         if errors:
             raise ValueError(f'Decision calibration collection failed: {errors[0]}')

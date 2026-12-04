@@ -10,12 +10,16 @@ if TYPE_CHECKING:
 # rather than being silently downgraded to LoRA.
 SUPPORTED_TUNER_TYPES = ("lora", "trainable_tokens")
 
-#: The classification-head module names an HF ``*ForSequenceClassification`` model may use, added to
-#: ``modules_to_save`` for a seq_cls / reranker LoRA run so the fresh head is trained AND saved. Both are
-#: listed (family-specific: Qwen/LLaMA use ``score``, Bert/Deberta ``classifier``) because it cannot be
-#: probed here: under Ray this runs on the driver against a model PROXY, and peft matches by
-#: ``name.endswith(entry)`` with strict_module_check=False, so the miss is a safe no-op.
-_SEQ_CLS_HEAD_MODULES = ("score", "classifier")
+#: The classification-head module names a seq_cls / reranker LoRA run must save whole, added to
+#: ``modules_to_save`` so the fresh head is trained AND saved: ``score`` (Qwen/LLaMA HF
+#: ``*ForSequenceClassification``), ``classifier`` (Bert/Deberta), and ``output_layer`` (the head
+#: mcore-bridge builds on the megatron backend; its export writes it back as ``score.weight``).
+#: All are listed because it cannot be probed here: under Ray this runs on the driver against a
+#: model PROXY, and peft matches by ``name.endswith(entry)`` with strict_module_check=False, so
+#: only the name the backend actually carries matches and the others are no-ops. Legacy added
+#: ``output_layer`` the same way (swift/megatron/utils/utils.py); dropping it left every megatron
+#: seq_cls checkpoint without its head.
+_SEQ_CLS_HEAD_MODULES = ("score", "classifier", "output_layer")
 #: task_types that ride a separate classification head needing the modules_to_save treatment above.
 #: generative_reranker keeps the CausalLM vocab head (no new module); the PPO value critic rides seq_cls.
 _HEAD_SAVING_TASK_TYPES = ("seq_cls", "reranker")

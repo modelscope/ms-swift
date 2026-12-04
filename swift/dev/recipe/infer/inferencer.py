@@ -326,6 +326,7 @@ class Inferencer(Recipe):
             store_fields=infer_config.store_fields,
             checkpoint=(output_format == "dpo" or infer_config.resume),
             resume=infer_config.resume,
+            override=infer_config.override_exist_file,
         )
         # Throughput/token summary, the dev counterpart of legacy's InferStats: prompts and
         # generated tokens are counted as groups complete, then reported once at the end.
@@ -464,20 +465,28 @@ class Inferencer(Recipe):
         exactly the emitted prefix. torchrun drives one shard per rank (gather merges), ray one
         process. Returns ``(rows, prompts emitted, generated tokens, state)``; ``state`` carries the
         empty-answer counters the zero-result diagnosis reads (see ``_no_answer_message``).
+
+        Rows are read from ``rows`` by index when they are needed (the cache pass, the loader's draw,
+        the emit), so nothing sized by the dataset is ever held: only the driver's look-ahead groups
+        and the emitted results.
         """
-        from swift.dev.builder import build_prompt_dataloader, split_prompt_and_reference
+        from swift.dev.builder import build_lazy_dataloader, prompt_row, split_prompt_and_reference
         from swift.dev.builder.streaming import build_streaming_driver
         from swift.dev.config import RolloutConfig
 
         infer_config = self.infer_config
+        template_config = self.template_config
         results: List[Dict[str, Any]] = []
         # Resume point: the count of prompts a prior run already wrote (its checkpoint), or 0 for a
         # fresh run (no checkpoint writer, or no state file).
         resume_from = max(0, getattr(writer, "_resume_from", -1))
         state = {"prompts": 0, "tokens": 0, "processed": 0, "empty_answer_groups": 0, "thinking_only_groups": 0}
-        # Split once: the trajectory is what the sampler generates from, the reference is emit's
-        # label anchor.
-        trajectories, ground_truths = split_prompt_and_reference(rows, self.template_config)
+
+        def prompt(index: int) -> Tuple[Dict[str, Any], Optional[str]]:
+            # The trajectory is what the sampler generates from, the reference is emit's label anchor;
+            # the trailing assistant turn moves from one to the other in one owner.
+            trajectories, references = split_prompt_and_reference([rows[index]], template_config)
+            return trajectories[0], references[0]
 
         def emit_group(index: Optional[int], candidates: List[Dict[str, Any]]) -> None:
             out_rows: List[Dict[str, Any]] = []
@@ -493,11 +502,12 @@ class Inferencer(Recipe):
             if index is not None and candidates:
                 state["prompts"] += 1
                 state["tokens"] += sum(len(candidate.get("response_token_ids") or []) for candidate in candidates)
-                scores = self._score_group(candidates, rows[index], trajectories[index], ground_truths[index])
+                trajectory, ground_truth = prompt(index)
+                scores = self._score_group(candidates, rows[index], trajectory, ground_truth)
                 out_rows = emit(
                     rows[index],
-                    trajectories[index],
-                    ground_truths[index],
+                    trajectory,
+                    ground_truth,
                     candidates,
                     scores,
                     infer_config,
@@ -514,8 +524,8 @@ class Inferencer(Recipe):
         # Cache short-circuit: a prompt already covered by cache_files is emitted verbatim, never
         # driven, so only the rest pay for generation.
         to_sample: List[int] = []
-        for index, trajectory in enumerate(trajectories):
-            hit = cache.lookup(trajectory, num_return, multi_turn=multi_turn_enabled)
+        for index in range(len(rows)):
+            hit = cache.lookup(prompt(index)[0], num_return, multi_turn=multi_turn_enabled)
             if hit is None:
                 to_sample.append(index)
             elif state["processed"] < resume_from:
@@ -530,19 +540,20 @@ class Inferencer(Recipe):
             return results, state["prompts"], state["tokens"], state
         if rollout is None:
             raise ValueError("sampler='no' requires cache_files to cover every input prompt.")
-        # Per-prompt side inputs: the dataset row's non-message columns merged with the
-        # trajectory's, so a reward func / tool sees the same extras whether or not the prompt was
-        # cached; _ROW_INDEX finds the row again when the group comes back.
-        extras = []
-        for index in pending:
-            extra = {key: copy.deepcopy(value) for key, value in rows[index].items() if key != "messages"}
-            extra.update({key: copy.deepcopy(value) for key, value in trajectories[index].items() if key != "messages"})
-            extra[_ROW_INDEX] = index
-            extras.append(extra)
         from twinkle.data_format import user_data_get
 
-        # label columns ride the trajectory as packed user_data (build_prompt_dataloader), so the
-        # row index is read back from there, not from the trajectory's top level
+        # The row index rides in the drawn row's packed user_data (prompt_row), so the group that
+        # comes back finds its row again: a cached or already-emitted prompt leaves a gap in the
+        # stream, and the loader shards the rows across the torchrun ranks.
+        source, system = rows, getattr(template_config, "system", None)
+        dataloader = build_lazy_dataloader(
+            pending,  # the dataset is the list of the rows' own indices
+            lambda index, return_length=False: prompt_row({**source[index], _ROW_INDEX: index}, system),
+            seed=0,
+            shuffle=False,
+            batch_size=_prompt_batch_size(infer_config.batch_size),
+        )
+
         def row_index(group):
             index = user_data_get(group[0].get('user_data'), _ROW_INDEX)
             if index is None:
@@ -550,13 +561,6 @@ class Inferencer(Recipe):
                                  'it cannot be matched to its prompt row')
             return index
 
-        dataloader = build_prompt_dataloader(
-            [trajectories[index]["messages"] for index in pending],
-            extras,
-            seed=0,
-            shuffle=False,
-            batch_size=_prompt_batch_size(infer_config.batch_size),
-        )
         # One group per batch, about _GROUPS_AHEAD rows of episodes running ahead of the emitter.
         driver = build_streaming_driver(
             dataloader=dataloader,
@@ -594,15 +598,12 @@ class Inferencer(Recipe):
         A ``generative_reranker`` is a causal LM -- generation-scored on vLLM/SGLang, the same HF
         forward on transformers. A ``decision`` (System-1 scoring) model routes by family AND
         backend: the kev / clef families have native SGLang poolers, so ``sampler=sglang`` scores
-        them on the SGLang offline engine; every other decision family (and every other engine
+        them on the SGLang sampler's decision pooler; every other decision family (and every other engine
         backend) takes the transformers forward, honoured as a plain fallback with a log line,
         not an error. Row assembly is shared, label from the row's ``label`` column.
         """
-        from swift.dev.builder import build_template_spec, to_trajectory
-        from swift.dev.recipe.infer.sglang_decision import (
-            decision_via_sglang,
-            is_sglang_decision_template,
-        )
+        from swift.dev.builder import build_template_spec
+        from swift.dev.recipe.infer.sglang_decision import is_sglang_decision_template
 
         rows = _forward_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio, self.distributed_config)
         reranker_use_activation = self.infer_config.reranker_use_activation
@@ -612,13 +613,15 @@ class Inferencer(Recipe):
             # the same name the template is built under.
             decision_family = build_template_spec(self.template_config, self.model_config).template_type
             if self.backend == "sglang" and is_sglang_decision_template(decision_family):
-                per_row = decision_via_sglang(
+                per_row = _decision_via_sampler(
                     self.model_config,
                     self.template_config,
+                    self.distributed_config,
                     rows,
-                    adapters=self.adapters,
-                    engine_args=self.engine_args,
-                    shutdown=self.shutdown,
+                    decision_family,
+                    self.engine_args,
+                    self.shutdown,
+                    self.adapters,
                 )
                 return _finalize_forward_results(
                     rows, per_row, task_type, self.backend, self.output_path, self.infer_config.metric
@@ -641,7 +644,7 @@ class Inferencer(Recipe):
                 rows, per_row, task_type, self.backend, self.output_path, self.infer_config.metric
             )
 
-        trajectories = [to_trajectory(row, list(row["messages"]), self.template_config) for row in rows]
+        # The trajectories are built per request chunk inside each path, never for the whole dataset.
         if self.backend in ("vllm", "sglang"):
             if task_type == "generative_reranker":
                 per_row = _generative_reranker_via_sampler(
@@ -649,7 +652,7 @@ class Inferencer(Recipe):
                     self.template_config,
                     self.generation_config,
                     self.distributed_config,
-                    trajectories,
+                    rows,
                     self.adapters,
                     self.quantize_config,
                     self.backend,
@@ -662,7 +665,7 @@ class Inferencer(Recipe):
                     self.model_config,
                     self.template_config,
                     self.distributed_config,
-                    trajectories,
+                    rows,
                     self.adapters,
                     self.quantize_config,
                     self.backend,
@@ -676,7 +679,6 @@ class Inferencer(Recipe):
                 self.template_config,
                 self.distributed_config,
                 rows,
-                trajectories,
                 self.adapters,
                 self.quantize_config,
                 max_batch_size=(self.engine_args or {}).get("max_batch_size"),
@@ -850,6 +852,7 @@ def _initialize_for_sampling(
     # The group's width is nproc_per_node, else every visible device -- the same rule process_configs
     # applies to a ray run, so a programmatic run_infer with the Config default needs no extra knob.
     sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
+    distributed_config.nproc_per_node = sampler_ranks
     groups: List[Tuple[str, List[int], int]] = [(SAMPLER_GROUP, list(range(sampler_ranks)), 1)]
     start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:
@@ -1176,7 +1179,8 @@ def _plan_rows(rows: List[Dict[str, Any]], infer_config: "InferConfig") -> List[
     if infer_config.batch_size < 1:
         raise ValueError(f"InferConfig.batch_size must be >= 1, got {infer_config.batch_size}.")
     if infer_config.max_batches:
-        return rows[: infer_config.max_batches * infer_config.batch_size]
+        cut = infer_config.max_batches * infer_config.batch_size
+        return rows[:cut] if isinstance(rows, list) else rows.select(range(min(cut, len(rows))))
     return rows
 
 
@@ -1428,6 +1432,7 @@ def _initialize_for_forward(distributed_config: "DistributedConfig") -> None:
         twinkle.initialize(mode="local", extra_torch_kwargs=extra_torch_kwargs)
         return
     nproc = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
+    distributed_config.nproc_per_node = nproc
     twinkle.initialize(
         mode="ray",
         extra_torch_kwargs=extra_torch_kwargs,
@@ -1518,6 +1523,7 @@ def _forward_sampler(
     backend: str,
     engine_args: Optional[Dict[str, Any]],
     shutdown: bool,
+    task_type: Optional[str] = None,
 ):
     """Build a vLLM/SGLang sampler for a forward-pass path, and shut it down afterwards.
 
@@ -1528,7 +1534,9 @@ def _forward_sampler(
     from swift.dev.builder import build_parallel_mesh, build_sampler, build_template, load_model_processor
 
     _, processor = load_model_processor(model_config)
-    template = build_template(template_config, processor)
+    template = build_template(template_config, processor, task_type=task_type)
+    # The request chunk width of the forward paths, not an engine argument.
+    engine_args = {key: value for key, value in (engine_args or {}).items() if key != "max_batch_size"}
     sampler = build_sampler(
         model_config,
         backend=backend,
@@ -1536,7 +1544,8 @@ def _forward_sampler(
         # Same ray contract as the main infer sampler: keep the real dp=1 mesh under ray
         # (the group width is nproc_per_node, else every visible device, see _initialize_for_forward).
         device_mesh=build_parallel_mesh(
-            distributed_config, none_if_single_rank=(distributed_config.mode != "ray")
+            distributed_config,
+            none_if_single_rank=(distributed_config is None or distributed_config.mode != "ray"),
         ),
         template=template,
         adapters=adapters,
@@ -1549,11 +1558,63 @@ def _forward_sampler(
             sampler.shutdown()
 
 
+def _rows_slice(rows, start: int, width: int) -> List[Dict[str, Any]]:
+    """``rows[start:start + width]`` as a list of rows.
+
+    ``rows`` is a map-style Dataset: slicing it returns a column-major dict, so rows are taken by index.
+    """
+    return [rows[i] for i in range(start, min(start + width, len(rows)))]
+
+
+def _decision_via_sampler(
+    model_config: "ModelConfig",
+    template_config: "TemplateConfig",
+    distributed_config: Optional["DistributedConfig"],
+    rows: Any,
+    decision_family: str,
+    engine_args: Optional[Dict[str, Any]],
+    shutdown: bool,
+    adapters: Optional[List[str]] = None,
+) -> List[Any]:
+    """Score the decision rows on the SGLang sampler's decision pooler, one prediction list per row.
+
+    The sampler the pooling path builds (``build_sampler``, so its ray placement too) encodes each
+    record, has the engine score its options and reports the per-question logits back; rows go in
+    chunks of ``max_batch_size`` so a large dataset never holds every encoded record at once. One
+    engine serves a decision checkpoint on one GPU; wider runs add data-parallel replicas. The engine
+    scores the checkpoint weights it loaded, so an adapter is refused rather than silently ignored.
+    """
+    from swift.dev.builder import to_trajectory
+    from swift.dev.recipe.infer.sglang_decision import row_predictions, validate_sglang_decision_checkpoint
+
+    from twinkle.data_format import PoolingParams
+
+    if adapters:
+        raise ValueError(
+            f'sampler=sglang with a decision checkpoint takes no adapter, got {adapters!r}: the engine '
+            'scores the checkpoint weights it loaded and serves no per-request LoRA on this route. '
+            'Merge the adapter first, or use the transformers forward.')
+    validate_sglang_decision_checkpoint(model_config.model, decision_family)
+    engine_args = dict(engine_args or {})
+    engine_args.setdefault("tensor_parallel_size", 1)
+    width = engine_args.get("max_batch_size") or len(rows) or 1
+    params = PoolingParams(task="decision", decision_family=decision_family)
+    per_row: List[Any] = []
+    with _forward_sampler(
+        model_config, template_config, distributed_config, None, None, "sglang", engine_args, shutdown, task_type="decision"
+    ) as (sampler, _processor, _adapter):
+        for start in range(0, len(rows), width):
+            trajectories = [to_trajectory(row, list(row["messages"]), template_config) for row in _rows_slice(rows, start, width)]
+            responses = sampler.encode(trajectories, params)
+            per_row.extend(row_predictions(response.data, response.meta["n_options"]) for response in responses)
+    return per_row
+
+
 def _pooling_via_sampler(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",
     distributed_config: Optional["DistributedConfig"],
-    trajectories: List[Dict[str, Any]],
+    rows: Any,
     adapters: Optional[List[str]],
     quantize_config: Optional["QuantizeConfig"],
     backend: str,
@@ -1561,9 +1622,15 @@ def _pooling_via_sampler(
     shutdown: bool,
     reranker_use_activation: bool = True,
 ) -> List[Any]:
-    """Run the pooling forward on a vLLM/SGLang sampler's ``encode``, one plain value per row."""
-    from swift.dev.builder import pooled_data, to_pooling_params
+    """Run the pooling forward on a vLLM/SGLang sampler's ``encode``, one plain value per row.
 
+    Requests go in chunks of ``max_batch_size`` (the request width, not an engine argument), so a
+    large dataset never holds every trajectory at once; twinkle splits each request over the
+    sampler's data-parallel replicas.
+    """
+    from swift.dev.builder import pooled_data, to_pooling_params, to_trajectory
+
+    width = (engine_args or {}).get("max_batch_size") or len(rows) or 1
     with _forward_sampler(
         model_config, template_config, distributed_config, adapters, quantize_config, backend, engine_args, shutdown
     ) as (sampler, _processor, adapter_path):
@@ -1575,15 +1642,18 @@ def _pooling_via_sampler(
         kwargs: Dict[str, Any] = {}
         if adapter_path is not None:
             kwargs["adapter_path"] = adapter_path
-        return pooled_data(sampler.encode(trajectories, pooling_params, **kwargs))
+        per_row: List[Any] = []
+        for start in range(0, len(rows), width):
+            trajectories = [to_trajectory(row, list(row["messages"]), template_config) for row in _rows_slice(rows, start, width)]
+            per_row.extend(pooled_data(sampler.encode(trajectories, pooling_params, **kwargs)))
+        return per_row
 
 
 def _forward_via_transformers(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",
     distributed_config: Optional["DistributedConfig"],
-    rows: List[Dict[str, Any]],
-    trajectories: List[Dict[str, Any]],
+    rows: Any,
     adapters: Optional[List[str]],
     quantize_config: Optional["QuantizeConfig"],
     max_batch_size: Optional[int] = None,
@@ -1593,10 +1663,11 @@ def _forward_via_transformers(
 
     Serves both the pooling tasks (seq_cls / embedding / reranker) and the transformers
     ``generative_reranker`` path, which reads its yes/no logit difference out of the raw logits
-    returned here. Requests are chunked by ``max_batch_size`` so a large dataset does not
-    materialise every encoded input and every output tensor at once.
+    returned here. Requests are chunked by ``max_batch_size`` and each chunk's trajectories are built
+    on the spot, so a large dataset does not materialise every input and every output tensor at once.
+    twinkle's ``forward_only`` slices every request over the model's data-parallel ranks itself.
     """
-    from swift.dev.builder import build_model, build_template, load_model_processor
+    from swift.dev.builder import build_model, build_template, load_model_processor, to_trajectory
 
     task_type = model_config.task_type
     _, processor = load_model_processor(model_config)
@@ -1620,7 +1691,8 @@ def _forward_via_transformers(
     batch_size = max_batch_size or len(rows) or 1
     per_row: List[Any] = []
     for start in range(0, len(rows), batch_size):
-        chunk = trajectories[start : start + batch_size]
+        batch = _rows_slice(rows, start, batch_size)
+        chunk = [to_trajectory(row, list(row["messages"]), template_config) for row in batch]
         encoded = [template.encode(trajectory) for trajectory in chunk]
         outputs = model.forward_only(inputs=encoded, task=task_type, return_logits=True)
         per_row.extend(_per_row_outputs(outputs, len(chunk)))
@@ -1680,8 +1752,8 @@ def _decision_via_transformers(
     batch_size = max_batch_size or len(rows) or 1
     per_row: List[Any] = []
     for start in range(0, len(rows), batch_size):
-        chunk = rows[start : start + batch_size]
-        encoded = [template.encode(row) for row in chunk]
+        batch = _rows_slice(rows, start, batch_size)
+        encoded = [template.encode(row) for row in batch]
         # Decision scoring is a loss-free readout: the transformers forward_only never calls the
         # loss, and the megatron forward_only must likewise skip it (compute_loss=False). Otherwise
         # megatron runs its default CrossEntropyLoss over the per-question readout, which has no
@@ -1724,7 +1796,7 @@ def _generative_reranker_via_sampler(
     template_config: "TemplateConfig",
     generation_config: Optional["GenerationConfig"],
     distributed_config: Optional["DistributedConfig"],
-    trajectories: List[Dict[str, Any]],
+    rows: Any,
     adapters: Optional[List[str]],
     quantize_config: Optional["QuantizeConfig"],
     backend: str,
@@ -1732,9 +1804,14 @@ def _generative_reranker_via_sampler(
     shutdown: bool,
     reranker_use_activation: bool = True,
 ) -> List[float]:
-    """Score a generative reranker on a vLLM/SGLang generation engine, one score per row."""
-    from swift.dev.builder import to_sampling_params
+    """Score a generative reranker on a vLLM/SGLang generation engine, one score per row.
 
+    Requests go in chunks of ``max_batch_size`` (the request width, not an engine argument), so a
+    large dataset never holds every trajectory at once.
+    """
+    from swift.dev.builder import to_sampling_params, to_trajectory
+
+    width = (engine_args or {}).get("max_batch_size") or len(rows) or 1
     # Built as a generation engine, not a pooling runner: build_sampler treats
     # ``generative_reranker`` as a generative task_type, so no ``runner='pooling'``/``is_embedding``
     # is injected.
@@ -1752,7 +1829,18 @@ def _generative_reranker_via_sampler(
         kwargs: Dict[str, Any] = {}
         if adapter_path is not None:
             kwargs["adapter_path"] = adapter_path
-        responses = sampler.sample(trajectories, params, **kwargs)
+        responses = [
+            response
+            for start in range(0, len(rows), width)
+            for response in sampler.sample(
+                [
+                    to_trajectory(row, list(row["messages"]), template_config)
+                    for row in _rows_slice(rows, start, width)
+                ],
+                params,
+                **kwargs,
+            )
+        ]
         return [
             _score_from_logprobs(response, positive_id, negative_id, reranker_use_activation) for response in responses
         ]

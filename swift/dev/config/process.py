@@ -358,9 +358,16 @@ def _derive_gradient_accumulation_steps(
         )
 
     world_size = int(os.environ.get("WORLD_SIZE") or distributed_config.nproc_per_node or 1)
-    tp = distributed_config.tensor_model_parallel_size
-    pp = distributed_config.pipeline_model_parallel_size
-    cp = distributed_config.context_parallel_size
+    # The mesh prefers parallel_spec; when it is given, its axes are the layout and the bare
+    # size knobs are ignored -- derive from the same source the mesh builds with.
+    axes = {}
+    if distributed_config.parallel_spec:
+        from twinkle import DeviceMesh
+
+        axes = DeviceMesh.parse_spec(distributed_config.parallel_spec)
+    tp = axes.get("tp_size", distributed_config.tensor_model_parallel_size)
+    pp = axes.get("pp_size", distributed_config.pipeline_model_parallel_size)
+    cp = axes.get("cp_size", distributed_config.context_parallel_size)
     model_parallel_size = tp * pp * cp
     if model_parallel_size < 1 or world_size % model_parallel_size:
         raise ValueError(

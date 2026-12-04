@@ -53,7 +53,7 @@ def _response_logps(scorer: Any, features: List[dict], *, train_batch_size: int,
     ``response_token_scores`` resolves the pending return, so a teacher that failed raises here.
     """
     frame = scorer.forward_only(
-        inputs=features, output_frame='response', output_fields=('logps',),
+        inputs=features, output_frame='response', output_fields=('logps',), compute_loss=False,
         **_forward_kwargs(scorer, train_batch_size, disable_lora))
     return response_token_scores(frame, features)
 
@@ -80,7 +80,7 @@ def teacher_signal(cluster: "DistillResources", trajs: List[Dict[str, Any]], use
             teacher.reload_to_gpu()
         try:
             logits = teacher.forward_only(
-                inputs=copy_inputs(trajs), return_logits=True,
+                inputs=copy_inputs(trajs), return_logits=True, compute_loss=False,
                 **_forward_kwargs(teacher, train_batch_size, options.get('disable_lora', False)))['logits']
         finally:
             if offload:

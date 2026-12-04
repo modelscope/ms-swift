@@ -101,7 +101,12 @@ def infer_cli(
             if is_multimodal:
                 # A multimodal template needs its media before the turn is built: prompt_media fills
                 # state.media, which to_trajectory then attaches (legacy's input_mm_data).
-                state.prompt_media(['images', 'audios', 'videos'])
+                try:
+                    state.prompt_media(['images', 'audios', 'videos'])
+                except (EOFError, KeyboardInterrupt):
+                    # End of input here must exit like it does at the query prompt, not traceback.
+                    print()
+                    break
             trajectory = state.to_trajectory()
             if rollout is not None:
                 response = _run_tool_turn(rollout, trajectory)

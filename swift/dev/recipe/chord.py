@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 import math
-from copy import copy, deepcopy
-from typing import TYPE_CHECKING, Callable, Iterator
+from copy import copy
+from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
     from twinkle.data_format import InputFeature
@@ -14,28 +14,24 @@ if TYPE_CHECKING:
     from swift.dev.template import Template
 
 
-def load_chord_features(rl_config: RLConfig, dataset_config: DatasetConfig, template: Template) -> list[InputFeature]:
-    """Encode expert rows once without changing the run's dataset config."""
-    if not rl_config.chord_sft_dataset:
-        return []
-    from swift.dev.builder import load_prompt_only_rows
+def build_chord_loader(dataset_config: DatasetConfig, rl_config: RLConfig, template: Template):
+    """A one-row-per-step loader over the expert data; the loop draws ``next_batch(size)`` from it.
+
+    ``chord_sft_dataset`` is loaded like any other dataset and read through a twinkle DataLoader
+    (``build_lazy_dataloader``): a row is encoded when a block draws it, the order follows the dataset
+    seed / shuffle flags, and the position is the loader's own (``get_state`` / ``load_state``).
+    """
+    from swift.dev.builder import build_lazy_dataloader, load_prompt_only_rows
 
     chord_config = copy(dataset_config)
     chord_config.dataset = list(rl_config.chord_sft_dataset)
     chord_config.val_dataset = []
     rows = load_prompt_only_rows(chord_config, None, split_dataset_ratio=0.0)
-    features = [template.encode(row) for row in rows]
-    if not features:
-        raise ValueError("chord_sft_dataset produced no encodable rows.")
-    return features
-
-
-def expert_batches(features: list[InputFeature], batch_size: int, *, offset: int) -> Iterator[list[InputFeature]]:
-    """Cycle defensive copies from the cursor restored by the recipe's micro-step count."""
-    while True:
-        batch = [deepcopy(features[(offset + i) % len(features)]) for i in range(batch_size)]
-        offset += batch_size
-        yield batch
+    if not len(rows):
+        raise ValueError('chord_sft_dataset produced no rows.')
+    loader = build_lazy_dataloader(
+        rows, template.encode, seed=chord_config.data_seed, shuffle=chord_config.train_dataloader_shuffle)
+    return loader
 
 
 def chord_forward_backward(

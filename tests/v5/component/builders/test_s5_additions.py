@@ -161,16 +161,17 @@ def test_build_prompt_dataloader_guards_and_iterates():
     from swift.dev.builder.dataset import build_prompt_dataloader
 
     with pytest.raises(ValueError, match='at least one prompt'):
-        build_prompt_dataloader([], None, seed=0)
-    prompts = [[{'role': 'user', 'content': 'hi'}]]
+        build_prompt_dataloader([], seed=0)
+    rows = [{'messages': [{'role': 'user', 'content': 'hi'}]}]
     with pytest.raises(ValueError, match='batch_size must be > 0'):
-        build_prompt_dataloader(prompts, None, seed=0, batch_size=0)
-    with pytest.raises(ValueError, match='must align with prompts'):
-        build_prompt_dataloader(prompts * 2, [{}], seed=0)
+        build_prompt_dataloader(rows, seed=0, batch_size=0)
 
+    # raw rows in, shaped when drawn: the prompt columns stay top-level, every other column is packed
     loader = build_prompt_dataloader(
-        [[{'role': 'user', 'content': 'a'}], [{'role': 'user', 'content': 'b'}]],
-        [{'solution': '4'}, {'solution': '5'}],
+        [
+            {'messages': [{'role': 'user', 'content': 'a'}], 'solution': '4'},
+            {'messages': [{'role': 'user', 'content': 'b'}], 'solution': '5'},
+        ],
         seed=42,
         batch_size=2)
     batch = next(iter(loader))

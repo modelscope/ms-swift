@@ -406,10 +406,14 @@ def test_distill_entry_budgets_updates_across_prompt_loader_batches(monkeypatch,
     prompts = [[{"role": "user", "content": str(i)}] for i in range(5)]
     # 6d82dd8ac widened prompt_rows_from_dataset to (dataset_config, system=None) and run_distill
     # now passes system=template_config.system; the fake mirrors that signature.
-    monkeypatch.setattr(recipe, "prompt_rows_from_dataset", lambda config, system=None: ([], prompts, [{}] * 5))
+    class Rows(list):
+        column_names = ()
+
+    monkeypatch.setattr(recipe, "load_prompt_rows", lambda config: Rows([{}] * 5))
     # 7ba131edd: initialize_rl_devices takes the RecipeConfigs positional first, then keywords.
     monkeypatch.setattr(recipe, "initialize_rl_devices", lambda *args, **kwargs: (None, None, None))
-    monkeypatch.setattr(recipe, "distill_dataset_rows", lambda *args: [object()])
+    monkeypatch.setattr(recipe, "distill_off_policy_rows", lambda rows: rows)
+    monkeypatch.setattr(recipe, "distill_encode_row", lambda template: (lambda row, return_length=True: row))
     # 7ba131edd: the DP size is resolved through resolve_rl_dp_size (build_dp_mesh is no longer
     # called on this path); one rank keeps the hand-computed budget below unchanged.
     monkeypatch.setattr("swift.dev.builder.resolve_rl_dp_size", lambda *args: 1)

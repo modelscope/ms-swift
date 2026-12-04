@@ -104,6 +104,45 @@ class Merger(BaseWeightTransform):
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
 
+        # A remote-trained seq_cls / reranker adapter carries its head beside the LoRA weights
+        # (task_head.safetensors, the server host's attached-head slot), not inside them, so nothing
+        # above restored it and the model still holds the freshly initialized head. Write the
+        # trained rows into the model's own head so the merged model is a plain standard
+        # ``*ForSequenceClassification`` checkpoint, the same artifact a local run merges to.
+        head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
+        head_weights = [path for path in head_weights if os.path.isfile(path)]
+        if head_weights:
+            from safetensors.torch import load_file
+
+            if len(head_weights) > 1:
+                raise ValueError(
+                    f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
+                    'model has one classification head, so merge one adapter at a time.')
+            heads = {name: module for name, module in model.named_modules() if name in ('score', 'classifier')}
+            if len(heads) != 1:
+                raise ValueError(
+                    f'The adapter carries a trained task_head.safetensors but the merged model has no single '
+                    f'classification head to write it into (found {sorted(heads)}). Merge with the task the '
+                    'adapter was trained for (--task_type seq_cls/reranker and --num_labels) so the base '
+                    'loads as *ForSequenceClassification.')
+            head = next(iter(heads.values()))
+            state = load_file(head_weights[0])
+            for name, parameter in head.named_parameters():
+                # The attached head is a SeqClsHead (``classifier.weight`` under ``task_head.``); the
+                # model's head names its parameters ``weight`` / ``bias`` directly.
+                trained = next((value for key, value in state.items() if key.endswith(f'.{name}')), None)
+                if trained is None:
+                    raise ValueError(
+                        f'{head_weights[0]} has no trained {name} for the model head; the adapter was '
+                        'trained against a different task head. Merge with the task it was trained for.')
+                rows = parameter.shape[0]
+                if trained.shape[0] < rows:
+                    raise ValueError(
+                        f'the trained head\'s {name} has {trained.shape[0]} rows, fewer than the model head\'s {rows}: '
+                        '--num_labels does not match the adapter.')
+                parameter.data.copy_(trained[:rows].to(parameter.dtype))
+            logger.info(f'Restored the trained classification head from {head_weights[0]}')
+
         logger.info('Saving merged weights...')
         # A decision base carries its head dual-mounted (twinkle's task_head / scoring_head);
         # the merged dir must ship a PURE base -- the head rides its own sidecar export below.
@@ -257,7 +296,7 @@ class StreamingLoraMerge(StreamingWeightTransform):
         from peft import PeftConfig
         from peft.utils import PeftType
 
-        from swift.dev.builder.adapter import is_base_modifying_init
+        from swift.dev.builder.adapter import attached_head_checkpoint, is_base_modifying_init
 
         if self.checkpoint_config is not None and self.checkpoint_config.safe_serialization is False:
             # The streaming saver only writes safetensors; pickle ``.bin`` output needs the
@@ -268,6 +307,10 @@ class StreamingLoraMerge(StreamingWeightTransform):
             # base streams the checkpoint's own row count, so the shapes would not line up.
             return False
         for adapter in self.adapters:
+            if attached_head_checkpoint(adapter):
+                # The trained head rides beside the LoRA weights (task_head.safetensors); writing it
+                # into the model needs the materialized head, so take the path that loads it.
+                return False
             config = PeftConfig.from_pretrained(adapter)
             if config.peft_type != PeftType.LORA:
                 return False

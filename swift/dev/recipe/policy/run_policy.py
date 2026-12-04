@@ -16,7 +16,7 @@ from swift.dev.recipe.batching import (
     micro_batch_config_from,
     optimizer_batch_slices,
 )
-from swift.dev.recipe.chord import chord_forward_backward, expert_batches, load_chord_features
+from swift.dev.recipe.chord import build_chord_loader, chord_forward_backward
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import fit_rollout
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
@@ -29,7 +29,7 @@ from swift.dev.recipe.utils import (
     filter_perf_actors,
     finalize_rl_resources,
     initialize_rl_devices,
-    prompt_rows_from_dataset,
+    load_prompt_rows,
     restore_rollout_state,
     rollout_batch_geometry,
     rollout_component_states,
@@ -183,6 +183,7 @@ def train_mini_batches(
         kwargs = _forward_kwargs(rl_config, update, temperature, micro_batch_size=train_batch_size // dp)
         kwargs.update(batching_kwargs or {})
         micro_batches = (hi - lo) // train_batch_size
+        state.publish_state()
         state.handler.on_step_begin()
         if chord_fn is not None:
             chord_forward_backward(
@@ -472,7 +473,9 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
     assert rl is not None and rollout is not None and checkpoint is not None
     normalize_rl_type(rl)
     repeats = policy_replay_count(rl)
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+    # The prompt rows stay the loaded (arrow-backed) dataset: the estimator samples them by index and
+    # the dataloader reads each row when it is drawn, so no prompt list is ever built.
+    prompt_rows = load_prompt_rows(configs.dataset)
     template, resource_plan, meshes = initialize_rl_devices(
         configs,
         output_dir=output_dir,
@@ -482,7 +485,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
     geometry = rollout_batch_geometry(
         configs,
         resource_plan=resource_plan,
-        num_prompts=len(prompts),
+        num_prompts=len(prompt_rows),
         num_generations=rl.num_generations,
         num_iterations=repeats,
         recipe="run_policy",
@@ -497,12 +500,12 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         batch_size=batch_size,
         resource_plan=resource_plan,
         auxiliary_meshes=meshes,
-        teacher_prompt=any(extra.get("teacher_prompt") for extra in extras),
+        teacher_prompt="teacher_prompt" in getattr(prompt_rows, "column_names", ()),
     )
     remote = configs.distributed.mode == "remote"
     dataloader = build_prompt_dataloader(
-        prompts,
-        extras,
+        prompt_rows,
+        system=configs.template.system,
         seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
@@ -562,6 +565,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             consumed_train_samples=state.global_step,
             component_states={
                 "training": {"micro_step": state.micro_step},
+                # The expert stream is drawn by this loop, so its loader position is saved here.
+                "chord": chord_loader.get_state() if chord_loader is not None else {},
                 # The prompt stream is iterated by the StreamingDriver actor on its own copy of the
                 # dataloader, so the driver's own state is what a resume hands back to it; the
                 # rows of the delivery in training the checkpoint already covers travel with it.
@@ -600,7 +605,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             mode="standalone",
             channel="ema:reference" if resources.critic is not None else "ema",
         )
-    features = load_chord_features(rl, configs.dataset, template) if rl.chord_sft_dataset else []
+    chord_loader = build_chord_loader(configs.dataset, rl, template) if rl.chord_sft_dataset else None
     if checkpoint.resume_from_checkpoint:
         progress = resume_training(
             resources.model,
@@ -614,6 +619,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         # The weight manager's saved version is back before the first publication; the driver's own
         # state waits for fit_rollout, which applies it once the restored weights are published.
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=resources.engine)
+        if chord_loader is not None:
+            chord_loader.load_state(progress.component_states.get("chord"))
         if resources.critic is not None:
             options = dict(resume_only_model=checkpoint.resume_only_model)
             if is_megatron_backend(configs.distributed):
@@ -636,12 +643,12 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         num_train_epochs=epochs,
         max_steps=resolve_driver_batch_budget(
             max_steps, geometry.steps_per_batch,
-            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step,
+            batch_size=batch_size),
     )
-    chord_fn = None
-    if features:
-        size = rl.chord_sft_per_device_train_batch_size * dp
-        chord_fn = expert_batches(features, size, offset=state.micro_step * size).__next__
+    chord_fn = (
+        (lambda: chord_loader.next_batch(rl.chord_sft_per_device_train_batch_size * dp))
+        if chord_loader is not None else None)
     # The model's MicroBatchConfig pops these off the forward kwargs; the derivation lives in one
     # place so no config field is validated here and then never forwarded.
     batching = micro_batch_config_from(train)

@@ -5,8 +5,9 @@ from __future__ import annotations
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
     build_distill_driver,
-    distill_dataset_rows,
+    distill_encode_row,
     distill_group_requests,
+    distill_off_policy_rows,
     distill_sampling_params,
     initialize_distill_cluster,
 )
@@ -18,8 +19,9 @@ __all__ = [
     "DISTILL_SIGNALS",
     "DistillResources",
     "build_distill_driver",
-    "distill_dataset_rows",
+    "distill_encode_row",
     "distill_group_requests",
+    "distill_off_policy_rows",
     "distill_sampling_params",
     "initialize_distill_cluster",
     "run_distill",

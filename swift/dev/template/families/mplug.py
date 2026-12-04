@@ -105,7 +105,7 @@ class mPlugOwl3Template(Template):
         if images:
             image_inputs = processor.image_processor(images, cut_enable=cut_enable, return_tensors="pt")
             cut_shapes = image_inputs["cut_shape"] or [None] * 2 * len(idx_list)
-            image_token_list = self.processor.encode("<|image|>", add_special_tokens=False)
+            image_token_list = self._tokenize("<|image|>")
 
             def _get_new_tokens(i):
                 cut_shape = cut_shapes[2 * i]

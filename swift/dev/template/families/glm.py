@@ -88,7 +88,7 @@ class ChatGLM4VTemplate(Template):
             idx = idx_list[0]
             image = inputs.images[0]
             placeholder = "<|begin_of_image|><|endoftext|><|end_of_image|>"
-            placeholder_id = self.processor.encode(placeholder, add_special_tokens=False)
+            placeholder_id = self._tokenize(placeholder)
             input_ids = input_ids[:idx] + placeholder_id + input_ids[idx + 1 :]
             if labels is not None:
                 labels = labels[:idx] + [-100] * len(placeholder_id) + labels[idx + 1 :]

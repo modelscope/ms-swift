@@ -77,7 +77,7 @@ class MiniCPMVTemplate(Template):
                 images, placeholder = self.model.get_slice_image_placeholder(images[0], self.processor)
                 pixel_values = [[self.model.transform(img) for img in images]]
             placeholder += "\n"
-            placeholder_id = self.processor.encode(placeholder, add_special_tokens=False)
+            placeholder_id = self._tokenize(placeholder)
             input_ids = input_ids[:idx] + placeholder_id + input_ids[idx + 1 :]
             if labels is not None:
                 labels = labels[:idx] + [-100] * len(placeholder_id) + labels[idx + 1 :]
@@ -93,7 +93,7 @@ class MiniCPMVTemplate(Template):
             ]
         else:
             placeholder = "<image>" + "<unk>" * self.config.query_num + "</image>\n"
-            placeholder_id = self.processor.encode(placeholder, add_special_tokens=False)
+            placeholder_id = self._tokenize(placeholder)
             input_ids = input_ids[:idx] + placeholder_id + input_ids[idx + 1 :]
             if labels is not None:
                 labels = labels[:idx] + [-100] * len(placeholder_id) + labels[idx + 1 :]
@@ -180,13 +180,13 @@ class MiniCPMV2_6Template(MiniCPMVTemplate):
                 image_inputs.image_sizes[0][i], image_idx=i, max_slice_nums=max_slice_nums, use_image_id=use_image_id
             )
             placeholder += "\n"
-            return self.processor.encode(placeholder, add_special_tokens=False)
+            return self._tokenize(placeholder)
 
         input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list, _get_new_tokens)
 
         if inputs.images:
             input_tensor_ids = torch.tensor(input_ids)
-            unk_token = self.processor.encode("<unk>", add_special_tokens=False)[0]
+            unk_token = self._tokenize("<unk>")[0]
             indices = (input_tensor_ids == unk_token).nonzero(as_tuple=True)[0].tolist()
 
             ranges = []
@@ -258,13 +258,13 @@ class MiniCPMV4_5Template(MiniCPMV2_6Template):
                 image_inputs.image_sizes[0][i], image_idx=i, max_slice_nums=max_slice_nums, use_image_id=use_image_id
             )
             placeholder += "\n"
-            return self.processor.encode(placeholder, add_special_tokens=False)
+            return self._tokenize(placeholder)
 
         input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list, _get_new_tokens)
 
         if inputs.images:
             input_tensor_ids = torch.tensor(input_ids)
-            unk_token = self.processor.encode("<unk>", add_special_tokens=False)[0]
+            unk_token = self._tokenize("<unk>")[0]
             indices = (input_tensor_ids == unk_token).nonzero(as_tuple=True)[0].tolist()
 
             ranges = []
@@ -449,7 +449,7 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
                 image_inputs.image_sizes[0][i], image_idx=i, max_slice_nums=max_slice_nums, use_image_id=use_image_id
             )
             placeholder += "\n"
-            return self.processor.encode(placeholder, add_special_tokens=False)
+            return self._tokenize(placeholder)
 
         input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list, _get_new_tokens)
 
