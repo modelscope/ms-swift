@@ -713,7 +713,9 @@ def _log_line(record: dict, loss: float) -> str:
             return str(value)
 
     gn = record.get("grad_norm")
-    gn_str = f"  grad_norm={_fmt(gn)}" if gn is not None else ""
+    # The tracker hands over the metric's own string; reformatting it with .4f rounded a small
+    # nonzero norm (already printed in scientific notation by the metric) back to 0.0000.
+    gn_str = f"  grad_norm={_fmt(gn, '.6g')}" if gn is not None else ""
     # TrainMetric names single-group lr 'learning rate' and multi-group 'learning rate(param group N)'
     # (LoRA runs have several optimizer groups); the head line shows the first group's lr.
     lr = record.get("learning rate")
