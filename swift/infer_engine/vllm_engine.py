@@ -348,11 +348,16 @@ class VllmEngine(InferEngine):
         arch_mapping = {
             'deepseek_vl2': ['DeepseekVLV2ForCausalLM'],
             'chatglm4v': ['GLM4VForCausalLM'],
-            # vLLM has no qwen4_moe yet; the architecture is identical to qwen4_exp
-            'qwen4_moe': ['Qwen4ExpForConditionalGeneration'],
         }
         if self.model_meta.model_type in arch_mapping:
             hf_overrides['architectures'] = arch_mapping[self.model_meta.model_type]
+        elif self.model_meta.model_type == 'qwen4_moe':
+            # vLLM registers Qwen4MoeForConditionalGeneration as an alias of the qwen4_exp
+            # implementation (https://github.com/vllm-project/vllm/pull/71659). Older versions
+            # only know the latter, so fall back to it instead of overriding unconditionally.
+            from vllm.model_executor.models.registry import ModelRegistry
+            if 'Qwen4MoeForConditionalGeneration' not in ModelRegistry.get_supported_archs():
+                hf_overrides['architectures'] = ['Qwen4ExpForConditionalGeneration']
         hf_overrides.update(self._get_hf_config_overrides())
         if hf_overrides:
             engine_kwargs['hf_overrides'] = hf_overrides
