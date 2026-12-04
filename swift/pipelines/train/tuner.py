@@ -108,6 +108,9 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            excludes = getattr(getattr(model, 'model_meta', None), 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
