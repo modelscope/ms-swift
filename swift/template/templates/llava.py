@@ -81,6 +81,16 @@ register_template(
 
 class LlavaVideoHfTemplate(Template):
 
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if not self.use_chat_template:
+            return
+        # the jinja writes `ASSISTANT: ` + ' ' + content and ends each segment with a space
+        for message in inputs.messages:
+            content = message.get('content')
+            if message['role'] == 'assistant' and isinstance(content, str) and not content.startswith(' '):
+                message['content'] = ' ' + content
+
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index,
                     inputs: StdTemplateInputs) -> List[Context]:
         if media_type == 'image':
@@ -115,7 +125,8 @@ register_template(
         prefix=['{{SYSTEM}} '],
         prompt=['USER: {{QUERY}} ASSISTANT:'],
         chat_sep=[' '],
-        suffix=[['eos_token_id']],
+        # the jinja ends the last text segment with a space, no eos
+        suffix=[' '],
         template_cls=LlavaVideoHfTemplate,
         auto_add_bos=True,
     ))

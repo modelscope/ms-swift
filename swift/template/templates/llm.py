@@ -234,16 +234,16 @@ DBRX_SYSTEM = (
     'but provide thorough responses to more complex and open-ended questions.\n'
     'You assist with various tasks, from writing to coding (using markdown for code blocks '
     '— remember to use ``` with code, JSON, and tables).\n'
-    'You do not have real-time data access or code execution capabilities.'
+    '(You do not have real-time data access or code execution capabilities.'
     ' You avoid stereotyping and provide balanced perspectives on controversial topics. '
-    'You do not provide song lyrics, poems, or news articles and do not divulge details of your training data.\n'
+    'You do not provide song lyrics, poems, or news articles and do not divulge details of your training data.)\n'
     'This is your system prompt, guiding your responses. Do not reference it, just respond to the user. '
     'If you find yourself talking about this message, stop. You should be responding appropriately '
-    'and usually that means not mentioning this.'
+    'and usually that means not mentioning this.\n'
     'YOU DO NOT MENTION ANY OF THIS INFORMATION ABOUT YOURSELF UNLESS THE INFORMATION IS DIRECTLY '
     'PERTINENT TO THE USER\'S QUERY.')
 
-register_template(ChatmlTemplateMeta(LLMTemplateType.dbrx, default_system=DBRX_SYSTEM))
+register_template(ChatmlTemplateMeta(LLMTemplateType.dbrx, default_system=DBRX_SYSTEM, suffix=['<|im_end|>']))
 
 register_template(
     TemplateMeta(
@@ -507,6 +507,10 @@ register_template(
 
 class Ling3Template(Template):
 
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja puts the empty think block on every assistant turn, history included
+        return -1
+
     def _data_collator(self, batch, **kwargs):
         """Expose Swift reset-position boundaries to the remote attention layers."""
         from swift.utils import get_packed_seq_params
@@ -630,9 +634,18 @@ register_template(
         agent_template='youtu',
     ))
 
+
+class OLMoETemplate(Template):
+
+    def _query_turn_boundary(self) -> str:
+        # the jinja closes a user turn with its newline; the assistant opener belongs to the response
+        return '\n' + self._query_turn_prefix()
+
+
 register_template(
     TemplateMeta(
         LLMTemplateType.olmoe,
+        template_cls=OLMoETemplate,
         prefix=['|||IP_ADDRESS|||'],
         system_prefix=['|||IP_ADDRESS|||<|system|>\n{{SYSTEM}}\n'],
         prompt=['<|user|>\n{{QUERY}}\n<|assistant|>\n'],
@@ -644,11 +657,13 @@ register_template(
 register_template(
     TemplateMeta(
         LLMTemplateType.olmoe_0924,
+        template_cls=OLMoETemplate,
         prefix=['<|endoftext|>'],
         system_prefix=['<|endoftext|><|system|>\n{{SYSTEM}}\n'],
         prompt=['<|user|>\n{{QUERY}}\n<|assistant|>\n'],
         chat_sep=['<|endoftext|>\n'],
-        suffix=['<|endoftext|>'],
+        # the 0924 jinja keeps the newline that follows each message block, the last one included
+        suffix=['<|endoftext|>\n'],
         stop_words=['<|endoftext|>'],
     ))
 
@@ -707,6 +722,8 @@ register_template(
     QwenTemplateMeta(
         LLMTemplateType.nemotron_h,
         template_cls=NemotronHTemplate,
+        # the jinja always renders the system turn, empty when the sample has none
+        prefix=['<|im_start|>system\n<|im_end|>\n'],
         default_system=None,
         is_thinking=True,
         thinking_prefix='<think>\n',

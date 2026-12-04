@@ -102,7 +102,7 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
                 freeze_vit=args.freeze_vit,
                 freeze_aligner=args.freeze_aligner,
                 include_embedding='all-embedding' in target_modules)
-            if args.model_type == 'qwen4_exp':
+            if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
                 target_regex = r'^(?!.*\bindexer\.)' + target_regex
             return target_regex
         else:
@@ -112,7 +112,7 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
     target_modules = _drop_mamba_incompatible_targets(target_modules, model)
-    if args.model_type == 'qwen4_exp' and 'all-linear' in args.target_modules:
+    if args.model_type in {'qwen4_exp', 'qwen4_moe'} and 'all-linear' in args.target_modules:
         targets = '|'.join(re.escape(name) for name in target_modules)
         return rf'^(?!.*\bindexer\.)(?:.*\.)?(?:{targets})$'
     return target_modules
@@ -430,7 +430,8 @@ class TunerMixin:
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
         model = apply_model_prepare_hooks(args, model)
-        if (args.model_type == 'qwen4_exp' and args.fsdp and args.fsdp_config.get('fsdp_version', 2) == 2):
+        if (args.model_type in {'qwen4_exp', 'qwen4_moe'} and args.fsdp
+                and args.fsdp_config.get('fsdp_version', 2) == 2):
             from swift.model.models.qwen import _pin_qwen4_exp_ple_ngram_on_host
             from swift.template import Template
             _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))

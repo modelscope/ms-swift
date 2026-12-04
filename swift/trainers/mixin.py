@@ -347,7 +347,7 @@ class SwiftMixin:
         use_flash_ckpt = self.args.use_flash_ckpt
 
         if self.args.tuner_type == 'full' and getattr(getattr(self.model, 'model_meta', None), 'model_type',
-                                                      None) == 'qwen4_exp':
+                                                      None) in {'qwen4_exp', 'qwen4_moe'}:
             from swift.model.models.qwen import _restore_qwen4_exp_ple_state_dict
             state_dict = _restore_qwen4_exp_ple_state_dict(self.model, state_dict)
 

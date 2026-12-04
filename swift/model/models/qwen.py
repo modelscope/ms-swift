@@ -1589,12 +1589,33 @@ def _patch_qwen3_5_keep_in_fp32_modules(model_cls: Type[PreTrainedModel], keep_i
                 delattr(model_cls, attr_name)
 
 
+def _disable_cudnn_sdpa_for_head_dim_256(config) -> None:
+    """Avoid NaN query gradients from the cuDNN SDPA backward on head_dim=256 attention.
+
+    These families use head_dim=256 in their full-attention layers. With an explicit mask and
+    short sequences, cuDNN's backward returns NaN in grad_q while the forward, grad_k and grad_v
+    stay finite, so the loss looks normal and training silently stops updating weights.
+    See https://github.com/pytorch/pytorch/issues/206817.
+
+    The flag must be process-wide rather than a scoped `sdpa_kernel`: gradient checkpointing
+    recomputes the forward during backward and selects the backend again outside that scope.
+    """
+    text_config = getattr(config, 'text_config', config)
+    if getattr(text_config, 'head_dim', None) != 256:
+        return
+    if torch.cuda.is_available() and torch.backends.cuda.cudnn_sdp_enabled():
+        torch.backends.cuda.enable_cudnn_sdp(False)
+        logger.info('Disabled the cuDNN SDPA backend: its backward produces NaN query gradients '
+                    'for head_dim=256 attention with short sequences.')
+
+
 def _patch_qwen3_5_linear_attention_sequence_parallel() -> None:
     gated_delta_net_specs = []
     class_specs = (
         ('transformers.models.qwen3_5.modeling_qwen3_5', 'Qwen3_5GatedDeltaNet'),
         ('transformers.models.qwen3_5_moe.modeling_qwen3_5_moe', 'Qwen3_5MoeGatedDeltaNet'),
         ('transformers.models.qwen4_exp.modeling_qwen4_exp', 'Qwen4ExpTextGatedDeltaNet'),
+        ('transformers.models.qwen4_moe.modeling_qwen4_moe', 'Qwen4MoeTextGatedDeltaNet'),
     )
     for module_name, class_name in class_specs:
         try:
@@ -1667,6 +1688,7 @@ class Qwen3_5MoeLoader(Qwen3VLLoader):
         from transformers import Qwen3_5MoeForConditionalGeneration, Qwen3_5MoePreTrainedModel
         self.auto_model_cls = self.auto_model_cls or Qwen3_5MoeForConditionalGeneration
         _patch_qwen3_5_linear_attention_sequence_parallel()
+        _disable_cudnn_sdpa_for_head_dim_256(config)
         keep_in_fp32_modules = _get_qwen3_5_keep_in_fp32_modules(model_dir, config, model_kwargs)
         with _patch_qwen3_5_keep_in_fp32_modules(Qwen3_5MoePreTrainedModel, keep_in_fp32_modules):
             model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
@@ -1712,6 +1734,7 @@ class Qwen3_5Loader(Qwen3VLLoader):
         from transformers import Qwen3_5ForConditionalGeneration, Qwen3_5PreTrainedModel
         self.auto_model_cls = self.auto_model_cls or Qwen3_5ForConditionalGeneration
         _patch_qwen3_5_linear_attention_sequence_parallel()
+        _disable_cudnn_sdpa_for_head_dim_256(config)
         keep_in_fp32_modules = _get_qwen3_5_keep_in_fp32_modules(model_dir, config, model_kwargs)
         with _patch_qwen3_5_keep_in_fp32_modules(Qwen3_5PreTrainedModel, keep_in_fp32_modules):
             model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
@@ -1932,15 +1955,21 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
 
 def _patch_qwen4_exp_qsa_indexer_no_grad() -> None:
     """QSA indexer is not trained by the causal-LM loss; avoid autograd on its Python-loop forward."""
-    try:
-        from transformers.models.qwen4_exp.modeling_qwen4_exp import Qwen4ExpTextQSAIndexer
-    except ImportError:
-        return
-    if getattr(Qwen4ExpTextQSAIndexer.forward, '_ms_swift_no_grad_patched', False):
-        return
-    forward = torch.no_grad()(Qwen4ExpTextQSAIndexer.forward)
-    forward._ms_swift_no_grad_patched = True
-    Qwen4ExpTextQSAIndexer.forward = forward
+    # Modular expansion gives each model type its own class, so patch every family member.
+    class_specs = (
+        ('transformers.models.qwen4_exp.modeling_qwen4_exp', 'Qwen4ExpTextQSAIndexer'),
+        ('transformers.models.qwen4_moe.modeling_qwen4_moe', 'Qwen4MoeTextQSAIndexer'),
+    )
+    for module_name, class_name in class_specs:
+        try:
+            indexer_cls = getattr(import_module(module_name), class_name)
+        except (ImportError, AttributeError):
+            continue
+        if getattr(indexer_cls.forward, '_ms_swift_no_grad_patched', False):
+            continue
+        forward = torch.no_grad()(indexer_cls.forward)
+        forward._ms_swift_no_grad_patched = True
+        indexer_cls.forward = forward
 
 
 def _patch_qwen4_exp_fsdp2_loading(model_cls) -> None:
@@ -2029,6 +2058,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         from transformers.models.qwen4_exp.modeling_qwen4_exp import Qwen4ExpForConditionalGeneration
 
         self.auto_model_cls = self.auto_model_cls or Qwen4ExpForConditionalGeneration
+        _disable_cudnn_sdpa_for_head_dim_256(config)
         fsdp2 = (os.environ.get('ACCELERATE_USE_FSDP', '').lower() == 'true' and os.environ.get('FSDP_VERSION') == '2')
         if not fsdp2:
             model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
@@ -2077,6 +2107,29 @@ register_model(
         tags=['vision', 'video']))
 
 
+class Qwen4MoeLoader(Qwen4ExpLoader):
+
+    def get_model(self, model_dir: str, config, processor, model_kwargs) -> PreTrainedModel:
+        from transformers.models.qwen4_moe.modeling_qwen4_moe import Qwen4MoeForConditionalGeneration
+
+        self.auto_model_cls = self.auto_model_cls or Qwen4MoeForConditionalGeneration
+        return super().get_model(model_dir, config, processor, model_kwargs)
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.qwen4_moe, [
+            ModelGroup([
+                Model('Qwen/Qwen4-35B-A3B', 'Qwen/Qwen4-35B-A3B'),
+            ], TemplateType.qwen4_moe),
+        ],
+        Qwen4MoeLoader,
+        model_arch=ModelArch.qwen2_vl,
+        architectures=['Qwen4MoeForConditionalGeneration'],
+        requires=['transformers>=5.26.0', 'qwen_vl_utils>=0.0.14', 'decord'],
+        tags=['vision', 'video']))
+
+
 def _read_num_eos_tokens(model_dir: str) -> int:
     import json
     sparse_info_path = os.path.join(model_dir, 'sparse_info.json')
@@ -2122,6 +2175,7 @@ class Qwen3_5EmbLoader(Qwen3_5Loader):
         self.auto_model_cls = self.auto_model_cls or Qwen3_5ForConditionalGeneration
 
         _patch_qwen3_5_linear_attention_sequence_parallel()
+        _disable_cudnn_sdpa_for_head_dim_256(config)
 
         keep_in_fp32_modules = _get_qwen3_5_keep_in_fp32_modules(model_dir, config, model_kwargs)
         with _patch_qwen3_5_keep_in_fp32_modules(Qwen3_5PreTrainedModel, keep_in_fp32_modules):

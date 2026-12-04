@@ -78,6 +78,7 @@ class LLMTemplateType:
 
     openbuddy = 'openbuddy'
     openbuddy2 = 'openbuddy2'
+    openbuddy_v18 = 'openbuddy_v18'
     baichuan = 'baichuan'
     baichuan_m1 = 'baichuan_m1'
     minicpm = 'minicpm'
@@ -164,6 +165,7 @@ class MLLMTemplateType:
     qwen3_vl_reranker = 'qwen3_vl_reranker'
     qwen3_5 = 'qwen3_5'
     qwen3_8 = 'qwen3_8'
+    qwen4_moe = 'qwen4_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
 
@@ -184,6 +186,7 @@ class MLLMTemplateType:
     ovis_ocr2 = 'ovis_ocr2'
     mimo_vl = 'mimo_vl'
     mimo_v2 = 'mimo_v2'
+    mimo_v2_6 = 'mimo_v2_6'
     midashenglm = 'midashenglm'
 
     llama3_1_omni = 'llama3_1_omni'
