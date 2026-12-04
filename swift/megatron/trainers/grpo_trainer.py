@@ -18,6 +18,10 @@ from swift.rl_core.advantage import (compute_advantages, compute_reward_metrics,
 from swift.rl_core.data import GRPOBatch, GRPOSample
 from swift.rl_core.grpo_algorithm import score_completions
 from swift.rl_core.resample import resample_encode_failed_inputs
+from swift.rl_core.rollout_correction import (apply_rollout_importance_sampling, compute_is_correction_metrics,
+                                              compute_off_policy_sequence_mask, compute_real_loss,
+                                              compute_rollout_offpolicy_metrics, compute_sequence_level_ratios,
+                                              reduce_rollout_metrics)
 from swift.rlhf_trainers.gkd_helpers import (assemble_teacher_completion_logprobs, build_opsd_samples,
                                              build_teacher_requests, encode_teacher_view,
                                              fetch_teacher_parsed_by_routing, remap_teacher_logps_to_student_frame,
@@ -1111,10 +1115,8 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         if self.off_policy_sequence_mask_delta is not None:
             old_policy_per_token_logps = rollout_per_token_logps if rollout_per_token_logps is not None \
                 else old_per_token_logps
-            # advantages is per-token [B, T]; the mask needs a per-sequence scalar.
-            seq_advantages = (advantages * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
             off_policy_seq_mask = self._compute_off_policy_sequence_mask(per_token_logps, old_policy_per_token_logps,
-                                                                         completion_mask, seq_advantages)
+                                                                         completion_mask, advantages)
             # Expand sequence mask to token level and apply to completion_mask
             off_policy_seq_mask_expanded = off_policy_seq_mask.unsqueeze(-1).expand_as(completion_mask)
             completion_mask = completion_mask & off_policy_seq_mask_expanded
@@ -1143,37 +1145,7 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
             # is scaled down by a constant 1/num_microbatches (equivalent to a smaller LR).
             loss = loss * self.args.num_microbatches
         elif self.loss_type == 'real':
-            global_scores = (log_ratio * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
-
-            group_scores = global_scores.view(-1, self.num_generations)
-            # advantages is per-token [B, T] (constant across tokens without a teacher); reduce
-            # to a per-sequence scalar for the group pos/neg split.
-            seq_advantages = (advantages * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
-            group_rewards = seq_advantages.view(-1, self.num_generations)
-
-            pos_mask = (group_rewards > 0)
-            neg_mask = (group_rewards <= 0)
-            valid_mask = (pos_mask.sum(dim=1) != 0) & (neg_mask.sum(dim=1) != 0)
-
-            if not valid_mask.any():
-                loss = torch.tensor(0., device=global_scores.device) * global_scores.mean()
-            else:
-                batch_scores = group_scores[valid_mask]
-                batch_pos_mask = pos_mask[valid_mask]
-                batch_neg_mask = neg_mask[valid_mask]
-
-                scaled_scores = batch_scores / self.real_tau
-                zeros = torch.zeros(batch_scores.size(0), 1, device=batch_scores.device, dtype=batch_scores.dtype)
-
-                # Negative Loss: log(1 + sum(e^{S_neg}))
-                neg_input = scaled_scores.masked_fill(~batch_neg_mask, float('-inf'))
-                neg_loss = torch.logsumexp(torch.cat([neg_input, zeros], dim=1), dim=1)
-
-                # Positive Loss: log(1 + sum(e^{-S_pos}))
-                pos_input = (-scaled_scores).masked_fill(~batch_pos_mask, float('-inf'))
-                pos_loss = torch.logsumexp(torch.cat([pos_input, zeros], dim=1), dim=1)
-
-                loss = (neg_loss + pos_loss).sum() / group_rewards.size(0)
+            loss = compute_real_loss(log_ratio, advantages, completion_mask, self.num_generations, self.real_tau)
 
             if self.beta != 0.0 and per_token_kl is not None:
                 kl_loss = (per_token_kl * completion_mask).sum() / completion_mask.sum().clamp(min=1.0)
@@ -1375,72 +1347,20 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         self._metrics = {'train': defaultdict(list), 'eval': defaultdict(list)}
 
     def _compute_sequence_level_ratios(self, is_ratio: torch.Tensor, completion_mask: torch.Tensor) -> torch.Tensor:
-        """
-        Helper function to compute sequence-level importance sampling ratios.
-
-        Args:
-            is_ratio: Token-level IS ratios, shape [batch_size, seq_len]
-            completion_mask: Boolean mask for completion tokens, shape [batch_size, seq_len]
-
-        Returns:
-            Sequence-level ratios as geometric mean of token-level ratios, shape [batch_size]
-        """
-        log_ratio = torch.log(is_ratio.clamp(min=1e-10))
-        # Compute per-sequence mean of log ratios
-        seq_log_ratios = (log_ratio * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
-        seq_ratios = torch.exp(seq_log_ratios)
-        return seq_ratios
+        """Compute sequence-level importance sampling ratios from token-level IS ratios."""
+        mask_bool = completion_mask.bool()
+        safe_ratio = is_ratio.float().masked_fill(~mask_bool, 1.0).clamp(min=1e-10)
+        return compute_sequence_level_ratios(torch.log(safe_ratio), mask_bool).to(dtype=is_ratio.dtype)
 
     def _apply_rollout_importance_sampling(self, rollout_log_ratio: torch.Tensor,
                                            completion_mask: torch.Tensor) -> torch.Tensor:
-        """
-        Apply rollout importance sampling correction using one of four modes.
-
-        Args:
-            rollout_log_ratio: log(π_θ / π_rollout) per token, shape [batch_size, seq_len]
-            completion_mask: Boolean mask for completion tokens, shape [batch_size, seq_len]
-
-        Returns:
-            IS weights to multiply with loss, same shape as rollout_log_ratio
-        """
-        mode = self.rollout_importance_sampling_mode
-        threshold = self.rollout_importance_sampling_threshold
-
-        # Clamp log_ratio to prevent numerical overflow from padding values
-        SAFETY_BOUND = 20.0
-        rollout_log_ratio_safe = torch.clamp(rollout_log_ratio, min=-SAFETY_BOUND, max=SAFETY_BOUND)
-
-        # Compute importance sampling ratios: exp(log_ratio)
-        is_ratio = torch.exp(rollout_log_ratio_safe)
-
-        if mode == 'token_truncate':
-            # Token-level truncated IS: clip ratios from above at threshold
-            is_weights = torch.clamp(is_ratio, max=threshold)
-
-        elif mode == 'token_mask':
-            # Token-level masked IS: mask out tokens with ratio > threshold
-            is_weights = torch.where(is_ratio <= threshold, is_ratio, torch.zeros_like(is_ratio))
-
-        elif mode == 'sequence_truncate':
-            # Sequence-level truncated IS: compute sequence-level ratio and clip
-            seq_ratios = self._compute_sequence_level_ratios(is_ratio, completion_mask)
-            clipped_seq_ratios = torch.clamp(seq_ratios, max=threshold)
-
-            # Expand back to token-level [batch_size] -> [batch_size, seq_len]
-            is_weights = clipped_seq_ratios.unsqueeze(-1).expand_as(is_ratio)
-
-        elif mode == 'sequence_mask':
-            # Sequence-level masked IS: mask entire sequences with ratio > threshold
-            seq_ratios = self._compute_sequence_level_ratios(is_ratio, completion_mask)
-            seq_mask = (seq_ratios <= threshold).float()
-
-            # Expand mask to token-level and apply to original token-level ratios
-            seq_mask_expanded = seq_mask.unsqueeze(-1).expand_as(is_ratio)
-            is_weights = is_ratio * seq_mask_expanded
-        else:
-            return is_ratio
-
-        return is_weights
+        """Apply rollout importance sampling correction via :mod:`swift.rl_core.rollout_correction`."""
+        return apply_rollout_importance_sampling(
+            rollout_log_ratio,
+            completion_mask,
+            mode=self.rollout_importance_sampling_mode,
+            threshold=self.rollout_importance_sampling_threshold,
+        )
 
     def _compute_off_policy_sequence_mask(
         self,
@@ -1449,184 +1369,48 @@ class MegatronGRPOTrainer(MegatronRolloutMixin, MegatronRLHFTrainer):
         completion_mask: torch.Tensor,
         advantages: torch.Tensor,
     ) -> torch.Tensor:
-        """
-        Compute off-policy sequence mask to filter out sequences that deviate too much
-        from the old/rollout policy AND have negative advantage.
-
-        This implements the Off-Policy Sequence Masking technique from DeepSeek-V3.2
-        (https://arxiv.org/abs/2512.02556). The mask filters sequences where:
-        1. mean(old_policy_logps - policy_logps) > off_policy_sequence_mask_delta
-        2. AND advantage < 0
-
-        Args:
-            per_token_logps: Log probs from current policy, shape [batch_size, seq_len]
-            old_policy_per_token_logps: Log probs from old/rollout policy, shape [batch_size, seq_len].
-                Uses rollout_per_token_logps if available, otherwise old_per_token_logps.
-            completion_mask: Boolean mask for completion tokens, shape [batch_size, seq_len]
-            advantages: Advantage values per sample, shape [batch_size]
-
-        Returns:
-            Sequence mask, shape [batch_size], True = keep sequence, False = mask out
-        """
-        # Compute per-token log ratio: log(π_old / π_current)
-        # Following DeepSeek-V3.2: positive delta means old policy assigns higher prob
-        log_ratio = old_policy_per_token_logps - per_token_logps
-
-        # Compute sequence-level mean of log ratio
-        seq_mean_log_ratio = (log_ratio * completion_mask).sum(-1) / completion_mask.sum(-1).clamp(min=1.0)
-
-        # Mask condition: delta > threshold AND advantage < 0
-        # Keep sequences that do NOT meet this condition
-        exceeds_threshold = seq_mean_log_ratio > self.off_policy_sequence_mask_delta
-        negative_advantage = advantages < 0
-        should_mask = exceeds_threshold & negative_advantage
-
-        # Return mask: True = keep, False = mask out
-        return ~should_mask
+        """Compute DeepSeek-V3.2 off-policy sequence mask via :mod:`swift.rl_core.rollout_correction`."""
+        return compute_off_policy_sequence_mask(
+            per_token_logps,
+            old_policy_per_token_logps,
+            completion_mask,
+            advantages,
+            delta=self.off_policy_sequence_mask_delta,
+        )
 
     def _compute_rollout_offpolicy_metrics(
         self,
         per_token_logps: torch.Tensor,
         rollout_per_token_logps: torch.Tensor,
         completion_mask: torch.Tensor,
-    ) -> Dict[str, float]:
-        """
-        Compute off-policy diagnostic metrics (always computed for monitoring).
-
-        These metrics help diagnose the off-policy gap between rollout and training policies.
-
-        Args:
-            per_token_logps: Log probs from training policy model, shape [batch_size, seq_len]
-            rollout_per_token_logps: Log probs from rollout policy, shape [batch_size, seq_len]
-            completion_mask: Boolean mask for completion tokens, shape [batch_size, seq_len]
-
-        Returns:
-            Dictionary with off-policy diagnostic metrics
-        """
-        SAFETY_BOUND = 20.0
-        metrics = {}
+    ) -> Dict[str, torch.Tensor]:
+        """Compute and DP-reduce off-policy diagnostic metrics via :mod:`swift.rl_core.rollout_correction`."""
         dp_group = mpu.get_data_parallel_group(with_context_parallel=True)
-
-        # Helper function for masked mean
-        def masked_mean(x, mask, axis=None):
-            if axis is None:
-                return (x * mask).sum() / mask.sum().clamp(min=1.0)
-            else:
-                return (x * mask).sum(axis) / mask.sum(axis).clamp(min=1.0)
-
-        # 1. Training policy perplexity
-        # Compute per-sequence mean log prob
-        mean_log_prob_training = masked_mean(per_token_logps, completion_mask, axis=-1)  # [batch_size]
-        training_ppl = torch.exp(-mean_log_prob_training).mean()
-        gathered_training_ppl = gather(training_ppl.unsqueeze(0), group=dp_group)
-        metrics['training_ppl'] = gathered_training_ppl.nanmean()
-        metrics['training_log_ppl'] = gather((-mean_log_prob_training).mean().unsqueeze(0), group=dp_group).nanmean()
-
-        # 2. Compute rollout off-policy metrics
-        log_ratio = per_token_logps - rollout_per_token_logps
-        log_ratio = log_ratio * completion_mask
-
-        # 2a. kl: Direct estimator for KL(π_rollout || π_training)
-        kl = masked_mean(-log_ratio, completion_mask)
-        metrics['kl'] = gather(kl.unsqueeze(0), group=dp_group).nanmean()
-
-        # 2b. k3_kl: K3 estimator for KL
-        log_ratio_safe = torch.clamp(log_ratio, min=-20, max=20)
-        k3_kl_matrix = torch.clamp(torch.exp(log_ratio_safe) - log_ratio_safe - 1, min=-10, max=10)
-        k3_kl = masked_mean(k3_kl_matrix, completion_mask)
-        metrics['k3_kl'] = gather(k3_kl.unsqueeze(0), group=dp_group).nanmean()
-
-        # 2c. Rollout policy perplexity
-        mean_log_prob_rollout = masked_mean(rollout_per_token_logps, completion_mask, axis=-1)  # [batch_size]
-        rollout_ppl = torch.exp(-mean_log_prob_rollout).mean()
-        metrics['rollout_ppl'] = gather(rollout_ppl.unsqueeze(0), group=dp_group).nanmean()
-        metrics['rollout_log_ppl'] = gather((-mean_log_prob_rollout).mean().unsqueeze(0), group=dp_group).nanmean()
-
-        # 2d. Log PPL difference
-        log_ppl_diff = mean_log_prob_rollout - mean_log_prob_training
-        metrics['log_ppl_diff'] = gather(log_ppl_diff.mean().unsqueeze(0), group=dp_group).nanmean()
-        metrics['log_ppl_abs_diff'] = gather(log_ppl_diff.abs().mean().unsqueeze(0), group=dp_group).nanmean()
-        metrics['log_ppl_diff_max'] = gather(log_ppl_diff.max().unsqueeze(0), group=dp_group).max()
-        metrics['log_ppl_diff_min'] = gather(log_ppl_diff.min().unsqueeze(0), group=dp_group).min()
-
-        # 2e. PPL ratio
-        ppl_ratio = torch.exp(log_ppl_diff).mean()
-        metrics['ppl_ratio'] = gather(ppl_ratio.unsqueeze(0), group=dp_group).nanmean()
-
-        # 2f. Chi-squared divergence
-        log_ratio_safe = torch.clamp(log_ratio, min=-SAFETY_BOUND, max=SAFETY_BOUND)
-        rho_token = torch.exp(log_ratio_safe)
-        rho_squared_token = rho_token.square()
-        chi2_token = masked_mean(rho_squared_token, completion_mask) - 1.0
-        metrics['chi2_token'] = gather(chi2_token.unsqueeze(0), group=dp_group).nanmean()
-
-        # Sequence-level chi2
-        log_ratio_mean = masked_mean(log_ratio, completion_mask, axis=-1)  # [batch_size]
-        log_ratio_mean_safe = torch.clamp(log_ratio_mean, min=-SAFETY_BOUND, max=SAFETY_BOUND)
-        rho_geo = torch.exp(log_ratio_mean_safe)
-        chi2_seq = (rho_geo.square().mean() - 1.0)
-        metrics['chi2_seq'] = gather(chi2_seq.unsqueeze(0), group=dp_group).nanmean()
-
-        return metrics
+        local_metrics = compute_rollout_offpolicy_metrics(per_token_logps, rollout_per_token_logps, completion_mask)
+        keys = list(local_metrics)
+        values = torch.stack([local_metrics[key] for key in keys]).detach().unsqueeze(0)
+        gathered = gather(values, group=dp_group)
+        return reduce_rollout_metrics(gathered, keys)
 
     def _compute_is_correction_metrics(
         self,
         rollout_log_ratio: torch.Tensor,
         is_weights: torch.Tensor,
         completion_mask: torch.Tensor,
-    ) -> Dict[str, float]:
-        """
-        Compute importance sampling correction metrics (ess, clipped_frac, is_weight_mean).
-        Only called when rollout_importance_sampling_mode is enabled.
-
-        Args:
-            rollout_log_ratio: Log ratio log(π_policy / π_rollout), shape [batch_size, seq_len]
-            is_weights: Importance sampling weights after correction, shape [batch_size, seq_len]
-            completion_mask: Boolean mask for completion tokens, shape [batch_size, seq_len]
-
-        Returns:
-            Dictionary with IS-specific metrics
-        """
-        metrics = {}
-        SAFETY_BOUND = 20.0
-        threshold = self.rollout_importance_sampling_threshold
-        threshold_lower = 1.0 / threshold
+    ) -> Dict[str, torch.Tensor]:
+        """Compute and DP-reduce IS correction metrics via :mod:`swift.rl_core.rollout_correction`."""
         dp_group = mpu.get_data_parallel_group(with_context_parallel=True)
-
-        # Helper function for masked mean
-        def masked_mean(x, mask):
-            return (x * mask).sum() / mask.sum().clamp(min=1.0)
-
-        # Compute IS ratio with safety bounds
-        log_ratio_safe = torch.clamp(rollout_log_ratio, min=-SAFETY_BOUND, max=SAFETY_BOUND)
-        is_ratio = torch.exp(log_ratio_safe)
-
-        # 1. IS weight statistics
-        mean_is_weight = masked_mean(is_weights, completion_mask)
-        metrics['is_weight_mean'] = gather(mean_is_weight.unsqueeze(0), group=dp_group).nanmean()
-
-        # 2. Compute Effective Sample Size (ESS) for IS weights
-        weights_for_ess = is_weights.clamp(min=threshold_lower, max=threshold)
-        mean_for_ess = masked_mean(weights_for_ess, completion_mask)
-        is_weights_normalized = weights_for_ess / (mean_for_ess + 1e-8)
-        ess = 1.0 / masked_mean(is_weights_normalized.square(), completion_mask).clamp(min=1e-10)
-        metrics['ess'] = gather(ess.unsqueeze(0), group=dp_group).nanmean()
-
-        # 3. Fraction of clipped/masked samples
-        if self.rollout_importance_sampling_mode in ['token_truncate', 'token_mask']:
-            # Token-level
-            if self.rollout_importance_sampling_mode == 'token_truncate':
-                clipped_frac = masked_mean((is_ratio > threshold).float(), completion_mask)
-            else:  # token_mask
-                clipped_frac = masked_mean((is_weights == 0).float(), completion_mask)
-            metrics['clipped_frac'] = gather(clipped_frac.unsqueeze(0), group=dp_group).nanmean()
-        else:
-            # Sequence-level (both truncate and mask)
-            seq_ratios = self._compute_sequence_level_ratios(is_ratio, completion_mask)
-            clipped_frac = (seq_ratios > threshold).float().mean()
-            metrics['clipped_frac'] = gather(clipped_frac.unsqueeze(0), group=dp_group).nanmean()
-
-        return metrics
+        local_metrics = compute_is_correction_metrics(
+            rollout_log_ratio,
+            is_weights,
+            completion_mask,
+            mode=self.rollout_importance_sampling_mode,
+            threshold=self.rollout_importance_sampling_threshold,
+        )
+        keys = list(local_metrics)
+        values = torch.stack([local_metrics[key] for key in keys]).detach().unsqueeze(0)
+        gathered = gather(values, group=dp_group)
+        return reduce_rollout_metrics(gathered, keys)
 
     def _collect_config_info(self) -> Dict[str, str]:
         config = {
