@@ -1,27 +1,31 @@
-# 8*80G
-# Self-cognition LoRA SFT for Qwen4-35B-A3B (qwen4_moe).
+# LoRA SFT for Qwen4-35B-A3B (qwen4_moe) on the Megatron backend.
 # The architecture is identical to qwen4_exp (Qwen3.8-Flash-Next); the mcore-bridge
 # weight mapping is reused through the qwen4_moe alias.
+#
+# Parallel shape for 8-GPU LoRA: TP1/EP8/PP1. At seq=2048 this measures 1.25 s/it;
+# TP2/EP4 measures 3.21 s/it.
+#
+# NGRAM_EMBEDDING_CPU_OFFLOAD=1 moves the ~20B n-gram table to host memory (it is only sharded along
+# TP): 59.9 -> 21.8 GiB per GPU at seq=2048, with step time unchanged. The table is
+# frozen by this switch: LoRA is unaffected, full fine-tuning would leave it untrained.
+#
+# --mtp_num_layers 0 turns off the one MTP layer Megatron trains by default. With MTP on,
+# seq=2048 measures 1.43 s/it / 23.9 GiB.
 
+NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
+PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 megatron sft \
     --model Qwen/Qwen4-35B-A3B \
-    --dataset 'swift/self-cognition#500' \
-    --model_name swift-robot \
-    --model_author swift \
+    --dataset 'AI-ModelScope/alpaca-gpt4-data-en#2000' \
     --tuner_type lora \
     --lora_rank 8 \
     --lora_alpha 32 \
     --target_modules in_proj out_proj linear_proj linear_qkv \
-    --tensor_model_parallel_size 2 \
-    --expert_model_parallel_size 4 \
-    --expert_tensor_parallel_size 1 \
-    --pipeline_model_parallel_size 2 \
-    --decoder_first_pipeline_num_layers 12 \
-    --sequence_parallel true \
-    --context_parallel_size 1 \
-    --moe_grouped_gemm true \
+    --tensor_model_parallel_size 1 \
+    --expert_model_parallel_size 8 \
+    --pipeline_model_parallel_size 1 \
     --moe_permute_fusion true \
     --moe_aux_loss_coeff 1e-3 \
     --micro_batch_size 1 \
@@ -29,25 +33,9 @@ megatron sft \
     --recompute_granularity full \
     --recompute_method uniform \
     --recompute_num_layers 1 \
-    --num_train_epochs 3 \
-    --finetune true \
-    --cross_entropy_loss_fusion true \
+    --mtp_num_layers 0 \
     --lr 1e-4 \
-    --lr_warmup_fraction 0.05 \
-    --min_lr 1e-5 \
+    --num_train_epochs 3 \
     --max_length 2048 \
-    --split_dataset_ratio 0.01 \
-    --eval_steps 1000 \
-    --save_steps 50 \
-    --save_safetensors true \
-    --merge_lora true \
-    --use_precision_aware_optimizer true \
-    --no_save_optim true \
-    --no_save_rng true \
-    --attention_backend auto \
     --padding_free false \
-    --vit_attn_impl sdpa \
-    --dataloader_num_workers 4 \
-    --dataset_num_proc 4 \
-    --load_from_cache_file true \
-    --logging_steps 1
+    --output_dir output/Qwen4-35B-A3B-megatron
