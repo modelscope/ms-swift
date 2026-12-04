@@ -40,11 +40,11 @@ Recommended base environment versions:
 
 | software  | version         |
 | --------- | --------------- |
-| Python    | >= 3.10, < 3.12 |
+| Python    | >= 3.10, < 3.13 |
 | CANN      | >= 8.5.1        |
 | torch     | >= 2.7.1        |
 | torch_npu | >= 2.7.1.post4  |
-Install vLLM-Ascend together with CANN, torch, and torch_npu as one compatibility set. For details, see the [vLLM-Ascend 0.23.0 installation guide](https://docs.vllm.ai/projects/ascend/en/v0.23.0/installation.html).
+Install vLLM-Ascend together with CANN, torch, and torch_npu as one compatibility set. For details, see the [vLLM-Ascend 0.30.0 installation guide](https://docs.vllm.ai/projects/ascend/en/v0.30.0/getting_started/installation.html).
 
 For base environment setup, see the [Ascend PyTorch installation guide](https://gitcode.com/Ascend/pytorch). The examples in this document were verified on 8 * Ascend 910B3 64G.
 
@@ -232,7 +232,7 @@ pip install -e .
 ```shell
 # Install the matching PyTorch/TorchNPU runtime
 pip install torch==2.10.0 torchvision==0.25.0 torchaudio==2.10.0
-pip install torch_npu==2.10.0.post4 decorator \
+pip install torch_npu==2.10.0.post7 decorator \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
 # If you want to use deepspeed (to reduce memory usage, with some speed overhead)
 pip install deepspeed
@@ -240,12 +240,25 @@ pip install deepspeed
 # If you need evaluation features, install the following package
 pip install evalscope[opencompass]
 
-# If you need vllm-ascend for inference, install the following packages (for more versions, see the [vLLM-Ascend official website](https://docs.vllm.ai/projects/ascend/en/latest/installation.html))
-pip install vllm==0.23.0
-pip install vllm-ascend==0.23.0 \
+# Optional: source installation for vLLM-Ascend 0.30.0 stable; prepare the complete stack below first.
+git clone --branch v0.30.0 --depth 1 https://github.com/vllm-project/vllm.git
+cd vllm
+VLLM_TARGET_DEVICE=empty pip install -e .
+cd ..
+git clone --branch v0.30.0 https://github.com/vllm-project/vllm-ascend.git
+cd vllm-ascend
+git submodule update --init --recursive
+pip install -e . \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi/variant \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
+cd ..
 ```
+
+vLLM-Ascend 0.30.0 uses Python 3.12, CANN 9.2.1, torch 2.10.0, torch_npu 2.10.0.post7, Triton-Ascend 3.6.0.post2, and the device-specific FLA-NPU v26.9.1-release. Follow the [stable release matrix](https://github.com/vllm-project/vllm-ascend/releases/tag/v0.30.0). This validation used NNAL 9.2.0; source the matching CANN and NNAL environments before running. Upgrading only the two vLLM packages in an older stack is insufficient. The source route above leaves vLLM and vLLM-Ascend unchanged; Swift injects its compatibility patches at runtime. Because importing MegatronAdaptor can initialize the NPU, Swift registers the vLLM custom OPP directory before that import to avoid missing tiling functions on the first rollout operator call.
+
+For NPU GRPO with PP>1, reference-model and old-policy forwards exchange shapes and activations on the existing PP group, keeping these messages separate from other traffic on the default world group. GPU paths continue to use the original MCore helpers.
+
+Triton-Ascend 3.6.0.post2 pins NumPy 1.26.4, SciPy 1.13.1, and decorator 5.1.1. Use `librosa==0.11.0` for the current Swift dependency with this stack to avoid an unconstrained librosa 1.x install upgrading NumPy. Official components still have conflicting FastAPI/Starlette and OpenCV/NumPy requirements. Preserve the actual `pip check` output; successful short runs do not establish that all dependency declarations are satisfied.
 
 ### Environment Information Report
 
@@ -761,15 +774,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max
 
 ### Deployment with vLLM-Ascend
 
-Install from PyPI:
-
-```shell
-# Refer to the official vLLM-Ascend compatibility matrix; the following versions are recommended here.
-pip install vllm==0.23.0
-pip install vllm-ascend==0.23.0 \
-  --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi/variant \
-  --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
-```
+Reuse the vLLM-Ascend 0.30.0 stable environment installed above. No additional installation is needed. Source CANN and NNAL before deployment.
 
 Original model:
 
