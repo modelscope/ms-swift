@@ -192,7 +192,7 @@ def match_dataset_type(dataset: str, *, use_hf: bool = False) -> Optional[str]:
             for path in cls.dataset_paths:
                 _ID_MAPPING[('path', path)] = dataset_type
 
-    hub = 'path' if os.path.exists(dataset) else ('hf' if use_hf else 'ms')
+    hub = 'path' if (os.path.exists(dataset) or is_remote_url(dataset)) else ('hf' if use_hf else 'ms')
     dataset_type = _ID_MAPPING.get((hub, dataset))
     if dataset_type is not None:
         return dataset_type
@@ -743,10 +743,43 @@ class DatasetLoader:
         datasets.fingerprint.get_temporary_cache_files_directory = temporary_cache_files_directory
         datasets.arrow_dataset.get_temporary_cache_files_directory = temporary_cache_files_directory
 
+    #: Formats an object-store dataset can stream from (HF ``json`` / ``parquet`` builders over fsspec).
+    REMOTE_STREAM_EXTENSIONS = ('jsonl', 'json', 'parquet')
+
+    @staticmethod
+    def remote_stream_files(dataset: str) -> str:
+        """Validate an ``oss://`` / ``s3://`` streaming source and return what HF datasets should read.
+
+        A file or a glob must end in a supported extension; a directory becomes ``<dir>/*.<ext>`` for
+        the single supported format it holds (mixed formats are refused).
+        """
+        from swift.dev.utils.storage import Storage
+        base = dataset.rstrip('/')
+        extension = os.path.splitext(base)[1].lstrip('.').lower()
+        if extension:
+            if extension not in DatasetLoader.REMOTE_STREAM_EXTENSIONS:
+                raise ValueError(f'streaming from object storage supports '
+                                 f'{"/".join(DatasetLoader.REMOTE_STREAM_EXTENSIONS)} files, got {dataset}. '
+                                 'Convert the data, or drop --streaming to materialize it locally first.')
+            return dataset
+        storage = Storage.from_url(base)
+        if not storage.is_dir(base):
+            raise FileNotFoundError(f'{dataset}: no such object or directory.')
+        found = {
+            os.path.splitext(entry.name)[1].lstrip('.').lower()
+            for entry in storage.iterdir(base) if not entry.is_dir
+        } & set(DatasetLoader.REMOTE_STREAM_EXTENSIONS)
+        found = {'jsonl' if ext == 'json' and 'jsonl' in found else ext for ext in found}
+        if len(found) != 1:
+            formats = '/'.join(DatasetLoader.REMOTE_STREAM_EXTENSIONS)
+            raise ValueError(f'{dataset}: a streamed directory must hold exactly one of {formats} files, '
+                             f'found {sorted(found) or "none"}.')
+        return f'{base}/*.{found.pop()}'
+
     @staticmethod
     def detect_source(dataset: str, use_hf: bool) -> str:
         """Where rows come from: a local file/dir is ``'path'``, otherwise the chosen hub."""
-        return 'path' if os.path.exists(dataset) else ('hf' if use_hf else 'ms')
+        return 'path' if (os.path.exists(dataset) or is_remote_url(dataset)) else ('hf' if use_hf else 'ms')
 
 
 def load_dataset(
@@ -791,11 +824,12 @@ def load_dataset(
     val_parts: List[DATASET_TYPE] = []
     for entry in datasets:
         dataset, entry_subsets, sample_count, entry_use_hf = DatasetLoader.parse_dataset_syntax(entry)
-        if is_remote_url(dataset):
-            if streaming:
-                raise ValueError(
-                    f'streaming=True cannot read {dataset}: an object-store dataset is materialized '
-                    'into the local cache first. Drop streaming, or point --dataset at a local copy.')
+        if is_remote_url(dataset) and streaming:
+            # Streaming reads the object store directly (HF datasets over fsspec), never through the
+            # local cache. Only row formats with a streaming reader qualify; a directory expands to
+            # the files of its one supported format.
+            dataset = DatasetLoader.remote_stream_files(dataset)
+        elif is_remote_url(dataset):
             # Materialize the object-store dataset into the persistent local cache once;
             # everything downstream (detect_source, the format readers) sees a local path.
             dataset = to_local(dataset)

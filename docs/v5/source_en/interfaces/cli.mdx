@@ -130,6 +130,7 @@ Save it as `sft.yaml` and run `swift sft sft.yaml`. The `ENV` section is written
 - streaming: read and process the dataset in a streaming fashion. Default: False.
   - Note: the length of a streaming dataset cannot be obtained, so `--max_steps` must be set.
   - Note: preprocessing of a streaming dataset runs only on rank0 and is distributed to the other processes. With a large world_size, preprocessing becomes the bottleneck.
+  - `s3://` (and `oss://`) datasets stream in place with `--streaming true`: a jsonl / json / parquet file, a glob, or a directory holding one of these formats (not mixed). The schema is inferred once per node. On a multi-GPU node local rank 0 reads the stream once and hands each local rank its share of every global batch (`TWINKLE_STREAMING_NODE_READER=0` makes every rank read; packed streams always read per rank). S3 jsonl is read in 8 MiB blocks, about one download of each file; set `default_block_size` in `--storage_options` to change it. Use at least as many files as `dataloader_num_workers`.
 - interleave_prob: list of sampling probabilities when combining several datasets. When set, `interleave_datasets` is used. By default `concatenate_datasets` is used. Does not take effect on `--val_dataset`. Default: None.
 - stopping_strategy: stopping strategy of `interleave_datasets`. Options are `first_exhausted`, `all_exhausted`. Default: `first_exhausted`.
 - shuffle_buffer_size: shuffle buffer size of a streaming dataset. Effective only when `dataset_shuffle` is True. Default: 1000.
@@ -893,6 +894,11 @@ Used by `swift pt/sft/rl/export`.
 - save_safetensors: same as safe_serialization.
 - max_shard_size: maximum size of a single weight file. Default: '5GB'.
 - async_save: save checkpoints asynchronously. Default: False.
+- storage_region: region of the bucket for `s3://` paths (model, `output_dir`, `resume_from_checkpoint`), for example `ap-northeast-1`. Default: None. Takes precedence over `FSSPEC_S3` and `AWS_DEFAULT_REGION`; when none of the three is set, a bucket outside `us-east-1` fails with `Forbidden`. Object storage needs `s3fs`.
+- storage_options: extra arguments for the fsspec file system, as JSON, for example `'{"client_kwargs": {"endpoint_url": "http://minio:9000"}}'`, for S3-compatible storage or transfer tuning. Default: None.
+- upload_mode: effective when `output_dir` is object storage. `'sync'` (default) uploads inside the save, and training waits; `'background'` writes the checkpoint to a local staging directory, returns to training immediately, and uploads in the background; `'memory'` is the same as `'background'` but stages in RAM (tmpfs, `TWINKLE_MEMORY_STAGING_DIR`, default `/dev/shm/twinkle-staging`), so nothing touches local disk; it needs room for two checkpoints of this node. A background checkpoint is sealed (completion markers, rotation) at the next save or at the end of training. With `push_to_hub`, `'background'` / `'memory'` require `hub_strategy=end`.
+- remote_save_total_limit: when `output_dir` is object storage, the number of completed checkpoints kept in the bucket; -1 keeps all. Default: None, which uses save_total_limit.
+- Object storage staging and cache (environment variables): a remote save is staged under `TWINKLE_REMOTE_STAGING_DIR` (default `$TWINKLE_REMOTE_CACHE_DIR/staging`), and staging left by a crashed save is removed at the next save; files read are cached under `TWINKLE_REMOTE_CACHE_DIR`, and `TWINKLE_REMOTE_CACHE_MAX_GB` caps the cache (LRU eviction; entries in use are kept); loads download only the files they read. Transfer concurrency: `TWINKLE_STORAGE_MAX_FILES` (16), `TWINKLE_STORAGE_MAX_CONCURRENCY` (10), `TWINKLE_STORAGE_CHUNKSIZE` (32 MiB).
 - no_save_optim: do not save the optimizer state. Default: False.
 - no_save_rng: do not save the random number state. Default: False.
 - no_load_optim: do not load the optimizer state when loading a checkpoint. Default: False.
