@@ -256,6 +256,9 @@ class Inferencer(Recipe):
                     model_config,
                     backend="openai",
                     template=template,
+                    # Passed so the builder's own refusal fires: a local adapter cannot load
+                    # into a served model, and dropping the flag here would ignore it silently.
+                    adapters=sampler_adapters or None,
                     base_url=infer_config.infer_url,
                     api_key=infer_config.infer_api_key,
                 )
