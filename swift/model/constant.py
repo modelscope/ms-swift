@@ -169,6 +169,7 @@ class MLLMModelType:
     qwen4_moe = 'qwen4_moe'
 
     # typed-decision (System-1 scoring) task_type models
+    gs1 = 'gs1'
     jev = 'jev'
     clef = 'clef'
     omnijev = 'omnijev'
