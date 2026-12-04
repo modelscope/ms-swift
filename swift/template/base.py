@@ -1690,8 +1690,10 @@ class Template(ProcessorMixin):
         length = max(lengths)
         return length
 
-    def _encode_truncated(self, inputs: StdTemplateInputs):
-        self._preprocess_inputs(inputs)
+    def _encode_for_mode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        """Mode dispatch for `_encode_truncated`. A template whose renderer also owns the
+        engine-mode prompt overrides this hook: the engine branch calls `Template._encode`
+        directly, so a subclass `_encode` override alone would be bypassed there."""
         if self.mode in {'vllm', 'lmdeploy', 'sglang'}:
             # For multi-modal models, images do not need to be pre processed here
             # vllm/lmdeploy/sglang will handle the logic
@@ -1705,6 +1707,11 @@ class Template(ProcessorMixin):
                     encoded[key] = value
         else:
             encoded = self._encode(inputs)
+        return encoded
+
+    def _encode_truncated(self, inputs: StdTemplateInputs):
+        self._preprocess_inputs(inputs)
+        encoded = self._encode_for_mode(inputs)
         input_ids = encoded.get('input_ids')
         labels = encoded.get('labels')
         length = self._get_length(input_ids, labels)

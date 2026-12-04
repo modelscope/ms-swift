@@ -345,7 +345,12 @@ class VllmEngine(InferEngine):
 
         model_info = self.model_info
         hf_overrides = engine_kwargs.pop('hf_overrides', None) or {}
-        arch_mapping = {'deepseek_vl2': ['DeepseekVLV2ForCausalLM'], 'chatglm4v': ['GLM4VForCausalLM']}
+        arch_mapping = {
+            'deepseek_vl2': ['DeepseekVLV2ForCausalLM'],
+            'chatglm4v': ['GLM4VForCausalLM'],
+            # vLLM has no qwen4_moe yet; the architecture is identical to qwen4_exp
+            'qwen4_moe': ['Qwen4ExpForConditionalGeneration'],
+        }
         if self.model_meta.model_type in arch_mapping:
             hf_overrides['architectures'] = arch_mapping[self.model_meta.model_type]
         hf_overrides.update(self._get_hf_config_overrides())

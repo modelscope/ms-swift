@@ -21,6 +21,7 @@ from .mistral import MistralAgentTemplate
 from .nemotron import Nemotron3_5AgentTemplate
 from .qwen import QwenEnAgentTemplate, QwenEnParallelAgentTemplate, QwenZhAgentTemplate, QwenZhParallelAgentTemplate
 from .qwen3_coder import Qwen3_5AgentTemplate, Qwen3CoderAgentTemplate
+from .qwen4_moe import Qwen4MoeAgentTemplate
 from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
 from .spark import Spark2_5AgentTemplate
@@ -41,6 +42,7 @@ agent_template_map = {
     'lfm3': LFM3AgentTemplate,
     'qwen3_coder': Qwen3CoderAgentTemplate,
     'qwen3_5': Qwen3_5AgentTemplate,
+    'qwen4_moe': Qwen4MoeAgentTemplate,
     'hermes': HermesAgentTemplate,
     'hunyuan_hermes': HunyuanHermesAgentTemplate,
     'hy_v3_preview': HyV3PreviewAgentTemplate,

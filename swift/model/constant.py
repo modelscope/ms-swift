@@ -166,6 +166,7 @@ class MLLMModelType:
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
     qwen4_exp = 'qwen4_exp'
+    qwen4_moe = 'qwen4_moe'
 
     # typed-decision (System-1 scoring) task_type models
     jev = 'jev'

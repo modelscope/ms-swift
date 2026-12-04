@@ -165,6 +165,7 @@ class MLLMTemplateType:
     qwen3_vl_reranker = 'qwen3_vl_reranker'
     qwen3_5 = 'qwen3_5'
     qwen3_8 = 'qwen3_8'
+    qwen4_moe = 'qwen4_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
 
