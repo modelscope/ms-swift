@@ -139,6 +139,11 @@ class MegatronTrainer(BaseMegatronTrainer):
         labels = data.get('labels')
         if self.args.task_type == 'seq_cls':
             data.pop('labels', None)
+        elif self.args.mtp_num_layers and labels is not None and data.get('loss_mask') is None:
+            # Megatron HybridModel / process_mtp_loss defaults loss_mask=None to all-ones,
+            # which feeds masked tokens (labels == -100) into VocabParallelCrossEntropy and
+            # produces destructive +softmax(logits) gradients. Match loss_func's mask here.
+            data['loss_mask'] = (labels != -100).to(labels.dtype)
         output_tensor = model(**data)
         packed_seq_params = data.get('packed_seq_params')
         if self.args.task_type == 'seq_cls':
