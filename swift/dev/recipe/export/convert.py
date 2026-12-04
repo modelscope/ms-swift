@@ -401,8 +401,9 @@ class CheckpointConverter(BaseWeightTransform):
 
         target_modules = source_args.get('target_modules', ['all-linear'])
         if source_args.get('target_regex'):
-            # A regex wins over the module list (legacy MegatronTunerMixin.__post_init__).
-            target_modules = [source_args['target_regex']]
+            # A regex wins over the module list (legacy MegatronTunerMixin.__post_init__) and stays a
+            # str: get_target_modules returns it as is and PEFT matches a str as a regex.
+            target_modules = source_args['target_regex']
         elif isinstance(target_modules, str):
             target_modules = [target_modules]
         modules_to_save = list(source_args.get('modules_to_save') or [])
