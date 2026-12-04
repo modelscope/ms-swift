@@ -603,14 +603,14 @@ if __name__ == '__main__':
 #### swift sft --task_type reranker
 
 ```bash
+# 打分头是新初始化的，故全参训练（与 examples/v5/train/reranker/train.sh 一致）。
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type reranker \
     --loss pointwise_reranker \
-    --tuner lora \
-    --target_modules all-linear \
+    --tuner full \
     --max_length 512 \
     --output_dir output/reranker
 ```
@@ -1973,7 +1973,7 @@ def main() -> None:
     assert critic is not None, 'the gae estimator builds the critic'
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
     driver = build_policy_driver(
@@ -2216,7 +2216,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
     driver = build_policy_driver(
@@ -2431,7 +2431,7 @@ def main() -> None:
         inflight=generation_batch_size * num_samples)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size)
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size)
     selector = RFTSelector(
         num_generations=num_samples, rft_select=rl_config.rft_select,
         rft_threshold=rl_config.rft_threshold, rft_top_k=rl_config.rft_top_k,
@@ -2537,8 +2537,8 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
     build_distill_driver,
-    distill_dataset_rows,
     distill_group_requests,
+    distill_off_policy_rows,
     initialize_distill_cluster,
 )
 from swift.dev.recipe.distill.run_distill import train_distill_rows
@@ -2593,7 +2593,7 @@ def main() -> None:
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
         configs, output_dir=output_dir, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl_config))
-    dataset_rows = distill_dataset_rows(template, prompt_rows)
+    dataset_rows = distill_off_policy_rows(prompt_rows)
     if rl_config.lmbda < 1.0 and not dataset_rows:
         raise ValueError(
             'GKD with lmbda < 1 distils some blocks on the dataset\'s own completions, but no dataset '
@@ -2625,7 +2625,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(
@@ -2853,7 +2853,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(
@@ -3060,7 +3060,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(

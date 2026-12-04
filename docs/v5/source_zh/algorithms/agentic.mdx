@@ -127,7 +127,7 @@ colocate 的切换参数：`--sleep_level`（0 不释放，1 卸载权重并丢 
 
 默认模式是模型直接输出工具调用，rollout 执行工具循环。`--harness codex|ms_agent|<自定义>` 切换到另一种模式：每个样本（Sample）在自己的 env session 里启动一个外部 CLI agent 程序，程序通过 rollout 提供的模型入口（`PolicyEndpoint`）发请求，rollout 记录它生成的全部 token 并计入轨迹。程序自己管理工具与循环，所以 `--harness` 与除 `sandbox` 外的 `--tools` 互斥（环境保留，程序在 session 内运行）。`--segment_policy drop|collect` 决定程序压缩上下文时，被写出的 segment 是丢弃（只训练最后一段）还是各自冻结成一行（同一样本（Sample）的多行共享一次 advantage）。
 
-harness 插件只需实现 `HarnessPlugin.build()` 返回一个 `CliAgent`（`command` 与 `noise_reply`），见[插件](../interfaces/plugins.mdx#工具与-harness)。
+harness 插件只需实现 `HarnessPlugin.build()` 返回一个 `CliAgent`（`command` 与 `noise_reply`），见[插件](../interfaces/plugins.mdx#-工具与-harness)。
 
 ## 🏅 奖励通道：ORM / PRM 与环境奖励
 
@@ -338,7 +338,7 @@ def main() -> None:
 
     # 4. prompt dataloader -> streaming driver，每次迭代返回一批轨迹与 scores
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(
@@ -459,6 +459,6 @@ SFT 重放已有轨迹，训练期间不执行工具。训练与部署必须使�
 
 ## 🧩 自定义工具
 
-工具插件继承 `ToolPlugin`，`build()` 返回工具列表；通过 `--external_plugins` 加载并用 `--tools 注册名` 选择（可与 `sandbox` 并列）。环境工具由 rollout 绑定到样本（Sample） session，自定义工具若持有可变状态也要按样本（Sample）隔离。完整合同见[插件](../interfaces/plugins.mdx#工具与-harness)，推理期例子见 [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic)，本地沙箱与 OpenEnv 的 RL 例子见 [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic)。
+工具插件继承 `ToolPlugin`，`build()` 返回工具列表；通过 `--external_plugins` 加载并用 `--tools 注册名` 选择（可与 `sandbox` 并列）。环境工具由 rollout 绑定到样本（Sample） session，自定义工具若持有可变状态也要按样本（Sample）隔离。完整合同见[插件](../interfaces/plugins.mdx#-工具与-harness)，推理期例子见 [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic)，本地沙箱与 OpenEnv 的 RL 例子见 [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic)。
 
 远程模型与采样服务部署见[服务端与客户端](../interfaces/server-client.mdx)，GRPO 原理见[在线学习](../algorithms/online-rl.mdx)。

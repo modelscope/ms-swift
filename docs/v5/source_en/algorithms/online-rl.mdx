@@ -220,8 +220,8 @@ model, sampler, reference, advantage = resources.model, resources.sampler, resou
 colocate = resources.colocate
 # Flow: prompt dataloader -> streaming driver; each iteration yields one batch of trajectories and scores
 
-dataloader = build_prompt_dataloader(prompts, extras, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
-driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size)
+dataloader = build_prompt_dataloader(prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
+driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size, num_train_epochs=train.num_train_epochs, max_steps=train.max_steps * train_batch_size // batch_size)
 
 publish_policy(resources.engine, rollout, colocate=colocate)  # the initial weights enter the sampler
 for rows, facts in driver:                      # 1. rollout + scoring: facts['scores'] comes from RewardConfig

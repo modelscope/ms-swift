@@ -56,7 +56,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 - `role` 取值为 `system`，`user`，`assistant`，`tool_call`，`tool_response`，`tool`；`tool_response` 与 `tool` 等价。`content` 不能为 `null`。
 - 每条消息允许的键只有 `role`，`content`，`loss`，`loss_scale`，`reasoning_content`，其他键在预处理时被删除。
 - system 消息可选。数据中的 system 优先于命令行 `--system`，最后使用模板默认值。
-- 多模态媒体写在消息的 `content` 内，使用 OpenAI 的 content parts 形式，这是标准写法，见[多模态](#多模态)。顶层 `images`/`videos`/`audios` 列配合 `<image>` 占位符是兼容写法，见下文[兼容常见格式](#兼容常见格式)；同一行只能使用其中一种，两者同时出现会报错。
+- 多模态媒体写在消息的 `content` 内，使用 OpenAI 的 content parts 形式，这是标准写法，见[多模态](#-多模态)。顶层 `images`/`videos`/`audios` 列配合 `<image>` 占位符是兼容写法，见下文[兼容常见格式](#-兼容常见格式)；同一行只能使用其中一种，两者同时出现会报错。
 - 未识别的列不会被删除，会随样本透传给奖励函数，metric 等下游组件。
 - **消息顺序**：不要求 user/assistant 严格交替。开头可以连续写多条 system 消息，编码时按顺序合并成一条（空行分隔）；system 只能出现在开头，出现在中间会报错。一轮由若干条 user/tool 消息加一条 assistant 回复组成：连续多条 user 消息，tool 结果后紧跟 user 消息，都按官方模板各自渲染为一个对话轮，不合并。连续多条 assistant 消息视为同一条回复，内容拼接。末尾停在 user/tool 消息而没有回复时，按推理 prompt 渲染。
 
@@ -284,7 +284,7 @@ class MyReward(RewardRule):
 
 依次为单标签，多标签，单回归和多回归任务；多标签 `label` 为类别索引列表，多回归 `label` 为浮点数列表。
 
-多模态分类同样支持：`messages` 里写 content parts（图片用 `image_url`，视频用 `video_url`，音频用 `audio_url`，写法见[多模态](#多模态)），模型选带 `vision` / `video` / `audio` 标签且支持 `seq_cls` 的多模态模型。编码走与 SFT 相同的媒体路径，媒体 token 在分类头之前进入序列：
+多模态分类同样支持：`messages` 里写 content parts（图片用 `image_url`，视频用 `video_url`，音频用 `audio_url`，写法见[多模态](#-多模态)），模型选带 `vision` / `video` / `audio` 标签且支持 `seq_cls` 的多模态模型。编码走与 SFT 相同的媒体路径，媒体 token 在分类头之前进入序列：
 
 ```jsonl
 {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dining.jpg"}}, {"type": "text", "text": "这张图适合做餐厅广告吗？"}]}], "label": 1}

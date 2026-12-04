@@ -91,7 +91,7 @@ AutoResearch 由 agent 执行一次调优实验的完整循环：根据用户目
 
 编排页将组件注册为画布节点，节点之间的连线表示数据流；点击任意节点时，TrainBench 按依赖顺序运行该节点的全部上游节点并停在当前节点。同一张图可切换到“代码”视图，得到等价的 Python 脚本。
 
-### �� 使用步骤
+### 使用步骤
 
 1. 新建编排，选择训练类型（LoRA / 全参），再从“换示例”选择脚手架：GRPO，PPO，RFT，OPSD，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision。
 2. 编辑画布：点击节点，在面板中修改参数（模型 id，数据集，学习率，loss 的 epsilon / beta）；从左侧面板拖入新节点，拖线连接端口。端口按数据类型校验，非法连线在编辑期被拒绝。

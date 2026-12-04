@@ -276,7 +276,7 @@ def main() -> None:
     # STREAM: prompt dataloader -> streaming driver. Each iteration samples one batch of
     # trajectories with `orm` scoring applied and returns (rows, facts).
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(

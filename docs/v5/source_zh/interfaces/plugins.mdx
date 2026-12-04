@@ -267,7 +267,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 ## 🧮 自定义 loss_scale 策略
 
-loss_scale 决定每个 token 的损失权重，详见[自定义数据集](./custom-dataset.mdx#监督微调)。策略是 `LossScale` 子类，`get_loss_scale(context, **kwargs)` 把一段回复文本拆成若干片段并返回各片段的权重：
+loss_scale 决定每个 token 的损失权重，详见[自定义数据集](./custom-dataset.mdx#-监督微调)。策略是 `LossScale` 子类，`get_loss_scale(context, **kwargs)` 把一段回复文本拆成若干片段并返回各片段的权重：
 
 ```python
 from typing import List, Tuple

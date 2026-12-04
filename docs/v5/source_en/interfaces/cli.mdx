@@ -319,7 +319,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - router_aux_loss_coef: weight of aux_loss in MoE training. Default: 0.0.
 - enable_dft_loss: whether to use [DFT](https://arxiv.org/abs/2508.05629) loss in SFT. Default: False.
 - enable_channel_loss: enable channel loss. Loss is aggregated by the channel field of the dataset (rows without that field fall into the default channel). Compatible with packing/padding_free/loss_scale. Default: False.
-- loss: supervised loss name. Effective for pretraining/SFT, embedding, reranker, and decision tasks. Takes the built-in name of each task or a custom loss name registered with `@register_loss`. For built-in names and how to write custom ones see [Plugins](./plugins.mdx#loss). Default: None, which uses the default loss of each task.
+- loss: supervised loss name. Effective for pretraining/SFT, embedding, reranker, and decision tasks. Takes the built-in name of each task or a custom loss name registered with `@register_loss`. For built-in names and how to write custom ones see [Plugins](./plugins.mdx#-loss). Default: None, which uses the default loss of each task.
 - mrl_dims: [MRL](https://arxiv.org/abs/2205.13147) dimension configuration for embedding training. Keys are truncated embedding dimensions and values are loss weights, for example `'{"32": 1.0, "64": 1.0, "128": 1.0}'`. Keys above hidden_size are ignored. Effective only with `task_type='embedding'`. Default: None.
 - acc_strategy: level at which acc is computed during training and validation. Options are `token`, `seq`. Default: `token`.
 - 🔥vit_lr: learning rate of vit in multimodal models. Default: None, equal to learning_rate. Usually used together with `--freeze_vit` and `--freeze_aligner`.
@@ -690,7 +690,7 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 
 ## 🎲 Sampling arguments
 
-Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the meaning of vLLM arguments see the [vLLM docs](https://docs.vllm.ai/en/latest/serving/engine_args.html), and for SGLang arguments see the [SGLang docs](https://docs.sglang.ai/backend/server_arguments.html).
+Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the meaning of vLLM arguments see the [vLLM docs](https://docs.vllm.ai/en/latest/configuration/engine_args.html), and for SGLang arguments see the [SGLang docs](https://docs.sglang.ai/backend/server_arguments.html).
 
 ### ⚙️ vLLM arguments
 

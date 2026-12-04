@@ -267,7 +267,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 ## 🧮 Custom loss_scale policies
 
-loss_scale decides the loss weight of each token; see [Custom datasets](./custom-dataset.mdx#supervised-fine-tuning) for details. A policy is a `LossScale` subclass; `get_loss_scale(context, **kwargs)` splits a piece of reply text into segments and returns the weight of each segment:
+loss_scale decides the loss weight of each token; see [Custom datasets](./custom-dataset.mdx#-supervised-fine-tuning) for details. A policy is a `LossScale` subclass; `get_loss_scale(context, **kwargs)` splits a piece of reply text into segments and returns the weight of each segment:
 
 ```python
 from typing import List, Tuple

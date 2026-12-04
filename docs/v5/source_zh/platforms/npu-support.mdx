@@ -146,7 +146,7 @@ export IMAGE_NAME=quay.io/ascend/ms-swift:5.0.0-A2-py311-CANN9.0.0-ubuntu22.04
 export WORKSPACE=/path/to/workspace
 ```
 
-如果需要自行构建镜像，先 clone modelscope 仓库，然后使用仓库中的 [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/Dockerfile.ascend) 和 [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py)：
+如果需要自行构建镜像，先 clone modelscope 仓库，然后使用仓库中的 [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/ascend/Dockerfile.ascend) 和 [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py)：
 
 ```shell
 git clone https://github.com/modelscope/modelscope.git
@@ -254,7 +254,7 @@ pip install vllm-ascend==0.23.0 \
 训练前，在仓库根目录使用训练所用的 Python 环境运行：
 
 ```shell
-python examples/ascend/check_env.py
+python examples/v4/ascend/check_env.py
 ```
 
 脚本按基础环境，软件组件，Ascend 安装信息和 NPU 状态四组输出表格。软件组件包括 PyTorch，torch-npu，ms-swift，Megatron Core，MindSpeed，mcore-bridge 和 triton-ascend，未检测到的组件会逐项提示。Note 列显示组件安装位置，Python 解释器路径或驱动/CANN 版本文件所在目录，长路径自动换行。取得设备信息时附上 `npu-smi` 自带的状态表格。

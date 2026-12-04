@@ -45,7 +45,7 @@ Install ms-swift on the training machine:
 pip install 'ms-swift>=5.0.0'
 ```
 
-When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#source-installation).
+When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#-source-installation).
 
 For the full environment requirements see [Installation](./installation.mdx). For starting containers see [Docker](./docker.mdx). For choosing models and data sources see [Models and datasets](./models-and-datasets.mdx).
 
@@ -137,6 +137,7 @@ from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.utils import (
     initialize_rl_devices, prompt_rows_from_dataset, stream_batch_size)
+from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.utils.scoring import copy_inputs
 
 
@@ -159,16 +160,18 @@ def main():
         teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
         max_completion_length=2048)
 
+    # The recipe APIs take one RecipeConfigs, not the individual config objects.
+    configs = RecipeConfigs(
+        model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+        distributed=distributed_config, checkpoint=checkpoint_config, tuner=TunerConfig(),
+        rl=rl_config, rollout=rollout_config, reward=RewardConfig())
+
     # 1. Prompts: the rows the student rolls out on.
     prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
 
     # 2. Devices: the template, the device-group plan and twinkle (Ray) itself.
     template, resource_plan, teacher_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=RewardConfig(), tuner_config=TunerConfig(),
-        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
+        configs, output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl_config))
 
     # 3. Cluster: the student (LoRA), the vLLM sampler and the frozen teachers (the loop's
@@ -179,20 +182,16 @@ def main():
         train_batch_size=train_batch_size,
         gradient_accumulation_steps=train_config.gradient_accumulation_steps)
     cluster = initialize_distill_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
+        configs, template=template, max_steps=train_config.max_steps,
         signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
         resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
 
     # 4. Driver: streams the student's rollouts, `batch_size` rows per batch.
     dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
+        prompt_rows, system=template_config.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     driver = build_distill_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
+        configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=batch_size,
         num_train_epochs=math.ceil(train_config.num_train_epochs),
         max_steps=train_config.max_steps * train_batch_size // batch_size)
 
@@ -318,9 +317,9 @@ with init_twinkle_client(
     api_key=os.environ.get('TWINKLE_SERVER_TOKEN'),
 ) as client:
     # 1. Prompts: math problems; the reference answer travels in user_data['solution'] for the reward.
-    _, prompts, prompt_extras = prompt_rows_from_dataset(
+    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(
         DatasetConfig(dataset=['modelscope/gsm8k:grpo'], dataset_shuffle=False))
-    dataloader = build_prompt_dataloader(prompts[:2000], prompt_extras[:2000], seed=42, batch_size=8, shuffle=False)
+    dataloader = build_prompt_dataloader(prompt_rows[:2000], system=template_config.system, seed=42, batch_size=8, shuffle=False)
 
     # 2. Model: LoRA student with the GRPO loss; the dev Template + InputProcessor are rebuilt server-side.
     model = client.model(MODEL_ID)
@@ -380,5 +379,5 @@ twinkle-server also supports the tinker syntax. See the [tinker cookbook](https:
 
 ## 🚀 Learn more
 
-- [Online RL](/en/docs/5.0.0.dev/algorithms/online-rl): the GRPO principle, rewards, and sampling scheduling.
+- [Online RL](/en/algorithms/online-rl): the GRPO principle, rewards, and sampling scheduling.
 - [Components and MP separation](../interfaces/mp-separation.mdx): reusing components and modifying the training loop.

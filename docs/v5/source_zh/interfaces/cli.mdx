@@ -319,7 +319,7 @@ ENV:
 - router_aux_loss_coef: MoE 训练时 aux_loss 的权重。默认为0.0。
 - enable_dft_loss: SFT 中是否使用 [DFT](https://arxiv.org/abs/2508.05629) loss。默认为False。
 - enable_channel_loss: 启用 channel loss，按数据集的 channel 字段分组统计 loss（无该字段归为默认 channel），兼容 packing/padding_free/loss_scale。默认为False。
-- loss: 监督损失名称，预训练/SFT，embedding，reranker，decision 任务下生效；取各任务的内置名，或 `@register_loss` 注册的自定义 loss 名，内置名与自定义写法见[插件](./plugins.mdx#loss)。默认为None，使用各任务默认损失。
+- loss: 监督损失名称，预训练/SFT，embedding，reranker，decision 任务下生效；取各任务的内置名，或 `@register_loss` 注册的自定义 loss 名，内置名与自定义写法见[插件](./plugins.mdx#-loss)。默认为None，使用各任务默认损失。
 - mrl_dims: embedding 训练的 [MRL](https://arxiv.org/abs/2205.13147) 维度配置，key 为截断的 embedding 维度，value 为 loss 权重，例如 `'{"32": 1.0, "64": 1.0, "128": 1.0}'`；超过 hidden_size 的 key 被忽略。仅在 `task_type='embedding'` 下生效。默认为None。
 - acc_strategy: 训练和验证时计算 acc 的级别，可选为 `token`，`seq`。默认为 `token`。
 - 🔥vit_lr: 多模态模型 vit 的学习率。默认为None，等于 learning_rate。通常与 `--freeze_vit`，`--freeze_aligner` 配合。
@@ -690,7 +690,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 ## 🎲 采样参数
 
-`swift rl`，`swift infer`，`swift deploy`，`swift eval` 使用。vLLM参数含义可以查看[vLLM文档](https://docs.vllm.ai/en/latest/serving/engine_args.html)，SGLang参数含义可以查看[SGLang文档](https://docs.sglang.ai/backend/server_arguments.html)。
+`swift rl`，`swift infer`，`swift deploy`，`swift eval` 使用。vLLM参数含义可以查看[vLLM文档](https://docs.vllm.ai/en/latest/configuration/engine_args.html)，SGLang参数含义可以查看[SGLang文档](https://docs.sglang.ai/backend/server_arguments.html)。
 
 ### ⚙️ vLLM参数
 
