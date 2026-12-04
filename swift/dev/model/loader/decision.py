@@ -559,13 +559,25 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
         return head(hidden_states, None, meta)
 
 
-def noncausal_full_attention_mask(padding_mask: torch.Tensor, seq_len: int, device_type: Optional[str] = None):
+def noncausal_full_attention_mask(
+    padding_mask: torch.Tensor,
+    seq_len: int,
+    device_type: Optional[str] = None,
+    flash_attention: bool = False,
+):
     """2D padding mask -> the per-layer `full_attention` mask.
 
     The broadcastable `[B, 1, 1, S]` view is enough on GPU, but Ascend FlashAttention only accepts
     `[B, N, Sq, Skv]` / `[B, 1, Sq, Skv]` / `[1, 1, Sq, Skv]` / `[Sq, Skv]`, so on NPU the query axis
     is materialised into `[B, 1, S, S]`.
+
+    HF's FlashAttention integration takes the plain `[B, S]` padding mask instead: it unpads to
+    varlen and attends over every valid token when the layer is noncausal. A 4-D view would reach
+    `_upad_input`, which requires `[B, S]` and derives a 3-D `cu_seqlens` from a 4-D mask
+    (`cu_seqlens_q must have shape (batch_size + 1)`).
     """
+    if flash_attention:
+        return padding_mask
     device_type = device_type or padding_mask.device.type
     full_mask = padding_mask[:, None, None, :].bool()
     if device_type == "npu":
@@ -580,6 +592,15 @@ def enable_noncausal_full_attention(language_model) -> None:
     the 2D padding mask into the per-layer-type mask mapping that Qwen3.5 accepts."""
     from transformers.masking_utils import create_recurrent_attention_mask
 
+    # FlashAttention learns "noncausal" from the layer's is_causal flag plus the 2-D padding mask
+    # (see noncausal_full_attention_mask); the NPU kernels keep the 4-D mask.
+    flash_attention = "flash" in str(getattr(language_model.config, "_attn_implementation", "")).lower()
+    if flash_attention:
+        for layer in language_model.layers:
+            attention = getattr(layer, "self_attn", None)
+            if getattr(attention, "is_causal", None) is not None:
+                attention.is_causal = False
+
     def mask_inputs(module, args, kwargs):
         if any(kwargs.get(key) is not None for key in ('past_key_values', 'cache')) or kwargs.get('use_cache'):
             raise ValueError("Noncausal decision forward does not support a KV cache.")
@@ -593,7 +614,10 @@ def enable_noncausal_full_attention(language_model) -> None:
             attention_mask = torch.ones(embeddings.shape[:2], device=embeddings.device, dtype=torch.bool)
         kwargs["attention_mask"] = {
             "full_attention": noncausal_full_attention_mask(
-                attention_mask, embeddings.shape[1], embeddings.device.type
+                attention_mask,
+                embeddings.shape[1],
+                embeddings.device.type,
+                flash_attention=flash_attention and embeddings.device.type != "npu",
             ),
             "linear_attention": create_recurrent_attention_mask(
                 config=module.config, inputs_embeds=embeddings, attention_mask=attention_mask
