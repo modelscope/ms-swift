@@ -730,6 +730,11 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             if resources.critic is not None:
                 resources.critic.wait_async_saves()
             save("checkpoint-final", is_final=True)
+        # Seal what is still in flight (async_save, or a background upload under --upload_mode
+        # background / memory), final checkpoint or not: only a join writes its completion markers.
+        resources.model.wait_async_saves()
+        if resources.critic is not None:
+            resources.critic.wait_async_saves()
     finally:
         finalize_rl_resources(
             state,

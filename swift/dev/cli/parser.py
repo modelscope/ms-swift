@@ -376,6 +376,8 @@ def _config_mapping(configs: Sequence[Any]) -> Dict[str, Any]:
 def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
     """Resolve the first model/adapter checkpoint that contains ``args.json``."""
     checkpoint = configs['checkpoint_config']
+    from swift.dev.utils.storage import configure_storage
+    configure_storage(checkpoint)  # the args.json probe below may already read the object store
     model = configs.get('model_config')
     tuner = configs.get('tuner_config')
     convert = configs.get('convert_config')
