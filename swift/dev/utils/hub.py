@@ -519,7 +519,8 @@ def safe_snapshot_download(model_id_or_path: str,
 
     Args:
         model_id_or_path: Hub id (e.g. ``'Qwen/Qwen2.5-7B-Instruct'``) or a local path; supports a
-            ``model_id:subfolder`` suffix.
+            ``model_id:subfolder`` suffix and the ``hf://`` / ``ms://`` hub-choice prefixes. Any
+            other ``scheme://`` is refused (it has no client-side resolver).
         revision: Branch / tag / commit to download (``None`` = latest).
         download_model: If ``False``, skip weight files (``*.bin`` / ``*.safetensors``).
         use_hf: Force HF (``True``) or ModelScope (``False``); ``None`` follows the ``USE_HF`` env.
@@ -540,6 +541,18 @@ def safe_snapshot_download(model_id_or_path: str,
         # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder):
         # materialize it into the local cache, which every model consumer then reads.
         return to_local(model_id_or_path)
+    # The hub-choice schemes are understood here too, so every entry point (model / adapter /
+    # resume) accepts them whether or not the caller pre-split them.
+    scheme_hf, model_id_or_path = split_hub_scheme(model_id_or_path)
+    if scheme_hf is not None:
+        use_hf = scheme_hf
+    scheme, sep, _ = model_id_or_path.partition('://')
+    if sep:
+        # A scheme left at this point has no resolver here. Falling through would send it to the
+        # hub as an organisation name and surface a 404 that says nothing about the real mistake.
+        raise ValueError(
+            f'{model_id_or_path!r} is not a source this function resolves: use a local directory, '
+            'a hub repo id (optionally prefixed hf:// or ms://), or an oss:// / s3:// URL.')
     if check_local:
         model_suffix = model_id_or_path.rsplit('/', 1)[-1]
         if os.path.exists(model_suffix):

@@ -632,9 +632,10 @@ def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
     checkpoint = CheckpointConfig(output_dir=str(tmp_path / 'run'), resume_from_checkpoint=uri)
     _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False, remote_mode=True)
     assert checkpoint.resume_from_checkpoint == uri
-    # The same handle under a local run is still a path that must exist.
+    # The same handle under a local run has no resolver: the hub download refuses any scheme it
+    # does not know instead of parsing it as a hub organisation name.
     checkpoint = CheckpointConfig(resume_from_checkpoint=uri)
-    with pytest.raises(ValueError, match='does not exist'):
+    with pytest.raises(ValueError, match='is not a source this function resolves'):
         _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False)
 
 

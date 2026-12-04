@@ -241,7 +241,7 @@ def bootstrap_run(
     if dataset_config is not None and dataset_config.use_hf:
         os.environ["USE_HF"] = "1"
     _prepare_output_dir(checkpoint_config, add_version=add_version, create_output_dir=create_output_dir,
-                        remote_mode=remote_mode)
+                        remote_mode=remote_mode, dataset_config=dataset_config)
     _export_model_kwargs(model_config)
     _login_hub(dataset_config)
     if resolve_model and not remote_mode:
@@ -254,10 +254,10 @@ def bootstrap_run(
 
 def _prepare_output_dir(
     checkpoint_config: "CheckpointConfig", *, add_version: Optional[bool], create_output_dir: bool,
-    remote_mode: bool = False
+    remote_mode: bool = False, dataset_config: Optional["DatasetConfig"] = None
 ) -> None:
     from swift.dev.utils import add_version_to_work_dir
-    from swift.dev.utils.storage import Storage, is_remote_url
+    from swift.dev.utils.storage import is_remote_url
 
     # An oss:// / s3:// path is a URL, not a local path: never abspath'd (that would glue the
     # cwd onto it) nor makedirs'd (the store's prefixes appear on upload).
@@ -276,11 +276,36 @@ def _prepare_output_dir(
         # client cwd onto it and the existence probe would reject a valid handle; the server
         # resolves it in model.resume_from_checkpoint.
         if not remote_mode:
-            if not is_remote_url(resume):
-                resume = os.path.abspath(os.path.expanduser(resume))
-            if not Storage.from_url(resume).exists(resume):
-                raise ValueError(f"resume_from_checkpoint does not exist: {resume}")
+            resume = _resolve_resume(resume, dataset_config)
         checkpoint_config.resume_from_checkpoint = resume
+
+
+def _resolve_resume(resume: str, dataset_config: Optional["DatasetConfig"]) -> str:
+    """Resolve a local-run resume point: a filesystem path, an object-store URL, or a hub repo id.
+
+    The same three sources ``--model`` / ``--adapters`` accept, so a checkpoint pushed to the hub
+    resumes anywhere without a manual download step. Unlike a model snapshot, a checkpoint repo
+    also carries the optimizer / scheduler / rng state, so the download keeps EVERY file (the
+    default auxiliary-file filter drops ``*.pt`` / ``*.pth``).
+    """
+    from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
+    from swift.dev.utils.storage import Storage, is_remote_url
+
+    if is_remote_url(resume):
+        if not Storage.from_url(resume).exists(resume):
+            raise ValueError(f"resume_from_checkpoint does not exist: {resume}")
+        return resume
+    scheme_hf, bare = split_hub_scheme(resume)
+    # A path shape is never a hub id: keep the caller's filesystem semantics (and its error) for
+    # absolute paths, ./ ../ ~ prefixes and anything already on disk.
+    if os.path.isabs(bare) or bare.startswith(("./", "../", "~")) or os.path.exists(bare):
+        local = os.path.abspath(os.path.expanduser(bare))
+        if not os.path.exists(local):
+            raise ValueError(f"resume_from_checkpoint does not exist: {local}")
+        return local
+    use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
+    hub_token = dataset_config.hub_token if dataset_config is not None else None
+    return safe_snapshot_download(bare, use_hf=use_hf, hub_token=hub_token, ignore_patterns=[])
 
 
 def _export_model_kwargs(model_config: "ModelConfig") -> None:
