@@ -848,12 +848,9 @@ def replace_assistant_response_with_ids(messages: 'Messages',
               loss_mask      = [[1, 1], [1, 0]]
 
     Returns:
-        The modified messages list, where assistant responses are replaced by:
-          - A list of token IDs if `loss_mask` is None
-          - A dict with keys:
-              - "input_ids": List[int]
-              - "loss_scale": List[int]
-            if `loss_mask` is provided.
+        The modified messages list. Responses are token ID lists, or dictionaries
+        containing `token_ids` and either an explicit `loss_scale` or the injected
+        `masked_prefix_length`.
 
     Example:
         >>> messages = [
@@ -868,7 +865,7 @@ def replace_assistant_response_with_ids(messages: 'Messages',
         ...     completion_ids=[[1, 2, 3]],
         ...     loss_mask=[[1, 1, 0]])
         [{'role': 'user', 'content': 'Hello'},
-         {'role': 'assistant', 'content': {'input_ids': [1, 2, 3], 'loss_scale': [1, 1, 0]}}]
+         {'role': 'assistant', 'content': {'token_ids': [1, 2, 3], 'loss_scale': [1, 1, 0]}}]
     """
     # Normalize input to always be list of lists
     if isinstance(completion_ids[0], int):
@@ -878,9 +875,9 @@ def replace_assistant_response_with_ids(messages: 'Messages',
 
     # The prefix was prompt context during rollout, not part of the sampled IDs.
     # Copy the outer lists so repeated encoding does not mutate the stored rollout.
-    if non_thinking_prefix_ids:
+    if non_thinking_prefix_ids and loss_mask:
         completion_ids = list(completion_ids)
-        loss_mask = list(loss_mask) if loss_mask is not None else [[1] * len(ids) for ids in completion_ids]
+        loss_mask = list(loss_mask)
         n_prefix = len(non_thinking_prefix_ids)
         last_ids = list(completion_ids[-1])
         # Multi-turn schedulers may already have inserted and masked the prefix.
@@ -912,6 +909,12 @@ def replace_assistant_response_with_ids(messages: 'Messages',
             message['content'] = {
                 'loss_scale': loss_mask[-1 - completion_index],
                 'token_ids': completion_ids[-1 - completion_index]
+            }
+        elif completion_index == 0 and non_thinking_prefix_ids:
+            # Only the injected prefix has a fixed weight. Let the loss scale handle the sampled IDs.
+            message['content'] = {
+                'token_ids': non_thinking_prefix_ids + completion_ids[-1],
+                'masked_prefix_length': len(non_thinking_prefix_ids),
             }
         else:
             message['content'] = completion_ids[-1 - completion_index]

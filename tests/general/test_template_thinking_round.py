@@ -400,6 +400,53 @@ class TestThinkingRegressions(unittest.TestCase):
             model_info=SimpleNamespace(config={}, task_type='causal_lm', max_model_len=8192),
             model_meta=SimpleNamespace(is_multimodal=False))
 
+    def test_grpo_prefix_preserves_sampled_token_loss_scale(self):
+        from unittest.mock import patch
+
+        from swift.loss_scale import LossScale, loss_scale_map
+        from swift.rl_core.data import OnPolicySample
+        from swift.rlhf_trainers.utils import encode_sample
+
+        processor = self._byte_processor()
+        prompt = processor.tokenizer.encode(
+            '<|im_start|>user\nq<|im_end|>\n<|im_start|>assistant\n', add_special_tokens=False)
+        prefix = processor.tokenizer.encode('<think>\n', add_special_tokens=False)
+        messages = [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'answer'}]
+        sampled = [51, 52]
+        calls = []
+
+        class KeepLastToken(LossScale):
+
+            def get_loss_scale(self, context, **kwargs):
+                calls.append(context)
+                return [context[:-1], context[-1:]], [0., 1.]
+
+        cases = [
+            # response_prefix, sampled IDs, rollout mask, expected response IDs, expected response labels
+            (None, sampled, [], prefix + sampled, [-100] * len(prefix) + [-100, 52]),
+            ('', sampled, [], sampled, [-100, 52]),
+            (None, [], [], prefix, [-100] * len(prefix)),
+            (None, prefix + sampled, [], prefix + prefix + sampled, [-100] * (2 * len(prefix) + 1) + [52]),
+            (None, sampled, [[1, 0]], prefix + sampled, [-100] * len(prefix) + [51, -100]),
+        ]
+        for response_prefix, ids, mask, expected_ids, expected_labels in cases:
+            with self.subTest(
+                    ids=ids, prefix=response_prefix, mask=mask), patch.dict(
+                        loss_scale_map, keep_last_token=KeepLastToken):
+                calls.clear()
+                template = get_template(
+                    processor,
+                    template_type='qwen3_5',
+                    enable_thinking=True,
+                    response_prefix=response_prefix,
+                    loss_scale='keep_last_token+ignore_empty_think')
+                template.set_mode('train')
+                sample = OnPolicySample(messages=messages, response_token_ids=[ids], response_loss_mask=mask)
+                encoded = encode_sample(sample, template)
+                self.assertEqual(calls, [ids] if ids and not mask else [])
+                self.assertEqual(encoded['input_ids'], prompt + expected_ids)
+                self.assertEqual(encoded['labels'], [-100] * len(prompt) + expected_labels)
+
     def _assert_fragments(self, tokenizer, encoded, fragments, training=True):
         expected_ids = tokenizer.encode(''.join(text for text, _ in fragments), add_special_tokens=False)
         self.assertEqual(encoded['input_ids'], expected_ids)
