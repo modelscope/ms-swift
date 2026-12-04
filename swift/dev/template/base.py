@@ -910,10 +910,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
             # falling through to TRAIN encoding and dropping the label.
             if "rejected_response" in sample or (legacy_mode == "kto" and "label" in sample):
                 if "rejected_response" in sample:
+                    # _split_inputs runs the compat itself and captures has_rejected_messages
+                    # BEFORE it, which is what lets the rejected side inherit the chosen side's
+                    # images/videos/audios. Running the compat here first would leave
+                    # rejected_messages already set, disabling that inheritance and silently
+                    # dropping the image from every multimodal rejected branch.
                     sample = copy_trajectory(sample)
-                    TemplateInputs._compat_rejected_response(sample)
-                    rejected = {**sample, 'messages': sample['rejected_messages']}
-                    sample['rejected_messages'] = rejected['messages']
                 sample = preference_sample_from_row(sample) if legacy_mode == "rlhf" else kto_sample_from_row(sample)
                 legacy_preference = True
         elif getattr(self, "_legacy_mode", None) in ("infer", "transformers") and intent is None:

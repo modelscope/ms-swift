@@ -1678,10 +1678,13 @@ def _forward_via_transformers(
     template.set_mode("transformers")
     model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
-        # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
-        # adapter is loaded here rather than built -- apply_tuner would create a fresh, untrained one.
+        # A trained adapter is loaded from its checkpoint directory rather than built fresh; one that
+        # carries its readout head beside it is restored through the attached-head channel.
+        from swift.dev.builder.adapter import add_trained_adapter
+
         for index, adapter in enumerate(adapters):
-            model.add_adapter_to_model(f"adapter_{index}" if index else "default", adapter)
+            add_trained_adapter(model, adapter, f"adapter_{index}" if index else "default", task_type=task_type,
+                                model_config=model_config)
 
     # forward_only resolves a generative_reranker's yes/no token ids off the model's template, so
     # it must be attached even with inputs pre-encoded -- else the transformers reranker path trips
@@ -1741,10 +1744,13 @@ def _decision_via_transformers(
     template.set_mode("transformers")
     model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
-        # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
-        # adapter (LoRA + its sidecar scoring_head) is loaded here rather than built.
+        # A trained adapter is loaded from its checkpoint directory rather than built fresh; one that
+        # carries its readout head beside it is restored through the attached-head channel.
+        from swift.dev.builder.adapter import add_trained_adapter
+
         for index, adapter in enumerate(adapters):
-            model.add_adapter_to_model(f"adapter_{index}" if index else "default", adapter)
+            add_trained_adapter(model, adapter, f"adapter_{index}" if index else "default", task_type="decision",
+                                model_config=model_config)
     model.set_processor(
         InputProcessor, seq_align_to=fp8_seq_align_option(model_config, distributed_config), **processor_kwargs(template))
     model.set_template(template)
