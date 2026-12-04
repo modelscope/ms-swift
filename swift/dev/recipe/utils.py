@@ -196,12 +196,13 @@ class SaveKnobs(NamedTuple):
     async_save: bool
     #: output_dir/initial_model for a base-modifying LoRA init (pissa ...), else None.
     initial_adapter_dir: Optional[str]
-    #: Uploads one checkpoint dir to the hub (None when pushing is off); 'end' defers to the final.
-    hub_pusher: Optional[Callable[[str], None]]
+    #: Uploads one checkpoint to the hub (None when pushing is off); 'end' defers to the final.
+    hub_pusher: Optional[Callable[..., None]]
     hub_strategy: str
     #: mode='remote': the server owns the checkpoint store (save returns a twinkle:// URI), so
-    #: the local-dir branches (converted adapter, hub push, async writer) are all off. Derived
-    #: from DistributedConfig.mode -- backend identity is read off the config, never the model.
+    #: the local-dir branches (converted adapter, async writer) are off and the hub push uploads
+    #: through the model handle. Derived from DistributedConfig.mode -- backend identity is read
+    #: off the config, never the model.
     remote: bool = False
 
 
@@ -224,7 +225,7 @@ def build_save_knobs(
         save_total_limit=ckpt.save_total_limit if ckpt else None,
         async_save=bool(ckpt and ckpt.async_save),
         initial_adapter_dir=initial_adapter_dir(tuner_config, distributed_config, output_dir),
-        hub_pusher=build_hub_pusher(ckpt, dataset_config),
+        hub_pusher=build_hub_pusher(ckpt, dataset_config, distributed_config=distributed_config),
         hub_strategy=ckpt.hub_strategy if ckpt else "every_save",
         remote=distributed_config.mode == "remote",
     )
@@ -288,19 +289,28 @@ def snapshot_initial_adapter(model: Any, initial_adapter_dir: Optional[str]) -> 
 
 
 def build_hub_pusher(
-    checkpoint_config: Optional["CheckpointConfig"], dataset_config: Optional["DatasetConfig"]
-) -> Optional[Callable[[str], None]]:
-    """A callable that uploads one checkpoint dir to the hub, or None when pushing is off.
+    checkpoint_config: Optional["CheckpointConfig"],
+    dataset_config: Optional["DatasetConfig"],
+    *,
+    distributed_config: Optional["DistributedConfig"] = None,
+) -> Optional[Callable[..., None]]:
+    """A callable that uploads one checkpoint to the hub, or None when pushing is off.
 
-    Goes through twinkle's ``HubOperation`` rather than ``TrainableModel.upload_to_hub``: the latter
-    hardcodes ``private=True`` and never passes a revision, so it would silently ignore
-    ``hub_private_repo`` / ``hub_revision``. ``HubOperation`` honors both and dispatches ModelScope
-    vs HF off the repo_id prefix (``hf://`` / ``ms://``).
+    ``push(checkpoint_dir, model=None)``. A local directory goes through twinkle's
+    ``HubOperation`` rather than ``TrainableModel.upload_to_hub``: the latter hardcodes
+    ``private=True`` and never passes a revision, so it would silently ignore
+    ``hub_private_repo`` / ``hub_revision``. A ``twinkle://`` checkpoint (mode='remote': the
+    server owns the store and there is no local directory) is uploaded by the server through the
+    model handle, once at the end of the run, which is always private and on master.
+    ``hub_model_id`` may be empty only there: the server then names the repo after the caller's
+    own namespace and the trained base. ``HubOperation`` dispatches ModelScope vs HF off the
+    repo_id prefix (``hf://`` / ``ms://``).
     """
     cfg = checkpoint_config
     if cfg is None or not cfg.push_to_hub:
         return None
-    if not cfg.hub_model_id:
+    remote = distributed_config is not None and distributed_config.mode == "remote"
+    if not cfg.hub_model_id and not remote:
         raise ValueError(
             "CheckpointConfig.push_to_hub is set but hub_model_id is empty, so there is no "
             "target repo to upload to. Pass --hub_model_id <repo_id>."
@@ -315,7 +325,12 @@ def build_hub_pusher(
     # unnoticed; off by default so uploads run on a background thread and do not stall training.
     async_upload = not cfg.hub_always_push
 
-    def push(checkpoint_dir: str) -> None:
+    def push(checkpoint_dir: str, model: Any = None) -> None:
+        if checkpoint_dir.startswith("twinkle://"):
+            # An empty id lets the server name the repo; without a token the server uses the
+            # request's own credential.
+            model.upload_to_hub(checkpoint_dir=checkpoint_dir, hub_model_id=repo_id or "", hub_token=token)
+            return
         push_kwargs = dict(
             repo_id=repo_id,
             folder_path=checkpoint_dir,
@@ -516,12 +531,13 @@ def save_training_step(
     """
     if knobs.remote:
         # The server owns the store: model.save returns a twinkle:// URI (the portable handle the
-        # loop treats as "the checkpoint dir"), and every local-dir side effect below (converted
-        # adapter, hub push, args.json copy) has no directory to act on. save is synchronous on
-        # the client (_await_task blocks to the terminal state), so no wait_async_saves either.
-        # No component state rides the call: SaveRequest has no field for it. The server keeps
-        # its own step progress, but the CLIENT dataloader position does not survive the round
-        # trip -- a remote resume replays the data from the start (announced below and at resume).
+        # loop treats as "the checkpoint dir"), and the local-dir side effects below (converted
+        # adapter, args.json copy) have no directory to act on; the hub push uploads that URI from
+        # the server. save is synchronous on the client (_await_task blocks to the terminal
+        # state), so no wait_async_saves either. No component state rides the call: SaveRequest has
+        # no field for it. The server keeps its own step progress, but the CLIENT dataloader
+        # position does not survive the round trip -- a remote resume replays the data from the
+        # start (announced below and at resume).
         if component_states:
             logger.warning(
                 "remote save does not transmit component_states (SaveRequest has no field for them): "
@@ -537,6 +553,10 @@ def save_training_step(
         # The URI reaches the log on purpose: it is the resume handle, and its run-id segment is
         # what the webui executor parses to drive the server-side training-run APIs.
         logger.info(f"remote checkpoint saved: {path}")
+        # The remote push waits for the upload to land (the server-side call blocks), so it runs
+        # once, on the final checkpoint: the task ends with the LoRA already on the hub.
+        if knobs.hub_pusher is not None and is_final and is_main_process():
+            knobs.hub_pusher(path, model)
         return path
 
     component_states = dict(component_states or {})
