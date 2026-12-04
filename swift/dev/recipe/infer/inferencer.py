@@ -186,7 +186,8 @@ class Inferencer(Recipe):
                 "or use a sampler-reusing generative judge / an http(s) endpoint, which need no "
                 "extra device."
             )
-        _initialize_for_sampling(distributed_config, reward_groups)
+        _initialize_for_sampling(
+            distributed_config, reward_groups, sampler_needs_devices=self.backend not in ("no", "openai"))
 
         rows = load_prompt_only_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio)
         if not rows:
@@ -829,7 +830,8 @@ def _reward_device_groups(
 
 
 def _initialize_for_sampling(
-    distributed_config: "DistributedConfig", reward_groups: List[Tuple[str, int, int]]
+    distributed_config: "DistributedConfig", reward_groups: List[Tuple[str, int, int]], *,
+    sampler_needs_devices: bool = True
 ) -> None:
     """Initialize twinkle, giving the sampler -- and each GPU-resident reward model -- its own group.
 
@@ -838,6 +840,10 @@ def _initialize_for_sampling(
     ``build_model`` / ``build_sampler`` target the group by the same name via ``remote_group``.
     Local mode has no groups to declare (the caller forbids a GPU-resident reward there), so it
     initializes plainly.
+
+    ``sampler_needs_devices=False`` is the engine-less sampler ('openai' posts to a served model,
+    'no' builds none): it occupies no card, so declaring a sampler group would demand a GPU from
+    the Ray cluster that a pure HTTP client never uses -- and refuse a GPU-less client machine.
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -849,12 +855,16 @@ def _initialize_for_sampling(
         # caller has already refused any GPU-resident reward channel that would need a group.
         twinkle.initialize(mode="local")
         return
-    # The group's width is nproc_per_node, else every visible device -- the same rule process_configs
-    # applies to a ray run, so a programmatic run_infer with the Config default needs no extra knob.
-    sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
-    distributed_config.nproc_per_node = sampler_ranks
-    groups: List[Tuple[str, List[int], int]] = [(SAMPLER_GROUP, list(range(sampler_ranks)), 1)]
-    start = sampler_ranks
+    groups: List[Tuple[str, List[int], int]] = []
+    start = 0
+    if sampler_needs_devices:
+        # The group's width is nproc_per_node, else every visible device -- the same rule
+        # process_configs applies to a ray run, so a programmatic run_infer with the Config default
+        # needs no extra knob.
+        sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
+        distributed_config.nproc_per_node = sampler_ranks
+        groups.append((SAMPLER_GROUP, list(range(sampler_ranks)), 1))
+        start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:
         groups.append((name, list(range(start, start + world_size)), gpus_per_worker))
         start += world_size
