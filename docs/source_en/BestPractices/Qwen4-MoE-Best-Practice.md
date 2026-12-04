@@ -57,7 +57,7 @@ Measured at different sequence lengths (8 GPUs, LoRA rank 8, `micro_batch_size=1
 
 <sub>\* `activation_checkpointing: false` in `swift/config/fsdp2.json` (the default is `true`).</sub>
 
-With FSDP2, LoRA training keeps the frozen PLE table in host memory automatically, so it does not occupy VRAM. 
+With FSDP2, LoRA training keeps the frozen PLE table in host memory automatically, so it does not occupy VRAM.
 
 Under full fine-tuning the table is sharded like any other weight; `NGRAM_EMBEDDING_CPU_OFFLOAD=1` offloads it to host memory instead, and the table is then frozen and not trained.
 
