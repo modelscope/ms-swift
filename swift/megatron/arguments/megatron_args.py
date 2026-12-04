@@ -901,7 +901,7 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 raise ValueError(f'Model: {self.model} is not supported.')
         self._init_teacher_model()
         if self.apply_wd_to_qk_layernorm and self.model_type not in {
-                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp'
+                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'
         }:
             raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {self.model_type} ')
         if self.pipeline_model_parallel_size == 1 and (self.decoder_first_pipeline_num_layers is not None
