@@ -1,5 +1,12 @@
 # Supported Models and Datasets
 
+<!--
+The "Models" and "Datasets" tables in this file are auto-generated, do not edit the table rows by hand.
+- Models table: maintain the model info in `register_model` in `swift/model/register.py`, then run `python scripts/utils/run_model_info.py`.
+- Datasets table: maintain the dataset info in `register_dataset` in `swift/dataset/register.py`, then run `python scripts/utils/run_dataset_info.py`.
+These scripts rewrite the table sections of this file, so hand-edited rows are overwritten on the next run.
+-->
+
 ## Models
 The table below introduces the models integrated with ms-swift:
 
@@ -527,7 +534,7 @@ The table below introduces the models integrated with ms-swift:
 |[OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k](https://modelscope.cn/models/OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k)|openbuddy_llama|openbuddy2||transformers>=4.45|&#x2714;|-|[OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k](https://huggingface.co/OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k)|
 |[OpenBuddy/openbuddy-mistral-7b-v17.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mistral-7b-v17.1-32k)|openbuddy_mistral|openbuddy||transformers>=4.34|&#x2718;|-|[OpenBuddy/openbuddy-mistral-7b-v17.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mistral-7b-v17.1-32k)|
 |[OpenBuddy/openbuddy-zephyr-7b-v14.1](https://modelscope.cn/models/OpenBuddy/openbuddy-zephyr-7b-v14.1)|openbuddy_mistral|openbuddy||transformers>=4.34|&#x2718;|-|[OpenBuddy/openbuddy-zephyr-7b-v14.1](https://huggingface.co/OpenBuddy/openbuddy-zephyr-7b-v14.1)|
-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|openbuddy_mixtral|openbuddy||transformers>=4.36|&#x2718;|-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|
+|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|openbuddy_mixtral|openbuddy_v18||transformers>=4.36|&#x2718;|-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|
 |[baichuan-inc/Baichuan-13B-Chat](https://modelscope.cn/models/baichuan-inc/Baichuan-13B-Chat)|baichuan|baichuan||transformers<4.34|&#x2718;|-|[baichuan-inc/Baichuan-13B-Chat](https://huggingface.co/baichuan-inc/Baichuan-13B-Chat)|
 |[baichuan-inc/Baichuan-13B-Base](https://modelscope.cn/models/baichuan-inc/Baichuan-13B-Base)|baichuan|baichuan||transformers<4.34|&#x2718;|-|[baichuan-inc/Baichuan-13B-Base](https://huggingface.co/baichuan-inc/Baichuan-13B-Base)|
 |[baichuan-inc/baichuan-7B](https://modelscope.cn/models/baichuan-inc/baichuan-7B)|baichuan|baichuan||transformers<4.34|&#x2718;|-|[baichuan-inc/Baichuan-7B](https://huggingface.co/baichuan-inc/Baichuan-7B)|
@@ -755,6 +762,7 @@ The table below introduces the models integrated with ms-swift:
 ### Multimodal large models
 | Model ID | Model Type | Default Template | Default Agent Template | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | -----------| ---------------- | ---------------------- | -------- | ---------------- | ---- | ----------- |
+|[thinkingmachines/Inkling-2-Mini](https://modelscope.cn/models/thinkingmachines/Inkling-2-Mini)|inkling2_loop|inkling2_loop|inkling2_loop|-|&#x2714;|vision, moe|[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)|
 |[openmoss/MOSS-VL-Instruct-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Instruct-0708)|moss_vl|moss_vl|hermes|transformers>=4.57.1,<5, torchcodec, joblib|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Instruct-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Instruct-0708)|
 |[openmoss/MOSS-VL-Base-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Base-0708)|moss_vl|moss_vl|hermes|transformers>=4.57.1,<5, torchcodec, joblib|&#x2718;|vision, video|[OpenMOSS-Team/MOSS-VL-Base-0708](https://huggingface.co/OpenMOSS-Team/MOSS-VL-Base-0708)|
 |[Qwen/Qwen-VL-Chat](https://modelscope.cn/models/Qwen/Qwen-VL-Chat)|qwen_vl|qwen_vl||-|&#x2718;|vision|[Qwen/Qwen-VL-Chat](https://huggingface.co/Qwen/Qwen-VL-Chat)|
@@ -1152,8 +1160,8 @@ The table below introduces the models integrated with ms-swift:
 |[BytedanceDouyinContent/SAIL-VL2-8B](https://modelscope.cn/models/BytedanceDouyinContent/SAIL-VL2-8B)|sail_vl2|sail_vl2||transformers<=4.51.3|&#x2718;|vision|[BytedanceDouyinContent/SAIL-VL2-8B](https://huggingface.co/BytedanceDouyinContent/SAIL-VL2-8B)|
 |[BytedanceDouyinContent/SAIL-VL2-8B-Thinking](https://modelscope.cn/models/BytedanceDouyinContent/SAIL-VL2-8B-Thinking)|sail_vl2|sail_vl2||transformers<=4.51.3|&#x2718;|vision|[BytedanceDouyinContent/SAIL-VL2-8B-Thinking](https://huggingface.co/BytedanceDouyinContent/SAIL-VL2-8B-Thinking)|
 |[XiaomiMiMo/MiMo-V2.5](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.5)|mimo_v2|mimo_v2||transformers>=4.57, qwen_vl_utils>0.0.6, decord, torchaudio|&#x2718;|vision, video, audio|[XiaomiMiMo/MiMo-V2.5](https://huggingface.co/XiaomiMiMo/MiMo-V2.5)|
-|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Flash-RL)|mimo_v2|mimo_v2||transformers>=4.57, qwen_vl_utils>0.0.6, decord, torchaudio|&#x2718;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL)|
-|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Pro-RL)|mimo_v2|mimo_v2||transformers>=4.57, qwen_vl_utils>0.0.6, decord, torchaudio|&#x2718;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL)|
+|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Flash-RL)|mimo_v2|mimo_v2_6||transformers>=4.57, qwen_vl_utils>0.0.6, decord, torchaudio|&#x2718;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL)|
+|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Pro-RL)|mimo_v2|mimo_v2_6||transformers>=4.57, qwen_vl_utils>0.0.6, decord, torchaudio|&#x2718;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL)|
 |[LLM-Research/Phi-3-vision-128k-instruct](https://modelscope.cn/models/LLM-Research/Phi-3-vision-128k-instruct)|phi3_vision|phi3_vision||transformers>=4.36|&#x2718;|vision|[microsoft/Phi-3-vision-128k-instruct](https://huggingface.co/microsoft/Phi-3-vision-128k-instruct)|
 |[LLM-Research/Phi-3.5-vision-instruct](https://modelscope.cn/models/LLM-Research/Phi-3.5-vision-instruct)|phi3_vision|phi3_vision||transformers>=4.36|&#x2718;|vision|[microsoft/Phi-3.5-vision-instruct](https://huggingface.co/microsoft/Phi-3.5-vision-instruct)|
 |[LLM-Research/Phi-4-multimodal-instruct](https://modelscope.cn/models/LLM-Research/Phi-4-multimodal-instruct)|phi4_multimodal|phi4_multimodal||transformers>=4.36,<4.49, backoff, soundfile|&#x2718;|vision, audio|[microsoft/Phi-4-multimodal-instruct](https://huggingface.co/microsoft/Phi-4-multimodal-instruct)|
@@ -1231,8 +1239,8 @@ The table below introduces the models integrated with ms-swift:
 |[PaddlePaddle/PaddleOCR-VL-1.5](https://modelscope.cn/models/PaddlePaddle/PaddleOCR-VL-1.5)|paddleocr_vl|paddle_ocr_1_5||transformers>=5.0|&#x2718;|-|[PaddlePaddle/PaddleOCR-VL-1.5](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.5)|
 |[PaddlePaddle/PaddleOCR-VL-1.6](https://modelscope.cn/models/PaddlePaddle/PaddleOCR-VL-1.6)|paddleocr_vl|paddle_ocr_1_5||transformers>=5.0|&#x2718;|-|[PaddlePaddle/PaddleOCR-VL-1.6](https://huggingface.co/PaddlePaddle/PaddleOCR-VL-1.6)|
 |[Tencent-Hunyuan/HunyuanOCR](https://modelscope.cn/models/Tencent-Hunyuan/HunyuanOCR)|hunyuan_ocr|hunyuan_ocr||transformers>=4.49.0|&#x2718;|-|[tencent/HunyuanOCR](https://huggingface.co/tencent/HunyuanOCR)|
-|[stepfun-ai/Step3-VL-10B-Base](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B-Base)|step3_vl|step3_vl|hermes|transformers>=4.57.0|&#x2718;|vision|[stepfun-ai/Step3-VL-10B-Base](https://huggingface.co/stepfun-ai/Step3-VL-10B-Base)|
-|[stepfun-ai/Step3-VL-10B](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B)|step3_vl|step3_vl|hermes|transformers>=4.57.0|&#x2718;|vision|[stepfun-ai/Step3-VL-10B](https://huggingface.co/stepfun-ai/Step3-VL-10B)|
+|[stepfun-ai/Step3-VL-10B-Base](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B-Base)|step3_vl|step3_vl|step3_vl|transformers>=4.57.0|&#x2718;|vision|[stepfun-ai/Step3-VL-10B-Base](https://huggingface.co/stepfun-ai/Step3-VL-10B-Base)|
+|[stepfun-ai/Step3-VL-10B](https://modelscope.cn/models/stepfun-ai/Step3-VL-10B)|step3_vl|step3_vl|step3_vl|transformers>=4.57.0|&#x2718;|vision|[stepfun-ai/Step3-VL-10B](https://huggingface.co/stepfun-ai/Step3-VL-10B)|
 |[meta-models/Muse-Glimmer-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-30B)|muse_glimmer|muse_glimmer||transformers>=5.15|&#x2714;|vision, video|[meta-models/Muse-Glimmer-30B](https://huggingface.co/meta-models/Muse-Glimmer-30B)|
 |[JinaAI/jina-reranker-m0](https://modelscope.cn/models/JinaAI/jina-reranker-m0)|jina_reranker_m0|jina_reranker_m0||-|&#x2718;|reranker, vision|[JinaAI/jina-reranker-m0](https://huggingface.co/JinaAI/jina-reranker-m0)|
 |[zenosai/MonkeyOCRv2-S](https://modelscope.cn/models/zenosai/MonkeyOCRv2-S)|monkeyocrv2|monkeyocrv2||transformers>=4.45, qwen_vl_utils|&#x2718;|vision, embedding, document-understanding|[zenosai/MonkeyOCRv2-S](https://huggingface.co/zenosai/MonkeyOCRv2-S)|
