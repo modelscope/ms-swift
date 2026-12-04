@@ -643,7 +643,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         num_train_epochs=epochs,
         max_steps=resolve_driver_batch_budget(
             max_steps, geometry.steps_per_batch,
-            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step,
+            batch_size=batch_size),
     )
     chord_fn = (
         (lambda: chord_loader.next_batch(rl.chord_sft_per_device_train_batch_size * dp))

@@ -1506,7 +1506,8 @@ def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: s
 
 
 def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
-                                resume_driver_state: Optional[dict], global_step: int) -> int:
+                                resume_driver_state: Optional[dict], global_step: int,
+                                batch_size: int) -> int:
     """The StreamingDriver's budget in handed batches, resume-aware.
 
     A checkpoint taken inside a delivered batch records that batch as handed while the trainer has
@@ -1515,11 +1516,23 @@ def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
     handed PLUS the batches the remaining steps still need -- otherwise ``handed >=
     ceil(max_steps / steps_per_batch)`` holds at restore and the run resumes into zero updates with
     a clean exit.
+
+    The replayed delivery is one of those batches, and it only carries the rows the checkpoint had
+    not trained (``replay_skip_rows``), which cover part of the remaining updates by itself: the
+    replayed delivery is counted once and only the updates beyond its rows ask for further
+    deliveries. ``batch_size`` is the number of rows one delivery carries.
     """
     if resume_driver_state is None:
         return math.ceil(max_steps / steps_per_batch)
-    handed = int(resume_driver_state.get('handed') or 0)
+    handed = max(0, int(resume_driver_state.get('handed') or 0))
     remaining = max(0, max_steps - global_step)
+    skip = int(resume_driver_state.get('replay_skip_rows') or 0)
+    if 0 < skip < batch_size:
+        rows_per_step = batch_size // steps_per_batch
+        # The rows the replay still holds cover this many updates (a multiple of rows_per_step).
+        replayed_steps = steps_per_batch - skip // max(rows_per_step, 1)
+        handed += 1
+        remaining = max(0, remaining - replayed_steps)
     return handed + math.ceil(remaining / steps_per_batch)
 
 

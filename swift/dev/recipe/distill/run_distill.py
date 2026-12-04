@@ -237,12 +237,17 @@ def run_distill(
         shuffle=dataset_config.train_dataloader_shuffle)
     # The lmbda draw sequence: block ``d`` draws from ``Random(seed + d)``, so the count replays it.
     draws = 0
+    # The driver tracks the on-policy stream only, and its last delivery stays unacknowledged until
+    # the next pull: a checkpoint taken inside an off-policy block must not describe that delivery
+    # -- trained in full already -- as partly trained, or the resume trains its tail rows twice.
+    training_driver_batch = False
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
         output_dir=output_dir,
         component_states=lambda: {
             **rollout_component_states(
-                driver, cluster.engine, trained_rows=geometry.trained_rows(state.global_step),
+                driver, cluster.engine,
+                trained_rows=geometry.trained_rows(state.global_step) if training_driver_batch else batch_size,
                 final_driver_state=state.final_driver_state),
             OFF_POLICY_STATE_KEY: {"draws": draws, "loader": off_policy.get_state()},
         },
@@ -276,7 +281,8 @@ def run_distill(
         num_train_epochs=num_train_epochs,
         max_steps=resolve_driver_batch_budget(
             max_steps, geometry.steps_per_batch,
-            resume_driver_state=state.resume_driver_state, global_step=state.global_step),
+            resume_driver_state=state.resume_driver_state, global_step=state.global_step,
+            batch_size=batch_size),
     )
     from twinkle.perf import Perf
 
@@ -311,10 +317,15 @@ def run_distill(
         return False
 
     def train_batch(batch, batch_facts):
-        lengths = [
-            p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
-        ]
-        train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+        nonlocal training_driver_batch
+        training_driver_batch = True
+        try:
+            lengths = [
+                p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
+            ]
+            train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+        finally:
+            training_driver_batch = False
 
     state.handler.on_train_begin()
     try:
