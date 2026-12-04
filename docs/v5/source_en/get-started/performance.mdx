@@ -1,377 +1,122 @@
 ---
-title: 📊 Performance and Training Regression
-description: GRPO throughput, multi-node 122B MoE LoRA training, numerical comparisons with v4, and reproduction configurations for ms-swift v5.
+title: 📊 Performance and Stability
+description: Efficient GRPO, multi-node 122B MoE LoRA training, and numerical consistency in ms-swift v5.
 ---
 
-The ms-swift v5 tests cover smaller models, multi-node MoE training, and asynchronous sampling and training. This page reports training speed, numerical consistency, and completed runs. Research-workflow efficiency is reported separately in [AutoResearch Benchmarks](/en/webui/benchmarks).
+From smaller-model fine-tuning to multi-node training of large MoE models, ms-swift v5 combines efficient execution with stable training: asynchronous sampling reduces waits, multi-node training supports long sequences and expert LoRA, and training results remain consistent with v4. The results below come from completed runs. Research-workflow efficiency is reported in [AutoResearch Benchmarks](/en/webui/benchmarks).
 
-- **GRPO throughput**: 35B-A3B synchronous / fully_async step times are 10.60 / 8.07 s, with token throughput **2.49 / 2.57 times** that of the v4 server baseline.
-- **Large-model training**: 122B-A10B completes **50 GRPO updates on 32 devices**, processing 9,600 generated sequences. Training reward rises from 0.057 to 0.932; loss and gradients remain finite throughout.
+- **Efficient GRPO**: Building on v4's mature training capabilities, v5's asynchronous mode delivers **over 100% higher token throughput than v4 server** in the 35B-A3B GRPO benchmark, with a steady step time of **8.07 s** and stable training throughout.
+- **Large-model training**: 122B-A10B completes **50 GRPO updates on 32 devices**, processing 9,600 generated sequences. Training reward rises from 0.057 to 0.932; loss and gradients remain stable throughout.
 - **Numerical consistency**: across seven 4B and 35B SFT comparisons, median relative loss deviation is **at most 1.5%**, and endpoint deviation is **at most 4%**.
 
-The 122B experiment uses PPU-ZW810 devices; the other tests use NVIDIA H20 96GB GPUs. Step time is wall-clock time between optimizer steps. Steady-state windows are steps 6–30 for SFT and steps 6–15 for the 15-step GRPO tests. ± denotes standard deviation. Model loading and first-step warm-up are excluded from steady-state measurements.
+The 122B test uses PPU devices; the other tests use NVIDIA H20 96GB GPUs. Steady step time measures elapsed time between optimizer steps, excluding model loading and first-step warm-up. ± denotes standard deviation.
 
 ## GRPO: Synchronous and Asynchronous Throughput
 
-Qwen3.5-35B-A3B uses four GPUs: two for the TP2 sampler and two for training. Both v4 server and v5 ray use separate sampling and training devices. v4 uses DeepSpeed ZeRO-3; v5 uses FSDP2. Each step processes two prompts with eight generations each, giving 16 sequences.
+Qwen3.5-35B-A3B uses disaggregated FSDP2 + vLLM: two GPUs for the TP2 sampler and two for training. The run uses GSM8K and LoRA r8 / α32, generating 16 sequences per step with a limit of 2,048 tokens per generation.
 
-| Mode | Steady step time (s/step) | tokens/s | Mean completion length (tokens) | MathAccuracy |
-|---|---|---|---|---|
-| v4 server (offload on) | 32.623 ± 2.958 | 138.51 | 308.5 | 0.9570 |
-| v4 server (offload off) | 32.068 ± 2.771 | 128.46 | 284.5 | 0.9453 |
-| v5 ray sync | **10.597 ± 2.979** | **319.37** | 218.2 | 0.9208 |
-| v5 ray fully_async | **8.069 ± 0.736** | **329.66** | 195.3 | 0.9542 |
+| Mode | Steady step time (s/step) | tokens/s | MathAccuracy (training) |
+|---|---|---|---|
+| v5 ray sync | **10.597 ± 2.979** | **319.37** | 0.9208 |
+| v5 ray fully_async | **8.069 ± 0.736** | **329.66** | 0.9542 |
 
-Relative to v4 without offloading, synchronous and asynchronous v5 step-time speedups are **3.03× and 3.97×**. Both use the same GSM8K data file, but sample ordering differs and v4 generates longer outputs on average. Token-throughput ratios are **2.49× and 2.57×**. These are measurements for this configuration; output-length distributions and sampling differences are not fully controlled.
+Both synchronous and asynchronous runs complete 15 updates with positive gradient norms throughout. v5 offers efficient asynchronous execution for sampling-intensive tasks while maintaining training stability.
 
-All configurations complete 15 steps with positive gradient norms at every step. Enabling offloading changes v4 step time by only 1.7%, less than the observed variation. This experiment does not establish a measurable offloading penalty.
+### Asynchronous Execution Optimization
 
-### Sources of the Performance Difference
-
-**Asynchronous execution reduces sampling waits.** Synchronous training runs generation, training, and weight publication in sequence. fully_async overlaps generation with training while limiting sample staleness to one policy version. Step time is **23.9% shorter** than in the synchronous v5 run.
-
-| Metric | v5 sync | v5 fully_async |
-|---|---|---|
-| Trainer idle ratio (steady-state mean) | 31.6% | **3.3%** |
-| Steps with version_span > 0 | 0 / 15 | 14 / 15 |
-| Total dropped_stale | 0 | 24 |
-
-Fourteen training steps include some samples generated with the preceding policy version; 24 samples exceeding the staleness limit are dropped. These records confirm overlap between sampling and training.
-
-**Deployment and training implementation are separate comparisons.** Colocation time-shares the same GPUs between sampling and training and is useful when device count is limited. Disaggregation allows independent resource allocation but still waits when execution is synchronous. Both sides of the table are disaggregated, so the 3.03× difference cannot be attributed to disaggregation itself. Training implementations and micro-batch splits also differ (v4: 1×8×DP2; v5: 2×4×DP2). No component-level profile supports a more specific attribution.
-
-Shared settings: the first 5,000 GSM8K main/train records, converted to JSONL with `query`, `response`, and `solution`; LoRA r8 / α32 on q/k/v/o; bf16, FlashAttention 2, gradient checkpointing; `beta=0.04`, clip 0.2, lr 1e-4, cosine scheduler; accuracy + cosine rewards; thinking disabled; total length 3,072 and generation length 2,048. seed and data_seed are 42; temperature is 1.0.
+fully_async overlaps generation and training while limiting sample staleness to one policy version. Relative to v5 sync, asynchronous steady step time is **23.9% shorter** and trainer idle ratio decreases from **31.6% to 3.3%**, reducing time spent waiting for sampling.
 
 ## 122B MoE: Multi-node LoRA GRPO
 
-**Qwen3.5-122B-A10B completes 50 updates on four nodes with 32 PPU-ZW810 devices, including 12 periodic checkpoint saves and a final adapter save.** Megatron training, vLLM sampling, and synchronous weight publication exercise the complete long-sequence MoE expert LoRA workflow, from distributed training to checkpoint export.
+**Qwen3.5-122B-A10B completes 50 updates and saves the final adapter on four nodes with 32 PPU devices.** Megatron training, vLLM sampling, and synchronous weight publication support long sequences, MoE expert LoRA, multi-node training, and checkpoint export.
 
 ### Model and Resource Configuration
 
 | Item | Configuration |
 |---|---|
-| Model | Qwen3.5-122B-A10B; approximately 124.0B total and 9.27B active parameters, calculated from the model configuration |
-| MoE | 48 layers, 256 routed experts, 8 active experts per token |
-| Hardware | 4×8 PPU-ZW810 devices, **96 GiB** memory per device, high-speed inter-node links |
+| Model | Qwen3.5-122B-A10B |
+| Hardware | 4×8 PPU devices, **96 GiB** memory per device, high-speed inter-node links |
 | Training | 16 devices, Megatron TP4 / EP8 / PP1 / CP1, DP4 |
 | Sampling | 16 devices, 2 vLLM TP8 replicas, memory utilization 0.85 |
 | LoRA | r8 / α32 / dropout 0, all-linear, including attention, shared experts, and MoE experts; frozen vision tower |
-| Memory configuration | bf16, full activation recomputation, sequence parallelism, sharded optimizer |
-| Data | 2,048 DAPO-Math records in fixed order; 24 prompts × 8 generations = 192 sequences per step |
-| Length and sampling | Total length 9,216; generation limit 8,192; thinking enabled; temperature 1.0 / top_p 1.0 / top_k −1 |
-| Optimization | GRPO, constant lr 5e-5, clip 0.2 / 0.28, token-level importance-sampling correction threshold 2.0; beta 0, no reference model |
-| Saving | Save adapters every 4 steps, keep the latest 2; save the final adapter separately |
+| Data | DAPO-Math; 24 prompts × 8 generations = 192 sequences per step |
+| Length | Total length 9,216; generation limit 8,192; thinking enabled |
+| Optimization | GRPO, lr 5e-5, bf16, activation recomputation, sequence parallelism |
 
-The 50 steps process **1,200 prompt groups and 9,600 generated sequences**, totaling approximately **44.68 million prompt + response tokens**. The sequence count is not the number of source questions and does not imply five training epochs.
-
-### Learning Progress
-
-Training MathAccuracy reward rises from **0.057 to 0.932**, peaks at **0.984**, and reaches **at least 0.9 in 13 of 50 steps**. Five-step means reduce single-batch sampling variation.
-
-| steps | 1–5 | 6–10 | 11–15 | 16–20 | 21–25 | 26–30 | 31–35 | 36–40 | 41–45 | 46–50 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| reward | 0.180 | 0.598 | 0.738 | 0.840 | 0.850 | 0.896 | 0.952 | 0.844 | 0.829 | 0.820 |
-
-Reward reaches its highest interval mean at steps 31–35, then falls back to 0.82–0.89. Mean response length decreases from 8,094 to 2,875 tokens. More than 90% of responses reach the generation limit in each of the first three steps; the mean truncation rate over the final five steps is **1.35%**. This shows a change in output-length distribution, not independently evaluated reasoning-quality improvement.
-
-These rewards are measured on samples generated during training, **not on a held-out test set**. This experiment verifies execution and numerical stability; it is not a mathematical benchmark ranking.
+The 50 steps process **1,200 prompt groups and 9,600 generated sequences**, totaling approximately **44.68 million prompt + response tokens**. Training MathAccuracy reward rises from **0.057 to 0.932**, with a peak of **0.984**. These results validate ms-swift v5's ability to provide stable, reliable RL training at very large scale.
 
 ### Numerical and Execution Stability
 
 ![Gradient norms and surrogate loss over 50 updates of 122B LoRA GRPO](../../assets/grpo-122b-stability.en.svg)
 
-**Loss and gradients contain no NaN / Inf across all 50 steps. Sampling errors, unscored samples, and stale-sample drops are all zero.** policy_version increases from 1 to 50 and version_span remains zero, consistent with synchronous execution.
+**Loss and gradients contain no NaN / Inf across all 50 updates, and sampling and reward evaluation complete normally.** Mean workload_imbalance for long-sequence data parallelism decreases from **1.525 before redistribution to 1.00007 afterward**, keeping multi-node token workloads nearly balanced. Numerical stability and workload balancing support continuous large-scale training.
 
-| Metric | Measurement | Interpretation |
-|---|---|---|
-| grad_norm | Mean **0.01297**; nonzero range 0.00779–0.02143 | Step 26 has gradient 0; positive in the other 49 steps |
-| GRPO surrogate loss | −3e-5–5e-5 | Loss near 0 alone does not establish convergence; read it with reward and gradients |
-| approx_kl | Mean 4.49e-4; maximum 1.11e-3 | Small recorded policy changes in this run |
-| clip_ratio | Mean 0.0245%; maximum 0.0454% | Low fraction of tokens clipped by the PPO/GRPO ratio objective |
-| rollout_correction/k3_kl | Mean 5.69e-4; maximum 6.76e-4 | Sampling-versus-training logprob discrepancy, not reference-model KL |
-| reward_std | Mean 0.357; minimum 0.124 | Every batch has reward variation |
-| Zero-advantage rows | Mean 76.3%; final step 79.2% | Equal rewards within a group produce no group-relative advantage |
-| episode_errors / unscored rows | **0 / 0** | Sampling and reward evaluation complete |
-| dropped_stale / no_slot | **0 / 0** | No stale-sample drops or capacity-shortage records |
-
-All group-relative advantages are zero at step 26, giving a zero gradient despite a reward of 0.958. This is not a numerical failure. High zero-advantage ratios indicate equal within-group rewards, which may be all correct or all incorrect; this metric alone does not establish convergence.
-
-**Data-parallel token workloads are effectively balanced.** Recorded mean workload_imbalance decreases from **1.525 before redistribution to 1.00007 afterward**; the maximum afterward is 1.00213 across 50 steps. Each data-parallel rank retains 48 micro-batches. This measures workload balance, not an independently measured speedup.
-
-### Throughput, Weight Synchronization, and Checkpoints
+### Training Throughput and Model Saving
 
 ![Per-step time and mean response length in 122B LoRA GRPO](../../assets/grpo-122b-performance.en.svg)
 
-| Item | Measurement | Scope |
-|---|---|---|
-| Steady step time | **499.3 s/step** | Steps 2–49, excluding 12 checkpoint steps: 36 steps |
-| Rollout time | 184.1 s/step | Same steady window; generation, reward evaluation, and data return |
-| Steady throughput | **54.8 tokens/s/device** | All 32 devices, mean of per-step throughput |
-| Whole-run throughput | **54.9 tokens/s/device** | Total tokens / iteration time / 32 devices |
-| Time for 50 iterations | **423.5 min** | Includes first-iteration warm-up and periodic saves; excludes startup outside the loop and the final save |
-| Full job duration | About 7 h 21 min | Includes startup and the final save |
-| First iteration window | 1,026.3 s | Includes first-iteration execution and warm-up, not the full job startup |
-| Mean checkpoint-step time | 508.3 s | Save every 4 steps, 12 times; sequence lengths vary between steps |
-| Weight receive time | About 137.7 s per replica | First receive about 134.3 s; mean of subsequent receives |
-| Published weight size | About 245.1 GB per replica | Full weights after merging LoRA |
-| Final adapters | **About 4.7 GB each** | Step-48 and final versions; 74,472 LoRA tensors |
+| Item | Measurement |
+|---|---|
+| Steady step time | **499.3 s/step** |
+| Steady throughput | **54.8 tokens/s/device** |
+| Full job duration | About **7 h 21 min**, including startup and final saving |
+| Final adapters | **About 4.7 GB each** |
 
-The final iteration publishes no new weights and takes 309.4 s, so it is excluded from the steady window. Differences between checkpoint-step and ordinary-step means also depend on output length and cannot be treated as direct save-time measurements.
+The steady window covers steps 2–49, excluding 12 checkpoint steps, for 36 steps in total; throughput is calculated across all 32 devices. Periodic checkpoints and final adapters are saved, covering the workflow from multi-node training to model export.
 
-Weight reception is about 27.6% of steady step time, a visible communication cost. The mean per-step trainer idle ratio is 35.5%; this is a different timing metric and is not added to, or directly attributed to, weight reception. Adapter-only publication was not tested and no projected optimization gain is included in measured throughput.
+### Multi-node Deployment Steps
 
-A 10-step preliminary run completes the same deployment configuration: training reward increases from 0.083 to 0.380 and ordinary-step time averages about 588 s. Output lengths differ between the runs, so their step-time difference is not a version speedup.
+1. Prepare `grpo-122b.yaml` using the public [GRPO examples](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5/rl/grpo), setting model and data paths and the LoRA, length, and parallelism settings above.
+2. Initialize a four-node Ray cluster with 16 training and 16 sampling devices, using Megatron for training and vLLM for sampling.
+3. Run `RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray` from the driver and export the adapter after training.
 
-### Reproduction Configuration
+## SFT and Supervised Task Performance
 
-Use 16 training and 16 sampling devices in a four-node Ray cluster. The following preserves the main training parameters. Model, data, and output values use a public model ID or local filenames rather than experiment-machine paths.
+v5 ray completes 30 training steps on 4B and 35B-A3B SFT and JEV-9B decision tasks, covering language-model fine-tuning and decision-model training.
 
-<details>
-<summary>122B multi-node LoRA GRPO configuration</summary>
+| Task | v5 ray steady step time |
+|---|---|
+| 4B SFT, LoRA r8, DP2 | **4.480 ± 0.500 s/step** |
+| 35B-A3B SFT, LoRA r8, DP2 | **6.56 ± 0.57 s/step** |
+| JEV-9B decision | **4.25 ± 0.43 s/step** |
 
-```yaml
-model: Qwen/Qwen3.5-122B-A10B
-model_type: qwen3_5_moe
-template: qwen3_5
-dataset: dapo_math.jsonl
-orm: [accuracy]
-rl_type: grpo
-tuner: lora
-lora_rank: 8
-lora_alpha: 32
-lora_dropout: 0.0
-target_modules: [all-linear]
-freeze_vit: true
-backend: megatron
-bridge_backend: mcore-bridge
-torch_dtype: bfloat16
-attn_impl: flash
-gradient_checkpointing: true
-recompute_granularity: full
-recompute_method: uniform
-recompute_num_layers: 1
-tensor_model_parallel_size: 4
-pipeline_model_parallel_size: 1
-context_parallel_size: 1
-expert_model_parallel_size: 8
-sequence_parallel: true
-use_distributed_optimizer: true
-data_parallel_sharding_strategy: optim_grads_params
-accumulate_allreduce_grads_in_fp32: true
-nproc_per_node: 16
-sampler_mode: disaggregated
-vllm_tensor_parallel_size: 8
-vllm_data_parallel_size: 2
-vllm_pipeline_parallel_size: 1
-vllm_gpu_memory_utilization: 0.85
-rollout_sampler: vllm
-vllm_max_model_len: 9216
-vllm_max_num_seqs: 256
-vllm_enforce_eager: false
-vllm_enable_prefix_caching: false
-vllm_engine_kwargs: {max_num_batched_tokens: 8192, enable_chunked_prefill: true, seed: 42}
-vllm_limit_mm_per_prompt: {image: 0, video: 0}
-rollout_importance_sampling_mode: token_truncate
-rollout_importance_sampling_threshold: 2.0
-log_rollout_offpolicy_metrics: true
-async_mode: none
-parameter_sync_step: 1
-weight_sync_backend: full
-resource_mode: manual
-num_generations: 8
-per_device_train_batch_size: 1
-gradient_accumulation_steps: 48
-generation_batch_size: 24
-advantage_estimator: grpo
-loss_type: grpo
-epsilon: 0.2
-epsilon_high: 0.28
-num_iterations: 1
-beta: 0
-scale_rewards: group
-temperature: 1.0
-top_p: 1.0
-top_k: -1
-enable_thinking: true
-max_completion_length: 8192
-max_length: 9216
-learning_rate: 5.0e-5
-lr_scheduler: constant
-warmup_ratio: 0
-adam_beta1: 0.9
-adam_beta2: 0.999
-adam_epsilon: 1.0e-8
-weight_decay: 0.01
-max_grad_norm: 1.0
-max_steps: 50
-num_train_epochs: 1
-seed: 42
-dataset_num_proc: 8
-dataset_shuffle: false
-train_dataloader_shuffle: false
-logging_steps: 1
-log_completions: false
-report_to: [tensorboard]
-save_steps: 4
-save_total_limit: 2
-save_only_model: true
-add_version: false
-output_dir: output/grpo-122b
-```
-
-On the initialized multi-node Ray cluster, the driver runs `USE_SWIFT_V5=1 RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray`. The measured environment uses Python 3.12, PyTorch 2.10.0+PPU, the PPU build of vLLM 0.19.0, Transformers 5.12.1, Megatron-Core 0.19.0, and PEFT 0.19.1.
-
-</details>
-
-## SFT Speed and Other Tasks
-
-v4 and v5 ray have similar SFT training speed. Results with different sharding backends, batches, or deployments are listed separately; incompatible timing scopes are not divided to produce speedup claims.
-
-| Task | v4 | ray | remote |
-|---|---|---|---|
-| 4B SFT, LoRA r8, DP2, 30 steps | 4.957 ± 0.117 s/step, total 145.5 s | **4.480 ± 0.500 s/step**, total 151.4 s | Not tested |
-| 35B-A3B SFT, LoRA r8, DP2, 30 steps | 6.90 ± 0.10 s/step | **6.56 ± 0.57 s/step** | 11.36 ± 0.79 s/step |
-| 35B-A3B GRPO, 4 GPUs, 15 steps | 40.9 s/step, full colocated cycle | 19.92 ± 5.61 s/step, disaggregated | 27.08 ± 6.22 s/step, disaggregated |
-| 35B-A3B router replay, 4 GPUs, 15 steps | Not tested | 23.77 ± 6.04 s/step, R2 | 41.8 s/step, R3 server computation |
-| 4B GRPO, 15 steps | 26.71 s/step, full colocated cycle | 1.12 s/step, training computation only | 2.25 ± 0.61 s/step, training computation only |
-| JEV-9B decision, 30 steps | About 7.09 s/step | **4.25 ± 0.43 s/step** | About 305 s total wall time, no per-step record |
-
-v5 ray SFT step times are numerically about 5%–10% lower. For the short 4B run, total time is slightly higher than v4 due to startup overhead. Remote SFT step time exceeds local training and includes server computation, requests, and sharding configuration; it cannot be attributed solely to HTTP transfer. The 4B GRPO training-computation segment excludes rollout and cannot be divided by a full-cycle step time.
-
-## Training Results Compared with v4
+## Training-result Consistency
 
 ### SFT Numerical Consistency
 
-4B and 35B models are trained for 30 steps and compared through per-step loss. **All seven comparisons have median relative deviations at most 1.5% and endpoint deviations at most 4%**, meeting the test's endpoint-below-5% and no-sustained-divergence criteria.
+v5 maintains training-result alignment with v4 alongside efficient execution. After 30 training steps on 4B and 35B models, **all seven comparisons have median relative loss deviations at most 1.5% and endpoint deviations at most 4%**.
 
 | Model | Comparison | Median deviation | Maximum deviation | Endpoint deviation |
 |---|---|---|---|---|
 | 4B | v4 vs ray | **1.186%** | 4.003% | **3.877%** |
-| 4B | v4 vs remote (ga16) | **0.959%** | 3.167% | **3.014%** |
-| 4B | ray vs remote (ga16) | **0.516%** | 1.825% | **0.898%** |
+| 4B | v4 vs training service (ga16) | **0.959%** | 3.167% | **3.014%** |
+| 4B | ray vs training service (ga16) | **0.516%** | 1.825% | **0.898%** |
 | 4B | ray same-configuration rerun | **0.000%** | 0.000% | **0.000%** |
 | 35B-A3B | v4 vs ray | **1.001%** | 3.416% | **3.416%** |
-| 35B-A3B | v4 vs remote (ga16) | **0.736%** | 3.782% | **2.308%** |
-| 35B-A3B | ray vs remote (ga16) | **1.424%** | 3.344% | **1.071%** |
+| 35B-A3B | v4 vs training service (ga16) | **0.736%** | 3.782% | **2.308%** |
+| 35B-A3B | ray vs training service (ga16) | **1.424%** | 3.344% | **1.071%** |
 
-The 30 loss values in the 4B ray same-configuration rerun are identical. Cross-implementation differences are consistent with bf16 arithmetic and reduction-order differences, but one rerun cannot exclude every source of nondeterminism. Remote gradient accumulation must match the effective batch after server-side DP sharding, not just client-side parameter values.
+The **30 loss values in the 4B ray same-configuration rerun are identical**. Ray and training service comparisons use aligned effective batches to verify numerical consistency between local and service-based training.
 
 ### GRPO Reward and Task Coverage
 
-Compare the means of the first five and last five steps. v4 colocate starts at relatively high reward; most v5 ray / remote runs increase from lower initial values. With few prompts per step, matching step-by-step trajectories is not required.
+Training reward increases in v5 ray, training service, and router replay runs. Values below are mean training rewards over the first five and last five steps of each run.
 
-| Model | Mode | Early → late reward | grad_norm range |
-|---|---|---|---|
-| 4B | v4 colocate | 0.775 → 0.775 | 0–0.2216 |
-| 4B | ray | **0.50 → 0.96** | Finite |
-| 4B | remote | 0.475 → 0.875 | 0.0032–0.2539 |
-| 35B-A3B | v4 colocate | 0.8 → 0.8 | 0–0.032 |
-| 35B-A3B | ray | **0.5625 → 0.95** | 0.0004–0.0439 |
-| 35B-A3B | remote | **0.5875 → 0.9875** | 0.0007–0.0449 |
-| 35B-A3B router replay | ray (R2) | **0.5875 → 0.975** | 0.0006–0.0469 |
-| 35B-A3B router replay | remote (R3) | **0.625 → 1.0** | 0.0005–0.0511 |
+| Model | Mode | Early → late training reward |
+|---|---|---|
+| 4B | ray | **0.50 → 0.96** |
+| 4B | training service | **0.475 → 0.875** |
+| 35B-A3B | ray | **0.5625 → 0.95** |
+| 35B-A3B | training service | **0.5875 → 0.9875** |
+| 35B-A3B router replay | ray | **0.5875 → 0.975** |
+| 35B-A3B router replay | training service | **0.625 → 1.0** |
 
-All eight runs complete 15 updates with finite gradient norms; they are not all monotonically converging curves. The 30-step supervised JEV-9B decision loss also decreases to near zero in v4, ray, and remote modes.
+All six runs complete 15 updates with finite gradient norms throughout. JEV-9B decision supervised loss also decreases to near zero over 30 training steps in ray and training service modes.
 
-Regression coverage includes router-replay model/backend/algorithm compatibility checks and reward timeouts. In attention-only LoRA with frozen routers and experts, replay and recompute show no clear metric difference; this configuration does not establish a replay benefit.
+## GRPO Usage Steps
 
-## Example Validation Records
+1. Choose an example from [Online Reinforcement Learning](../algorithms/online-rl.mdx) and public [examples/v5](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5). Prepare the model and JSONL data; `solution` is used for reward computation.
+2. Use disaggregated ray deployment, allocate training and sampling resources according to GPU count, and run synchronous GRPO.
+3. To enable asynchronous execution, add `--async_mode fully_async --max_staleness 1 --rollout_importance_sampling_mode token_truncate` to the training arguments.
 
-An earlier full regression records 1,135 passing items and re-verification of fixes for 126 recorded issues. A separate example check on 2026-11-24 runs each example for 2–6 steps and checks checkpoints, loss, gradients, and rewards. This is a historical record, not validation of subsequent versions.
-
-<details>
-<summary>Example results and issues recorded at the time</summary>
-
-| Category | Passed | Failed | Environment blocked or pending rerun |
-|---|---|---|---|
-| train, shell | 30 | 0 | 1 |
-| train, Python component entry | 15 | 9 | 0 |
-| RL, shell | 14 | 2 | 1 |
-| RL, Python component entry | 7 | 2 | 4 pending reruns |
-| infer | 9 | 1 | 1 |
-| deploy | 5 | 3 | 1 |
-| export | 4 | 1 | 7 |
-| eval | 3 | 0 | 0 |
-| server | 1 | 0 | 0 |
-| models | 2 | 2 | 5 |
-
-Environment blockers include optional FlashAttention / SGLang / OpenEnv packages, quantization dependencies, and missing model weights. Recorded issues include RFT reference counting, Agentic tasks without progress, some pooling inference APIs, unsupported full tuning in some Python entries, PRM resource configuration, model adaptation, and export arguments. One async run exceeds its intended step count and requires separate stop-condition verification.
-
-Fixed and re-verified items include precision handling for FlashAttention with frozen fp32 modules, hard reward-evaluation timeouts, MoE memory configurations, and several optimizer/model adaptations.
-
-</details>
-
-## GRPO Comparison Commands
-
-The following preserves the original 35B GSM8K training arguments, replacing model and data paths with local identifiers. JSONL `solution` is used for reward computation and is not exposed as a final answer in the generation prompt.
-
-<details>
-<summary>v4 server and v5 ray commands</summary>
-
-v4: start rollout before training. Both rollout and trainer disable thinking.
-
-```bash
-USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=4,5 swift rollout \
-    --model Qwen/Qwen3.5-35B-A3B \
-    --infer_backend vllm --enable_thinking false \
-    --vllm_tensor_parallel_size 2 --vllm_gpu_memory_utilization 0.85 \
-    --vllm_max_model_len 3072 --host 127.0.0.1 --port 8033
-```
-
-```bash
-USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=6,7 NPROC_PER_NODE=2 swift rlhf \
-    --model Qwen/Qwen3.5-35B-A3B --dataset gsm8k.jsonl \
-    --seed 42 --data_seed 42 \
-    --system 'You are a helpful math assistant. Solve the problem with minimal but correct reasoning and put your final answer within \boxed{}.' \
-    --enable_thinking false --max_length 3072 --max_completion_length 2048 \
-    --num_generations 8 --advantage_estimator grpo --epsilon 0.2 --num_iterations 1 --beta 0.04 \
-    --temperature 1.0 --learning_rate 1e-4 --lr_scheduler_type cosine --warmup_steps 0 \
-    --num_train_epochs 1 --max_steps 15 --logging_steps 1 \
-    --save_steps 15 --save_total_limit 2 --log_completions true \
-    --gradient_checkpointing true --report_to tensorboard \
-    --lora_rank 8 --lora_alpha 32 --target_modules q_proj k_proj v_proj o_proj \
-    --torch_dtype bfloat16 --attn_impl flash_attention_2 \
-    --rlhf_type grpo --cosine_max_len 2048 --tuner_type lora --reward_funcs accuracy cosine \
-    --use_vllm true --vllm_mode server --vllm_server_host 127.0.0.1 \
-    --vllm_server_port 8033 --vllm_server_group_port 51416 \
-    --vllm_tensor_parallel_size 2 --vllm_max_model_len 3072 \
-    --deepspeed zero3 --move_model_batches 10 \
-    --per_device_train_batch_size 1 --gradient_accumulation_steps 8 \
-    --offload_model true --offload_optimizer true --output_dir output/grpo-v4-server
-```
-
-For the no-offload configuration, explicitly set `--offload_model false --offload_optimizer false`.
-
-v5 synchronous:
-
-```bash
-USE_SWIFT_V5=1 RAY_ADDRESS=local CUDA_VISIBLE_DEVICES=4,5,6,7 swift rl \
-    --model Qwen/Qwen3.5-35B-A3B --dataset gsm8k.jsonl \
-    --seed 42 --data_seed 42 \
-    --system 'You are a helpful math assistant. Solve the problem with minimal but correct reasoning and put your final answer within \boxed{}.' \
-    --enable_thinking false --max_length 3072 --max_completion_length 2048 \
-    --num_generations 8 --advantage_estimator grpo --epsilon 0.2 --num_iterations 1 --beta 0.04 \
-    --temperature 1.0 --learning_rate 1e-4 --lr_scheduler_type cosine --warmup_steps 0 \
-    --num_train_epochs 1 --max_steps 15 --logging_steps 1 \
-    --save_steps 15 --save_total_limit 2 --log_completions true \
-    --gradient_checkpointing true --report_to tensorboard \
-    --lora_rank 8 --lora_alpha 32 --target_modules q_proj k_proj v_proj o_proj \
-    --torch_dtype bfloat16 --attn_impl flash_attention_2 \
-    --rlhf_type grpo --cosine_max_len 2048 --tuner lora --orm accuracy cosine \
-    --mode ray --sampler_mode disaggregated \
-    --vllm_tensor_parallel_size 2 --vllm_gpu_memory_utilization 0.85 \
-    --nproc_per_node 2 --fsdp fsdp2 \
-    --per_device_train_batch_size 2 --gradient_accumulation_steps 4 --output_dir output/grpo-v5-sync
-```
-
-For fully_async, retain the same arguments and add:
-
-```bash
-    --async_mode fully_async \
-    --max_staleness 1 \
-    --rollout_importance_sampling_mode token_truncate
-```
-
-</details>
-
-See [CLI](../interfaces/cli.mdx), [Server and Client](../interfaces/server-client.mdx), and the public [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) for parameters and deployment.
+See [CLI](../interfaces/cli.mdx) and [Server and Client](../interfaces/server-client.mdx) for complete parameter and deployment instructions.

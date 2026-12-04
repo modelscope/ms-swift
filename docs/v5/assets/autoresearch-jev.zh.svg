@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" font-family="system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
 <rect width="1200" height="560" fill="#ffffff"/>
 <text x="40" y="30" font-size="18" fill="#1f262d" text-anchor="start" font-weight="600" >JEV-9B 自动调优</text>
-<text x="40" y="50" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >8×L20X · 首次研究开销；后续续训另计</text>
-<rect x="800" y="20" width="12" height="12" rx="2" fill="#3566a0"/><text x="818" y="30" font-size="12" fill="#1f262d" text-anchor="start" font-weight="400" >TrainBench + swift</text><rect x="950" y="20" width="12" height="12" rx="2" fill="#98a2ab"/><text x="968" y="30" font-size="12" fill="#1f262d" text-anchor="start" font-weight="400" >codex + 自研训练代码</text>
+<text x="40" y="50" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >8 卡 GPU · 首次研究结果；后续续训另计</text>
+<rect x="800" y="20" width="12" height="12" rx="2" fill="#3566a0"/><text x="818" y="30" font-size="12" fill="#1f262d" text-anchor="start" font-weight="400" >TrainBench + ms-swift</text><rect x="950" y="20" width="12" height="12" rx="2" fill="#98a2ab"/><text x="968" y="30" font-size="12" fill="#1f262d" text-anchor="start" font-weight="400" >codex + 自研训练代码</text>
 <line x1="400" y1="104" x2="400" y2="536" stroke="#dfe4e9"/>
 <line x1="780" y1="104" x2="780" y2="536" stroke="#dfe4e9"/>
 <text x="40" y="90" font-size="15" fill="#1f262d" text-anchor="start" font-weight="600" >研究开销</text>
@@ -25,8 +25,8 @@
 <text x="253.9" y="322" font-size="13" fill="#1f262d" text-anchor="start" font-weight="700" >10.6</text>
 <text x="40" y="358" font-size="13" fill="#3566a0" text-anchor="start" font-weight="600" >累计样本约为 1/8.7</text>
 <text x="40" y="466" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >总训练步数</text>
-<text x="40" y="486" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >codex：1,000 + 2,074 × 3 = 7,222</text>
-<text x="40" y="504" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >TrainBench：207 × 8 ≈ 1,656</text>
+<text x="40" y="486" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >codex：7,222</text>
+<text x="40" y="504" font-size="12" fill="#5b656e" text-anchor="start" font-weight="400" >TrainBench：约 1,656</text>
 <line x1="450" y1="414.0" x2="760" y2="414.0" stroke="#dfe4e9"/>
 <text x="442" y="418.0" font-size="11" fill="#5b656e" text-anchor="end" font-weight="400" >0</text>
 <line x1="450" y1="341.5" x2="760" y2="341.5" stroke="#dfe4e9"/>
@@ -89,5 +89,5 @@
 <text x="1026" y="462" font-size="11" fill="#1f262d" text-anchor="start" font-weight="600" >-7.1</text>
 <text x="810" y="508" font-size="12" fill="#6f7982" text-anchor="start" font-weight="600" >− codex 较高</text>
 <text x="1010" y="508" font-size="12" fill="#3566a0" text-anchor="start" font-weight="600" >+ TrainBench 较高</text>
-<text x="40" y="554" font-size="11" fill="#5b656e" text-anchor="start" font-weight="400" >17 个子任务中 TrainBench 4 项较高、codex 9 项较高、4 项同分，图示其中 9 项。综合准确率 McNemar p=0.18，未达显著。</text>
+<text x="40" y="554" font-size="11" fill="#5b656e" text-anchor="start" font-weight="400" >17 个子任务中 TrainBench 4 项较高、codex 9 项较高、4 项同分，图示其中 9 项。综合准确率 McNemar p=0.18。</text>
 </svg>

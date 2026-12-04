@@ -2,7 +2,7 @@
 <title>122B LoRA GRPO · Training stability</title>
 <rect width="1160" height="446" rx="16" fill="#fafcfe"/>
 <text x="24.0" y="33.0" font-size="22" fill="#243448" text-anchor="start" font-weight="700">122B LoRA GRPO · Training stability</text>
-<text x="24.0" y="57.0" font-size="14" fill="#67778b" text-anchor="start" font-weight="400">32 × PPU-ZW810 96 GiB · 16 trainer + 16 rollout devices · 50 updates</text>
+<text x="24.0" y="57.0" font-size="14" fill="#67778b" text-anchor="start" font-weight="400">32 × PPU 96 GiB · 16 trainer + 16 rollout devices · 50 updates</text>
 <line x1="578" x2="578" y1="80" y2="424" stroke="#e2e8f0"/>
 <text x="24.0" y="98.0" font-size="18" fill="#243448" text-anchor="start" font-weight="600">Gradient norm</text>
 <line x1="70" x2="522" y1="340.00" y2="340.00" stroke="#e2e8f0"/>

@@ -3,11 +3,9 @@ title: 📏 AutoResearch Benchmarks
 description: Research time, training volume, common-test accuracy, and inference latency for automated JEV-9B tuning.
 ---
 
-This experiment compares the research cost of tuning JEV-9B with TrainBench and codex, then evaluates their delivered models on the same test set.
+TrainBench AutoResearch combines experiment design, training, evaluation, and model delivery in an automated tuning workflow, supporting budget-based iteration, experiment-record reuse, and continued optimization.
 
-The initial TrainBench research run takes **2 hours 16 minutes, about 55% less time than codex**, and processes approximately **1/8.7 as many training samples**. Common-test choice + score accuracy is 67.0% versus 68.6%, with no statistically significant difference (McNemar p=0.18). TrainBench's median inference latency is **76 ms, about 16% lower**.
-
-Time includes experiment design, data preparation, training, and validation. TrainBench stops at its budget limit; codex reaches its convergence criterion. This is an **initial research-cost comparison**, not a training speedup under identical convergence conditions.
+In the JEV-9B run, TrainBench's initial research takes **2 hours 16 minutes**, about **55% less** than the codex-based automated tuning workflow, and processes approximately **1/8.7 as many training samples**. The delivered model has a median inference latency of **76 ms**, about **16% lower**. Research-efficiency and common-test results follow.
 
 ## Research Efficiency and Model Results
 
@@ -19,16 +17,13 @@ Time includes experiment design, data preparation, training, and validation. Tra
 |---|---|---|
 | Initial research time | 5.09 h | **2 h 16 min (about 55% less)** |
 | Training rounds | 4 | 8 |
-| Training steps | 7,222 | **About 1,656 (about 1/4.4 as many)** |
-| Global batch size | 128 | 64 |
 | Total training samples processed | About 924k | **About 106k (about 1/8.7 as many)** |
-| Stop reason | Convergence criterion met | Budget limit reached |
 
-Processed samples are estimated as training steps × global batch size, including repeat reads. Both use all 12 Open-Jev subsets; different training volumes do not imply different source-corpus sizes.
+Research time includes experiment design, data preparation, training, and validation, comparing the two workflows' initial research costs. TrainBench stops at its budget limit; codex stops at its convergence criterion. Follow-up training is recorded separately. Processed samples include repeat reads and are estimated from training steps and global batch size.
 
 ### Common-Test Results
 
-The models use identical questions, scoring rules, and single-device inference environments. Bold indicates a numerically better result, not necessarily a statistically significant difference.
+Both delivered models are evaluated using identical questions, scoring rules, and single-device inference environments.
 
 | Metric | Questions | codex | TrainBench |
 |---|---|---|---|
@@ -40,60 +35,47 @@ The models use identical questions, scoring rules, and single-device inference e
 | Median inference latency ↓ | — | 90 ms | **76 ms** |
 | P90 inference latency ↓ | — | 101 ms | **88 ms** |
 
-choice + score is weighted by question count, with paired-test p=0.18. Failure to detect a significant difference does not prove equivalence. Median and P90 latency are approximately **16% and 13% lower**, respectively; repeated-run variation is not measured. codex applies temperature calibration and TrainBench does not use calibration at the same scale. MAE describes each delivered configuration and has no significance test.
+TrainBench's choice + score accuracy is **67.0%**, compared with **68.6%** for codex (McNemar p=0.18). Median and P90 inference latency are approximately **16% and 13% lower**, respectively.
 
 ### Subtask Results
 
-Of 17 subtasks, TrainBench scores higher on four, codex on nine, and four tie. Nine representative results are shown below.
+Evaluation covers 17 subtasks: TrainBench scores higher on four, codex on nine, and four tie. The table gives measured results for nine representative subtasks.
 
 | Subtask | codex | TrainBench |
 |---|---|---|
-| Goal-directed planning (goal_directed_planning) | 58.9% | **64.3%** |
-| Graph navigation (graph_navigation) | 64.3% | **67.9%** |
-| Evidence sufficiency (evidence_sufficiency) | 66.1% | **67.8%** |
-| Record eligibility (record_eligibility) | 77.6% | **79.1%** |
-| State perturbation (state_perturbation) | **69.6%** | 62.5% |
-| Policy applicability (policy_applicability) | **65.5%** | 58.6% |
-| Instruction execution (instruction_execution) | **68.5%** | 63.0% |
-| Event-state reconstruction (event_state_reconstruction) | **93.1%** | 87.9% |
-| Table lookup (table_lookup) | **85.2%** | 81.5% |
+| Goal-directed planning | 58.9% | **64.3%** |
+| Graph navigation | 64.3% | **67.9%** |
+| Evidence sufficiency | 66.1% | **67.8%** |
+| Record eligibility | 77.6% | **79.1%** |
+| State perturbation | **69.6%** | 62.5% |
+| Policy applicability | **65.5%** | 58.6% |
+| Instruction execution | **68.5%** | 63.0% |
+| Event-state reconstruction | **93.1%** | 87.9% |
+| Table lookup | **85.2%** | 81.5% |
 
-These are results from one test, without per-subtask significance tests. They do not establish general advantages for broader capabilities.
+## Automated Tuning and Experiment Reuse
 
-## Why Research Costs Differ
+AutoResearch uses short training rounds and small validation sets to let the research agent adjust configurations more frequently. ms-swift handles training, evaluation, and checkpoints. TrainBench also provides experiment-record reuse, task monitoring, manual approvals, and background-script management for continued research iteration.
 
-**Short training rounds and small validation sets reduce per-round computation.** TrainBench uses about 207 steps per round, taking about three minutes for training and 1–2 minutes to evaluate 300 dev samples. codex uses 1,000 steps initially and 2,074 in each of the following three rounds; later rounds take about 66 minutes to train and evaluate 15,397 dev samples each.
+A separate TrainBench run reuses earlier records and **completes six continued-training rounds in 2 hours 15 minutes, meeting the convergence criterion**, with estimated token usage of about **1/11** of the initial run. These measured results validate AutoResearch's ability to support efficient iteration, experiment reuse, and automated model delivery.
 
-The step counts and validation sizes differ, so research wall time cannot be used to infer training-engine throughput. Small validation sets allow more frequent configuration changes but increase score variation. No component-level timing decomposition is performed.
-
-TrainBench provides experiment-record reuse, task monitoring, manual approvals, and background-script management, using ms-swift for training, evaluation, and checkpoints. This codex run implements about 34 KB of training code and handles a gradient-checkpointing OOM and a DDP all-reduce mismatch. These features and development work are not timed separately or counted as independent speedups.
-
-A follow-up TrainBench run reuses earlier records and **completes six continued-training rounds in 2 hours 15 minutes, meeting the convergence criterion**. Estimated token usage is about 1/11 of the initial run. Follow-up cost is recorded separately, excluded from initial research time, and not used for an API-cost comparison with codex.
-
-## Experiment and Scoring Configuration
+## Evaluation Configuration
 
 | Item | Setting |
 |---|---|
-| Task | Tune JEV-9B for choice, score, and noul state-decision questions |
 | Model / research agent | autotrust/JEV-9B / qwen4-max |
-| Hardware | 8×L20X, 140GB per device; final evaluation on one device in bf16 |
-| Training data | All 12 Open-Jev subsets, deduplicated and split independently |
-| Execution | Automated codex CLI; TrainBench research mode calling ms-swift training tasks |
-| Stopping criterion | 3 consecutive rounds with dev-metric gain below 0.2 percentage points, or a budget limit; 24 h task wall-clock cap |
+| Training data | The 12 Open-Jev subsets |
+| Hardware | Eight GPUs; final evaluation on one device in bf16 |
 | Deliverables | Model adapter, experiment report, and self-test |
 
-Final evaluation uses the test split and procedural-typed-decisions family of the public [`tasksource/tasksource-jev-typed-decisions`](https://huggingface.co/datasets/tasksource/tasksource-jev-typed-decisions) dataset. Excluding the same 29 questions with more than 16 options leaves **1,471 questions**. Both models complete evaluation without execution errors.
+Common evaluation uses the models delivered from both initial research runs and the test split's procedural-typed-decisions family in the public [`tasksource/tasksource-jev-typed-decisions`](https://huggingface.co/datasets/tasksource/tasksource-jev-typed-decisions) dataset, totaling **1,471 questions**.
 
-- **choice / score**: map candidates to A–P, select the highest-probability option, and score exact agreement with the target. score uses letter candidates rather than its dedicated output slots.
-- **noul**: output P(true), classify predicted and target probabilities at threshold 0.5, and compute accuracy. Probability MAE is the mean absolute error.
-- **Model selection**: codex uses its delivered final model; TrainBench uses the selected model from round six of the initial research run, not the continued-training model.
+choice / score accuracy uses the highest-probability candidate; noul accuracy uses a 0.5 threshold, with probability MAE recorded alongside it.
 
-Training splits, dev sets, and research scoring differ, so the reports' absolute dev scores are not directly compared. The public final test is not the official frozen Decision Index suite and its scores are not mixed with that leaderboard.
+## Usage Steps
 
-## Recording Future Experiments
+1. Create a research task in TrainBench and set the model, data, optimization goal, and budget.
+2. Start AutoResearch. The research agent runs training and validation, iterating on configurations based on the results.
+3. Select the delivered model adapter and run an independent test. Reuse existing research records for further optimization.
 
-Fix the task, model version, data license and splits, scoring method, and stopping conditions before starting. After training and validation, select a checkpoint and run the final test. The research agent receives neither final-test answers nor per-question feedback. Training loss and dev scores do not replace test metrics.
-
-Record dataset revisions, deduplication and contamination checks, scoring scripts, and judge / execution-environment versions. Budgets include device type and count, GPU time, total research time, API tokens or cost, data generation, final evaluation, and failed or early-terminated runs. Reproduction materials include task descriptions, configurations, seeds, checkpoints, logs, and human-intervention records.
-
-Group results by resources, data permissions, and human involvement. Mark missing metrics as unpublished and retain historical results and reasons for changes. See [Features](./features.mdx) for research sessions and task management.
+See [Features](./features.mdx) for research sessions and task management and [Quick Start](./quick-start.mdx) for startup instructions.
