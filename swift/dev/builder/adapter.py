@@ -209,6 +209,34 @@ def _trained_lora_target_modules(adapter: str) -> list:
     return sorted(modules)
 
 
+def add_trained_adapter(model: Any,
+                        adapter: str,
+                        adapter_name: str,
+                        *,
+                        task_type: Optional[str] = None,
+                        model_config: Optional["ModelConfig"] = None) -> None:
+    """Load a trained adapter, frozen, onto a model built for inference.
+
+    A checkpoint that carries its trained readout head beside the LoRA weights
+    (:func:`attached_head_checkpoint`) is added through the attached-head channel: the head is built by
+    ``add_adapter_to_model(task=...)`` and restored from ``task_head.safetensors`` by the same call.
+    Added from its directory alone, such a checkpoint would score with the head's initial values.
+    Any other checkpoint is added from its directory as it is. ``task_type`` / ``model_config``
+    resolve the head exactly as the remote tuner does (``_remote_task_head_kwargs``).
+    """
+    from .remote import _remote_task_head_kwargs
+
+    if not attached_head_checkpoint(adapter):
+        model.add_adapter_to_model(adapter_name, adapter, is_trainable=False)
+        return
+    if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
+        raise ValueError(
+            f"adapter {adapter!r} carries a trained task_head.safetensors, but task_type={task_type!r} "
+            "has no readout head to restore it into.")
+    model.add_adapter_to_model(
+        adapter_name, adapter, is_trainable=False, **_remote_task_head_kwargs(task_type, model_config))
+
+
 def configure_frozen_adapter(model: Any,
                              template: Any,
                              adapters: List[str],
