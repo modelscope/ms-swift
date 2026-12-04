@@ -326,6 +326,7 @@ class Inferencer(Recipe):
             store_fields=infer_config.store_fields,
             checkpoint=(output_format == "dpo" or infer_config.resume),
             resume=infer_config.resume,
+            override=infer_config.override_exist_file,
         )
         # Throughput/token summary, the dev counterpart of legacy's InferStats: prompts and
         # generated tokens are counted as groups complete, then reported once at the end.
@@ -1557,6 +1558,14 @@ def _forward_sampler(
             sampler.shutdown()
 
 
+def _rows_slice(rows, start: int, width: int) -> List[Dict[str, Any]]:
+    """``rows[start:start + width]`` as a list of rows.
+
+    ``rows`` is a map-style Dataset: slicing it returns a column-major dict, so rows are taken by index.
+    """
+    return [rows[i] for i in range(start, min(start + width, len(rows)))]
+
+
 def _decision_via_sampler(
     model_config: "ModelConfig",
     template_config: "TemplateConfig",
@@ -1595,9 +1604,7 @@ def _decision_via_sampler(
         model_config, template_config, distributed_config, None, None, "sglang", engine_args, shutdown, task_type="decision"
     ) as (sampler, _processor, _adapter):
         for start in range(0, len(rows), width):
-            trajectories = [
-                to_trajectory(row, list(row["messages"]), template_config) for row in rows[start:start + width]
-            ]
+            trajectories = [to_trajectory(row, list(row["messages"]), template_config) for row in _rows_slice(rows, start, width)]
             responses = sampler.encode(trajectories, params)
             per_row.extend(row_predictions(response.data, response.meta["n_options"]) for response in responses)
     return per_row
@@ -1637,9 +1644,7 @@ def _pooling_via_sampler(
             kwargs["adapter_path"] = adapter_path
         per_row: List[Any] = []
         for start in range(0, len(rows), width):
-            trajectories = [
-                to_trajectory(row, list(row["messages"]), template_config) for row in rows[start:start + width]
-            ]
+            trajectories = [to_trajectory(row, list(row["messages"]), template_config) for row in _rows_slice(rows, start, width)]
             per_row.extend(pooled_data(sampler.encode(trajectories, pooling_params, **kwargs)))
         return per_row
 
@@ -1686,7 +1691,8 @@ def _forward_via_transformers(
     batch_size = max_batch_size or len(rows) or 1
     per_row: List[Any] = []
     for start in range(0, len(rows), batch_size):
-        chunk = [to_trajectory(row, list(row["messages"]), template_config) for row in rows[start:start + batch_size]]
+        batch = _rows_slice(rows, start, batch_size)
+        chunk = [to_trajectory(row, list(row["messages"]), template_config) for row in batch]
         encoded = [template.encode(trajectory) for trajectory in chunk]
         outputs = model.forward_only(inputs=encoded, task=task_type, return_logits=True)
         per_row.extend(_per_row_outputs(outputs, len(chunk)))
@@ -1745,8 +1751,9 @@ def _decision_via_transformers(
 
     batch_size = max_batch_size or len(rows) or 1
     per_row: List[Any] = []
-    for chunk in (rows[start:start + batch_size] for start in range(0, len(rows), batch_size)):
-        encoded = [template.encode(row) for row in chunk]
+    for start in range(0, len(rows), batch_size):
+        batch = _rows_slice(rows, start, batch_size)
+        encoded = [template.encode(row) for row in batch]
         # Decision scoring is a loss-free readout: the transformers forward_only never calls the
         # loss, and the megatron forward_only must likewise skip it (compute_loss=False). Otherwise
         # megatron runs its default CrossEntropyLoss over the per-question readout, which has no
@@ -1828,7 +1835,7 @@ def _generative_reranker_via_sampler(
             for response in sampler.sample(
                 [
                     to_trajectory(row, list(row["messages"]), template_config)
-                    for row in rows[start:start + width]
+                    for row in _rows_slice(rows, start, width)
                 ],
                 params,
                 **kwargs,

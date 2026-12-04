@@ -88,7 +88,15 @@ class DecisionBatchMixin:
             if nq:
                 max_opt = max(max_opt, max(n_options))
         flat["max_opt"] = max_opt
-        flat["left_padding"] = self.padding_side == "left" if self.is_training else True
+        # Derive the side from the batch itself: the dev InputProcessor pads by the configured
+        # padding_side (right by default) at training and at inference alike, while the legacy
+        # template collator pads left at inference. Asserting left padding here made the readout land
+        # on pad tokens for every row shorter than the batch max. An unpadded batch reads the same
+        # either way.
+        if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
+            flat["left_padding"] = not bool(attention_mask[:, 0].all())
+        else:
+            flat["left_padding"] = self.padding_side == "left"
         flat["seq_lens"] = seq_lens
         inputs["decision_meta"] = flat
 
