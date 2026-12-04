@@ -290,6 +290,9 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         effort = self._get_effort(inputs)
         preserve_thinking = bool(self._get_preserve_thinking(inputs))
         messages = self._merge_tool_calls(inputs.messages)
+        if (not self.is_training and messages and messages[-1]['role'] == 'assistant'
+                and messages[-1].get('content') is None):
+            messages.pop()
         last_user = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
         for i, message in enumerate(messages):
             role = 'system' if message['role'] == 'developer' else message['role']
@@ -424,10 +427,11 @@ class Qwen4MoeTemplate(Qwen3_8Template):
         template_inputs = kwargs.get('template_inputs')
         messages = None if template_inputs is None else template_inputs.messages
         if (kwargs.get('first_token', True) and isinstance(response, str)
-                and (not messages or messages[-1]['role'] != 'assistant')
-                and self._get_effort(template_inputs) != 'off'):
-            # The generation prompt ends with the think opener; restore the inline convention
-            # so the response round-trips into history.
+                and (not messages or messages[-1]['role'] != 'assistant') and self._get_effort(template_inputs) != 'off'
+                and not self._get_response_prefix(template_inputs)):
+            # The base `decode_generate_ids` already prepends `thinking_prefix` whenever it is
+            # non-empty; this template registers `default_enable_thinking=None`, so the prefix is
+            # empty on the default path and the think opener has to be restored here instead.
             response = THINK_O + response
         return response
 

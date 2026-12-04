@@ -342,8 +342,9 @@ class TestThinkingPolicyUnits(unittest.TestCase):
                          'lfm3 lfm3_vl'.split())
         unspecified = {'minicpm5', 'minicpm5_2b', 'minicpmv4_5'}
         self.assertTrue((true_names | unspecified).issubset(TEMPLATE_MAPPING))
-        preserve_true = {'olmo3', 'glm5_3', 'glm5_next', 'qwen3_8', 'qwen4_moe', 'minicpm5_2b', 'ling3', 'spark2_5',
-                         'minimax_m3_vl'}
+        preserve_true = {
+            'olmo3', 'glm5_3', 'glm5_next', 'qwen3_8', 'qwen4_moe', 'minicpm5_2b', 'ling3', 'spark2_5', 'minimax_m3_vl'
+        }
         preserve_false = {'xing4_0', 'nemotron_h', 'nemo_speechlm', 'nemotron_h_omni'}
         for name, meta in TEMPLATE_MAPPING.items():
             # Only the templates listed above are pinned. A newly registered one must not fail
