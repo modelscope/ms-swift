@@ -82,9 +82,35 @@ class Merger(BaseWeightTransform):
         if streaming.is_supported():
             logger.info('Merge LoRA (streaming, per-module)...')
             streaming.run(output_dir)
-            logger.info(f'Successfully merged LoRA and saved in `{output_dir}`.')
-            return output_dir
-        return self._run_materialized(output_dir)
+        else:
+            self._run_materialized(output_dir)
+        logger.info(f'Successfully merged LoRA and saved in `{output_dir}`.')
+        self._write_family_record(output_dir)
+        return output_dir
+
+    def _write_family_record(self, output_dir: str) -> None:
+        """Record the family the merged weights came from, so the directory describes itself.
+
+        The merged name carries no family clue, and the merge's own skip branch never loads a model
+        that could recover it: without this record a second deploy of the same adapter, or a plain
+        infer of the merged directory, cannot resolve a loader or a template. An existing record
+        (the adapter's args.json copied beside the weights) already says it, so it is left alone.
+        """
+        from dataclasses import replace
+
+        from swift.dev.config import TemplateConfig
+        from swift.dev.model.loader import resolve_loader_cls
+        from swift.dev.recipe.utils import write_ckpt_args_json
+
+        # An args.json that is already there is the record (write_ckpt_args_json would replace it whole).
+        if os.path.exists(os.path.join(output_dir, 'args.json')) or resolve_loader_cls(None, output_dir) is not None:
+            return
+        model_config = self.model_config
+        if model_config.model_type is None:
+            loader_cls = resolve_loader_cls(None, model_config.model)
+            model_config = replace(model_config, model_type=getattr(loader_cls, 'model_type', None))
+        # tuner_config stays None: merged weights are a full-parameter checkpoint, not an adapter.
+        write_ckpt_args_json(output_dir, None, model_config, self.template_config or TemplateConfig())
 
     def _run_materialized(self, output_dir: str) -> str:
         from peft import PeftModel
@@ -179,7 +205,6 @@ class Merger(BaseWeightTransform):
             getattr(model, 'model_dir', None) or self.model_config.model,
             self.tuner_config.adapters,
             output_dir)
-        logger.info(f'Successfully merged LoRA and saved in `{output_dir}`.')
         return output_dir
 
     def _load_base_model(self):

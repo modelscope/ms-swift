@@ -351,6 +351,13 @@ def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Typ
             return get_model_loader(model_type)
         return resolve_plugin_class(model_type, ModelLoader, MODEL_MAPPING, kind="model")
     matched = match_model_type(model_id)
+    if matched is None and os.path.isdir(model_id):
+        # A merged or exported directory is named after its adapter ('<adapter>-merged'), not after
+        # its family. Its own args.json records the family it was produced from -- the same
+        # precedence the loader resolution below uses, so every consumer of this function agrees.
+        declared = _read_args_json_model_type(model_id)
+        if declared in MODEL_MAPPING:
+            matched = declared
     return get_model_loader(matched) if matched is not None else None
 
 
