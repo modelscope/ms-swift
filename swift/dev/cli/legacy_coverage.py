@@ -19,11 +19,9 @@ REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'device_map',
     # use_vllm is retired: a rollout always rides a weight-syncable sampler engine (--rollout_sampler).
     'use_vllm',
-    # Template knobs not consumed: loss scale is --loss_scale, thinking-block handling --enable_thinking.
-    'is_binary_loss_scale', 'template_backend', 'preserve_thinking', 'disable_ignore_empty_think',
     # No dev consumer: the eval budget is max_new_tokens/num_beams (--eval_generation_config for
     # in-training eval), the attention-backend pick folds onto --attn_impl, the rest are builtin.
-    'generation_max_length', 'generation_num_beams', 'norm_bbox', 'log_interval',
+    'generation_max_length', 'generation_num_beams', 'log_interval',
     # AdaLoRA is retired pending its rank-allocation schedule getting a runtime hook: tuner='adalora'
     # silently degraded to a fixed-rank LoRA, so both the tuner value and its schedule knobs refuse.
     'adalora_target_r', 'adalora_init_r', 'adalora_tinit', 'adalora_tfinal', 'adalora_deltaT',
@@ -56,7 +54,6 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
                 '--rollout_sampler (vllm/sglang) instead, or drop --use_vllm',
     'generation_max_length': 'use --max_new_tokens, or --eval_generation_config for in-training eval',
     'generation_num_beams': 'use --num_beams, or --eval_generation_config for in-training eval',
-    'norm_bbox': 'bounding-box coordinate normalization follows the template; drop --norm_bbox',
     'log_interval': 'log and throughput cadence is builtin and not configurable; drop --log_interval',
     'adalora_target_r': 'adaptive-rank LoRA is retired; use plain --tuner lora (its rank is fixed by --lora_rank)',
     'merge_lora': 'this command merges the adapter implicitly; drop --merge_lora',
@@ -73,12 +70,10 @@ REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
     'check_model': 'the model is always checked on load; drop --check_model',
     'lora_dtype': 'the adapter dtype follows the base model; drop --lora_dtype',
     'eval_metric': 'metrics are configured on the optimizer status; drop --eval_metric',
+    'use_cache': 'the KV cache is always disabled while training; the knob had no reader and was '
+                 'dropped -- remove --use_cache',
     'average_tokens_across_devices': 'the loss is already averaged over real tokens across the whole global batch',
     'use_logits_to_keep': 'memory-efficient loss computation is always enabled',
-    'is_binary_loss_scale': 'the loss scale is configured through --loss_scale; drop --is_binary_loss_scale',
-    'template_backend': 'the template backend is picked automatically (jinja only as a fallback); drop --template_backend',
-    'preserve_thinking': 'thinking-block handling is configured through --enable_thinking; drop --preserve_thinking',
-    'disable_ignore_empty_think': 'empty-think handling is not configurable; drop --disable_ignore_empty_think',
     'seq_kd': 'sequence-level knowledge distillation is expressed through the GKD objective; drop --seq_kd',
     'save_missing_weights': 'conversion always saves missing weights; drop --save_missing_weights',
 }
@@ -133,7 +128,9 @@ TRAIN_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
     # config, OOM batch halving, the ZeRO-3 gather, eval offload/precision. The last two are builtin now.
     'torch_compile', 'torch_compile_backend', 'torch_compile_mode', 'accelerator_config', 'auto_find_batch_size',
     'ds3_gather_for_generation', 'eval_accumulation_steps', 'bf16_full_eval', 'fp16_full_eval',
-    'average_tokens_across_devices', 'use_logits_to_keep') + ENTROPACK_FIELDS + ('min_p',)
+    # transformers 5.16 added the torch>=2.6 DataLoader in_order knob to TrainingArguments; the v5
+    # dataloader path exposes no ordering control, so the legacy flag is refused, not silently dropped.
+    'average_tokens_across_devices', 'use_logits_to_keep', 'dataloader_in_order') + ENTROPACK_FIELDS + ('min_p',)
 # The decision augmentation knobs are LIVE DatasetConfig fields (builders.dataset._augment_configs
 # binds them into the preprocessor channel), and Decision.md documents them on `swift sft` -- they
 # stay unsupported only on the non-training commands, which never build a training dataset.
@@ -142,6 +139,10 @@ TRAIN_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
 TRAIN_REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'prediction_loss_only', 'do_eval', 'eval_use_evalscope', 'label_names', 'max_epochs', 'disable_tqdm',
     'check_model', 'lora_dtype', 'eval_metric',
+    # v4 does expose --use_cache: SftArguments inherits Seq2SeqTrainingArguments, so the HF field is
+    # on its CLI surface even though swift/arguments never spells it. The v5 field was dropped as a
+    # dead knob (6221e4c3c); the flag must therefore be REFUSED here, not left unclassified.
+    'use_cache',
     # merge_lora is a save/export-time concern (it lives on DeployConfig/ConvertConfig, not on any
     # training Config); a training run merges the adapter implicitly, so refuse it here with the
     # migration note instead of letting it fall through to parse_configs' cryptic "Unrecognized

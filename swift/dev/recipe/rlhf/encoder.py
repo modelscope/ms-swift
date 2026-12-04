@@ -74,47 +74,22 @@ class PreferenceBatchEncoder:
             features.extend(self._encode_pair(row))
         return features
 
-    @staticmethod
-    def _last_assistant_content(row: dict) -> Any:
-        """The completion of a KTO row: the content of its final (assistant) message."""
-        messages = row.get('messages') or []
-        if not messages or messages[-1].get('role') != 'assistant':
-            raise ValueError('KTO rows must end with an assistant completion (last message '
-                             f"role='assistant'); got messages={messages!r}.")
-        return messages[-1]['content']
-
     def _encode_kto_batch(self, rows: List[dict]) -> Tuple[List[dict], List[dict], List[bool]]:
         """Encode a KTO batch into ``(completion_features, kl_features, labels)``.
 
         KTO is UNPAIRED: each row is one completion with a binary ``label``. The loss also needs a
         reference point z_KL estimated over a MISMATCHED "KL batch" -- each prompt paired with an
-        unrelated completion via rotating the batch's completions by one; ``rejected_response``
-        reuses the template's kto encode (``chosen_*`` / ``rejected_*`` / ``label`` in one pass).
+        unrelated completion (the pairing rule is ``template.preference.mismatched_completions``);
+        ``rejected_response`` reuses the template's kto encode (``chosen_*`` / ``rejected_*`` /
+        ``label`` in one pass).
         """
-        completions = [self._last_assistant_content(row) for row in rows]
-        # Pair each prompt with a completion from a DIFFERENT row (the "mismatched" KL batch).
-        # A plain rotate-by-one still hands a row its own text whenever adjacent rows share a
-        # completion, which the template's user-input guard (rejected == response) then rejects.
-        n = len(completions)
-        rotated: List[str] = []
-        for i, completion in enumerate(completions):
-            for offset in range(1, n):
-                candidate = completions[(i + offset) % n]
-                if candidate != completion:
-                    rotated.append(candidate)
-                    break
-            else:
-                raise ValueError(
-                    f'KTO cannot build its mismatched KL batch from {n} row(s): z_KL pairs each prompt '
-                    'with a completion from a DIFFERENT row, but this update has no two distinct '
-                    'completions to pair. Batch >= 2 with non-identical completions is intrinsic to the '
-                    'unpaired KTO objective -- raise per_device_train_batch_size x '
-                    'gradient_accumulation_steps (or shuffle the data) so the KL batch can be formed.')
+        from swift.dev.template.preference import last_assistant_content, mismatched_completions
+        completions = [last_assistant_content(row) for row in rows]
         completion_features: List[dict] = []
         kl_features: List[dict] = []
         labels: List[bool] = []
-        for row, kl_completion in zip(rows, rotated):
-            encoded = self.template.encode({**row, 'rejected_response': kl_completion})
+        for row, kl_completion in zip(rows, mismatched_completions(completions)):
+            encoded = self._encode_kto_pair(row, kl_completion)
             completion = self._strip_side(encoded, 'chosen')
             if 'input_ids' not in completion:
                 raise ValueError('KTO row did not encode a completion (no chosen_input_ids).')
@@ -123,26 +98,17 @@ class PreferenceBatchEncoder:
             labels.append(bool(encoded['label']))
         return completion_features, kl_features, labels
 
+    def _encode_kto_pair(self, row: dict, kl_completion: str) -> dict:
+        """Encode one (chosen, mismatched-KL) pair; the truncation policy is the shared
+        ``template.preference.encode_kto_pair`` (this class only supplies the legacy-mode rows)."""
+        from swift.dev.template.preference import encode_kto_pair
+        pair = {**row, 'rejected_response': kl_completion}
+        return encode_kto_pair(self.template, lambda: self.template.encode(pair), lambda: self.template.encode(row))
+
     def _sequence_logps(self, logps: Any, features: List[dict]) -> Any:
-        """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
-
-        ``forward_only`` returns full-sequence, right-padded logps in submission order, so each
-        feature's trainable (response) tokens sit at ``response_positions`` and right-padding never
-        shifts them; summing the row there gives ``log pi(y|x)`` for that completion (the same frame
-        the loss mask uses).
-        """
-        import torch
-
-        from twinkle.signals import response_positions
-        values = torch.as_tensor(logps).detach().float()
-        if values.dim() == 1:
-            values = values.unsqueeze(0)
-        seq = []
-        for row, feature in zip(values, features):
-            positions = response_positions(feature)
-            row = row.reshape(-1)
-            seq.append(row[positions].sum() if positions else row.new_zeros(()))
-        return torch.stack(seq)
+        """Per-feature summed sequence logps; the shared reduction lives in ``utils.scoring``."""
+        from swift.dev.utils.scoring import sequence_logps
+        return sequence_logps(logps, features)
 
     def _kto_kl_term(self, kl_features: List[dict], *, micro_batch_size: int) -> Optional[float]:
         """z_KL: the detached, clamped KL(pi||pi_ref) estimate over the mismatched KL batch.
@@ -253,5 +219,5 @@ def preference_log_line(record: dict, loss: float) -> str:
         parts.append(f'rewards/accuracies={accuracies:.1f}%')
     gn = record.get('grad_norm')
     if gn is not None:
-        parts.append(f'grad_norm={gn:.4f}')
+        parts.append(f'grad_norm={gn:.6g}')
     return '  '.join(parts)

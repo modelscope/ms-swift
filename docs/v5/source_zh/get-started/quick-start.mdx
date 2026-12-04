@@ -1,0 +1,384 @@
+---
+title: ⚡ 快速启动
+description: 了解 ms-swift 的基本使用方法
+---
+
+ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致力于以简洁的API 支持大模型的训练与训练后操作，并 day0 保持新模型和新算法的高效更新。
+到目前为止，ms-swift 已支持纯文本和多模态大模型逾千个，原生支持 基于 ray 的 Agentic RL，可组合多种 harness 与沙箱进行异步强化学习训练。
+
+**为什么选择 ms-swift？**
+
+- **写单机代码，训任意规模**：同一份代码从单卡扩展到大规模集群化训练，分布式与采样调度通过配置驱动。
+- **稳定性与速度**：支持 Async RL，Delta同步，低精度训练，训练集群自动扩缩容等技术，提供高效稳定的训练
+- **训练技术**：原生支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类监督训练，强化学习和蒸馏方案，在新算法兼容上仍极具扩展性
+- **丰富的训练后端**：支持transformers，megatron，unsloth，sentence-transformers 等框架模型的训练，并且具有兼容更多模型框架的能力
+- **数据集**：内置 150+ 任务数据集，支持数据湖格式（Data Lake），并支持新数据集动态添加
+- **硬件支持**：丰富的硬件支持，除NVIDIA GPU外，还支持AMD GPU，昇腾 NPU，昆仑芯 XPU，平头哥，沐曦，Apple MPS 等生态
+- **训练即服务**：在算力集群部署一个 API 化的训练服务，使用者可远端连接，本地无需显卡即可训练大模型，适合希望开放训练服务的个人和厂商
+
+## 推荐的使用方式
+
+1. **命令行**：一条命令完成训练，支持预训练，微调，RLHF 与 Agentic 训练，并提供性能优化。适合训练流程稳定、习惯命令行的开发者，见[命令行参数](../interfaces/cli.mdx)。
+2. **TrainBench AutoResearch**：从一句实验需求开始，由 agent 访谈目标，设计数据与训练方案，发起训练与评测，并对照指标迭代到达标。适合希望把实验循环整体交给 agent 的开发者，见[AutoResearch](/zh/webui/features#-autoresearch)。
+3. **TrainBench 拖拽编排**：在画布上连接模型，数据，采样，loss，reward 等组件并运行，节点输出可逐步查看。适合希望控制算法每一步，或想理解训练机制的开发者，见[拖拽编排](/zh/webui/features#️-拖拽编排)。
+4. **Python train-loop**：直接用 Python 组装组件并编写训练循环，定制性最强。ms-swift 5 的训练 API 不要求感知分布式，理解和编码成本并不高，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+
+以上四种方式共用同一套组件，均支持本地训练和[远程训练服务](../interfaces/server-client.mdx)，API 相同，可按硬件情况选择。另提供 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 供 AI 编程助手读取，覆盖命令行参数，组件，自定义数据，插件，Ray，服务端与客户端和 recipe 入口。
+
+## 📦 环境安装与样例
+
+在 ms-swift 的架构体系中涉及到以下python包：
+
+- ms-swift: 提供了完整的大模型训练工具集，除命令行式训练外，还支持简洁的代码式训练，方便vibe coding和实验
+- twinkle-kit: 底层算法组件库，自动随 ms-swift 安装
+
+SaaS 功能：
+
+- twinkle-server: 服务化训练框架，可以将 ms-swift 所有支持的训练类型和模型转换为远端 HTTP 训练模式
+- twinkle-client: 远程训练SDK，原生完整支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类训练方案
+
+### 🏋️ 本地训练
+
+在训练机器上安装 ms-swift：
+
+```bash
+pip install 'ms-swift>=5.0.0'
+```
+
+使用开发分支时，按[源码安装](./installation.mdx#源码安装)说明从各自仓库进行安装。
+
+完整环境要求见[安装](./installation.mdx)，容器启动见 [Docker](./docker.mdx)，模型选择和数据来源见[模型与数据集](./models-and-datasets.mdx)。
+
+ms-swift 支持的训练算法包括：
+
+| 训练模式 | 命令 | 论文 | 示例 |
+|---|---|---|---|
+| 预训练 | `swift pt` | — | [pretrain](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/pretrain) |
+| 监督微调（`--task_type` 选择对话生成 [`causal_lm`]，序列分类 [`seq_cls`]，embedding [`embedding`]，reranker [`reranker`]，生成式 reranker [`generative_reranker`]，决策打分 [`decision`]） | `swift sft` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| DPO 直接偏好优化 | `swift rl --rl_type dpo` | [Direct Preference Optimization](https://arxiv.org/abs/2305.18290) | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
+| ORPO 偏好对齐（无参考模型） | `swift rl --rl_type orpo` | [ORPO](https://arxiv.org/abs/2403.07691) | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
+| SimPO 偏好对齐（无参考模型） | `swift rl --rl_type simpo` | [SimPO](https://arxiv.org/abs/2405.14734) | [simpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/simpo) |
+| KTO 对齐 | `swift rl --rl_type kto` | [KTO](https://arxiv.org/abs/2402.01306) | [kto](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/kto) |
+| CPO 对比偏好优化（无参考模型：论文偏好项里的参考策略项未实现，与 TRL 一致） | `swift rl --rl_type cpo` | [CPO](https://arxiv.org/abs/2401.08417) | [cpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/cpo) |
+| 奖励模型训练 | `swift rl --rl_type rm` | [InstructGPT](https://arxiv.org/abs/2203.02155) | [rm](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rm) |
+| PPO 近端策略优化 | `swift rl --rl_type ppo` | [PPO](https://arxiv.org/abs/1707.06347) | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
+| GRPO 组相对策略优化 | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
+| RFT 拒绝采样微调 | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
+| GKD 在线蒸馏 | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
+| OPSD 在线自蒸馏 | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | [opsd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) |
+| MOPD 多教师在线蒸馏 | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | [mopd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) |
+
+非训练功能：
+
+| 功能 | 命令 | 示例 |
+|---|---|---|
+| 推理（交互 / 批量，含 embedding，reranker，奖励模型等任务头） | `swift infer` | [infer](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer) |
+| 合并 LoRA | `swift merge` | [merge](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export/merge) |
+| 部署推理服务（vLLM / SGLang 等） | `swift deploy` | [deploy](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy) |
+| 导出与量化（GPTQ / AWQ / FP8 等） | `swift export` | [export](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export) |
+| 评测 | `swift eval` | [eval](https://github.com/modelscope/ms-swift/tree/main/examples/v5/eval) |
+
+SFT 例子：
+```bash
+# A simple sft example
+CUDA_VISIBLE_DEVICES=0 \
+swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --dataset 'swift/self-cognition#600' \
+    --model_name swift-robot \
+    --model_author swift \
+    --gradient_accumulation_steps 8 \
+    --learning_rate 1e-4 \
+    --max_length 2048 \
+    --save_steps 100 \
+    --save_total_limit 2 \
+    --output_dir output/sft
+```
+
+GRPO 例子：
+```bash
+# A simple grpo example
+# pip install vllm math-verify
+CUDA_VISIBLE_DEVICES=0,1 \
+swift rl \
+    --rl_type grpo \
+    --model Qwen/Qwen3.5-4B \
+    --dataset 'AI-MO/NuminaMath-TIR#5000' \
+    --sampler_mode disaggregated \
+    --vllm_gpu_memory_utilization 0.8 \
+    --vllm_max_model_len 4096 \
+    --generation_batch_size 8 \
+    --num_generations 8 \
+    --max_length 2048 \
+    --temperature 1.0 \
+    --orm accuracy \
+    --beta 0.04 \
+    --gradient_accumulation_steps 8 \
+    --max_steps 100 \
+    --logging_steps 1 \
+    --save_steps 50 \
+    --output_dir output/grpo
+```
+
+代码式 MOPD（多教师蒸馏）例子：
+```python
+# A simple mopd code example
+# pip install vllm
+# CUDA_VISIBLE_DEVICES=0,1 python mopd.py: GPU0 trains, GPU1 runs the vLLM sampler.
+import math
+
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.config import (
+    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
+    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
+from swift.dev.recipe.distill.assembly import (
+    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
+from swift.dev.recipe.distill.signal import teacher_signal
+from swift.dev.recipe.batching import optimizer_batch_slices
+from swift.dev.recipe.utils import (
+    initialize_rl_devices, prompt_rows_from_dataset, stream_batch_size)
+from swift.dev.utils.scoring import copy_inputs
+
+
+def main():
+    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
+    template_config = TemplateConfig(max_length=8192)
+    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
+    train_config = TrainConfig(
+        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
+    # nproc_per_node = trainer GPUs; the sampler takes the GPU right after them.
+    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
+    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
+    generation_batch_size = 16  # prompts rolled out per batch
+    rollout_config = RolloutConfig(
+        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
+        generation_batch_size=generation_batch_size)
+    # Two frozen teachers score the student's own rollouts; the weights are normalized to sum 1.
+    rl_config = RLConfig(
+        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
+        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
+        max_completion_length=2048)
+
+    # 1. Prompts: the rows the student rolls out on.
+    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
+
+    # 2. Devices: the template, the device-group plan and twinkle (Ray) itself.
+    template, resource_plan, teacher_meshes = initialize_rl_devices(
+        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
+        train_config=train_config, distributed_config=distributed_config,
+        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
+        reward_config=RewardConfig(), tuner_config=TunerConfig(),
+        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: distill_group_requests(rl_config))
+
+    # 3. Cluster: the student (LoRA), the vLLM sampler and the frozen teachers (the loop's
+    #    teacher_signal issues their forward).
+    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
+    batch_size = stream_batch_size(
+        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
+        train_batch_size=train_batch_size,
+        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
+    cluster = initialize_distill_cluster(
+        model_config=model_config, template_config=template_config, template=template,
+        train_config=train_config, distributed_config=distributed_config,
+        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
+        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
+        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
+
+    # 4. Driver: streams the student's rollouts, `batch_size` rows per batch.
+    dataloader = build_prompt_dataloader(
+        prompts, prompt_extras, seed=dataset_config.data_seed,
+        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
+    driver = build_distill_driver(
+        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
+        prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=math.ceil(train_config.num_train_epochs),
+        max_steps=train_config.max_steps * train_batch_size // batch_size)
+
+    # 5. Loop: roll out, score with the teachers, update, publish the weights to the sampler.
+    cluster.engine.sync_weights()
+    for trajs, _ in driver:
+        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
+            update = trajs[lo:hi]
+            signal = teacher_signal(cluster, update, True)
+            cluster.model.forward_backward(
+                inputs=copy_inputs(update), gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size, **signal)
+            cluster.model.clip_grad_and_step(
+                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
+            print(cluster.model.calculate_metric(is_training=True))
+        cluster.engine.sync_weights()
+    driver.close()
+
+
+if __name__ == '__main__':
+    main()
+```
+
+### 🌐 部署训练服务
+
+```bash
+pip install twinkle-server ms-swift
+```
+
+注意 twinkle-server 是专用的训练服务化基础设施，和`swift deploy`不同，该命令是 ms-swift 提供的采样服务命令。
+
+训练模型和采样引擎都由下面的 `server_config.yaml` 描述：
+
+```yaml
+http_options:
+  host: 127.0.0.1
+  port: 8000
+persistence:
+  mode: memory
+applications:
+  - name: server
+    route_prefix: /api/v1
+    import_path: server
+    args:
+      supported_models:
+        - google/gemma-4-E4B-it
+  - name: models-gemma-4-E4B-it
+    route_prefix: /api/v1/model/google/gemma-4-E4B-it
+    import_path: model
+    args:
+      backend: transformers
+      model_id: ms://google/gemma-4-E4B-it
+      model_loader: swift.dev.model.loader:build_model_loader
+      train_mode: lora
+      min_replicas: 1
+      nproc_per_node: 1
+      max_length: 2048
+      device_group:
+        name: model
+        ranks: 1
+        device_type: cuda
+      device_mesh:
+        device_type: cuda
+        dp_size: 1
+  - name: sampler-gemma-4-E4B-it
+    route_prefix: /api/v1/sampler/google/gemma-4-E4B-it
+    import_path: sampler
+    args:
+      model_id: ms://google/gemma-4-E4B-it
+      sampler_type: vllm
+      nproc_per_node: 1
+      engine_args:
+        max_model_len: 4096
+        gpu_memory_utilization: 0.5
+        enable_lora: true
+      device_group:
+        name: sampler
+        ranks: 1
+        device_type: cuda
+      device_mesh:
+        device_type: cuda
+        dp_size: 1
+```
+
+启动 Ray 和服务：
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 ray start --head --num-gpus=2
+# TWINKLE_WORKER_SETUP_HOOK可以将swift的template注册进twinkle-server
+TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-server launch --config server_config.yaml
+```
+
+### 📡 客户端远程训练
+
+客户端需要 `twinkle-client` 连接服务，以及 `ms-swift` 提供的数据集，模板配置和奖励函数：
+
+```bash
+pip install twinkle-client ms-swift
+```
+
+将以下代码保存为 `client_grpo.py`。数据集，模板和奖励都来自 ms-swift：`prompt_rows_from_dataset` 读取 GSM8K 的 `grpo` 视图（答案保留在 `solution` 列）并把它打包进 `user_data`，`configure_remote_processor` 把 ms-swift 的 `TemplateSpec` 发给模型服 务，`set_template` 把同一份 spec 钉到 sampler，训练和采样编码一致，`MathAccuracy` 按 `solution` 打分。每一轮先把当前权重发布给 sampler，再采样 ，打分，按组归一化得到 advantage，最后更新：
+
+```python
+import os
+from peft import LoraConfig
+from twinkle_client import init_twinkle_client
+
+from swift.dev.builder import build_prompt_dataloader, resolve_twinkle_template
+from swift.dev.builder.remote import configure_remote_processor
+from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.utils import prompt_rows_from_dataset
+from swift.dev.reward.rules import MathAccuracy
+
+MODEL_ID = 'google/gemma-4-E4B-it'
+NUM_GENERATIONS = 4  # completions per prompt
+MAX_STEPS = 20
+model_config = ModelConfig(model=MODEL_ID)
+# gemma-4 E2B/E4B 的 swift 模板；服务端按同一份 spec 重建，训练与采样编码一致。
+template_config = TemplateConfig(template='gemma4_nothinking', max_length=2048)
+
+with init_twinkle_client(
+    base_url=os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000'),
+    api_key=os.environ.get('TWINKLE_SERVER_TOKEN'),
+) as client:
+    # 1. Prompts: math problems; the reference answer travels in user_data['solution'] for the reward.
+    _, prompts, prompt_extras = prompt_rows_from_dataset(
+        DatasetConfig(dataset=['modelscope/gsm8k:grpo'], dataset_shuffle=False))
+    dataloader = build_prompt_dataloader(prompts[:2000], prompt_extras[:2000], seed=42, batch_size=8, shuffle=False)
+
+    # 2. Model: LoRA student with the GRPO loss; the dev Template + InputProcessor are rebuilt server-side.
+    model = client.model(MODEL_ID)
+    model.add_adapter_to_model(
+        'default', LoraConfig(r=8, lora_alpha=32, target_modules='all-linear'), gradient_accumulation_steps=1)
+    configure_remote_processor(model, template_config, model_config, DistributedConfig())
+    model.set_loss('GRPOLoss', epsilon=0.2, beta=0.0)
+    model.set_optimizer('Adam', lr=2e-5)
+
+    # 3. Sampler: the vLLM engine the student rolls out on, pinned to the same dev TemplateSpec.
+    sampler = client.sampler(MODEL_ID)
+    sampler.set_template(**resolve_twinkle_template(template_config, model_config))
+    reward_fn = MathAccuracy()
+    sampling_params = {'max_tokens': 1024, 'temperature': 1.0, 'top_p': 0.95}
+
+    try:
+        for step, prompt_batch in enumerate(dataloader):
+            if step >= MAX_STEPS:
+                break
+            # 4. Publish the current weights to the sampler.
+            weights = model.save(name='grpo-weights', save_optimizer=False, is_sampler=True).twinkle_path
+
+            # 5. Roll out NUM_GENERATIONS completions per prompt.
+            responses = sampler.sample(
+                inputs=prompt_batch, sampling_params=sampling_params, adapter_uri=weights,
+                num_samples=NUM_GENERATIONS)
+            sequences = [seq for response in responses for seq in response.sequences]
+            samples = [seq.new_input_feature for seq in sequences]
+            old_logps = [[lp[0][1] for lp in seq.logprobs] for seq in sequences]
+
+            # 6. Reward each completion, then normalize inside its group.
+            rewards = reward_fn(samples)
+            advantages = []
+            for i in range(0, len(rewards), NUM_GENERATIONS):
+                group = rewards[i:i + NUM_GENERATIONS]
+                mean = sum(group) / len(group)
+                std = (sum((r - mean)**2 for r in group) / len(group))**0.5
+                advantages += [(r - mean) / (std + 1e-4) for r in group]
+
+            # 7. Update.
+            model.forward_backward(inputs=samples, advantages=advantages, old_logps=old_logps)
+            model.clip_grad_and_step(max_grad_norm=1.0)
+            print(step + 1, model.calculate_metric().result)
+        checkpoint = model.save('quick-start-grpo', save_optimizer=True)
+        print(checkpoint.twinkle_path)
+    finally:
+        model.close()
+```
+
+运行：
+
+```bash
+python client_grpo.py
+```
+
+twinkle-server 也支持 tinker 语法，详见 [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook)。
+
+## 🚀 了解更多
+
+- [在线学习](/zh/docs/5.0.0.dev/algorithms/online-rl)：GRPO 原理，奖励与采样调度。
+- [组件与 MP 分离](../interfaces/mp-separation.mdx)：复用组件和修改训练循环。

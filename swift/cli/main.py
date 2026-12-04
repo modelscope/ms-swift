@@ -51,7 +51,13 @@ DEV_ROUTE_REDIRECTS: Dict[str, str] = {
 
 
 def _use_dev_cli() -> bool:
-    return os.environ.get('USE_SWIFT_V5', '').strip().lower() in {'1', 'true', 'yes', 'on'}
+    # v5 is the default CLI; USE_SWIFT_V5=0 (or false/no/off) opts back into the v4 CLI.
+    value = os.environ.get('USE_SWIFT_V5', '').strip().lower() or '1'
+    if value in {'1', 'true', 'yes', 'on'}:
+        return True
+    if value in {'0', 'false', 'no', 'off'}:
+        return False
+    raise ValueError(f"USE_SWIFT_V5={value!r} is not recognized; use '1' (v5, the default) or '0' (v4).")
 
 
 def resolve_route(method_name: str, route_mapping: Dict[str, str], is_megatron: bool = False) -> str:
@@ -60,16 +66,17 @@ def resolve_route(method_name: str, route_mapping: Dict[str, str], is_megatron: 
     if is_megatron:
         # twinkle unifies the Megatron and Transformers stacks, so v5 has no separate `megatron`
         # command: the backend is a single flag on the shared command. Redirect instead of routing.
-        raise RuntimeError('USE_SWIFT_V5 is enabled, but v5 has no separate `megatron` command. '
-                           f'Use `swift {method_name} --backend megatron` instead.')
+        raise RuntimeError('v5 (the default CLI) has no separate `megatron` command. '
+                           f'Use `swift {method_name} --backend megatron` instead, '
+                           'or set USE_SWIFT_V5=0 for the v4 CLI.')
     if method_name == 'web-ui':
         return route_mapping[method_name]
     if method_name not in DEV_ROUTE_MAPPING:
         redirect = DEV_ROUTE_REDIRECTS.get(method_name)
         if redirect is not None:
-            raise RuntimeError(f'USE_SWIFT_V5 is enabled: the {method_name!r} command no longer exists; '
-                               f'use `swift {redirect}` instead.')
-        raise RuntimeError(f'USE_SWIFT_V5 is enabled but no dev route exists for {method_name!r}.')
+            raise RuntimeError(f'The {method_name!r} command no longer exists in v5 (the default CLI); '
+                               f'use `swift {redirect}` instead, or set USE_SWIFT_V5=0 for the v4 CLI.')
+        raise RuntimeError(f'No v5 route exists for {method_name!r}; set USE_SWIFT_V5=0 to use the v4 CLI.')
     return DEV_ROUTE_MAPPING[method_name]
 
 
@@ -78,6 +85,25 @@ def use_torchrun() -> bool:
     nnodes = os.getenv('NNODES')
     if nproc_per_node is None and nnodes is None:
         return False
+    return True
+
+
+def _training_defaults_to_ray(argv: List[str]) -> bool:
+    """True when a dev training command will run mode='ray' without an explicit opt-out.
+
+    pt / sft / rl default to ray (the driver orchestrates Ray actors), so a leftover
+    NPROC_PER_NODE/NNODES env must NOT relaunch them under torch.distributed.run -- each torchrun
+    child would otherwise start its own Ray driver. Only an explicit --mode local keeps the
+    relaunch; the megatron backend is a ray default as well (each rank actor builds its own
+    torch.distributed process group). dev infer is the same: its ray group width comes from
+    nproc_per_node (which reads NPROC_PER_NODE), so the env sizes the group instead of relaunching.
+    """
+    for index, arg in enumerate(argv):
+        value = argv[index + 1] if index + 1 < len(argv) else None
+        if arg == '--mode' and value != 'ray':
+            return False
+        if arg.startswith('--mode=') and arg.split('=', 1)[1] != 'ray':
+            return False
     return True
 
 
@@ -161,7 +187,9 @@ def cli_main(route_mapping: Optional[Dict[str, str]] = None, is_megatron: bool =
         # entry also relaunches under torchrun when NPROC_PER_NODE/NNODES is set.
         distributed_methods = distributed_methods | {'export'}
     if (torchrun_args is None or _requests_remote_mode(argv)
-            or (not is_megatron and method_name not in distributed_methods)):
+            or (not is_megatron and method_name not in distributed_methods)
+            or (is_dev_route and not is_megatron and method_name in {'pt', 'sft', 'rl', 'rlhf', 'infer'}
+                and _training_defaults_to_ray(argv))):
         args = [python_cmd, '-m', route, *argv] if is_dev_route else [python_cmd, file_path, *argv]
     elif is_dev_route:
         args = [python_cmd, '-m', 'torch.distributed.run', *torchrun_args, '--module', route, *argv]

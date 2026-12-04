@@ -17,6 +17,8 @@ Not migrated here (see MODEL_MIGRATION.md):
 
 from __future__ import annotations
 
+from swift.dev.patch import TransformersIgnoreCheckImportsPatch
+from twinkle.patch import apply_context
 from .base import ModelArch, ModelLoader, register_model
 
 
@@ -170,7 +172,7 @@ class FlorenceLoader(ModelLoader):
         return config
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
-        with self.ignore_check_imports():
+        with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_model(self, model):
@@ -244,6 +246,7 @@ class DotsOCRLoader(ModelLoader):
     template = "dots_ocr"
     requires = ["transformers>=4.51.0"]
     is_multimodal = True
+    tags = ["vision"]
     models = [("rednote-hilab/dots.ocr", "rednote-hilab/dots.ocr")]
 
     @property
@@ -308,7 +311,7 @@ class JinaRerankerM0Loader(ModelLoader):
     architectures = ["JinaRerankerM0ForConditionalGeneration"]
     template = "jina_reranker_m0"
     task_type = "reranker"
-    tags = ["vision"]
+    tags = ["vision", "reranker"]
     is_multimodal = True
     models = [("JinaAI/jina-reranker-m0", "jinaai/jina-reranker-m0")]
 

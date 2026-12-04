@@ -3,19 +3,26 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class InferConfig:
+class InferConfig(Config):
     """Engine choice, result handling, and best-of-n synthesis knobs for an offline inference run.
 
     Reward channels live on RewardConfig (orm/prm + companions), not fields of their own here.
     """
 
     # === Engine ===
-    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler subclass/plugin source, 'no' (none),
-    # or 'twinkle': the client-side sampler over a twinkle-server (needs --mode remote +
-    # --server_base_url; model names the SERVER-side served model).
+    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler subclass/plugin source, 'no' (none), or
+    # 'openai': the chat-completions API of an already-served model (needs --infer_url; --model is
+    # both the served model name and the local tokenizer/template source).
     sampler: Any = 'transformers'
+    #: OpenAI-compatible base_url for sampler='openai' (e.g. http://127.0.0.1:8100/v1); no local engine
+    #: is built, the served model answers and the reply is re-encoded with the local template.
+    infer_url: Optional[str] = None
+    #: Bearer key for ``infer_url`` endpoints that require one; local deployments omit it.
+    infer_api_key: Optional[str] = None
     # Requests batched into one engine call; transformers backend only (vLLM/SGLang self-batch).
     max_batch_size: int = 1
 
@@ -25,9 +32,9 @@ class InferConfig:
     # === Output ===
     # jsonl file the completions are appended to; None writes under the run's output directory.
     result_path: Optional[str] = None
-    # 'all' = every completion per prompt; 'dpo' = best-of-n pairs; 'grpo' = whole sampled group +
-    # rollout tokens (needs save_rollout_tokens and num_return_sequences >= 2).
-    output_format: Literal['all', 'dpo', 'grpo'] = 'all'
+    # 'all' = every completion per prompt (plain inference / eval / SFT corpus); 'dpo' = best-of-n
+    # pairs. Both are off-policy corpora; an on-policy recipe rolls out its own completions.
+    output_format: Literal['all', 'dpo'] = 'all'
     # OPEN registry key (dataset.storage.STORAGE_MAPPING built-ins + @register_storage plugins);
     # jsonl is the only incrementally-resumable format.
     store_format: str = 'jsonl'
@@ -76,8 +83,6 @@ class InferConfig:
     num_sampling_batches: Optional[int] = None
 
     # === Synthesis: output and resume ===
-    # Rollout tokens to an NPZ sidecar beside the jsonl; needs a token-capable local backend.
-    save_rollout_tokens: bool = False
     resume: bool = False  # continue a previous run from its checkpoint
     override_exist_file: bool = False  # overwrite an existing complete output instead of returning early
     # Other runs' outputs reused instead of resampled, keyed by prompt (distinct from resume: add

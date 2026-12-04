@@ -53,7 +53,7 @@ class InternvlTemplate(Template):
 
             idx, idx2 = idx_list[0], idx_list[-1]  # remove [-100, -100]
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * image_bs
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * image_bs
             )
             input_ids = input_ids[:idx] + img_tokens + input_ids[idx2 + 1 :]
             if labels is not None:
@@ -72,7 +72,7 @@ class InternvlTemplate(Template):
         if pixel_values is not None:
             pixel_values = pixel_values.to(device=device)
             vit_embeds = model.extract_feature(pixel_values).to(device=device)
-            selected = input_ids == self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False)[0]
+            selected = input_ids == self._tokenize("<IMG_CONTEXT>")[0]
             inputs_embeds[selected] = vit_embeds.reshape(-1, vit_embeds.shape[-1]).to(dtype=inputs_embeds.dtype)
         elif is_deepspeed_zero3_enabled():
             dummy_pixel_values = torch.zeros((1, 3, 32, 32), device=device, dtype=inputs_embeds.dtype)
@@ -149,7 +149,7 @@ class Internvl2Template(InternvlTemplate):
 
         def _get_new_tokens(i):
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * num_patches[i]
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * num_patches[i]
             )
             return img_tokens
 
@@ -318,8 +318,11 @@ class InternvlhfTemplate(Internvl2Template):
                 end = image_num_patches_indices[image_idx]
                 image_seq_length = self.processor.image_seq_length
                 image_video_patches.append(image_pixel_values[start:end])
+                # The native transformers InternVLProcessor wraps the tokenizer (no `.encode`
+                # on the processor itself); `_tokenize` resolves processor.tokenizer and encodes
+                # with add_special_tokens=False, identical to the bare-tokenizer processors.
                 img_tokens: List[int] = (
-                    self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False)
+                    self._tokenize("<IMG_CONTEXT>")
                     * image_seq_length
                     * image_num_patches[image_idx]
                 )
@@ -338,7 +341,7 @@ class InternvlhfTemplate(Internvl2Template):
                     f"Frame{i + 1}: <img>{'<IMG_CONTEXT>' * image_seq_length * num_patches[i]}</img>\n"
                     for i in range(len(num_patches))
                 )
-                img_tokens = self.processor.encode(video_prompt, add_special_tokens=False)
+                img_tokens = self._tokenize(video_prompt)
             return img_tokens
 
         encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
@@ -394,7 +397,12 @@ register_template(
         template_cls=InternvlhfTemplate,
         default_system=INTERNS1_DEFAULT_SYSTEM,
         is_thinking=True,
+        # the official jinja renders the empty reasoning block '\n' + '' + '\n\n'
+        # (literal think tags, which are special tokens) on the final response of a training
+        # render; history turns stay bare.
+        train_final_think_block="<think>\n\n</think>\n",
         thinking_prefix="<think>",
+        default_enable_thinking=True,
     )
 )
 

@@ -88,22 +88,22 @@ class ChatGLM4VTemplate(Template):
             idx = idx_list[0]
             image = inputs.images[0]
             placeholder = "<|begin_of_image|><|endoftext|><|end_of_image|>"
-            placeholder_id = self.processor.encode(placeholder, add_special_tokens=False)
+            placeholder_id = self._tokenize(placeholder)
             input_ids = input_ids[:idx] + placeholder_id + input_ids[idx + 1 :]
             if labels is not None:
                 labels = labels[:idx] + [-100] * len(placeholder_id) + labels[idx + 1 :]
             messages = inputs.messages
             messages[0]["image"] = image
             inputs2: Dict[str, Any] = self.processor.apply_chat_template(messages, return_dict=True)
-            encoded["images"] = inputs2["images"]
+            encoded['pixel_values'] = inputs2['images']
         encoded["input_ids"] = input_ids
         encoded["labels"] = labels
         encoded["position_ids"] = list(range(len(input_ids)))
         return encoded
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+        images = [row.pop('pixel_values') for row in batch if row.get('pixel_values') is not None]
         res = super()._data_collator_mm_data(batch)
-        images = [b["images"] for b in batch if "images" in b]
         if images:
             res["images"] = torch.concat(images)
         return res
@@ -326,7 +326,7 @@ class GLM4_5Template(GLM4Template):
         return super()._jinja_encode(inputs)
 
 
-register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template))
+register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5Template, default_enable_thinking=True))
 
 
 class GLM4_7Template(GLM4_5Template):
@@ -335,7 +335,9 @@ class GLM4_7Template(GLM4_5Template):
         # message; earlier turns keep just the closing marker (their thinking was stripped).
         # '<think></think>' for GLM5.1, '</think>' only everywhere for GLM4.7
         history_block = self.template_meta.history_thinking_prefix
-        final_block = self.template_meta.non_thinking_prefix
+        final_block = (
+            history_block if self._get_enable_thinking(inputs) is False else self.template_meta.non_thinking_prefix
+        )
         # the merged tool turn carries the trailing user content, so it counts as a user position
         # for the jinja's last_user_index
         last_user = -1
@@ -350,13 +352,16 @@ class GLM4_7Template(GLM4_5Template):
         return super()._swift_encode(inputs)
 
     def _get_response_prefix(self, inputs=None):
-        # this jinja prefills the think opener at every generation prompt regardless of the flag:
-        # the markers are part of the format, not of an enable_thinking switch
+        # The generation prefill follows the official enable_thinking switch.
         explicit = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
         if explicit is not None:
             return explicit
         if self.response_prefix is not None:
             return self.response_prefix
+        if not self.use_chat_template:
+            return ""
+        if self._get_enable_thinking(inputs) is False:
+            return self.template_meta.history_thinking_prefix
         return self.template_meta.thinking_prefix or None
 
 
@@ -375,9 +380,7 @@ class GLM4_7TemplateMeta(GLM4_5TemplateMeta):
 
 register_template(
     GLM4_7TemplateMeta(
-        LLMTemplateType.glm4_7,
-        template_cls=GLM4_7Template,
-        agent_template="glm4_7",
+        LLMTemplateType.glm4_7, template_cls=GLM4_7Template, agent_template="glm4_7", default_enable_thinking=True
     )
 )
 
@@ -389,6 +392,7 @@ register_template(
         # the end-of-turn empty block is full, but stripped history turns keep only '</think>'
         non_thinking_prefix="<think></think>",
         history_thinking_prefix="</think>",
+        default_enable_thinking=True,
     )
 )
 
@@ -426,6 +430,7 @@ register_template(
         # this jinja renders the full empty block on every turn, history included
         non_thinking_prefix="<think></think>",
         history_thinking_prefix="<think></think>",
+        default_enable_thinking=True,
     )
 )
 
@@ -511,7 +516,9 @@ class GLM4_5VTemplateMeta(GLM4_5TemplateMeta):
     suppress_opener_after_tool: bool = True
 
 
-register_template(GLM4_5VTemplateMeta(MLLMTemplateType.glm4_5v, template_cls=GLM4_5VTemplate))
+register_template(
+    GLM4_5VTemplateMeta(MLLMTemplateType.glm4_5v, template_cls=GLM4_5VTemplate, default_enable_thinking=True)
+)
 
 glm4z1rumination_system = (
     "你是一个专业的深度研究助手，通过提供的工具与模拟浏览器交互，来帮助用户完成深度信息调研和报告撰写任务。"
@@ -555,6 +562,11 @@ class GLM4Z1RuminationTemplateMeta(GLM4TemplateMeta):
 
 
 class GLM4Z1RuminationTemplate(GLM4Template):
+    def _get_current_round_start(self, messages) -> int:
+        if not self.is_training:
+            return len(messages)
+        return super()._get_current_round_start(messages)
+
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
         inputs.system = self.template_meta.default_system
@@ -567,6 +579,8 @@ register_template(
         template_cls=GLM4Z1RuminationTemplate,
         default_system=glm4z1rumination_system,
         is_thinking=True,
+        default_enable_thinking=True,
+        force_thinking=True,
     )
 )
 
@@ -612,7 +626,7 @@ class CogTemplate(Template):
         if labels is not None:
             encoded["labels"] = labels[:1] + [-100] * image_token_len + labels[1:]
         if len(image) > 0:
-            encoded["images"] = [[img.to(dtype=self.model_info.torch_dtype)] for img in inputs2["images"]]
+            encoded['pixel_values'] = [[img.to(dtype=self.model_info.torch_dtype)] for img in inputs2['images']]
             if "cross_images" in inputs2:
                 # is cogagent
                 encoded["cross_images"] = [
@@ -621,11 +635,13 @@ class CogTemplate(Template):
         return encoded
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+        images = [row.pop('pixel_values')[0] for row in batch if row.get('pixel_values') is not None]
+        cross_images = [row.pop('cross_images')[0] for row in batch if row.get('cross_images') is not None]
         res = super()._data_collator_mm_data(batch)
-        for key in ["images", "cross_images"]:
-            value = [row.pop(key)[0] for row in batch if row.get(key) is not None]
-            if value:
-                res[key] = value
+        if images:
+            res['images'] = images
+        if cross_images:
+            res['cross_images'] = cross_images
         return res
 
 
@@ -689,7 +705,7 @@ class Cog2VideoTemplate(CogTemplate):
             encoded["labels"] = labels[:1] + [-100] * video_token_len + labels[1:]
         if len(video) > 0:
             dtype = model.dtype
-            encoded["images"] = [[img.to(dtype=dtype)] for img in inputs2["images"]]
+            encoded['pixel_values'] = [[img.to(dtype=dtype)] for img in inputs2['images']]
         return encoded
 
 
@@ -721,9 +737,10 @@ class GLMEdgeVTemplate(Template):
 register_template(
     ChatGLM4TemplateMeta(
         MLLMTemplateType.glm_edge_v,
-        prompt=["<|user|>\\n{{QUERY}}\\n<|assistant|>\\n"],
-        chat_sep=["\\n"],
-        system_prefix=["<|system|>\\n{{SYSTEM}}\\n"],
+        prompt=["<|user|>\n{{QUERY}}\n"],
+        response_opener=["<|assistant|>\n"],
+        chat_sep=["\n"],
+        system_prefix=["<|system|>\n{{SYSTEM}}\n"],
         suffix=["<|endoftext|>"],
         template_cls=GLMEdgeVTemplate,
     )

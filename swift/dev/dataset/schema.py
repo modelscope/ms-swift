@@ -77,7 +77,8 @@ TASK_KEY_SPEC: Dict[str, TaskKeySpec] = {
         required=('messages', ),
         present=('label', ),
         types={'label': (_is_bool_like, 'a bool (or 0/1 int)')},
-        doc='KTO: the dialogue plus a boolean good/bad label; the rejected side is optional.'),
+        doc='KTO: the dialogue plus a boolean good/bad label. KTO is unpaired and never reads a '
+        "rejected side; the KL reference point is synthesized from mismatched batch completions."),
     'seq_cls':
     TaskKeySpec(
         required=('messages', ),

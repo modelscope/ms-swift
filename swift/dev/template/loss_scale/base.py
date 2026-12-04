@@ -56,7 +56,8 @@ class LossScale:
                     # correct when the pairing holds.
                     raise ValueError(
                         f'Loss-scale context pairing broke at turn {i}: rendered {context!r} does not '
-                        f'match the message it was weighed against ({messages[2 * i + 1]["content"]!r}).')
+                        f"match the message it was weighed against ({messages[2 * i + 1]['content']!r})."
+                    )
                 i += 1
             if not isinstance(context, list) or (len(context) > 0 and isinstance(context[0], int)):
                 context = [context]

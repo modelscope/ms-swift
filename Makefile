@@ -10,15 +10,16 @@ docs:
 
 .PHONY: linter
 linter:
-	bash .dev_scripts/linter.sh
+	ruff check .
+	ruff format --check .
 
 .PHONY: test
 test:
-	bash .dev_scripts/citest.sh
+	pytest -m "not slow"
 
 .PHONY: whl
 whl:
-	python setup.py sdist bdist_wheel
+	python -m build
 
 .PHONY: clean
 clean:

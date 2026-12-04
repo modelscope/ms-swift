@@ -54,7 +54,9 @@ class ResourceSpec:
 
     ``local`` picks explicit card ids on this machine (the session process is
     launched with exactly those cards visible); ``cluster`` names a ray
-    address plus the total GPU count the remote cluster offers. An empty
+    address plus the total GPU count the remote cluster offers. ``remote``
+    names a twinkle-server endpoint: the model / sampler engines are served
+    objects over HTTP and no local card is planned at all. An empty
     local spec means "no GPU allocated" -- any GPU component then fails
     loudly at DeviceGroup planning instead of silently falling back.
     """
@@ -62,6 +64,8 @@ class ResourceSpec:
     cards: Tuple[int, ...] = ()
     cluster_address: str = ''
     cluster_gpus: int = 0
+    server_url: str = ''
+    server_api_key: str = ''
 
 
 class Graph:
@@ -111,6 +115,8 @@ class Graph:
         # 组宽一致性（同 frame 内上游与消费节点的 num_generations）紧跟帧校验：
         # 它是帧内算法分组的语义约束，不一致时点名拒绝而非留给估计阶段爆炸。
         self._validate_group_width()
+        self._validate_paired_micro_batch()
+        self._validate_temperature()
         self._ordered = self._order()
         self._validate_feedback()
 
@@ -182,13 +188,15 @@ class Graph:
 
     @staticmethod
     def _parse_resource(value: Any) -> ResourceSpec:
-        """The resource page's GPU allocation; absent means no GPU allocated."""
+        """The resource page's allocation; absent means no GPU allocated."""
         if value is None:
             return ResourceSpec()
-        Graph._mapping(value, 'resource', {'mode', 'cards', 'cluster_address', 'cluster_gpus'})
+        Graph._mapping(value, 'resource',
+                       {'mode', 'cards', 'cluster_address', 'cluster_gpus',
+                        'server_url', 'server_api_key'})
         mode = value.get('mode', 'local')
-        if mode not in ('local', 'cluster'):
-            raise GraphValidationError('resource.mode: 需要 local 或 cluster')
+        if mode not in ('local', 'cluster', 'remote'):
+            raise GraphValidationError('resource.mode: 需要 local、cluster 或 remote')
         if mode == 'cluster':
             address = value.get('cluster_address', '')
             gpus = value.get('cluster_gpus', 0)
@@ -197,6 +205,15 @@ class Graph:
             if type(gpus) is not int or gpus < 1:
                 raise GraphValidationError('resource.cluster_gpus: 集群卡数必须是正整数')
             return ResourceSpec(mode='cluster', cluster_address=address, cluster_gpus=gpus)
+        if mode == 'remote':
+            server_url = value.get('server_url', '')
+            api_key = value.get('server_api_key', '')
+            if not isinstance(server_url, str) or not server_url.strip():
+                raise GraphValidationError('resource.server_url: remote 模式必须给出 twinkle-server 地址')
+            if not isinstance(api_key, str):
+                raise GraphValidationError('resource.server_api_key: 必须是字符串（可留空 = 无鉴权）')
+            return ResourceSpec(mode='remote', server_url=server_url.strip(),
+                                server_api_key=api_key)
         cards = value.get('cards', [])
         if type(cards) is not list or any(type(card) is not int or card < 0 for card in cards):
             raise GraphValidationError('resource.cards: 需要非负整数卡编号列表')
@@ -397,18 +414,6 @@ class Graph:
                 raise GraphValidationError(f'{node.id}.model: 采样器模型来源必须明确')
             if node.type == 'streaming_driver' and (('engine' in keys) == ('episode' in keys)):
                 raise GraphValidationError(f'{node.id}: engine 与 episode 必须恰接入一种来源')
-            if node.type == 'signal_combine' and node.params['mode'] == 'probability_mixture':
-                # MODEL_OUTPUT 的通道在 worker 侧解析；这里只校验确定的部分——
-                # model_forward 的 outputs 参数声明了确切字段，非纯 logps 的
-                # 前向进不了概率混合（logsumexp），其余来源交给运行期 fail-loudly。
-                for edge in self.incoming(node.id):
-                    if edge.target_port != 'signals':
-                        continue
-                    source = self.node(edge.source)
-                    if source.type == 'model_forward' \
-                            and list(source.params.get('outputs') or []) != ['logps']:
-                        raise GraphValidationError(
-                            f'{node.id}: 概率混合只能消费 logps（{edge.source}.outputs 需为 ["logps"]）')
 
     def _scope_sources(self, node_id: str) -> Dict[str, List[Tuple[str, str]]]:
         """沿身份边可达的 Resource 节点导出变量（kind -> [(节点, 输出口)]）。
@@ -480,47 +485,115 @@ class Graph:
                 raise GraphValidationError(f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
 
     def _validate_group_width(self) -> None:
-        """同 frame 内的组宽必须一致：上游（generate/driver）与消费（advantage/
-        select）各自携带 num_generations 参数，值不一致会让组完整性检查在
-        reward/估计阶段才爆炸——组宽是算法分组的事实，前移到提交期点名拒
-        绝（历史上两次事故都是漏配后静默跑到一半）。未显式配置按注册表默
-        认值参与比较；非法值留给参数校验层，不当二道法官。"""
-        producers = ('generate', 'streaming_driver')
-        consumers = ('advantage', 'select')
+        """同 frame 内声明了组宽的成员（注册项 ``group_width``：上游 generate/driver 与消费
+        advantage/select）组宽必须一致，值不一致会让组完整性检查在 reward/估计阶段才爆
+        炸——组宽是算法分组的事实，前移到提交期点名拒绝（历史上两次事故都是漏配后静默
+        跑到一半）。Graph 只读注册项的这条元信息，新增带组宽的组件只需在注册项上声明。
+        未显式配置按注册表默认值参与比较；非法值留给参数校验层，不当二道法官。"""
 
         def width(node_id: str) -> Optional[int]:
-            declared = next((p for p in self.descriptor(node_id).params
-                             if p.name == 'num_generations'), None)
+            descriptor = self.descriptor(node_id)
+            declared = next((p for p in descriptor.params if p.name == descriptor.group_width), None)
             if declared is None:
                 return None
-            raw = self._nodes[node_id].params.get('num_generations', declared.default)
+            raw = self._nodes[node_id].params.get(declared.name, declared.default)
             try:
                 return int(raw)
             except (TypeError, ValueError):
                 return None
 
         for frame in self.frames:
-            source_width: Optional[int] = None
+            seen: Optional[Tuple[str, int]] = None
             for member in frame.members:
-                if self._nodes[member].type not in producers:
-                    continue
                 value = width(member)
                 if value is None:
                     continue
-                if source_width is not None and value != source_width:
+                if seen is not None and value != seen[1]:
                     raise GraphValidationError(
-                        f'frame {frame.id}: 多个上游组宽不一致（{source_width} vs {member} 的 {value}）')
-                source_width = value
-            if source_width is None:
+                        f'frame {frame.id}: 组宽不一致（{seen[0]} 的 {seen[1]} vs {member} 的 {value}）；'
+                        '组宽参数必须同值（改上游时同步改消费侧）')
+                if seen is None:
+                    seen = (member, value)
+
+    def _validate_paired_micro_batch(self) -> None:
+        """encode(format=preference_pairs) 下游 train_step 的 micro_batch_size 必须是偶数。
+
+        配对格式把每条记录编成 chosen/rejected 两条序列，偏好损失按偶奇拆分并要求每个微批
+        成对；micro_batch_size 按序列计，缺省 1 会在第一步撞上损失的偶数断言。这里在提交期
+        点名拒绝，并顺着 batch 边找消费它的训练步（中间可经过 select 等透传批的 stage）。
+        """
+        for node in self.nodes:
+            descriptor = self.descriptor(node.id)
+            if descriptor.type != 'encode':
                 continue
-            for member in frame.members:
-                if self._nodes[member].type not in consumers:
-                    continue
-                value = width(member)
-                if value is not None and value != source_width:
-                    raise GraphValidationError(
-                        f'frame {frame.id}: {member} 的 num_generations={value} 与上游组宽 '
-                        f'{source_width} 不一致；组宽参数必须同值（改上游时同步改它）')
+            fmt = node.params.get('format', 'conversation')
+            if fmt != 'preference_pairs':
+                continue
+            pending, seen = [node.id], {node.id}
+            while pending:
+                current = pending.pop()
+                for edge in self.outgoing(current):
+                    target = self.descriptor(edge.target)
+                    if edge.target in seen or target.type == 'model_forward':
+                        continue
+                    if target.type == 'train_step':
+                        spec = next(p for p in target.params if p.name == 'micro_batch_size')
+                        micro = int(self._nodes[edge.target].params.get('micro_batch_size', spec.default))
+                        if micro % 2:
+                            raise GraphValidationError(
+                                f'{edge.target}.micro_batch_size={micro}: 偏好对训练的微批按序列计，必须为偶数'
+                                f'（{node.id} 的 format=preference_pairs 每条记录编成 chosen/rejected 两条）')
+                        continue
+                    seen.add(edge.target)
+                    pending.append(edge.target)
+
+    def _validate_temperature(self) -> None:
+        """同环内采样温度与读 logps 的训练/前向温度必须同值。
+
+        recipe 里前向 logps 直接用 ``sampling_params.temperature``；画布上采样配置（driver / generate 的
+        generation_config）与 train_step / model_forward 的 temperature 是各自独立的参数，填两次就会漂，
+        而不一致时 ratio 与 ref_logps 都在错误的温度下计算且不报错。这里在提交期点名拒绝；未显式配置
+        采样温度的图（沿用引擎默认）不参与比较。
+        """
+        def sampling_temperature(node_id: str) -> Optional[float]:
+            descriptor = self.descriptor(node_id)
+            if descriptor.type not in ('streaming_driver', 'generate'):
+                return None
+            cfg = self._nodes[node_id].params.get('generation_config')
+            value = cfg.get('temperature') if isinstance(cfg, dict) else None
+            return float(value) if value is not None else None
+
+        for frame in self.frames:
+            sampled = [(m, sampling_temperature(m)) for m in frame.members]
+            sampled = [(m, t) for m, t in sampled if t is not None]
+            if not sampled:
+                continue
+            source, expected = sampled[0]
+            # Only the logps-reading forwards are scaled by the temperature (the recipes pass it to
+            # ``output_fields=("logps",)`` alone); a values / logits forward has nothing to compare.
+            compared = sampled[1:] + [
+                (m, self._param_float(m, 'temperature')) for m in frame.members
+                if self.descriptor(m).type == 'train_step' or (
+                    self.descriptor(m).type == 'model_forward'
+                    and 'logps' in (self._nodes[m].params.get('outputs') or ('logps', )))
+            ]
+            drifted = [f'{node_id} {value}' for node_id, value in compared
+                       if value is not None and abs(value - expected) > 1e-9]
+            if drifted:
+                raise GraphValidationError(
+                    f'frame {frame.id}: 温度不一致（{source} 采样 {expected} vs ' + '、'.join(drifted) + '）；'
+                    '前向 logps 与损失按采样温度读取，train_step / model_forward 的 temperature 必须同值')
+
+    def _param_float(self, node_id: str, name: str) -> Optional[float]:
+        descriptor = self.descriptor(node_id)
+        spec = next((p for p in descriptor.params if p.name == name), None)
+        if spec is None:
+            return None
+        raw = self._nodes[node_id].params.get(name, spec.default)
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return None
 
     def _validate_feedback(self) -> None:
         for edge_id in self._feedback_edge_ids:
@@ -717,7 +790,7 @@ class Graph:
 class GraphUpgrade:
     """旧图只在副本中展开；待选择项和校验错误未清除时不允许确认。"""
 
-    RENAMES = {'forward_signal': 'model_forward', 'signal_fusion': 'signal_combine',
+    RENAMES = {'forward_signal': 'model_forward',
                'reference_update': 'weight_average'}
     USE_ARGUMENTS = {'training_old': 'old_logps', 'ref': 'ref_logps',
                      'teacher': 'teacher_logps', 'rollout': 'rollout_logps'}
@@ -775,14 +848,21 @@ class GraphUpgrade:
         self.choices = []
         self._uses = {}
         version = self.original.get('version', 2)
-        if type(version) is not int or version not in (2, 3, 4, 5):
+        if type(version) is not int or version not in (2, 3, 4, 5, 6):
             self._issue('version', '未知版本，保留原声明并禁止运行')
             return self._result()
+        if version == 6:
+            return self._result()
         if version == 5:
+            try:
+                self._upgrade_v5_to_v6()
+            except (KeyError, TypeError, ValueError) as exc:
+                self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
         if version == 4:
             try:
                 self._upgrade_v4_to_v5()
+                self._upgrade_v5_to_v6()
             except (KeyError, TypeError, ValueError) as exc:
                 self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
@@ -790,6 +870,7 @@ class GraphUpgrade:
             try:
                 self._upgrade_v3_to_v4()
                 self._upgrade_v4_to_v5()
+                self._upgrade_v5_to_v6()
             except (KeyError, TypeError, ValueError) as exc:
                 self._issue('graph', f'旧声明无法确定迁移：{exc}')
             return self._result()
@@ -810,6 +891,7 @@ class GraphUpgrade:
             self._migrate_frames(selections)
             self._upgrade_v3_to_v4()
             self._upgrade_v4_to_v5()
+            self._upgrade_v5_to_v6()
         except (KeyError, TypeError, ValueError) as exc:
             self._issue('graph', f'旧声明无法确定迁移：{exc}')
         return self._result()
@@ -886,11 +968,11 @@ class GraphUpgrade:
             incoming = self._incoming(node['id'])
             reward_in = [edge for edge in incoming if edge['target_port'] == 'reward']
             for edge in outgoing:
-                # 评分出边改由上游评分来源直连估计器的 traj 口（源口随后统一汇成 traj）。
+                # 评分出边改由上游评分来源直连估计器的 trajectory 口（源口随后统一汇成 trajectory）。
                 if edge['target_port'] == 'reward' and len(reward_in) == 1:
                     origin = reward_in[0]
                     edge.update(source=origin['source'], source_port=origin['source_port'],
-                                 target=advantage['id'], target_port='traj')
+                                 target=advantage['id'], target_port='trajectory')
                 else:
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
@@ -909,7 +991,7 @@ class GraphUpgrade:
     _V5_FORWARD_FIELDS = ('logps', 'values', 'logits', 'embeddings')
 
     def _replay_v4_ports(self) -> None:
-        """v4 端口到 v5 契约的一次性重放：samples→traj、评分与训练目标写回
+        """v4 端口到 v5 契约的一次性重放：samples→trajectory、评分与训练目标写回
         轨迹、前向字段口汇成单一 MODEL_OUTPUT、arguments 按用途分流
         lanes/reference/teacher。无确定等价的边丢弃并记入 changes/choices。"""
         batch_rewires: Dict[str, str] = {}
@@ -920,12 +1002,12 @@ class GraphUpgrade:
             drop_reason = ''
             # 源端口重放
             if st in ('streaming_driver', 'generate') and edge['source_port'] == 'samples':
-                edge['source_port'] = 'traj'
+                edge['source_port'] = 'trajectory'
                 self.changes.append({'edge': edge['id'], 'action': 'rename',
-                                     'port': 'samples', 'to': 'traj'})
+                                     'port': 'samples', 'to': 'trajectory'})
             elif st == 'score' and edge['source_port'] in ('reward', 'process'):
                 if tt == 'advantage':
-                    edge['source_port'] = 'traj'  # 具名列写回轨迹，估计器从 traj 消费
+                    edge['source_port'] = 'trajectory'  # 具名列写回轨迹，估计器从 trajectory 消费
                 else:
                     drop_reason = '评分列随轨迹交付，REWARD 出口已除名'
             elif st == 'model_forward' and edge['source_port'] in self._V5_FORWARD_FIELDS + ('topk',):
@@ -939,7 +1021,7 @@ class GraphUpgrade:
                     batch_rewires[edge['target']] = edge['source']
                     drop_reason = '训练目标随轨迹交付：估计器输出直接接管训练批'
                 else:
-                    self._issue(edge['id'], '优势结果随轨迹交付：消费方改接 advantage.traj 或改用 metric 摘要')
+                    self._issue(edge['id'], '优势结果随轨迹交付：消费方改接 advantage.trajectory 或改用 metric 摘要')
                     drop_reason = '优势/returns/old_logps 列随轨迹交付'
             elif st == 'select' and edge['source_port'] == 'reward':
                 if tt == 'advantage':
@@ -952,7 +1034,7 @@ class GraphUpgrade:
                 continue
             # 目标端口重放（源侧规则不改目标口，此时读到的仍是 v4 原始口）
             if tt == 'score' and edge['target_port'] == 'samples':
-                edge['target_port'] = 'traj'
+                edge['target_port'] = 'trajectory'
             elif tt == 'advantage':
                 if edge['target_port'] == 'values':
                     edge['target_port'] = 'value_out'
@@ -963,9 +1045,12 @@ class GraphUpgrade:
                                          'reason': 'baseline 口在 v5 契约中不存在'})
                     continue
                 elif edge['target_port'] == 'reward' and st in ('score', 'select'):
-                    edge['target_port'] = 'traj'
-                elif edge['target_port'] == 'traj' and st in ('streaming_driver', 'generate', 'select', 'dataloader'):
-                    # v4 的补充身份口：评分/筛选链的 traj 边已接管估计器输入。
+                    edge['target_port'] = 'trajectory'
+                elif edge['target_port'] in ('traj', 'trajectory') and st in (
+                        'streaming_driver', 'generate', 'select', 'dataloader'):
+                    # v4 的补充身份口：v4 原文拼作 traj（此处读的是升级前的原始口），
+                    # _fold_reward_shapes 先跑一步、已按新名 trajectory 重接。
+                    # 评分/筛选链的 trajectory 边已接管估计器输入。
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '估计器的轨迹口由评分/筛选链提供'})
@@ -983,7 +1068,7 @@ class GraphUpgrade:
                 elif st == 'model_forward' and slot == 'teacher_logps':
                     edge.update(target_port='teacher')
                     edge.pop('slot', None)
-                elif st in ('model_forward', 'signal_combine'):
+                elif st == 'model_forward':
                     edge['target_port'] = 'lanes'
                 elif st == 'reduce':
                     pass  # reduce 本身保留为待确认项，边随节点一起等待处置
@@ -996,10 +1081,26 @@ class GraphUpgrade:
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '训练批改由优势估计链提供'})
-            self._add_edge(advantage_id, 'traj', step_id, 'batch')
+            self._add_edge(advantage_id, 'trajectory', step_id, 'batch')
+
+    _V6_PORT_RENAMES = {'traj': 'trajectory', 'scores': 'score'}
+
+    def _upgrade_v5_to_v6(self) -> None:
+        """v5 -> v6：端口名与数据结构同名，traj→trajectory、scores→score；只改边上的端口名。"""
+        for edge in self.candidate['edges']:
+            for side in ('source_port', 'target_port'):
+                old_name = edge.get(side)
+                if old_name not in self._V6_PORT_RENAMES:
+                    continue
+                edge[side] = self._V6_PORT_RENAMES[old_name]
+                self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': old_name,
+                                     'to': edge[side]})
+        for node in self.candidate['nodes']:
+            self._retire_encoder_params(node, check_wires=True)
+        self.candidate['version'] = 6
 
     def _upgrade_v4_to_v5(self) -> None:
-        """v4 -> v5：轨迹成为唯一样本载荷。samples 口改名 traj；评分与训练
+        """v4 -> v5：轨迹成为唯一样本载荷。samples 口改名 trajectory；评分与训练
         目标写回轨迹本身；前向汇成单一 MODEL_OUTPUT 出口；REWARD/SIGNAL/ADV
         包装通道随声明一起消失。折叠只在等价确定时执行——reward_shape 的
         beta/kl 收进下游估计器 kwargs；reduce 没有确定等价，保留为待确认项。"""
@@ -1038,6 +1139,7 @@ class GraphUpgrade:
                 self._issue(node['id'],
                             'reduce 无默认画布等价：观测归约并入 metric 摘要；自定义归约改写为 code_component 后重连')
                 continue
+            self._retire_encoder_params(node, check_wires=True)
             descriptor = REGISTRY.get(node['type'])
             if descriptor is None:
                 self._issue(node['id'], f'未知类型 {node["type"]!r}，需要 v5 契约下的真实节点')
@@ -1047,6 +1149,33 @@ class GraphUpgrade:
                 if key not in declared:
                     self._issue(f'{node["id"]}.{key}', '旧参数没有确定的新构造字段，不静默删除')
         self.candidate['version'] = 5
+
+    def _retire_encoder_params(self, node: dict, check_wires: bool) -> None:
+        """model_forward / train_step no longer encode: the ``encode`` node does.
+
+        Their old ``tokenizer`` / ``template_config`` only mattered for raw rows. The knobs are
+        retired as soon as a pass meets them (an undeclared knob would otherwise read as
+        'undetermined'); whether a raw-row wire needs an encode node is judged only once the
+        edges carry current port names (``check_wires``), and the upgrade says so instead of
+        silently dropping the knobs and letting the first step fail.
+        """
+        if node['type'] not in ('model_forward', 'train_step'):
+            return
+        params = node.setdefault('params', {})
+        dropped = [key for key in ('tokenizer', 'template_config') if params.pop(key, None) is not None]
+        dropped = dropped or node.pop('_retired_encoder', None)
+        if not dropped:
+            return
+        if not check_wires:
+            node['_retired_encoder'] = dropped
+            return
+        data_port = 'batch' if node['type'] == 'train_step' else 'trajectory'
+        if any(edge['target'] == node['id'] and edge['target_port'] == data_port
+               and self._nodes().get(edge['source'], {}).get('type') == 'dataloader'
+               for edge in self.candidate['edges']):
+            self._issue(
+                f'{node["id"]}.{data_port}',
+                f'{node["type"]} 不再编码原始行：请在 dataloader 与该节点之间接入 encode 节点（format 按数据选择）')
 
     def _expand_views(self, selections: dict) -> None:
         for node in list(self.candidate['nodes']):
@@ -1190,8 +1319,6 @@ class GraphUpgrade:
                 if any(key not in ('logps', 'values', 'logits', 'embeddings') for key in fields):
                     self._issue(node['id'], '旧前向输出缺少明确数值 profile')
                 params['outputs'] = list(dict.fromkeys(fields or ['logps']))
-            if node['type'] in ('forward_signal', 'train_step') and not params.get('tokenizer'):
-                self._issue(f'{node["id"]}.tokenizer', '编码已并入组件内部，必须填 tokenizer 来源')
             if old_type == 'train_step':
                 combined = params.pop('mini_micro_batch', None)
                 if combined is not None:
@@ -1204,6 +1331,7 @@ class GraphUpgrade:
                 for key in ('save_steps', 'publish_cadence', 'max_steps'):
                     if key in params:
                         self._issue(f'{node["id"]}.{key}', '节奏/预算需迁到 checkpoint、weight_sync 或运行命令')
+            self._retire_encoder_params(node, check_wires=False)
             descriptor = REGISTRY.get(node['type'])
             if descriptor is None:
                 self._issue(node['id'], f'未知插件/旧类型 {node["type"]}，需要真实契约')

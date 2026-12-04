@@ -9,7 +9,9 @@ from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import register_template
-from ..runtime import is_deepspeed_zero3_enabled, to_device
+from twinkle.utils import to_device
+
+from ..runtime import is_deepspeed_zero3_enabled
 from ..utils import Context, Word, findall
 from .utils import ChatmlTemplateMeta
 
@@ -53,6 +55,9 @@ class KeyeVLTemplate(Template):
         input_ids = encoded["input_ids"]
         labels = encoded["labels"]
         loss_scale = encoded.get("loss_scale", None)
+        # Bound in the videos branch below; declared up front because ``_get_new_tokens`` binds it as a
+        # default argument, which is evaluated on every definition -- including the images-only pass.
+        splited_tokens = None
         for media_type in ["images", "videos"]:
             mm_data = getattr(inputs, media_type)
             if mm_data:

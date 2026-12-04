@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
+from .base import Config
+
 
 @dataclass
-class DistributedConfig:
+class DistributedConfig(Config):
     """Distributed training and parallelism settings."""
 
     # === DeepSpeed ===
@@ -24,8 +26,11 @@ class DistributedConfig:
     # single-process twinkle_client driver (no torchrun, no local DeviceMesh); ModelConfig.model
     # then names the server-side served model id (e.g. 'Qwen/Qwen2.5-7B-Instruct'), not a local
     # path. backend under remote names the SERVER-side model app's engine (hf or megatron).
-    # RL is refused until the StreamingDriver client port.
-    mode: Literal['ray', 'local', 'remote'] = 'local'
+    # 'ray' (the default for every command): the driver holds no device; the sampler, the model and
+    # each GPU-resident reward model are Ray actors in their own DeviceGroup. 'local' is the
+    # in-process run -- name it for a torchrun launch or a single-process script; a torchrun-launched
+    # driver must not run mode='ray' (twinkle.initialize refuses it).
+    mode: Literal['ray', 'local', 'remote'] = 'ray'
     nproc_per_node: Optional[int] = None
     # Run name handed to twinkle.initialize(name=...); only read in mode='ray'.
     ray_exp_name: Optional[str] = None

@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import List, Optional, Type
+from typing import List, Optional, Tuple, Type
 
 from transformers import PreTrainedTokenizerBase
 
@@ -42,7 +42,15 @@ class TemplateMeta:
     stop_words: List[Word] = field(default_factory=list)
     agent_template: Optional[str] = None
     # thinking
-    is_thinking: bool = False  # the template thinks by default: enable_thinking defaults on
+    is_thinking: bool = False
+    #: Default thinking policy; None leaves the official template's switch unspecified.
+    default_enable_thinking: Optional[bool] = False
+    #: The family's official default splits by checkpoint (e.g. by model size), so no single boolean
+    #: above fits every checkpoint: ``Template.init_processor`` then takes the default from the
+    #: checkpoint's own chat jinja. An explicit ``enable_thinking`` from the caller still wins.
+    detect_thinking_default_from_jinja: bool = False
+    #: Thinking-only models ignore an explicit request to disable reasoning.
+    force_thinking: bool = False
     thinking_prefix: str = ""  # response prefix when thinking is enabled
     non_thinking_prefix: str = ""  # response prefix without thinking (the empty thinking block)
     #: empty think block the official jinja places before the final response of a training render
@@ -52,6 +60,16 @@ class TemplateMeta:
     #: (DeepSeek V3.1-style: the tool outputs close the assistant turn, the follow-up text just
     #: continues); default keeps the opener before every response.
     suppress_opener_after_tool: bool = False
+    #: the jinja prints the tools block AFTER the system block (Mistral 2512: '[AVAILABLE_TOOLS]'
+    #: follows '[/SYSTEM_PROMPT]') instead of inside it; the encoder emits the agent template's
+    #: tools text on its own between the two. Not combinable with a post-system prompt.
+    tools_after_system: bool = False
+    #: control tokens the TEXT tokenizer may split into pieces although the vocabulary holds them
+    #: as one token (tekken's chat markers: only the conversation encoder emits their ids). A
+    #: template piece that is exactly one of them is emitted as its token id whenever this
+    #: tokenizer's text path splits it; a tokenizer whose text path already yields the single id
+    #: leaves it as text.
+    wire_tokens: Tuple[str, ...] = ()
     #: the jinja keeps no trailing whitespace after the opener when the opener ends the generation
     #: prompt but keeps it before a response (GLM-4-0414 and Idefics3 both do this); strip only in
     #: the prompt-final case.
@@ -94,12 +112,17 @@ class TemplateMeta:
             assert x is None or isinstance(x, list)
 
     def __post_init__(self):
+        if self.force_thinking:
+            self.default_enable_thinking = True
         if self._has_system(self.prefix):
             assert self.system_prefix is None, "The prefix already contains {{SYSTEM}}."
             self.system_prefix = self.prefix
             self.prefix = self._replace_system(self.prefix)
 
         self.is_post_system = self._has_system(self.prompt)  # mistral_nemo
+        assert not (self.tools_after_system and self.is_post_system), (
+            "tools_after_system needs a system block ahead of the turns, not a post-system prompt"
+        )
         if self.is_post_system:
             self.system_prompt = self.prompt
             self.prompt = [context for context in self.prompt if "{{SYSTEM}}" not in context]

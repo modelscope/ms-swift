@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class QuantizeConfig:
+class QuantizeConfig(Config):
     """Quantization backend, bit-width, and BNB/HQQ options."""
 
     quant_method: Literal['awq', 'gptq', 'gptq_v2', 'bnb', 'hqq', 'eetq', 'quanto', 'fp8', None] = None

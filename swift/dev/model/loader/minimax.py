@@ -22,6 +22,8 @@ from __future__ import annotations
 
 from transformers import AutoProcessor
 
+from swift.dev.patch import TransformersIgnoreCheckImportsPatch
+from twinkle.patch import apply_context
 from .base import ModelArch, ModelLoader, register_model
 
 
@@ -125,13 +127,13 @@ class MiniMaxVLLoader(ModelLoader):
         )
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
-        with self.ignore_check_imports():
+        with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_processor(self, model_dir: str, config, **kwargs):
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
-        with self.ignore_check_imports():
+        with apply_context(None, TransformersIgnoreCheckImportsPatch()):
             processor = super().build_processor(model_dir, config, **kwargs)
             for name in ("MiniMaxVL01ProcessorKwargs", "get_hw_multiple_of", "get_num_token"):
                 setattr(processor, name, get_class_from_dynamic_module(f"processing_minimax_vl_01.{name}", model_dir))

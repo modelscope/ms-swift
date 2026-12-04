@@ -63,6 +63,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         gradient_checkpointing_kwargs: Optional[Dict[str, Any]] = None,
         **kwargs,
     ):
+        self._reject_router_replay(kwargs)
         # Mirror TwinkleTransformersModel.__init__ plumbing, but build a SentenceTransformer instead of
         # an AutoModelFor* backbone. super(PreTrainedModel, self) intentionally skips PreTrainedModel's
         # config-requiring __init__ (same as the parent) and initializes the remaining mixins.
@@ -86,7 +87,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         for _role in ('language_model', 'vision_tower', 'aligner'):
             _value = self.model_arch.get(_role)
             self.model_arch[_role] = [_value] if isinstance(_value, str) else list(_value or [])
-        # Router replay is a MoE-causal-LM concept; irrelevant to sentence encoders.
+        # This pipeline bypasses the causal-LM router replay hooks.
         self._router_replay_enabled = False
         self._router_replay_applied = False
         self._decide_strategy(strategy)
@@ -112,6 +113,16 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         self.active_group = _default_adapter_name
 
     # --- construction helpers -------------------------------------------------
+
+    @staticmethod
+    def _reject_router_replay(kwargs: Dict[str, Any]) -> None:
+        """Reject replay controls that the sentence-transformers forward does not implement."""
+        enabled = kwargs.pop('enable_router_replay', False)
+        mode = kwargs.pop('router_replay_mode', None)
+        action = kwargs.pop('router_replay_action', None)
+        if enabled or mode not in (None, 'disabled') or action is not None:
+            raise ValueError('Routing replay is not implemented for the sentence-transformers pipeline; '
+                             "use router_replay_mode='disabled' and enable_router_replay=False.")
 
     def _build_sentence_transformer(self, model_id: Optional[str], st_kwargs: Dict[str, Any]):
         try:
@@ -212,6 +223,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         return optimizer_config, inputs
 
     def forward(self, *, inputs: Union[InputFeature, List[InputFeature], List[Trajectory]], **kwargs):
+        self._reject_router_replay(kwargs)
         adapter_name = kwargs.pop("adapter_name", self._get_default_group())
         kwargs.pop("task", None)  # a sentence encoder is always the embedding task
         self.model.train()
@@ -223,6 +235,10 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
         inputs["labels"] = labels
         outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
+        # Set the flag explicitly (the base does this in _finalize_forward_outputs): forward_only
+        # now records last_forward_training=False, so a training forward after an interleaved eval
+        # must reset it to True or calculate_loss would read the stale eval_status.
+        optimizer_config.last_forward_training = True
         optimizer_config.train_status.inputs = inputs
         optimizer_config.train_status.outputs = outputs
         optimizer_config.train_status.forward_kwargs = kwargs
@@ -233,14 +249,63 @@ class SentenceTransformerModel(TwinkleTransformersModel):
     def forward_only(self, *, inputs: Union[InputFeature, List[InputFeature], List[Trajectory]], **kwargs):
         import torch
 
+        self._reject_router_replay(kwargs)
         adapter_name = kwargs.pop("adapter_name", self._get_default_group())
         kwargs.pop("task", None)
         self.model.eval()
         optimizer_config, inputs = self._prepare_forward(inputs, adapter_name)
-        inputs.pop("labels", None)
+        labels = inputs.pop("labels", None)
+        optimizer_config.accumulate_metrics(False)
         with torch.inference_mode():
             embeddings = self._encode_sentence_embeddings(inputs)
+        # Record into eval_status so the final_eval calculate_loss/calculate_metric can read this
+        # forward. The base TransformersModel fills eval_status in _finalize_forward_outputs, which
+        # this override bypasses; without it calculate_loss hits empty inputs/outputs (defect87).
+        # Keep labels: the embedding loss (InfoNCE) reads inputs['labels'] to locate each positive.
+        inputs["labels"] = labels
+        outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
+        optimizer_config.last_forward_training = False
+        optimizer_config.eval_status.inputs = inputs
+        optimizer_config.eval_status.outputs = outputs
+        optimizer_config.eval_status.forward_kwargs = kwargs
+        optimizer_config.eval_status.loss_value = outputs.get("aux_loss", 0)
         return {"embeddings": embeddings}
+
+    def _forward_backward_single(self, *, inputs, loss_key, loss_weight, normalize_globally,
+                                 sync_gradients, increment_step, **kwargs):
+        self._reject_router_replay(kwargs)
+        self._reject_micro_batching(kwargs)
+        return super()._forward_backward_single(
+            inputs=inputs, loss_key=loss_key, loss_weight=loss_weight,
+            normalize_globally=normalize_globally, sync_gradients=sync_gradients,
+            increment_step=increment_step, **kwargs)
+
+    @staticmethod
+    def _reject_micro_batching(kwargs: Dict[str, Any]) -> None:
+        """Reject micro-batch options this pipeline cannot honor, instead of dropping them.
+
+        ST runs the InputProcessor inside forward (_prepare_forward), so the base micro-batch
+        planner would read input_ids before encoding exists (KeyError); a whole-sentence pooling
+        head also cannot be split at sample level. The embedding task declares that in twinkle's
+        registry (``micro_batchable=False``), so a supported recipe never passes these; a value
+        that still arrives means the caller asked for micro-batching on purpose -- fail loudly
+        rather than silently train a different batching than configured. Only non-default values
+        are rejected: the recipe forwards its micro-batch options verbatim, defaults included.
+        """
+        enabled = {
+            'micro_batch_size': kwargs.pop('micro_batch_size', None) is not None,
+            'dynamic_batching': bool(kwargs.pop('dynamic_batching', False)),
+            'max_tokens_per_micro_batch': kwargs.pop('max_tokens_per_micro_batch', None) is not None,
+            'packing_algorithm': kwargs.pop('packing_algorithm', None) is not None,
+            'micro_batch_order': kwargs.pop('micro_batch_order', 'none') != 'none',
+        }
+        requested = sorted(name for name, value in enabled.items() if value)
+        if requested:
+            raise ValueError(
+                f'The sentence-transformers pipeline runs each dataloader batch as one forward and '
+                f'cannot micro-batch; the following options were set: {requested}. The embedding '
+                "task declares micro_batchable=False, so a supported recipe does not pass them; "
+                'drop them at the call site.')
 
     # --- persistence ----------------------------------------------------------
 
@@ -262,7 +327,66 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         if Platform.get_rank() <= 0:
             unwrap = getattr(self.strategy, "unwrap_model", None)
             st_model = unwrap(self.model) if callable(unwrap) else self.model
-            os.makedirs(checkpoint_dir, exist_ok=True)
-            st_model.save(checkpoint_dir)
+            # write_dir yields the real dir locally; a remote output_dir stages,
+            # uploads and drops the staging copy.
+            from swift.dev.utils.storage import write_dir
+
+            with write_dir(checkpoint_dir) as local:
+                self._save_merged_st(st_model, local)
             logger.info(f"Saved SentenceTransformer checkpoint to: {checkpoint_dir}")
         return checkpoint_dir
+
+    def _save_merged_st(self, st_model, checkpoint_dir) -> None:
+        """Write a checkpoint loadable by the official ``SentenceTransformer``.
+
+        A LoRA-wrapped model carries ``.base_layer``/``lora_A``/``lora_B`` keys;
+        ``SentenceTransformer.save`` would persist those verbatim and a later official reload
+        mismatches every LoRA-targeted parameter (loads random weights -> collapsed embeddings).
+        Merge the adapter into the *saved* weights only: while saving, every LoRA layer reports
+        the state dict of its merged base layer, so the deliverable has plain merged keys while the
+        live training model keeps its adapter for subsequent updates. Nothing is merged in place
+        (a merge/subtract round trip is not exact in bf16) and the model is not copied as a whole:
+        ``save`` runs between training steps, so a whole-model copy doubles the device memory. The
+        cost is one merged base layer on CPU at a time. PEFT may wrap the whole pipeline
+        (``st_model`` is a ``PeftModel``) or just the leading module's backbone.
+        """
+        import copy
+        from contextlib import ExitStack, contextmanager
+
+        import torch
+        from peft import PeftModel
+        from peft.tuners.lora.layer import LoraLayer
+
+        @contextmanager
+        def merged_lora_layer(layer):
+            """Have one LoRA layer report ``<name>.weight`` as its merged base weight.
+
+            The merged copy is built when the layer's state dict is asked for and dropped once it
+            is written: holding every copy for the whole ``save`` would put a second full model on
+            the CPU."""
+            def state_dict(*args, destination=None, prefix="", keep_vars=False):
+                merged = copy.deepcopy(layer).cpu()
+                # PEFT's own merge math (scaling, fan_in_fan_out, every LoRA variant), on the copy only.
+                merged.merge()
+                return torch.nn.Module.state_dict(
+                    merged.get_base_layer(), *args, destination=destination, prefix=prefix, keep_vars=keep_vars)
+
+            layer.state_dict = state_dict
+            try:
+                yield
+            finally:
+                del layer.state_dict
+
+        with ExitStack() as stack:
+            for _, layer in st_model.named_modules():
+                if isinstance(layer, LoraLayer):
+                    stack.enter_context(merged_lora_layer(layer))
+            pipeline = st_model.get_base_model() if isinstance(st_model, PeftModel) else st_model
+            first_module = pipeline[0] if hasattr(pipeline, "__getitem__") else None
+            backbone = getattr(first_module, "auto_model", None)
+            if isinstance(backbone, PeftModel):
+                # The leading module saves its backbone with ``save_pretrained``, which on a PeftModel
+                # writes the adapter only; route it to the (merged-on-save) base model meanwhile.
+                stack.callback(delattr, backbone, "save_pretrained")
+                backbone.save_pretrained = backbone.get_base_model().save_pretrained
+            pipeline.save(checkpoint_dir)

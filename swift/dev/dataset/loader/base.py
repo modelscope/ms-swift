@@ -17,12 +17,21 @@ import numpy as np
 
 from swift.dev.utils.tags import validate_tags
 from swift.dev.utils import get_logger
+from swift.dev.utils.storage import is_remote_url, to_local
 from ..storage import STORAGE_MAPPING, detect_storage_format
 
 __all__ = [
     'DATASET_MAPPING', 'DATASET_TYPE', 'DatasetInfo', 'DatasetLoader', 'SubsetMeta', 'get_dataset_loader',
     'load_dataset', 'match_dataset_type', 'register_dataset', 'register_dataset_info'
 ]
+
+def served_as_requested(dataset, **kwargs):
+    """A store that materialises a table still serves a streaming request as a stream: the flag is this
+    load's contract, whichever format (hub, arrow, orc) holds the rows."""
+    if kwargs.get('streaming') and isinstance(dataset, HfDataset):
+        return dataset.to_iterable_dataset()
+    return dataset
+
 
 logger = get_logger()
 
@@ -308,10 +317,20 @@ class DatasetLoader:
 
         An empty ``names`` selects every non-weak subset; ``['all']`` spells the same request.
         Naming a weak subset directly still loads it -- weakness only governs bulk selection.
+
+        Siblings that read the SAME hub subset are views (a grpo / classification / regression
+        variant, another split) declared so a run can name the task. The default takes the first
+        view of each subset -- the primary one -- instead of concatenating every variant of the
+        same rows; the others are named explicitly.
         """
         declared = [SubsetMeta(subset=s) if isinstance(s, str) else s for s in cls.subsets]
         if not names or list(names) == ['all']:
-            selected = [s for s in declared if not s.is_weak_subset]
+            selected, seen = [], set()
+            for subset in declared:
+                if subset.is_weak_subset or subset.subset in seen:
+                    continue
+                seen.add(subset.subset)
+                selected.append(subset)
         else:
             by_name = {s.name: s for s in declared}
             # An unregistered subset name passes through to the hub rather than being rejected:
@@ -381,7 +400,8 @@ class DatasetLoader:
             if info.source == 'path':
                 storage_format = detect_storage_format(info.dataset)
                 if storage_format is not None:
-                    return STORAGE_MAPPING[storage_format]().read(info.dataset, split=split, **kwargs)
+                    return served_as_requested(
+                        STORAGE_MAPPING[storage_format]().read(info.dataset, split=split, **kwargs), **kwargs)
                 self.hide_dataset_infos(info.dataset)
                 return self.load_from_hub(info.dataset, subset.subset, split, use_hf=True, **kwargs)
             use_hf = info.source == 'hf'
@@ -418,9 +438,7 @@ class DatasetLoader:
         dataset = hub.load_dataset(dataset_id, subset, split, **kwargs)
         if hasattr(dataset, '_hf_ds'):
             dataset = dataset._hf_ds
-            if kwargs.get('streaming') and isinstance(dataset, HfDataset):
-                dataset = dataset.to_iterable_dataset()
-        return dataset
+        return served_as_requested(dataset, **kwargs)
 
     @staticmethod
     def hide_dataset_infos(directory: str) -> None:
@@ -633,6 +651,11 @@ class DatasetLoader:
         """
         if os.path.exists(entry):
             return entry, [], None, None
+        if is_remote_url(entry):
+            # An oss:// / s3:// file or dir is a path, not a hub selector: only a row budget
+            # comes off (load_dataset materializes it into the local cache).
+            entry, sample_count = DatasetLoader.split_sample_count(entry)
+            return entry, [], sample_count, None
 
         use_hf: Optional[bool] = None
         hub, sep, rest = entry.partition('://')
@@ -768,6 +791,14 @@ def load_dataset(
     val_parts: List[DATASET_TYPE] = []
     for entry in datasets:
         dataset, entry_subsets, sample_count, entry_use_hf = DatasetLoader.parse_dataset_syntax(entry)
+        if is_remote_url(dataset):
+            if streaming:
+                raise ValueError(
+                    f'streaming=True cannot read {dataset}: an object-store dataset is materialized '
+                    'into the local cache first. Drop streaming, or point --dataset at a local copy.')
+            # Materialize the object-store dataset into the persistent local cache once;
+            # everything downstream (detect_source, the format readers) sees a local path.
+            dataset = to_local(dataset)
         if entry_use_hf is None:
             entry_use_hf = use_hf
         dataset_type = match_dataset_type(dataset, use_hf=bool(entry_use_hf))

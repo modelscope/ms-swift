@@ -1,9 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from dataclasses import dataclass
 
+from .base import Config
+
 
 @dataclass
-class RuntimeConfig:
+class RuntimeConfig(Config):
     """Side-effectful run settings that do not belong to a business recipe."""
 
     seed: int = 42

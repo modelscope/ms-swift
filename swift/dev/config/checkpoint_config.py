@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class CheckpointConfig:
+class CheckpointConfig(Config):
     """Model saving, resumption, and checkpoint management settings."""
 
     # === Save Strategy ===

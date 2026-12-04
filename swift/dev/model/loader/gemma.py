@@ -155,6 +155,7 @@ class Gemma3nLoader(ModelLoader):
     template = "gemma3n"
     requires = ["transformers>=4.53.1"]
     is_multimodal = True
+    tags = ["vision", "audio"]
     models = [
         ("google/gemma-3n-E2B", "google/gemma-3n-E2B"),
         ("google/gemma-3n-E4B", "google/gemma-3n-E4B"),
@@ -186,6 +187,7 @@ class GemmaEmbLoader(ModelLoader):
     architectures = ["Gemma3TextModel"]
     template = "dummy"
     task_type = "embedding"
+    tags = ["embedding"]
     model_framework = "sentence_transformers"
     models = [("google/embeddinggemma-300m", "google/embeddinggemma-300m")]
 

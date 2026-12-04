@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class TrainConfig:
+class TrainConfig(Config):
     """Cross-backend training hyperparameters for lr, batch, optimizer, scheduler, gradient, eval."""
 
     # === Learning Rate & Scheduling ===
@@ -25,6 +27,8 @@ class TrainConfig:
     dynamic_batching: bool = False
     max_tokens_per_micro_batch: Optional[int] = None
     packing_algorithm: Literal["ffd", "kk"] = "ffd"
+    # Execution order of planned micro-batches (twinkle MicroBatchConfig.micro_batch_order).
+    micro_batch_order: Literal["none", "descending", "ends_small"] = "none"
     max_steps: int = -1
     num_train_epochs: float = 3.0
 
@@ -173,8 +177,6 @@ class TrainConfig:
     tf32: Optional[bool] = None  # allow tf32 on matmuls/convs; None leaves torch's default alone
     # Empty the CUDA cache every N steps: headroom against fragmentation at a sync cost.
     torch_empty_cache_steps: Optional[int] = None
-    # The model's KV cache: off during training, only useful when the run generates.
-    use_cache: bool = False
 
     # === Loss ===
     label_smoothing_factor: float = 0.0  # probability mass off the target token; 0 disables

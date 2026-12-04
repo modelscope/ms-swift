@@ -79,7 +79,13 @@ def parse_infer_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
                            "shape the best-of-n ranking under output_format='dpo'. Switch to 'dpo' to apply them.")
     has_dataset = bool(result['dataset_config'].dataset or result['dataset_config'].val_dataset)
     if result['generation_config'].stream is None:
-        result['generation_config'].stream = not has_dataset
+        # An API sampler answers a whole turn per request: nothing to stream, so the interactive default
+        # is single-shot there and an explicit --stream true is refused rather than ignored.
+        result['generation_config'].stream = not has_dataset and infer_config.sampler != 'openai'
+    if infer_config.sampler == 'openai' and result['generation_config'].stream:
+        raise ValueError(
+            "--sampler openai answers one request per turn and cannot --stream true; drop --stream (or pass "
+            "--stream false).")
     if result['generation_config'].stream and result['generation_config'].num_beams != 1:
         result['generation_config'].stream = False
     return result
@@ -107,7 +113,7 @@ def _interactive_dp_width(distributed_config: Any) -> int:
     runs this recipe on every rank, so the width is the torchrun world size.
     """
     if distributed_config is not None and distributed_config.mode == 'ray':
-        from swift.dev.builders import build_parallel_mesh
+        from swift.dev.builder import build_parallel_mesh
         mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
         return int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
     return max(1, int(os.getenv('WORLD_SIZE') or 1))
@@ -116,7 +122,13 @@ def _interactive_dp_width(distributed_config: Any) -> int:
 def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> None:
     """Reject interactive REPL runs it cannot drive: a non-generative task_type only scores a forward
     pass, and dp>1 would open competing REPLs (torchrun) or shard the batch (DP>1 sampler)."""
-    from swift.dev.builders import is_pooling_task
+    from swift.dev.builder import is_pooling_task
+    # The REPL builds its own sampler and never enters Inferencer.__call__, so the dataset path's
+    # remote refusal does not cover it: without this gate --mode remote silently chats with a LOCAL
+    # engine while the named server is ignored.
+    if distributed_config is not None and distributed_config.mode == 'remote':
+        from swift.dev.recipe.infer.inferencer import REMOTE_MODE_REFUSAL
+        raise ValueError(REMOTE_MODE_REFUSAL)
     task_type = task_type or 'causal_lm'
     if is_pooling_task(task_type) or task_type in ("generative_reranker", "decision"):
         raise ValueError(
@@ -131,7 +143,40 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
 
 
 def infer_main(argv: Optional[List[str]] = None):
-    from swift.dev.builders import build_engine_args
+    """SIGTERM/SIGINT contract: clean up, then exit -- never leave the GPU behind.
+
+    The default SIGTERM action kills the process before any cleanup runs, orphaning the vLLM
+    EngineCore child with the whole card's memory; and when a library handler lets the main thread
+    finish instead, interpreter shutdown can join a non-daemon third-party thread (tqdm's monitor)
+    forever. Both forms held a card for hours after an interrupted infer. The handler turns the
+    signal into SystemExit so the component's finally shuts the engine down, and the wrapper then
+    hard-exits once cleanup is done, so no lingering thread can hold the process (and its GPU)
+    hostage. A second signal restores the default action and kills immediately.
+    """
+    import os
+    import signal
+    import sys
+
+    terminated: List[int] = []
+
+    def _terminate(signum, frame):
+        terminated.append(signum)
+        signal.signal(signum, signal.SIG_DFL)
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(sig, _terminate)
+    try:
+        return _infer_main(argv)
+    finally:
+        if terminated:
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(128 + terminated[0])
+
+
+def _infer_main(argv: Optional[List[str]] = None):
+    from swift.dev.builder import build_engine_args
     from swift.dev.config import process_and_validate_configs
     from swift.dev.recipe.infer import infer_cli, run_infer
 
@@ -169,10 +214,12 @@ def infer_main(argv: Optional[List[str]] = None):
             quantize_config=configs['quantize_config'],
             multi_round=cli_config.multi_round,
             rollout_config=configs['rollout_config'],
+            base_url=infer_config.infer_url,
+            api_key=infer_config.infer_api_key,
         )
 
     # result_path is the single output truth: run_infer splits a 'dpo'/resumed run's path into
-    # output_dir/output_file, so its checkpoint/token sidecars land beside the jsonl.
+    # output_dir/output_file, so its checkpoint sidecar lands beside the jsonl.
     return run_infer(
         configs['model_config'],
         configs['template_config'],

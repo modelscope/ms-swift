@@ -18,27 +18,40 @@ logger = logging.getLogger(__name__)
 
 
 class MergeTask(TaskComponent):
-    """merge: fold adapters into base weights through the real MergeComponent."""
+    """merge: fold adapter checkpoints into their base weights through the real Merger."""
 
     type = 'merge'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        from swift.dev.components.weight_transform.merge import MergeComponent
+        from swift.dev.recipe.export.merge_lora import Merger
+        # The same two inputs as `swift export --merge_lora`: --adapters is the wired checkpoint
+        # artifact (an adapter directory), --model is the base it was trained from. The base is
+        # NOT the wired artifact -- that is what the merge folds INTO the base -- so it is read
+        # off the artifact (the checkpoint stage records the model it saved) or spelled out.
         artifact = inputs.get('artifact') or {}
-        base_path = artifact.get('path') if isinstance(artifact, dict) else None
-        if not base_path:
-            raise ComponentError(f'{self.node_id}: merge needs a wired model ARTIFACT (its path)')
+        artifact = artifact if isinstance(artifact, dict) else {}
         merge_cfg = dict(self.params.get('merge_config') or {})
         adapters = merge_cfg.pop('adapters', None) or []
         if isinstance(adapters, str):
-            adapters = [part for part in adapters.split(',') if part.strip()]
+            # Strip each listed path: 'a, b' names the checkpoints 'a' and 'b', not ' b'
+            # (same convention as swift/dev/utils/plugin.py's comma lists).
+            adapters = [part.strip() for part in adapters.split(',') if part.strip()]
+        adapters = [str(path) for path in adapters] or (
+            [str(artifact['path'])] if artifact.get('path') else [])
         if not adapters:
-            raise ComponentError(f'{self.node_id}: merge_config.adapters lists the checkpoints to fold')
+            raise ComponentError(
+                f'{self.node_id}: merge needs the adapter checkpoints -- wire a checkpoint ARTIFACT or list '
+                'them in merge_config.adapters')
+        base_path = merge_cfg.pop('model', None) or artifact.get('model_id')
+        if not base_path:
+            raise ComponentError(
+                f'{self.node_id}: merge needs the base model the adapters fold into -- the wired '
+                'ARTIFACT records none; set merge_config.model')
         from swift.dev.config import ModelConfig, TunerConfig
         model_config = ModelConfig(model=str(base_path))
-        tuner_config = TunerConfig(adapters=[str(path) for path in adapters])
+        tuner_config = TunerConfig(adapters=adapters)
         output_dir = str(self.params.get('output_dir') or '') or None
-        component = MergeComponent(model_config, tuner_config, output_dir=output_dir, **merge_cfg)
+        component = Merger(model_config, tuner_config, output_dir=output_dir, **merge_cfg)
         path = component.run(component.default_output_dir() if output_dir is None else output_dir)
         if not os.path.exists(path):
             raise ComponentError(f'{self.node_id}: merge reported no artifact at {path}')
@@ -46,7 +59,7 @@ class MergeTask(TaskComponent):
 
 
 class QuantizeTask(TaskComponent):
-    """quantize: pack weights through the real QuantizeComponent.
+    """quantize: pack weights through the real ModelQuantizer.
 
     The calibration dataset (optional) is the wired DATASET resource's own
     dataset id; every other knob rides the typed ``quantize_config`` dict
@@ -55,7 +68,7 @@ class QuantizeTask(TaskComponent):
     type = 'quantize'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        from swift.dev.components.weight_transform.quantize import QuantizeComponent
+        from swift.dev.recipe.export.quantize import ModelQuantizer
         artifact = inputs.get('artifact') or {}
         base_path = artifact.get('path') if isinstance(artifact, dict) else None
         if not base_path:
@@ -73,7 +86,7 @@ class QuantizeTask(TaskComponent):
         quantize_config = QuantizeConfig(quant_method=str(quant_method), **quant_cfg)
         dataset_config = DatasetConfig(dataset=dataset_id) if dataset_id else None
         output_dir = str(self.params.get('output_dir') or '') or None
-        component = QuantizeComponent(
+        component = ModelQuantizer(
             ModelConfig(model=str(base_path)), template_config, quantize_config,
             dataset_config, output_dir=output_dir)
         path = component.run(component.default_output_dir() if output_dir is None else output_dir)
@@ -134,7 +147,7 @@ class EvalTask(TaskComponent):
 
 
 class InferTask(TaskComponent):
-    """infer: rebuild the sampling engine over a weight source, through the real InferComponent.
+    """infer: rebuild the sampling engine over a weight source, through the real Inferencer.
 
     The weight source is a model ARTIFACT (its path) or the session's MODEL
     (read back to the origin it loaded); the dataset is the wired DATASET's
@@ -145,7 +158,7 @@ class InferTask(TaskComponent):
     type = 'infer'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        from swift.dev.components.infer.component import InferComponent
+        from swift.dev.recipe.infer.inferencer import Inferencer
         artifact = inputs.get('artifact') or {}
         path = artifact.get('path') if isinstance(artifact, dict) else None
         if path is None:
@@ -175,9 +188,10 @@ class InferTask(TaskComponent):
             infer_config = InferConfig(**cfg)
         except TypeError as exc:
             raise ComponentError(f'{self.node_id}: infer_config: {exc}') from None
-        rows = InferComponent(
+        rows = Inferencer(
             ModelConfig(model=str(path)), template_config, dataset['config'], infer_config,
-            generation_config, backend=backend, engine_args=None, adapters=adapters,
+            generation_config, reward_config=None, rollout_config=None,
+            distributed_config=None, backend=backend, engine_args=None, adapters=adapters,
             quantize_config=None, max_rows=max_rows, split_dataset_ratio=0.0,
             output_path=output_path, shutdown=True)()
         artifact_out = {'path': output_path, 'format': 'dataset'} if output_path else None
@@ -239,7 +253,6 @@ class HubPushTask(TaskComponent):
     type = 'hub_push'
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        from swift.hub.hub import get_hub
         artifact = inputs.get('model') or {}
         folder = artifact.get('path') if isinstance(artifact, dict) else None
         if not folder:
@@ -261,11 +274,73 @@ class HubPushTask(TaskComponent):
             raise ComponentError(
                 f'{self.node_id}: no push credential: token_env {token_env or "(unset)"} resolves to no token; '
                 'export the named environment variable before pushing')
-        get_hub(use_hf).push_to_hub(
-            repo_id, folder,
+        from twinkle.hub import HubOperation
+
+        # The same channel `swift export --push_to_hub` uses (recipe/export/hub.py): the repo id
+        # prefix selects the hub; the legacy `swift.hub` layer is not imported here.
+        if use_hf and not repo_id.startswith(('hf://', 'ms://')):
+            repo_id = f'hf://{repo_id}'
+        HubOperation.push_to_hub(
+            repo_id,
+            folder,
             commit_message=str(self.params.get('commit_message') or '') or None,
             private=bool(self.params.get('private', True)),
             revision=str(self.params.get('revision', 'main') or 'main'),
             token=token)
         url = f'https://huggingface.co/{repo_id}' if use_hf else f'https://modelscope.cn/models/{repo_id}'
         return {'artifact': {'path': repo_id, 'format': 'publication', 'url': url}}
+
+
+class TemperatureCalibrationTask(TaskComponent):
+    """temperature_calibration: fit the decision head's temperatures on a dataset and write them back.
+
+    The same fitter the recipe's post-training callback runs (``calibrate_temperature``); the
+    eval batches are whole-batch ``forward_only`` reads under the decision task -- readout tasks
+    cannot be split at sample level -- over the dataset's rows encoded with the node's template.
+    Persistence rides the checkpoint that follows this task.
+    """
+
+    type = 'temperature_calibration'
+
+    def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
+        from swift.dev.callback.temperature_calibration import calibrate_temperature
+        from .resources import build_template_from
+
+        model = inputs.get('model')
+        if model is None:
+            raise ComponentError(f'{self.node_id}: temperature_calibration needs a wired model')
+        dataset = inputs.get('data')
+        rows = list((dataset or {}).get('rows') or []) if isinstance(dataset, dict) else []
+        if not rows:
+            raise ComponentError(f'{self.node_id}: temperature_calibration needs a wired dataset with rows')
+        model_kv = dict(self.params.get('model_config') or {})
+        model_kv.setdefault('task_type', 'decision')
+        template = build_template_from(
+            str(self.params.get('tokenizer') or ''), dict(self.params.get('template_config') or {}),
+            self.node_id, model_kv=model_kv, task_type='decision')
+        batch_size = int(self.params.get('batch_size', 8) or 8)
+        batches = [template.encode(row) for row in rows]
+        batches = [batches[i:i + batch_size] for i in range(0, len(batches), batch_size)]
+
+        def eval_batches():
+            try:
+                for batch in batches:
+                    outputs = model.forward_only(inputs=batch, task='decision', compute_loss=False,
+                                                 return_logits=True)
+                    kept = [{k: v for k, v in feat.items() if v is not None} for feat in batch]
+                    inputs_batch = template.finalize_batch(
+                        template.collate_media([template.pop_media(r) for r in kept]))
+                    yield inputs_batch, outputs
+            finally:
+                try:
+                    model.calculate_metric(is_training=False)
+                except NotImplementedError:
+                    pass
+
+        report = calibrate_temperature(
+            model, eval_batches, loss_name=str(self.params.get('loss_name') or 'brier'),
+            min_items=int(self.params.get('min_items', 10) or 10))
+        metric = None
+        if report:
+            metric = {'head_temperature': report.get('head_temperature'), **(report.get('cv') or {})}
+        return {'model': model, 'metric': {'values': metric} if metric else None}

@@ -166,7 +166,7 @@ class SA1BPairedCaptionLoader(DatasetLoader):
     dataset_type = 'sa1b-paired-caption'
     datasets = ['Tongyi-DataEngine/SA1B-Paired-Captions-Images']
     preprocessor = SA1BPairedCaptionPreprocessor
-    tags = ['zh', 'multi-modal', 'vqa']
+    tags = ['zh', 'multi-modal', 'caption']
 
 
 @register_dataset
@@ -174,7 +174,7 @@ class SA1BDenseCaptionLoader(DatasetLoader):
     dataset_type = 'sa1b-dense-caption'
     datasets = ['Tongyi-DataEngine/SA1B-Dense-Caption']
     preprocessor = SA1BDenseCaptionPreprocessor
-    tags = ['zh', 'multi-modal', 'vqa']
+    tags = ['zh', 'multi-modal', 'caption']
     huge_dataset = True
 
 
@@ -905,7 +905,7 @@ class LLaVAPretrainLoader(DatasetLoader):
     ms_revision = 'e3a3f0bfaad05e90e46745152a32bf944e0f4a63'
     preprocessor = LLaVAPretrainPreprocessor
     huge_dataset = True
-    tags = ['chat', 'multi-modal', 'quality']
+    tags = ['caption', 'multi-modal', 'vision', 'quality']
 
 
 class GQAPreprocessor(ArchiveImagePreprocessor):

@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class TemplateConfig:
+class TemplateConfig(Config):
     """Template selection, sequence control, and thinking mode settings."""
 
     template: Optional[str] = None

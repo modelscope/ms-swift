@@ -88,18 +88,6 @@ def remove_response(messages) -> Optional[str]:
     return None
 
 
-def to_device(value: Any, device, non_blocking: bool = False):
-    if isinstance(value, torch.Tensor):
-        return value.to(device=device, non_blocking=non_blocking)
-    if isinstance(value, Mapping):
-        return type(value)((key, to_device(item, device, non_blocking)) for key, item in value.items())
-    if isinstance(value, tuple):
-        return tuple(to_device(item, device, non_blocking) for item in value)
-    if isinstance(value, list):
-        return [to_device(item, device, non_blocking) for item in value]
-    return value
-
-
 def to_float_dtype(value: Any, dtype: torch.dtype):
     if isinstance(value, torch.Tensor):
         return value.to(dtype=dtype) if value.is_floating_point() else value

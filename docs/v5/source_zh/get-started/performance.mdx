@@ -1,0 +1,122 @@
+---
+title: 📊 性能与稳定性
+description: ms-swift v5 的高效 GRPO 训练、122B MoE 多机 LoRA 训练与数值一致性。
+---
+
+从小模型微调到百亿级 MoE 多机训练，ms-swift v5 将高效执行与稳定训练结合：异步采样减少等待，多机训练支持长序列与专家 LoRA，训练结果与 v4 保持一致。以下给出已完成的实测结果；AutoResearch 的研究效率见 [AutoResearch 评测](/zh/webui/benchmarks)。
+
+- **高效 GRPO**：延续 v4 的成熟训练能力，在 35B-A3B GRPO 实测中，v5 异步模式的 **token 吞吐较 v4 server 提升超过 100%**，稳态步时为 **8.07 s**，训练全程稳定。
+- **超大模型训练**：122B-A10B 在 **32 卡上完成 50 次 GRPO 更新**，处理 9,600 条生成序列；训练 reward 从 0.057 升至 0.932，梯度和损失全程平稳。
+- **训练结果一致性**：4B 与 35B SFT 的七组对照中，loss 中位相对偏差 **不超过 1.5%**，终点差 **不超过 4%**。
+
+122B 测试使用 PPU，其余测试使用 NVIDIA H20 96GB。稳态步时统计 optimizer step 之间的实际耗时，不含模型加载与首轮预热；表中 ± 表示标准差。
+
+## GRPO：同步与异步吞吐
+
+Qwen3.5-35B-A3B 采用 FSDP2 + vLLM 分卡部署：2 卡运行 TP2 采样器，2 卡训练。使用 GSM8K、LoRA r8 / α32，每步生成 16 条序列，生成长度上限 2,048 token。
+
+| 形态 | 稳态步时（s/步） | tokens/s | MathAccuracy（训练） |
+|---|---|---|---|
+| v5 ray 同步 | **10.597 ± 2.979** | **319.37** | 0.9208 |
+| v5 ray fully_async | **8.069 ± 0.736** | **329.66** | 0.9542 |
+
+同步与异步均完成 15 次更新，梯度范数全程大于 0。v5 在保持训练稳定的同时，为采样密集型任务提供高效的异步执行方式。
+
+### 异步执行优化
+
+fully_async 让生成与训练重叠，并将样本延迟限制在一个权重版本内。相对 v5 同步配置，异步稳态步时缩短 **23.9%**，trainer 空闲率从 **31.6% 降至 3.3%**，减少了训练等待采样的时间。
+
+## 122B MoE：多机 LoRA GRPO
+
+**Qwen3.5-122B-A10B 在 4 台机器、32 张 PPU 上完成 50 次更新与最终 adapter 保存。** 使用 Megatron 训练、vLLM 采样和同步权重发布，支持长序列、MoE 专家 LoRA、多机训练与 checkpoint 导出。
+
+### 模型与资源配置
+
+| 项目 | 配置 |
+|---|---|
+| 模型 | Qwen3.5-122B-A10B |
+| 硬件 | 4×8 PPU，单卡 **96 GiB** 显存，节点间高速互联 |
+| 训练 | 16 卡，Megatron TP4 / EP8 / PP1 / CP1，DP4 |
+| 采样 | 16 卡，2 个 vLLM TP8 副本，显存使用比例 0.85 |
+| LoRA | r8 / α32 / dropout 0，all-linear，含注意力、共享专家与 MoE 专家；冻结视觉塔 |
+| 数据 | DAPO-Math；每步 24 prompt × 8 generations = 192 条序列 |
+| 长度 | 总长度 9,216，生成上限 8,192，thinking 开启 |
+| 优化 | GRPO，lr 5e-5，bf16、activation recompute、sequence parallel |
+
+50 步处理 **1,200 个 prompt 组、9,600 条生成序列**，合计约 **4,468 万个 prompt + response token**。训练 MathAccuracy reward 从 **0.057 升至 0.932**，峰值 **0.984**。验证了 ms-swift v5 在超大规模训练上具备稳定可靠的 RL 训练能力。
+
+### 数值与执行稳定性
+
+![122B LoRA GRPO 的梯度范数与代理损失，50 次更新](../../assets/grpo-122b-stability.zh.svg)
+
+**50 次更新的损失与梯度全程无 NaN / Inf，采样与奖励计算均正常完成。** 长序列数据并行的 workload_imbalance 均值由分配前的 **1.525 降至 1.00007**，多机 token 工作量接近均衡。数值稳定与负载均衡共同支持大规模训练的连续执行。
+
+### 训练吞吐与模型保存
+
+![122B LoRA GRPO 的逐步耗时与平均生成长度](../../assets/grpo-122b-performance.zh.svg)
+
+| 项目 | 实测值 |
+|---|---|
+| 稳态步时 | **499.3 s/步** |
+| 稳态吞吐 | **54.8 tokens/s/卡** |
+| 完整作业时长 | 约 **7 h 21 min**，含启动与最终保存 |
+| 最终 adapter | **每份约 4.7 GB** |
+
+稳态统计取第 2–49 步，剔除 12 个保存步，共 36 步；吞吐按全部 32 卡计算。训练完成周期性 checkpoint 与最终 adapter 保存，覆盖从多机训练到模型导出的流程。
+
+### 多机部署步骤
+
+1. 按公开 [GRPO 示例](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5/rl/grpo)准备 `grpo-122b.yaml`，设置模型与数据路径，采用上表的 LoRA、长度与并行配置。
+2. 初始化 4 节点 Ray 集群，分配 16 张训练卡与 16 张采样卡，训练使用 Megatron，采样使用 vLLM。
+3. 由 driver 执行 `RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray`，训练结束后导出 adapter。
+
+## SFT 与监督任务性能
+
+v5 ray 在 4B、35B-A3B SFT 与 JEV-9B decision 任务中均完成 30 步训练，覆盖语言模型微调与决策模型训练。
+
+| 任务 | v5 ray 稳态步时 |
+|---|---|
+| 4B SFT，LoRA r8，2 卡 DP | **4.480 ± 0.500 s/步** |
+| 35B-A3B SFT，LoRA r8，2 卡 DP | **6.56 ± 0.57 s/步** |
+| JEV-9B decision | **4.25 ± 0.43 s/步** |
+
+## 训练结果一致性
+
+### SFT 数值一致性
+
+v5 在高效执行的同时保持与 v4 的训练结果对齐。4B 与 35B 各训练 30 步，**七组对照的 loss 中位相对偏差不超过 1.5%，终点差不超过 4%**。
+
+| 模型 | 对比 | 中位偏差 | 最大偏差 | 终点差 |
+|---|---|---|---|---|
+| 4B | v4 vs ray | **1.186%** | 4.003% | **3.877%** |
+| 4B | v4 vs 训练服务（ga16） | **0.959%** | 3.167% | **3.014%** |
+| 4B | ray vs 训练服务（ga16） | **0.516%** | 1.825% | **0.898%** |
+| 4B | ray 同配置复跑 | **0.000%** | 0.000% | **0.000%** |
+| 35B-A3B | v4 vs ray | **1.001%** | 3.416% | **3.416%** |
+| 35B-A3B | v4 vs 训练服务（ga16） | **0.736%** | 3.782% | **2.308%** |
+| 35B-A3B | ray vs 训练服务（ga16） | **1.424%** | 3.344% | **1.071%** |
+
+4B ray 同配置重复运行的 **30 步 loss 完全一致**。ray 与训练服务的对照采用对齐后的有效 batch，支持本地与服务化训练的数值一致性验证。
+
+### GRPO reward 与任务覆盖
+
+v5 的 ray、训练服务与 router replay 运行中，训练 reward 均有提升。以下为各次运行前 5 步与后 5 步的训练 reward 均值。
+
+| 模型 | 形态 | 训练 reward 早 → 晚 |
+|---|---|---|
+| 4B | ray | **0.50 → 0.96** |
+| 4B | 训练服务 | **0.475 → 0.875** |
+| 35B-A3B | ray | **0.5625 → 0.95** |
+| 35B-A3B | 训练服务 | **0.5875 → 0.9875** |
+| 35B-A3B router replay | ray | **0.5875 → 0.975** |
+| 35B-A3B router replay | 训练服务 | **0.625 → 1.0** |
+
+上述六组运行均完成 15 次更新，梯度范数全程有限。JEV-9B decision 的 30 步监督训练 loss 在 ray、训练服务下也下降到接近 0。
+
+## GRPO 使用步骤
+
+1. 从 [在线强化学习](../algorithms/online-rl.mdx)与公开 [examples/v5](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5)选取示例，准备模型和 JSONL 数据；`solution` 字段用于奖励计算。
+2. 使用 ray 分卡部署，按 GPU 数量设置训练与采样资源，运行同步 GRPO。
+3. 启用异步执行时，在训练参数中添加 `--async_mode fully_async --max_staleness 1 --rollout_importance_sampling_mode token_truncate`。
+
+完整参数与部署说明见 [CLI](../interfaces/cli.mdx)和[服务端与客户端](../interfaces/server-client.mdx)。

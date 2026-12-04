@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Union, cast
 import json
 from PIL import Image
 
-from swift.dev.template_contract import ConversationSample, KTOSample, PreferenceSample
+from twinkle.template.contract import ConversationSample, KTOSample, PreferenceSample
 from .runtime import get_logger
 from .utils import Messages, Tool, get_last_user_round, messages_to_history, normalize_messages
 
@@ -19,6 +19,20 @@ def as_media_list(media: Any) -> List[Any]:
     if isinstance(media, tuple):
         return list(media)
     return [media] if media else []
+
+def _lift_leading_systems(messages: Messages) -> Optional[str]:
+    """Pop every LEADING system message and join the blocks into one system string.
+
+    Returns None when the conversation has no leading system (the caller's ``system`` key then
+    wins). A mid-conversation system is left in place: the round contract only admits one at
+    the head, and split_rounds fails loud on anything else.
+    """
+    if not messages or messages[0]["role"] != "system":
+        return None
+    blocks = []
+    while messages and messages[0]["role"] == "system":
+        blocks.append(messages.pop(0)["content"] or "")
+    return "\n\n".join(block for block in blocks if block)
 
 
 @dataclass
@@ -97,10 +111,12 @@ class StdTemplateInputs:
         media_kwargs = StdTemplateInputs.remove_messages_media(messages)
         # the system message rides the same parts folding as every other message (a parts-form
         # system would otherwise reach the renderer as a list), then lifts out as `system`.
-        if messages and messages[0]["role"] == "system":
-            message = messages.pop(0)
-            system = message["content"]
-        else:
+        # ALL leading system blocks fold into one: agents emit several instruction messages
+        # (codex sends two developer items, each mapped to system), and the round contract is
+        # one system at the head -- lifting only the first would leave the second to crash
+        # split_rounds, and dropping it would silently change the trained prompt.
+        system = _lift_leading_systems(messages)
+        if system is None:
             system = inputs.get("system")
         # media arrives either inside the messages or as row columns, never both
         for k in list(media_kwargs.keys()):
@@ -133,29 +149,45 @@ class StdTemplateInputs:
         for message in messages:
             content = message["content"]
             if isinstance(content, str):
-                continue
+                # Native twinkle shape: the placeholder is already in the text and the media rides
+                # per-message keys (images/videos/audios). Lift them so the renderer sees the media
+                # and keeps the placeholder; otherwise the tag is stripped and the image is dropped
+                # (the engine then holds 0 placeholders for N images).
+                for key in ("images", "audios", "videos"):
+                    value = message.get(key)
+                    if value:
+                        res[key].extend(value if isinstance(value, (list, tuple)) else [value])
             elif (isinstance(content, list) and content and isinstance(content[0], int)) or (
                 isinstance(content, dict) and "token_ids" in content
             ):
                 continue
-            # str / token ids pass through above; a multimodal item list is rewritten to text here
-            new_content = ""
-            for item in content:
-                key: str = item["type"]
-                value = item.get(key)
-                if key == "text":
-                    new_content += value
-                    continue
-                # media item (also the *_url form): placeholder stays in text, the ref is lifted
-                if key.endswith("_url"):
-                    key = key[: -len("_url")]
-                new_content += f"<{key}>"
-                if isinstance(value, dict):
-                    value = value["url"]
-                if value:
-                    res[f"{key}s"].append(value)
-            message["content"] = new_content
+            else:
+                # a multimodal item list is rewritten to text here, the refs lifted into res
+                message["content"] = StdTemplateInputs._lift_content_media(content, res)
         return res
+
+    @staticmethod
+    def _lift_content_media(content: list, res: Dict[str, Any]) -> str:
+        new_content = ""
+        for item in content:
+            key: str = item["type"]
+            value = item.get(key)
+            if key == "text":
+                new_content += value
+                continue
+            # media item (also the *_url form): placeholder stays in text, the ref is lifted
+            if key.endswith("_url"):
+                key = key[: -len("_url")]
+            new_content += f"<{key}>"
+            # twinkle's standard block carries the ref under 'url'/'path' rather than the type
+            # key ({"type":"image","url":...}); fall back so the media is lifted, not dropped.
+            if value is None:
+                value = item.get("url") or item.get("path")
+            if isinstance(value, dict):
+                value = value["url"]
+            if value:
+                res[f"{key}s"].append(value)
+        return new_content
 
 
 # TODO: this pair is kept legacy-identical on purpose. Once legacy retires, rename to show the split at a
@@ -216,10 +248,14 @@ class TemplateInputs:
 
     @classmethod
     def from_dict(cls, inputs: Dict[str, Any]) -> "TemplateInputs":
+        return cls(**cls._split_inputs(inputs))
+
+    @staticmethod
+    def _split_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
         inputs = deepcopy(inputs)
 
         has_rejected_messages = inputs.get("rejected_messages") is not None
-        cls._compat_rejected_response(inputs)
+        TemplateInputs._compat_rejected_response(inputs)
         kwargs = {}
         non_chosen_keys = ["rejected", "positive", "negative"]
         for prefix in ["chosen"] + non_chosen_keys:
@@ -241,7 +277,7 @@ class TemplateInputs:
                 if chosen_v is not None and rejected_v is None:
                     rejected[k] = chosen_v
 
-        return cls(**kwargs)
+        return kwargs
 
 
 # A raw row (dict) always encodes as one conversation -- its ``rejected_*`` columns are ignored, as in
@@ -262,11 +298,19 @@ def normalize_sample(sample: SampleInput) -> Union[Dict[str, Any], TemplateInput
 
 
 def preference_sample_from_row(row: Union[Dict[str, Any], TemplateInputs]) -> PreferenceSample:
-    inputs = row if isinstance(row, TemplateInputs) else TemplateInputs.from_dict(row)
-    if inputs.rejected is None:
+    inputs = (
+        {name: asdict(getattr(row, name)) for name in ('chosen', 'rejected') if getattr(row, name) is not None}
+        if isinstance(row, TemplateInputs)
+        else TemplateInputs._split_inputs(row)
+    )
+    if inputs.get('rejected') is None:
         raise ValueError("paired preference data requires a rejected conversation.")
-    chosen = asdict(inputs.chosen)
-    rejected = asdict(inputs.rejected)
+    chosen = inputs['chosen']
+    rejected = inputs['rejected']
+    chosen = {**(chosen.get('extra_kwargs') or {}), **chosen}
+    rejected = {**(rejected.get('extra_kwargs') or {}), **rejected}
+    chosen.pop('extra_kwargs', None)
+    rejected.pop('extra_kwargs', None)
     margin = chosen.pop("margin", None)
     rejected.pop("margin", None)
     return PreferenceSample(
@@ -277,10 +321,19 @@ def preference_sample_from_row(row: Union[Dict[str, Any], TemplateInputs]) -> Pr
 
 
 def kto_sample_from_row(row: Union[Dict[str, Any], TemplateInputs]) -> KTOSample:
-    inputs = row if isinstance(row, TemplateInputs) else TemplateInputs.from_dict(row)
-    if inputs.chosen.label is None:
+    inputs = (
+        {name: asdict(getattr(row, name)) for name in ('chosen', 'rejected') if getattr(row, name) is not None}
+        if isinstance(row, TemplateInputs)
+        else TemplateInputs._split_inputs(row)
+    )
+    conversation = inputs['chosen']
+    if conversation.get('label') is None:
         raise ValueError("KTO data requires a boolean label.")
-    conversation = asdict(inputs.chosen)
+    conversation = {**(conversation.get('extra_kwargs') or {}), **conversation}
+    conversation.pop('extra_kwargs', None)
     label = bool(conversation.pop("label"))
-    rejected = asdict(inputs.rejected) if inputs.rejected is not None else None
+    rejected = inputs.get('rejected')
+    if rejected is not None:
+        rejected = {**(rejected.get('extra_kwargs') or {}), **rejected}
+        rejected.pop('extra_kwargs', None)
     return KTOSample(conversation=cast(ConversationSample, conversation), label=label, rejected=rejected)

@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class RolloutConfig:
+class RolloutConfig(Config):
     """Rollout/inference engine configuration, scheduling, and weight synchronization."""
 
     # === vLLM Engine Parameters ===
@@ -74,8 +76,13 @@ class RolloutConfig:
     # disaggregated/server) and a vllm rollout sampler; the sync stays `sync_weights`, so the
     # training loop itself is unchanged.
     weight_sync_backend: Literal['full', 'delta_sharded'] = 'full'
+    # Bound in seconds on every weight-sync call (weights, warm-up, close), so a peer stuck inside
+    # a collective fails the call instead of blocking the driver forever. None takes each backend's
+    # own default (full: one hour; delta_sharded: 300 s). Raise it for a multi-terabyte weight set
+    # on a slow link.
+    weight_sync_timeout: Optional[int] = None
     # One weight publication every K recorded steps; 1 = every step (historical cadence), K > 1
-    # publishes sparsely (verl's trigger_parameter_sync_step). Inert on the sync fallback.
+    # publishes sparsely. Inert on the sync fallback.
     parameter_sync_step: int = 1
     # Colocate vLLM sleep, same meaning as swift v4. 0 leaves the engine resident, 1 offloads
     # its weights and discards the KV cache, 2 discards both. Ignored when the sampler is not
@@ -133,6 +140,9 @@ class RolloutConfig:
     # OpenEnv environment package name for sandbox_kind='openenv'/'openenv_client'
     # (e.g. 'coding_env' for OpenEnv's code environments: pip install openenv-<name>).
     sandbox_env_name: Optional[str] = None
+    # Constructor kwargs for the OpenEnv environment class (e.g. '{"game_name": "blackjack"}'
+    # for openspiel_env, whose default game is 'catch'). None builds the package's default env.
+    sandbox_env_kwargs: Optional[Dict[str, Any]] = None
     # AgentENV template name/ID; None builds a local LocalEnv.
     sandbox_template: Optional[str] = None
     # Directory holding the LocalEnv sessions' workspaces; None uses a temp dir.

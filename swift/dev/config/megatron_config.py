@@ -2,9 +2,11 @@
 from dataclasses import dataclass
 from typing import Any, Dict, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class MegatronConfig:
+class MegatronConfig(Config):
     """Megatron engine knobs: kernel fusions, attention implementation, process initialisation.
 
     Parallel sizes are DistributedConfig's and MoE routing is MoEConfig's; defaults match Megatron.

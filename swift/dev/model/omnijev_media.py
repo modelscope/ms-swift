@@ -229,7 +229,7 @@ def _as_pil(img) -> "Image.Image":
         return img
     if isinstance(img, dict) and "bytes" in img:
         img = img["bytes"] or img["path"]
-    from swift.template.vision_utils import load_image
+    from swift.dev.template.media import load_image
 
     return load_image(img)
 

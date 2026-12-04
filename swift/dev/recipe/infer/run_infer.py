@@ -1,8 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The infer entry point: plugin load, adapter resolution, optional merge-lora, then the component.
+# The infer entry point: plugin load, adapter resolution, optional merge-lora, then the Inferencer.
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
+from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -44,11 +45,11 @@ def run_infer(
     output_path: Optional[str] = None,
     _shutdown: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Infer over a dataset: plugin load, adapter resolution, then the InferComponent.
+    """Infer over a dataset: plugin load, adapter resolution, then the Inferencer.
 
     The generative path -- sample a candidate group per prompt, optionally score it, then shape
     the rows -- is driven by ``num_return_sequences``, the reward funcs and ``output_format``
-    ('all' the whole group, 'dpo' best-of-n pairs, 'grpo' the scored group). A pooling
+    ('all' the whole group, 'dpo' best-of-n pairs). A pooling
     ``task_type`` or ``generative_reranker`` instead runs a forward pass, one value per row.
     """
     from swift.dev.utils.plugin import PluginRegistry
@@ -63,11 +64,11 @@ def run_infer(
         # runs before either path initializes.
         model_config, adapters = _merge_adapters(model_config, template_config, adapters)
 
-    # One component serves every task type: InferComponent splits the sampling task from the
+    # One Inferencer serves every task type: it splits the sampling task from the
     # forward-pass task inside its own __call__, so no per-task entry point is needed here.
-    from swift.dev.components.infer import InferComponent
+    from swift.dev.recipe.infer.inferencer import Inferencer
 
-    return InferComponent(
+    return Inferencer(
         model_config,
         template_config,
         dataset_config,
@@ -89,7 +90,7 @@ def run_infer(
 def _resolve_adapters(adapters: Optional[List[str]], tuner_config: Optional[TunerConfig]) -> Optional[List[str]]:
     if adapters:
         return list(adapters)
-    if tuner_config is not None and getattr(tuner_config, 'adapters', None):
+    if has_adapter(tuner_config) and getattr(tuner_config, 'adapters', None):
         return list(tuner_config.adapters)
     return None
 

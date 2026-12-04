@@ -350,7 +350,7 @@ def resolve_scheduler(swift_name: str):
     if name is None:
         return None
     # Imported lazily so this module stays cheap for callers that only need name lookups.
-    from swift.dev.builders import scheduler
+    from swift.dev.builder import scheduler
     return getattr(scheduler, name, name)
 
 
@@ -388,6 +388,19 @@ def resolve_megatron_decay_style(swift_name: str) -> str:
             other_backend='Transformers',
             other_supported=_SCHED_NAME_MAP)
     return _MEGATRON_DECAY_STYLE_MAP[key]
+
+
+def mixed_precision_for(torch_dtype: Optional[str]) -> str:
+    """torch_dtype -> twinkle's mixed_precision mode. Shared by both backends so they cannot drift.
+
+    float32 -> 'no' is a DELIBERATE divergence: legacy sets fp16=True for a float32 run, so "full
+    precision" there still autocasts to fp16; dev takes float32 at face value instead.
+    """
+    if torch_dtype == "float32":
+        return "no"
+    if torch_dtype == "float16":
+        return "fp16"
+    return "bf16"
 
 
 def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Optional[str] = None):

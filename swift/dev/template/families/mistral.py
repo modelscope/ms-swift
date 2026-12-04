@@ -3,7 +3,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
@@ -41,10 +41,16 @@ mistral_2501_system = (
 @dataclass
 class Mistral3TemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=lambda: ["<s>"])
-    prompt: Prompt = field(default_factory=lambda: ["[INST]{{QUERY}}[/INST]"])
+    # Each chat marker is its own piece, so it can be emitted as its token id (``wire_tokens``).
+    prompt: Prompt = field(default_factory=lambda: ["[INST]", "{{QUERY}}", "[/INST]"])
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ["</s>"])
     suffix: Prompt = field(default_factory=lambda: ["</s>"])
-    system_prefix: Optional[Prompt] = field(default_factory=lambda: ["<s>[SYSTEM_PROMPT]{{SYSTEM}}[/SYSTEM_PROMPT]"])
+    system_prefix: Optional[Prompt] = field(
+        default_factory=lambda: ["<s>", "[SYSTEM_PROMPT]", "{{SYSTEM}}", "[/SYSTEM_PROMPT]"]
+    )
+    # Annotated on purpose: an unannotated override in a dataclass is not a field, and the generated
+    # __init__ then assigns the inherited default over it on every instance.
+    wire_tokens: Tuple[str, ...] = ("<s>", "</s>", "[SYSTEM_PROMPT]", "[/SYSTEM_PROMPT]", "[INST]", "[/INST]")
 
 
 register_template(Mistral3TemplateMeta(LLMTemplateType.mistral_2501, default_system=mistral_2501_system))
@@ -85,7 +91,10 @@ class Mistral2503Template(Template):
                 replace_tokens = [item for sublist in replace_tokens for item in sublist]
                 replace_tokens[-1] = processor.image_end_token
                 replace_str = "".join(replace_tokens)
-                return processor.encode(replace_str, add_special_tokens=False)
+                # The image markers are special tokens in the tokenizer vocab; the HF processor
+                # (PixtralProcessor) exposes no ``encode`` on transformers 5.x, so encode via the
+                # tokenizer the ProcessorMixin unwraps (each marker maps to a single id).
+                return self.tokenizer.encode(replace_str, add_special_tokens=False)
 
             encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
                 input_ids, labels, loss_scale, idx_list, _get_new_tokens
@@ -200,7 +209,11 @@ class Mistral2512Template(Mistral2506Template):
 
 register_template(
     Mistral3TemplateMeta(
-        MLLMTemplateType.mistral_2512, default_system=None, template_cls=Mistral2512Template, agent_template="mistral"
+        MLLMTemplateType.mistral_2512,
+        default_system=None,
+        template_cls=Mistral2512Template,
+        agent_template="mistral",
+        tools_after_system=True,
     )
 )
 
@@ -211,7 +224,10 @@ class Mistral2512ThinkingTemplate(Mistral2506Template):
         file_path = os.path.join(model_dir, "SYSTEM_PROMPT.txt")
         with open(file_path, "r", encoding="utf-8") as file:
             system_prompt = file.read()
-        return system_prompt
+        # The official template fills the date placeholders; the raw file renders a literal `{today}`.
+        today = datetime.today().strftime("%Y-%m-%d")
+        yesterday = (datetime.today() - timedelta(days=1)).strftime("%Y-%m-%d")
+        return system_prompt.format(today=today, yesterday=yesterday)
 
 
 register_template(
@@ -220,5 +236,6 @@ register_template(
         default_system=None,
         template_cls=Mistral2512ThinkingTemplate,
         agent_template="mistral",
+        tools_after_system=True,
     )
 )

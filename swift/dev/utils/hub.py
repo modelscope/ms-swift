@@ -146,6 +146,154 @@ def _offline_cache_error(describe: str, exc: BaseException) -> Exception:
         f'or point --dataset at the local directory/file that already holds it.')
 
 
+def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
+    """Resolve a modelscope-built cache whose config dir is a *hashed config id*, not the config name.
+
+    modelscope builds datasets with explicit ``data_files``, so ``BuilderConfig.create_config_id``
+    names the cache dir ``<config_name>-<hash>`` while the ``dataset_info.json`` inside records the
+    plain ``config_name``. The offline cache reader
+    (``datasets.packaged_modules.cache.cache._find_hash_in_cache``) only accepts such dirs when the
+    reload passes the same ``config_kwargs`` -- which a plain ``name='default'`` reload never does --
+    so a fully-built cache is reported as missing ("Couldn't find cache ... Available configs ...").
+
+    Returns ``(config_dir_name, version, hash)`` for the most recent matching build, or ``None`` when a
+    *complete* plain-name build already exists (the upstream reader handles it -- behaviour unchanged)
+    or nothing matches. Several builds sharing one config_name resolve to the newest, as upstream does.
+    """
+    import glob
+    from pathlib import Path
+
+    import json
+    from datasets.naming import camelcase_to_snakecase
+    from modelscope.utils.config_ds import MS_DATASETS_CACHE
+    parts = dataset_id.split('/')
+    parts[-1] = camelcase_to_snakecase(parts[-1])
+    root = os.path.join(MS_DATASETS_CACHE, '___'.join(parts))
+    wanted = subset_name or 'default'
+    plain_dir = os.path.join(root, wanted)
+    # A plain-name dir only means "upstream can serve it" when it holds a *complete* build
+    # (dataset_info.json under <version>/<hash>). A half-built residue left by a failed load
+    # (arrow shards but no dataset_info.json) must not block the hashed-config rescue.
+    if os.path.isdir(plain_dir) and glob.glob(os.path.join(plain_dir, '*', '*', 'dataset_info.json')):
+        return None
+    candidates = {}
+    for info_path in glob.glob(os.path.join(root, '*', '*', '*', 'dataset_info.json')):
+        leaf = Path(info_path).parent  # .../<config_dir>/<version>/<hash>
+        try:
+            with open(info_path, encoding='utf-8') as f:
+                config_name = json.load(f).get('config_name')
+        except (OSError, ValueError):
+            continue
+        if config_name == wanted:
+            candidates.setdefault(leaf.parent.parent.name, []).append(leaf)
+    if not candidates:
+        return None
+    # Several builds may share one config_name (modelscope hashes the data_files, so re-caching the same
+    # subset under different slices yields sibling dirs). Upstream's own reader resolves this by taking
+    # the most recent build and warning which one it chose; mirror that rather than refusing, so a warm
+    # cache stays loadable. Ambiguity across *different* config names is still upstream's error to raise.
+    all_leaves = [(name, leaf) for name, leaves in candidates.items() for leaf in leaves]
+    config_dir_name, latest = max(all_leaves, key=lambda item: item[1].stat().st_mtime)
+    if len(all_leaves) > 1:
+        logger.warning(f'{dataset_id}:{wanted} has {len(all_leaves)} cached builds '
+                       f'({sorted(candidates)}); using the most recent, {config_dir_name}.')
+    return config_dir_name, latest.parent.name, latest.name
+
+
+def _is_cache_miss(exc: BaseException) -> bool:
+    """Whether a failed reload means "the cache is there, this reload cannot name it".
+
+    datasets' Cache reader answers a plain-name reload of a hashed build in one of two ways: it
+    filters every candidate out (``ValueError: Couldn't find cache for ...``), or, when a half-built
+    plain-name residue sits beside the complete hashed build, it opens the residue's missing
+    ``dataset_info.json`` first and raises ``FileNotFoundError``. Both are the same cache miss. Any
+    other missing file is a real error and is never read as one.
+    """
+    if isinstance(exc, ValueError):
+        return str(exc).startswith("Couldn't find cache for")
+    return (isinstance(exc, FileNotFoundError)
+            and os.path.basename(getattr(exc, 'filename', '') or '') == 'dataset_info.json')
+
+
+def _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, exc):
+    """Read a fully-built modelscope cache that datasets' Cache reader rejects (hashed config id).
+
+    Guarded: only the upstream cache-miss errors (``_is_cache_miss``), only ``reuse_dataset_if_exists``.
+    When several hashed builds share one config name, the most recent build is used and a warning
+    names the chosen one -- mirroring upstream's own "get most recent" rule in
+    ``datasets.packaged_modules.cache.cache._find_hash_in_cache`` (see ``_resolve_hashed_cache_config``).
+    Returns ``None`` when not applicable so the caller re-raises the original error untouched.
+    """
+    if download_mode != 'reuse_dataset_if_exists' or not _is_cache_miss(exc):
+        return None
+    resolved = _resolve_hashed_cache_config(dataset_id, subset_name)
+    if resolved is None:
+        return None
+    config_dir_name, version, cache_hash = resolved
+    from datasets.naming import camelcase_to_snakecase
+    from datasets.packaged_modules.cache.cache import Cache
+    from modelscope.utils.config_ds import MS_DATASETS_CACHE
+    logger.warning(f'Loading {dataset_id}:{subset_name} from hashed cache config '
+                   f'{config_dir_name}/{version}/{cache_hash}.')
+    builder = Cache(
+        cache_dir=MS_DATASETS_CACHE,
+        dataset_name=camelcase_to_snakecase(dataset_id.split('/')[-1]),
+        repo_id=dataset_id,
+        config_name=config_dir_name,
+        version=version,
+        hash=cache_hash)
+    builder.download_and_prepare()
+    return builder.as_streaming_dataset(split=split) if streaming else builder.as_dataset(split=split)
+
+
+def _ms_offline_load(dataset_id, subset_name, split, streaming, revision, download_mode, load_kwargs):
+    """The ModelScope offline load: ``MsDataset.load`` first, plain ``datasets`` factory second.
+
+    ``MsDataset.load`` serves its OWN cache offline (modelscope >= 1.29 falls back to the built
+    dataset under MS_DATASETS_CACHE when the hub is unreachable), and it is the only reader that
+    understands modelscope's builder-script datasets: datasets >= 4 dropped dataset-script support,
+    so a plain datasets.load_dataset against the cache treats a cached builder dataset (e.g.
+    speech_asr) as an unknown hub id and fails. Keep the datasets factory as the secondary path for
+    caches it can serve (parquet/json builds). Both legs delegate to datasets' Cache builder, whose
+    ``_find_hash_in_cache`` rejects modelscope's hashed config dirs on a plain-name reload; the
+    guarded ``_load_hashed_cache_fallback`` rescues exactly that case for either leg.
+    """
+    from modelscope import MsDataset
+    try:
+        with _ms_logger_context(logging.ERROR):
+            return MsDataset.load(
+                dataset_id,
+                subset_name=subset_name,
+                split=split,
+                version=revision,
+                download_mode=download_mode,
+                use_streaming=streaming,
+                **load_kwargs,
+            )
+    except Exception as ms_exc:
+        rescued = _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, ms_exc)
+        if rescued is not None:
+            return rescued
+        if not _is_network_error(ms_exc):
+            raise
+        from datasets import load_dataset
+        from modelscope.utils.config_ds import MS_DATASETS_CACHE
+        try:
+            return load_dataset(
+                dataset_id,
+                name=subset_name,
+                split=split,
+                streaming=streaming,
+                cache_dir=MS_DATASETS_CACHE,
+                **load_kwargs,
+            )
+        except Exception as ds_exc:
+            rescued = _load_hashed_cache_fallback(dataset_id, subset_name, split, streaming, download_mode, ds_exc)
+            if rescued is not None:
+                return rescued
+            raise
+
+
 def _load_with_cache_fallback(online_fn, offline_fn, *, describe: str):
     """Run a hub dataset load, transparently falling back to the local cache when the network is down.
 
@@ -154,14 +302,11 @@ def _load_with_cache_fallback(online_fn, offline_fn, *, describe: str):
 
     * ``online_fn`` -- the normal hub load (``MsDataset.load`` on ModelScope, ``datasets.load_dataset``
       on HuggingFace);
-    * ``offline_fn`` -- loads straight from the local cache through ``datasets.load_dataset(...,
-      cache_dir=<hub cache>)`` under the forced-offline mode this wrapper sets, which routes to
-      datasets' ``CachedDatasetModuleFactory``. On ModelScope it deliberately does *not* re-invoke
-      ``MsDataset.load``: that loader resolves the repo over the network first (``get_repo_info``) and
-      so never reaches modelscope's own cache fallback when offline. Going through ``datasets`` against
-      ``MS_DATASETS_CACHE`` reproduces exactly the ``CachedDatasetModuleFactory(path,
-      cache_dir=MS_DATASETS_CACHE)`` modelscope would have fallen back to, minus the unreachable
-      network prelude.
+    * ``offline_fn`` -- loads straight from the local cache under the forced-offline mode this wrapper
+      sets. On ModelScope it re-invokes ``MsDataset.load`` (modelscope falls back to its own built
+      cache offline, and it is the only reader that understands modelscope builder-script datasets
+      on datasets >= 4, which dropped dataset-script support), with the plain ``datasets`` factory
+      against ``MS_DATASETS_CACHE`` as the secondary path for parquet/json builds.
 
     Policy:
 
@@ -252,22 +397,7 @@ class MSHub:
                 )
 
         def offline_fn():
-            # MsDataset.load cannot be reused offline: it resolves the repo over the network first and
-            # never reaches modelscope's cache fallback. Load through datasets against the ModelScope
-            # dataset cache instead -- the same CachedDatasetModuleFactory(path, MS_DATASETS_CACHE) that
-            # modelscope's loader falls back to, just without the unreachable network prelude. revision
-            # and download_mode are dropped: the cache scan ignores them, and only an already-cached
-            # build can be served offline.
-            from datasets import load_dataset
-            from modelscope.utils.config_ds import MS_DATASETS_CACHE
-            return load_dataset(
-                dataset_id,
-                name=subset_name,
-                split=split,
-                streaming=streaming,
-                cache_dir=MS_DATASETS_CACHE,
-                **load_kwargs,
-            )
+            return _ms_offline_load(dataset_id, subset_name, split, streaming, revision, download_mode, load_kwargs)
 
         return _load_with_cache_fallback(
             online_fn, offline_fn, describe=f'ms://{dataset_id}:{subset_name}#{split}')
@@ -362,6 +492,18 @@ def get_hub(use_hf: Optional[bool] = None):
     return {True: HFHub, False: MSHub}[use_hf]
 
 
+def split_hub_scheme(value: str) -> tuple:
+    """``hf://id`` / ``ms://id`` -> ``(use_hf, id)``; any other value -> ``(None, value)``.
+
+    The scheme is the explicit hub choice for a model / adapter id, the same ``--dataset`` accepts.
+    The returned bare id is what family matching and the hub download take; nothing else changes.
+    """
+    for scheme, use_hf in (('hf://', True), ('ms://', False)):
+        if value.startswith(scheme) and len(value) > len(scheme):
+            return use_hf, value[len(scheme):]
+    return None, value
+
+
 def safe_snapshot_download(model_id_or_path: str,
                            revision: Optional[str] = None,
                            download_model: bool = True,
@@ -392,6 +534,12 @@ def safe_snapshot_download(model_id_or_path: str,
         ValueError: an absolute path (``/...``) that does not exist.
     """
     from twinkle.utils import processing_lock
+    from twinkle.utils.storage import is_remote_url, to_local
+
+    if is_remote_url(model_id_or_path):
+        # An oss:// / s3:// model dir is no hub id (its ':' would split as a subfolder):
+        # materialize it into the local cache, which every model consumer then reads.
+        return to_local(model_id_or_path)
     if check_local:
         model_suffix = model_id_or_path.rsplit('/', 1)[-1]
         if os.path.exists(model_suffix):

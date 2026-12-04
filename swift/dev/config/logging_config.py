@@ -2,9 +2,11 @@
 from dataclasses import dataclass, field
 from typing import List, Literal, Optional
 
+from .base import Config
+
 
 @dataclass
-class LoggingConfig:
+class LoggingConfig(Config):
     """SwanLab, TensorBoard, and general logging settings."""
 
     # === SwanLab ===

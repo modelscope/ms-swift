@@ -13,6 +13,7 @@ from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args, to_float_dtype
 from ..utils import Context, findall
 from .qwen import QwenTemplateMeta
+from .utils import ChatmlTemplateMeta
 
 
 class GOTImageEvalProcessor:
@@ -57,14 +58,14 @@ class GOT_OCR2Template(Template):
         for i, image in enumerate(images):
             images[i] = image_processor_high(image)[None].to(self.model_info.torch_dtype)
         if images:
-            encoded["images"] = images
+            encoded['pixel_values'] = images
         return encoded
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
-        images = self.gather_list(batch, "images")
+        images = self.gather_list(batch, 'pixel_values')
         res = super()._data_collator_mm_data(batch)
         if images:
-            res["images"] = images
+            res['images'] = images
         return res
 
 
@@ -89,23 +90,14 @@ class GOT_OCR2HfTemplate(Template):
         assert media_type == "image"
         return ["<img>" + "<imgpad>" * 256 + "</img>\n"]
 
-    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:  # 暂时照抄上面
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        images = inputs.images
-        if images:
-            encoded["images"] = images
+        if inputs.images:
+            image_inputs = dict(self.processor(inputs.images, return_tensors='pt'))
+            image_inputs.pop('input_ids', None)
+            image_inputs.pop('attention_mask', None)
+            encoded.update(image_inputs)
         return encoded
-
-    def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
-        res = super()._data_collator_mm_data(batch)
-        images = self.gather_list(batch, "images")
-        if not images:
-            return res
-        image_inputs = self.processor(images, return_tensors="pt")
-        image_inputs.pop("input_ids", None)
-        image_inputs.pop("attention_mask", None)
-        res.update(dict(image_inputs))
-        return res
 
 
 register_template(
@@ -294,14 +286,12 @@ class StepAudio2MiniTemplate(Template):
 
 
 register_template(
-    TemplateMeta(
+    ChatmlTemplateMeta(
         MLLMTemplateType.step_audio2_mini,
         template_cls=StepAudio2MiniTemplate,
-        prefix=[],
-        prompt=["<|BOT|>human\n{{QUERY}}<|EOT|><|BOT|>assistant\n"],
-        system_prefix=["<|BOT|>system\n{{SYSTEM}}<|EOT|>"],
-        chat_sep=["<|EOT|>"],
-        suffix=["<|EOT|>"],
+        # The shipped tokenizer_config.json jinja is chatml with a default system block,
+        # not the <|BOT|> form (official-jinja parity).
+        default_system="You are a helpful assistant.",
     )
 )
 
@@ -309,9 +299,14 @@ register_template(
     TemplateMeta(
         MLLMTemplateType.step_audio,
         template_cls=StepAudioTemplate,
-        prefix=["<s>"],
-        prompt=["<|BOT|>human\n{{QUERY}}<|EOT|><|BOT|>assistant\n"],
-        system_prefix=["<s><|BOT|>system\n{{SYSTEM}}<|EOT|>"],
+        # The official jinja spells out no bos, injects a default system when the conversation
+        # has none, and renders consecutive user messages as separate turns (opener once per
+        # round, hence response_opener split out of the prompt).
+        prefix=[],
+        prompt=["<|BOT|>human\n{{QUERY}}<|EOT|>"],
+        response_opener=["<|BOT|>assistant\n"],
+        system_prefix=["<|BOT|>system\n{{SYSTEM}}<|EOT|>"],
+        default_system="You are a helpful assistant.",
         chat_sep=["<|EOT|>"],
         suffix=["<|EOT|>"],
     )
@@ -372,11 +367,11 @@ class Step3VLTemplate(Template):
             input_ids, labels, loss_scale = self._extend_tokens(
                 input_ids, labels, loss_scale, idx_list, _get_new_tokens
             )
+            encoded.update(image_inputs)
 
         encoded["input_ids"] = input_ids
         encoded["labels"] = labels
         encoded["loss_scale"] = loss_scale
-        encoded.update(image_inputs)
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -433,5 +428,7 @@ register_template(
         default_system=None,
         is_thinking=True,
         thinking_prefix="<think>\n",
+        default_enable_thinking=True,
+        force_thinking=True,
     )
 )

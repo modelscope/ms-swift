@@ -1,23 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Backend-agnostic scoring pieces: the privileged teacher view, reward folds, calibration scores.
+# Backend-agnostic scoring pieces: the privileged teacher view, reward folds, calibration scores,
+# response-token score rows.
 from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Sequence
 
+import numpy as np
 import torch
 
 from twinkle.processor import PrivilegedView, encode_privileged_feature, encode_privileged_view
-
-
-def collect(result: Any) -> Any:
-    """Resolve a maybe-lazy remote result to its value.
-
-    A method declared ``lazy_collect=True`` returns a pending handle under ray (``.result()``
-    materialises it, raising the worker's exception here) and the plain value when it ran in this
-    process. Callers that consume the VALUE, or need a worker-side failure to fail THIS step, route
-    through here so they are correct under both.
-    """
-    return result.result() if hasattr(result, 'result') else result
+from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
+from twinkle.processor.trajectory import response_positions
 
 
 def copy_inputs(features: Sequence[Any]) -> List[Any]:
@@ -26,6 +19,29 @@ def copy_inputs(features: Sequence[Any]) -> List[Any]:
     Remotely the copies are of references, so the cost is small.
     """
     return [copy.deepcopy(feature) for feature in features]
+
+
+def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
+    """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
+
+    ``forward_only`` returns full-sequence, right-padded logps in submission order, so each
+    feature's trainable (response) tokens sit at ``response_positions`` and right-padding never
+    shifts them; summing the row there gives ``log pi(y|x)`` for that completion (the same frame
+    the loss mask uses). Shared by the KTO recipe encoder and the webui KL stage.
+    """
+    # forward_only hands back a LazyCollect Future; materialise it before tensor conversion.
+    # torch.as_tensor treats an un-materialised Future as a nested sequence and recurses into
+    # its 0-d scalar leaves, where len() raises (the KTO z_KL crash).
+    logps = collect(logps)
+    values = torch.as_tensor(logps).detach().float()
+    if values.dim() == 1:
+        values = values.unsqueeze(0)
+    seq = []
+    for row, feature in zip(values, features):
+        positions = response_positions(feature)
+        row = row.reshape(-1)
+        seq.append(row[positions].sum() if positions else row.new_zeros(()))
+    return torch.stack(seq)
 
 
 def build_reward_weights(reward_weights: Optional[Sequence[float]], n_funcs: int) -> torch.Tensor:
@@ -110,8 +126,6 @@ def nll_score(logits: "torch.Tensor", target: "torch.Tensor", mask: "torch.Tenso
 
 def ece_score(confidences: List[float], correct: List[bool], n_bins: int = 15) -> float:
     """Expected Calibration Error via uniform binning on [0, 1] (lower is better; ~0 = calibrated)."""
-    import numpy as np
-
     if not confidences:
         return 0.0
     conf = np.asarray(confidences, dtype=np.float64)
@@ -126,3 +140,66 @@ def ece_score(confidences: List[float], correct: List[bool], n_bins: int = 15) -
         if cnt > 0:
             ece += (cnt / n) * abs(float(conf[m].mean()) - float(corr[m].mean()))
     return float(ece)
+
+
+def _row_scores(row: torch.Tensor, positions: List[int], feature: Dict[str, Any]) -> List[float]:
+    """One feature's response-token scores from its (possibly right-padded) full-sequence row.
+
+    A response-only row already holds exactly ``len(positions)`` values and is returned as-is; a
+    full-sequence row is indexed at the feature's own response positions. A row shorter than the
+    feature cannot be aligned and raises rather than silently mis-scoring.
+    """
+    if row.numel() == len(positions):
+        return row.tolist()
+    labels = feature.get('labels')
+    feature_length = len(labels) if labels is not None else 0
+    if row.numel() < feature_length:
+        raise RuntimeError(f'forward returned {row.numel()} values for a {feature_length}-token feature; '
+                           'response-token alignment is impossible.')
+    if (positions and positions[-1] - positions[0] + 1 == len(positions)
+            and bool(np.all(np.diff(positions) == 1))):
+        return row.narrow(0, positions[0], len(positions)).tolist()
+    return row[positions].tolist()
+
+
+def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
+                          *, output_key: str = 'logps') -> List[List[float]]:
+    """Align one whole-batch forward return to one response-token score row per feature.
+
+    ``outputs`` is the forward's return (a pending handle is resolved here) -- a dict whose
+    ``output_key`` channel (``'logps'`` for a causal scorer, ``'logits'`` / ``'values'`` for a value
+    head) may contain a batch tensor or variable-length microbatches, including their JSON form.
+    Full-sequence, right-padded rows are indexed at each feature's response positions. A forward
+    that already declared ``output_frame='response'`` returns the finished rows, which are passed
+    through without reading a single feature.
+    """
+    outputs = collect(outputs)
+    values = outputs.get(output_key) if isinstance(outputs, dict) else outputs
+    # The channel itself may be a stashed pending handle (e.g. the distill teacher's
+    # stash=('teacher_logps',...)); materialise it before the tensor conversion below, which would
+    # otherwise probe len() on the remote collected value (the LazyCollect 0-d tensor TypeError).
+    values = collect(values)
+    if values is None:
+        raise RuntimeError(f'the forward returned no {output_key!r} channel.')
+    frames = outputs.get('field_frames') if isinstance(outputs, dict) else None
+    if isinstance(frames, dict) and frames.get(output_key) == 'response':
+        # The scoring ranks projected every row onto its own response positions, so these rows ARE
+        # the per-feature scores. Nothing here opens a feature: under ray the features are references.
+        rows = [collect(row) for row in values]
+        if len(rows) != len(features):
+            raise RuntimeError(f'forward returned {len(rows)} rows for {len(features)} features; '
+                               'per-row alignment is impossible.')
+        return [[float(value) for value in row] for row in rows]
+    if not (isinstance(values, (list, tuple)) and values
+            and isinstance(values[0], (list, tuple, np.ndarray, torch.Tensor))):
+        values = [values]
+    rows = []
+    for batch in values:
+        batch = collect(batch)
+        batch = torch.as_tensor(batch).detach().float().cpu()
+        rows.extend(batch.unbind(0) if batch.dim() > 1 else [batch])
+    if len(rows) != len(features):
+        raise RuntimeError(f'forward returned {len(rows)} rows for {len(features)} features; '
+                           'per-row alignment is impossible.')
+    return [_row_scores(row.reshape(-1), response_positions(feature), feature)
+            for row, feature in zip(rows, features, strict=True)]

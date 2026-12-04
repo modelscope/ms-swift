@@ -11,8 +11,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, Union, get_
 from transformers import HfArgumentParser
 
 from swift.dev.utils.logger import get_logger
+from swift.dev.utils.storage import is_remote_url
 
 from .legacy_coverage import LEGACY_ALIASES
+from swift.dev.config.adapter_config import has_adapter
 from swift.dev.config.checkpoint_config import (
     CHECKPOINT_DATA_FIELDS as _CHECKPOINT_DATA_FIELDS,
     CHECKPOINT_FORCE_LOAD_FIELDS as _CHECKPOINT_FORCE_LOAD_FIELDS,
@@ -45,6 +47,12 @@ def _patch_type_hints():
             # layer parses, so argparse collects strings; the dataclass field keeps Any.
             if v is Any:
                 hints[k] = str
+                continue
+            # Optional[Any] (Union[Any, None]) carries the same string spec; the bare-Any branch
+            # above does not cover the Optional wrapper, which would otherwise reach argparse as
+            # type=Any and reject the spec ("invalid Any value").
+            if get_origin(v) is Union and set(get_args(v)) == {Any, type(None)}:
+                hints[k] = Optional[str]
                 continue
             if get_origin(v) is list and get_args(v) == (Any, ):
                 hints[k] = List[str]
@@ -172,7 +180,7 @@ def flag_names(argv: Sequence[str]) -> set:
 def select_tuner(tuner):
     """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter; GaLore
     is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept."""
-    if tuner.tuner == 'full':
+    if not has_adapter(tuner):
         return None
     return tuner
 
@@ -391,19 +399,32 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
                        or getattr(configs.get('distributed_config'), 'mode', None) == 'remote')
     for owner, key, source, downloadable, revision in candidates:
         resolved = source
-        args_path = os.path.join(resolved, 'args.json')
+        if is_remote_url(resolved):
+            # An object-store checkpoint: probe only its args.json (a single small object),
+            # never a snapshot download; a missing object just moves on to the next candidate.
+            from swift.dev.utils.storage import Storage
+
+            args_object = f'{resolved.rstrip("/")}/args.json'
+            if Storage.from_url(resolved).exists(args_object):
+                return Storage.from_url(resolved).download_file(args_object)
+            continue
+        # `hf://` / `ms://` on a downloadable source picks the hub explicitly (like --dataset): the
+        # snapshot download and the portable record take the bare id. A served name in remote mode
+        # is left verbatim.
+        from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
+        scheme_hf, bare = split_hub_scheme(source) if downloadable and not remote_only else (None, source)
+        args_path = os.path.join(bare, 'args.json')
         if not os.path.isfile(args_path) and downloadable and not remote_only:
-            from swift.dev.utils.hub import safe_snapshot_download
             resolved = safe_snapshot_download(
-                source,
+                bare,
                 revision=revision,
-                use_hf=getattr(dataset, 'use_hf', None),
+                use_hf=scheme_hf if scheme_hf is not None else getattr(dataset, 'use_hf', None),
                 hub_token=getattr(dataset, 'hub_token', None))
             # Keep the portable id alongside the resolved local dir: the swap happens even when the
             # snapshot turns out to carry no args.json, and model family matching reads the id's
             # basename (a snapshot dir's basename -- 'master', a hash -- matches nothing).
-            if not isinstance(owner, list) and key == 'model' and resolved != source:
-                setattr(owner, '_model_id_or_path', source)
+            if not isinstance(owner, list) and key == 'model' and resolved != bare:
+                setattr(owner, '_model_id_or_path', bare)
             if isinstance(owner, list):
                 owner[key] = resolved
             else:

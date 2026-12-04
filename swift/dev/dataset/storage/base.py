@@ -28,12 +28,12 @@ CORE_STORE_FIELDS = ('input_ids', 'labels', 'lengths')
 #: dataset column may also be persisted (validate_store_fields checks against the real columns).
 KNOWN_STORE_FIELDS = frozenset(CORE_STORE_FIELDS) | frozenset({
     'attention_mask',
-    # rollout-token payload (infer recorder) and semantic row fields (infer emit)
+    # token-level columns a rollout trajectory carries, and the row fields infer's emit produces
     'completion_mask', 'response_token_ids', 'response_loss_mask', 'rollout_logps',
-    'messages', 'all_messages', 'completions', 'responses', 'response',
-    'rejected_messages', 'rejected_response', 'rejected_rollout_tokens', 'rejected_reward_score',
-    'rollout_tokens', 'multi_turn', 'truncated', 'rollout_infos', 'rejected_truncated',
-    'rejected_rollout_infos', 'id', 'num_generations', 'scores', 'reward_score', 'ground_truth',
+    'messages', 'all_messages', 'responses', 'response',
+    'rejected_messages', 'rejected_response', 'rejected_reward_score',
+    'multi_turn', 'truncated', 'rollout_infos', 'rejected_truncated',
+    'rejected_rollout_infos', 'id', 'scores', 'reward_score', 'ground_truth',
     # media columns kept for train-time vision recompute
     'images', 'videos', 'audios', 'objects',
 })

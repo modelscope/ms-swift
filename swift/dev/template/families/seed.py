@@ -226,7 +226,7 @@ class SailVLTemplate(Template):
 
         def _get_new_tokens(i):
             img_tokens: List[int] = (
-                self.processor.encode("<IMG_CONTEXT>", add_special_tokens=False) * self.num_image_token * num_patches[i]
+                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * num_patches[i]
             )
             return img_tokens
 
@@ -267,7 +267,7 @@ class SailVLTemplate(Template):
 class SailVLTemplateMeta(ChatmlTemplateMeta):
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ["<|im_end|>"])
     system_prefix: Optional[Prompt] = field(default_factory=lambda: ["<|im_start|>system\n{{SYSTEM}}<|im_end|>"])
-    prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user\n{{QUERY}}<|im_end|><|im_start|>assistant\n"])
+    prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user\n{{QUERY}}<|im_end|>"])
 
 
 register_template(

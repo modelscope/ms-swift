@@ -10,9 +10,10 @@
 
 Facts that prevent misconfiguration:
 
-- **RL is always Ray**: `swift rl` forces `mode=ray` for all 12 `rlhf_type`s (the online family
-  additionally forces `use_vllm` + `vllm_mode=colocate`). Passing `--mode local` is silently
-  overridden — don't fight it.
+- **RL is always Ray**: `swift rl` forces `mode=ray` for every online `rlhf_type`. The sampler
+  engine is `--rollout_sampler vllm|sglang` (there is no `use_vllm` switch), and its placement
+  defaults to `--sampler_mode disaggregated` — the sampler gets its own GPUs; opt into
+  `--sampler_mode colocate` to share the trainer's.
 - **`--nproc_per_node` is REQUIRED under ray** (and remote): the driver holds no GPU and has no
   WORLD_SIZE to infer from.
 - Under `ray`, `--model`'s parallel layout comes from `parallel_spec` / TP/PP/CP/EP flags, not
@@ -62,11 +63,11 @@ decorators. Never call `ray.get` / `ray.kill` / worker-pool APIs directly from b
 
 Three planes, all declarative — you configure, infra routes:
 
-**Training-batch plane (`--dp_balance true`, a `TrainConfig` flag; default off).** For RL
-training batches, every per-sample training signal rides the trajectories, so reordering
-the trajectory list is the whole permutation: with the flag on, the recipe reorders each
-optimizer batch so the DP ranks get even token workloads (metrics land under `dp_balance/*`).
-Off by default — the reordering is a pure wall-clock optimization, gradients are unchanged.
+**Training-batch plane (`--dp_balance`, a `TrainConfig` flag; default on).** For RL training
+batches, every per-sample training signal rides the trajectories, so reordering the trajectory
+list is the whole permutation: with the flag on (the default), the recipe reorders each optimizer
+batch so the DP ranks get even token workloads (metrics land under `dp_balance/*`). The
+reordering is a pure wall-clock optimization, gradients are unchanged.
 One exception to remember: the PPO value model always trains in the original order (its
 rank-local token mean is not permutation-invariant).
 
@@ -102,10 +103,11 @@ deployments:
 
 ## RL topology specifics
 
-- `vllm_mode=colocate` (default for the online family): sampler shares the trainer's GPUs;
+- `--sampler_mode colocate` (opt-in; the default is `disaggregated`): sampler shares the
+  trainer's GPUs;
   weight sync is CUDA-IPC with a sleep/wake device hand-over each step.
   `--vllm_gpu_memory_utilization` must leave room for training.
-- `vllm_mode=disaggregated`: the sampler gets its OWN GPUs (NCCL weight sync); required for
+- `--sampler_mode disaggregated` (the default): the sampler gets its OWN GPUs (NCCL weight sync); required for
   `--async_mode` (one_step_off / fully_async), which overlaps rollout with training.
 - Weight transport between trainer and sampler goes through the checkpoint engine
   (`CheckpointEngineManager`: direct / Broadcast / IPC / NCCL / HCCL), never through the

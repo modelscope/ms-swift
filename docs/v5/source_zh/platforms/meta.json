@@ -1,0 +1,4 @@
+{
+  "title": "💻 硬件平台",
+  "pages": ["index", "amd-support", "npu-support", "metax-support", "musa-support"]
+}

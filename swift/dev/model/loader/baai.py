@@ -20,6 +20,7 @@ class BgeRerankerLoader(ModelLoader):
     architectures = ["XLMRobertaForSequenceClassification"]
     template = "bge_reranker"
     task_type = "reranker"
+    tags = ["reranker"]
     models = [
         "BAAI/bge-reranker-base",
         "BAAI/bge-reranker-v2-m3",

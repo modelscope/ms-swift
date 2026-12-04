@@ -37,7 +37,7 @@ import traceback
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional
 
-from .component import COMPONENT_CLASSES, ComponentError
+from .component import COMPONENT_CLASSES, ComponentError, RemoteTarget
 from .dag import DAGController, DAGError
 from .graph import Graph, GraphValidationError, NodeSpec
 from .placement import NUMERIC_GROUP, plan_device_groups
@@ -84,6 +84,9 @@ class GraphSession:
         #: Iterator consumption progress, resident across runs (the
         #: click-to-click cursor). SourceHandle state is per-source.
         self._sources: Dict[str, Any] = {}
+        #: Outputs carried across a revision rebuild (snapshot taken at
+        #: update time; consumed once by the next controller creation).
+        self._retained_outputs: Optional[Dict[str, Dict[str, Any]]] = None
         self._seq = 0
         self._event_lock = threading.Lock()
         self._request_id = ''
@@ -154,6 +157,7 @@ class GraphSession:
             # as an instance field); the code component reads it back here.
             component.code = node.code
         component.remote_group = self._device_plan.remote_groups.get(node.id, '')
+        component.remote_target = _remote_target(self._graph.resource)
         return component
 
     def _fingerprint(self, node: NodeSpec) -> str:
@@ -223,11 +227,14 @@ class GraphSession:
 
     def controller(self) -> DAGController:
         """The graph's controller (rebuilt per revision; cursors persist in
-        ``self._sources`` across rebuilds)."""
+        ``self._sources`` across rebuilds, and recorded outputs follow the
+        retained residents through the update-time snapshot)."""
         if self._controller is None:
             self._controller = DAGController(
                 self._graph, resolve=self.resolve, event=self.event,
-                record_output=self.record_output, sources=self._sources)
+                record_output=self.record_output, sources=self._sources,
+                outputs=self._retained_outputs)
+            self._retained_outputs = None
         return self._controller
 
     # -- commands -----------------------------------------------------------
@@ -369,6 +376,7 @@ class GraphSession:
         self._fingerprints.clear()
         self._outputs.clear()
         self._controller = None
+        self._retained_outputs = None
         self.state = 'released'
         self.emit('release_end')
         return {'ok': True, 'state': 'released'}
@@ -387,7 +395,8 @@ class GraphSession:
                 nid: {'type': row['type'], 'lanes': sorted(row['output'])}
                 for nid, row in self._outputs.items()}}
         if node_id not in self._outputs:
-            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first'}
+            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first',
+                    'reason': 'no_output'}
         row = self._outputs[node_id]
         lane = str(cmd.get('lane', ''))
         if not lane:
@@ -451,6 +460,12 @@ class GraphSession:
                     pass
         # A revision rebuilds the controller: the new graph's first click
         # recomputes what still counts as un-run; residents and cursors stay.
+        # Outputs stay too: the snapshot follows the invalidation sweep above,
+        # so it carries only retained residents' results. Without this, a
+        # consumer wired over a CONTROL edge (its producer is outside the
+        # upstream closure) loses the producer's ports on every click.
+        self._retained_outputs = (self._controller.snapshot_outputs()
+                                  if self._controller is not None else None)
         self._controller = None
         self.emit('update', revision=self.revision)
         return {'ok': True, 'revision': self.revision, 'state': self.state}
@@ -467,15 +482,30 @@ class GraphSession:
         for node_id in list(self._residents):
             self._invalidate(node_id)
         self._controller = None
+        self._retained_outputs = None
         self.state = 'idle'
         self.emit('reset')
         return {'ok': True, 'state': 'idle'}
 
 
 def _deref(value: Any) -> Any:
-    """Resolve a maybe-lazy remote result to its value."""
+    """Resolve a maybe-lazy remote result to its value.
+
+    collect() 只认 twinkle lazy_collect 句柄（.result() 协议）；ray 的
+    ObjectRef 没有这个方法，artifact（检查点/预测/报告）这类重载荷经
+    remote 组件返回时是裸 ObjectRef，不补这一层的话 preview 整页都是
+    十六进制 repr。worker 侧异常在物化点抛出，与 collect 的语义一致；
+    分页每行才 deref（每页 limit 条、概览 head 2 条），物化保持有界。
+    """
     from swift.dev.utils.scoring import collect
-    return collect(value)
+    from .numeric import LaneRef
+    if isinstance(value, LaneRef):
+        # A forward's whole output plus its channel names: the preview shows the output.
+        value = value.handle
+    value = collect(value)
+    if type(value).__module__.startswith('ray') and hasattr(value, 'get'):
+        value = value.get()
+    return value
 
 
 def _lane_summary(value: Any) -> Any:
@@ -542,6 +572,13 @@ def _optional_int(value: Any, name: str) -> Optional[int]:
     return result
 
 
+def _remote_target(resource: Any) -> Optional[RemoteTarget]:
+    """The session's server endpoint, or None when the resource page is not in remote mode."""
+    if resource.mode != 'remote':
+        return None
+    return RemoteTarget(server_url=resource.server_url, server_api_key=resource.server_api_key)
+
+
 def _bootstrap(declaration: Dict[str, Any]) -> None:
     """Bring up the ALWAYS-ray runtime and declare the graph's device groups.
 
@@ -558,6 +595,27 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
     import twinkle
     from twinkle import DeviceGroup, Platform
 
+    if graph.resource.mode == 'remote':
+        # mode='remote': the model / sampler engines are served objects, so no local GPU group
+        # is declared and no card is made visible. The local ray runtime still boots for the
+        # resident CPU-side components (the numeric group); the client transport is bound HERE,
+        # so a dead server fails the session loudly at bootstrap instead of at the first node
+        # build. The env vars double as the documented fallback every later client object
+        # (the sampler over the same context) reads.
+        from twinkle_client import init_twinkle_client
+
+        target = _remote_target(graph.resource)
+        os.environ['TWINKLE_SERVER_URL'] = target.server_url
+        if target.server_api_key:
+            os.environ['TWINKLE_SERVER_TOKEN'] = target.server_api_key
+        init_twinkle_client(base_url=target.server_url,
+                            api_key=target.server_api_key or None)
+        device_groups = [DeviceGroup(name=NUMERIC_GROUP, ranks=1, device_type='CPU')]
+        twinkle.initialize(mode='ray', nproc_per_node=1, groups=device_groups,
+                           name='webui_session')
+        print(f'[workflow-bootstrap] remote target: {target.server_url!r} '
+              f'(served engines; CPU-only local runtime)', file=sys.stderr)
+        return
     if graph.resource.mode == 'cluster':
         # One namespace PER SESSION PROCESS: actor names are deterministic
         # (remote class + call site), so two concurrent sessions sharing one
@@ -611,8 +669,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         print('usage: python -m swift.dev.webui.session graph.json',
               file=sys.stderr)
         return 2
-    _bootstrap(declaration)
-    session = GraphSession(declaration, output_dir=output_dir)
+    try:
+        _bootstrap(declaration)
+        session = GraphSession(declaration, output_dir=output_dir)
+    except Exception as exc:  # noqa: BLE001
+        # A bootstrap failure -- an invalid declaration the graph gate rejects
+        # (e.g. a v4 graph, which this webui does not run) or a runtime that
+        # cannot start -- must ride the stdout protocol as a loud diagnostic,
+        # not a silent EOF. The frontend only parses [workflow] lines; a crash
+        # to stderr would leave it watching a dead pipe with no error. Emit one
+        # error event on the protocol channel, then exit cleanly non-zero.
+        import traceback
+        traceback.print_exc()
+        sys.stdout.write(PREFIX + json.dumps(
+            {'event': 'error', 'stage': 'bootstrap', 'error': str(exc)},
+            ensure_ascii=False, default=str) + '\n')
+        sys.stdout.flush()
+        return 1
     session.emit('session', state='idle', nodes=len(session._graph.nodes))
     for line in sys.stdin:
         line = line.strip()

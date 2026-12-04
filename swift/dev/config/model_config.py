@@ -4,9 +4,11 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
+from .base import Config
+
 
 @dataclass
-class ModelConfig:
+class ModelConfig(Config):
     """Model path, architecture, dtype, and device mapping."""
 
     model: Optional[str] = None
@@ -42,17 +44,16 @@ class ModelConfig:
     # === Multi-Token Prediction (Megatron only) ===
     # Depths from the checkpoint; unset silently drops the MTP weights on load.
     mtp_num_layers: Optional[int] = None
-    # MTP loss weight (mcore 0.1, slime 0.2 for RL); only read when enable_mtp_training is set.
+    # MTP loss weight against the main loss
     mtp_loss_scaling_factor: Optional[float] = None
-    # Train the MTP heads jointly; costs an extra transformer layer + full-vocab projection per
-    # depth on every pass. Without it the heads load and export but never update.
-    enable_mtp_training: bool = False
-    # Cut the MTP heads out of the optimizer (carry them to the export without Adam state, and
-    # away from weight decay eroding zero-gradient heads).
     mtp_freeze: bool = False
-    # Stop the MTP gradient at the main hidden states (verl's detach_encoder): only the heads
+    # Stop the MTP gradient at the main hidden states: only the heads
     # learn; safer for RL -- the policy is provably unaffected.
     mtp_decoder_input_detach: bool = False
+    # Full-finetune checkpoints without MTP keys fail loud unless this is set (mcore-bridge
+    # gpt_bridge._convert_mtp_layer; legacy megatron_args carries the same knob). Opt in to
+    # train the MTP heads from random init on a base model that ships no MTP weights.
+    mtp_allow_random_init: bool = False
 
     # === FP4 low-precision training (Megatron only) ===
     # Only 'e2m1'; params quantized too only with fp4_param_gather. Needs Blackwell + TE >= 2.7.

@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-
+import hashlib
 import os
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
@@ -8,10 +8,22 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from swift.dev.config import (DeployConfig, DistributedConfig, GenerationConfig, ModelConfig,
-                                    QuantizeConfig, TemplateConfig)
+    from swift.dev.config import (
+        DeployConfig,
+        DistributedConfig,
+        GenerationConfig,
+        ModelConfig,
+        QuantizeConfig,
+        TemplateConfig,
+    )
 
 logger = get_logger()
+
+#: Grace period (seconds) between SIGTERM and a forced SIGKILL when stopping a deploy subprocess.
+#: Must cover the launcher's full graceful teardown (controller/engine release + blocking
+#: ``serve.delete`` of every owned app + ``serve.shutdown`` of the HTTP listener); see the
+#: ``run_deploy_process`` finally block. A reverse control can restore the pre-fix value (10s).
+_DEPLOY_TEARDOWN_GRACE_S = 120.0
 
 
 def run_deploy(
@@ -19,7 +31,7 @@ def run_deploy(
     template_config: TemplateConfig,
     generation_config: Optional[GenerationConfig] = None,
     *,
-    backend: Literal['vllm', 'sglang', 'transformers'] = 'vllm',
+    backend: Literal["vllm", "sglang", "transformers"] = "vllm",
     engine_args: Optional[Dict[str, Any]] = None,
     adapter_mapping: Optional[Dict[str, str]] = None,
     quantize_config: Optional[QuantizeConfig] = None,
@@ -28,15 +40,23 @@ def run_deploy(
 ) -> None:
     """Serve the model until interrupted, by launching twinkle-server on Ray Serve.
 
-    ``template_config`` resolves to a serializable twinkle template spec (the sampler runs inside a
-    Ray actor); ``generation_config`` is accepted for parity with ``run_infer`` but its sampling
-    defaults are NOT applied server-side -- a warning names any that were set. Blocks until
-    SIGINT/SIGTERM; twinkle's launcher installs the handlers and calls serve.shutdown(). With
-    ``deploy_config.detach`` the driver returns once the applications are RUNNING and the
-    deployment keeps living on the Ray cluster; deployments of different model names coexist
-    behind one shared gateway (the registry widens per deployment).
+    ``template_config`` resolves to a serializable template spec (the sampler runs inside a Ray
+    actor): the dev ``TemplateSpec`` plus the ``SwiftTemplate`` name, so the served sampler encodes with
+    the same dev Template the training side builds -- which needs ``register`` to run in every worker,
+    hence the swift worker-startup hook is published here, before Ray comes up. ``generation_config`` is
+    accepted for parity with ``run_infer`` but its sampling defaults are NOT applied server-side -- a
+    warning names any that were set. Blocks until SIGINT/SIGTERM; twinkle's launcher installs the
+    handlers and calls serve.shutdown(). With ``deploy_config.detach`` the driver returns once the
+    applications are RUNNING and the deployment keeps living on the Ray cluster; deployments of
+    different model names coexist behind one shared gateway (the registry widens per deployment).
     """
-    from twinkle.server import launch_server
+    from swift.dev.builder.server_plugin import WORKER_SETUP_HOOK
+    from swift.dev.utils.plugin import publish_worker_setup_hook
+
+    publish_worker_setup_hook(WORKER_SETUP_HOOK)
+
+    from twinkle_server import launch_server
+    from twinkle_server.launcher import ensure_ray_cluster
 
     from swift.dev.config import DeployConfig as _DeployConfig
     from swift.dev.config import DistributedConfig as _DistributedConfig
@@ -47,30 +67,30 @@ def run_deploy(
     _validate(deploy_config, quantize_config, backend)
     _warn_unapplied_generation_defaults(generation_config)
     if deploy_config.api_key is None:
-        logger.warning('run_deploy is starting WITHOUT api_key: anyone who can reach the port can use the '
-                       'model. Set DeployConfig.api_key before exposing it beyond localhost.')
+        logger.warning(
+            "run_deploy is starting WITHOUT api_key: anyone who can reach the port can use the "
+            "model. Set DeployConfig.api_key before exposing it beyond localhost."
+        )
 
-    _ensure_ray(distributed_config, deploy_config)
-
-    # Coexistence gate, straight off ServeController's live list: one sampler app per model
-    # name, so a second deployment of the same name is refused instead of silently rolling it.
     public_name = _public_name(deploy_config, model_config)
-    existing = _serve_status()
-    sampler_app = _sampler_app_name(public_name)
-    if sampler_app in existing:
-        raise ValueError(f'model {public_name!r} is already deployed: Ray Serve app '
-                         f'{sampler_app!r} is {existing[sampler_app].status}. Run with '
-                         '--stop true to remove it first, or choose another '
-                         '--served_model_name.')
+    # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches.
+    # mode no longer implies 'auto' -- it is the default now, and a plain deploy must still be able
+    # to start its own cluster.
+    ensure_ray_cluster(
+        namespace=deploy_config.ray_namespace, address=deploy_config.ray_address, persistent=deploy_config.detach
+    )
 
-    # A second deployment shares the running gateway/data-plane instead of re-creating them:
-    # the gateway's registry is widened (rolling update) with every live sampler's name, while
-    # the data-plane is left untouched -- re-running it would drop in-flight DataRefs.
-    gateway_models, skip_apps = [public_name], set()
-    if existing:
-        gateway_models = sorted(set(_deployed_model_names()) | {public_name})
-        if 'data-plane' in existing:
-            skip_apps.add('data-plane')
+    routes = _serve_routes()
+    route_prefix = deploy_config.route_prefix.rstrip("/")
+    sampler_prefix = f"{route_prefix}/sampler/"
+    sampler_models = [route[len(sampler_prefix) :] for route in routes.values() if route.startswith(sampler_prefix)]
+    if public_name in sampler_models:
+        raise ValueError(f"Model {public_name!r} is already deployed. Stop it first or choose another served name.")
+    sampler_app = _sampler_app_name(public_name)
+    if sampler_app in routes:
+        raise ValueError(f"Ray Serve application name {sampler_app!r} is already in use.")
+    if "server" in routes and routes["server"] != route_prefix:
+        raise ValueError("The running gateway uses a different route_prefix.")
 
     config = build_server_config(
         model_config,
@@ -82,19 +102,23 @@ def run_deploy(
         quantize_config=quantize_config,
         distributed_config=distributed_config,
         deploy_config=deploy_config,
-        gateway_supported_models=gateway_models,
-        skip_apps=skip_apps,
+        gateway_supported_models=[public_name, *sampler_models],
+        skip_apps=routes.keys() & {"data-plane"},
     )
-    launch_server(config=config, ray_namespace=deploy_config.ray_namespace, blocking=not deploy_config.detach)
+    launch_server(
+        config=config,
+        ray_namespace=deploy_config.ray_namespace,
+        blocking=not deploy_config.detach,
+        ray_address=deploy_config.ray_address,
+        persistent_cluster=deploy_config.detach,
+    )
     if deploy_config.detach:
-        # Detached drivers should not hand back a half-started endpoint: park until Serve
-        # reports the sampler RUNNING (or fail loudly on DEPLOY_FAILED), then exit -- the
-        # deployment now lives on the Ray cluster and outlives this process.
-        _wait_for_application(sampler_app, timeout=600.0)
         scheme = _url_scheme(deploy_config)
-        logger.info(f'detached deployment ready: {scheme}://{deploy_config.host}:{deploy_config.port}'
-                    f'{deploy_config.route_prefix} (model={public_name!r}); it stays up on the '
-                    'Ray cluster until stopped with --stop true.')
+        logger.info(
+            f"detached deployment ready: {scheme}://{deploy_config.host}:{deploy_config.port}"
+            f"{deploy_config.route_prefix} (model={public_name!r}); it stays up on the "
+            "Ray cluster until stopped with --stop true."
+        )
 
 
 def build_server_config(
@@ -102,7 +126,7 @@ def build_server_config(
     template_config: TemplateConfig,
     generation_config: Optional[GenerationConfig] = None,
     *,
-    backend: str = 'vllm',
+    backend: str = "vllm",
     engine_args: Optional[Dict[str, Any]] = None,
     adapter_mapping: Optional[Dict[str, str]] = None,
     quantize_config: Optional[QuantizeConfig] = None,
@@ -118,16 +142,28 @@ def build_server_config(
     ``route_prefix`` and the sampler at ``{route_prefix}/sampler/{public_name}`` -- twinkle's proxy
     rebuilds that exact path from the request's model, so the two must agree.
 
+    The sampler pins ``SwiftTemplate`` + a dev ``TemplateSpec``, a name that only resolves once
+    ``swift.dev.builder.server_plugin.register`` has run in the worker: a caller that launches this
+    config itself must publish ``WORKER_SETUP_HOOK`` (``publish_worker_setup_hook``) or set
+    ``TWINKLE_WORKER_SETUP_HOOK`` in the app's ``runtime_env.env_vars`` before the workers start.
+
     ``gateway_supported_models`` overrides the gateway registry (defaults to this deployment's
     own name); coexisting deployments pass the union with every live sampler's name.
     ``skip_apps`` drops application names from the assembled config -- callers use it to leave
     an already-running shared app (e.g. the data-plane) untouched.
     """
-    from twinkle.server.config import (ApplicationSpec, DataPlaneArgs, HttpOptions, PersistenceConfig, SamplerArgs,
-                                       ServerArgs, ServerConfig)
+    from twinkle_server.config import (
+        ApplicationSpec,
+        DataPlaneArgs,
+        HttpOptions,
+        PersistenceConfig,
+        SamplerArgs,
+        ServerArgs,
+        ServerConfig,
+    )
 
-    from swift.dev.builders import resolve_twinkle_template
-    from swift.dev.builders.sampler import _derive_sampler_type, _enable_lora
+    from swift.dev.builder import resolve_twinkle_template
+    from swift.dev.builder.sampler import _derive_sampler_type, _enable_lora
     from swift.dev.config import DeployConfig as _DeployConfig
     from swift.dev.config import DistributedConfig as _DistributedConfig
 
@@ -138,56 +174,63 @@ def build_server_config(
     if deploy_config.merge_lora and adapter_mapping:
         model_config, adapter_mapping = _merge_single_adapter(model_config, template_config, adapter_mapping)
     if model_config.model is None:
-        raise ValueError('ModelConfig.model is required to deploy (it is the model id/path the sampler loads).')
+        raise ValueError("ModelConfig.model is required to deploy (it is the model id/path the sampler loads).")
 
     public_name = _public_name(deploy_config, model_config)
     sampler_type = deploy_config.sampler_type or _derive_sampler_type(backend, deploy_config.enable_data_plane)
-    if sampler_type == 'torch':
+    if sampler_type == "torch":
         # The terminal-value guard (not a backend flag): a pinned sampler_type='torch' or a direct
         # build_server_config call with the transformers backend would otherwise skip run_deploy's
         # _validate and assemble a server the transformers sampler cannot serve.
-        raise ValueError('deploy with the transformers (pt) sampler backend is not supported yet: the '
-                         'server needs the vLLM/SGLang engines. Use --backend vllm or sglang, or leave '
-                         'sampler_type unset to derive it from the backend.')
+        raise ValueError(
+            "deploy with the transformers (pt) sampler backend is not supported yet: the "
+            "server needs the vLLM/SGLang engines. Use --backend vllm or sglang, or leave "
+            "sampler_type unset to derive it from the backend."
+        )
 
-    sampler_engine_args = _sampler_engine_args(backend, engine_args, adapter_mapping, deploy_config, _enable_lora)
-    device_group, device_mesh, nproc = _device_spec(distributed_config)
+    sampler_engine_args = _sampler_engine_args(
+        backend, engine_args, adapter_mapping, deploy_config, _enable_lora, model_config=model_config)
+    device_group, device_mesh, nproc = _device_spec(distributed_config, sampler_engine_args)
     template_spec = resolve_twinkle_template(template_config, model_config)
 
     route_prefix = deploy_config.route_prefix
     # 127.0.0.1 is deliberate: the sampler actor dials its own node's co-located Ray Serve proxy, so
     # loopback reaches the data plane without exposing it; the scheme follows TLS (no plaintext dial).
     scheme = _url_scheme(deploy_config)
-    data_plane_url = (f'{scheme}://127.0.0.1:{deploy_config.port}{route_prefix}/data-plane'
-                      if deploy_config.enable_data_plane else None)
+    data_plane_url = (
+        f"{scheme}://127.0.0.1:{deploy_config.port}{route_prefix}/data-plane"
+        if deploy_config.enable_data_plane
+        else None
+    )
 
     supported_models: List[Any] = list(gateway_supported_models or [public_name])
+    if conflicting_names := adapter_mapping.keys() & supported_models:
+        raise ValueError(f"Adapter names conflict with base models: {', '.join(sorted(conflicting_names))}")
     # Adapter names join the registry as dict entries carrying base_model (str entries stay
     # plain base models) -- GatewayServer._normalize_models accepts both shapes, and
-    # _resolve_base_model routes an adapter's name to this deployment's sampler through it.
-    supported_models += [
-        {'model_name': name, 'base_model': public_name} for name in adapter_mapping if name not in supported_models
-    ]
+    # the gateway routes an adapter's name to this deployment's sampler through it.
+    supported_models += [{"model_name": name, "base_model": public_name} for name in adapter_mapping]
     skip = set(skip_apps or ())
     applications: List[Any] = []
-    if 'server' not in skip:
+    if "server" not in skip:
         applications.append(_gateway_app_spec(deploy_config, supported_models))
     # Three Ray Serve applications: 'server' (the OpenAI gateway + proxy), optional 'data-plane'
     # (server-side rollout groups via DataRef), and 'sampler-<name>' (the engine replica).
-    if deploy_config.enable_data_plane and 'data-plane' not in skip:
+    if deploy_config.enable_data_plane and "data-plane" not in skip:
         applications.append(
             ApplicationSpec(
-                name='data-plane',
-                route_prefix=f'{route_prefix}/data-plane',
-                import_path='data_plane',
-                args=DataPlaneArgs(config={'backend': {'SimpleStorage': {'num_data_storage_units': 2}}}),
-                deployments=[_deployment('DataPlaneManagement', deploy_config)],
-            ))
+                name="data-plane",
+                route_prefix=f"{route_prefix}/data-plane",
+                import_path="data_plane",
+                args=DataPlaneArgs(config={"backend": {"SimpleStorage": {"num_data_storage_units": 2}}}),
+                deployments=[_deployment("DataPlaneManagement", deploy_config)],
+            )
+        )
     applications.append(
         ApplicationSpec(
-            name=f'sampler-{public_name.replace("/", "_")}',
-            route_prefix=f'{route_prefix}/sampler/{public_name}',
-            import_path='sampler',
+            name=_sampler_app_name(public_name),
+            route_prefix=f"{route_prefix}/sampler/{public_name}",
+            import_path="sampler",
             args=SamplerArgs(
                 model_id=str(model_config.model),
                 nproc_per_node=nproc,
@@ -195,12 +238,18 @@ def build_server_config(
                 device_mesh=device_mesh,
                 sampler_type=sampler_type,
                 engine_args=sampler_engine_args or None,
+                # The sampler router shares the gateway's proxy port: give it the SAME credential,
+                # or a caller could bypass --api_key by posting to {route_prefix}/sampler/{name}
+                # directly (twinkle's token middleware accepts every token as tenant identity).
+                api_key=deploy_config.api_key,
                 data_plane_url=data_plane_url,
                 template=template_spec,
                 adapters=adapter_mapping or None,
+                **_sampler_pool(deploy_config),
             ),
-            deployments=[_deployment('SamplerManagement', deploy_config)],
-        ))
+            deployments=[_deployment("SamplerManagement", deploy_config)],
+        )
+    )
 
     return ServerConfig(
         ray_namespace=deploy_config.ray_namespace,
@@ -218,180 +267,69 @@ def build_server_config(
 def _public_name(deploy_config: DeployConfig, model_config: ModelConfig) -> str:
     """The name clients pass as ``model``: an explicit served_model_name, else the loaded
     checkpoint's basename (serving one's own merged/finetuned artifacts under their dir name)."""
-    return deploy_config.served_model_name or os.path.basename(str(model_config.model).rstrip('/'))
+    return deploy_config.served_model_name or os.path.basename(str(model_config.model).rstrip("/"))
 
 
 def _sampler_app_name(public_name: str) -> str:
-    """Ray Serve app name of a model's sampler; ``/`` is not legal in an app name."""
-    return f'sampler-{public_name.replace("/", "_")}'
+    """Keep slash and underscore variants distinct in Ray Serve's app names."""
+    if "/" not in public_name:
+        return f"sampler-{public_name}"
+    digest = hashlib.sha256(public_name.encode()).hexdigest()[:12]
+    return f"sampler-{public_name.replace('/', '_')}-{digest}"
 
 
-def _serve_status() -> Dict[str, Any]:
-    """ServeController's live application list; empty when no Serve instance is running.
-
-    This is the single source of truth for what is deployed -- no local registry exists.
-    A failed poll is logged rather than swallowed: a silently broken status reader would
-    present as an endless wait.
-    """
-    from ray import serve
-
-    try:
-        return dict(serve.status().applications)
-    except Exception:
-        logger.warning(f'serve.status() unavailable; treating as no applications '
-                       f'({__import__("traceback").format_exc().splitlines()[-1]})')
-        return {}
-
-
-def _serve_details() -> Dict[str, Any]:
-    """Per-application detail dicts (route_prefix included), keyed by application name.
-
-    ``serve.status()`` entries carry no route prefix; the controller client's details do, and
-    the route is the only lossless carrier of a model name (app names replace ``/`` with
-    ``_``). A failed read is logged -- callers widen or narrow the gateway registry with it.
-    """
+def _serve_routes() -> Dict[str, str]:
     from ray.serve.context import _get_global_client
 
-    try:
-        return dict(_get_global_client().get_serve_details()['applications'])
-    except Exception:
-        logger.warning(f'serve details unavailable; treating as no applications '
-                       f'({__import__("traceback").format_exc().splitlines()[-1]})')
+    client = _get_global_client(raise_if_no_controller_running=False)
+    if client is None:
         return {}
+    return {
+        name: (app.get("route_prefix") or "").rstrip("/")
+        for name, app in client.get_serve_details()["applications"].items()
+    }
 
 
-def _deployed_model_names() -> List[str]:
-    """Model names behind the running sampler apps.
-
-    App names alone are lossy (``/`` became ``_``); the route prefix keeps the original name
-    verbatim in its ``.../sampler/{name}`` tail, so the names are read off the controller's
-    live route table -- ``serve.status()`` entries carry no route prefix, hence the internal
-    ``_serve_details()`` poll rather than any caller-side snapshot.
-    """
-    names = []
-    for name, details in _serve_details().items():
-        if not name.startswith('sampler-'):
-            continue
-        route = (details.get('route_prefix') if isinstance(details, dict) else getattr(details, 'route_prefix', None)) or ''
-        if '/sampler/' in route:
-            names.append(route.split('/sampler/', 1)[1])
-    return names
-
-
-def _gateway_app_spec(deploy_config: DeployConfig, supported_models: List[str]) -> Any:
-    """The gateway application spec -- shared by build_server_config and stop_deployment (the
-    latter re-runs it to re-register the surviving models after removing one)."""
-    from twinkle.server.config import ApplicationSpec, ServerArgs
+def _gateway_app_spec(deploy_config: DeployConfig, supported_models: List[Any]) -> Any:
+    """The shared gateway application specification for launch and stop."""
+    from twinkle_server.config import ApplicationSpec, ServerArgs
 
     route_prefix = deploy_config.route_prefix
     return ApplicationSpec(
-        name='server',
+        name="server",
         route_prefix=route_prefix,
-        import_path='server',
+        import_path="server",
         args=ServerArgs(
             supported_models=supported_models,
             route_prefix=route_prefix,
             api_key=deploy_config.api_key,
             owned_by=deploy_config.owned_by,
         ),
-        deployments=[_deployment('GatewayServer', deploy_config)],
+        deployments=[_deployment("GatewayServer", deploy_config)],
     )
 
 
-def _wait_for_application(app_name: str, timeout: float, poll: float = 2.0) -> None:
-    """Park until Serve reports the app RUNNING; DEPLOY_FAILED/UNHEALTHY fail loudly."""
-    import time
-
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        details = _serve_status().get(app_name)
-        if details is not None:
-            # ApplicationStatus is an enum: str() yields 'ApplicationStatus.RUNNING', the
-            # value is the plain word -- compare against the value.
-            status = getattr(details.status, 'value', str(details.status))
-            if status == 'RUNNING':
-                return
-            if status in ('DEPLOY_FAILED', 'UNHEALTHY'):
-                raise RuntimeError(f'application {app_name!r} reached status {status}; '
-                                   'check the driver logs above for the underlying error.')
-        time.sleep(poll)
-    raise TimeoutError(f'application {app_name!r} did not reach RUNNING within {timeout}s.')
-
-
 def stop_deployment(deploy_config: DeployConfig, model_config: Optional[ModelConfig] = None) -> None:
-    """Remove the deployment serving ``deploy_config``'s model name (``--stop``).
-
-    Pure Ray Serve primitives: the sampler app is ``serve.delete``d, then the shared gateway's
-    registry is rebuilt without the removed name (a rolling update, the same route an adding
-    deployment takes). When the last model goes, the gateway and data-plane are deleted too.
-    The gateway's ``api_key``/``route_prefix`` after the update are whatever THIS command
-    passes -- they are gateway-global knobs, not per-model state.
-    """
-    import ray
+    """Pass model identity and gateway configuration to the server's deployment owner."""
+    from twinkle_server import ServerLauncher
 
     public_name = deploy_config.served_model_name
-    if public_name is None and model_config is not None and getattr(model_config, 'model', None):
-        public_name = os.path.basename(str(model_config.model).rstrip('/'))
+    if public_name is None and model_config is not None and getattr(model_config, "model", None):
+        public_name = os.path.basename(str(model_config.model).rstrip("/"))
     if not public_name:
-        raise ValueError('--stop needs the model name: pass --served_model_name (or --model '
-                         'whose basename serves as the name).')
+        raise ValueError(
+            "--stop needs the model name: pass --served_model_name (or --model whose basename serves as the name)."
+        )
 
-    try:
-        ray.init(address='auto', namespace=deploy_config.ray_namespace, ignore_reinit_error=True)
-    except ConnectionError as e:
-        raise ValueError(f'no Ray cluster is running, so there is no deployment for model '
-                         f'{public_name!r}.') from e
-
-    from ray import serve
-
-    from twinkle.server import launch_server
-
-    apps = _serve_status()
-    sampler_app = _sampler_app_name(public_name)
-
-    # Detach-mode teardown: serve.delete below only removes the router application. The
-    # pool controller (a detached actor that outlives the deploying driver) owns the
-    # sampling instances, engine deployment and placement group -- release them first,
-    # so devices are free again even if the router app is already gone (torn state).
-    from twinkle.server.sampler.pool.actor import stop_sampler_controller
-    try:
-        released = stop_sampler_controller(deploy_config.ray_namespace,
-                                           f'{deploy_config.route_prefix}/sampler/{public_name}')
-    except Exception as e:
-        # Pool cleanup must not abort teardown: skipping serve.delete below
-        # would leave the router app behind too (double residue).
-        logger.warning(f'sampling pool cleanup for {public_name!r} failed ({e}); '
-                       'continuing to delete the router app.')
-        released = False
-    if released:
-        logger.info(f'released the sampling pool for {public_name!r} (controller shutdown).')
-
-    if sampler_app not in apps:
-        running = sorted(n for n in apps if n.startswith('sampler-'))
-        raise ValueError(f'no deployment found for model {public_name!r} '
-                         f'(running sampler apps: {running or "none"}).')
-
-    # serve.delete blocks until the app (and its replicas) are gone.
-    serve.delete(sampler_app)
-    remaining = [name for name in _deployed_model_names() if name != public_name]
-    if 'server' in apps:
-        if remaining:
-            logger.info(f're-registering gateway without {public_name!r}: {remaining}')
-            launch_server(
-                config=_server_config_with(_gateway_app_spec(deploy_config, remaining), deploy_config),
-                ray_namespace=deploy_config.ray_namespace,
-                blocking=False,
-            )
-        else:
-            serve.delete('server')
-            if 'data-plane' in apps:
-                serve.delete('data-plane')
-    logger.info(f'stopped deployment {sampler_app!r} (model {public_name!r}).')
+    config = _server_config_with(_gateway_app_spec(deploy_config, []), deploy_config)
+    ServerLauncher(
+        config=config, ray_namespace=deploy_config.ray_namespace, ray_address=deploy_config.ray_address or "auto"
+    ).stop_model(public_name)
 
 
 def _server_config_with(gateway_spec: Any, deploy_config: DeployConfig) -> Any:
-    """A minimal ServerConfig carrying just the gateway application (stop's re-registration)."""
-    from twinkle.server.config import HttpOptions, PersistenceConfig, ServerConfig
+    """Build the gateway configuration Twinkle needs to locate the deployment."""
+    from twinkle_server.config import HttpOptions, PersistenceConfig, ServerConfig
 
     return ServerConfig(
         ray_namespace=deploy_config.ray_namespace,
@@ -413,31 +351,39 @@ def _url_scheme(deploy_config: DeployConfig) -> str:
     probe, the base URL yielded to callers) must agree with how Ray Serve's proxy was started, which
     ``HttpOptions`` drives off ``ssl_certfile``.
     """
-    return 'https' if deploy_config.ssl_certfile else 'http'
+    return "https" if deploy_config.ssl_certfile else "http"
 
 
 def _validate(deploy_config: DeployConfig, quantize_config: Optional[QuantizeConfig], backend: str) -> None:
     """Fail loudly on knob combinations the twinkle-server path cannot honour, before anything starts."""
     if bool(deploy_config.ssl_keyfile) != bool(deploy_config.ssl_certfile):
-        raise ValueError('HTTPS needs both ssl_keyfile and ssl_certfile; one alone would start a plain HTTP '
-                         'server while the operator believed it was encrypted.')
+        raise ValueError(
+            "HTTPS needs both ssl_keyfile and ssl_certfile; one alone would start a plain HTTP "
+            "server while the operator believed it was encrypted."
+        )
     # A pinned sampler_type bypasses _derive_sampler_type: the data plane rides the non-blocking
     # submit on the async engine backends -- guard here or every token-in-token-out call 503s.
-    if deploy_config.enable_data_plane and deploy_config.sampler_type not in (None, 'vllm_async', 'sglang_async'):
-        raise ValueError(f'sampler_type={deploy_config.sampler_type!r} cannot serve the data plane: '
-                         'sample_to_data_plane needs the sampler\'s non-blocking submit, which '
-                         'only "vllm_async" and "sglang_async" provide. Use one of those, or leave '
-                         'sampler_type=None to derive it from the backend, or drop enable_data_plane.')
-    quant_method = getattr(quantize_config, 'quant_method', None)
+    if deploy_config.enable_data_plane and deploy_config.sampler_type not in (None, "vllm_async", "sglang_async"):
+        raise ValueError(
+            f"sampler_type={deploy_config.sampler_type!r} cannot serve the data plane: "
+            "sample_to_data_plane needs the sampler's non-blocking submit, which "
+            'only "vllm_async" and "sglang_async" provide. Use one of those, or leave '
+            "sampler_type=None to derive it from the backend, or drop enable_data_plane."
+        )
+    quant_method = getattr(quantize_config, "quant_method", None)
     if quant_method is not None:
-        raise ValueError(f'quant_method={quant_method!r} is a transformers load-time setting and cannot be '
-                         'applied by the Ray Serve sampler. Deploy a pre-quantized checkpoint, or pass the '
-                         "engine's own quantization arg via engine_args (e.g. vllm_quantization).")
-    if backend in ('pt', 'transformers'):
+        raise ValueError(
+            f"quant_method={quant_method!r} is a transformers load-time setting and cannot be "
+            "applied by the Ray Serve sampler. Deploy a pre-quantized checkpoint, or pass the "
+            "engine's own quantization arg via engine_args (e.g. vllm_quantization)."
+        )
+    if backend in ("pt", "transformers"):
         # The server rides the vLLM/SGLang engines (async submit, LoRA slots, sleep/wake); the
         # transformers sampler has none of that plumbing. Fail loudly instead of mis-serving.
-        raise ValueError('deploy with the transformers (pt) sampler backend is not supported yet: the '
-                         'server needs the vLLM/SGLang engines. Use --backend vllm or sglang.')
+        raise ValueError(
+            "deploy with the transformers (pt) sampler backend is not supported yet: the "
+            "server needs the vLLM/SGLang engines. Use --backend vllm or sglang."
+        )
 
 
 def _warn_unapplied_generation_defaults(generation_config: Optional[GenerationConfig]) -> None:
@@ -448,82 +394,31 @@ def _warn_unapplied_generation_defaults(generation_config: Optional[GenerationCo
     """
     if generation_config is None:
         return
-    watched = ('temperature', 'top_p', 'top_k', 'max_new_tokens', 'repetition_penalty')
+    watched = ("temperature", "top_p", "top_k", "max_new_tokens", "repetition_penalty")
     set_fields = [name for name in watched if getattr(generation_config, name, None) is not None]
     if generation_config.stop_words:
-        set_fields.append('stop_words')
+        set_fields.append("stop_words")
     if set_fields:
-        logger.warning(f'swift deploy serves through twinkle-server, which applies sampling per request: the '
-                       f'GenerationConfig default(s) {set_fields} are NOT injected server-side. Send them in '
-                       'each request body (temperature/top_p/max_tokens/...) instead.')
+        logger.warning(
+            f"swift deploy serves through twinkle-server, which applies sampling per request: the "
+            f"GenerationConfig default(s) {set_fields} are NOT injected server-side. Send them in "
+            "each request body (temperature/top_p/max_tokens/...) instead."
+        )
     # Knobs the per-request translation has no field for at all (the infer entry point rejects these
     # by name); naming them here keeps a deploy run from silently dropping them.
     unsupported = []
     if generation_config.logprobs or generation_config.top_logprobs is not None:
-        unsupported.append('logprobs/top_logprobs')
+        unsupported.append("logprobs/top_logprobs")
     if generation_config.num_beams and generation_config.num_beams > 1:
-        unsupported.append(f'num_beams={generation_config.num_beams}')
+        unsupported.append(f"num_beams={generation_config.num_beams}")
     if generation_config.structured_outputs_regex:
-        unsupported.append('structured_outputs_regex')
+        unsupported.append("structured_outputs_regex")
     if unsupported:
-        logger.warning(f'swift deploy serves through twinkle-server, which has no server-side counterpart '
-                       f'for {unsupported}: the settings are dropped. Drop them from the deploy config, or '
-                       'run swift infer if you need them.')
-
-
-def _local_head_running() -> bool:
-    """Whether a standalone local Ray head is already up (its GCS listens on 6379)."""
-    import socket
-
-    try:
-        with socket.create_connection(('127.0.0.1', 6379), timeout=1.0):
-            return True
-    except OSError:
-        return False
-
-
-def _start_local_head() -> None:
-    """Start a standalone ``ray start --head`` that outlives this driver process."""
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    # Same interpreter's ray CLI first: PATH may front a different (incompatible) install,
-    # and a head from another interpreter is unreachable from this driver's ray.init.
-    ray_bin = str(Path(sys.executable).parent / 'ray')
-    if not Path(ray_bin).exists():
-        import shutil
-        ray_bin = shutil.which('ray')
-    result = subprocess.run([ray_bin, 'start', '--head'], capture_output=True, text=True)
-    if result.returncode != 0 and 'already' not in (result.stdout + result.stderr).lower():
-        raise RuntimeError(f'ray start --head failed:\n{result.stdout}\n{result.stderr}')
-    logger.info('started a standalone local Ray head (detached; outlives this command).')
-
-
-def _ensure_ray(distributed_config: DistributedConfig, deploy_config: DeployConfig) -> None:
-    """Bring up Ray so ``launch_server`` can deploy onto it.
-
-    ``launch_server._init_ray`` only attaches (``address='auto'``) to an existing cluster, so
-    ``mode='ray'`` / ``ray_address='auto'`` are left alone; the single-command default starts a
-    local Ray head via the launcher's own ``ensure_ray_cluster``, so worker seeding (runtime_env,
-    namespace) stays single-sourced with the launcher.
-
-    A DETACHED deployment additionally needs the local head to be its own process: the
-    in-process mini-cluster ``ray.init()`` would start dies with this driver, taking every
-    Serve application with it. ``ray start --head`` owns the cluster lifetime instead.
-    """
-    if distributed_config.mode == 'ray' or deploy_config.ray_address == 'auto':
-        return
-    from twinkle.server.launcher import ensure_ray_cluster
-
-    address = deploy_config.ray_address
-    if not address or address == 'local':
-        address = None
-        if deploy_config.detach and not _local_head_running():
-            _start_local_head()
-            address = 'auto'
-    ensure_ray_cluster(namespace=deploy_config.ray_namespace, address=address)
-    logger.info(f'run_deploy started a local Ray head (namespace={deploy_config.ray_namespace}).')
+        logger.warning(
+            f"swift deploy serves through twinkle-server, which has no server-side counterpart "
+            f"for {unsupported}: the settings are dropped. Drop them from the deploy config, or "
+            "run swift infer if you need them."
+        )
 
 
 def _sampler_engine_args(
@@ -532,19 +427,29 @@ def _sampler_engine_args(
     adapter_mapping: Dict[str, str],
     deploy_config: DeployConfig,
     enable_lora,
+    *,
+    model_config: Optional[ModelConfig] = None,
 ) -> Dict[str, Any]:
-    """The engine args for the server sampler: the caller's, plus max_logprobs and LoRA sizing."""
+    """The engine args for the server sampler: the caller's, plus max_logprobs, LoRA sizing and
+    the family loader's ``trust_remote_code`` (same rule as the in-process sampler: sglang defaults
+    it to False, which breaks a remote-code family such as PaddleOCR-VL)."""
     resolved = dict(engine_args or {})
     # max_logprobs is a vLLM engine-startup flag (sglang has no equivalent -- its logprobs are
     # per-request), so vllm-only; LoRA sizing uses the same helper the in-process sampler uses.
-    if backend == 'vllm' and deploy_config.max_logprobs:
-        resolved.setdefault('max_logprobs', deploy_config.max_logprobs)
+    if backend == "vllm" and deploy_config.max_logprobs:
+        resolved.setdefault("max_logprobs", deploy_config.max_logprobs)
     if adapter_mapping:
         enable_lora(resolved, backend, list(adapter_mapping.values()))
+    if model_config is not None:
+        from swift.dev.builder.model import _resolve_model_loader
+
+        loader = _resolve_model_loader(model_config)
+        if loader is not None:
+            resolved.setdefault("trust_remote_code", loader.trust_remote_code)
     return resolved
 
 
-def _device_spec(distributed_config: DistributedConfig) -> tuple:
+def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Dict[str, Any]] = None) -> tuple:
     """``(device_group, device_mesh, nproc_per_node)`` dicts for the sampler deployment.
 
     ``ranks=nproc`` gives tensor parallelism across all allocated GPUs by default (Ray sets
@@ -552,16 +457,36 @@ def _device_spec(distributed_config: DistributedConfig) -> tuple:
     comes from the shared DP-mesh builder, 1 unless data parallelism was requested. The device types
     come from the platform probe (NPU clusters address ``npu`` devices); the mesh dict needs none --
     DeviceMesh fills its own device_type the same way on the worker side.
+
+    ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline), the same number the RL
+    path sizes its sampler group with (``recipe/utils.py``): one engine worker spans exactly that
+    many GPUs, and twinkle refuses a sampler group whose width disagrees with the engine's
+    ``tensor_parallel_size``. ``ranks`` must tile by it: one worker per ``width`` ranks.
     """
     from twinkle import Platform
 
     nproc = distributed_config.nproc_per_node or 1
-    from swift.dev.builders import build_parallel_mesh
+    engine_args = engine_args or {}
+    tp = int(engine_args.get("tensor_parallel_size") or 1)
+    pp = int(engine_args.get("pipeline_parallel_size") or 1)
+    width = tp * pp
+    if width > 1 and nproc % width:
+        raise ValueError(
+            f"deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs "
+            f"nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans "
+            f"{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it."
+        )
+    from swift.dev.builder import build_parallel_mesh
 
     mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
-    dp_size = int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
-    device_group = {'name': 'sampler', 'ranks': nproc, 'device_type': Platform.get_platform().__name__}
-    device_mesh = {'dp_size': dp_size}
+    dp_size = int(getattr(mesh, "data_world_size", 1)) if mesh is not None else 1
+    device_group = {
+        "name": "sampler",
+        "ranks": nproc,
+        "device_type": Platform.get_platform().__name__,
+        "gpus_per_worker": width,
+    }
+    device_mesh = {"dp_size": dp_size}
     return device_group, device_mesh, nproc
 
 
@@ -571,34 +496,63 @@ def _deployment(name: str, deploy_config: DeployConfig) -> Dict[str, Any]:
     The launcher strips ``name`` and applies the rest via ``.options(...)``, so ``num_replicas`` /
     ``max_ongoing_requests`` / ``autoscaling_config`` are Ray Serve's own deployment options.
     """
-    options: Dict[str, Any] = {'name': name}
+    options: Dict[str, Any] = {"name": name}
     if deploy_config.autoscaling:
-        options['autoscaling_config'] = {
-            'min_replicas': 1,
-            'max_replicas': max(1, deploy_config.num_replicas or 1),
-            'target_ongoing_requests': deploy_config.max_concurrency,
+        options["autoscaling_config"] = {
+            "min_replicas": 1,
+            "max_replicas": max(1, deploy_config.num_replicas or 1),
+            "target_ongoing_requests": deploy_config.max_concurrency,
         }
     else:
         if deploy_config.num_replicas is not None:
-            options['num_replicas'] = deploy_config.num_replicas
-        options['max_ongoing_requests'] = deploy_config.max_concurrency
+            options["num_replicas"] = deploy_config.num_replicas
+        options["max_ongoing_requests"] = deploy_config.max_concurrency
     return options
 
 
-def _merge_single_adapter(model_config: ModelConfig, template_config: TemplateConfig,
-                          adapter_mapping: Dict[str, str]):
+def _sampler_pool(deploy_config: DeployConfig) -> Dict[str, Any]:
+    """Sampler-pool replica knobs for twinkle's ``SamplerController``.
+
+    The sampler's Ray Serve deployment options cannot express the pool size: twinkle forces
+    ``num_replicas=1`` on every per-instance deployment (each instance owns its own GPU
+    allocation) and pops ``autoscaling_config``. The pool is sized by ``SamplerArgs.min_replicas``
+    / ``max_replicas`` (demand-driven scale-up via ``target_ongoing_requests``, idle scale-down
+    via twinkle's own sweep), so the public ``--num_replicas`` / ``--autoscaling`` knobs must be
+    mapped there -- forwarding them only as Serve deployment options silently dropped them for
+    the inference engine (the pool stayed at one replica regardless of ``--num_replicas``).
+    """
+    if deploy_config.num_replicas is None:
+        return {}
+    if deploy_config.num_replicas < 1:
+        raise ValueError("deploy num_replicas must be >= 1")
+    if deploy_config.autoscaling:
+        return {
+            "min_replicas": 1,
+            "max_replicas": deploy_config.num_replicas,
+            "target_ongoing_requests": deploy_config.max_concurrency,
+        }
+    return {
+        "min_replicas": deploy_config.num_replicas,
+        "max_replicas": deploy_config.num_replicas,
+    }
+
+
+def _merge_single_adapter(model_config: ModelConfig, template_config: TemplateConfig, adapter_mapping: Dict[str, str]):
     """Merge the one adapter into the base weights; returns the new config and an empty mapping."""
     from swift.dev.config import TunerConfig
     from swift.dev.recipe.export import run_merge_lora
 
     if len(adapter_mapping) > 1:
-        raise ValueError(f'merge_lora=True cannot serve {len(adapter_mapping)} adapters: merging bakes one '
-                         'adapter into the weights, after which per-request routing is impossible. Drop '
-                         'merge_lora to route between them, or start one deployment per adapter.')
+        raise ValueError(
+            f"merge_lora=True cannot serve {len(adapter_mapping)} adapters: merging bakes one "
+            "adapter into the weights, after which per-request routing is impossible. Drop "
+            "merge_lora to route between them, or start one deployment per adapter."
+        )
     adapter = next(iter(adapter_mapping.values()))
     merged = run_merge_lora(
-        model_config, TunerConfig(adapters=[adapter]), template_config=template_config, device_map='cpu')
-    logger.info(f'run_deploy: merged {adapter} into {merged}')
+        model_config, TunerConfig(adapters=[adapter]), template_config=template_config, device_map="cpu"
+    )
+    logger.info(f"run_deploy: merged {adapter} into {merged}")
     return replace(model_config, model=merged), {}
 
 
@@ -614,15 +568,14 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
 
     from swift.dev.config import DeployConfig
 
-    deploy_config = kwargs.get('deploy_config') or DeployConfig()
+    deploy_config = kwargs.get("deploy_config") or DeployConfig()
     deploy_config = replace(deploy_config, port=port)
-    kwargs['deploy_config'] = deploy_config
+    kwargs["deploy_config"] = deploy_config
     scheme = _url_scheme(deploy_config)
 
     @contextmanager
     def _manager():
-        process = multiprocessing.get_context('spawn').Process(
-            target=run_deploy, args=args, kwargs=kwargs, daemon=True)
+        process = multiprocessing.get_context("spawn").Process(target=run_deploy, args=args, kwargs=kwargs, daemon=True)
         process.start()
         try:
             # The gateway proxy answers /models as soon as Ray Serve mounts it, but the vLLM/SGLang
@@ -633,12 +586,14 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
             # is a 1-token completion: the sampler app is mounted under a dynamic resource-pool route
             # the parent cannot reconstruct, so the only stable readiness signal is the generation
             # path itself.
-            model_config = args[0] if args else kwargs.get('model_config')
+            model_config = args[0] if args else kwargs.get("model_config")
             ready_probe = None
             if model_config is not None:
                 public_name = _public_name(deploy_config, model_config)
-                ready_probe = (f'{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}/completions',
-                               {'model': public_name, 'prompt': 'hello', 'max_tokens': 1})
+                ready_probe = (
+                    f"{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}/completions",
+                    {"model": public_name, "prompt": "hello", "max_tokens": 1},
+                )
             _wait_until_accessible(
                 port,
                 timeout,
@@ -646,21 +601,39 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
                 deploy_config.route_prefix,
                 scheme,
                 api_key=deploy_config.api_key,
-                ready_probe=ready_probe)
-            yield f'{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}'
+                ready_probe=ready_probe,
+            )
+            yield f"{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}"
         finally:
             process.terminate()
-            process.join(timeout=10)
+            # The twinkle launcher's graceful teardown is sequential and takes well over ten
+            # seconds: it stops the sampler/training controllers (releasing vLLM/SGLang engines and
+            # placement groups), re-deploys the gateway to unpublish discovery, then ``serve.delete``
+            # each owned app -- which BLOCKS until every replica stops (~2s per replica) -- and only
+            # then calls ``serve.shutdown()`` to release the cluster HTTP listener. A short grace
+            # SIGKILLs the child mid-teardown, before ``serve.shutdown()`` runs, orphaning the Serve
+            # controller + proxy: the listener stays bound (a later deploy attaches to the zombie and
+            # its requested port never opens) and detached sampler controllers leak. Wait long enough
+            # for the graceful path to finish; SIGKILL is only a last resort for a truly stuck child.
+            process.join(timeout=_DEPLOY_TEARDOWN_GRACE_S)
             if process.is_alive():
+                logger.warning(
+                    f"deploy subprocess did not exit within {_DEPLOY_TEARDOWN_GRACE_S}s of SIGTERM; "
+                    "forcing SIGKILL (Serve listener / detached controllers may leak).")
                 process.kill()
 
     return _manager()
 
 
-def _wait_until_accessible(port: int, timeout: float, process, route_prefix: str, scheme: str = 'http',
-                           api_key: Optional[str] = None, ready_probe: Optional[Tuple[str, Dict[str,
-                                                                                                Any]]] = None
-                           ) -> None:
+def _wait_until_accessible(
+    port: int,
+    timeout: float,
+    process,
+    route_prefix: str,
+    scheme: str = "http",
+    api_key: Optional[str] = None,
+    ready_probe: Optional[Tuple[str, Dict[str, Any]]] = None,
+) -> None:
     """Poll ``{route_prefix}/models`` until it answers 200, failing fast if the child dies first.
 
     An HTTP probe, not a bare socket connect: the port opens when Ray Serve's proxy is up, but the
@@ -676,25 +649,28 @@ def _wait_until_accessible(port: int, timeout: float, process, route_prefix: str
     returns 200 (the route 404s while the sampler app is still mounted and 503s while the pool warms).
     Without it a caller receives a URL whose generation routes are not yet live.
     """
-    import json
     import ssl
     import time
     import urllib.error
     import urllib.request
 
-    auth = {'Authorization': f'Bearer {api_key}'} if api_key else {}
-    context = ssl._create_unverified_context() if scheme == 'https' else None
+    import json
+
+    auth = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    context = ssl._create_unverified_context() if scheme == "https" else None
     deadline = time.time() + timeout
 
     def _poll(url: str, body: Optional[Dict[str, Any]]) -> None:
         data = json.dumps(body).encode() if body is not None else None
         headers = dict(auth)
         if data is not None:
-            headers['Content-Type'] = 'application/json'
+            headers["Content-Type"] = "application/json"
         while time.time() < deadline:
             if not process.is_alive():
-                raise RuntimeError(f'deploy subprocess exited with code {process.exitcode} before the endpoint '
-                                   "opened; its traceback is on this process's stderr.")
+                raise RuntimeError(
+                    f"deploy subprocess exited with code {process.exitcode} before the endpoint "
+                    "opened; its traceback is on this process's stderr."
+                )
             try:
                 request = urllib.request.Request(url, data=data, headers=headers)
                 with urllib.request.urlopen(request, timeout=10.0, context=context) as response:
@@ -703,8 +679,8 @@ def _wait_until_accessible(port: int, timeout: float, process, route_prefix: str
             except (urllib.error.URLError, OSError, ValueError):
                 pass
             time.sleep(1.0)
-        raise TimeoutError(f'deploy did not become ready at {url} within {timeout}s.')
+        raise TimeoutError(f"deploy did not become ready at {url} within {timeout}s.")
 
-    _poll(f'{scheme}://127.0.0.1:{port}{route_prefix}/models', None)
+    _poll(f"{scheme}://127.0.0.1:{port}{route_prefix}/models", None)
     if ready_probe is not None:
         _poll(ready_probe[0], ready_probe[1])
