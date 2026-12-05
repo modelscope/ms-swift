@@ -124,6 +124,17 @@ def test_build_server_config_gateway_and_sampler():
     # paths post); the spec must still carry the configured template family.
     assert sampler.args.template["template_cls"] == "SwiftTemplate"
     assert sampler.args.template["template_spec"]["template_type"] == "qwen3_5"
+    # transformers (pt) is a served backend: the server ships a ``torch`` sampler_type for it, so
+    # neither _validate nor build_server_config may refuse it. Megatron still has no server sampler
+    # (builder/sampler.py::_derive_sampler_type refuses it, covered above).
+    _validate(DeployConfig(), None, "pt")
+    pt_cfg = build_server_config(
+        _model_config(),
+        TemplateConfig(template="qwen3_5"),
+        backend="pt",
+        deploy_config=DeployConfig(served_model_name="policy"),
+    )
+    assert _apps_by_name(pt_cfg)["sampler-policy"].args.sampler_type == "torch"
 
 
 def test_sampler_app_names_distinguish_slash_and_underscore():
@@ -221,6 +232,29 @@ def test_build_server_config_wires_per_request_adapter_routing():
     # adapter_config.json is absent, as for this nonexistent path)
     assert sampler.args.engine_args["enable_lora"] is True
     assert sampler.args.engine_args["max_loras"] == 1
+
+
+def test_build_server_config_wires_adapter_routing_for_torch():
+    """The transformers (torch) deploy carries the SAME name->path adapter mapping as vllm: the
+    gateway registers each adapter name and the sampler receives the paths, so a request querying
+    the adapter's public name routes through ``deploy_adapters`` -> ``sample(adapter_path=...)`` ->
+    ``TransformersEngine.load_lora``. torch reserves no engine LoRA slots (peft loads per request),
+    so ``_enable_lora`` adds nothing here -- the routing rides the adapter mapping, not engine_args.
+    This pins that a torch deploy does NOT drop the deployed adapters (the I1 'answers from base'
+    symptom was a client querying the BASE name, which correctly serves base; querying the adapter
+    name serves the adapter)."""
+    cfg = build_server_config(
+        _model_config(),
+        TemplateConfig(template="qwen3_5"),
+        backend="pt",
+        adapter_mapping={"adapter-1": "/tmp/lora1"},
+        deploy_config=DeployConfig(served_model_name="policy"),
+    )
+    apps = _apps_by_name(cfg)
+    assert {"model_name": "adapter-1", "base_model": "policy"} in apps["server"].args.supported_models
+    sampler = apps["sampler-policy"]
+    assert sampler.args.sampler_type == "torch"
+    assert sampler.args.adapters == {"adapter-1": "/tmp/lora1"}
 
 
 def test_build_server_config_requires_model():

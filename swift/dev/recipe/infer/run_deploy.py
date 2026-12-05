@@ -178,15 +178,6 @@ def build_server_config(
 
     public_name = _public_name(deploy_config, model_config)
     sampler_type = deploy_config.sampler_type or _derive_sampler_type(backend, deploy_config.enable_data_plane)
-    if sampler_type == "torch":
-        # The terminal-value guard (not a backend flag): a pinned sampler_type='torch' or a direct
-        # build_server_config call with the transformers backend would otherwise skip run_deploy's
-        # _validate and assemble a server the transformers sampler cannot serve.
-        raise ValueError(
-            "deploy with the transformers (pt) sampler backend is not supported yet: the "
-            "server needs the vLLM/SGLang engines. Use --backend vllm or sglang, or leave "
-            "sampler_type unset to derive it from the backend."
-        )
 
     sampler_engine_args = _sampler_engine_args(
         backend, engine_args, adapter_mapping, deploy_config, _enable_lora, model_config=model_config)
@@ -376,13 +367,6 @@ def _validate(deploy_config: DeployConfig, quantize_config: Optional[QuantizeCon
             f"quant_method={quant_method!r} is a transformers load-time setting and cannot be "
             "applied by the Ray Serve sampler. Deploy a pre-quantized checkpoint, or pass the "
             "engine's own quantization arg via engine_args (e.g. vllm_quantization)."
-        )
-    if backend in ("pt", "transformers"):
-        # The server rides the vLLM/SGLang engines (async submit, LoRA slots, sleep/wake); the
-        # transformers sampler has none of that plumbing. Fail loudly instead of mis-serving.
-        raise ValueError(
-            "deploy with the transformers (pt) sampler backend is not supported yet: the "
-            "server needs the vLLM/SGLang engines. Use --backend vllm or sglang."
         )
 
 
