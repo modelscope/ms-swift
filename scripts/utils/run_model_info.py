@@ -51,14 +51,15 @@ _LEGEND: Dict[str, List[str]] = {
         '- Model ID: the ModelScope model id (linked)',
         '- Model Type: the model type',
         '- Default Template: the default chat template',
-        '- Task Type: the training task the family is bound to (`--task_type`). `causal_lm` is a general generative model '
-        'that can also take a `seq_cls`, `embedding`, `reranker` or `generative_reranker` head; `seq_cls` is a reward '
-        'model family; `seq_cls / embedding` is a bare encoder backbone (it cannot generate); any other value is a '
-        'task-dedicated model (multimodal embedding / reranker included) that only serves that task',
-        '- Requires: extra dependencies for this model (**if you hit a transformers version mismatch '
+        '- Task Type: the training task that the model family is bound to (`--task_type`). `causal_lm` is a general '
+        'generative model, which can switch to a `seq_cls`, `embedding`, `reranker`, or `generative_reranker` task head '
+        'as needed. `seq_cls` is a reward model family. `seq_cls / embedding` is a bare encoder backbone (it cannot '
+        'generate). Any other value is a task-dedicated model (including multimodal embedding / reranker) that can '
+        'only be used for that task',
+        '- Requires: extra dependencies for using this model (**if you hit a transformers version mismatch '
         'during training, check the `transformers_version` field in the model `config.json`**)',
         '- Support Megatron: whether Megatron training is supported',
-        '- Tags: the model tags (see the Tags Legend at the end of this page)',
+        '- Tags: the tags of the model (values are explained in Tags at the end of this page)',
         '- HF Model ID: the HuggingFace model id (linked)',
     ],
 }
