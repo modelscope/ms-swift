@@ -58,13 +58,21 @@ def _select_dataset(args, dataset):
     new_dataset = dataset
     if args.truncation_strategy == 'delete' and max_length is not None:
         lengths = dataset['lengths']
-        if lengths and isinstance(lengths[0], list):
+        nested_lengths = bool(lengths) and isinstance(lengths[0], list)
+        if nested_lengths:
             arr = np.fromiter((max(length) for length in lengths), dtype=np.int64, count=len(lengths))
         else:
             arr = np.asarray(lengths, dtype=np.int64)
         keep = arr <= max_length
         if not bool(keep.all()):
             new_dataset = dataset.select(np.flatnonzero(keep))
+            # Match the packing length convention for multi-sequence rows.
+            token_lengths = (np.fromiter((sum(length) for length in lengths), dtype=np.int64, count=len(lengths))
+                             if nested_lengths else arr)
+            total_tokens = int(token_lengths.sum())
+            kept_tokens = int(token_lengths[keep].sum())
+            token_retention = kept_tokens / total_tokens if total_tokens > 0 else 0.0
+            logger.info(f'Cached tokens retained: {kept_tokens}/{total_tokens} ({token_retention:.2%})')
     if len(new_dataset) < len(dataset):
         logger.info(f'Dataset filtered, origin length: {len(dataset)}, filtered dataset length: {len(new_dataset)}')
     return new_dataset
