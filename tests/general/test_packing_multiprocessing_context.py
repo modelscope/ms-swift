@@ -140,6 +140,7 @@ class _TemplateLike:
     """Picklable stand-in that goes through the real ``Template.__getstate__`` under test."""
 
     __getstate__ = Template.__getstate__
+    __setstate__ = Template.__setstate__
 
 
 def _hooked_model():
@@ -270,6 +271,68 @@ class TestTemplateGetstate(unittest.TestCase):
             restored = pickle.loads(pickle.dumps(template))
 
         self.assertIsNone(restored._deepspeed_initialize)
+
+    def test_remote_code_processor_is_reloaded_on_unpickle(self):
+        """Remote-code processors under ``transformers_modules.*`` (e.g. Qwen4VLProcessor) cannot be
+        pickled directly; ``Template.__getstate__`` must replace them with a reload spec and
+        ``__setstate__`` must restore both processor and ``padding_side``."""
+        remote_cls = type('FakeQwen4VLProcessor', (), {'__module__': 'transformers_modules.qwen4_moe.processing_qwen4'})
+        remote_proc = remote_cls()
+        remote_proc.tokenizer = types.SimpleNamespace(padding_side='left')
+        with self.assertRaises((pickle.PicklingError, AttributeError, TypeError)):
+            pickle.dumps(remote_proc)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template = _TemplateLike()
+            template.model = None
+            template.dummy_model = None
+            template._handles = []
+            template._deepspeed_initialize = None
+            template.processor = remote_proc
+            template.model_info = types.SimpleNamespace(model_dir=tmpdir, model_type='qwen4_moe', task_type='causal_lm')
+
+            payload = pickle.dumps(template)
+            # Live template must not be mutated.
+            self.assertIs(template.processor, remote_proc)
+
+            reloaded_proc = types.SimpleNamespace(tokenizer=types.SimpleNamespace(padding_side='right'))
+            with mock.patch('swift.model.get_processor', return_value=reloaded_proc) as mock_get:
+                restored = pickle.loads(payload)
+
+            mock_get.assert_called_once_with(model_id_or_path=tmpdir, model_type='qwen4_moe', task_type='causal_lm')
+            self.assertIs(restored.processor, reloaded_proc)
+            self.assertEqual(restored.processor.tokenizer.padding_side, 'left')
+            self.assertNotIn('_processor_reload_spec', restored.__dict__)
+
+    def test_standard_processor_is_kept_without_reload(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            template = _TemplateLike()
+            template.model = None
+            template.dummy_model = None
+            template._handles = []
+            template._deepspeed_initialize = None
+            template.processor = {'kind': 'standard_processor'}
+            template.model_info = types.SimpleNamespace(model_dir=tmpdir, model_type='qwen2_5', task_type='causal_lm')
+
+            with mock.patch('swift.model.get_processor') as mock_get:
+                restored = pickle.loads(pickle.dumps(template))
+
+            mock_get.assert_not_called()
+            self.assertEqual(restored.processor, {'kind': 'standard_processor'})
+
+    def test_remote_code_processor_skipped_when_model_dir_missing(self):
+        remote_cls = type('FakeQwen4VLProcessor', (), {'__module__': 'transformers_modules.qwen4_moe.processing_qwen4'})
+        stub = types.SimpleNamespace(
+            model=None,
+            dummy_model=None,
+            _handles=[],
+            _deepspeed_initialize=None,
+            processor=remote_cls(),
+            model_info=types.SimpleNamespace(model_dir='/nonexistent/path/qwen4', model_type='qwen4_moe'),
+        )
+        state = Template.__getstate__(stub)
+        self.assertIs(state['processor'], stub.processor)
+        self.assertNotIn('_processor_reload_spec', state)
 
 
 class TestSpawnWorkers(unittest.TestCase):

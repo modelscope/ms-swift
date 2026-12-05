@@ -293,7 +293,37 @@ class Template(ProcessorMixin):
         state['dummy_model'] = None
         state['_handles'] = []
         state['_deepspeed_initialize'] = None
+        processor = state.get('processor')
+        model_info = state.get('model_info')
+        model_dir = getattr(model_info, 'model_dir', None)
+        if (processor is not None and type(processor).__module__.startswith('transformers_modules.') and model_dir
+                and os.path.exists(model_dir)):
+            # Remote-code processor classes live under ``transformers_modules.*``, so ``pickle`` /
+            # ``dill`` (e.g. ``datasets.Dataset.map(..., num_proc>1)`` with ``--group_by_length``)
+            # cannot import them by reference or serialize unpicklable module globals such as
+            # transformers' ``_LazyUtilsModule``. Reload the processor in ``__setstate__``.
+            tokenizer = getattr(processor, 'tokenizer', processor)
+            state['processor'] = None
+            state['_processor_reload_spec'] = {
+                'model_id_or_path': model_dir,
+                'model_type': getattr(model_info, 'model_type', None),
+                'task_type': getattr(model_info, 'task_type', None),
+                'padding_side': getattr(tokenizer, 'padding_side', None),
+            }
         return state
+
+    def __setstate__(self, state):
+        reload_spec = state.pop('_processor_reload_spec', None)
+        self.__dict__.update(state)
+        if reload_spec is not None:
+            from swift.model import get_processor
+            padding_side = reload_spec.pop('padding_side', None)
+            processor = get_processor(**reload_spec)
+            if padding_side is not None:
+                tokenizer = getattr(processor, 'tokenizer', processor)
+                if hasattr(tokenizer, 'padding_side'):
+                    tokenizer.padding_side = padding_side
+            self.processor = processor
 
     @staticmethod
     def _load_image(image, load_images: bool):
