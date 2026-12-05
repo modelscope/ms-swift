@@ -1122,7 +1122,7 @@ class GRPOTrainer(RolloutTrainerMixin, SwiftMixin, HFGRPOTrainer):
                 pos_input = (-scaled_scores).masked_fill(~batch_pos_mask, float('-inf'))
                 pos_loss = torch.logsumexp(torch.cat([pos_input, zeros], dim=1), dim=1)
 
-                loss = (neg_loss + pos_loss).sum() / group_rewards.size(0)
+                loss = (neg_loss + pos_loss).sum() / valid_mask.sum().clamp(min=1)
 
             if self.beta != 0.0:
                 kl_loss = (per_token_kl * completion_mask).sum() / completion_mask.sum().clamp(min=1.0)
