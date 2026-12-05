@@ -129,12 +129,25 @@ def prepare_training_model(
 
             from swift.dev.processor import processor_cp_size
 
+            # The dummy image keeps every rank's forward on the same modules while the towers are
+            # sharded. Once the whole image path (towers and aligners) stays whole on every rank, a
+            # text-only rank simply skips the tower and no dummy is injected.
+            from swift.dev.builder.model import unsharded_multimodal_modules
+            from swift.dev.model.loader import resolve_loader_cls
+
+            model_loader = resolve_loader_cls(model_config.model_type, model_config.model)
+            towers_whole = (
+                tuner_config is not None and tuner_config.freeze_vit and tuner_config.freeze_aligner
+                and bool(unsharded_multimodal_modules(model_loader, tuner_config))
+            )
+
             if (
                 distributed_config.fsdp
                 and distributed_config.backend != "megatron"
                 and (distributed_config.nproc_per_node or Platform.get_world_size()) > 1
                 and processor_cp_size(distributed_config) == 1
                 and template.multimodal_graph_adapter is not None
+                and not towers_whole
             ):
                 options["uniform_multimodal_graph"] = True
         model.set_processor(InputProcessor, **options)

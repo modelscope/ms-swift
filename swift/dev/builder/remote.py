@@ -24,7 +24,6 @@ from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, Dict, Optional
 from uuid import uuid4
 
-from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -199,8 +198,7 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
                        adapter_name: str = 'default') -> None:
     """Attach the tuner on the server: LoRA becomes a named adapter on the resident base model.
 
-    trainable_tokens has no server-side counterpart yet, and 'full' needs no adapter call (the
-    server model trains all parameters by default) -- both fail loudly rather than degrade.
+    trainable_tokens has no server-side counterpart yet, so it fails loudly rather than degrade.
     For a task with a readout head (seq_cls / reranker / decision) the adapter call also builds
     the head server-side: the server model is a plain causal-lm host, and
     ``add_adapter_to_model(task=...)`` is the channel that attaches heads to it (the local path
@@ -208,14 +206,11 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
     """
     from peft import LoraConfig
 
-    if not has_adapter(tuner_config):
-        # No adapter to install: full-parameter training (None or tuner='full').
-        return
     if tuner_config.tuner != 'lora':
         raise ValueError(
             f"--mode remote does not support tuner={tuner_config.tuner!r}: the server-side adapter "
-            "mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or drop "
-            "--tuner for full-parameter remote training.")
+            "mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or run "
+            "mode=local/ray.")
     if tuner_config.target_parameters or tuner_config.trainable_token_indices:
         raise ValueError(
             '--mode remote does not support target_parameters / trainable_token_indices: they need '

@@ -608,15 +608,7 @@ def apply_full_param_freeze(model: TrainableModel, train_config: Optional[TrainC
 
     Full-param path only (adapters select via target_modules); must run BEFORE configure_optimizer
     (param groups build from requires_grad). No-op when no knob is set.
-
-    mode='remote': the knobs read requires_grad in-process, which cannot cross HTTP, so validate
-    already refuses a non-default set -- the default knobs need no server-side action (the served
-    model trains every parameter by default) and this is a no-op on a client handle.
     """
-    from .remote import RemoteModel
-
-    if isinstance(model, RemoteModel):
-        return
     if train_config is None:
         return
     freeze_names = train_config.freeze_parameters
@@ -652,6 +644,9 @@ def build_ref_model(
     instance_id: Optional[str] = None,
     deepspeed: Optional[str] = None,
     template_config: Optional['TemplateConfig'] = None,
+    megatron_config: Optional[MegatronConfig] = None,
+    moe_config: Optional["MoEConfig"] = None,
+    train_config: Optional[TrainConfig] = None,
 ) -> Optional[Any]:
     """One frozen auxiliary (reference / teacher), as the BARE twinkle model (cookbook shape).
 
@@ -664,6 +659,10 @@ def build_ref_model(
     ``remote_group=name`` already encodes its placement. ``model_type`` / ``model_revision`` let an
     architecturally distinct teacher override the policy's metadata; ``instance_id`` disambiguates
     K same-group actors (MOPD's packed teachers); ``deepspeed`` is the teacher-only engine config.
+    On the megatron backend an auxiliary of the policy's own family is built with the policy's
+    ``megatron_config`` / ``moe_config`` / ``train_config`` too: the reference logps are compared
+    against the policy's, so the two builds must share every model-side option. An auxiliary with
+    another ``model_type`` keeps its own options.
     """
     if disable_adapter:
         if policy_model is None:
@@ -696,6 +695,17 @@ def build_ref_model(
         if model_revision is not None:
             config.model_revision = model_revision
         frozen = build_remote_model(config, distributed_config)
+        # set_template / set_processor are TrainingRequests: the served auxiliary needs its own
+        # training record. The served hosts are LoRA-mode, so the record is an untrained LoRA on the
+        # default LoRA config (a fresh slot's B matrices are zero: its forward is the base model);
+        # nothing steps it.
+        from peft import LoraConfig
+
+        from swift.dev.builder.adapter import _lora_common_kwargs
+        # TunerConfig is TYPE_CHECKING-only at module level; the default-config record needs it at runtime.
+        from swift.dev.config import TunerConfig
+
+        frozen.add_adapter_to_model('default', LoraConfig(**_lora_common_kwargs(TunerConfig(), task_type=None)))
         configure_remote_processor(frozen, template_config, model_config, distributed_config)
         return frozen
     if template_config is None:
@@ -714,7 +724,17 @@ def build_ref_model(
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
-    frozen = build_model(config, dist, device_mesh=device_mesh, remote_group=name, instance_id=instance_id)
+    same_family = model_type is None
+    frozen = build_model(
+        config,
+        dist,
+        train_config if is_megatron_backend(dist) and same_family else None,
+        device_mesh=device_mesh,
+        megatron_config=megatron_config if same_family else None,
+        moe_config=moe_config if same_family else None,
+        remote_group=name,
+        instance_id=instance_id,
+    )
     if len(adapters) > 1:
         raise ValueError(f"{name} currently supports exactly one frozen adapter per auxiliary model.")
     processor_options = input_processor_kwargs(template, template_config, dist, config)
@@ -1215,6 +1235,14 @@ def _build_transformers_model(
         from swift.dev.utils import resolve_fsdp_config
 
         kwargs["fsdp_config"] = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
+        # A frozen multimodal tower never needs an all-gather, so keep it out of sharding. Both
+        # strategies consume the same list: the native strategy resolves it to parameters, the
+        # accelerate plugin takes the module paths. recipe/preparation.py reads the same rule to
+        # switch the dummy-image keep-alive off once no part of the image path is sharded anymore.
+        if kwargs["fsdp_config"] is not None:
+            frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
+            if frozen_towers:
+                kwargs["fsdp_config"]["ignored_modules"] = frozen_towers
     kwargs["strategy"] = resolve_strategy(strategy)
     # The transformers strategies read the process-group timeout from this env var (not a ctor arg),
     # so --ddp_timeout reaches them through it; None leaves twinkle's own default.
@@ -1372,6 +1400,19 @@ def _loader_model_arch(model_loader) -> dict:
     if lm_head:
         model_arch["lm_head"] = lm_head
     return model_arch
+
+
+def unsharded_multimodal_modules(model_loader, tuner_config) -> List[str]:
+    """Module paths of the multimodal towers that stay whole on every rank under FSDP.
+
+    A frozen tower needs no all-gather, so it is left out of sharding. Only the frozen parts are
+    listed: with a trainable aligner the towers are whole but the aligner is still sharded.
+    """
+    if model_loader is None or tuner_config is None:
+        return []
+    arch = _loader_model_arch(model_loader)
+    return (arch["vision_tower"] if tuner_config.freeze_vit else []) + \
+        (arch["aligner"] if tuner_config.freeze_aligner else [])
 
 
 def _build_sentence_transformer_model(

@@ -282,7 +282,7 @@ def _check_remote_mode(
             "'/api/v1'; the public modelscope /twinkle namespace is also accepted as-is)."
         )
     if rl_config is not None:
-        _check_remote_rl(rl_config, rollout_config, checkpoint_config, tuner_config)
+        _check_remote_rl(rl_config, rollout_config, checkpoint_config)
     # A served auxiliary (reference / teacher / reward) is ANOTHER handle on the server, which owns
     # its layout: build_ref_model ignores the spec under remote, and the reward builder would turn
     # the frozen model into a LOCAL ray actor. Either way the knob does not do what it says.
@@ -308,8 +308,8 @@ def _check_remote_mode(
     if has_adapter(tuner_config) and tuner_config.tuner != "lora":
         raise ValueError(
             f"--mode remote does not support tuner={tuner_config.tuner!r}: the server-side "
-            "adapter mechanism is LoRA on the resident base. Use --tuner lora, or none for "
-            "full-parameter remote training."
+            "adapter mechanism is LoRA on the resident base. Use --tuner lora, or run "
+            "mode=local/ray."
         )
     if has_adapter(tuner_config) and tuner_config.tuner == "lora":
         from swift.dev.builder.adapter import is_base_modifying_init
@@ -367,6 +367,12 @@ def _check_remote_mode(
             '--mode remote does not support --predict_with_generate yet: the generative-eval '
             'sampler is built in-process. Evaluate the saved twinkle:// checkpoint by serving it with '
             '`swift deploy` and calling its OpenAI API, or use val-loss eval (the default) remotely.')
+    if not has_adapter(tuner_config):
+        # Remote training is LoRA on the served base model. A full-parameter run (tuner='full' or
+        # no tuner) has no supported remote path, whichever recipe it is.
+        raise ValueError(
+            "--mode remote does not support --tuner full: remote training is LoRA on the served base "
+            "model. Use --tuner lora, or run mode=local/ray.")
 
 
 def _check_remote_frozen_reward(reward_config: Optional["RewardConfig"]) -> None:
@@ -429,7 +435,6 @@ def _check_remote_rl(
     rl_config: "RLConfig",
     rollout_config: Optional["RolloutConfig"],
     checkpoint_config: Optional["CheckpointConfig"] = None,
-    tuner_config: Optional["TunerConfig"] = None,
 ) -> None:
     """mode='remote' + RL: the coverage of the client object sources, refused gap by gap.
 
@@ -503,19 +508,6 @@ def _check_remote_rl(
                 f"--mode remote does not support weight_sync_backend={rollout_config.weight_sync_backend!r}: "
                 "the remote weight channel is the saved twinkle:// adapter_uri. Use the default "
                 "'full' (via save), or run mode=ray."
-            )
-        if not has_adapter(tuner_config):
-            # RemoteWeightSync.sync_weights publishes by handing the served sampler a twinkle://
-            # adapter_uri, which the server loads as an adapter on top of its own base weights. A
-            # full-parameter run saves no adapter, so the sampler would keep serving its base
-            # weights while training moved on -- a silently frozen rollout policy. Gated on having a
-            # rollout at all: the offline preference family has no sampler and no weight ring, so
-            # --tuner full stays legal there (as it does for remote supervised training).
-            raise ValueError(
-                "--mode remote does not support --tuner full for online RL: the weight channel to "
-                "the served sampler is the save -> adapter_uri hand-off and the server loads that "
-                "URI as an adapter over its own base weights, so a full-parameter run would leave "
-                "the sampler serving stale weights. Use --tuner lora, or run mode=ray."
             )
 
 

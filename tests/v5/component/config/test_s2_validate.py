@@ -1021,54 +1021,37 @@ def test_remote_rl_allows_every_recipe_algorithm_with_defaults():
     the frozen reference / teacher / reward models are each a served-model handle. A
     reintroduced rl_type whitelist (the old grpo-only guard) would break this.
 
-    f695138b3: a run WITH a rollout needs an adapter (has_adapter): tuner=None is the
-    full-parameter spelling and is refused for online RL, so the legal default here is lora."""
+    f695138b3: a run WITH a rollout needs an adapter (has_adapter); the full-parameter spelling is
+    refused by ``_check_remote_mode`` for every recipe, so the default here is lora."""
     for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(), None, TunerConfig(tuner='lora'))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig())
 
 
 def test_remote_rl_multi_turn_boundary_and_missing_rollout():
     """Remote multi-turn is supported (fa41237929): the rollout, sandbox env and driver run
     in-process in the client, sampling each turn through HTTPSampler, so max_turns>1 and tools
     pass for both grpo and ppo (no refusal). max_turns=None (off) and single-turn pass too; a
-    None rollout_config (the offline preference family) must not dereference the rollout guards.
-    Online runs carry lora: f695138b3 refuses a rollout with no adapter (tuner=None means full)."""
+    None rollout_config (the offline preference family) must not dereference the rollout guards."""
     for rl_type in ('grpo', 'ppo'):
-        lora = TunerConfig(tuner='lora')
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=None), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1, tools=['sandbox']), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4, tools=['sandbox']), None, lora)
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=None))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1, tools=['sandbox']))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4, tools=['sandbox']))
     for rl_type in ('dpo', 'kto', 'rm'):
         _check_remote_rl(RLConfig(rl_type=rl_type), None)
 
 
-def test_remote_rl_refuses_the_two_protocol_gaps():
-    """The gaps that are protocol-level rather than local-fabric-level, each refused at the
-    validate entry so neither surfaces as a silent wrong result deep in the loop.
-
-    ``--tuner full`` gives RemoteWeightSync no adapter to publish: the channel hands the served
-    sampler a twinkle:// adapter_uri which the server loads over its own base weights, so a
-    full-parameter run would leave the rollout policy serving stale weights while training moved
-    on. A remote PPO resume cannot find its step-aligned critic, which lives in its own
-    server-side training run with no policy->value association crossing the protocol.
-    """
-    with pytest.raises(ValueError, match='--tuner full'):
-        _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, TunerConfig(tuner='full'))
-    # f695138b3: tuner=None IS the full-parameter spelling (has_adapter is False for it), so the
-    # refusal covers both spellings, not just the explicit TunerConfig(tuner='full').
-    with pytest.raises(ValueError, match='--tuner full'):
-        _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, None)
+def test_remote_rl_refuses_the_interrupted_ppo_resume():
+    """A remote PPO resume cannot find its step-aligned critic, which lives in its own
+    server-side training run with no policy->value association crossing the protocol. The
+    full-parameter refusal is recipe-wide and lives in ``_check_remote_mode``
+    (test_validate_guards)."""
     with pytest.raises(ValueError, match='PPO resume'):
         _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(),
                          CheckpointConfig(resume_from_checkpoint='/ckpts/step-10'))
-    # The boundaries that must stay legal: lora IS the supported channel, an offline preference run
-    # has no sampler and so no weight ring to publish over, and no resume requested is not a resume.
-    _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, TunerConfig(tuner='lora'))
-    _check_remote_rl(RLConfig(rl_type='dpo'), None, None, TunerConfig(tuner='full'))
-    _check_remote_rl(RLConfig(rl_type='dpo'), None, None, None)
-    _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig(), TunerConfig(tuner='lora'))
+    # No resume requested is not a resume.
+    _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig())
 
 
 def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):

@@ -1008,8 +1008,9 @@ class ModelLoader:
         """Finalize family-local placement after tuning and before distributed wrapping."""
 
     def build_multimodal_graph_adapter(self, processor, config):
-        media_tags = {"image" if tag == "vision" else tag for tag in self.tags if tag in {"vision", "image", "audio"}}
-        if not self.is_multimodal or not media_tags or "audio" in media_tags or not self.model_arch.aligner:
+        # The adapter only injects image dummies, so the gate is structural: the family declares an aligner
+        # and the processor can actually hand over images. Tags stay documentation-only.
+        if not self.is_multimodal or not self.model_arch.aligner:
             return None
         image_token_id = getattr(config, "image_token_id", None) or getattr(processor, "image_token_id", None)
         if image_token_id is None or getattr(processor, "image_processor", None) is None:

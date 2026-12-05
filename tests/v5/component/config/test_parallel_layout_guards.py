@@ -11,7 +11,7 @@ PLAN (case | input | expected | failure it kills):
 """
 import pytest
 
-from swift.dev.config import DistributedConfig, RewardConfig, RLConfig
+from swift.dev.config import DistributedConfig, RewardConfig, RLConfig, TunerConfig
 from swift.dev.config.validate import (
     _check_backend_specific,
     _check_remote_mode,
@@ -77,4 +77,4 @@ def test_remote_mode_refuses_an_auxiliary_parallel_layout(spelled):
 
 def test_remote_mode_keeps_a_frozen_reward_model_without_a_layout():
     _check_remote_mode(DistributedConfig(**REMOTE), RLConfig(rl_type="grpo"),
-                       reward_config=RewardConfig(prm=["prm-model"]))
+                       reward_config=RewardConfig(prm=["prm-model"]), tuner_config=TunerConfig())

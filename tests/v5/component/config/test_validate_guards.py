@@ -150,6 +150,18 @@ def test_remote_mode_passes_the_supported_shape():
     _check_remote_mode(DistributedConfig(**_REMOTE_BASE), None, tuner_config=TunerConfig())
 
 
+@pytest.mark.parametrize('tuner_config', [None, TunerConfig(tuner='full')])
+def test_remote_mode_refuses_full_parameter_training(tuner_config):
+    """Remote training is LoRA on the served base model: a full-parameter run has no remote path,
+    whichever recipe it is (no tuner is the full-parameter spelling too).
+    Kills: the refusal narrowed back to online RL. Reverse: delete the final has_adapter branch
+    -> red."""
+    with pytest.raises(ValueError, match='does not support --tuner full'):
+        _check_remote_mode(DistributedConfig(**_REMOTE_BASE), None, tuner_config=tuner_config)
+    with pytest.raises(ValueError, match='does not support --tuner full'):
+        _check_remote_mode(DistributedConfig(**_REMOTE_BASE), RLConfig(rl_type='dpo'), tuner_config=tuner_config)
+
+
 @pytest.mark.parametrize(
     'rl,megatron,needle',
     [

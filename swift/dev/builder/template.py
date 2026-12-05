@@ -82,14 +82,19 @@ def _multimodal_graph_adapter(processor: Any):
 
 
 def _media_types(processor: Any) -> FrozenSet[Literal["image", "video", "audio"]]:
-    model_info = processor.model_info
-    tags = set(getattr(model_info, "tags", ()) or ())
-    model_meta = processor.model_meta
-    tags.update(getattr(model_meta, "tags", ()) or ())
-    media_types = {"image" if tag == "vision" else tag for tag in tags if tag in {"vision", "image", "video", "audio"}}
-    is_multimodal = model_info.is_multimodal or bool(getattr(model_meta, "is_multimodal", False))
-    if is_multimodal and not media_types:
+    """Probe the processor's media handlers; a multimodal family without any falls back to image."""
+    media_types = set()
+    if getattr(processor, "image_processor", None) is not None:
         media_types.add("image")
+    if getattr(processor, "video_processor", None) is not None:
+        media_types.add("video")
+    if getattr(processor, "feature_extractor", None) is not None:
+        media_types.add("audio")
+    if not media_types:
+        model_info = processor.model_info
+        is_multimodal = model_info.is_multimodal or bool(getattr(processor.model_meta, "is_multimodal", False))
+        if is_multimodal:
+            media_types.add("image")
     return frozenset(media_types)
 
 
@@ -154,11 +159,9 @@ def build_template_spec(template_config: "TemplateConfig", model_config) -> Temp
     template_type = template_config.template or (loader_cls.template if loader_cls is not None else None)
     if template_type is None:
         raise ValueError("TemplateConfig.template or a model loader default is required to build a TemplateSpec.")
-    tags = set(getattr(loader_cls, "tags", ()) or ())
-    media_types = {"image" if tag == "vision" else tag for tag in tags if tag in {"vision", "image", "video", "audio"}}
     is_multimodal = bool(getattr(loader_cls, "is_multimodal", False))
-    if is_multimodal and not media_types:
-        media_types.add("image")
+    # No processor here (config stage), so the set only carries the bool the template needs.
+    media_types = {"image"} if is_multimodal else set()
     return _make_template_spec(
         template_config,
         ModelRef(model_config.model, revision=model_config.model_revision),
