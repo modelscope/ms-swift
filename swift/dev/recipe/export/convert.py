@@ -142,6 +142,12 @@ class CheckpointConverter(BaseWeightTransform):
         # The source args.json carries the tuner/task settings the checkpoint was written with; they
         # must win over defaults, otherwise a LoRA checkpoint is rebuilt as a full model.
         source_args = load_source_args(self.convert_config.mcore_adapter or self.convert_config.mcore_model)
+        if self.convert_config.mcore_adapter is None and source_args.get('tuner_type') == 'lora':
+            # Reading a LoRA-trained checkpoint into the bare model fails deep inside the torch_dist
+            # loader (its keys carry the adapter wrappers, e.g. ``base_layer.``): name the cause.
+            raise ValueError(
+                f'--mcore_model {self.convert_config.mcore_model!r} is a LoRA-trained checkpoint. Pass the '
+                'base Megatron checkpoint as --mcore_model and the adapter as --mcore_adapter.')
         if self.convert_config.mcore_model is not None:
             source_args['mcore_model'] = self.convert_config.mcore_model
 
