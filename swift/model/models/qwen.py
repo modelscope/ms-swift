@@ -19,7 +19,7 @@ from transformers.dynamic_module_utils import get_class_from_dynamic_module
 from transformers.models.auto.tokenization_auto import get_tokenizer_config
 from transformers.utils.versions import require_version
 from types import MethodType
-from typing import Optional, Tuple, Type, Union
+from typing import Dict, Optional, Tuple, Type, Union
 
 from swift.sequence_parallel import sequence_parallel
 from swift.template import TemplateType
@@ -1941,8 +1941,44 @@ def _load_qwen4_exp_ple_ngram_from_cache(model: PreTrainedModel, cache_path: str
     logger.info(f'Loaded Qwen4Exp PLE n-gram embedding from cache: {cache_path}')
 
 
+def _parse_qwen4_ple_cpu_offload() -> Optional[bool]:
+    raw = os.environ.get('NGRAM_EMBEDDING_CPU_OFFLOAD')
+    if raw is None:
+        raw = os.environ.get('PLE_CPU_OFFLOAD')
+    if raw is None:
+        return None
+    return raw.strip().lower() not in {'', '0', 'false', 'no', 'off'}
+
+
+def _build_qwen4_ple_offload_device_map(model: nn.Module, target_device: str) -> Optional[Dict[str, str]]:
+    """Build a mutually-exclusive device_map placing PLE n-gram tables on CPU and remaining weights on target_device."""
+    ngram_ids = {id(ngram_mod) for _, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model)}
+    cpu_paths = {name for name, mod in model.named_modules() if id(mod) in ngram_ids}
+    if not cpu_paths:
+        return None
+    device_map: Dict[str, str] = {}
+
+    def _walk(mod: nn.Module, prefix: str = '') -> None:
+        if prefix in cpu_paths:
+            device_map[prefix] = 'cpu'
+            return
+        has_child_cpu = any(cp.startswith(f'{prefix}.') if prefix else True for cp in cpu_paths)
+        if not has_child_cpu:
+            device_map[prefix] = target_device
+            return
+        for child_name, child in mod.named_children():
+            _walk(child, f'{prefix}.{child_name}' if prefix else child_name)
+        for param_name, _ in mod.named_parameters(recurse=False):
+            device_map[f'{prefix}.{param_name}' if prefix else param_name] = target_device
+        for buf_name, _ in mod.named_buffers(recurse=False):
+            device_map[f'{prefix}.{buf_name}' if prefix else buf_name] = target_device
+
+    _walk(model)
+    return device_map
+
+
 def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
-    """Move frozen PLE tables to host memory so FSDP never shards or all-gathers them.
+    """Move frozen PLE tables to host memory so FSDP/DDP never shards or all-gathers them.
 
     `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy alias: `PLE_CPU_OFFLOAD`) overrides the default:
       * unset   -- offload only tables that need no gradient (LoRA); full FT keeps them.
@@ -1950,10 +1986,7 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
                    table cannot receive gradients.
       * 0/false -- never offload, keeping the table on the accelerator.
     """
-    raw = os.environ.get('NGRAM_EMBEDDING_CPU_OFFLOAD')
-    if raw is None:
-        raw = os.environ.get('PLE_CPU_OFFLOAD')
-    forced = None if raw is None else raw.strip().lower() not in {'', '0', 'false', 'no', 'off'}
+    forced = _parse_qwen4_ple_cpu_offload()
 
     pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
@@ -2082,8 +2115,32 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         _disable_cudnn_sdpa_for_head_dim_256(config)
         fsdp2 = (os.environ.get('ACCELERATE_USE_FSDP', '').lower() == 'true' and os.environ.get('FSDP_VERSION') == '2')
         if not fsdp2:
+            text_config = getattr(config, 'text_config', config)
+            ple_layer_ids = getattr(text_config, 'ple_layer_ids', None)
+            dev_map = model_kwargs.get('device_map')
+            non_single_device_maps = {'auto', 'balanced', 'balanced_low_0', 'sequential', 'cpu', 'disk', 'meta'}
+            ple_device_map = None
+            if (_parse_qwen4_ple_cpu_offload() is True and ple_layer_ids and isinstance(dev_map, str)
+                    and dev_map not in non_single_device_maps):
+                from accelerate import init_empty_weights
+                with init_empty_weights():
+                    empty_model = self.auto_model_cls(config)
+                ple_device_map = _build_qwen4_ple_offload_device_map(empty_model, dev_map)
+                del empty_model
+            if ple_device_map is not None:
+                model_kwargs = dict(model_kwargs)
+                model_kwargs['device_map'] = ple_device_map
+                _patch_qwen4_exp_qsa_indexer_no_grad()
             model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
             _patch_qwen4_exp_ple_input_ids(model)
+            if ple_device_map is not None:
+                from accelerate.hooks import remove_hook_from_module
+                remove_hook_from_module(model, recurse=True)
+                if hasattr(model, 'hf_device_map'):
+                    delattr(model, 'hf_device_map')
+                _pin_qwen4_exp_ple_ngram_on_host(model)
+                logger.info(f'Loaded Qwen4 PLE n-gram table on CPU and remaining weights on {dev_map} '
+                            '(non-FSDP CPU offload).')
             return model
         from ..fsdp import apply_patch as apply_fsdp_patch
 
