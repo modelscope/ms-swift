@@ -112,7 +112,7 @@ applications:
       backend: transformers        # transformers | megatron | mock
       model_id: ms://Qwen/Qwen3.5-4B
       model_loader: swift.dev.model.loader:build_model_loader   # use the SWIFT model family loader
-      train_mode: lora             # lora or full; remove max_loras when full
+      train_mode: lora             # keep lora: swift remote training is LoRA-only
       max_loras: 2                 # maximum number of resident LoRAs per instance
       max_r: 32                    # maximum rank of a resident LoRA
       max_length: 2048
@@ -203,7 +203,7 @@ adapter_config:
 | `adapter_config.adapter_timeout` | Seconds without a session heartbeat from the client before the training handle is released; default 1800; `null` disables it |
 | `adapter_config.adapter_max_lifetime` | Maximum seconds a training handle is kept from creation; default 36000; `null` removes the limit |
 
-The three timers control business idleness, heartbeat loss and maximum lifetime respectively, and none replaces another. After a handle expires, it must be recreated and the checkpoint restored explicitly. For full-parameter training, change `train_mode` to `full` and remove `max_loras`; each full-parameter training owns one instance exclusively. To offer both LoRA and full-parameter training on the same base model, configure two model applications with different `name` and `route_prefix`.
+The three timers control business idleness, heartbeat loss and maximum lifetime respectively, and none replaces another. After a handle expires, it must be recreated and the checkpoint restored explicitly.
 
 The sampler application also supports `min_replicas`, `max_replicas`, `target_ongoing_requests` and `idle_timeout_s`: as requests grow, it scales up according to `target_ongoing_requests` (target in-flight requests per instance), and extra instances are closed after being idle for a while. The LoRA checkpoints needed for sampling are loaded on request; the client does not need to specify an instance.
 

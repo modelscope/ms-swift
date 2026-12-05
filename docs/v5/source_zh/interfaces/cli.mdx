@@ -590,7 +590,7 @@ ENV:
 - rollout_importance_sampling_threshold: 重要性采样权重的阈值，用于截断或屏蔽极端权重，默认为2.0。
 - log_rollout_offpolicy_metrics: 未设置rollout_importance_sampling_mode时，是否记录训推不一致诊断指标（KL，PPL等）；设置了该模式时指标自动记录。默认为False。
 - off_policy_sequence_mask_delta: Off-Policy Sequence Masking阈值，来自[论文](https://arxiv.org/abs/2512.02556)。设置后计算每个序列的`mean(old_policy_logps - policy_logps)`，若该值大于阈值且该序列的优势为负，则该序列不参与损失计算。默认为None。
-- router_replay_mode: MoE模型训练时路由器的回放模式，可选为'disabled'，'R2'，'R3'。默认为'disabled'。
+- router_replay_mode: MoE模型训练时路由器的回放模式，可选为'disabled'，'R2'，'R3'。默认为'disabled'。R3 重放采样侧导出的路由，采样侧vLLM引擎须在`vllm_engine_kwargs`中开启`enable_return_routed_experts`（如`--vllm_engine_kwargs '{"enable_return_routed_experts": true}'`），否则引擎不导出路由，训练侧会明确报错而不降级。R2 不支持`--mode remote`。
 - actor_param_dtype: [v5] 在线训练（grpo/ppo/real/gkd/opsd/mopd）时policy参数的存储精度，可选为'float32'，'float16'，'bfloat16'，默认为'float32'。计算精度仍由`torch_dtype`决定，两者独立，半精度存储一般与计算精度取同一类型（如`--torch_dtype float16 --actor_param_dtype float16`）。LoRA下底座是冻结的，设为半精度可省约一半显存（如30B MoE），代价是合并后发布给采样引擎的权重带半精度舍入；全参训练、megatron后端、remote模式下该参数不生效，显式设置会被拒绝。
 - enable_sampling_replay: [v5] 是否启用采样回放。默认为False。
 

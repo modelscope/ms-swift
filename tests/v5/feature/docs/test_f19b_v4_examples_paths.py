@@ -3,9 +3,9 @@
 
 Same scan as test_v4_examples_reference_existing_example_paths, but over the v4 DOCUMENTATION tree
 (docs/v4/**/*.md) instead of the examples tree. A dangling reference is a path the reader cannot
-open. The two Decision.md references to ``ablation_jev_confidence.py`` are a REGISTERED doc defect
-(the script was never committed; no safe rename target exists) -- allowlisted until the doc owner
-adds the script or corrects the reference. Any NEW dangling path fails this guard.
+open. The two Decision.md references to ``ablation_jev_confidence.py`` were a REGISTERED doc defect
+(the script was never committed); QFIX-1205 item 9 corrected both language pairs, so the allowlist
+is empty and ANY dangling path fails this guard.
 """
 import re
 from pathlib import Path
@@ -13,9 +13,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 _PATTERN = re.compile(r'(?<![\w/])examples/[\w\-./]+')
 
-# Registered dangling target (gap_20261129 F19(b)): the temperature-ablation script named by
-# docs/v4/{source,source_en}/BestPractices/Decision.md does not exist anywhere in the checkout.
-_REGISTERED_DANGLING = {'examples/v4/train/decision/ablation_jev_confidence.py'}
+# No registered dangling target remains: the Decision.md temperature-ablation reference was
+# corrected in both docs/v4 trees (gap_20261129 QFIX-1205 item 9).
+_REGISTERED_DANGLING: set = set()
 
 
 def _dangling():

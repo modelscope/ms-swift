@@ -30,7 +30,7 @@ The table below lists all scaffold commands. The variant column is the sub-comma
 | Sequence classification fine-tuning | `swift sft` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
 | embedding fine-tuning | `swift sft` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#2000` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding) |
 | reranker fine-tuning | `swift sft` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#2000` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker) |
-| Generative reranker fine-tuning | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `swift/self-cognition#600` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| Generative reranker fine-tuning | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `scidocs-reranking#2000` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | Decision scoring fine-tuning | `swift sft` | `--task_type decision` | `decision` | `decision` `jev` | `ZefanCai/Open-Jev#200` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | DPO Direct Preference Optimization | `swift rl` | `--rl_type dpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
 | ORPO preference alignment | `swift rl` | `--rl_type orpo` | `causal_lm` | `orpo` `dpo` `rlhf` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
@@ -738,6 +738,9 @@ if __name__ == '__main__':
 #### swift sft --task_type generative_reranker
 
 ```bash
+# Rows must use the reranker layout (a query `messages` plus `positive_messages` /
+# `negative_messages`), e.g. the registered `scidocs-reranking` set -- a messages-only SFT
+# dataset (like swift/self-cognition) encodes zero candidates and cannot train a reranker.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model <model> \
@@ -803,7 +806,7 @@ def main() -> None:
     output_dir = checkpoint_config.output_dir
 
     def objective(model):
-        configure_reranker_loss(model, loss_type=train_config.loss or 'generative_reranker')
+        configure_reranker_loss(model, loss_type=train_config.loss or 'pointwise_reranker')
 
     cluster = build_offline_objects(
         RecipeConfigs(
@@ -3256,8 +3259,8 @@ swift merge \
 from swift.dev.config import ModelConfig, TunerConfig
 from swift.dev.recipe.export import run_merge_lora
 
-# The base model and template are read from args.json in the adapter directory; leave ModelConfig empty.
-run_merge_lora(ModelConfig(), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
+# The CLI form restores the base model from the adapter's args.json; the code form passes it explicitly.
+run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
 ```
 
 #### swift deploy
@@ -3398,11 +3401,13 @@ swift eval \
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_eval
 
-model_config = ModelConfig(model='<model>')
-template_config = TemplateConfig()
-eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
+# The vLLM engine core is spawned and re-imports this script, so the build must sit under a main guard.
+if __name__ == '__main__':
+    model_config = ModelConfig(model='<model>')
+    template_config = TemplateConfig()
+    eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
 
-run_eval(model_config, template_config, eval_config, backend='vllm')
+    run_eval(model_config, template_config, eval_config, backend='vllm')
 ```
 {/* END SCAFFOLD BOARD */}
 

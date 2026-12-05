@@ -30,7 +30,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 | 序列分类微调 | `swift sft` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
 | embedding 微调 | `swift sft` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#2000` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding) |
 | reranker 微调 | `swift sft` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#2000` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker) |
-| 生成式 reranker 微调 | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `swift/self-cognition#600` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| 生成式 reranker 微调 | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `scidocs-reranking#2000` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | 决策打分微调 | `swift sft` | `--task_type decision` | `decision` | `decision` `jev` | `ZefanCai/Open-Jev#200` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | DPO 直接偏好优化 | `swift rl` | `--rl_type dpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
 | ORPO 偏好对齐 | `swift rl` | `--rl_type orpo` | `causal_lm` | `orpo` `dpo` `rlhf` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
@@ -738,6 +738,9 @@ if __name__ == '__main__':
 #### swift sft --task_type generative_reranker
 
 ```bash
+# 数据须使用 reranker 格式（query `messages` 加 `positive_messages` / `negative_messages`），
+# 例如注册数据集 `scidocs-reranking`——纯 messages 的 SFT 数据集（如 swift/self-cognition）
+# 会编码出零个候选，无法训练 reranker。
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model <model> \
@@ -803,7 +806,7 @@ def main() -> None:
     output_dir = checkpoint_config.output_dir
 
     def objective(model):
-        configure_reranker_loss(model, loss_type=train_config.loss or 'generative_reranker')
+        configure_reranker_loss(model, loss_type=train_config.loss or 'pointwise_reranker')
 
     cluster = build_offline_objects(
         RecipeConfigs(
@@ -3256,8 +3259,8 @@ swift merge \
 from swift.dev.config import ModelConfig, TunerConfig
 from swift.dev.recipe.export import run_merge_lora
 
-# 基座模型与模板从 adapter 目录的 args.json 读取，ModelConfig 留空即可。
-run_merge_lora(ModelConfig(), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
+# CLI 形式会从 adapter 目录的 args.json 还原基座模型；代码形式须显式传入。
+run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
 ```
 
 #### swift deploy
@@ -3398,11 +3401,13 @@ swift eval \
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_eval
 
-model_config = ModelConfig(model='<model>')
-template_config = TemplateConfig()
-eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
+# vLLM engine core 以 spawn 启动并会重新 import 本脚本，故构建须放在 main 守卫内。
+if __name__ == '__main__':
+    model_config = ModelConfig(model='<model>')
+    template_config = TemplateConfig()
+    eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
 
-run_eval(model_config, template_config, eval_config, backend='vllm')
+    run_eval(model_config, template_config, eval_config, backend='vllm')
 ```
 {/* END SCAFFOLD BOARD */}
 
