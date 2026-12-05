@@ -181,9 +181,16 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)] and captured['nproc_per_node'] is None
 
-    # ray without nproc_per_node cannot size the sampler group
-    with pytest.raises(ValueError, match='nproc_per_node is required'):
-        _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    # ray without nproc_per_node sizes the sampler group by the visible devices (the rule
+    # process_configs applies to a ray run), never narrower than one rank.
+    import swift.dev.builder.model as builder_model
+
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 3)
+    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    assert captured['groups'] == [(SAMPLER_GROUP, [0, 1, 2], 1)] and captured['nproc_per_node'] is None
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 0)
+    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)]
 
 
 def test_pooling_task_map_and_is_pooling():

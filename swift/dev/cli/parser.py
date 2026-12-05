@@ -394,9 +394,11 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
 
     dataset = configs.get('dataset_config')
     # eval_url runs everything against a remote endpoint; mode='remote' NAMES a server-side model
-    # (the served id), which must not be probed as a local checkpoint / snapshot source.
+    # (the served id), which must not be probed as a local checkpoint / snapshot source. backend
+    # 'openai' names a served model the same way: --model is what the server routes on.
     remote_only = bool(getattr(configs.get('eval_config'), 'eval_url', None)
-                       or getattr(configs.get('distributed_config'), 'mode', None) == 'remote')
+                       or getattr(configs.get('distributed_config'), 'mode', None) == 'remote'
+                       or getattr(configs.get('infer_config'), 'sampler', None) == 'openai')
     for owner, key, source, downloadable, revision in candidates:
         resolved = source
         if is_remote_url(resolved):

@@ -45,6 +45,29 @@ def test_incremental_writer_appends_to_a_preexisting_file(tmp_path):
     assert _read_jsonl(path) == [{'response': 'old'}, {'response': 'new'}]
 
 
+def test_two_writer_sessions_on_one_path_union_their_rows(tmp_path):
+    """QFIX-1205 item A forensics: two independent writer sessions (what two concurrent runs on
+    one shared result_path produce) append into ONE file -- the rows are the union, duplicates
+    included. The writer neither locks nor dedups across sessions: a 4-prompt fixture yielding
+    6 rows (two prompts twice) is the signature of a double launch, not of a sampler/streaming
+    defect. Pins the append-by-design contract the forensic conclusion rests on."""
+    path = str(tmp_path / 'out.jsonl')
+    run_a = StoreWriter(path, 'jsonl')  # the instance that answered all 4 prompts
+    run_b = StoreWriter(path, 'jsonl')  # the instance that answered only 2 (its other 2 failed)
+    assert run_a.kind == run_b.kind == 'incremental'
+    for i in range(4):
+        run_a.write([{'response': f'a{i}', 'prompt': i}])
+        if i in (1, 2):  # interleaved, as the two concurrent legs flushed
+            run_b.write([{'response': f'b{i}', 'prompt': i}])
+    rows = _read_jsonl(path)
+    assert len(rows) == 6  # 4 + 2, the observed i9_basename row count
+    prompts = [r['prompt'] for r in rows]
+    assert sorted(p for p in set(prompts) if prompts.count(p) > 1) == [1, 2]
+    # Every session's own rows survive verbatim -- no cross-session overwrite or dedup.
+    assert [r['response'] for r in rows if r['response'].startswith('a')] == ['a0', 'a1', 'a2', 'a3']
+    assert [r['response'] for r in rows if r['response'].startswith('b')] == ['b1', 'b2']
+
+
 def test_writer_kind_policy_is_decided_in_one_place():
     """store_writer_kind folds format capability with run intent: no path -> memory, a
     non-incremental format -> batch, an incremental format + checkpoint -> checkpoint."""

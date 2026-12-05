@@ -188,9 +188,10 @@ def _infer_main(argv: Optional[List[str]] = None):
     interactive = cli_config.eval_human or not has_dataset
     if interactive:
         _guard_interactive(configs['distributed_config'], configs['model_config'].task_type)
-    # The message-only 'no' backend loads no local weights, so a dataset run skips model resolution.
-    # Interactive still resolves: the REPL builds its chat template from the model.
-    resolve_model = interactive or infer_config.sampler != 'no'
+    # The message-only 'no' backend and the OpenAI client load no local weights, so a dataset run
+    # skips model resolution: --model is then just the served name. Interactive still resolves for
+    # 'no': the REPL builds its chat template from the model.
+    resolve_model = infer_config.sampler not in ('no', 'openai') or (interactive and infer_config.sampler == 'no')
     process_and_validate_configs(
         configs, add_version=False, create_output_dir=False, resolve_model=resolve_model)
     _derive_result_path(configs)

@@ -46,15 +46,18 @@ def infer_cli(
     ``max_turns`` set, each turn runs the tool-calling rollout (streamed live when the sampler
     streams); otherwise a plain chat turn (streamed when ``generation_config.stream``). A multimodal
     template prompts for media paths first, matching legacy's ``input_mm_data``. ``backend='openai'``
-    chats with a served model over its OpenAI API (``base_url`` / ``api_key``), one request per turn.
+    chats with a served model over its OpenAI API (``base_url`` / ``api_key``), one request per turn;
+    that backend loads no local model, so ``model_config.model`` is only the served name.
     """
     from dataclasses import asdict
 
     from swift.dev.builder import (apply_generation_baseline, build_sampler, build_template, load_model_processor,
                                     to_sampling_params)
 
-    _, processor = load_model_processor(model_config)
-    template = build_template(template_config, processor)
+    template = None
+    if backend != 'openai':
+        _, processor = load_model_processor(model_config)
+        template = build_template(template_config, processor)
     is_multimodal = bool(getattr(getattr(template, 'model_meta', None), 'is_multimodal', False))
     sampler = build_sampler(
         model_config,
@@ -66,7 +69,10 @@ def infer_cli(
         base_url=base_url,
         api_key=api_key)
     adapter_path = adapters[0] if adapters else None
-    apply_generation_baseline(generation_config, model_config.model)
+    # The OpenAI backend has no local model: --model is only the served name, and the server keeps
+    # its own generation defaults. Every local backend still reads the model's generation_config.json.
+    local_model = None if backend == 'openai' else model_config.model
+    apply_generation_baseline(generation_config, local_model)
     params = to_sampling_params(generation_config)
     stream = bool(generation_config is not None and generation_config.stream)
 

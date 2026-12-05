@@ -250,7 +250,8 @@ def build_sampler(
             'Use --sampler sglang for a kev / clef checkpoint, or the transformers forward.'
         )
     if backend == "openai":
-        return _build_openai_sampler(model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
+        return _build_openai_sampler(
+            model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
     sampler_cls, engine = _resolve_sampler(backend)
     if is_pooling and engine == "transformers":
         raise ValueError(
@@ -357,11 +358,13 @@ def _build_openai_sampler(model_config: "ModelConfig", template: Any, is_pooling
                           base_url: Optional[str], api_key: Optional[str]) -> Any:
     """backend='openai': the chat-completions API of an already-served model.
 
-    No engine is built here. ``OpenAI`` posts the trajectory's messages to ``{base_url}/chat/completions``
-    and ``APISampler`` re-encodes the reply with the LOCAL ``template``, so the rollout's token account
-    stays the trainer's (logprobs are None: the API returns none). ``model`` is the user-typed
-    ``--model``: the request's model name AND the tokenizer/template source, so it must resolve locally.
-    Pooling and local LoRA have no OpenAI surface -- a served LoRA is the server's business.
+    No engine and no local model: ``model`` is the user-typed ``--model``, the name the server
+    routes on (a `swift deploy` public name such as an adapter's, or any OpenAI server's model id),
+    and the server applies its own chat template to the messages it is posted. ``APISampler``
+    tokenises the reply only when a caller hands in a local ``template``; the infer paths pass
+    none, so a reply carries no token ids (no client-side token count) and the server's text is
+    the answer. Logprobs are None: the API returns none. Pooling and local LoRA have no OpenAI
+    surface -- a served LoRA is the server's business.
     """
     from twinkle_agentic.protocol.api_sampler import APISampler
     from twinkle_agentic.protocol.openai import OpenAI
@@ -378,8 +381,6 @@ def _build_openai_sampler(model_config: "ModelConfig", template: Any, is_pooling
             "load into a served model. Serve the merged or LoRA-loaded model with `swift deploy` and "
             "point --infer_url at it, or run the local backends."
         )
-    if template is None:
-        raise ValueError('backend="openai" needs the local template: the reply is re-encoded client-side.')
     if not base_url:
         raise ValueError(
             'backend="openai" needs --infer_url: the OpenAI-compatible base_url of the served model '

@@ -155,8 +155,11 @@ class Inferencer(Recipe):
         multi_turn_enabled = bool(self.rollout_config and self.rollout_config.max_turns is not None)
         self._validate_sampling(num_return, output_format, multi_turn_enabled)
         # The model's own generation_config.json is the sampling baseline: fill knobs the caller
-        # left unset from it, so a model's declared temperature/top_k survives (legacy parity).
-        apply_generation_baseline(self.generation_config, model_config.model)
+        # left unset from it, so a model's declared temperature/top_k survives (legacy parity). The
+        # OpenAI backend (--sampler openai) has no local model: --model is only the served name, and
+        # the server keeps its own defaults.
+        local_model = None if self.backend == "openai" else model_config.model
+        apply_generation_baseline(self.generation_config, local_model)
 
         # Resolve the reward channels BEFORE twinkle init and the sampler build: a channel's model
         # spec decides whether an RM needs its own GPU DeviceGroup (declared at init) and whether a
@@ -237,51 +240,50 @@ class Inferencer(Recipe):
 
         template = None
         adapter_path = self.adapters[0] if self.adapters else None
-        if self.backend == "no":
-            sampler = None
-        else:
+        # A generative judge reusing this sampler scores through a reward LoRA, which must be
+        # resident before the first request, so merge it into the sampling adapters the engine
+        # is built with.
+        sampler_adapters = list(self.adapters or [])
+        for reward_adapter in reuse_adapters:
+            if reward_adapter not in sampler_adapters:
+                sampler_adapters.append(reward_adapter)
+        if self.backend == "openai":
+            # No engine, no mesh, no LoRA and no local model: --model is the served name the server
+            # routes on, and the server applies its own chat template. No template is handed to the
+            # sampler or the rollout, so replies carry no token ids.
+            sampler = build_sampler(
+                model_config,
+                backend="openai",
+                # Passed so the builder's own refusal fires: a local adapter cannot load
+                # into a served model, and dropping the flag here would ignore it silently.
+                adapters=sampler_adapters or None,
+                base_url=infer_config.infer_url,
+                api_key=infer_config.infer_api_key,
+            )
+        elif self.backend != "no":
             _, processor = load_model_processor(model_config)
             template = build_template(self.template_config, processor)
-            # A generative judge reusing this sampler scores through a reward LoRA, which must be
-            # resident before the first request, so merge it into the sampling adapters the engine
-            # is built with.
-            sampler_adapters = list(self.adapters or [])
-            for reward_adapter in reuse_adapters:
-                if reward_adapter not in sampler_adapters:
-                    sampler_adapters.append(reward_adapter)
-            if self.backend == "openai":
-                # No engine, no mesh, no LoRA: the chat-completions client over the served model; the
-                # local template is what re-encodes the replies.
-                sampler = build_sampler(
-                    model_config,
-                    backend="openai",
-                    template=template,
-                    # Passed so the builder's own refusal fires: a local adapter cannot load
-                    # into a served model, and dropping the flag here would ignore it silently.
-                    adapters=sampler_adapters or None,
-                    base_url=infer_config.infer_url,
-                    api_key=infer_config.infer_api_key,
-                )
-            else:
-                sampler = build_sampler(
-                    model_config,
-                    backend=self.backend,
-                    engine_args=self.engine_args,
-                    # Under ray the sampler is a remote actor: twinkle's dispatch REQUIRES a
-                    # DeviceMesh (there is no global fallback mesh here), so a dp=1 run must keep
-                    # its real 1-rank mesh instead of collapsing to None. nproc_per_node is
-                    # mandatory under ray (_initialize_for_sampling), so the mesh is always sized.
-                    device_mesh=build_parallel_mesh(
-                        distributed_config,
-                        none_if_single_rank=(distributed_config.mode != "ray"),
-                    ),
-                    template=template,
-                    adapters=sampler_adapters or None,
-                    remote_group=(
-                        SAMPLER_GROUP if distributed_config.mode == "ray" else None
-                    ),
-                    quantize_config=self.quantize_config,
-                )
+            sampler = build_sampler(
+                model_config,
+                backend=self.backend,
+                engine_args=self.engine_args,
+                # Under ray the sampler is a remote actor: twinkle's dispatch REQUIRES a
+                # DeviceMesh (there is no global fallback mesh here), so a dp=1 run must keep
+                # its real 1-rank mesh instead of collapsing to None. nproc_per_node is
+                # mandatory under ray (_initialize_for_sampling), so the mesh is always sized.
+                device_mesh=build_parallel_mesh(
+                    distributed_config,
+                    none_if_single_rank=(distributed_config.mode != "ray"),
+                ),
+                template=template,
+                adapters=sampler_adapters or None,
+                remote_group=(
+                    SAMPLER_GROUP if distributed_config.mode == "ray" else None
+                ),
+                quantize_config=self.quantize_config,
+            )
+        else:
+            sampler = None
 
         orm_funcs, prm_funcs, scorer_names = _build_scorers(
             infer_config,

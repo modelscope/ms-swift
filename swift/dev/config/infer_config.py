@@ -16,10 +16,10 @@ class InferConfig(Config):
     # === Engine ===
     # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler subclass/plugin source, 'no' (none), or
     # 'openai': the chat-completions API of an already-served model (needs --infer_url; --model is
-    # both the served model name and the local tokenizer/template source).
+    # then only the served name, and no local model, tokenizer or template is loaded).
     sampler: Any = 'transformers'
     #: OpenAI-compatible base_url for sampler='openai' (e.g. http://127.0.0.1:8100/v1); no local engine
-    #: is built, the served model answers and the reply is re-encoded with the local template.
+    #: is built and --model is only the served name: the server answers and applies its own template.
     infer_url: Optional[str] = None
     #: Bearer key for ``infer_url`` endpoints that require one; local deployments omit it.
     infer_api_key: Optional[str] = None
