@@ -116,7 +116,7 @@ Compared with SFT, GRPO adds a closed loop, and the nodes execute from left to r
 - **Insert custom computation**: drag in a "Code component" node, declare its entry name and ports, and write a piece of Python inside it.
 - **Write a complete training loop**: switch to the "Code" view, copy the generated Python script and turn it into a custom training loop. The component interfaces are the same as in code-style training; see [Components and M/P separation](../interfaces/mp-separation.mdx).
 
-The data of offline algorithms (SFT, DPO, KTO, Embedding, Reranker, SeqCls, Decision) is uniformly encoded through the "Data encoding" node. The `format` argument declares the data format explicitly (`conversation`, `preference_pairs`, `kto`, `seq_cls`, `embedding`, `reranker`, `decision`; see [Custom datasets](../interfaces/custom-dataset.mdx)). The training step and model forward accept only encoded input; when raw rows are connected directly, the node rejects them and prompts to connect an encoding node.
+The data of offline algorithms (SFT, DPO, KTO, Embedding, Reranker, SeqCls, Decision) is uniformly encoded through the "Data encoding" node. The `format` argument declares the data format explicitly (`conversation`, `preference_pairs`, `kto`, `seq_cls`, `embedding`, `reranker`, `decision`; see [Custom datasets](../interfaces/custom-dataset.mdx)). The training step accepts only encoded input; when raw rows are connected directly, the node rejects them and prompts to connect an encoding node. Model forward assumes the input is already encoded and does not run that check.
 
 ## 🤖 AI assistant
 

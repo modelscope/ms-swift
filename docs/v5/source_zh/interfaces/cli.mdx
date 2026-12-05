@@ -409,7 +409,7 @@ ENV:
 - tp_comm_overlap: TP 通信与 GEMM 重叠，需要 Transformer Engine 与 userbuffer 配置。默认为False。
 - nccl_comm_warmup: 对每个 NCCL 通信器做预热集合通信。默认为False。
 
-训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `NPROC_PER_NODE=2` 或 `--nproc_per_node 2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft --mode local sft.yaml`。远程部署见[服务端与客户端](./server-client.mdx)。
+训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `NPROC_PER_NODE=2` 或 `--nproc_per_node 2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`。远程部署见[服务端与客户端](./server-client.mdx)。
 
 ## ⚙️ Megatron 参数
 
@@ -959,7 +959,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - CUDA_VISIBLE_DEVICES: 控制使用哪些GPU卡，默认使用所有卡。
 - ASCEND_RT_VISIBLE_DEVICES: 控制使用哪些NPU卡，只对昇腾卡生效，默认使用所有卡。
-- NPROC_PER_NODE: 单机进程数。infer/export 以及 `--mode local` 或 megatron 后端 的训练命令，在设置 NPROC_PER_NODE 或 NNODES 后会以 torchrun 重新启动；pt/sft/rl 默认 ray 模式，不由该变量触发重启，remote 模式同样不重启。默认为1。
+- NPROC_PER_NODE: 单机进程数。设置 NPROC_PER_NODE 或 NNODES 后，`--mode local` 的 pt/sft/rl/infer/export 命令，以及 export（无论 mode）会以 torchrun 重新启动；pt/sft/rl/infer 默认 ray 模式只取它作 DeviceGroup 宽度，不由该变量触发重启，remote 模式同样不重启。默认为1。
 - NNODES: 多机训练的节点数。
 - NODE_RANK: 多机训练中当前节点的编号。
 - MASTER_ADDR: 多机训练的主节点地址。

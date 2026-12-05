@@ -239,7 +239,7 @@ for trajs, batch_facts in driver:
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
 ```
 
-OPSD reuses the same loop and `teacher_signal`. The differences are on the teacher-side input and the loss: the dataset gains a `teacher_prompt` column. After `distill_off_policy_rows` reads that column, it is encoded into the teacher-side input through `attach_user_data`, and the student-side input is unchanged. With `rl_type='opsd'`, the teacher returns only the logp of the response tokens and does not pass full-vocabulary logits, and the loss is the k3 form on the sampled tokens.
+OPSD reuses the same loop and `teacher_signal`. The differences are on the teacher-side input and the loss: the dataset gains a `teacher_prompt` column. After `distill_encode_row` reads that column, it is encoded into the teacher-side input through `attach_user_data`, and the student-side input is unchanged. With `rl_type='opsd'`, the teacher returns only the logp of the response tokens and does not pass full-vocabulary logits, and the loss is the k3 form on the sampled tokens.
 
 ```python
 'rl_config': RLConfig(

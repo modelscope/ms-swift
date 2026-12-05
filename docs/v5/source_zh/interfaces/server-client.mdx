@@ -209,7 +209,7 @@ sampler application 同样支持 `min_replicas`，`max_replicas`，`target_ongoi
 
 ### 🧠 任务类型
 
-model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用这一种头。一个 application 只服务一种任务；同一基座要同时提供多种任务时，配置多个 model application，各用不同的 `name`，`route_prefix` 与 `model_id`，客户端按模型名选择。
+model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用同一组预建槽位，各 adapter 的头任务由创建时的 `task` 参数决定；`args` 里的 `task_type` 可选，只为未声明 `task` 的租户指定默认头任务。因此一个 application 可以同时服务多种任务的租户，无需为每种任务各配一个。
 
 ```yaml
   - name: models-Qwen3.5-4B-seq-cls
@@ -235,7 +235,7 @@ model application 默认是 `causal_lm` 的基座宿主。训练序列分类、r
 | `embedding` | pooling，lm_head 置为 identity | 前向时传 `task='embedding'`，不建头 | 句向量 |
 | `generative_reranker` | 正负 token 的 logit 差 | 前向时传 `task='generative_reranker'`，不建头；正负 token 默认 `yes` / `no` | 生成式 reranker |
 
-`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端只做一致性校验：与宿主的 `task_type` 不一致时报错，一致或不传则正常创建。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
+`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端按该任务绑定对应槽位，不传则取宿主的 `task_type` 默认值；`num_labels` 只在该租户任务等于宿主默认任务时继承，reranker / value 租户需自己传。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
 
 ```python
 # 宿主 task_type 为 seq_cls 时

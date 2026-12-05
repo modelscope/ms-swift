@@ -209,7 +209,7 @@ The sampler application also supports `min_replicas`, `max_replicas`, `target_on
 
 ### 🧠 Task types
 
-By default the model application is a `causal_lm` base-model host. To train tasks that have a readout head, such as sequence classification, reranker or decision scoring, set `task_type` in the `args` of the model application: the host pre-builds the readout head for that task at construction (one per LoRA slot, saved together with the adapter), and all adapters on the same host share this one kind of head. One application serves only one task. To offer several tasks on the same base model, configure several model applications with different `name`, `route_prefix` and `model_id`, and let clients select by model name.
+By default the model application is a `causal_lm` base-model host. To train tasks that have a readout head, such as sequence classification, reranker or decision scoring, set `task_type` in the `args` of the model application: the host pre-builds the readout head for that task at construction (one per LoRA slot, saved together with the adapter), and the host pre-allocates the standard classification head for every slot, while each adapter's head task is decided by the `task` argument at creation. `task_type` is optional: it only sets the default head task for a tenant that names none. One application can therefore serve tenants of different tasks, without one application per task.
 
 ```yaml
   - name: models-Qwen3.5-4B-seq-cls
@@ -235,7 +235,7 @@ By default the model application is a `causal_lm` base-model host. To train task
 | `embedding` | pooling, lm_head set to identity | Pass `task='embedding'` at forward; no head built | Sentence vectors |
 | `generative_reranker` | Logit difference of positive and negative tokens | Pass `task='generative_reranker'` at forward; no head built; positive and negative tokens default to `yes` / `no` | Generative reranker |
 
-The readout heads for `seq_cls`, `reranker`, `value` and `decision` are pre-built by the host. When creating an adapter, the client may declare the task with the `task` argument, and the server only checks consistency: a mismatch with the host's `task_type` raises an error, while a match or no argument creates it normally. `modules_to_save` is not available on the server; the readout head is pre-built by the host and does not go through peft's `modules_to_save` injection.
+The readout heads for `seq_cls`, `reranker`, `value` and `decision` are pre-built by the host. When creating an adapter, the client may declare the task with the `task` argument, and the server binds the matching slot for that task; with no argument it takes the host's `task_type` default. `num_labels` is inherited only when the tenant's task equals the host default, so a reranker / value tenant must pass its own. `modules_to_save` is not available on the server; the readout head is pre-built by the host and does not go through peft's `modules_to_save` injection.
 
 ```python
 # when the host task_type is seq_cls

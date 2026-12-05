@@ -412,7 +412,7 @@ if __name__ == '__main__':
 |   [🔥自定义数据集](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/custom-dataset/)，[插件（loss / reward / sampler / template）](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/plugins/)   |
 |   [远程训练与 twinkle-server](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/server-client/)，[ModelScope 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/modelscope/)，[Tinker 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/tinker/)   |
 |   [组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)，[TrainBench](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/webui/quick-start/)   |
-|   [性能与训练回归](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/performance/)   |
+|   [性能与训练回归](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/get-started/performance/)   |
 
 ### 训练
 

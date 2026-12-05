@@ -411,7 +411,7 @@ Here is a minimal example of training to deployment using ms-swift. For more det
 |   [🔥Custom Datasets](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/custom-dataset/), [Plugins (loss / reward / sampler / template)](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/plugins/)   |
 |   [Remote Training and twinkle-server](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/server-client/), [ModelScope Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/modelscope/), [Tinker Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/tinker/)   |
 |   [Components and MP Separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/), [TrainBench](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/webui/quick-start/)   |
-|   [Performance and Regression](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/performance/)   |
+|   [Performance and Regression](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/performance/)   |
 
 ### Training
 

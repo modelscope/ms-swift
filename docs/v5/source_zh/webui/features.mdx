@@ -116,7 +116,7 @@ GRPO 相比 SFT 多一个循环，节点按从左到右的顺序执行：数据�
 - **插入自定义计算**：拖入“代码组件”节点，声明入口名与端口，在其中编写一段 Python。
 - **编写完整训练循环**：切换到“代码”视图，复制生成的 Python 脚本并改为自定义训练循环；组件接口与代码式训练一致，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
-离线算法（SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision）的数据统一经“数据编码”节点编码，`format` 参数显式声明数据格式（`conversation`，`preference_pairs`，`kto`，`seq_cls`，`embedding`，`reranker`，`decision`，见[自定义数据集](../interfaces/custom-dataset.mdx)）；训练步与模型前向只接收已编码输入，原始行直接接入时在节点上被拒绝并提示接入编码节点。
+离线算法（SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision）的数据统一经“数据编码”节点编码，`format` 参数显式声明数据格式（`conversation`，`preference_pairs`，`kto`，`seq_cls`，`embedding`，`reranker`，`decision`，见[自定义数据集](../interfaces/custom-dataset.mdx)）；训练步只接收已编码输入，原始行直接接入时在节点上被拒绝并提示接入编码节点；模型前向假定输入已编码，不做这项校验。
 
 ## 🤖 AI 小助手
 

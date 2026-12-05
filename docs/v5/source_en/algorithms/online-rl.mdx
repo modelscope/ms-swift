@@ -194,6 +194,8 @@ How the configuration items map to the experience above: `sampler_mode` correspo
 ### 🎯 Training loop
 
 ```python
+import math
+
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
@@ -221,7 +223,12 @@ colocate = resources.colocate
 # Flow: prompt dataloader -> streaming driver; each iteration yields one batch of trajectories and scores
 
 dataloader = build_prompt_dataloader(prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
-driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size, num_train_epochs=train.num_train_epochs, max_steps=train.max_steps * train_batch_size // batch_size)
+# The driver's max_steps counts deliveries, not updates: one delivery covers steps_per_batch updates.
+steps_per_batch = max(1, batch_size * max(1, rl.num_iterations)
+                      // (train_batch_size * train.gradient_accumulation_steps))
+driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+                             num_train_epochs=math.ceil(train.num_train_epochs),
+                             max_steps=math.ceil(train.max_steps / steps_per_batch))
 
 publish_policy(resources.engine, rollout, colocate=colocate)  # the initial weights enter the sampler
 for rows, facts in driver:                      # 1. rollout + scoring: facts['scores'] comes from RewardConfig

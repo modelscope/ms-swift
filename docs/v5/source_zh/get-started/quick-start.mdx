@@ -20,7 +20,7 @@ ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致�
 
 1. **命令行**：一条命令完成训练，支持预训练，微调，RLHF 与 Agentic 训练，并提供性能优化。适合训练流程稳定、习惯命令行的开发者，见[命令行参数](../interfaces/cli.mdx)。
 2. **TrainBench AutoResearch**：从一句实验需求开始，由 agent 访谈目标，设计数据与训练方案，发起训练与评测，并对照指标迭代到达标。适合希望把实验循环整体交给 agent 的开发者，见[AutoResearch](/zh/webui/features#-autoresearch)。
-3. **TrainBench 拖拽编排**：在画布上连接模型，数据，采样，loss，reward 等组件并运行，节点输出可逐步查看。适合希望控制算法每一步，或想理解训练机制的开发者，见[拖拽编排](/zh/webui/features#️-拖拽编排)。
+3. **TrainBench 拖拽编排**：在画布上连接模型，数据，采样，loss，reward 等组件并运行，节点输出可逐步查看。适合希望控制算法每一步，或想理解训练机制的开发者，见[拖拽编排](/zh/webui/features#-拖拽编排)。
 4. **Python train-loop**：直接用 Python 组装组件并编写训练循环，定制性最强。ms-swift 5 的训练 API 不要求感知分布式，理解和编码成本并不高，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
 以上四种方式共用同一套组件，均支持本地训练和[远程训练服务](../interfaces/server-client.mdx)，API 相同，可按硬件情况选择。另提供 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 供 AI 编程助手读取，覆盖命令行参数，组件，自定义数据，插件，Ray，服务端与客户端和 recipe 入口。
@@ -319,7 +319,9 @@ with init_twinkle_client(
     # 1. Prompts: math problems; the reference answer travels in user_data['solution'] for the reward.
     prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(
         DatasetConfig(dataset=['modelscope/gsm8k:grpo'], dataset_shuffle=False))
-    dataloader = build_prompt_dataloader(prompt_rows[:2000], system=template_config.system, seed=42, batch_size=8, shuffle=False)
+    # prompt_rows 是 arrow 表，按行号 select 取子集；切片 [:n] 会返回「列名 -> 列值」的 dict
+    dataloader = build_prompt_dataloader(prompt_rows.select(range(min(2000, len(prompt_rows)))),
+                                         system=template_config.system, seed=42, batch_size=8, shuffle=False)
 
     # 2. Model: LoRA student with the GRPO loss; the dev Template + InputProcessor are rebuilt server-side.
     model = client.model(MODEL_ID)

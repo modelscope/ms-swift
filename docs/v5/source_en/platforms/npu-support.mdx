@@ -801,7 +801,7 @@ After training, inference or deployment, the built-in EvalScope capability of ms
 
 ## 📄 Publishing
 
-To publish an NPU-trained checkpoint, a merged model or a quantized model to ModelScope/HuggingFace, add `--push_to_hub true --hub_model_id <model id>` to `swift export` or `swift merge` to push directly. For the arguments see [Command-line arguments](../interfaces/cli.mdx).
+To publish an NPU-trained checkpoint, a merged model or a quantized model to ModelScope/HuggingFace, add `--push_to_hub true --hub_model_id <model id>` to `swift export` to push directly (`swift merge` only merges weights and rejects the publishing arguments). For the arguments see [Command-line arguments](../interfaces/cli.mdx).
 
 ## ⚠️ FAQ
 

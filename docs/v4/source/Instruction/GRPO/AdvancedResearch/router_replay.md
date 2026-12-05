@@ -87,11 +87,7 @@ R3 论文还提出路由掩码可以与 KV Cache 一起缓存：对于相同的�
 环境依赖:
 
 - R3 需要 vLLM ≥ 0.14.0 以支持返回 `routed_experts` 信息。
-- legacy 实现仅支持 Megatron backend；v5 的训练后端支持 Transformers 和 Megatron。
-
-### v5 remote R3
-
-v5 remote R3 的用法（`--mode remote --router_replay_mode R3` 及所需的 twinkle-server 开关）随 v5 文档维护，见 `docs/v5/source_zh/alignment/online-rl.mdx` 的「路由回放」一节。
+- 当前 Router Replay 仅在 Megatron backend 下可用。
 ### 与训推校正的关系
 
 Router Replay 与 [Training-Inference Mismatch](training_inference_mismatch.md) 中介绍的重要性采样校正（IS correction）是互补的：

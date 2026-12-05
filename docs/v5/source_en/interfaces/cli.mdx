@@ -409,7 +409,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - tp_comm_overlap: overlap TP communication with GEMM. Requires Transformer Engine and userbuffer configuration. Default: False.
 - nccl_comm_warmup: run a warmup collective for every NCCL communicator. Default: False.
 
-Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft --mode local sft.yaml`. For remote deployment see [Server and client](./server-client.mdx).
+Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`. For remote deployment see [Server and client](./server-client.mdx).
 
 ## ⚙️ Megatron arguments
 
@@ -959,7 +959,7 @@ Environment variables can be set before the launch command, or written in the EN
 
 - CUDA_VISIBLE_DEVICES: control which GPUs are used. By default all GPUs are used.
 - ASCEND_RT_VISIBLE_DEVICES: control which NPUs are used. Only effective for Ascend cards. By default all cards are used.
-- NPROC_PER_NODE: number of processes per machine. The infer/export commands and training commands with `--mode local` or the megatron backend restart with torchrun once NPROC_PER_NODE or NNODES is set; pt/sft/rl default to ray mode and are not relaunched by this variable, and remote mode is never relaunched. Default: 1.
+- NPROC_PER_NODE: number of processes per machine. Once NPROC_PER_NODE or NNODES is set, the pt/sft/rl/infer/export commands with `--mode local`, and export regardless of mode, restart with torchrun; pt/sft/rl/infer default to ray mode and only take it as the DeviceGroup width, so this variable does not relaunch them, and remote mode is never relaunched. Default: 1.
 - NNODES: number of nodes in multi-node training.
 - NODE_RANK: index of the current node in multi-node training.
 - MASTER_ADDR: address of the master node in multi-node training.
