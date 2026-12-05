@@ -259,12 +259,14 @@ def prepare_policy_batch(
             compute_loss=False,
         )
     ref = None
+    # The scoring forwards below are read for their per-token logps only. Megatron runs the group's
+    # configured loss inside a forward unless told not to, so an independent reference would evaluate
+    # the policy objective without its advantage inputs on every micro-batch.
+    scoring = {"output_frame": "response", "output_fields": ("logps", ), "temperature": temperature, "compute_loss": False}
     if resources.reference is not None:
         ref = resources.reference.forward_only(
             inputs=lane,
-            output_frame="response",
-            output_fields=("logps",),
-            temperature=temperature,
+            **scoring,
             **batching,
             **({"disable_lora": True} if resources.reference is resources.model else {}),
         )
@@ -274,17 +276,13 @@ def prepare_policy_batch(
         view = collect(resources.privileged(lane)) if resources.privileged is not None else lane
         teacher = model.forward_only(
             inputs=view,
-            output_frame="response",
-            output_fields=("logps",),
-            temperature=temperature,
+            **scoring,
             **batching,
             **({"disable_lora": True} if resources.teacher is resources.model else {}),
         )
     old = None
     if rl.rollout_importance_sampling_mode or rl.log_rollout_offpolicy_metrics:
-        old = resources.model.forward_only(
-            inputs=lane, output_frame="response", output_fields=("logps",), temperature=temperature, **batching
-        )
+        old = resources.model.forward_only(inputs=lane, **scoring, **batching)
     targets, summary = resources.advantage(
         lane,
         ref_out=ref,

@@ -53,8 +53,9 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: The checkpoint's component key for the off-policy side of the mix: the ``lmbda`` draws taken so far
-#: and the position of the dataset blocks drawn (the loader's own ``get_state``).
+#: The checkpoint's component key for the off-policy side of the mix: the ``lmbda`` draws taken so far,
+#: the position of the dataset rows drawn (the loader's own ``get_state``) and the optimizer steps
+#: left in the off-policy block being trained.
 OFF_POLICY_STATE_KEY = "distill_off_policy"
 
 
@@ -241,6 +242,11 @@ def run_distill(
     # the next pull: a checkpoint taken inside an off-policy block must not describe that delivery
     # -- trained in full already -- as partly trained, or the resume trains its tail rows twice.
     training_driver_batch = False
+    # Optimizer steps left in the off-policy block being trained (0 outside one). The block's rows
+    # are drawn per optimizer step, never ahead of the training, so the loader position is exact at
+    # any checkpoint; the step count is what tells a resume that the block's remaining steps stay
+    # off-policy instead of drawing a new source.
+    off_steps_left = 0
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
         output_dir=output_dir,
@@ -249,7 +255,8 @@ def run_distill(
                 driver, cluster.engine,
                 trained_rows=geometry.trained_rows(state.global_step) if training_driver_batch else batch_size,
                 final_driver_state=state.final_driver_state),
-            OFF_POLICY_STATE_KEY: {"draws": draws, "loader": off_policy.get_state()},
+            OFF_POLICY_STATE_KEY: {
+                "draws": draws, "loader": off_policy.get_state(), "steps_left": off_steps_left},
         },
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
@@ -270,6 +277,7 @@ def run_distill(
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
         off_policy_state = progress.component_states.get(OFF_POLICY_STATE_KEY) or {}
         draws = int(off_policy_state.get("draws") or 0)
+        off_steps_left = int(off_policy_state.get("steps_left") or 0)
         off_policy.load_state(off_policy_state.get("loader"))
     # The driver is built after the resume, so it starts from the restored run.
     from swift.dev.recipe.utils import resolve_driver_batch_budget
@@ -306,13 +314,23 @@ def run_distill(
     # asked for a batch.
     def train_off_policy() -> bool:
         """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
-        nonlocal draws
+        nonlocal draws, off_steps_left
         while not (state.reached_max() or state.should_stop()):
-            student_block = random.Random(configs.train.seed + draws).random() < rl_config.lmbda
-            draws += 1
-            if student_block:
-                return True
-            rows = off_policy.next_batch(batch_size)
+            if off_steps_left == 0:
+                student_block = random.Random(configs.train.seed + draws).random() < rl_config.lmbda
+                draws += 1
+                if student_block:
+                    return True
+                off_steps_left = geometry.steps_per_batch
+            # One optimizer step's rows. The block's last step also draws the rows no update can fill
+            # (the block is as wide as a delivery); train_distill_rows drops them.
+            update_batch_size = train_batch_size * state.ga
+            width = update_batch_size if off_steps_left > 1 else batch_size - (off_steps_left - 1) * update_batch_size
+            off_steps_left -= 1
+            rows = off_policy.next_batch(width)
+            if len(rows) < width:
+                # The dataset is shorter than a block: every row of it is already in hand.
+                off_steps_left = 0
             train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=ckpts.save)
         return False
 

@@ -12,9 +12,12 @@ from swift.dev.utils.logger import get_logger
 if TYPE_CHECKING:
     from swift.dev.config import (
         DistributedConfig,
+        MegatronConfig,
         ModelConfig,
+        MoEConfig,
         RLConfig,
         TemplateConfig,
+        TrainConfig,
         TunerConfig,
     )
     from swift.dev.recipe.configs import RecipeConfigs
@@ -51,6 +54,9 @@ def _build_reference(
     *,
     remote_group: Optional[str],
     template_config: Optional["TemplateConfig"] = None,
+    megatron_config: Optional["MegatronConfig"] = None,
+    moe_config: Optional["MoEConfig"] = None,
+    train_config: Optional["TrainConfig"] = None,
 ) -> Optional[TrainingModel]:
     """The frozen reference the encoder probes for ref-logps, or None for the reference-free types.
 
@@ -90,6 +96,9 @@ def _build_reference(
         adapters=tuple(rl_config.ref_adapters or ()),
         model_type=rl_config.ref_model_type,
         model_revision=rl_config.ref_model_revision,
+        megatron_config=megatron_config,
+        moe_config=moe_config,
+        train_config=train_config,
     )
 
 
@@ -136,5 +145,8 @@ def build_preference_objects(
         cluster.model,
         remote_group=ref_remote_group,
         template_config=template_config,
+        megatron_config=configs.megatron,
+        moe_config=configs.moe,
+        train_config=configs.train,
     )
     return cluster, reference

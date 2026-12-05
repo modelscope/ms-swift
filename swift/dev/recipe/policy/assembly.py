@@ -310,6 +310,9 @@ def build_policy_objects(
             disable_adapter=has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model,
             model_type=rl.ref_model_type,
             model_revision=rl.ref_model_revision,
+            megatron_config=configs.megatron,
+            moe_config=configs.moe,
+            train_config=configs.train,
         )
     teacher = build_ref_model(
         name=TEACHER_GROUP,
@@ -326,6 +329,9 @@ def build_policy_objects(
         model_type=rl.teacher_model_type,
         model_revision=rl.teacher_model_revision,
         deepspeed=rl.teacher_deepspeed,
+        megatron_config=configs.megatron,
+        moe_config=configs.moe,
+        train_config=configs.train,
     )
     worker_group = None if remote else CONTROL_GROUP
     scorer_kwargs = dict(

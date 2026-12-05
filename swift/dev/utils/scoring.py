@@ -11,6 +11,7 @@ import torch
 from twinkle.processor import PrivilegedView, encode_privileged_feature, encode_privileged_view
 from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
 from twinkle.processor.trajectory import response_positions
+from twinkle.utils.rl_tensor_utils import flatten_row_groups
 
 
 def copy_inputs(features: Sequence[Any]) -> List[Any]:
@@ -32,8 +33,19 @@ def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
     # forward_only hands back a LazyCollect Future; materialise it before tensor conversion.
     # torch.as_tensor treats an un-materialised Future as a nested sequence and recurses into
     # its 0-d scalar leaves, where len() raises (the KTO z_KL crash).
-    logps = collect(logps)
-    values = torch.as_tensor(logps).detach().float()
+    logps = flatten_row_groups(collect(logps))
+    try:
+        values = torch.as_tensor(logps).detach().float()
+    except ValueError:
+        # The megatron backend sizes each row to that sample's own token count, so the rows are
+        # ragged. Right-pad with 0: response_positions index inside a row, never past its end.
+        rows = []
+        for row in logps:
+            row = torch.as_tensor(row).detach().float()
+            if row.ndim != 1:
+                raise ValueError(f'logps rows must be one-dimensional, got shape {tuple(row.shape)}') from None
+            rows.append(row)
+        values = torch.nn.utils.rnn.pad_sequence(rows, batch_first=True, padding_value=0.0)
     if values.dim() == 1:
         values = values.unsqueeze(0)
     seq = []
