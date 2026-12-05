@@ -247,7 +247,7 @@ def get_multimodal_target_regex(
         else:
             target_modules = find_all_linears(sub_module, model_arch, extra_layers)
         if exclude_router and model.model_info.is_moe_model:
-            target_modules = [tm for tm in target_modules if tm not in {'gate'}]
+            target_modules = [tm for tm in target_modules if tm not in {'gate', 'shared_expert_gate'}]
         if not target_modules:
             continue
         rejected_pattern = rf'(?!({"|".join(rejected_modules)}))' if rejected_modules else ''
