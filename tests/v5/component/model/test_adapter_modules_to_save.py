@@ -11,6 +11,7 @@ the workers build the adapter), so it lists both candidate HF head names; peft m
 Pure config building -- no weights, no GPU, no Ray.
 """
 import pytest
+import torch
 
 from swift.dev.builder.adapter import (_HEAD_SAVING_TASK_TYPES, _SEQ_CLS_HEAD_MODULES, _build_adapter_config,
                                _lora_common_kwargs, apply_tuner)
@@ -110,3 +111,73 @@ def test_apply_tuner_default_has_no_head():
     model = _RecordingModel()
     apply_tuner(model, TunerConfig())
     assert not model.config.modules_to_save
+
+
+# --- the head actually survives a reload (item 7: Megatron-trained seq_cls LoRA -> transformers) ----
+#
+# A Megatron seq_cls/reranker run trains its head through peft ``modules_to_save`` (the mcore
+# ``output_layer`` name, exported back under the HF ``score`` name). Reloading that checkpoint on the
+# transformers backend must restore the TRAINED head, not a fresh random one. The config lists every
+# candidate head name (``score``/``classifier``/``output_layer``); peft matches by ``endswith`` and
+# ignores the names the loaded model lacks, so the HF ``score`` head is wrapped and its saved weight
+# restored. This pins that roundtrip on a tiny CPU model -- no GPU, no Ray, no network -- using the
+# product's own ``_lora_common_kwargs`` to derive ``modules_to_save``.
+
+
+class _TinySeqCls(torch.nn.Module):
+    """A backbone Linear plus a ``score`` classification head, mirroring the HF seq_cls layout."""
+
+    def __init__(self, hidden=8, num_labels=2):
+        super().__init__()
+        self.backbone = torch.nn.Linear(hidden, hidden, bias=False)
+        self.score = torch.nn.Linear(hidden, num_labels, bias=False)
+
+    def forward(self, x):
+        return self.score(self.backbone(x))
+
+
+def _trained_head_checkpoint(tmp_path, modules_to_save):
+    import peft
+
+    torch.manual_seed(0)
+    model = _TinySeqCls()
+    config = peft.LoraConfig(r=4, lora_alpha=8, target_modules=['backbone'],
+                             modules_to_save=modules_to_save)
+    peft_model = peft.get_peft_model(model, config)
+    # A known "trained" head value distinct from the fresh init.
+    trained = torch.arange(16, dtype=torch.float32).reshape(2, 8) / 16.0
+    head = peft_model.base_model.model.score
+    target = head.modules_to_save.default.weight if modules_to_save else head.weight
+    with torch.no_grad():
+        target.copy_(trained)
+    out = str(tmp_path / 'ckpt')
+    peft_model.save_pretrained(out)
+    return out, trained
+
+
+def test_seq_cls_head_restored_on_reload(tmp_path):
+    import peft
+
+    # The product's head-saving rule for seq_cls (score/classifier/output_layer).
+    kwargs = _lora_common_kwargs(TunerConfig(target_modules=['backbone']), task_type='seq_cls')
+    ckpt, trained = _trained_head_checkpoint(tmp_path, kwargs['modules_to_save'])
+    torch.manual_seed(123)
+    fresh = _TinySeqCls()  # a different random head, as a cold transformers-side build would have
+    assert not torch.equal(fresh.score.weight, trained)
+    reloaded = peft.PeftModel.from_pretrained(fresh, ckpt, adapter_name='default', is_trainable=False)
+    live = reloaded.base_model.model.score.modules_to_save.default.weight
+    assert torch.equal(live, trained), 'the trained classification head must survive the reload bit-exactly'
+
+
+def test_head_without_modules_to_save_is_not_restored(tmp_path):
+    import peft
+
+    # Reverse control: drop the head from modules_to_save and the reload keeps the fresh random head
+    # -- proving the head-saving rule above is load-bearing, not a peft default.
+    ckpt, trained = _trained_head_checkpoint(tmp_path, None)
+    torch.manual_seed(123)
+    fresh = _TinySeqCls()
+    fresh_before = fresh.score.weight.detach().clone()
+    reloaded = peft.PeftModel.from_pretrained(fresh, ckpt, adapter_name='default', is_trainable=False)
+    assert torch.equal(reloaded.base_model.model.score.weight, fresh_before)
+    assert not torch.equal(reloaded.base_model.model.score.weight, trained)

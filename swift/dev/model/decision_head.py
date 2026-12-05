@@ -119,6 +119,45 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
     return loaded
 
 
+def _rebuild_head_via_loader(head_cls, model, base_model_dir: str, adapters, config) -> Optional[nn.Module]:
+    """Rebuild a head the way the training/infer loader does when no artifact survives.
+
+    A remote-trained decision checkpoint carries only the serving host's slot export
+    (``task_head.safetensors``): no ``scoring_head.json`` meta, and a generic backbone ships no
+    factory artifact either, so ``head_cls.from_pretrained`` cannot rebuild it. The loader that
+    TRAINED such a head never needed those artifacts -- it builds from the tokenizer
+    (``GenericDecisionLoader.build_task_head`` -> ``JevVerbalizerHead.from_tokenizer``). Replay
+    that family build here; the trained slot state is overlaid afterwards by ``load_pretrained``.
+    Returns None when the family cannot rebuild without artifacts (the caller then fails loudly).
+    """
+    info = getattr(model, "model_info", None) or getattr(model, "model_meta", None)
+    model_type = getattr(info, "model_type", None)
+    if model_type is None:
+        return None
+    from swift.dev.model.loader import get_model_loader
+
+    try:
+        loader_cls = get_model_loader(model_type)
+    except ValueError:
+        return None
+    if getattr(loader_cls, "head_cls", None) is not head_cls:
+        return None
+    from transformers import AutoTokenizer
+
+    # The adapter dirs ship the tokenizer they trained with; the base dir is the fallback.
+    for source in (*adapters, base_model_dir):
+        try:
+            tokenizer = AutoTokenizer.from_pretrained(source)
+        except (OSError, ValueError):
+            continue
+        try:
+            return loader_cls.build_task_head(source, config, tokenizer)
+        except (FileNotFoundError, NotImplementedError):
+            # No artifact here, or a family whose head cannot be built worker-side.
+            continue
+    return None
+
+
 def export_merged_scoring_head(model, base_model_dir: str, adapters, output_dir: str) -> bool:
     """Export the scoring head a decision-model MERGE must carry into the merged dir"""
     head = get_scoring_head(model)
@@ -138,6 +177,8 @@ def export_merged_scoring_head(model, base_model_dir: str, adapters, output_dir:
         except FileNotFoundError:
             continue
         break
+    if built is None:
+        built = _rebuild_head_via_loader(head_cls, model, base_model_dir, adapters, config)
     if built is None:
         raise FileNotFoundError(
             f"cannot rebuild the {head_cls.__name__} for the merged export: no factory artifacts under "
@@ -291,6 +332,10 @@ class ScoringHead(nn.Module):
 
     HEAD_WEIGHTS_NAME = "scoring_head.safetensors"
     HEAD_META_NAME = "scoring_head.json"
+    #: The serving host's attached-head slot export (twinkle's checkpoint name for the same head).
+    #: A remote-trained adapter carries ONLY this file -- no scoring_head.* pair -- so the reload
+    #: path must recognize it as a trained-head source too.
+    TASK_HEAD_WEIGHTS_NAME = "task_head.safetensors"
 
     def head_state_dict(self) -> Dict[str, torch.Tensor]:
         return {k: v.detach().cpu() for k, v in self.state_dict().items() if not k.startswith("_output_embeddings")}
@@ -326,14 +371,17 @@ class ScoringHead(nn.Module):
             shutil.copy(src, dst)
 
     def load_pretrained(self, load_directory: str) -> bool:
-        """Two scenarios:
+        """Three scenarios:
         - Adapter checkpoint (LoRA): ``HEAD_WEIGHTS_NAME`` exists → load weights from it (the head
           is NOT inside the LoRA adapter).
-        - Full-finetune checkpoint: ``HEAD_WEIGHTS_NAME`` is absent → extract the head's parameters
+        - Remote-trained adapter: only the serving host's slot export ``TASK_HEAD_WEIGHTS_NAME``
+          exists → load the trained state from that file (keys carry the ``task_head.`` prefix and
+          include the head's non-persistent calibration/architecture buffers).
+        - Full-finetune checkpoint: neither weights file is present → extract the head's parameters
           from the model weight files. The backbone loader has not restored these parameters,
           because the scoring head was not attached yet.
 
-        In both cases, if ``HEAD_META_NAME`` carries non-parameter calibration state (temperatures,
+        In all cases, if ``HEAD_META_NAME`` carries non-parameter calibration state (temperatures,
         biases, etc. from ``extra_state_for_save``), it is applied to the head so a reloaded
         TRAINED checkpoint restores its fitted calibration, not the factory defaults.
 
@@ -343,15 +391,8 @@ class ScoringHead(nn.Module):
         """
         from safetensors.torch import load_file
 
-        def first_existing(filename: str) -> Optional[str]:
-            for candidate in (os.path.join(load_directory, filename),
-                              os.path.join(load_directory, HEAD_EXPORT_SUBDIR, filename)):
-                if os.path.exists(candidate):
-                    return candidate
-            return None
-
-        weights_file = first_existing(self.HEAD_WEIGHTS_NAME)
-        meta_file = first_existing(self.HEAD_META_NAME)
+        weights_file, slot_file = self._resolve_head_weights(load_directory)
+        meta_file = self._first_existing(load_directory, self.HEAD_META_NAME)
         has_weights = weights_file is not None
         has_meta = meta_file is not None
         if not has_weights and not has_meta:
@@ -359,6 +400,8 @@ class ScoringHead(nn.Module):
         meta = self._read_saved_meta(load_directory) if has_meta else None
         if has_weights:
             state = load_file(weights_file)
+            if slot_file is not None:
+                state = self._load_task_head_slot(state, weights_file)
             self._validate_and_load(state, weights_file)
         elif has_meta:
             state = self._extract_head_state_from_model_dir(load_directory)
@@ -372,6 +415,60 @@ class ScoringHead(nn.Module):
         if meta is not None:
             self._apply_calibration_meta(meta)
         return True
+
+    @staticmethod
+    def _first_existing(load_directory: str, filename: str) -> Optional[str]:
+        """Locate a head artifact in ``load_directory`` first, then under its export subdirectory."""
+        for candidate in (os.path.join(load_directory, filename),
+                          os.path.join(load_directory, HEAD_EXPORT_SUBDIR, filename)):
+            if os.path.exists(candidate):
+                return candidate
+        return None
+
+    def _resolve_head_weights(self, load_directory: str) -> Tuple[Optional[str], Optional[str]]:
+        """``(weights_file, slot_file)`` for the trained head weights.
+
+        The canonical ``scoring_head.safetensors`` export wins when present; the serving host's
+        ``task_head.safetensors`` slot is the remote-only fallback (``slot_file`` is then the same
+        path, signalling the prefix/buffer normalization in ``_load_task_head_slot``).
+        """
+        weights_file = self._first_existing(load_directory, self.HEAD_WEIGHTS_NAME)
+        if weights_file is not None:
+            return weights_file, None
+        slot_file = self._first_existing(load_directory, self.TASK_HEAD_WEIGHTS_NAME)
+        return slot_file, slot_file
+
+    def _load_task_head_slot(self, state: Dict[str, torch.Tensor], source: str) -> Dict[str, torch.Tensor]:
+        """Normalize the serving host's attached-head slot export (``task_head.safetensors``).
+
+        The slot prefixes every key with ``task_head.`` and also carries the head's NON-persistent
+        buffers (verbalizer ids / ranges / calibration temperatures), which the head's own
+        ``state_dict`` omits. Strip the prefix, restore those buffers onto the head (they are the
+        trained architecture/calibration, authoritative over any factory default), and return the
+        remaining persistent state for the regular strict validation.
+        """
+        prefix = "task_head."
+        buffers = dict(self.named_buffers())
+        persistent = set(self.state_dict())
+        own: Dict[str, torch.Tensor] = {}
+        for key, value in state.items():
+            if not key.startswith(prefix):
+                raise ValueError(f"{source}: slot key {key!r} lacks the {prefix!r} prefix.")
+            name = key[len(prefix):]
+            if name in persistent:
+                own[name] = value
+                continue
+            buf = buffers.get(name)
+            if buf is None:
+                raise ValueError(
+                    f"{source}: slot carries {name!r}, which head {type(self).__name__} does not have; "
+                    "the adapter was trained against a different task head.")
+            if tuple(buf.shape) != tuple(value.shape):
+                raise ValueError(
+                    f"{source}: slot {name!r} has shape {tuple(value.shape)}, the head buffer has "
+                    f"{tuple(buf.shape)}; the adapter was trained against a different head layout.")
+            buf.copy_(value.to(buf.dtype))
+        return own
 
     def _validate_and_load(self, state: Dict[str, torch.Tensor], source: str) -> None:
         if any(key.startswith("_output_embeddings.") for key in state):

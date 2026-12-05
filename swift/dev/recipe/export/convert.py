@@ -38,7 +38,8 @@ class CheckpointConverter(BaseWeightTransform):
     """Migrate weights between HF safetensors and the mcore ``torch_dist`` checkpoint.
 
     Direction is taken from ``convert_config``: ``to_mcore=True`` with no ``mcore_model`` ->
-    HF -> mcore; ``to_hf=True`` -> mcore -> HF; ``to_mcore=True`` with ``mcore_model`` ->
+    HF -> mcore; ``to_hf=True`` -> mcore -> HF (base: ``mcore_model``, or the HF ``model`` when
+    only ``mcore_adapter`` is given); ``to_mcore=True`` with ``mcore_model`` ->
     mcore -> mcore (reshard, and/or merge ``mcore_adapter``). The two directions are separate
     workers; ``run`` only picks between them, so the routing decision stays readable.
 
@@ -76,13 +77,13 @@ class CheckpointConverter(BaseWeightTransform):
         if not self.model_config.model:
             raise ValueError('ModelConfig.model is required: the HF model/config is what defines the '
                              'target architecture for both conversion directions.')
-        # Every mcore-reading direction (to_hf, a reshard, an mcore LoRA merge) loads this checkpoint.
-        if self.convert_config.mcore_model is None and (
-            self.convert_config.to_hf or self.convert_config.mcore_adapter is not None
-        ):
+        # ``to_hf`` reads a Megatron checkpoint, so it needs one: --mcore_model, or --mcore_adapter
+        # (the base then being the HF --model, the way training initializes a Megatron LoRA run).
+        if self.convert_config.to_hf and self.convert_config.mcore_model is None \
+                and self.convert_config.mcore_adapter is None:
             raise ValueError(
-                'ConvertConfig.mcore_model is required to read an mcore checkpoint: pass --mcore_model '
-                'with --to_hf (or with --mcore_adapter for an mcore LoRA merge).')
+                'Converting to HF needs a Megatron checkpoint: pass --mcore_model, or --mcore_adapter to '
+                'merge an mcore LoRA into the HF base given as --model.')
 
     def skip(self, output_dir: str) -> bool:
         """Refuse to overwrite an existing export unless ``exist_ok`` (legacy FileExistsError guard).
@@ -131,7 +132,10 @@ class CheckpointConverter(BaseWeightTransform):
         return output_dir
 
     def _convert_mcore(self, output_dir: str) -> str:
-        """mcore -> HF, or mcore -> mcore (reshard / merge an mcore LoRA)."""
+        """mcore -> HF, or mcore -> mcore (reshard / merge an mcore LoRA).
+
+        With no ``mcore_model`` the base is the HF ``model``: an mcore LoRA adapter alone is enough.
+        """
         from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
         from twinkle.patch import apply_patch
 
@@ -152,9 +156,13 @@ class CheckpointConverter(BaseWeightTransform):
             source_args['mcore_model'] = self.convert_config.mcore_model
 
         strategy = self._build_strategy(processor, source_args)
-        models = strategy.create_megatron_model(load_weights=False)
+        # Without --mcore_model the base is the HF model: built with its weights, the same way
+        # training initializes a Megatron LoRA run, and the adapter is merged on top of it.
+        base_from_hf = self.convert_config.mcore_model is None
+        models = strategy.create_megatron_model(load_weights=base_from_hf)
         parallel_meta = self._parallel_meta(strategy, source_args)
-        load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
+        if not base_from_hf:
+            load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
         if self.convert_config.mcore_adapter is not None:
             models = self._merge_lora_adapter(models, source_args, parallel_meta)
         logger.info('Megatron model created successfully.')

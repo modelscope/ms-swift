@@ -135,22 +135,29 @@ class Merger(BaseWeightTransform):
         # above restored it and the model still holds the freshly initialized head. Write the
         # trained rows into the model's own head so the merged model is a plain standard
         # ``*ForSequenceClassification`` checkpoint, the same artifact a local run merges to.
+        from swift.dev.model.decision_head import get_scoring_head
+
         head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
         head_weights = [path for path in head_weights if os.path.isfile(path)]
-        if head_weights:
+        if len(head_weights) > 1:
+            raise ValueError(
+                f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
+                'model has one readout head, so merge one adapter at a time.')
+        # A decision adapter carries task_head.safetensors too (the serving host's slot export of its
+        # scoring head). That head never enters the backbone weights: it rides its own sidecar,
+        # written below by export_merged_scoring_head from the adapter's scoring_head.* files.
+        if head_weights and get_scoring_head(model) is not None:
+            logger.info(f'The decision head of {head_weights[0]} is exported beside the merged weights.')
+        elif head_weights:
             from safetensors.torch import load_file
 
-            if len(head_weights) > 1:
-                raise ValueError(
-                    f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
-                    'model has one classification head, so merge one adapter at a time.')
             heads = {name: module for name, module in model.named_modules() if name in ('score', 'classifier')}
             if len(heads) != 1:
                 raise ValueError(
                     f'The adapter carries a trained task_head.safetensors but the merged model has no single '
                     f'classification head to write it into (found {sorted(heads)}). Merge with the task the '
-                    'adapter was trained for (--task_type seq_cls/reranker and --num_labels) so the base '
-                    'loads as *ForSequenceClassification.')
+                    'adapter was trained for (--task_type seq_cls/reranker and --num_labels, or --task_type '
+                    'decision for a scoring head).')
             head = next(iter(heads.values()))
             state = load_file(head_weights[0])
             for name, parameter in head.named_parameters():
