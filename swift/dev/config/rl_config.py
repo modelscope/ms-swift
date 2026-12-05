@@ -40,8 +40,7 @@ class RLConfig(Config):
     ref_model_type: Optional[str] = None
     ref_model_revision: Optional[str] = None
     # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
-    # (card-frugal but pins a large reference to one GPU). Refused by validation for a LoRA reference
-    # (the adapter-disabled base) and for the algorithms that fold the reference into their loss.
+    # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
     ref_parallel_spec: Optional[str] = None
     # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
     # always plans its own group, whatever this is.
