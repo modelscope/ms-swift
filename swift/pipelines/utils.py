@@ -66,15 +66,15 @@ def _select_dataset(args, dataset):
         keep = arr <= max_length
         if not bool(keep.all()):
             new_dataset = dataset.select(np.flatnonzero(keep))
+            logger.info(f'Dataset filtered, origin length: {len(dataset)}, filtered dataset length: {len(new_dataset)}')
             # Match the packing length convention for multi-sequence rows.
-            token_lengths = (np.fromiter((sum(length) for length in lengths), dtype=np.int64, count=len(lengths))
-                             if nested_lengths else arr)
+            token_lengths = (
+                np.fromiter(
+                    (sum(length) for length in lengths), dtype=np.int64, count=len(lengths)) if nested_lengths else arr)
             total_tokens = int(token_lengths.sum())
-            kept_tokens = int(token_lengths[keep].sum())
+            kept_tokens = int(token_lengths.sum(where=keep))
             token_retention = kept_tokens / total_tokens if total_tokens > 0 else 0.0
             logger.info(f'Cached tokens retained: {kept_tokens}/{total_tokens} ({token_retention:.2%})')
-    if len(new_dataset) < len(dataset):
-        logger.info(f'Dataset filtered, origin length: {len(dataset)}, filtered dataset length: {len(new_dataset)}')
     return new_dataset
 
 
