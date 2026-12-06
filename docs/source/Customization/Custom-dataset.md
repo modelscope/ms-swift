@@ -26,6 +26,8 @@ sharegpt格式:
 ```
 
 OpenAI工具调用格式:
+
+OpenAI 消息中的非空 `tool_calls` 只能出现在 `assistant` 消息上。严格预处理会对不符合规则的样本报错，非严格预处理会跳过该样本。
 ```jsonl
 {"messages": [{"role": "user", "content": "天气如何？"}, {"role": "assistant", "content": null, "tool_calls": [{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "content": "晴"}]}
 ```

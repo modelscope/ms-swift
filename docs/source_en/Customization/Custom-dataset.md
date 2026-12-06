@@ -27,6 +27,8 @@ ShareGPT format:
 ```
 
 OpenAI tool-call format:
+
+Only `assistant` messages can carry a non-empty OpenAI `tool_calls` list. Strict preprocessing rejects an invalid row, and non-strict preprocessing skips it.
 ```jsonl
 {"messages": [{"role": "user", "content": "How is the weather?"}, {"role": "assistant", "content": null, "tool_calls": [{"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"Beijing\"}"}}]}, {"role": "tool", "content": "Sunny"}]}
 ```

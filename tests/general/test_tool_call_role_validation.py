@@ -10,10 +10,21 @@ class TestToolCallRoleValidation(unittest.TestCase):
 
     @staticmethod
     def _row(role):
-        return {'messages': [{'role': role, 'content': 'text', 'tool_calls': [{
-            'type': 'function',
-            'function': {'name': 'search', 'arguments': '{"query": "swift"}'}
-        }]}]}
+        return {
+            'messages': [{
+                'role':
+                role,
+                'content':
+                'text',
+                'tool_calls': [{
+                    'type': 'function',
+                    'function': {
+                        'name': 'search',
+                        'arguments': '{"query": "swift"}'
+                    }
+                }]
+            }]
+        }
 
     def test_non_assistant_tool_calls_rejected(self):
         for role in ('user', 'system', 'tool', 'tool_response'):
@@ -31,10 +42,12 @@ class TestToolCallRoleValidation(unittest.TestCase):
         invalid = self._row('user')['messages']
         valid = [{'role': 'user', 'content': 'Hello'}, {'role': 'assistant', 'content': 'Hi'}]
         with self.assertRaisesRegex(ValueError, 'require an assistant role'):
-            preprocessor.batched_preprocess(
-                {'messages': [deepcopy(invalid)]}, strict=True, ignore_max_length_error=False)
-        result = preprocessor.batched_preprocess(
-            {'messages': [deepcopy(invalid), deepcopy(valid)]}, strict=False, ignore_max_length_error=False)
+            preprocessor.batched_preprocess({'messages': [deepcopy(invalid)]},
+                                            strict=True,
+                                            ignore_max_length_error=False)
+        result = preprocessor.batched_preprocess({'messages': [deepcopy(invalid), deepcopy(valid)]},
+                                                 strict=False,
+                                                 ignore_max_length_error=False)
         self.assertEqual(result['messages'], [valid])
 
     def test_assistant_tool_calls_preserved(self):
