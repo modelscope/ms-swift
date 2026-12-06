@@ -111,6 +111,20 @@ def numeric_group(component: Any) -> Any:
     return None if getattr(component, 'remote_target', None) is not None else NUMERIC_GROUP
 
 
+def resolve(value: Any) -> Any:
+    """The payload behind a reference CHAIN, at the top level only.
+
+    A reference whose payload is itself a reference (a stash channel hands its payload out
+    element-wise -- one reference per stashed element) is followed until a non-reference sits on
+    top. The payload's own members are left untouched, so a caller that pages over the payload
+    materialises only its page.
+    """
+    is_ref, value = _resolve(value)
+    while is_ref:
+        is_ref, value = _resolve(value)
+    return value
+
+
 def deref(value: Any) -> Any:
     """Resolve a maybe-lazy remote result HERE (never in the driver); pass others through.
 
@@ -121,9 +135,7 @@ def deref(value: Any) -> Any:
     """
     if isinstance(value, LaneRef):
         value = value.handle
-    is_ref, value = _resolve(value)
-    while is_ref:
-        is_ref, value = _resolve(value)
+    value = resolve(value)
     if isinstance(value, list):
         return [deref(item) for item in value]
     if isinstance(value, tuple):

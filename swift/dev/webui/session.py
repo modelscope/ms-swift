@@ -401,14 +401,17 @@ class GraphSession:
         lane = str(cmd.get('lane', ''))
         if not lane:
             return {'ok': True, 'node': node_id, 'type': row['type'],
-                    'lanes': {key: _lane_summary(_deref(value))
+                    'lanes': {key: _lane_summary(_lane_payload(value))
                               for key, value in row['output'].items()}}
         if lane not in row['output']:
             return {'ok': False,
                     'error': f'{node_id}.{lane}: 未声明输出通道；可用 {sorted(row["output"])}'}
         offset = _bounded_int(cmd.get('offset'), 'offset', 0, minimum=0)
         limit = _bounded_int(cmd.get('limit'), 'limit', 20, minimum=1, maximum=PREVIEW_LIMIT_MAX)
-        value = _deref(row['output'][lane])
+        # The lane's top-level payload only (a reference chain resolves to a list of
+        # references); the page's rows are dereferenced below, so one click materialises
+        # one page, never the whole lane.
+        value = _lane_payload(row['output'][lane])
         if isinstance(value, (list, tuple)):
             rows = [_bound(_deref(item)) for item in value[offset:offset + limit]]
             return {'ok': True, 'node': node_id, 'type': row['type'], 'lane': lane,
@@ -488,31 +491,51 @@ class GraphSession:
         return {'ok': True, 'state': 'idle'}
 
 
-def _deref(value: Any) -> Any:
-    """Resolve a maybe-lazy remote result to its value.
+def _lane_payload(value: Any) -> Any:
+    """A lane's top-level payload: its reference chain resolved, members untouched.
 
-    collect() 只认 twinkle lazy_collect 句柄（.result() 协议）；ray 的
-    ObjectRef 没有这个方法，artifact（检查点/预测/报告）这类重载荷经
-    remote 组件返回时是裸 ObjectRef，不补这一层的话 preview 整页都是
-    十六进制 repr。worker 侧异常在物化点抛出，与 collect 的语义一致；
-    分页每行才 deref（每页 limit 条、概览 head 2 条），物化保持有界。
-    """
-    from swift.dev.utils.scoring import collect
-    from .numeric import LaneRef
+    The preview pages over this value, so only the page's rows are materialised
+    (``_deref``), never the whole lane."""
+    from .numeric import LaneRef, resolve
     if isinstance(value, LaneRef):
-        # A forward's whole output plus its channel names: the preview shows the output.
         value = value.handle
-    value = collect(value)
-    if type(value).__module__.startswith('ray') and hasattr(value, 'get'):
-        value = value.get()
+    return resolve(value)
+
+
+#: How deep ``_deref`` descends into a resolved payload: a page row's references sit at most
+#: a container or two below it (row -> field -> stashed element).
+DEREF_DEPTH = 4
+
+
+def _deref(value: Any, depth: int = 0) -> Any:
+    """Resolve the references in a preview value, inside its containers too.
+
+    Two reference kinds reach the session: a twinkle lazy-collect handle (``.result()``
+    protocol) and a bare ray ``ObjectRef`` (``ray.put``, a stash channel), which has no
+    ``result`` -- so a container holding ObjectRefs used to preview as pagefuls of hex
+    reprs (a stash channel delivers element-wise: the resolved lane IS a list of
+    references). Dicts / lists / tuples are rebuilt with their members resolved, bounded
+    by ``DEREF_DEPTH``; callers page first, so materialisation stays bounded. A worker-side
+    exception raises here, with the same semantics as ``collect``.
+    """
+    value = _lane_payload(value)
+    if depth >= DEREF_DEPTH:
+        return value
+    if isinstance(value, dict):
+        return {key: _deref(item, depth + 1) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_deref(item, depth + 1) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_deref(item, depth + 1) for item in value)
     return value
 
 
 def _lane_summary(value: Any) -> Any:
-    """One lane's overview: a list's head plus its total, else the value."""
+    """One lane's overview: a list's head plus its total, else the value. The head's
+    members are dereferenced like a page's rows (bounded: two items)."""
     if isinstance(value, (list, tuple)):
-        return {'total': len(value), 'head': [_bound(item) for item in value[:2]]}
-    return _bound(value)
+        return {'total': len(value), 'head': [_bound(_deref(item)) for item in value[:2]]}
+    return _bound(_deref(value))
 
 
 def _bound(value: Any, depth: int = 0) -> Any:
