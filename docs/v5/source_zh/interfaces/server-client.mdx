@@ -415,4 +415,4 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 训练效果不受速度差影响。35B SFT 的终点 loss 在本机 ray 与 remote 分别为 0.9624 / 0.9520，remote 与本机逐步相对差中位数 1.424%，终点 1.071%；4B SFT 以 ga16 对齐后 remote 与本机终点差 0.898%。35B GRPO 的 reward 在本机 ray 为 0.5625 → 0.95，remote 为 0.5875 → 0.9875，同样趋近 1.0 平台；4B GRPO 的 remote reward 为 0.525 → 0.9。JEV decision 在两种形态下监督 loss 均降到 1e-4 量级，remote 只记录了总用时（30 步约 305 秒，含加载与保存）。
 
-训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以降低这部分开销的占比，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../get-started/performance.mdx) 和 [性能图表](/zh/get-started/performance)。
+训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以降低这部分开销的占比，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../get-started/performance.mdx) 和 [性能图表](../get-started/performance.mdx)。

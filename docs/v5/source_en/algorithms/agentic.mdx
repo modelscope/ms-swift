@@ -127,7 +127,7 @@ Isolation boundary: local and embedded openenv do not provide security isolation
 
 In the default mode the model outputs tool calls directly and rollout executes the tool loop. `--harness codex|ms_agent|<custom>` switches to another mode: each sample starts an external CLI agent program in its own env session. The program sends requests to the model entry point provided by rollout (`PolicyEndpoint`), and rollout records every token it generates into the trajectory. The program manages tools and its loop by itself, so `--harness` is mutually exclusive with every `--tools` value other than `sandbox` (the environment is kept, and the program runs inside the session). `--segment_policy drop|collect` decides what happens to the written-out segments when the program compresses the context: they are dropped (only the last segment is trained on), or each is frozen into a row (multiple rows of the same sample share one advantage).
 
-A harness plugin only needs to implement `HarnessPlugin.build()` returning a `CliAgent` (`command` and `noise_reply`). See [Plugins](../interfaces/plugins.mdx#-tools-and-harnesses).
+A harness plugin only needs to implement `HarnessPlugin.build()` returning a `CliAgent` (`command` and `noise_reply`). See [Plugins](../interfaces/plugins.mdx#tools-and-harnesses).
 
 ## 🏅 Reward channels: ORM / PRM and environment rewards
 
@@ -459,6 +459,6 @@ SFT replays existing trajectories and does not execute tools during training. Tr
 
 ## 🧩 Custom tools
 
-A tool plugin inherits `ToolPlugin`, and `build()` returns a list of tools. Load it through `--external_plugins` and select it with `--tools <registered name>` (it can be listed alongside `sandbox`). Env tools are bound by rollout to the sample's session, and a custom tool that holds mutable state must also be isolated per sample. For the full contract see [Plugins](../interfaces/plugins.mdx#-tools-and-harnesses). For inference-time examples see [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic). For RL examples with the local sandbox and OpenEnv see [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic).
+A tool plugin inherits `ToolPlugin`, and `build()` returns a list of tools. Load it through `--external_plugins` and select it with `--tools <registered name>` (it can be listed alongside `sandbox`). Env tools are bound by rollout to the sample's session, and a custom tool that holds mutable state must also be isolated per sample. For the full contract see [Plugins](../interfaces/plugins.mdx#tools-and-harnesses). For inference-time examples see [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic). For RL examples with the local sandbox and OpenEnv see [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic).
 
 For deploying remote model and sampling services see [Server and client](../interfaces/server-client.mdx). For the GRPO algorithm see [Online learning](../algorithms/online-rl.mdx).

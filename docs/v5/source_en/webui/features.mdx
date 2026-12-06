@@ -22,7 +22,7 @@ Take the training page as an example: the form on the left selects the run locat
 
 The five task types share the same create, list and detail operations. State is saved in files under `SWIFT_WEBUI_HOME`, and closing the browser does not terminate tasks. Each task directory contains `run.sh`, which can be replayed outside the page.
 
-## 🧰 agent tools
+## agent tools
 
 The agent on the chat page mounts tools by scenario, and the same tool uses the same execution surface in the research loop and on the manual pages (actions such as training, evaluation and deployment are performed by TrainBench's task executor). In the "Available scenarios" column, Chat = always present in any mode of the chat page; Research = "Research" mode is on or the session is bound to an AutoResearch session; Search = web search is on; Page assistant = the assistant embedded in a task page.
 
@@ -66,7 +66,7 @@ Research tools (AutoResearch loop):
 
 The page assistant has two more form tools: `set_form_fields` produces a change card from all the fields of the argument area, applied one by one or automatically on submit; `submit_form` goes through an approval card. Tool calls are governed by session-level approval, and the approval card can be checked to always allow commands with the same name. Script-type tools do not prompt for approval inside the workspace; their budget and investigation surface are constrained by the guidelines.
 
-## 🤖 AutoResearch
+## AutoResearch
 
 AutoResearch has the agent run the complete loop of a tuning experiment: determine the evaluation criterion from the user's goal, iterate data versions, submit training, read evaluation scores, until the target is met or the budget is exhausted. The entry point is the "Research" switch on the chat page.
 
@@ -87,7 +87,7 @@ AutoResearch has the agent run the complete loop of a tuning experiment: determi
 Training and evaluation support three run locations: local, Ray cluster and remote training service. The training arguments match the training page form. Evaluation uses evalscope benchmarks by default. With `metric_kind=custom`, the training-completion event hands evaluation back to the agent, and a grading script on the script page produces the score and writes it back to the iteration ledger.
 
 
-## 🖱️ Drag-and-drop orchestration
+## Drag-and-drop orchestration
 
 The orchestration page registers components as canvas nodes, and the wires between nodes represent the data flow. When any node is clicked, TrainBench runs all upstream nodes of that node in dependency order and stops at the current node. The same graph can switch to the "Code" view to get an equivalent Python script.
 
@@ -120,4 +120,4 @@ The data of offline algorithms (SFT, DPO, KTO, Embedding, Reranker, SeqCls, Deci
 
 ## 🤖 AI assistant
 
-The assistant is available on every page. The agent on the chat page mounts tools by scenario; see [agent tools](#-agent-tools) for the complete list. The assistants on the five task pages (training, evaluation, export, deployment, scripts) can read and write the current form (`set_form_fields` produces change cards applied one by one; `submit_form` submits an approval card). The assistant on the orchestration page can add and remove nodes and wires from the conversation. Tool calls are governed by session-level approval, and the approval card can be checked to always allow commands with the same name.
+The assistant is available on every page. The agent on the chat page mounts tools by scenario; see [agent tools](#agent-tools) for the complete list. The assistants on the five task pages (training, evaluation, export, deployment, scripts) can read and write the current form (`set_form_fields` produces change cards applied one by one; `submit_form` submits an approval card). The assistant on the orchestration page can add and remove nodes and wires from the conversation. Tool calls are governed by session-level approval, and the approval card can be checked to always allow commands with the same name.

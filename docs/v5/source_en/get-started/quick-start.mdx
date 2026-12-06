@@ -19,8 +19,8 @@ So far, ms-swift supports more than a thousand text-only and multimodal LLMs. It
 ## Recommended ways to use it
 
 1. **Command line**: one command runs training. Supports pretraining, fine-tuning, RLHF, and agentic training, with performance optimizations built in. Suits developers with a stable training pipeline who are used to the command line. See [CLI arguments](../interfaces/cli.mdx).
-2. **TrainBench AutoResearch**: start from a one-sentence experiment requirement. An agent interviews you about the goal, designs the data and training plan, launches training and evaluation, and iterates against the metrics until the target is met. Suits developers who want to hand the whole experiment loop to an agent. See [AutoResearch](/en/webui/features#-autoresearch).
-3. **TrainBench drag-and-drop orchestration**: connect model, data, sampling, loss, reward, and other components on a canvas and run them. Node outputs can be inspected step by step. Suits developers who want to control every step of an algorithm or to understand how training works. See [Drag-and-drop orchestration](/en/webui/features#-drag-and-drop-orchestration).
+2. **TrainBench AutoResearch**: start from a one-sentence experiment requirement. An agent interviews you about the goal, designs the data and training plan, launches training and evaluation, and iterates against the metrics until the target is met. Suits developers who want to hand the whole experiment loop to an agent. See [AutoResearch](/en/webui/features#autoresearch).
+3. **TrainBench drag-and-drop orchestration**: connect model, data, sampling, loss, reward, and other components on a canvas and run them. Node outputs can be inspected step by step. Suits developers who want to control every step of an algorithm or to understand how training works. See [Drag-and-drop orchestration](/en/webui/features#drag-and-drop-orchestration).
 4. **Python train loop**: assemble components and write the training loop directly in Python. The most customizable. The training API of ms-swift 5 does not require awareness of distribution, so the cost of understanding and coding it is not high. See [Components and MP separation](../interfaces/mp-separation.mdx).
 
 The four ways above share the same set of components. All support local training and the [remote training service](../interfaces/server-client.mdx) with the same API, so choose by your hardware. [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) is also provided for AI coding assistants to read. It covers CLI arguments, components, custom data, plugins, Ray, server and client, and recipe entry points.
@@ -45,7 +45,7 @@ Install ms-swift on the training machine:
 pip install 'ms-swift>=5.0.0'
 ```
 
-When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#-source-installation).
+When using the development branch, install from the respective repositories as described in [Source installation](./installation.mdx#source-installation).
 
 For the full environment requirements see [Installation](./installation.mdx). For starting containers see [Docker](./docker.mdx). For choosing models and data sources see [Models and datasets](./models-and-datasets.mdx).
 
@@ -382,5 +382,5 @@ twinkle-server also supports the tinker syntax. See the [tinker cookbook](https:
 
 ## 🚀 Learn more
 
-- [Online RL](/en/algorithms/online-rl): the GRPO principle, rewards, and sampling scheduling.
+- [Online RL](../algorithms/online-rl.mdx): the GRPO principle, rewards, and sampling scheduling.
 - [Components and MP separation](../interfaces/mp-separation.mdx): reusing components and modifying the training loop.
