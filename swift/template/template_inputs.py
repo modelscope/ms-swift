@@ -198,6 +198,11 @@ class StdTemplateInputs:
                     continue
                 # image/audio/video
                 # image_url/audio_url/video_url
+                if key in {'image_url', 'audio_url', 'video_url'}:
+                    if isinstance(value, dict):
+                        value = value.get('url')
+                    if not isinstance(value, str) or not value.strip():
+                        raise ValueError(f'{key} requires a non-empty URL or path.')
                 if key.endswith('_url'):
                     key = key[:-len('_url')]
                 new_content += f'<{key}>'
