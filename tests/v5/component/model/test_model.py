@@ -78,7 +78,7 @@ class TestToDevice:
             'length': 4,
         }
         result = to_device(data, 'cpu')
-        # swift.utils.to_device returns a new mapping (not in-place); assert the moved tensors
+        # swift.dev.utils.to_device returns a new mapping (not in-place); assert the moved tensors
         # land on the target device and non-tensor values are carried through unchanged.
         assert result['input_ids'].device == torch.device('cpu')
         assert result['attention_mask'].device == torch.device('cpu')
