@@ -1230,23 +1230,23 @@ def _build_reverse_renamings(model):
     except ImportError:
         return None
 
-    weight_conversions = None
-    model_type = getattr(getattr(model, 'config', None), 'model_type', None)
-    alias = _CONVERSION_MODEL_TYPE_ALIASES.get(model_type)
-    if alias is not None:
-        try:
-            from transformers.conversion_mapping import get_checkpoint_conversion_mapping
-            weight_conversions = get_checkpoint_conversion_mapping(alias)
-        except Exception:
-            weight_conversions = None
-    if not weight_conversions:
-        weight_conversions = getattr(model, '_weight_conversions', None)
-    if not weight_conversions:
-        try:
-            from transformers.conversion_mapping import get_model_conversion_mapping
-            weight_conversions = get_model_conversion_mapping(model, add_legacy=False)
-        except Exception:
-            return None
+    # An attached list is authoritative even when empty; the alias holds text-model rules.
+    weight_conversions = getattr(model, '_weight_conversions', None)
+    if weight_conversions is None:
+        model_type = getattr(getattr(model, 'config', None), 'model_type', None)
+        alias = _CONVERSION_MODEL_TYPE_ALIASES.get(model_type)
+        if alias is not None:
+            try:
+                from transformers.conversion_mapping import get_checkpoint_conversion_mapping
+                weight_conversions = get_checkpoint_conversion_mapping(alias)
+            except Exception:
+                weight_conversions = None
+        if not weight_conversions:
+            try:
+                from transformers.conversion_mapping import get_model_conversion_mapping
+                weight_conversions = get_model_conversion_mapping(model, add_legacy=False)
+            except Exception:
+                return None
     if not weight_conversions:
         return None
 
