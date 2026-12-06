@@ -14,6 +14,7 @@ json_repair
 librosa
 matplotlib
 modelscope>=1.23
+modelscope-hub>=0.7.3
 nltk
 numpy
 openai
