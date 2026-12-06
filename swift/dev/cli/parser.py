@@ -177,28 +177,32 @@ def flag_names(argv: Sequence[str]) -> set:
     return {token[2:].split('=', 1)[0].replace('-', '_') for token in argv if token.startswith('--')}
 
 
-def select_tuner(tuner, model_config=None, train_config=None):
+def keeps_full_freeze(tuner) -> bool:
+    """Whether a ``tuner='full'`` config carries a tower-freeze knob that differs from the default.
+
+    Full-parameter training reads ``freeze_llm`` / ``freeze_vit`` / ``freeze_aligner`` too, so such a
+    config must survive ``select_tuner``. The knob either comes from the CLI or is restored from a
+    checkpoint's args.json onto the same object, so the value is compared, not the explicit-field set.
+    """
+    if tuner is None or has_adapter(tuner):
+        return False
+    from swift.dev.config import TunerConfig
+
+    default = TunerConfig(tuner='full')
+    return any(getattr(tuner, name) != getattr(default, name)
+               for name in ('freeze_llm', 'freeze_vit', 'freeze_aligner'))
+
+
+def select_tuner(tuner):
     """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter; GaLore
     is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept.
 
-    A full-param run's explicitly-set ``freeze_vit`` / ``freeze_aligner`` / ``freeze_llm`` reach the
-    full-parameter freeze two ways, and both are kept: ``train_config.freeze_parameters`` gains the
-    module-prefix names from ``full_param_freeze_names`` (the TrainConfig-side consumer), and the
-    full TunerConfig survives parsing so ``recipe/preparation.py`` can forward the same knobs as
-    ``freeze_towers`` to twinkle. Without either the knobs were silently no-op."""
-    if not has_adapter(tuner):
-        if tuner is not None and train_config is not None:
-            from swift.dev.builder.model import full_param_freeze_names
-
-            names = full_param_freeze_names(tuner, model_config)
-            if names:
-                train_config.freeze_parameters = list(train_config.freeze_parameters or []) + names
-        if tuner is not None and {"freeze_llm", "freeze_vit", "freeze_aligner"} & set(
-            getattr(tuner, "_explicit_fields", ()) or ()
-        ):
-            return tuner
-        return None
-    return tuner
+    A full-param run's ``freeze_vit`` / ``freeze_aligner`` / ``freeze_llm`` are consumed by
+    ``apply_full_param_freeze``, so a full config carrying one keeps the config; the folded spelling
+    gets the same class defaults there."""
+    if keeps_full_freeze(tuner):
+        return tuner
+    return tuner if has_adapter(tuner) else None
 
 
 def normalize_sampler(infer_config) -> None:

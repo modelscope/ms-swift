@@ -322,10 +322,10 @@ def run_distill(
                 if student_block:
                     return True
                 off_steps_left = geometry.steps_per_batch
-            # One optimizer step's rows. The block's last step also draws the rows no update can fill
+            # width: the update's rows plus, on the block's last step, the rows no update can fill
             # (the block is as wide as a delivery); train_distill_rows drops them.
             update_batch_size = train_batch_size * state.ga
-            width = update_batch_size if off_steps_left > 1 else batch_size - (off_steps_left - 1) * update_batch_size
+            width = batch_size - (geometry.steps_per_batch - off_steps_left) * update_batch_size
             off_steps_left -= 1
             rows = off_policy.next_batch(width)
             if len(rows) < width:

@@ -49,7 +49,7 @@ def parse_sft_configs(
     if is_megatron:
         tuner = configure_megatron(model_config, train_config, distributed_config, tuner)
     else:
-        tuner = select_tuner(tuner, model_config, train_config)
+        tuner = select_tuner(tuner)
 
     return {
         'model_config': model_config,

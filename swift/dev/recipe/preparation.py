@@ -85,6 +85,7 @@ def prepare_training_model(
     from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.builder.remote import configure_remote_processor
     from swift.dev.processor import InputProcessor, input_processor_kwargs
+    from swift.dev.config import TunerConfig
 
     model_config, template_config = configs.model, configs.template
     train_config, distributed_config, tuner_config = configs.train, configs.distributed, configs.tuner
@@ -92,11 +93,16 @@ def prepare_training_model(
     build_config = model_config if build_config is None else build_config
     enable_router_replay = configs.rl is not None and configs.rl.router_replay_mode != "disabled"
     parameter_dtype = actor_storage_dtype(parameter_dtype, tuner_config, configs.rl)
+    # Full-parameter training reads the tower-freeze knobs off a full TunerConfig. The CLI folds a
+    # default full config to None (select_tuner), so the same default is rebuilt here and every
+    # full-path consumer below reads one config: the FSDP tower exclusion, the freeze, the dummy-image
+    # switch. An adapter config is passed through untouched.
+    full_tuner = tuner_config if tuner_config is not None else TunerConfig(tuner="full")
     model = build_model(
         build_config,
         distributed_config,
         train_config,
-        tuner_config,
+        full_tuner,
         device_mesh=device_mesh,
         quantize_config=configs.quantize,
         megatron_config=configs.megatron,
@@ -120,18 +126,9 @@ def prepare_training_model(
         )
     else:
         # Full-parameter training consumes freeze_llm / freeze_vit / freeze_aligner too (legacy
-        # _init_multimodal_full). The CLI folds a DEFAULT full TunerConfig to None (select_tuner),
-        # so the no-config spelling gets the same defaults here; a full config carrying explicit
-        # freeze_* knobs survives parsing and is consumed as-is. model_config lets the same knobs
-        # also resolve to module-prefix names inside apply_full_param_freeze.
-        from swift.dev.config import TunerConfig
-
-        apply_full_param_freeze(
-            model,
-            train_config,
-            tuner_config if tuner_config is not None else TunerConfig(tuner="full"),
-            model_config,
-        )
+        # _init_multimodal_full): they are forwarded as freeze_towers and resolved against the
+        # backend's OWN parameter names inside twinkle. The class defaults freeze vit + aligner.
+        apply_full_param_freeze(model, train_config, full_tuner)
     if remote:
         configure_remote_processor(model, template_config, model_config, distributed_config)
     else:
@@ -149,8 +146,8 @@ def prepare_training_model(
 
             model_loader = resolve_loader_cls(model_config.model_type, model_config.model)
             towers_whole = (
-                tuner_config is not None and tuner_config.freeze_vit and tuner_config.freeze_aligner
-                and bool(unsharded_multimodal_modules(model_loader, tuner_config))
+                full_tuner.freeze_vit and full_tuner.freeze_aligner
+                and bool(unsharded_multimodal_modules(model_loader, full_tuner))
             )
 
             if (

@@ -590,7 +590,6 @@ def apply_full_param_freeze(
     model: TrainableModel,
     train_config: Optional[TrainConfig],
     tuner_config: Optional[TunerConfig] = None,
-    model_config: Optional[ModelConfig] = None,
 ) -> None:
     """Consume TrainConfig's freeze/trainable knobs AND TunerConfig's tower freeze on a full model.
 
@@ -600,9 +599,6 @@ def apply_full_param_freeze(
     ``_init_multimodal_full``): they are forwarded as ``freeze_towers`` and resolved against the
     backend's OWN parameter-name space inside twinkle (HF prefixes on transformers, mcore prefixes
     on megatron), so the towers really freeze on both backends instead of being silently inert.
-    With a ``model_config`` the same knobs are ALSO translated into module-prefix names by
-    ``full_param_freeze_names``, so a caller that kept the TunerConfig and a caller that already
-    folded it into ``train_config.freeze_parameters`` reach the same freeze.
     No-op when no knob is set and no tuner config is given.
     """
     freeze_towers = None
@@ -619,7 +615,7 @@ def apply_full_param_freeze(
     freeze_regex = train_config.freeze_parameters_regex if train_config is not None else None
     trainable_regex = train_config.trainable_parameters_regex if train_config is not None else None
     freeze_ratio = train_config.freeze_parameters_ratio if train_config is not None else 0.0
-    freeze_names = list(freeze_names or []) + full_param_freeze_names(tuner_config, model_config)
+    freeze_names = list(freeze_names or [])
     if not (freeze_ratio or freeze_names or freeze_regex or trainable_names or trainable_regex or freeze_towers):
         return
     kwargs = {
@@ -632,35 +628,6 @@ def apply_full_param_freeze(
     if freeze_towers is not None:
         kwargs["freeze_towers"] = freeze_towers
     model.freeze_parameters(**kwargs)
-
-
-def full_param_freeze_names(tuner_config: Optional[TunerConfig], model_config: Optional[ModelConfig]) -> list:
-    """Module-prefix freeze names for a full-parameter run's explicitly-set freeze_vit/aligner/llm.
-
-    These knobs steer the LoRA all-linear narrowing on the adapter path; on a full-param run they
-    freeze the same towers by module prefix. Only EXPLICIT knobs count: freeze_vit defaults True for
-    LoRA, but a full-param run trains every tower unless the user names a freeze. The CLI maps
-    ``tuner='full'`` to None (``select_tuner``), so it translates these into
-    ``train_config.freeze_parameters`` before the TunerConfig is discarded; the component API keeps
-    ``TunerConfig(tuner='full')`` and ``apply_full_param_freeze`` reads it through this same helper.
-    """
-    if tuner_config is None or model_config is None:
-        return []
-    knobs = {"freeze_vit", "freeze_aligner", "freeze_llm"} & getattr(tuner_config, "_explicit_fields", set())
-    if not knobs:
-        return []
-    loader = _resolve_model_loader(model_config)
-    if loader is None:
-        return []
-    arch = _loader_model_arch(loader)
-    names = []
-    if "freeze_vit" in knobs and tuner_config.freeze_vit:
-        names += arch["vision_tower"]
-    if "freeze_aligner" in knobs and tuner_config.freeze_aligner:
-        names += arch["aligner"]
-    if "freeze_llm" in knobs and tuner_config.freeze_llm:
-        names += arch["language_model"]
-    return names
 
 
 def build_ref_model(

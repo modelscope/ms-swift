@@ -72,7 +72,9 @@ class CheckpointConfig(Config):
 CHECKPOINT_FORCE_LOAD_FIELDS = {
     'model_config': ('task_type',),
     'quantize_config': ('bnb_4bit_quant_type', 'bnb_4bit_use_double_quant'),
-    'tuner_config': (('tuner_type', 'tuner'),),
+    # freeze_* also steer a full-parameter run's tower freeze; restoring them keeps a resumed run
+    # frozen the way the checkpoint was trained.
+    'tuner_config': (('tuner_type', 'tuner'), 'freeze_llm', 'freeze_vit', 'freeze_aligner'),
 }
 # DatasetConfig fields restored only under --load_data_args (the reader writes them onto its
 # DatasetConfig directly).

@@ -637,6 +637,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             chord_loader.load_state(progress.component_states.get("chord"))
         if resources.critic is not None:
             options = dict(resume_only_model=checkpoint.resume_only_model)
+            # A LoRA policy builds a LoRA critic (policy/assembly.py build_critic); the transformers
+            # resume needs the adapter name.
+            if has_adapter(configs.tuner) and configs.tuner.tuner == "lora":
+                options["adapter_name"] = "default"
             if is_megatron_backend(configs.distributed):
                 options.update(
                     no_load_optim=checkpoint.no_load_optim,

@@ -386,9 +386,9 @@ def write_ckpt_args_json(
     configs = {
         "model_config": model_config,
         "quantize_config": quantize_config,
-        # A full-parameter run (None or tuner='full') writes no tuner_config: exactly what a
-        # full-parameter checkpoint must read back as, whichever surface spelled the setting.
-        "tuner_config": tuner_config if has_adapter(tuner_config) else None,
+        # A default full-parameter run has no tuner_config: a full checkpoint reads back as full. One
+        # that froze a tower keeps its full TunerConfig (select_tuner), so the freeze knobs persist.
+        "tuner_config": tuner_config,
         "template_config": template_config,
     }
     args: Dict[str, Any] = {

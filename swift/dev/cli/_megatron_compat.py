@@ -80,11 +80,11 @@ def _select_megatron_tuner(tuner: 'TunerConfig') -> Optional['TunerConfig']:
     # on the same argv; that legacy parity is deliberately dropped -- pass --tuner full explicitly.
     # trainable_tokens and friends are refused: mcore cannot consume those adapters.
     if tuner.tuner == 'full':
-        # Keep explicit freeze_* knobs for the full-param tower freeze (same rule as select_tuner);
-        # a default full config still folds to None.
-        if {"freeze_llm", "freeze_vit", "freeze_aligner"} & set(getattr(tuner, "_explicit_fields", ()) or ()):
-            return tuner
-        return None
+        # Keep a full config that carries a tower-freeze knob (same rule as select_tuner); the
+        # default full config folds to None.
+        from swift.dev.cli.parser import keeps_full_freeze
+
+        return tuner if keeps_full_freeze(tuner) else None
     if tuner.tuner == 'lora':
         return tuner
     raise NotImplementedError(f'dev Megatron training supports tuner in {{full, lora}}, got {tuner.tuner!r}.')
