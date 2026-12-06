@@ -1942,15 +1942,36 @@ def _load_qwen4_exp_ple_ngram_from_cache(model: PreTrainedModel, cache_path: str
 
 
 def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
-    pinned = 0
+    """Move frozen PLE tables to host memory so FSDP never shards or all-gathers them.
+
+    `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy alias: `PLE_CPU_OFFLOAD`) overrides the default:
+      * unset   -- offload only tables that need no gradient (LoRA); full FT keeps them.
+      * 1/true  -- always offload; a trainable table is frozen, since a host-resident
+                   table cannot receive gradients.
+      * 0/false -- never offload, keeping the table on the accelerator.
+    """
+    raw = os.environ.get('NGRAM_EMBEDDING_CPU_OFFLOAD')
+    if raw is None:
+        raw = os.environ.get('PLE_CPU_OFFLOAD')
+    forced = None if raw is None else raw.strip().lower() not in {'', '0', 'false', 'no', 'off'}
+
+    pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
-        if ngram_mod.weight.requires_grad:
+        offload = forced if forced is not None else not ngram_mod.weight.requires_grad
+        if not offload:
+            kept += 1
             continue
+        if ngram_mod.weight.requires_grad:
+            ngram_mod.weight.requires_grad_(False)
+            logger.warning('NGRAM_EMBEDDING_CPU_OFFLOAD: the PLE n-gram table is offloaded to host CPU '
+                           'and frozen, so it will not be trained.')
         ple.ple_embedding.ngram_embedding = _HostEmbeddingProxy(ngram_mod)
         pinned += 1
 
     if pinned:
         logger.info('Pinned Qwen4Exp PLE n-gram embedding(s) on host CPU and excluded them from FSDP/LoRA.')
+    if kept and forced is False:
+        logger.info('NGRAM_EMBEDDING_CPU_OFFLOAD is disabled: the PLE n-gram table stays on the accelerator.')
 
 
 def _patch_qwen4_exp_qsa_indexer_no_grad() -> None:

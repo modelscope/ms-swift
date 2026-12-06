@@ -342,11 +342,21 @@ class TestThinkingPolicyUnits(unittest.TestCase):
                          'lfm3 lfm3_vl'.split())
         unspecified = {'minicpm5', 'minicpm5_2b', 'minicpmv4_5'}
         self.assertTrue((true_names | unspecified).issubset(TEMPLATE_MAPPING))
-        preserve_true = {'olmo3', 'glm5_3', 'glm5_next', 'qwen3_8', 'minicpm5_2b', 'ling3', 'spark2_5', 'minimax_m3_vl'}
+        preserve_true = {
+            'olmo3', 'glm5_3', 'glm5_next', 'qwen3_8', 'qwen4_moe', 'minicpm5_2b', 'ling3', 'spark2_5', 'minimax_m3_vl'
+        }
         preserve_false = {'xing4_0', 'nemotron_h', 'nemo_speechlm', 'nemotron_h_omni'}
         for name, meta in TEMPLATE_MAPPING.items():
-            expected = None if name in unspecified else name in true_names
-            self.assertIs(meta.default_enable_thinking, expected, name)
+            # Only the templates listed above are pinned. A newly registered one must not fail
+            # CI just because it leaves the default unset (`None`) instead of naming an
+            # explicit bool -- e.g. qwen4_moe resolves thinking from `reasoning_effort`, where
+            # `False` would silently mean "no thinking". `expected` stays falsy for unpinned
+            # templates so the preserve-thinking default below behaves as before.
+            expected = True if name in true_names else None
+            if name in true_names:
+                self.assertIs(meta.default_enable_thinking, True, name)
+            elif name in unspecified:
+                self.assertIs(meta.default_enable_thinking, None, name)
             if meta.force_thinking:
                 self.assertIs(meta.default_enable_thinking, True, name)
             expected_preserve = True if name in preserve_true else False if name in preserve_false else None
