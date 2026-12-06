@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``InfonceMetrics`` and ``PairedMetrics``: the retrieval metrics behind ``--eval_metric infonce|paired``.
-
-Both are defined on *queries* rather than on rows. For infonce a query is an anchor plus its positive
-plus its negatives, and the query boundaries are recovered from the label vector instead of being
-passed in -- so the label length is part of the contract and is pinned below. ``INFONCE_USE_BATCH``
-then decides whether the other queries' positives also count as negatives, which is the difference
-between a margin of 0.7 and one of 0.0 on the same data; both readings are asserted.
-
-``PairedMetrics`` needs scikit-learn for its paired distance functions, and scikit-learn is not in
-``requirements/``, so those cases skip when it is absent rather than failing the suite.
-"""
+"""Query boundaries are recovered from the label vector (k queries need rows - k labels).
+PairedMetrics needs scikit-learn and skips when it is absent."""
 import numpy as np
 import pytest
 from transformers.trainer_utils import EvalPrediction
@@ -88,12 +79,8 @@ def test_hard_negatives_truncates_the_negatives(monkeypatch):
 
 
 def test_the_label_vector_is_one_entry_shorter_per_query_than_the_rows():
-    """The label vector marks where each query starts, and the parser shifts every later start by one,
-    so k queries need ``rows - k`` labels. A same-length label vector is not rejected -- it silently
-    mis-slices, which is why the convention is asserted rather than left to the reader of the parser.
-
-    For the two-query case that means four labels for six rows, and the split lands on 3 + 3.
-    """
+    """k queries need rows - k labels; a same-length label vector is not rejected, it silently
+    mis-slices."""
     result = _infonce()._calculate_metrics(_TWO_QUERIES, _TWO_QUERY_LABELS)
     assert result['mean_pos'] == pytest.approx(0.7)  # both anchors matched their own positive
 
@@ -102,9 +89,8 @@ def test_the_label_vector_is_one_entry_shorter_per_query_than_the_rows():
 
 
 def test_use_batch_false_with_uneven_queries_scores_them_separately(monkeypatch):
-    """The other shape the parser produces: queries of different sizes cannot be stacked into one
-    batch, so each is scored against its own negatives only -- here a 0.8 and a 0.6 margin averaging
-    to 0.7."""
+    """Queries of different sizes cannot be stacked into one batch; each is scored against its
+    own negatives only."""
     monkeypatch.setenv('INFONCE_USE_BATCH', 'False')
     # Query 1 is anchor+positive+2 negatives (4 rows), query 2 is anchor+positive+1 negative (3 rows):
     # 7 rows, 7 - 2 = 5 labels, with the second query starting at index 3.
@@ -157,9 +143,7 @@ def test_the_embedding_mixin_accumulates_batches_and_resets():
     assert metric.labels == []
 
 
-# ---------------------------------------------------------------------------
-# PairedMetrics (needs scikit-learn)
-# ---------------------------------------------------------------------------
+# ---- PairedMetrics (needs scikit-learn) ---------------------------------------------------------
 
 def test_paired_metrics_correlates_the_labels_with_each_distance():
     """When the labels *are* the cosine scores, the cosine correlation must be exactly 1: that is what

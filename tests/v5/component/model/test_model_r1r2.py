@@ -1,14 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Tests for swift-specific extensions retained after the twinkle-inheritance refactor.
-
-Model self-building (no nn.Module injection) is satisfied by inheriting twinkle's Model
-(its __init__ builds the model from model_id/config and never accepts an nn.Module). The old
-injection-based tests are therefore removed.
-
-What remains swift-specific and worth testing here is the collate hook on the swift
-``InputProcessor`` subclass, which is exercised without constructing a Model.
-"""
 import pytest
 import torch
 from unittest.mock import MagicMock

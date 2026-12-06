@@ -1,14 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``Metric``, ``MeanMetric`` and ``InferStats``: the primitives the rest of ``swift.metrics`` builds on.
-
-``Metric`` is the three-phase contract the package shares -- ``update`` accumulates, ``compute`` reads
-a snapshot, ``reset`` returns to the declared defaults -- and ``add_state`` is the only reason ``reset``
-works without every subclass writing its own. ``MeanMetric`` is the running average that
-``SwiftMixin.compute_custom_metrics`` drains at every log step, so its count/mean bookkeeping for each
-shape a caller can hand it (scalar, 0-d tensor, 1-D tensor, list, array, nothing at all) is asserted
-here rather than assumed. ``eval_metrics_map`` is the ``--eval_metric`` registry, so its names are CLI
-surface.
-"""
 import numpy as np
 import pytest
 import torch
@@ -42,9 +32,7 @@ class _Completion:
         })()
 
 
-# ---------------------------------------------------------------------------
-# Metric
-# ---------------------------------------------------------------------------
+# ---- Metric ---------------------------------------------------------------------------------
 
 def test_metric_is_abstract():
     """``update``/``compute`` are the contract; an implementation that skips them is not a metric."""
@@ -71,11 +59,8 @@ def test_add_state_before_super_init_is_refused():
 
 
 def test_add_state_refuses_mixing_the_two_styles_for_one_name():
-    """``default`` and ``default_factory`` write to different dicts, so a name may only use one.
-
-    Re-declaring with the *same* style is allowed (it just overwrites); the guard is against the two
-    styles colliding, which would make ``reset`` pick one of them arbitrarily.
-    """
+    """default and default_factory write to different dicts; a name may only use one style
+    (same-style re-declaration just overwrites)."""
 
     class Mixed(Metric):
 
@@ -115,12 +100,8 @@ def test_re_declaring_a_name_with_the_same_style_overwrites():
 
 
 def test_a_mutable_default_is_shared_across_resets_but_a_factory_is_not():
-    """Why ``default_factory`` exists: ``default=[]`` hands back the same list on every reset.
-
-    A metric that declares its list with ``default=`` keeps what it accumulated, so the next log
-    step silently reports the previous window's values as well. The factory form is the one that
-    actually clears.
-    """
+    """default=[] hands back the same list on every reset, keeping accumulated values; only
+    default_factory actually clears."""
     shared = _Recorder(default=[])
     fresh = _Recorder(default_factory=list)
     for metric in (shared, fresh):
@@ -131,9 +112,7 @@ def test_a_mutable_default_is_shared_across_resets_but_a_factory_is_not():
     assert fresh.compute() == {'items': []}
 
 
-# ---------------------------------------------------------------------------
-# MeanMetric
-# ---------------------------------------------------------------------------
+# ---- MeanMetric ------------------------------------------------------------------------------
 
 def test_mean_metric_averages_scalars():
     metric = MeanMetric()
@@ -186,12 +165,8 @@ def test_mean_metric_reset_clears_the_running_total():
 
 
 def test_compute_all_reduces_across_ranks_when_a_process_group_is_active(monkeypatch):
-    """With a group initialized, ``compute`` reports the cluster-wide mean, not this rank's share.
-
-    ``all_reduce`` is stubbed to world-size-1 semantics (summing over one rank is the identity), so
-    what is pinned is that the reduction is requested with SUM and its outcome is what gets reported;
-    the real multi-rank arithmetic belongs to a distributed test.
-    """
+    """With a group initialized, compute reports the cluster-wide mean; all_reduce is stubbed to
+    world-size-1 semantics, pinning that SUM is requested and its outcome reported."""
     calls = []
 
     def fake_all_reduce(tensor, op=None, group=None):
@@ -209,9 +184,7 @@ def test_compute_all_reduces_across_ranks_when_a_process_group_is_active(monkeyp
     assert calls == [dist.ReduceOp.SUM]
 
 
-# ---------------------------------------------------------------------------
-# InferStats
-# ---------------------------------------------------------------------------
+# ---- InferStats ------------------------------------------------------------------------------
 
 def test_infer_stats_counts_samples_and_tokens():
     metric = InferStats()
@@ -247,9 +220,7 @@ def test_infer_stats_reset_restarts_the_window():
     assert result['num_generated_tokens'] == 0
 
 
-# ---------------------------------------------------------------------------
-# EvalMetrics and the --eval_metric registry
-# ---------------------------------------------------------------------------
+# ---- EvalMetrics and the --eval_metric registry ----------------------------------------------
 
 def test_eval_metrics_leaves_the_logits_alone_by_default():
     """``preprocess_logits_for_metrics`` is opt-in: a metric that does not need argmax keeps the raw

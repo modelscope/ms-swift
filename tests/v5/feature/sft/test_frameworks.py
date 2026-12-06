@@ -1,32 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end SFT training across the model *frameworks* dev can construct on (dimension 3).
-
-The other files in this suite hold the backend fixed (the plain twinkle ``TransformersModel``) and vary
-the task_type / inputs. This one varies the framework that builds and drives the model:
-
-  - **liger** -- ``TrainConfig.use_liger_kernel`` patches the HF decoder's per-layer ops (rms_norm /
-    rotary / swiglu / ...) in place via ``twinkle.kernel.kernelize`` (gated worker-side in
-    ``TransformersModel._apply_liger_kernel``, reached through the constructor kwarg),
-    and the op-level ``liger_kernel_config['fused_linear_cross_entropy']`` additionally swaps the loss to
-    Liger's fused lm_head+CE kernel; that loss declares ``fused_lm_head``, which makes twinkle's forward
-    skip the lm_head GEMM (no task switch: the loop's forward task stays ``causal_lm``). Both paths are
-    driven here on a real causal_lm run; a clean finite-loss trajectory means the kernels really
-    replaced the eager ops (hidden states read as logits would blow the loss up).
-  - **sentence_transformers** -- an embedding checkpoint whose family loader declares
-    ``model_framework='sentence_transformers'`` (or whose local dir carries the ST layout) is diverted
-    off ``TransformersModel`` onto ``SentenceTransformerModel`` (builders/model.py::_resolve_model_framework),
-    which builds a ``SentenceTransformer`` module pipeline (Transformer -> Pooling -> Dense -> Normalize)
-    that does its own pooling. Driven here on the real ``google/embeddinggemma-300m`` ST checkpoint.
-  - **unsloth** -- driven end to end in ``test_frameworks_unsloth.py`` (isolated: importing unsloth
-    closes the process stderr, which kills pytest's capture; that file runs with ``-s``).
-  - **megatron** -- a backend rather than a model framework, and already covered end to end (dp/sp
-    sharding, GA equivalence, two-bridge bit-identity, dev-vs-legacy loss, save/resume) in
-    ``test_e2e.py``; cross-referenced here rather than duplicated.
-
-No mocks: every run loads real weights and drives the real recipe. All tests are ``@pytest.mark.slow``
-(+ ``@pytest.mark.accel(1)``); run with
-``CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft/test_frameworks.py -m slow``.
-"""
 import pytest
 import torch
 
@@ -39,10 +11,8 @@ _CAUSAL_LM_MAX_LOSS = 20.0
 #: same divergence / wrong-reduction ceiling conftest.assert_trained applies to the text embedding run.
 _EMBEDDING_MAX_LOSS = 20.0
 
-#: The smallest real sentence-transformers checkpoint dev routes onto SentenceTransformerModel: its
-#: family loader (GemmaEmbLoader) declares ``model_framework='sentence_transformers'`` and its dir ships
-#: the ST layout (modules.json / 1_Pooling / config_sentence_transformers.json), so it exercises both
-#: routing signals in builders/model.py::_resolve_model_framework.
+#: Smallest real sentence-transformers checkpoint: its family loader declares
+#: model_framework='sentence_transformers' AND its dir ships the ST layout -- both routing signals.
 ST_MODEL = 'google/embeddinggemma-300m'
 ST_MODEL_TYPE = 'gemma_emb'
 
@@ -70,9 +40,8 @@ def _run_causal_lm(model_path, data_path, out_dir, train_config):
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         train_config,
-        # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
-        # single card. The shipped default is now 'ray', which requires nproc_per_node to size
-        # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
+        # nproc_per_node to size the Ray 'model' DeviceGroup.
         DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
@@ -82,10 +51,8 @@ def _run_causal_lm(model_path, data_path, out_dir, train_config):
 def test_run_sft_liger_kernel_end_to_end(tmp_path, text_model_path, assert_trained, write_jsonl):
     """use_liger_kernel: the per-layer Liger op kernels replace the eager HF ops and still train.
 
-    ``TransformersModel._apply_liger_kernel`` kernelizes the HF module in place worker-side (rms_norm /
-    rotary / swiglu / ...), so a
-    finite, normalized loss over a few steps means the patched forward/backward is numerically sound --
-    a broken kernel substitution would NaN or diverge rather than silently pass.
+    A finite, normalized loss over a few steps means the patched forward/backward is numerically
+    sound; a broken kernel substitution would NaN or diverge.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -107,14 +74,10 @@ def test_run_sft_liger_kernel_end_to_end(tmp_path, text_model_path, assert_train
 def test_run_sft_liger_fused_cross_entropy_end_to_end(tmp_path, text_model_path, assert_trained, write_jsonl):
     """Liger fused-linear-cross-entropy: the loss path AND the forward's lm_head skip switch together.
 
-    ``liger_fused_ce_enabled`` requires both ``use_liger_kernel`` and
-    ``liger_kernel_config['fused_linear_cross_entropy']``; it selects ``liger_fused_linear_cross_entropy``,
-    whose ``fused_lm_head`` flag makes the forward skip the lm_head GEMM and stash the head for the
-    fused kernel. The loss falls back to materialised CE whenever a forward runs unpatched, and both
-    paths give the same value, so this trajectory alone cannot tell them apart: what it proves is
-    that the loss was selected and nothing read hidden states as logits (that would blow the loss
-    up). The forward-side decision is covered on CPU by twinkle's
-    ``tests/transformers/test_fused_lm_head_context.py``.
+    Requires both ``use_liger_kernel`` and ``liger_kernel_config['fused_linear_cross_entropy']``;
+    the selected loss's ``fused_lm_head`` flag makes the forward skip the lm_head GEMM. The loss
+    falls back to materialised CE on an unpatched forward with the same value, so this proves the
+    loss was selected and nothing read hidden states as logits.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -137,12 +100,9 @@ def test_run_sft_liger_fused_cross_entropy_end_to_end(tmp_path, text_model_path,
 def test_run_embedding_sentence_transformers_end_to_end(tmp_path, tiny_data, assert_trained):
     """sentence_transformers: an embedding checkpoint routes onto SentenceTransformerModel and trains.
 
-    The family loader's ``model_framework='sentence_transformers'`` diverts the build off
-    ``TransformersModel`` onto a ``SentenceTransformer`` module pipeline that performs its own pooling
-    and normalization (builders/model.py::_build_sentence_transformer_model). The run reuses the exact
-    embedding contract from ``test_task_types`` -- InfoNCE over the flattened anchor+positive+negative
-    batch -- so a finite, normalized loss plus a self-describing ``task_type='embedding'`` checkpoint
-    means the ST pipeline really produced the ``[B, D]`` embeddings the loss consumes.
+    The ST module pipeline performs its own pooling/normalization; a finite normalized InfoNCE loss
+    plus a ``task_type='embedding'`` checkpoint means it produced the ``[B, D]`` embeddings the loss
+    consumes.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')

@@ -1,16 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""S8a — the preference-batch encoder: interleaving, prefix stripping, fail-loudly (L1).
-
-``PreferenceBatchEncoder.__call__`` turns raw preference rows into ``forward_backward`` args. The
-paired family (dpo/cpo/orpo/simpo) interleaves ``[chosen_1, rejected_1, chosen_2, rejected_2, ...]``
--- the flat layout the DPO family's chosen/rejected split relies on -- and the template's
-``chosen_*``/``rejected_*`` keys are stripped back into standalone features. RM (seq_cls) routes
-``task='seq_cls'`` and carries no labels (RewardLoss scores the head's logits, not logps). A stub
-template stands in for the encoding.
-
-Maps to ut_plan S8-04/05/06.
-"""
 import pytest
 
 
@@ -36,7 +24,7 @@ def _encoder(rl_type='dpo'):
 
 
 def test_paired_interleave_order_and_prefix_strip():
-    """S8-04: rows encode to [chosen_1, rejected_1, chosen_2, rejected_2, ...] with the
+    """Rows encode to [chosen_1, rejected_1, chosen_2, rejected_2, ...] with the
     chosen_/rejected_ prefixes stripped into standalone input_ids/labels features."""
     encoder = _encoder('dpo')
     kwargs = encoder([
@@ -53,9 +41,8 @@ def test_paired_interleave_order_and_prefix_strip():
 
 
 def test_rm_routes_seq_cls_without_labels():
-    """S8-05: the rm family forwards the head -- task='seq_cls' and no per-token labels (a template
-    in rm mode emits no labels; if it did, RewardLoss would ignore them -- the encoder never adds
-    them back)."""
+    """The rm family forwards the head -- task='seq_cls' and no per-token labels (the encoder never
+    adds labels back)."""
     class _RmTemplate:
 
         def encode(self, row):
@@ -73,7 +60,7 @@ def test_rm_routes_seq_cls_without_labels():
 
 
 def test_missing_side_fails_loudly():
-    """S8-06: a row that encodes only one side is a hard error -- a silent half-row would shift the
+    """A row that encodes only one side is a hard error -- a silent half-row would shift the
     interleave and pair the wrong completions."""
     encoder = _encoder('dpo')
     with pytest.raises(ValueError, match='rejected'):
@@ -100,8 +87,7 @@ def test_update_uses_backend_micro_batches_without_cross_call_accumulation(rl_ty
 
 class _KtoTemplate:
     """KTO-shaped stub. Records each row's own completion next to the synthesized KL-batch partner
-    (``rejected_response``) so the test can assert no prompt is paired with its OWN text -- exactly the
-    ``rejected_response != response`` guard the real template enforces on the encoder's synthesis."""
+    (``rejected_response``) so the test can assert no prompt is paired with its OWN text."""
 
     def __init__(self):
         self.pairs = []  # (own_completion, kl_partner)
@@ -134,9 +120,8 @@ def _kto_rows(completions):
 @pytest.mark.parametrize('completions', [['a'], ['a', 'a', 'a']])
 def test_kto_degenerate_batch_fails_loudly(completions):
     """A one-row batch -- or one where every completion is identical -- cannot form the mismatched KL
-    pair z_KL needs. Batch >= 2 with distinct completions is intrinsic to the unpaired objective, so the
-    encoder fails loudly here instead of self-pairing, which the real template's ``rejected != response``
-    guard would otherwise reject mid-encode (the silent crash this replaces)."""
+    pair z_KL needs; batch >= 2 with distinct completions is intrinsic to the unpaired objective, so
+    the encoder fails loudly instead of self-pairing."""
     encoder, _ = _kto_encoder()
     with pytest.raises(ValueError, match='distinct completions'):
         encoder(_kto_rows(completions), micro_batch_size=len(completions))

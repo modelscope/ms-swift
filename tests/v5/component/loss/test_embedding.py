@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The embedding losses behind ``--loss_type cosine_similarity|contrastive|online_contrastive|infonce``.
-
-``_parse_pair_sentence`` defines the data contract for the pair losses -- rows are interleaved
-anchor/pair, and a 3-D hidden state is CLS-pooled -- and ``_parse_multi_negative_sentences`` defines it
-for infonce: a query is an anchor followed by its positive and its negatives, with the boundaries
-recovered from the label vector. ``InfonceLoss`` is then driven through its configuration matrix
-(in-batch switch, temperature, hard negatives, the Qwen3-style q-q/d-d components, fake-negative
-masking), each against a probed value, because what a switch *means* is exactly what the number
-encodes: masking a fake negative lowers the loss, a negative outscoring the positive raises it.
-
-The distributed in-batch path is driven through a fake all-gather that mirrors accelerate's
-``gather_object``: it flattens one level, so the loss on a rank's own data can be compared against
-the same batch scored on a single process.
-"""
 import math
 
 import numpy as np
@@ -43,9 +29,7 @@ def _unit(c):
     return [c, math.sqrt(1 - c * c)]
 
 
-# ---------------------------------------------------------------------------
-# The pair contract: _parse_pair_sentence and the distance metrics
-# ---------------------------------------------------------------------------
+# ---- The pair contract: _parse_pair_sentence and the distance metrics ----------------------
 
 def test_pair_rows_are_split_even_odd():
     hidden = torch.tensor([[1., 0], [0, 1], [1, 1], [0, 0]])
@@ -75,9 +59,7 @@ def test_the_siamese_distance_metrics():
     assert float(SiameseDistanceMetric.COSINE_DISTANCE(x, y)) == pytest.approx(1.0)
 
 
-# ---------------------------------------------------------------------------
-# CosineSimilarityLoss / ContrastiveLoss / OnlineContrastiveLoss
-# ---------------------------------------------------------------------------
+# ---- CosineSimilarityLoss / ContrastiveLoss / OnlineContrastiveLoss ------------------------
 
 # Two pairs: identical (cosine 1) and orthogonal (cosine 0).
 _PAIRS = torch.tensor([[1., 0], [1, 0], [1, 0], [0, 1]])
@@ -128,9 +110,7 @@ def test_online_contrastive_loss_selects_nothing_from_one_pair_of_each():
     assert float(loss) == pytest.approx(0.0, abs=1e-6)
 
 
-# ---------------------------------------------------------------------------
-# The infonce contract: _parse_multi_negative_sentences
-# ---------------------------------------------------------------------------
+# ---- The infonce contract: _parse_multi_negative_sentences ---------------------------------
 
 def test_a_single_query_spans_to_the_end_of_the_batch():
     sentences = torch.arange(5.).reshape(5, 1).expand(5, 2)
@@ -166,9 +146,7 @@ def test_a_query_without_negatives_is_refused():
         _parse_multi_negative_sentences(sentences, torch.tensor([1, 0]), 1)
 
 
-# ---------------------------------------------------------------------------
-# InfonceLoss: one query
-# ---------------------------------------------------------------------------
+# ---- InfonceLoss: one query ----------------------------------------------------------------
 
 # A query: an anchor, its positive (cosine 0.8), and two orthogonal negatives.
 _ONE_QUERY = {
@@ -225,9 +203,7 @@ def test_the_dd_block_adds_document_document_candidates(monkeypatch):
     assert float(loss) == pytest.approx(0.12781, rel=1e-3)
 
 
-# ---------------------------------------------------------------------------
-# InfonceLoss: two queries
-# ---------------------------------------------------------------------------
+# ---- InfonceLoss: two queries --------------------------------------------------------------
 
 # Two queries of anchor + positive + negative. The label vector is one entry shorter per query.
 _TWO_QUERIES = {
@@ -301,9 +277,7 @@ def test_uneven_queries_with_every_component_on(monkeypatch):
     assert float(loss) == pytest.approx(2.9044, rel=1e-3)
 
 
-# ---------------------------------------------------------------------------
-# InfonceLoss: the distributed in-batch path
-# ---------------------------------------------------------------------------
+# ---- InfonceLoss: the distributed in-batch path --------------------------------------------
 
 def test_in_batch_negatives_gather_across_ranks(monkeypatch):
     """In-batch negatives are supposed to come from every rank: the local loss must equal the loss on

@@ -1,14 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Jinja-parity variants beyond the generic prompt: tools injection and tool-call round-trips.
-
-The generic parity suite (test_chat_template_parity) pins every family's multi-turn prompt against
-``apply_chat_template``. These variants pin the TOOL surface of the same seam: a tools schema rides
-the row, and the rendered prompt must equal the model author's jinja rendering with ``tools=``
-passed through. A drift here means inference sees different tool documentation than training did.
-
-Maps to ut_plan S18-44 (tools) and S18-46 (agent trajectory half: the same render with an
-assistant tool-call turn in the history).
-"""
 import pytest
 
 from tests.v5.component.processor.test_chat_template_parity import _unwrap_official
@@ -26,19 +16,17 @@ TOOLS = [{
         },
     },
 }]
-#: arguments as a DICT: both sides render an inline JSON object. (A str-arguments form is a
-#: known divergence -- dev normalizes it to the dict rendering while the model jinja keeps the
-#: escaped string -- registered as a cross-repo contract warning in the ut_plan annotation.)
+#: arguments as a DICT: both sides render inline JSON. The str-arguments form is a known
+#: divergence (dev normalizes to dict; the model jinja keeps the escaped string).
 CALL_TURN = {'role': 'assistant', 'content': '',
              'tool_calls': [{'id': 'call_1', 'type': 'function', 'function':
                              {'name': 'add', 'arguments': {'a': 1, 'b': 2}}}]}
 
-#: (template, model id) pairs whose tokenizer is locally fetchable and ships a chat_template with
-#: tool support. Families beyond these either gate their repos or ship no tool jinja -- they are
-#: skipped with that reason rather than silently passing.
+#: (template, model id) pairs with locally fetchable tokenizers and tool-capable chat_templates;
+#: other families are skipped with a reason rather than silently passing.
 PAIRS = [
     ('qwen2_5', 'Qwen/Qwen2.5-0.5B-Instruct'),
-    # tools block after the system block + '[TOOL_CALLS]name[ARGS]{json}' calls (H26)
+    # tools block after the system block + '[TOOL_CALLS]name[ARGS]{json}' calls
     ('mistral_2512', 'mistralai/Ministral-3-3B-Instruct-2512'),
 ]
 
@@ -48,7 +36,7 @@ def _tokenizer(model_id):
 
     try:
         model_dir = TinyModel.tokenizer_dir(model_id)
-    except Exception as exc:  # noqa: BLE001 -- an unfetchable repo is not a template defect
+    except Exception as exc:  # noqa: BLE001
         pytest.skip(f'{model_id}: tokenizer not fetchable ({type(exc).__name__})')
     _, processor = get_model_processor(model_dir, load_model=False)
     tok = processor if hasattr(processor, 'apply_chat_template') else processor.tokenizer
@@ -59,7 +47,7 @@ def _tokenizer(model_id):
 
 @pytest.mark.parametrize('template, model_id', PAIRS)
 def test_tool_schema_renders_like_the_model_jinja(template, model_id):
-    """S18-44: dev's rendered ids with a tools schema equal ``apply_chat_template(tools=...)``."""
+    """Dev's rendered ids with a tools schema equal ``apply_chat_template(tools=...)``."""
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import INFER
@@ -78,8 +66,7 @@ def test_tool_schema_renders_like_the_model_jinja(template, model_id):
 
 @pytest.mark.parametrize('template, model_id', PAIRS)
 def test_tool_call_turn_round_trips_into_the_prompt(template, model_id):
-    """S18-46: an assistant tool-call turn in the history renders like the model jinja -- the
-    trajectory half of the agent seam (what a rollout feeds back on the next turn)."""
+    """An assistant tool-call turn in the history renders like the model jinja (rollout feedback path)."""
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import TRAIN

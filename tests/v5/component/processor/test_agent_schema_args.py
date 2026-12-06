@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Schema-driven decoding contract for agent arguments with untyped wire values."""
 import inspect
 from pathlib import Path
 

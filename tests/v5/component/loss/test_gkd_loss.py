@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``swift.rlhf_trainers.gkd_loss``: the JSD math and the pipeline around it.
-
-``jsd_loss`` is the single place the KL/JSD math lives, with ``beta`` interpolating forward KL (0),
-reverse KL (1) and their geometric mixture in between; the three readings are pinned against the same
-primitives the implementation uses. ``gkd_loss`` is the pipeline -- mask by labels, align student and
-teacher vocabularies, scale by temperature -- and returns ``(total, num_valid)`` *unnormalized*,
-because the caller owns the reduction (HF divides, Megatron all-reduces first).
-
-The top-k teacher path has its own hazard: a position whose top-k logprobs are all ``-inf`` carries no
-signal and is dropped from both sides, so ``num_valid`` can be smaller than the label count.
-"""
+# gkd_loss returns (total, num_valid) unnormalized -- the caller owns the reduction
+# (HF divides, Megatron all-reduces first).
 import pytest
 import torch
 import torch.nn.functional as F
@@ -28,9 +19,7 @@ def _log_softmax(x):
     return F.log_softmax(x, dim=-1)
 
 
-# ---------------------------------------------------------------------------
-# jsd_loss
-# ---------------------------------------------------------------------------
+# ---- jsd_loss -------------------------------------------------------------------------------
 
 def test_forward_kl_at_beta_zero():
     student = torch.tensor([[1., 0.]])
@@ -80,9 +69,7 @@ def test_default_kl_div_is_kl_of_target_given_input():
     assert float(default_kl_div(input_log, target_log)) == pytest.approx(float(expected))
 
 
-# ---------------------------------------------------------------------------
-# gkd_loss: the pipeline
-# ---------------------------------------------------------------------------
+# ---- gkd_loss: the pipeline -----------------------------------------------------------------
 
 STUDENT = torch.randn(1, 3, 4, generator=torch.Generator().manual_seed(2))
 TEACHER = torch.randn(1, 3, 4, generator=torch.Generator().manual_seed(3))

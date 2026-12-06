@@ -30,7 +30,7 @@ REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     # adapters are passed, and the rank budget is measured from each adapter_config.json.
     'vllm_enable_lora', 'vllm_max_lora_rank', 'save_missing_weights',
     # vllm_use_async_engine is retired: today's vLLM has no such engine arg (the async engine is
-    # chosen by the engine class), so the flag reached the engine as an unknown key and was dropped.
+    # chosen by the engine class).
     'vllm_use_async_engine')
 # Per-field replacement text where the migration path is specific enough to name.
 REMOVED_OPTION_REPLACEMENTS: Dict[str, str] = {
@@ -128,25 +128,21 @@ TRAIN_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
     # config, OOM batch halving, the ZeRO-3 gather, eval offload/precision. The last two are builtin now.
     'torch_compile', 'torch_compile_backend', 'torch_compile_mode', 'accelerator_config', 'auto_find_batch_size',
     'ds3_gather_for_generation', 'eval_accumulation_steps', 'bf16_full_eval', 'fp16_full_eval',
-    # transformers 5.16 added the torch>=2.6 DataLoader in_order knob to TrainingArguments; the v5
-    # dataloader path exposes no ordering control, so the legacy flag is refused, not silently dropped.
+    # The v5 dataloader path exposes no ordering control, so transformers' DataLoader in_order
+    # knob is refused, not silently dropped.
     'average_tokens_across_devices', 'use_logits_to_keep', 'dataloader_in_order') + ENTROPACK_FIELDS + ('min_p',)
-# The decision augmentation knobs are LIVE DatasetConfig fields (builders.dataset._augment_configs
-# binds them into the preprocessor channel), and Decision.md documents them on `swift sft` -- they
-# stay unsupported only on the non-training commands, which never build a training dataset.
+# Decision augmentation knobs are LIVE DatasetConfig fields on training commands; they stay
+# unsupported only on non-training commands, which never build a training dataset.
 # Training options retired because the current path already behaves that way or folds them into
 # another flag; each is refused with the migration note in REMOVED_OPTION_REPLACEMENTS.
 TRAIN_REMOVED_OPTION_FIELDS: Tuple[str, ...] = (
     'prediction_loss_only', 'do_eval', 'eval_use_evalscope', 'label_names', 'max_epochs', 'disable_tqdm',
     'check_model', 'lora_dtype', 'eval_metric',
-    # v4 does expose --use_cache: SftArguments inherits Seq2SeqTrainingArguments, so the HF field is
-    # on its CLI surface even though swift/arguments never spells it. The v5 field was dropped as a
-    # dead knob (6221e4c3c); the flag must therefore be REFUSED here, not left unclassified.
+    # v4 exposes --use_cache via Seq2SeqTrainingArguments; the v5 field was dropped as a dead
+    # knob, so the flag must be REFUSED here, not left unclassified.
     'use_cache',
-    # merge_lora is a save/export-time concern (it lives on DeployConfig/ConvertConfig, not on any
-    # training Config); a training run merges the adapter implicitly, so refuse it here with the
-    # migration note instead of letting it fall through to parse_configs' cryptic "Unrecognized
-    # arguments" -- `swift eval` already classifies it, this makes the training commands consistent.
+    # merge_lora is a save/export-time concern; a training run merges the adapter implicitly, so
+    # refuse it here with the migration note (as `swift eval` already does).
     'merge_lora')
 TUNER_UNSUPPORTED_FIELDS: Tuple[str, ...] = (
     'lisa_activated_layers', 'lisa_step_interval', 'lora_ga_batch_size', 'lora_ga_iters', 'lora_ga_max_length',
@@ -328,8 +324,8 @@ CLI_LEGACY_ONLY: Dict[str, Mapping[str, Tuple[str, ...]]] = {
         'unsupported_sampler': UNSUPPORTED_SAMPLER_FIELDS,
         'unsupported_command': SERVING_DISTRIBUTED_FIELDS + CHECKPOINT_NON_TRAINING_FIELDS
         + DECISION_AUGMENT_FIELDS + ENTROPACK_FIELDS + ('min_p',),
-        # The deploy server owns its request logging and level: neither flag reached ServerArgs
-        # when the fields existed, so they are retired with the dead fields.
+        # The deploy server owns its request logging and level; both flags are retired with the
+        # dead fields.
         'removed_option': REMOVED_OPTION_FIELDS + ('verbose', 'log_level'),
     },
     'eval': {

@@ -1,27 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""L2: the drag-orchestration surface's migration design boundaries.
-
-This webui runs ONLY v{REGISTRY_VERSION} graphs. A v4 declaration is not
-silently upgraded -- the graph gate refuses it loudly (GraphValidationError),
-and that refusal IS the correct behavior (W1). The former v4 circle e2e tests
-are therefore expected-rejection gates: each preserves its real declaration as
-the rejection input and asserts the loud refusal. The always-ray numeric plane
-is verified through the live ``numeric_component`` API (W2, the retired
-``get_numeric_worker`` handle is gone), and the resident session subprocess
-must surface a bootstrap failure on the stdout protocol as a clean error event
-rather than a silent EOF (W3). The sglang parameter surface stays engine-gated.
-
-Case map (see .temp/v5_design/ut_plan.md section 20i):
-
-- S20-65/67/68/69/70/71/77/78 GRPO circle -> test_grpo_circle_real_ray (W1 v4 refusal)
-- S20-66 card-occupancy plane             -> test_two_card_model_group (W1 v4 refusal;
-                                           placement itself: test_placement.py)
-- S20-72 megatron tier                    -> test_megatron_tier_circle (W1 v4 refusal)
-- S20-73 sglang parameter surface         -> test_sglang_sampler_surface (engine-gated)
-- S20-74 algorithm A3 circle              -> test_a3_rejection_ema_circle (W1 v4 refusal)
-- numeric plane ray actor (W2)            -> test_numeric_component_is_ray_actor
-- UI protocol form (W3 stdin/stdout)      -> test_session_subprocess_protocol
-"""
+"""This webui runs only the current registry version: v4 declarations are loudly refused (the
+circle declarations are preserved as rejection inputs); the numeric plane is always ray, and a
+session bootstrap failure must surface as a protocol error event, not a silent stdout EOF."""
 from __future__ import annotations
 import os
 import subprocess
@@ -40,27 +20,20 @@ from tests.v5.tiny import TinyModel
 _REPO = Path(__file__).resolve().parents[3]
 _TWINKLE_SRC = _REPO / 'twinkle' / 'src'
 
-#: A scorer whose rewards VARY inside one generation group: with a constant
-#: scorer GRPO's group-relative advantage is identically zero and the loss
-#: degenerates -- the assertion "loss is finite and non-zero" needs variance.
+#: A scorer whose rewards VARY within a group: with a constant scorer GRPO's group-relative
+#: advantage is identically zero and the loss degenerates.
 SCORER_CODE = 'def score(rows):\n    return [0.0 if i % 2 else 1.0 for i in range(len(rows))]\n'
 
-#: vllm on a shared box: a small slice of one card is enough for the tiny
-#: model, and the engine refuses to start when its desired share exceeds the
-#: free memory, so the slice stays explicit.
+#: vllm on a shared box: a small explicit slice of one card -- the engine refuses to start when
+#: its desired share exceeds the free memory.
 ENGINE_ARGS = {'gpu_memory_utilization': 0.3, 'max_model_len': 512}
 
 _TIMEOUT = 1800.0
 
 
 def _tiny_tokenizer_dir() -> Optional[str]:
-    """The modelscope cache's tokenizer snapshot, when this box already has it.
-
-    Building the tiny model must not depend on the hub being reachable: the
-    revision check modelscope makes even on a cache hit fails loudly during a
-    hub outage. A cached snapshot short-circuits that (tiny.tokenizer_dir
-    passes local directories through); ``None`` keeps the normal download.
-    """
+    """The cached tokenizer snapshot when present: building the tiny model must not depend on the
+    hub being reachable; ``None`` keeps the normal download."""
     cache = os.environ.get('MODELSCOPE_CACHE',
                             os.path.expanduser('~/.cache/modelscope/hub'))
     snapshot = Path(cache) / 'models' / 'Qwen--Qwen2.5-0.5B-Instruct' / 'snapshots' / 'master'
@@ -86,11 +59,8 @@ def _edge(eid: str, source: str, source_port: str, target: str, target_port: str
 
 
 def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> Dict[str, Any]:
-    """The GRPO circle the probe validated end to end (tiny model + vllm).
-
-    Stamped v4: this webui runs only the current registry version, so the declaration is the rejection
-    input for the W1 version gate (and the W3 subprocess bootstrap diagnostic).
-    """
+    """The GRPO circle (tiny model + vllm), stamped v4: the rejection input for the version gate
+    and the subprocess bootstrap diagnostic."""
     return {
         'version': 4, 'workflow_id': 'grpo-e2e',
         'resource': {'mode': 'local', 'cards': list(cards)},
@@ -135,12 +105,8 @@ def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> 
 
 
 def test_grpo_circle_real_ray() -> None:
-    """W1 (S20-65/67/68/69/70/71/77/78): the flagship GRPO circle is a v4 graph.
-    This webui runs only the current registry version; the loud version gate (GraphValidationError) is the
-    correct behavior -- an explicit refusal, not a silent upgrade. The circle
-    declaration is preserved as the rejection input. The always-ray numeric
-    plane is covered by test_numeric_component_is_ray_actor (W2) and the
-    subprocess protocol by test_session_subprocess_protocol (W3)."""
+    """The flagship GRPO circle is a v4 graph: the version gate refuses it loudly
+    (GraphValidationError) instead of silently upgrading."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')
     with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
@@ -150,9 +116,8 @@ def test_grpo_circle_real_ray() -> None:
 @pytest.mark.slow
 @pytest.mark.accel(1)
 def test_numeric_component_is_ray_actor() -> None:
-    """W2: the numeric plane is remote -- the advantage stage's twinkle estimator
-    is constructed under the CPU group the bootstrap declared and resolves to a
-    ray actor pool (``_actors``), never a local object."""
+    """The numeric plane is remote: the advantage estimator is constructed under the bootstrap's
+    CPU group and resolves to a ray actor pool (``_actors``), never a local object."""
     import twinkle
     import twinkle.infra as infra
 
@@ -190,10 +155,8 @@ class _SessionProcess:
             stderr=subprocess.PIPE, text=True,
             env={**os.environ, 'PYTHONPATH': f'{_TWINKLE_SRC}{os.pathsep}{_REPO}'})
         self._lines: List[str] = []
-        # Continuously drain the child's stderr: an unread PIPE fills (64 KiB)
-        # and BLOCKS the child mid-log -- a model actor stalled writing NCCL
-        # debug output misses its NCCL rendezvous and the peer's connect is
-        # refused. The tail doubles as the failure diagnostics below.
+        # Continuously drain stderr: an unread PIPE fills (64 KiB) and BLOCKS the child mid-log
+        # (a stalled actor misses its NCCL rendezvous); the tail doubles as failure diagnostics.
         self._stderr_tail: List[str] = []
         threading.Thread(target=self._pump_stderr, daemon=True).start()
 
@@ -265,11 +228,8 @@ class _SessionProcess:
 
 
 def test_session_subprocess_protocol(tmp_path: Any) -> None:
-    """W3: the exact channel the frontend drives. An invalid (v4) declaration
-    must ride the stdout protocol as a loud ``error`` event and a clean non-zero
-    exit -- NOT a silent stdout EOF before any diagnostic. The frontend only
-    parses ``[workflow]`` lines; a bootstrap crash to stderr would leave it
-    watching a dead pipe with no error."""
+    """An invalid (v4) declaration must ride the stdout protocol as a loud ``error`` event and a
+    clean non-zero exit -- not a silent EOF; the frontend only parses ``[workflow]`` lines."""
     graph_path = tmp_path / 'graph.json'
     graph_path.write_text(json.dumps(grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')),
                           encoding='utf-8')
@@ -288,9 +248,8 @@ def test_session_subprocess_protocol(tmp_path: Any) -> None:
 
 
 def test_two_card_model_group() -> None:
-    """W1 (S20-66): the two-card model declaration is a v4 graph -- unsupported,
-    loudly rejected. Card-occupancy placement itself (two cards => two ranks)
-    is covered version-independently by test_placement.py."""
+    """The two-card model declaration is a v4 graph -- loudly rejected; card-occupancy placement
+    itself is covered version-independently by test_placement.py."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = {
         'version': 4, 'workflow_id': 'two-card',
@@ -307,10 +266,9 @@ def test_two_card_model_group() -> None:
 
 
 def test_a3_rejection_ema_circle() -> None:
-    """W1 (S20-74): the rejection-sampling + EMA-anchor algorithm declaration
-    (generate / select / weight_average / checkpoint composed from stock
-    components) is a v4 graph -- unsupported, loudly rejected. The declaration
-    is preserved as the rejection input."""
+    """The rejection-sampling + EMA-anchor declaration (generate / select / weight_average /
+    checkpoint from stock components) is a v4 graph -- loudly rejected; the declaration is
+    preserved as the rejection input."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = {
         'version': 4, 'workflow_id': 'a3-rejection-ema',
@@ -368,9 +326,8 @@ def test_a3_rejection_ema_circle() -> None:
 
 
 def test_megatron_tier_circle() -> None:
-    """W1 (S20-72): the megatron-tier GRPO circle (backend=megatron) is a v4
-    graph -- unsupported, loudly rejected. The backend parameter surface is
-    preserved in the rejection input."""
+    """The megatron-tier GRPO circle (backend=megatron) is a v4 graph -- loudly rejected; the
+    backend parameter surface is preserved in the rejection input."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')
     declaration['nodes'][2]['params']['backend'] = 'megatron'
@@ -382,9 +339,8 @@ def test_megatron_tier_circle() -> None:
 @pytest.mark.accel(1)
 @pytest.mark.requires_sglang
 def test_sglang_sampler_surface(tmp_path: Any) -> None:
-    """S20-73: engine is a parameter -- the sampler node with engine=sglang
-    constructs the same disaggregated shape (its own DeviceGroup, mesh from
-    the card spec; engine-specific knobs ride engine_args)."""
+    """engine is a parameter: the sampler node with engine=sglang constructs the same
+    disaggregated shape (its own DeviceGroup, mesh from the card spec; knobs ride engine_args)."""
     model = TinyModel.build(str(tmp_path / "tiny_model"), tokenizer_id=_TINY_TOKENIZER)
     declaration = {
         'version': REGISTRY_VERSION, 'workflow_id': 'sglang-surface',

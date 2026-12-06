@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Declarative UI adapter layer for the workflow canvas.
-
-Thin on purpose: schemas, descriptors and the registry are pure declarations;
-the graph module validates and plans; the loop and session drive the resident
-execution; the components package binds real twinkle / swift.dev objects. No
-training logic lives here, and the components in twinkle / swift.dev carry no
-knowledge of this package.
-"""
 from .component import (COMPONENT_CLASSES, ComponentError, IteratorComponent,
                          ResourceComponent, StageComponent, TaskComponent,
                          load_code_component, load_plugin_source, register_component)

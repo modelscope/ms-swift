@@ -1,8 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Dataset one-string syntax tests (C3-DS05): ``hf://org/name:sub#N`` and friends.
-
-Pure CPU, hand-computed expectations -- the parser's splits are checked against the syntax contract,
-not against another framework call. Existing paths must win over the split characters.
+"""Dataset one-string syntax: ``hf://org/name:sub#N`` and friends. Pure CPU, hand-computed
+expectations; existing paths must win over the split characters.
 """
 import os
 

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""画布与执行器共享的类型、端口及生命周期声明。"""
 from __future__ import annotations
 
 import copy
@@ -9,21 +8,14 @@ from typing import Any, Mapping
 
 LIFECYCLES = ('Resource', 'Iterator', 'Stage', 'Task')
 
-#: Wiring posture per channel kind -- the three-category rule.
-#: 'scope' -- resource variables (`let model = ...`): shared through
-#:            connectivity, resolved implicitly when unique, wired explicitly
-#:            only to disambiguate or to mark a role.
-#: 'data'  -- data-flow values: always wired; these edges ARE the algorithm
-#:            design surface the user composes on the canvas.
-#: 'flow'  -- control tokens: order edges only where no data edge can carry
-#:            the happens-before relation.
+#: Wiring posture per channel kind: 'scope' = resource variables (resolved implicitly when
+#: unique), 'data' = always-wired data-flow values, 'flow' = control/order tokens.
 KIND_CATEGORY_SCOPE = 'scope'
 KIND_CATEGORY_DATA = 'data'
 KIND_CATEGORY_FLOW = 'flow'
 
-#: 展示归属面（W2）：算法面是可解释可替换的计算动作；资源面是常驻资源与绑定；
-#: 运行面是游标/同步/保存等工程执行设置；产物面是导出与发布。前端只用该
-#: metadata 分类与投影，不复制第二套图。
+#: 展示归属面：算法/资源/运行/产物；前端只用该 metadata 分类与投影，
+#: 不复制第二套图。
 SURFACE_ALGORITHM = 'algorithm'
 SURFACE_RESOURCE = 'resource'
 SURFACE_RUNTIME = 'runtime'
@@ -53,11 +45,8 @@ KIND_CATEGORIES: dict[str, str] = {
     'METRIC': KIND_CATEGORY_DATA,
 }
 
-#: Cross-kind adaptation matrix: ``KIND_ALLOWS[producer]`` lists the OTHER
-#: port kinds a value of that kind may legally feed (its own kind always is).
-#: Every ``PortSpec.accepted_kinds`` entry must be backed by this table; the
-#: graph validator and the frontend wiring hints read the same source, so the
-#: legality of an edge is decidable in exactly one place.
+#: Cross-kind adaptation matrix: ``KIND_ALLOWS[producer]`` lists the OTHER port kinds a value
+#: may legally feed (own kind always allowed); every accepted_kinds entry must be backed here.
 KIND_ALLOWS: dict[str, tuple[str, ...]] = {
     'DATA': ('TRAJ', 'MODEL_OUTPUT'),
     'BATCH': ('TRAJ',),

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""General-purpose helpers, copied from ``swift.utils.utils`` so the dev stack is self-contained."""
 import datetime as dt
 import json
 import os
@@ -56,14 +55,8 @@ def _next_output_version(work_dir: str) -> int:
 def add_version_to_work_dir(work_dir: str) -> str:
     """``work_dir/v{version}-{timestamp}`` so repeated runs nest instead of overwriting.
 
-    The broadcast keeps every rank on the same sub-folder when a torchrun process group exists
-    (only the rank-0 listing decides); single-process callers fall straight through. The dev
-    local mode initializes no world process group at config time (twinkle initializes none at
-    all, world size comes from the torchrun env), so under torchrun a transient gloo group
-    carries the broadcast and is torn down before megatron builds its own groups -- without
-    it every rank nests into its own version dir and the checkpoint write scatters its shards
-    across eight roots (rank-0 config here, tokenizer there, an empty dir where the task-head
-    writer then crashes).
+    The broadcast keeps every rank on the same sub-folder (only rank-0's listing decides); under
+    torchrun a transient gloo group carries it and is torn down before megatron builds its own groups.
     """
     version = _next_output_version(work_dir)
     timestamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
@@ -85,12 +78,7 @@ def add_version_to_work_dir(work_dir: str) -> str:
 
 
 def append_to_jsonl(fpath: str, obj: Union[Dict, List[Dict]], *, encoding: str = 'utf-8') -> None:
-    """Append one row (or a list of rows) to a jsonl file (driver-side writer, no rank gating).
-
-    Lighter than the legacy ``JsonlWriter`` on purpose: its strict-mode checks and master/last
-    rank gating serve distributed training writers, while the dev callers (eval result sinks)
-    run single-process on the driver.
-    """
+    """Append one row (or a list of rows) to a jsonl file (driver-side writer, no rank gating)."""
     rows = obj if isinstance(obj, list) else [obj]
     parent = os.path.dirname(fpath)
     if parent:
@@ -100,7 +88,7 @@ def append_to_jsonl(fpath: str, obj: Union[Dict, List[Dict]], *, encoding: str =
             f.write(json.dumps(row, ensure_ascii=False) + '\n')
 
 
-def check_json_format(obj: Any, token_safe: bool = True) -> Any:  # noqa: C901  # verbatim copy of legacy
+def check_json_format(obj: Any, token_safe: bool = True) -> Any:  # noqa: C901
     if obj is None or isinstance(obj, (int, float, str, complex)):  # bool is a subclass of int
         return obj
     if isinstance(obj, bytes):
@@ -166,8 +154,6 @@ def split_list(ori_list: List[_T], num_shards: int, contiguous=True) -> List[Lis
     return shard
 
 
-# Copied verbatim from the legacy swift.template.utils so dev's dataset loaders stay off the
-# legacy import; the dev template layer has its own registry and does not re-export this helper.
 def _split_str_by_regex(text: str, regex_delimiters: List[str]) -> List[str]:
     """Split ``text`` on any ``regex_delimiters``, returning an even-length alternating list.
 
@@ -242,19 +228,15 @@ def json_parse_to_dict(value: Union[str, Dict, None], strict: bool = True) -> Un
     return value
 
 
-# DeepSpeed preset names map to the bundled JSON configs (swift/config/<name>.json), exactly like the
-# legacy CLI; anything else is read as a JSON file path or an inline JSON string. Shared by the model
-# builder (which resolves the full config) and config validation (which reads the ZeRO stage), so the
-# two never disagree on what a spec means.
+# DeepSpeed preset names map to bundled JSON configs (swift/config/<name>.json); anything else is
+# a JSON file path or inline JSON string. Shared by the model builder and config validation.
 _DEEPSPEED_PRESETS = ('zero0', 'zero1', 'zero2', 'zero3', 'zero2_offload', 'zero3_offload')
 
 
 def resolve_deepspeed_config(spec: Union[str, Dict, None]) -> Optional[Dict]:
     """Resolve a ``DistributedConfig.deepspeed`` spec (preset name / JSON path / inline JSON) to a dict.
 
-    Returns None when DeepSpeed is not requested. This is the single source of the preset-name ->
-    bundled-JSON mapping; the ZeRO++ ``zero_hpz_partition_size`` injection stays in the builder that
-    needs it, since it is a strategy-construction concern rather than a spec-reading one.
+    Returns None when DeepSpeed is not requested.
     """
     if not spec:
         return None
@@ -268,9 +250,7 @@ def resolve_deepspeed_config(spec: Union[str, Dict, None]) -> Optional[Dict]:
 def deepspeed_zero_stage(spec: Union[str, Dict, None]) -> Optional[int]:
     """The ZeRO stage a ``DistributedConfig.deepspeed`` spec selects (None if DeepSpeed is off / unset).
 
-    Stage 3 is the only one that shards parameters across ranks; stages 0-2 replicate them and keep the
-    forward rank-local. Config validation keys on this to tell a hang-prone generative-eval setup apart
-    from a merely slower one.
+    Only stage 3 shards parameters across ranks; stages 0-2 replicate them.
     """
     config = resolve_deepspeed_config(spec)
     if not config:
@@ -282,9 +262,8 @@ def deepspeed_zero_stage(spec: Union[str, Dict, None]) -> Optional[int]:
 def deepspeed_cpu_offload(spec: Union[str, Dict, None]) -> bool:
     """Whether a ``DistributedConfig.deepspeed`` spec puts optimizer state or parameters on the CPU.
 
-    The bundled presets spell this as ``offload_optimizer.device`` / ``offload_param.device``: ``cpu`` for
-    zero2_offload and zero3_offload, ``none`` for the plain zero0-zero3 presets. A custom JSON is read the
-    same way, so the answer does not depend on the preset name.
+    Read from ``offload_optimizer.device`` / ``offload_param.device``, so a custom JSON is treated
+    the same as the bundled presets.
     """
     config = resolve_deepspeed_config(spec)
     if not config:
@@ -293,9 +272,8 @@ def deepspeed_cpu_offload(spec: Union[str, Dict, None]) -> bool:
     return any((zero.get(key) or {}).get('device') == 'cpu' for key in ('offload_optimizer', 'offload_param'))
 
 
-# The FSDP2 preset maps to the bundled JSON (swift/config/fsdp2.json), exactly like the legacy CLI's
-# ``_init_fsdp``; any other existing path is read as a custom FSDP config file. Shared by the model
-# builder so the preset and the file semantics live in one place.
+# The fsdp2 preset maps to the bundled swift/config/fsdp2.json; any other existing path is read
+# as a custom FSDP config file.
 _FSDP_PRESETS = ('fsdp2',)
 
 

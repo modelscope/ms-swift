@@ -17,12 +17,9 @@ _MEDIA_SLOT = "_media"
 
 def get_sequence_padding_to(tp_size: int, sequence_parallel: bool, cp_size: int, attention_backend_name: Optional[str],
                             fp8_format=None, fp4_format=None, fp8_recipe: Optional[str] = None) -> Optional[int]:
-    """Sequence-length alignment the kernels require (legacy ``get_padding_to``, args -> params).
-
-    Single source of truth shared by the training data path (``InputProcessor``'s ``seq_align_to``)
-    and the weight converter's repartition collation. TE's fp8 GEMM asserts the token dimension is
-    a multiple of 8 and Megatron's fp8 alignment is 16 (delayed/tensorwise), 32 (mxfp8) or 128
-    (blockwise); every micro-batch's token count must reach it.
+    """Sequence-length alignment the kernels require, shared by the training data path and the
+    weight converter's repartition collation. TE's fp8 GEMM asserts the token dimension is a
+    multiple of 8; Megatron's fp8 alignment is 16 (delayed/tensorwise), 32 (mxfp8) or 128 (blockwise).
     """
     padding_to = None
     if tp_size > 1 and sequence_parallel:
@@ -33,9 +30,8 @@ def get_sequence_padding_to(tp_size: int, sequence_parallel: bool, cp_size: int,
     if fp8_recipe == 'blockwise':
         padding_to = (padding_to or 1) * 128
     elif fp8_recipe == 'mxfp8':
-        # MXFP8 uses a block size of 32. Under sequence parallel, the sequence is split across
-        # TP ranks, so each per-rank shard (seq_len / TP) must itself be divisible by 32. Pad the
-        # total length to TP * 32 to guarantee this.
+        # MXFP8's block size is 32; under sequence parallel each per-rank shard (seq_len / TP) must
+        # be divisible by 32, so pad the total length to TP * 32.
         padding_to = (padding_to or 1) * 32
     elif fp8_format is not None or fp4_format is not None:
         padding_to = (padding_to or 1) * 16
@@ -68,11 +64,8 @@ def processor_cp_size(distributed_config) -> int:
 
 
 def fp8_seq_align_option(model_config, distributed_config) -> Optional[int]:
-    """The processor's fp8/fp4 token-dimension alignment (legacy ``get_padding_to`` on the data path).
-
-    None when fp8/fp4 is off or the backend is not megatron, so bf16 runs keep twinkle's padding
-    untouched.
-    """
+    """The processor's fp8/fp4 token-dimension alignment; None when fp8/fp4 is off or the backend
+    is not megatron, so bf16 runs keep twinkle's padding untouched."""
     if distributed_config.backend != 'megatron':
         return None
     if model_config.fp8_format is None and model_config.fp4_format is None:
@@ -117,8 +110,7 @@ class InputProcessor(TwinkleInputProcessor):
 
     twinkle owns padding, padding-free concatenation, packing, CP and backend output layout. The
     template only prepares each row (notably mRoPE positions) and batches the model-specific payload
-    through ``_data_collator_mm_data``. There is no second family registry or media-rule language.
-    Label semantics are never touched here (convention A: whoever encodes, shifts).
+    through ``_data_collator_mm_data``. Label semantics are never touched here: whoever encodes, shifts.
     """
 
     # Zero-padded text fields absent from twinkle's CP field lists (not media payloads).
@@ -146,7 +138,7 @@ class InputProcessor(TwinkleInputProcessor):
         self.padding_map = dict(self.padding_map)
         self.padding_map.setdefault("token_type_ids", self.padding_map["completion_mask"])
         if pad_token_id is not None:
-            # Legacy pads input_ids with the tokenizer's pad token, twinkle with 0.
+            # Pad input_ids with the tokenizer's pad token (twinkle's default is 0).
             self.padding_map["input_ids"] = pad_token_id
         self._external_collate_fn = collate_fn
         self._cp_partition_mode = cp_partition_mode
@@ -168,15 +160,10 @@ class InputProcessor(TwinkleInputProcessor):
     def prepare_inputs(self, inputs, **kwargs):
         """Normalise rows: flatten packed groups, drop bookkeeping, split media off, derive positions.
 
-        Packing: PackingDataset yields a LIST of rows per item and the dataloader passes it through, so
-        a packed batch arrives as ``list[list[dict]]``. It is flattened HERE rather than in the dataloader
-        because ray's slice_dp splits the batch element-wise across DP ranks -- flattening earlier would
-        scatter one packed group over several ranks.
-
-        position_ids are what makes packing work: per-row positions restart at 0, twinkle concatenates
-        them under padding_free, and the resets become cu_seqlens -- for BOTH backends (without them a
-        transformers packed batch would attend across samples). ``None`` values are dropped (legacy
-        emits ``loss_scale=None`` for binary loss scales).
+        Packed batches arrive as ``list[list[dict]]`` and are flattened HERE, not in the dataloader:
+        ray's slice_dp splits the batch element-wise across DP ranks, so flattening earlier would
+        scatter one packed group over several ranks. Per-row position_ids restart at 0; under
+        padding_free the resets become cu_seqlens for BOTH backends. ``None`` values are dropped.
         """
         if isinstance(inputs, dict):
             inputs = [inputs]
@@ -202,15 +189,8 @@ class InputProcessor(TwinkleInputProcessor):
         self._fill_optional_sequence_fields(rows)
         return rows
 
-    # --- embedding / reranker group flatten -------------------------------------------------
-    # The dev Template reuses legacy's encode, which stores an embedding / reranker example as ONE
-    # GROUP-shaped row rather than one row per sequence. twinkle's collate (and its InfoNCE / reranker
-    # losses) instead want flat per-sequence rows plus a per-row label, so the group is expanded here --
-    # the dev counterpart of legacy's _embedding_data_collator / _reranker_data_collator, minus their
-    # padding (twinkle pads downstream). The label FORM differs from legacy on purpose: twinkle's
-    # InfonceLoss takes a per-ROW mask (1.0 at each group's anchor, len(labels) == len(sentences)) and
-    # finds groups via nonzero(labels), whereas legacy emits one fewer label per group and re-inserts
-    # the anchor offset inside its own _parse_multi_negative_sentences.
+    # Embedding/reranker encode yields ONE group-shaped row per example; expand to flat per-sequence
+    # rows here. InfoNCE takes a per-ROW anchor mask (1.0 at each group's anchor), not offset labels.
     _EMBEDDING_TASK_TYPES = frozenset({"embedding"})
     _RERANKER_TASK_TYPES = frozenset({"reranker", "generative_reranker"})
 
@@ -223,20 +203,18 @@ class InputProcessor(TwinkleInputProcessor):
         return inputs
 
     def _flatten_embedding_rows(self, rows: List[InputFeature]) -> List[InputFeature]:
-        """Flatten legacy's ``anchor_* / positive_* / negative_*`` embedding encode into sequences.
+        """Flatten the ``anchor_* / positive_* / negative_*`` embedding encode into per-sequence rows.
 
-        Each row carries the anchor and positive as single prefixed fields and the hard negatives as
-        LIST-valued ``negative_<field>`` (one entry per negative). The flat order is anchor, positive,
-        then each negative -- the group layout InfonceLoss expects (element 0 is the query, the rest
-        are documents). Each flat row gets a scalar mask label: 1.0 on the anchor (group start), 0.0 on
-        the positive and negatives.
+        Negatives arrive as LIST-valued ``negative_<field>`` (one entry per negative). Flat order is
+        anchor, positive, then each negative -- the group layout InfonceLoss expects (element 0 is
+        the query). Each flat row gets a scalar mask label: 1.0 on the anchor, 0.0 elsewhere.
         """
         flat: List[InputFeature] = []
         for row in rows:
             metadata = set(row.get('_trajectory_columns', ()))
             row = {key: value for key, value in row.items() if key not in metadata}
-            # negative_<field> holds a list over negatives; split it into negative{i}_<field> scalars so
-            # every candidate is addressable by a single prefix, mirroring legacy's collator.
+            # negative_<field> holds a list over negatives; split into negative{i}_<field> scalars so
+            # every candidate is addressable by a single prefix.
             num_negatives = 0
             for key in [k for k in row if k.startswith("negative_")]:
                 values = row.pop(key)
@@ -256,13 +234,12 @@ class InputProcessor(TwinkleInputProcessor):
         return flat
 
     def _flatten_reranker_rows(self, rows: List[InputFeature]) -> List[InputFeature]:
-        """Flatten legacy's list-valued reranker encode into per-candidate rows.
+        """Flatten the list-valued reranker encode into per-candidate rows.
 
-        Each row stores every field as a LIST over candidates (positives first, then negatives) with
-        ``labels = [1]*P + [0]*N``. Legacy caps each query at MAX_POSITIVE_SAMPLES positives and, per
-        positive, MAX_NEGATIVE_SAMPLES negatives, drawing which survive from a persistent
-        ``RandomState(42)``; dev reproduces that exactly so both train on the same subset. Each selected
-        candidate becomes a flat row carrying its scalar relevance label (1 relevant / 0 not).
+        Every field is a LIST over candidates (positives first, then negatives) with
+        ``labels = [1]*P + [0]*N``. Each query keeps at most MAX_POSITIVE_SAMPLES positives and, per
+        positive, MAX_NEGATIVE_SAMPLES negatives, drawn from a persistent ``RandomState(42)``.
+        Each selected candidate becomes a flat row with its scalar relevance label.
         """
         import os
 
@@ -274,9 +251,8 @@ class InputProcessor(TwinkleInputProcessor):
         max_negative = int(os.environ.get("MAX_NEGATIVE_SAMPLES", 7))
         flat: List[InputFeature] = []
         for row in rows:
-            # The marker is itself a list (of column names), so it must drop out with the columns it
-            # names: left in, it is indexed by candidate index below and overruns on any query with
-            # more candidates than the marker has entries.
+            # The marker is a list of column names and must drop out with them: left in, it is indexed
+            # by candidate index below and overruns on queries with more candidates than marker entries.
             metadata = set(row.get('_trajectory_columns', ())) | {'_trajectory_columns'}
             row = {key: value for key, value in row.items() if key not in metadata}
             labels = list(row.pop("labels", []))
@@ -345,15 +321,10 @@ class InputProcessor(TwinkleInputProcessor):
                                     kwargs: Dict[str, Any]) -> List[List[int]]:
         """Row-index groups mirroring twinkle's collate split, with the embedding group-intact override.
 
-        Contrastive groups (anchor+positive+negatives) must stay inside one micro-batch: for embedding
-        ``micro_batch_size`` counts GROUPS, not the flat sequences ``prepare_inputs`` produced. Splitting
-        mid-group orphans anchors/negatives, and InfoNCE's ``nonzero(labels)`` parse then builds ragged
-        groups that index past the doc bank (defect124). Ride twinkle's generic ``micro_batch_plan`` seam
-        so each group-intact micro-batch collates independently.
-
-        An externally agreed plan (the megatron backend's cross-DP micro-batch-count equalization for
-        packed batches) already mirrors twinkle's plan-branch split; use it verbatim so the media
-        grouping below matches the collated outputs.
+        Contrastive groups must stay inside one micro-batch: for embedding ``micro_batch_size``
+        counts GROUPS, and splitting mid-group breaks InfoNCE's ``nonzero(labels)`` parse. An
+        externally supplied ``micro_batch_plan`` is used verbatim so the media grouping below
+        matches the collated outputs.
         """
         plan = kwargs.get('micro_batch_plan')
         if plan is not None:

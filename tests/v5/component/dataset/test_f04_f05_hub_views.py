@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F04 (S15-2) + F05 (S15-1): default subsets take one view per hub subset; grpo keeps the solution.
-
-F04: ``resolve_subsets([])`` must select the FIRST view of each hub subset (the primary one), not
-concatenate every variant of the same rows. Expected deduped hub-subset counts: gsm8k 1, stsb 1,
-hc3 2, hc3-zh 7. This is the pure-CPU contract; the real-hub consequence (gsm8k default row count ==
-main view row count == 7473, not doubled; gsm8k:grpo still explicitly loadable) is measured against
-the live hub in results/H/f_template_data/VERDICT.md.
-
-F05: ``Gsm8kGRPOPreprocessor`` keeps the worked answer a second time as the reward reference in
-``user_data['solution']``. The CPU fixture below (3 rows, recorded as a fixture) guards the contract;
-the full real-hub run (modelscope/gsm8k:grpo, 7473 rows == independently counted source main rows,
-every row carrying solution) is in VERDICT.md. Reverse control: restoring ``self.pick_response``
-(nonexistent) drops every row -> 0 (measured).
-"""
-
 import json
 import pytest
 

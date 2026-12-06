@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 EARLY-STOP SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# The algorithm this example exposes is the STOPPING RULE: every eval_steps=20 optimizer steps,
-# evaluate the val loss; if early_stop_interval=3 consecutive evals fail to improve the best
-# eval_loss, stop before num_train_epochs=10 completes. The eval + patience logic is written out
-# in the loop below (the recipe wires it via EarlyStopCallback + best-model tracking;
-# load_best_model_at_end is engineering scaffolding and omitted here).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# best-model reload -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/early_stop/train.py
-# Convergence signal: [early_stop] lines showing eval_loss / best / stale; training stops at patience.
 
 import math
 from swift.dev.loss import configure_loss
@@ -38,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:
@@ -100,12 +84,8 @@ def main() -> None:
     state.publish_state()
     state.handler.on_train_begin()
 
-    # EARLY STOPPING -- the algorithm this example exposes. Every eval_steps optimizer steps, run
-    # a val-loss pass (evaluate_loss: forward_only + calculate_metric over the eval dataloader);
-    # keep the best eval_loss and count consecutive evals that failed to improve it. Once
-    # early_stop_interval evals are stale, stop -- further epochs would overfit the small corpus.
-    # (The recipe wires this through EarlyStopCallback + best-model tracking; the decision rule
-    # is written out here. load_best_model_at_end is engineering scaffolding, omitted.)
+    # EARLY STOPPING: every eval_steps steps run a val-loss pass, track the best eval_loss and
+    # stop after early_stop_interval consecutive evals fail to improve it.
     best = None
     stale = 0
     patience = int(train_config.early_stop_interval or 0)

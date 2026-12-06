@@ -5,17 +5,13 @@ from twinkle_server import launch_server  # noqa: E402
 
 from swift.dev.config import DeployConfig, DistributedConfig, ModelConfig, TemplateConfig  # noqa: E402
 from swift.dev.recipe.infer.run_deploy import build_server_config  # noqa: E402
-# MEASURED: peak VRAM ~12 GiB/card (Qwen3.5-0.8B, server smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs():
-    """Assemble the deployment as Config objects (the same knobs as ../vllm/deploy.sh).
+    """Assemble the deployment Configs (the same knobs as ../vllm/deploy.sh).
 
-    ``served_model_name`` is the ``model`` clients pass and the name the sampler is mounted under
-    (``{route_prefix}/sampler/{served_model_name}``). ``route_prefix`` is ``/api/v1`` (not ``/v1``) so the
-    token-in-token-out ``twinkle_client`` -- which appends ``/api/v1`` to its base_url -- resolves too.
-    ``api_key`` gates every request with a Bearer token; leaving it None serves unauthenticated, which is
-    only safe on a port unreachable from outside the host.
+    ``served_model_name`` is the model name clients pass; ``route_prefix`` must stay ``/api/v1`` for the
+    token-in-token-out client to resolve; ``api_key=None`` serves unauthenticated.
     """
     model_config = ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16')
     # An empty TemplateConfig lets the template be resolved from the model; set ``template=`` to pin one.
@@ -31,27 +27,20 @@ def build_configs():
 
 
 def main() -> None:
-    """Deploy in three steps -- the orchestration ``run_deploy`` wraps, spelled out.
+    """Deploy in three steps: bring up Ray, build the twinkle-server ServerConfig, launch it.
 
-    ``run_deploy`` is validate + warn + ``_ensure_ray`` + ``build_server_config`` + ``launch_server``. This
-    scaffold keeps only the load-bearing three so the assembly is visible: bring up Ray, translate dev's
-    Configs into a twinkle-server ``ServerConfig``, then hand that config to the launcher. Use
-    ``swift.dev.recipe.infer.run_deploy`` directly when you want the validation and generation-default warnings
-    too; drop down to these building blocks when you need to inspect or customise the ``ServerConfig``.
+    Use ``swift.dev.recipe.infer.run_deploy`` for the full validate + warn wrapper.
     """
     model_config, template_config, deploy_config = build_configs()
     distributed_config = DistributedConfig()
 
-    # 1. Ray bring-up. With no cluster running, start a local head so this one process serves; set
-    #    ``distributed_config.mode='ray'`` (or ``deploy_config.ray_address='auto'``) to attach to one that
-    #    already exists, and skip this step.
+    # 1. Ray bring-up: start a local head if none is running; set mode='ray' (or
+    #    deploy_config.ray_address='auto') to attach to an existing cluster and skip this.
     if not ray.is_initialized():
         ray.init(namespace=deploy_config.ray_namespace, ignore_reinit_error=True)
 
-    # 2. dev Configs -> a twinkle-server ServerConfig (a gateway app + a sampler app). engine_args are the
-    #    raw vLLM engine kwargs (unprefixed, unlike the CLI's --vllm_* flags). Generation knobs
-    #    (temperature / top_p / max_new_tokens) are NOT here: the gateway applies each request's own
-    #    sampling params, so a server-side default would be silently ignored.
+    # 2. dev Configs -> twinkle-server ServerConfig. engine_args are raw vLLM kwargs; generation knobs
+    #    are per-request sampling params -- a server-side default would be silently ignored.
     config = build_server_config(
         model_config,
         template_config,

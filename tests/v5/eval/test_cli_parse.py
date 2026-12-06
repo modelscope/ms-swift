@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CLI parsing / dispatch tests for ``swift eval`` (no model weights, no GPU).
-
-``parse_eval_configs`` turns argv into the atomic Configs; ``eval_main`` threads them into ``run_eval``. These
-pin the argv -> Config mapping for *every* eval knob, so a renamed field, a lost ``pt -> transformers`` rewrite,
-a dropped engine-arg passthrough, or a retired flag that stops being refused is caught here rather than at
-eval time. ``--load_args false`` keeps the checkpoint-args restore off the hub, so a placeholder ``--model m``
-never triggers a download.
-"""
 import pytest
 
 from swift.dev.builder import build_engine_args
@@ -111,8 +103,7 @@ def test_quantize_config_is_part_of_the_surface():
 
 # --------------------------------------------------------------------------- eval_main dispatch
 def test_eval_main_threads_backend_engine_args_adapters_and_quantize(monkeypatch, tmp_path):
-    """``eval_main`` must hand ``run_eval`` the resolved backend, the verbatim engine args, the adapters and the
-    quantize config -- a break in any of these silently changes what the example actually runs."""
+    """``eval_main`` must hand ``run_eval`` the resolved backend, verbatim engine args, adapters and quantize config."""
     captured = {}
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
 
@@ -160,9 +151,7 @@ def test_eval_main_passes_no_adapters_when_unset(monkeypatch):
     ('--host', '0.0.0.0'),
 ])
 def test_retired_flags_are_refused_with_a_classified_reason(flag, value):
-    """eval is Native-only and starts no server, so its former backend/serving/per-flag decoding options
-    must be refused with a reason and an alternative -- not silently ignored, not a bare
-    "Unrecognized arguments"."""
+    """Retired backend/serving/decoding flags must be refused with a reason and an alternative, not ignored."""
     with pytest.raises(ValueError) as exc:
         parse_eval_configs([*BASE, '--eval_dataset', 'gsm8k', flag, value])
     assert f'{flag} is unsupported' in str(exc.value)

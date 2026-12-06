@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MEGATRON MoE SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Qwen3-30B-A3B (MoE): expert_model_parallel_size=4 places different experts on different GPUs;
-# moe_token_dispatcher_type='alltoall' routes tokens to their experts, moe_grouped_gemm batches
-# the expert GEMMs, moe_permute_fusion fuses the routing permutation, moe_aux_loss_coeff=1e-3
-# keeps the router load-balanced. attention_backend='flash' maps to attn_impl. Needs 4 cards and
-# the ~60B-parameter checkpoint (bf16 ~60GB) -- REFERENCE-ONLY unless the weights are cached.
-#
-# RAY MODE: mode='ray' + backend='megatron' places Megatron workers as ray actors (twinkle unifies
-# the stacks; no separate `swift megatron` command). Parallel sizes live on DistributedConfig, MoE
-# routing on MoEConfig, kernel fusions on MegatronConfig. The loop is the supervised one -- the
-# Megatron scheduler splits micro-batches and pipelines internally.
-# SIMPLIFIED vs the recipe: no resume / eval / best-model tracking (run_supervised has them).
-#
-# Run: CUDA_VISIBLE_DEVICES=<4 free cards> /usr/local/bin/python examples/v5/train/megatron/moe/train.py
-# Convergence signal: the loss falling; watch the aux loss keep router load balanced.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -42,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~30 GiB/card (Qwen3-30B-A3B, 4-step smoke, 4 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

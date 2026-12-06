@@ -1,16 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Zero-card key-mapping tests for reading a LoRA-wrapped Megatron checkpoint as the export base.
-
-A-07 / MAIN-REG E2 regression: a LoRA-training ``torch_dist`` checkpoint stores every targeted
-linear's frozen base tensors under ``base_layer.`` -- on a hybrid linear-attention model (Qwen3.5)
-that includes the fused TE layernorm, ``...self_attention.in_proj.base_layer.layer_norm_weight``.
-``swift export --to_hf --mcore_model <lora ckpt> --mcore_adapter <lora ckpt>`` loads the base into
-a BARE model, whose read keys carry no wrapper segment, so the torch_dist planner died with
-``KeyError: ... in_proj.layer_norm_weight from model not in state dict``.
-``_remap_wrapped_read_keys`` translates absent read keys onto the wrapped names the checkpoint
-actually holds; these tests pin that mapping with real mcore ShardedTensor/ShardedObject/
-ShardedTensorFactory objects (CPU only, no model, no GPU).
-"""
+# A LoRA torch_dist checkpoint stores base tensors under 'base_layer.'; a bare export model's
+# read keys must be remapped onto those wrapped names (_remap_wrapped_read_keys).
 
 import torch
 from megatron.core.dist_checkpointing.mapping import ShardedObject, ShardedTensor
@@ -30,9 +20,8 @@ def _obj(key, offset=0, shape=1):
 
 
 def _lora_ckpt_keys():
-    """The read-key set of a LoRA-wrapped hybrid-attention checkpoint (as saved by v5 training):
-    targeted linears keep base tensors + TE extra state under ``base_layer.``, LoRA deltas under
-    ``lora_A/B.default.``, and the non-linear GDN tensors stay unwrapped."""
+    """Read-key set of a LoRA-wrapped hybrid-attention checkpoint: base tensors + TE extra state
+    under ``base_layer.``, LoRA deltas under ``lora_A/B.default.``, non-target tensors unwrapped."""
     keys = set()
     for module in (
         f"{PREFIX}.in_proj",
@@ -72,8 +61,8 @@ def _read_key(v):
 
 
 def test_bare_model_reads_wrapped_lora_checkpoint():
-    """The A-07 failure shape: every absent base read key lands on the checkpoint's wrapped name;
-    the local dict keys (what the bare model loads under) are untouched."""
+    """Every absent base read key lands on the checkpoint's wrapped name; the local dict keys
+    (what the bare model loads under) are untouched."""
     sd = _bare_model_sd()
     ckpt_keys = _lora_ckpt_keys()
     n = _remap_wrapped_read_keys(sd, ckpt_keys)
@@ -146,13 +135,9 @@ def test_nested_structures_are_visited():
 
 
 def test_filter_then_remap_roundtrip_for_wrapped_and_bare_models():
-    """End-to-end key contract of the base load (peft_format=False), both model shapes:
-
-    - BARE model + LoRA checkpoint (the export path): lora keys dropped, base read keys remapped.
-    - WRAPPED model + LoRA checkpoint (legacy resume shape): the filter strips 'base_layer.',
-      the remap puts the READ key back while the local key stays unwrapped for load_state_dict.
-    In both cases every surviving read key exists in the checkpoint.
-    """
+    """Base-load key contract (peft_format=False): bare model + LoRA ckpt drops lora keys and
+    remaps read keys; wrapped model + LoRA ckpt strips 'base_layer.' locally while the read key
+    stays wrapped. Every surviving read key exists in the checkpoint."""
     ckpt_keys = _lora_ckpt_keys()
     # bare model template
     state = {"model": _bare_model_sd()}

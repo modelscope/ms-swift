@@ -1,21 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared fixtures for the examples L2 smoke suites (S16).
-
-The smoke contract, stated once for every group file: one test replays one ``examples/**/*.sh``
-(or its yaml twin) with the argv taken VERBATIM from the script -- semantic / legality flags must
-survive, because the example is the contract under test -- under exactly three smoke
-substitutions (model stays the script's hub id and is served from the local cache; the dataset
-becomes a tiny local ``.jsonl``; the training volume collapses to ``--max_steps 3`` with
-``--report_to none`` and a tmp ``--output_dir``).
-"""
+"""Smoke contract: replay one example script with argv taken verbatim, substituting only a locally cached
+model, a tiny local dataset, and a collapsed training volume (``--max_steps 3``, tmp ``--output_dir``)."""
 import json
 import os
 
 import pytest
 
-#: The hub ids the train examples pin, passed through verbatim (id -> family matching in
-#: resolve_loader_cls needs the id; a local snapshot path would fall to an architectures
-#: ambiguity). Served from the local MODELSCOPE_CACHE.
+#: Hub ids passed through verbatim (id -> family matching in resolve_loader_cls needs the id, not a
+#: local snapshot path); served from the local MODELSCOPE_CACHE.
 MODEL_INSTRUCT = 'Qwen/Qwen2.5-0.5B-Instruct'
 MODEL_BASE = 'Qwen/Qwen2.5-0.5B'
 MODEL_THINK = 'Qwen/Qwen3-0.6B'
@@ -32,26 +24,11 @@ def pytest_configure(config):
 def _replay_example_device_width(request, monkeypatch):
     """Replay the example's own launch width instead of the ambient pytest card count.
 
-    Every single-node ``examples/v5/train/*/train.sh`` pins ``CUDA_VISIBLE_DEVICES=0`` -- ONE rank.
-    These smokes used to inherit the multi-card environment the tier runs under, so they executed a
-    DP1 example at DP2. With the 16-row fixture, the scripts' ``--split_dataset_ratio 0.01`` leaves 15
-    train rows, which DP2 splits [8, 7]; the product then correctly refuses unequal micro-batch counts
-    across DP ranks (and packing / padding_free instead leave worker 1 with no element at all). The
-    guard is right and the examples are right -- the replay was unfaithful.
-
-    Pin ``NPROC_PER_NODE``, NOT ``CUDA_VISIBLE_DEVICES``. These smokes call ``sft_main(argv)``
-    IN-PROCESS, so all of them share one interpreter: ``config/process.py`` resolves the ray model
-    DeviceGroup width as ``NPROC_PER_NODE or _visible_device_count()``, and the latter is
-    ``torch.cuda.device_count()`` -- cached for the whole process once CUDA is up, so rewriting
-    ``CUDA_VISIBLE_DEVICES`` per test cannot shrink it. Worse, a per-test rewrite that lands before
-    the first CUDA init pins that cache at ONE device for every later test, breaking the genuinely
-    two-card ``multi_device`` smokes. ``NPROC_PER_NODE=1`` is read first, gives exactly the width the
-    script's ``CUDA_VISIBLE_DEVICES=0`` yields, and leaves torch's device view untouched.
-    ``multi_device``-marked tests keep the ambient width because their scripts pin ``0,1``.
-
-    A megatron smoke whose script splits the model (tp / pp / cp > 1) MUST carry ``multi_device``
-    too: under this fixture its world would be forced to one rank and the tp * pp * cp validation
-    would refuse the launch -- a harness artefact, not a product failure.
+    Pin ``NPROC_PER_NODE``, NOT ``CUDA_VISIBLE_DEVICES``: these smokes run IN-PROCESS and
+    ``torch.cuda.device_count()`` is cached for the whole interpreter, so a per-test rewrite either
+    cannot shrink the width or pins the cache at one device for every later test.
+    ``multi_device``-marked tests keep the ambient width; a megatron smoke whose script sets
+    tp / pp / cp > 1 MUST carry ``multi_device`` or the forced single rank fails validation.
     """
     if request.node.get_closest_marker('multi_device'):
         return
@@ -84,11 +61,10 @@ def sft_rows(tmp_path):
 
 
 def assert_smoke(history, out_dir, task_type):
-    """The example-smoke post-condition: steps ran, losses finite, final checkpoint written.
+    """Steps ran, losses finite, final checkpoint written; returns the checkpoint dir.
 
-    The runtime nests a version dir (``v0-<timestamp>``) under ``--output_dir`` (utils
-    ``add_version_to_work_dir``), so the final checkpoint is located by glob, not by joining.
-    Returns the checkpoint dir for per-example extra assertions.
+    The runtime nests a version dir (``v0-<timestamp>``) under ``--output_dir``, so the final
+    checkpoint is located by glob, not by joining.
     """
     assert history, 'recipe produced no optimizer steps'
     losses = [r['loss'] for r in history]

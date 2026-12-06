@@ -1,7 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Tests for Swift-Twinkle kernel integration."""
-
 from __future__ import annotations
 
 from swift.dev.config import ModelConfig

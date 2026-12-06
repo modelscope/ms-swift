@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``compute_acc`` and ``AccMetrics``: the token/sequence accuracy behind ``--eval_metric acc``.
-
-Two things are easy to get wrong here and are therefore pinned rather than described. The first is the
-shift: for a causal LM the logit at position *i* predicts the label at position *i+1*, so predictions
-and labels are offset before they are compared -- an encoder-decoder model must NOT be offset. The
-second is what counts in the denominator: ``-100`` labels are padding and are dropped, so the accuracy
-of a padded batch is not diluted by its padding.
-
-``AccMetrics`` is an ``EvalMetrics``, not a ``Metric``: it has no accumulate/reset state because the
-HF ``Trainer`` hands it the whole validation set at once through ``compute_metrics``.
-"""
+"""Causal-LM predictions are offset by one against labels (encoder-decoder is not);
+-100 labels are padding and dropped from the denominator."""
 import numpy as np
 import pytest
 import torch
@@ -38,9 +29,7 @@ def _eval_prediction(predictions, label_ids):
     return EvalPrediction(predictions=np.asarray(predictions), label_ids=np.asarray(label_ids))
 
 
-# ---------------------------------------------------------------------------
-# The shift
-# ---------------------------------------------------------------------------
+# ---- The shift ------------------------------------------------------------------------------
 
 def test_a_causal_lm_is_scored_against_the_next_token():
     """Prediction at position i is compared with the label at position i+1, so a batch whose logits
@@ -72,9 +61,7 @@ def test_accuracy_of_a_half_right_batch_is_a_half():
     assert metric == {'token_acc': pytest.approx(0.5)}
 
 
-# ---------------------------------------------------------------------------
-# What the denominator is
-# ---------------------------------------------------------------------------
+# ---- What the denominator is -----------------------------------------------------------------
 
 def test_minus_100_labels_are_dropped_from_the_denominator():
     """Two of three positions are valid, one of them right: 0.5, not 0.33."""
@@ -82,13 +69,8 @@ def test_minus_100_labels_are_dropped_from_the_denominator():
 
 
 def test_a_batch_that_is_all_padding_yields_no_observations():
-    """An empty denominator must produce no observations at all, not a division by zero or a
-    fabricated 0%.
-
-    ``{}`` is ``compute_acc``'s single sentinel for "nothing to score" -- the same value its float
-    label and shape-mismatch guards return -- so an empty batch is indistinguishable from those at
-    the consumer, which is what keeps ``AccMetrics`` from averaging an empty list.
-    """
+    """An empty denominator produces no observations: {} is compute_acc's sentinel for 'nothing
+    to score', so AccMetrics never averages an empty list."""
     assert compute_acc(np.array([1, 2]), np.array([-100, -100])) == {}
 
 
@@ -112,9 +94,7 @@ def test_a_1d_prediction_is_single_label_classification():
     assert compute_acc(np.array([1, 2, 3]), np.array([1, 0, 3])) == {'acc': [True, False, True]}
 
 
-# ---------------------------------------------------------------------------
-# Sequence strategy
-# ---------------------------------------------------------------------------
+# ---- Sequence strategy ------------------------------------------------------------------------
 
 def test_seq_strategy_scores_a_whole_sequence_as_one_observation():
     """``--acc_strategy seq`` counts a sequence only if every token in it is right, and reports the
@@ -156,9 +136,7 @@ def test_cu_seqlens_on_a_multi_row_batch_falls_back_to_per_row_scoring():
     assert [bool(x) for x in result['seq_acc']] == [True, False]
 
 
-# ---------------------------------------------------------------------------
-# AccMetrics
-# ---------------------------------------------------------------------------
+# ---- AccMetrics -------------------------------------------------------------------------------
 
 def test_preprocess_logits_for_metrics_argmaxes_and_unwraps_a_sequence():
     """The Trainer calls this on every batch, so it must both reduce logits to ids and tolerate a model

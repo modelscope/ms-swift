@@ -159,9 +159,8 @@ class Gemma3nTemplate(Gemma3Template):
     boi_token_id = 255999
     boa_token_id = 256000
     placeholder_tokens = ["<start_of_image>", "<start_of_audio>"]
-    # vLLM has no gemma3n audio path; the rejection lives at the vLLM encode boundary
-    # (Template.encode), so the shared serving-format render used for transformers-bound
-    # engine_input_ids can still render the audio placeholder.
+    # vLLM has no gemma3n audio path; rejection lives at the vLLM encode boundary so the
+    # shared serving-format render can still render the audio placeholder.
     vllm_unsupported_media = ("audios",)
 
     def replace_tag(
@@ -176,9 +175,8 @@ class Gemma3nTemplate(Gemma3Template):
             audio = inputs.audios[index]
             sampling_rate = self.processor.feature_extractor.sampling_rate
             if isinstance(audio, tuple):
-                # vLLM render mode: Template._prepare_inputs already pre-loaded the audio as
-                # (waveform, native_sr) for serving engines; resample to the feature extractor's
-                # rate instead of re-reading a file path that is no longer there.
+                # vLLM render mode: audio already pre-loaded as (waveform, native_sr);
+                # resample to the feature extractor's rate instead of re-reading a file path.
                 import librosa
                 audio, native_sr = audio
                 if native_sr != sampling_rate:
@@ -270,12 +268,8 @@ class Gemma3nTemplate(Gemma3Template):
         input_features_mask = [b["input_features_mask"] for b in batch if b.get("input_features_mask") is not None]
 
         if input_features:
-            # Rows encode their audios independently, so the feature time axis varies with the
-            # audio length (the feature extractor does not pad to a fixed 30 s). The HF model
-            # consumes a batch padded to the LONGEST audio with input_features_mask marking the
-            # valid frames (nonzero = valid; the forward inverts it for the audio tower), exactly
-            # like the processor's own multi-audio batching -- a plain concat dies on unequal
-            # lengths ("Expected size 203 but got size 418").
+            # Pad to the longest audio with input_features_mask marking valid frames
+            # (nonzero = valid); a plain concat dies on unequal feature lengths.
             max_len = max(f.shape[-2] for f in input_features)
             padded_features, padded_masks = [], []
             for features, mask in zip(input_features, input_features_mask):

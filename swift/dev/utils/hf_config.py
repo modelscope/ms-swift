@@ -1,9 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``HfConfigFactory``: read/write config attributes across nested HF configs.
-
-Internalized from ``swift.utils.hf_config`` so the dev stack no longer couples to legacy. The class
-is a self-contained bundle of ``@staticmethod`` config helpers.
-"""
 
 import importlib
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -307,14 +302,10 @@ def _rebuild_remote_code_config(model_dir: str, revision: Optional[str], config_
 
 
 def _reapply_config_state(config: PretrainedConfig, state: Dict[str, Any]) -> None:
-    """Re-apply captured ``to_dict()`` state onto a freshly loaded config without downgrading
-    typed sub-configs.
+    """Re-apply captured ``to_dict()`` state onto a freshly loaded config.
 
-    ``to_dict()`` serializes sub-configs (``vision_config`` / ``text_config`` / ...) to plain
-    dicts; assigning those verbatim would replace the reloaded typed sub-config object with a
-    dict, and attribute readers downstream die (vLLM's PaddleOCR-VL reads
-    ``config.vision_config.hidden_size`` -> "'dict' object has no attribute 'hidden_size'").
-    Merge dict state into the existing typed sub-config instead, recursively.
+    Merge dict state into existing typed sub-configs recursively; assigning plain dicts
+    verbatim would replace them and break downstream attribute readers.
     """
     for key, value in state.items():
         current = getattr(config, key, None)
@@ -327,16 +318,12 @@ def _reapply_config_state(config: PretrainedConfig, state: Dict[str, Any]) -> No
 def make_remote_code_config_picklable(
     config: PretrainedConfig, model_dir: str, *, revision: Optional[str] = None
 ) -> PretrainedConfig:
-    """Make a ``trust_remote_code`` config survive a cross-process pickle boundary (defect122).
+    """Make a ``trust_remote_code`` config survive a cross-process pickle boundary.
 
-    Such configs are instances of ``transformers_modules.*`` classes that exist only in the process
-    that loaded the checkpoint. Ray serializes actor creation args in the driver and deserializes
-    them in a fresh worker where that module was never imported, so the default class-by-reference
-    pickle dies with ``ModuleNotFoundError: No module named 'transformers_modules'``. Install a
-    class-level ``__reduce__`` that rebuilds the config from the checkpoint inside the receiving
-    process instead; the reduction function lives in this module, importable on both sides. A
-    matching ``__deepcopy__`` keeps in-process copies (e.g. the template's model_factory) off the
-    disk round-trip. Native config classes pass through untouched.
+    ``transformers_modules.*`` classes exist only in the loading process; install a class-level
+    ``__reduce__`` that rebuilds the config from the checkpoint in the receiving process, plus a
+    matching ``__deepcopy__`` to keep in-process copies off the disk round-trip. Native config
+    classes pass through untouched.
     """
     cls = type(config)
     if not cls.__module__.startswith("transformers_modules"):

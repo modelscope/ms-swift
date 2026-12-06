@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 CUSTOM-MODEL+TEMPLATE SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Demonstrates the model-loader + template extension points together: model.py registers a custom
-# model_type 'custom_im' (a loader subclass) and a matching template 'custom_im'. Selecting them
-# via ModelConfig.model_type / TemplateConfig.template routes assembly through the user's code
-# instead of the built-in family registry. PluginRegistry.load_external is the programmatic
-# --external_plugins. The training loop is unchanged -- customization lives in load/encode.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/custom/model_template/train.py
-# Convergence signal: the loss falling (encoded by the custom template).
 
 import math
 from pathlib import Path
@@ -40,7 +25,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: not run — FAIL: plugin module not found in ray worker (2026-11-24)
 
 
 def build_configs() -> dict:

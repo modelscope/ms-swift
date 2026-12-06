@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end multimodal tests: a local image on disk all the way to vision tensors in a batch.
-
-``test_vl_mm.py`` covers the VL encode/collate contract, but against a *downloaded* Qwen2.5-VL (marked
-slow, CUDA-gated) and from samples built in memory -- it never runs the loader, so the seam where a
-dataset's ``images`` column of file paths becomes media the encoder can read is unproven there. This
-file drives that whole chain against the *local* model with a generated image (no download, no CUDA):
-
-    a jsonl referencing an image path -> load_dataset (cast_mm_data normalises ``images``)
-        -> template.encode (reads the path, produces pixel_values / image_grid_thw)
-        -> data_collator (concatenates the vision tensors across a ragged batch).
-
-The collator's Qwen mrope path resolves position ids through a base model, so a meta-device dummy is
-attached to the template -- it carries the architecture and nothing else, keeping the test on CPU.
-"""
 import json
 import os
 

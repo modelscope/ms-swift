@@ -1,32 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared fixtures for the dev SFT feature tests.
-
-The SFT suite drives the real recipes (``run_sft`` / ``run_seq_cls`` / ``run_embedding`` /
-``run_reranker``) on real weights and asserts one task-type-agnostic post-condition: the recipe ran
-optimizer steps, the loss stayed finite and in a sane (normalized, non-divergent) range, and a
-self-describing checkpoint was written. Those checks and the tiny-dataset writers are factored here
-so every test file states only what is specific to its dimension.
-
-No mocks live in this suite: a test that passes must mean the capability really trains end to end.
-Heavy tests are gated with ``@pytest.mark.slow`` (+ ``@pytest.mark.accel(N)`` when multi-GPU); run
-them on a free card with ``CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft -m slow``.
-"""
 import json
 import os
 
 import pytest
 
-#: Smallest viable text model, shared by every task_type in this suite. A classification head
-#: (seq_cls / reranker) is built on any causal LM, embedding rides last-token pooling, and
-#: generative_reranker scores off the vocab head -- so one cached 0.5B covers all of them without a
-#: per-type download. Dedicated embedding/reranker checkpoints are exercised separately where a
-#: dimension calls for a real one.
+#: Smallest viable text model shared by every task_type: a classification head builds on any causal
+#: LM, embedding rides last-token pooling, and generative_reranker scores off the vocab head.
 MODEL_TEXT = 'Qwen/Qwen2.5-0.5B-Instruct'
 
-#: A tiny balanced sentiment set with a REAL signal (positive/negative Chinese reviews), shared by
-#: every task_type below. Real signal matters because these tests assert a normalized, non-divergent
-#: loss and (in test_parity_grid) a legacy-vs-dev loss trajectory: on learnable data the loss is a
-#: meaningful number rather than noise around ln(num_labels).
+#: Tiny balanced sentiment set with a REAL signal: learnable data keeps the normalized-loss and
+#: parity assertions meaningful rather than noise around ln(num_labels).
 SENTIMENT = [
     ('这个包装很差，容易被调包。', 0),
     ('质量很好，物流也快，满意。', 1),
@@ -63,16 +46,10 @@ def write_jsonl():
 def assert_trained():
     """Return the task-type-agnostic post-condition checker every SFT recipe must satisfy.
 
-    ``max_loss`` is the divergence / wrong-reduction guard, applied to the CONVERGED (final) loss.
-    It is task-specific because the loss scales differ (seq_cls CE ~ ln(num_labels), embedding
-    InfoNCE ~ ln(group), reranker BCE ~ ln(2)), so each caller passes a ceiling a correctly-normalized
-    run settles under while a sum-reduced (scales with sequence count) or diverging one does not.
-
-    The ceiling is on the final loss, not every step, on purpose: a freshly-initialized head starts
-    far from the target scale -- a num_labels=1 regression head emits logits of magnitude ~6 (the same
-    large init the seq_cls head shows), so its first MSE against 0/1 targets is ~37 before converging
-    within a few steps. Bounding every step would be brittle to that init scale; bounding the converged
-    loss still catches a wrong reduction (every step, hence the last, scales up) and a diverged run.
+    ``max_loss`` is the divergence / wrong-reduction guard on the CONVERGED (final) loss, not every
+    step: loss scales are task-specific (seq_cls CE ~ ln(num_labels), InfoNCE ~ ln(group), BCE ~
+    ln(2)) and a freshly-initialized head starts far from the target scale, so bounding every step
+    would be brittle to that init.
     """
 
     def _assert(history, out_dir, task_type, *, max_loss):
@@ -101,11 +78,8 @@ def assert_trained():
     return _assert
 
 
-# --- task-type tiny dataset writers -------------------------------------------------------
-# Row shapes are the documented dev/legacy formats (see the registered loaders in
-# swift/dataset/dataset/llm.py and swift/dev/dataset/loader/llm.py). embedding and reranker both
-# carry an anchor ``messages`` plus ``positive_messages``/``negative_messages``, where each of those
-# is a LIST OF message-lists (one conversation per candidate), not a single conversation.
+# Task-type tiny dataset writers: embedding/reranker carry anchor ``messages`` plus
+# ``positive_messages``/``negative_messages``, each a LIST of message-lists (one conversation per candidate).
 
 _POSITIVE_DOC = '这是一条正面评价，表示满意。'
 _NEGATIVE_DOC = '这是一条负面评价，表示不满意。'
@@ -115,8 +89,7 @@ def seq_cls_rows(kind):
     """seq_cls rows in the ``{messages, label}`` format.
 
     ``kind='single_label'`` emits an integer class index; ``kind='regression'`` emits the same target
-    as a float (a num_labels=1 head fits it with MSE). One scalar label per sequence -- this is the
-    path that regressed before twinkle's ``to_tensor`` wrapped bare scalars (see processor/base.py).
+    as a float (a num_labels=1 head fits it with MSE). One scalar label per sequence.
     """
     def label_of(gold):
         return gold if kind == 'single_label' else float(gold)
@@ -125,11 +98,8 @@ def seq_cls_rows(kind):
 
 
 def embedding_rows():
-    """embedding rows: anchor review vs a sentiment-matching positive and an opposite negative.
-
-    InfoNCE contrasts the anchor against its positive/negative, so the positive shares the anchor's
-    sentiment and the negative flips it -- a real signal rather than a constant 'unrelated' string.
-    """
+    """embedding rows: anchor review vs a sentiment-matching positive and an opposite negative
+    (InfoNCE needs a real contrast signal, not a constant 'unrelated' string)."""
     return [{
         'messages': [{'role': 'user', 'content': text}],
         'positive_messages': [[{'role': 'user', 'content': _POSITIVE_DOC if gold == 1 else _NEGATIVE_DOC}]],
@@ -140,19 +110,16 @@ def embedding_rows():
 def reranker_rows():
     """reranker / generative_reranker rows: a query plus a relevant and an irrelevant candidate doc.
 
-    Same nested shape as embedding. The reranker encode prepends the query to each candidate and
-    labels relevant=1 / irrelevant=0; a pointwise (BCE) or listwise loss then trains the score.
+    Same nested shape as embedding; the encode prepends the query to each candidate and labels
+    relevant=1 / irrelevant=0.
     """
     return embedding_rows()
 
 
 @pytest.fixture
 def tiny_data(tmp_path, write_jsonl):
-    """Write each task_type's tiny dataset under ``tmp_path`` and return the paths.
-
-    A namespace of no-arg writers so a test names only the dataset it needs; each returns the written
-    ``.jsonl`` path ready to hand to ``DatasetConfig``.
-    """
+    """Write each task_type's tiny dataset under ``tmp_path``; each no-arg writer returns the
+    written ``.jsonl`` path ready to hand to ``DatasetConfig``."""
 
     class _TinyData:
 

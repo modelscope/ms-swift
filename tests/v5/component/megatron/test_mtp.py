@@ -1,27 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+"""MTP config, training-gate and rollout contract.
 
-"""Multi-Token Prediction: joint training, and the three places it used to silently do nothing.
-
-Why this exists. Before this feature, setting ``mtp_num_layers`` on an RL/twinkle run produced MTP
-layers that were built, loaded, exported AND weight-synced -- and never received a single gradient,
-with no error and no mtp_loss to show it. Three independent breaks caused that, and each has a test
-here because every one of them fails *quietly*:
-
-1. **The training gate.** mcore-bridge ran the MTP block only ``if labels is not None``, but twinkle
-   (like every RL trainer) pops ``labels`` off the batch and computes log-probs from logits, so the
-   model never saw them. Fixed by a separate ``mtp_labels`` channel; tested via
-   ``MegatronModel._mtp_training_enabled``, which decides when to use it.
-
-2. **The forward_only waste.** Megatron's ``forward_only`` schedule skips the backward but neither
-   switches the module to eval nor disables autograd, so ``self.training`` and
-   ``torch.is_grad_enabled()`` are both True on an old/reference log-prob pass. Nothing inside the
-   model can tell it apart from a training pass, which is why the gate must be told.
-
-3. **The vLLM drafter.** The target model's ``load_weights`` deliberately drops MTP keys and vLLM
-   exposes no way to update the drafter, so rollout kept the draft head it started with.
-
-The config rules are errors rather than warnings on purpose: a knob that reads as "MTP is on" while
-doing nothing is worse than a failed launch.
+Megatron's forward_only schedule leaves training mode and autograd enabled, so the gate must be
+told explicitly; RL batches carry mtp_labels separately because labels are popped for log-prob
+computation.
 """
 from __future__ import annotations
 import tempfile
@@ -59,11 +41,8 @@ def test_loading_mtp_without_training_it_is_a_valid_combination():
 
 
 def test_joint_training_is_the_default_when_a_depth_is_set():
-    """``mtp_num_layers`` alone trains the heads -- the same contract SFT has always had.
-
-    No second enable flag: SFT never needed one (megatron derives the MTP targets from input_ids
-    when no labels reach the model), and RL should not either.
-    """
+    """``mtp_num_layers`` alone trains the heads; megatron derives MTP targets from input_ids
+    when no labels reach the model, so no second enable flag is needed."""
     _validate(mtp_num_layers=1, mtp_loss_scaling_factor=0.2)
     _validate(mtp_num_layers=2, mtp_decoder_input_detach=True)
 
@@ -101,14 +80,8 @@ def test_zero_layers_is_rejected_rather_than_read_as_off():
 
 
 def test_lora_plus_joint_training_warns_instead_of_failing():
-    """LoRA freezes base params, and the MTP layers are base params -- but an adapter *may* cover them.
-
-    Undecidable from ``target_modules`` alone (it may be 'all-linear'), so this warns here and twinkle
-    re-checks against the built model.
-
-    Calls ``_check_mtp`` rather than ``validate_configs`` to keep this test focused on the MTP rule
-    and independent of unrelated cross-config validation.
-    """
+    """LoRA freezes base params and MTP layers are base params, but an adapter may cover them
+    ('all-linear'); undecidable here, so warn and let twinkle re-check against the built model."""
     from swift.dev.config import ModelConfig, TunerConfig
     from swift.dev.config.validate import _check_mtp
     messages = _warnings_from(
@@ -133,7 +106,7 @@ def _mtp_kwargs(**model_overrides):
 
 
 def test_no_mtp_kwarg_leaks_when_mtp_is_off():
-    """An MTP-free run must reach the bridge with exactly the kwargs it had before MTP existed."""
+    """An MTP-free run forwards no MTP kwargs."""
     assert _mtp_kwargs() == {}
 
 
@@ -165,19 +138,8 @@ def test_each_knob_reaches_the_bridge_under_its_own_name():
 
 
 def test_the_bridge_config_declares_every_knob_the_builder_forwards():
-    """Guard against a rename turning a forwarded kwarg into a TypeError at model-build time.
-
-    ``get_model_config`` passes **kwargs straight into the bridge's ModelConfig, so a field that no
-    longer exists is only discovered when a real Megatron model is built -- late, and on a GPU.
-
-    The accepted names are the union of two class bodies, because ``ModelConfig`` subclasses megatron's
-    ``TransformerConfig``: ``mtp_num_layers`` and ``mtp_loss_scaling_factor`` are megatron's, while
-    ``mtp_freeze`` / ``mtp_decoder_input_detach`` are mcore-bridge's own.
-
-    Read statically rather than by importing: ``import mcore_bridge`` pulls in megatron.core, which
-    needs a working CUDA/TE stack, so an import-based check would skip on exactly the machines where
-    the rest of this file runs.
-    """
+    """Every forwarded kwarg must be a real field of the bridge ModelConfig or megatron
+    TransformerConfig (its parent). Read statically: importing mcore_bridge needs a CUDA/TE stack."""
     bridge_fields = _dataclass_fields_from_source(_bridge_config_source(), 'ModelConfig')
     megatron_fields = _dataclass_fields_from_source(_megatron_transformer_config_source(), 'TransformerConfig')
     if bridge_fields is None or megatron_fields is None:
@@ -190,9 +152,8 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
             mtp_decoder_input_detach=True,
         ))
     accepted = bridge_fields | megatron_fields
-    # ``mtp_freeze`` IS a bridge ModelConfig field: twinkle reads the intent non-destructively (get,
-    # not pop) and forwards it, so the bridge freezes the heads at build time (single freeze owner).
-    # Every forwarded knob must be a real config field, or the build dies with a TypeError on a GPU.
+    # mtp_freeze is a bridge ModelConfig field: twinkle reads it non-destructively (get, not pop)
+    # and forwards it, so the bridge owns the build-time freeze.
     bridge_consumed = forwarded
     assert 'mtp_freeze' in accepted, (
         'mtp_freeze must be a bridge ModelConfig field; twinkle forwards it so the bridge owns the '
@@ -203,15 +164,10 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
 
 
 def _bridge_config_source():
-    # Locate the installed mcore_bridge package via find_spec rather than a fixed relative checkout
-    # layout (the sibling-directory assumption broke when the test ran from a different tree).
-    # find_spec does not execute the package __init__, so this stays a static check (no CUDA import).
     import importlib.util
     from pathlib import Path
-    # Resolve the installed package's source tree first (an editable install points at the real
-    # checkout), so the static check runs whether mcore-bridge is a sibling checkout or a CI
-    # subdirectory. find_spec locates the package WITHOUT executing __init__ (which would pull in
-    # megatron.core / CUDA), keeping this a pure source read. Fall back to the in-repo layout.
+    # find_spec locates the installed package without executing __init__ (which would pull in
+    # megatron.core / CUDA); fall back to the in-repo layout.
     spec = importlib.util.find_spec('mcore_bridge')
     if spec and spec.submodule_search_locations:
         for root in spec.submodule_search_locations:
@@ -252,11 +208,8 @@ def _dataclass_fields_from_source(source, class_name: str):
 
 
 def _gate(*, depth=1, **call):
-    """Call MegatronModel._mtp_training_enabled unbound, against a stub holding only what it reads.
-
-    Unbound because constructing a MegatronModel needs a live Megatron process group; the gate itself
-    reads nothing but ``strategy.config.mtp_num_layers`` and its own arguments.
-    """
+    """Call _mtp_training_enabled unbound on a stub (construction needs a live process group);
+    it reads only strategy.config.mtp_num_layers and its own arguments."""
     pytest.importorskip('twinkle', reason='needs twinkle for MegatronModel')
     from twinkle.model.megatron.megatron import MegatronModel
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
@@ -286,11 +239,8 @@ def test_gate_closed_when_no_depth_is_configured():
 
 
 def test_gate_closed_on_forward_only():
-    """old/reference log-probs: no backward follows, so the MTP forward would be pure waste.
-
-    This is the case no in-model check could catch, since megatron leaves training mode and autograd
-    both enabled on such a pass.
-    """
+    """old/reference log-prob passes have no backward; megatron leaves training mode and autograd
+    enabled on them, so no in-model check could catch this."""
     assert _gate(forward_only=True) is False
 
 
@@ -306,12 +256,8 @@ def test_gate_closed_on_the_base_policy_pass_of_a_lora_run():
 
 
 def test_a_frozen_head_never_enters_the_forward_graph():
-    """``mtp_freeze`` skips the MTP block outright rather than computing a zero loss.
-
-    megatron runs its MTP block only when a mask (or the labels) arrives, so *not* feeding one is
-    what keeps a frozen head out of the pass: no loss, no gradient into the trunk, and no wasted
-    vocabulary projection every microbatch.
-    """
+    """``mtp_freeze`` skips the MTP block outright: not feeding a mask/labels keeps the frozen
+    head out of the pass -- no loss, no gradient into the trunk, no wasted projection."""
     pytest.importorskip('twinkle', reason='needs twinkle for MegatronModel')
     from twinkle.model.megatron.megatron import MegatronModel
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
@@ -327,12 +273,8 @@ def test_a_frozen_head_never_enters_the_forward_graph():
 
 
 def test_the_loss_mask_is_unrolled_into_input_order():
-    """megatron rolls the mask one step with the derived labels, so it must arrive unrolled.
-
-    twinkle's ``completion_mask`` shares the labels' index (``mask[i]`` belongs to
-    ``label[i] = input[i + 1]``); megatron rolls it again to align with the derived targets, so
-    handing it over untouched would shift the response boundary by one token.
-    """
+    """The mask must arrive unrolled: completion_mask shares the labels' index and megatron rolls
+    it again to align with the derived targets."""
     import torch
 
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
@@ -463,10 +405,9 @@ def test_each_step_drains_exactly_once():
     assert 'mtp_loss' not in recorder.history[1]
 
 
-# --- The legacy Megatron CLI bridge -----------------------------------------------------------------
-# args_to_configs copies same-name fields, and the two surfaces disagree about the MTP loss scale: it
-# is non-Optional on the legacy side, so its default reads as an explicit choice. Nothing else needs
-# deriving -- ``--mtp_num_layers`` means "build and train" on BOTH surfaces.
+# --- The legacy Megatron CLI bridge -----------------------------------------------------------
+# legacy's mtp_loss_scaling_factor is non-Optional, so its default reads as an explicit choice
+# and must be reconciled; --mtp_num_layers means "build and train" on both surfaces.
 
 
 class _LegacyArgs:
@@ -479,11 +420,7 @@ class _LegacyArgs:
 
 
 def _bridged(**kwargs):
-    """A ModelConfig filled the way the legacy same-name copy fills it, then reconciled.
-
-    (The old ``cli.megatron._fill_from_args`` is gone; the copy is performed inline here so the
-    reconciliation -- the part under test -- still runs against a bridge-shaped ModelConfig.)
-    """
+    """A ModelConfig filled by the legacy same-name copy, then reconciled by _fix_mtp."""
     from swift.dev.cli._megatron_compat import _fix_mtp
     from swift.dev.config import ModelConfig
     args = _LegacyArgs(**kwargs)
@@ -495,11 +432,7 @@ def _bridged(**kwargs):
 
 
 def _validate_bridged(model_config):
-    """Run the full cross-config validation over an already-built ModelConfig.
-
-    Separate from ``_validate``, which builds its own from keyword overrides -- here the object the
-    bridge produced is precisely what is under test.
-    """
+    """Run full cross-config validation over the already-built ModelConfig the bridge produced."""
     from swift.dev.config import validate_configs
     configs = _configs()
     configs['model_config'] = model_config
@@ -507,12 +440,8 @@ def _validate_bridged(model_config):
 
 
 def test_a_legacy_run_without_mtp_stays_without_mtp():
-    """Regression: legacy's ``mtp_loss_scaling_factor: float = 0.1`` is copied on EVERY run.
-
-    Left alone it reaches dev as an explicit scaling factor, and validate_configs then rejects a
-    perfectly ordinary non-MTP run for configuring a factor with no MTP layer to scale -- i.e. adding
-    the MTP knobs would have broken the whole legacy Megatron CLI, not just its MTP users.
-    """
+    """Legacy's non-Optional mtp_loss_scaling_factor=0.1 is copied on every run; without
+    reconciliation an ordinary non-MTP run would be rejected for configuring a factor."""
     model_config = _bridged()
     assert model_config.mtp_num_layers is None
     assert model_config.mtp_loss_scaling_factor is None
@@ -520,12 +449,8 @@ def test_a_legacy_run_without_mtp_stays_without_mtp():
 
 
 def test_legacy_mtp_num_layers_alone_still_trains_the_mtp_heads():
-    """--mtp_num_layers means "train them" on the legacy surface and must keep meaning that.
-
-    legacy's trainer hands ``labels`` to the model, so the MTP loss is computed and logged off that one
-    flag. dev's twinkle now has the same contract: the depth is the switch, nothing to derive -- but a
-    derivation that silently dropped the flag would be a regression, hence this test.
-    """
+    """--mtp_num_layers means 'train them' on both surfaces; the depth is the switch, nothing
+    to derive."""
     model_config = _bridged(mtp_num_layers=1)
     assert model_config.mtp_loss_scaling_factor == 0.1
     assert not model_config.mtp_freeze
@@ -590,11 +515,8 @@ def test_the_family_spelled_methods_are_recognised_as_model_native():
 
 
 def _warnings_from(call):
-    """The ``swift.dev`` warnings ``call`` emits.
-
-    ``swift.dev`` sets ``propagate = False`` (it has its own stderr handler), so pytest's caplog
-    never sees these records; a temporary handler on that exact logger does.
-    """
+    """swift.dev sets propagate=False, so caplog never sees its records; a temporary handler on
+    that exact logger does."""
     import logging
 
     messages = []

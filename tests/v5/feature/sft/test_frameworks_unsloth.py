@@ -1,16 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""unsloth backend e2e, isolated from the rest of test_frameworks.py on purpose.
-
-Importing unsloth closes the process-level stderr (an fd-level replace, not a ``sys.stderr``
-rebinding -- holding the Python object aside does not survive it), which destroys pytest's capture
-stream and takes the whole process down at teardown with ``ValueError: I/O operation on closed
-file / lost sys.stderr``. Isolated here, the blast radius is this file alone; run it WITHOUT
-capture::
-
-    CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft/test_frameworks_unsloth.py -s
-
-Verified green that way on a real 3-step LoRA run (unsloth installed, transformers 5.x).
-"""
+"""Isolated on purpose: importing unsloth closes the process stderr (fd-level replace), destroying
+pytest's capture -- run this file WITHOUT capture (``pytest ... -s``)."""
 import pytest
 import torch
 
@@ -39,9 +29,8 @@ def _tiny_sft_rows():
 def test_run_sft_unsloth_tuner_end_to_end(tmp_path, text_model_path, assert_trained, write_jsonl):
     """unsloth backend: a real LoRA run when the package is importable, documented skip otherwise.
 
-    dev routes unsloth through ``DistributedConfig(backend='unsloth')`` (the old
-    ``TunerConfig.tuner_backend`` knob is gone); the sentence-transformers builder rejects that
-    combination explicitly (builders/model.py).
+    dev routes unsloth through ``DistributedConfig(backend='unsloth')``; the sentence-transformers
+    builder rejects that combination explicitly.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')

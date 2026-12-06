@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F13 (gap_20261129) — Q07-2 (U3:17): ZeRO-2 world_size=1 numeric parity vs the non-DeepSpeed path.
-
-The report's oracle is the NON-DeepSpeed numerics: the same initial weights, the same input, the
-same client optimizer (torch AdamW) must give the same loss, the same gradients and the same
-post-step parameters through twinkle's REAL ``DeepSpeedStrategy`` (accelerate + DeepSpeed ZeRO-2,
-the product path ``sft --deepspeed zero2`` rides) as through a plain torch loop. fp32, CPU,
-world_size=1 — measured reachable on this box (results/H/f_ut_gaps/f13_q072_strategy_cpu.log).
-
-Reverse (single config point): doubling the ZeRO side's learning rate must move the post-step
-parameters off the oracle (the comparison is numeric, not a tautology).
-
-Unmarked L1-CPU; ``importorskip('deepspeed')`` per the report's dependency note.
-"""
+"""ZeRO-2 world_size=1 (fp32, CPU) must match the non-DeepSpeed plain-torch numerics: same loss,
+gradients and post-step parameters from the same initial weights, input and client optimizer."""
 import os
 
 import pytest
@@ -24,17 +13,10 @@ pytest.importorskip('deepspeed')
 def _isolated_deepspeed_state(monkeypatch):
     """Pin the declared fp32/CPU/world1 contract and undo the process-global DeepSpeed state.
 
-    Measured in the gap_20261129 PR tier (ms_pr_tier_final.log, HEAD 74a427df2, cards 0,2):
-    CVD='' alone does NOT force the CPU accelerator once torch.cuda has cached a positive
-    device count -- deepspeed still picked CUDA and died in
-    cuda_accelerator._get_nvml_gpu_id with ``int('')`` (stage_1_and_2.py:381 ->
-    cuda_accelerator.py:181). DS_ACCELERATOR=cpu plus clearing the cached
-    real_accelerator.ds_accelerator makes the CPU choice deterministic on any host.
-
-    Teardown mirrors twinkle test_adapter_persistent_buffers.py::isolated_accelerator_state:
-    deepspeed.initialize leaves the DEFAULT process group initialized and accelerate sets
-    ACCELERATE_USE_DEEPSPEED=true in os.environ (accelerate/accelerator.py:362); neither may
-    leak into the next test.
+    CVD='' alone does NOT force the CPU accelerator once torch.cuda has cached a positive device
+    count: DS_ACCELERATOR=cpu plus clearing the cached real_accelerator.ds_accelerator is required.
+    Teardown must reset AcceleratorState and restore os.environ: deepspeed.initialize leaves the
+    default process group initialized and accelerate sets ACCELERATE_USE_DEEPSPEED=true.
     """
     from accelerate.state import AcceleratorState
     env_before = dict(os.environ)
@@ -52,10 +34,9 @@ def _release_deepspeed_process_group():
     """After the LAST test of this module, release the default process group and the cached
     deepspeed parallel groups so the next file starts from a clean process.
 
-    Per-test destruction is wrong here: deepspeed caches its data-parallel groups in
-    deepspeed.utils.groups globals and _init_tp_mesh_device early-returns while they are set,
-    so the second test would broadcast over a dead group (measured: torch get_global_rank
-    ValueError). Within the module the second test reuses the first test's live group.
+    Per-test destruction is wrong: deepspeed caches its data-parallel groups in globals and
+    _init_tp_mesh_device early-returns while they are set, so a later test would broadcast over a
+    dead group; within the module tests reuse the live group.
     """
     yield
     import torch.distributed as dist
@@ -73,11 +54,8 @@ def _dist_env(monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
     monkeypatch.setenv('DS_ACCELERATOR', 'cpu')
-    # accelerate's PartialState decides its CPU branch from torch.cuda.is_available(), which stays
-    # True on a GPU-visible host (cached device count) even with CVD=''; without this flag it takes
-    # the non-CPU branch and deepspeed's TorchBackend dies building the shm op
-    # (KeyError: 'deepspeed_shm_comm', measured ms_f13_gpuvisible.log). ACCELERATE_USE_CPU pins the
-    # same CPU configuration the CPU-only oracle run used (accelerate/state.py:876).
+    # ACCELERATE_USE_CPU pins the CPU branch: torch.cuda.is_available() stays True on a GPU-visible
+    # host even with CVD='', and deepspeed's TorchBackend otherwise dies building the shm op.
     monkeypatch.setenv('ACCELERATE_USE_CPU', 'true')
 
 

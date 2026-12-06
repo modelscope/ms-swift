@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``BaseLoss`` and ``loss_map``: the contract behind every ``--loss_type`` entry.
-
-``BaseLoss`` is what ``SwiftMixin.create_loss_and_eval_metric`` instantiates -- it receives the
-training args and the trainer, and it flags ``is_megatron`` by looking for a Megatron trainer anywhere
-in the trainer's MRO, which is why a dummy class *named* ``BaseMegatronTrainer`` is enough to pin it.
-``loss_map`` is the ``--loss_type`` registry, so its keys are CLI surface and every entry must be
-constructible the way the mixin constructs it.
-"""
 import pytest
 
 from swift.loss import BaseLoss, loss_map
@@ -43,14 +35,8 @@ def test_is_megatron_is_detected_from_the_trainer_mro():
 
 
 def test_loss_map_still_registers_the_long_standing_names():
-    """The registry's keys are CLI surface (``TrainConfig.loss`` is a free string, so nothing else
-    declares the accepted names): a long-standing one must not disappear or be renamed silently.
-
-    Membership, not exact equality -- ``loss_map`` grows as losses are added (the decision family
-    ``scoring`` / ``distill_rps`` / ``smooth_brier`` / ``ce_rps``), and an equality snapshot fires on
-    every addition, which is maintenance noise rather than a defect. Removal is what breaks a user's
-    ``--loss``, and that is what this pins.
-    """
+    """Registry keys are CLI surface: long-standing names must not disappear or be renamed.
+    Membership, not equality -- loss_map grows as losses are added."""
     assert set(loss_map) >= {
         'cross_entropy',
         'cosine_similarity',

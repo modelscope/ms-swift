@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared preparation stages over the existing builders and model handles."""
-
 from __future__ import annotations
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -55,11 +53,8 @@ def actor_storage_dtype(
 ) -> Optional[str]:
     """The dtype the online actor's parameters are STORED in, for ``build_model(torch_dtype=...)``.
 
-    The training strategy upcasts only the parameters that require grad to a float32 master weight, so
-    a frozen base under an adapter gains nothing from float32 storage and merely doubles its footprint.
-    An UNNAMED ``RLConfig.actor_param_dtype`` therefore stores that base in the compute dtype
-    (``ModelConfig.torch_dtype``, handed over as None here); a full-parameter policy keeps the float32
-    storage, and a named ``--actor_param_dtype`` always wins.
+    Only trainable params get fp32 master weights, so an unnamed ``actor_param_dtype`` stores a
+    frozen adapter base in the compute dtype (None here); a named value always wins.
     """
     if parameter_dtype != "float32" or rl_config is None or not has_adapter(tuner_config):
         return parameter_dtype
@@ -93,10 +88,8 @@ def prepare_training_model(
     build_config = model_config if build_config is None else build_config
     enable_router_replay = configs.rl is not None and configs.rl.router_replay_mode != "disabled"
     parameter_dtype = actor_storage_dtype(parameter_dtype, tuner_config, configs.rl)
-    # Full-parameter training reads the tower-freeze knobs off a full TunerConfig. The CLI folds a
-    # default full config to None (select_tuner), so the same default is rebuilt here and every
-    # full-path consumer below reads one config: the FSDP tower exclusion, the freeze, the dummy-image
-    # switch. An adapter config is passed through untouched.
+    # Full-parameter training reads tower-freeze knobs off a full TunerConfig; the CLI folds the
+    # default to None, so rebuild it here. An adapter config passes through untouched.
     full_tuner = tuner_config if tuner_config is not None else TunerConfig(tuner="full")
     model = build_model(
         build_config,
@@ -125,9 +118,8 @@ def prepare_training_model(
             ),
         )
     else:
-        # Full-parameter training consumes freeze_llm / freeze_vit / freeze_aligner too (legacy
-        # _init_multimodal_full): they are forwarded as freeze_towers and resolved against the
-        # backend's OWN parameter names inside twinkle. The class defaults freeze vit + aligner.
+        # freeze_llm / freeze_vit / freeze_aligner are forwarded as freeze_towers and resolved
+        # against the backend's own parameter names inside twinkle.
         apply_full_param_freeze(model, train_config, full_tuner)
     if remote:
         configure_remote_processor(model, template_config, model_config, distributed_config)
@@ -138,9 +130,8 @@ def prepare_training_model(
 
             from swift.dev.processor import processor_cp_size
 
-            # The dummy image keeps every rank's forward on the same modules while the towers are
-            # sharded. Once the whole image path (towers and aligners) stays whole on every rank, a
-            # text-only rank simply skips the tower and no dummy is injected.
+            # The dummy image keeps every rank's forward on the same modules while towers are
+            # sharded; whole image paths on every rank need no dummy.
             from swift.dev.builder.model import unsharded_multimodal_modules
             from swift.dev.model.loader import resolve_loader_cls
 

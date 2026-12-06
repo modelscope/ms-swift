@@ -42,11 +42,9 @@ def derive_model_config(model_config: ModelConfig, *, model: Optional[str] = Non
     """An isolated ``ModelConfig`` for an auxiliary model (reward / judge / value) built from the
     policy's, optionally repointed at another checkpoint ``model``.
 
-    Family matching and the loader resolution prefer the config's portable id (``_model_id_or_path``,
-    the id the user typed) over ``.model`` -- see :func:`load_model_processor`. A copy that repointed
-    ``.model`` alone therefore kept resolving the POLICY: its family loader, its tokenizer (a
-    smaller-vocab judge engine rejects those token ids outright). Repointing both fields is this
-    function's whole job; the task / revision overrides stay with the caller, on the returned copy.
+    Family matching and loader resolution prefer the config's portable id (``_model_id_or_path``)
+    over ``.model``; repointing ``.model`` alone would keep resolving the policy. Task / revision
+    overrides stay with the caller, on the returned copy.
     """
     derived = copy.deepcopy(model_config)
     if model is not None:
@@ -60,10 +58,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
 
     The dev-registry twin of the training build path: a matching family loader owns
     config/processor/model construction, the plain ``Auto*`` classes cover everything else.
-    Template, export and weight-transform paths share this one seam so call sites cannot each
-    forward a different subset of the contract. Returns ``(model_or_None, processor)`` with
-    ``model.model_dir`` / ``model.model_info`` / ``model.model_meta`` / ``processor.model_info``
-    / ``processor.model_meta`` attached -- the attributes the consumers read.
+    Returns ``(model_or_None, processor)`` with ``model_dir`` / ``model_info`` / ``model_meta``
+    attached on both -- the attributes the consumers read.
     """
     import torch
 
@@ -84,9 +80,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
     quantization_config = overrides.pop("quantization_config", None)
     auto_model_cls = overrides.pop("auto_model_cls", None)
 
-    # _resolve_model overwrites ModelConfig.model with the LOCAL snapshot dir; the original hub id
-    # rides on _model_id_or_path. Family matching is by the id's basename (a snapshot dir's basename
-    # is 'master' or a hash and matches nothing), so prefer the portable id when the process kept one.
+    # _resolve_model overwrites ModelConfig.model with the local snapshot dir; family matching is
+    # by the portable id's basename, so prefer _model_id_or_path when the process kept one.
     model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
     info = resolve_model_info(
         model_ref,
@@ -99,13 +94,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         torch_dtype=(getattr(torch, model_config.torch_dtype) if model_config.torch_dtype else None),
     )
     model_dir = info.model_dir
-    # Pin the resolved family onto the config so the DOWNSTREAM sampler/builder re-resolution
-    # (_resolve_model_loader in build_sampler) sees the same family this load used. For a local
-    # full checkpoint the id matches no registered name, so the family comes from the checkpoint's
-    # own args.json/architectures (info.model_type); without pinning, build_sampler falls back to a
-    # generic AutoModelForCausalLM while the template built here is the family's (e.g. qwen3_5,
-    # which emits mm_token_type_ids) -- the engine then rejects those kwargs at generate. Mirrors
-    # the pin build_model already does for aux models.
+    # Pin the resolved family so downstream sampler/builder re-resolution sees the same family;
+    # without it a local full checkpoint falls back to a generic loader while the template stays
+    # the family's, and the engine rejects the family-specific kwargs at generate.
     if model_config.model_type is None and info.model_type is not None:
         model_config.model_type = info.model_type
     loader_cls = resolve_loader_cls(model_config.model_type or info.model_type, model_ref)
@@ -122,9 +113,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         load_config = copy.copy(model_config)
         load_config.model = model_dir
         if loader is not None:
-            # The loader owns the config -> processor sequence; dtype, attention implementation and
-            # the rope override go in through the same seam the sampler worker (TransformersEngine)
-            # uses, so both sides initialize the model with the same position encoding.
+            # The loader owns config -> processor; dtype/attention/rope go through the same seam
+            # the sampler worker uses, so both sides initialize the same position encoding.
             config, processor = loader.prepare(
                 model_dir,
                 revision=model_config.model_revision,
@@ -150,22 +140,17 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
 
                 processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
         info.config = config
-        # The encoding side must know the new tokens: the training constructors grow the model's
-        # own tokenizer on the worker, but the template/dataset tokenizer comes from HERE --
-        # without the addition, rows containing the new token text encode into subword ids and
-        # the new embedding rows never receive a real gradient. finalize_load is the shared
-        # post-build seam the sampler engine also calls; with model=None it finalizes the
-        # processor alone (the template path loads no model) and returns the pad id seq_cls needs.
+        # The template/dataset tokenizer comes from HERE, so new tokens must be added here too or
+        # rows encode into subword ids; finalize_load with model=None finalizes the processor alone
+        # and returns the pad id seq_cls needs.
         new_special_tokens = resolve_new_special_tokens(model_config)
         pad_token_id = ModelLoader.finalize_load(
             None, processor, info, model_dir, new_special_tokens=new_special_tokens)
 
         model = None
-        # Classification attrs must land on the config regardless of load_model: the template's
-        # processor is loaded through this same seam with load_model=False, and its collators
-        # (one-hot width, problem_type dispatch) read config.problem_type / config.num_labels.
-        # Without this the multi-label collator falls to the single-label branch and BCE gets
-        # raw label indices shaped [B, len(indices)] instead of a one-hot [B, num_labels].
+        # Classification attrs must land on the config even with load_model=False: the template's
+        # collators read config.problem_type / num_labels (else multi-label BCE gets raw indices
+        # instead of a one-hot [B, num_labels]).
         if info.task_type in ("seq_cls", "reranker"):
             _prepare_seq_cls_config(config, model_config, info, pad_token_id)
         if load_model:
@@ -202,11 +187,9 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             if hasattr(model_cls, "_tp_plan"):  # a None tp_plan breaks from_pretrained (legacy fix)
                 model_cls._tp_plan = model_cls._tp_plan or {}
             if return_dummy_model:
-                # cls(config) without reading the checkpoint; the caller's init_empty_weights
-                # context (merge's streaming path) lands every parameter on meta. The default-dtype
-                # dance keeps fresh parameters in the checkpoint's dtype. transformers 5.x forbids
-                # instantiating the Auto* classes directly -- from_config is the supported
-                # weightless construction, and concrete PreTrainedModel classes carry it too.
+                # Weightless cls(config) under the caller's init_empty_weights context; keep the
+                # default dtype at the checkpoint's. transformers 5.x forbids instantiating Auto*
+                # directly -- from_config is the supported weightless construction.
                 origin_dtype = torch.get_default_dtype()
                 torch.set_default_dtype(getattr(config, "torch_dtype", None) or torch.float32)
                 if hasattr(model_cls, "from_config"):
@@ -215,11 +198,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                     model = model_cls(copy.deepcopy(config))
                 torch.set_default_dtype(origin_dtype)
             elif loader is not None and auto_model_cls is None and info.task_type not in ("seq_cls", "reranker"):
-                # Full family takeover: model_cls, trust_remote_code warning and the transformers-5
-                # multimodal attribute re-exposure live in the loader's build_model. The tp_plan
-                # context wraps here too because a family may override build_model (the base seam's
-                # own guard only covers the non-overridden path); nesting is a no-op when WORLD_SIZE
-                # is already hidden.
+                # Full family takeover lives in the loader's build_model; wrap the tp_plan context
+                # here too because a family may override build_model (nesting is a no-op).
                 with _patch_tp_plan():
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
@@ -230,9 +210,8 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 model = loader.process_model(model)
             if model_config.init_strategy is not None:
                 _apply_raw_init_strategy(model, model_config.init_strategy)
-            # The shared post-build seam (the sampler engine calls the same): model_info /
-            # model_meta / model_dir, generation_config and the pad_token_id write. The special
-            # tokens were added to the processor pre-build; an empty list skips re-adding them.
+            # Shared post-build seam: model_info/model_meta/model_dir, generation_config, pad id
+            # write; an empty token list skips re-adding the tokens applied pre-build.
             ModelLoader.finalize_load(
                 model, processor, info, model_dir, new_special_tokens=[], pad_token_id=pad_token_id)
         return model, processor
@@ -244,9 +223,8 @@ def _normalize_pad_eos(processor) -> int:
     The fixed-format batch contract needs a pad id; a tokenizer declaring neither cannot produce
     one, which is a hard error rather than a silent ``None`` written into every batch.
     """
-    # ``MistralCommonBackend`` IS a ``PreTrainedTokenizerBase`` (it carries pad/eos ids) yet also
-    # exposes a ``.tokenizer`` holding the raw ``mistral_common`` object, which has no
-    # ``pad_token_id``; an unconditional unwrap grabbed that inner object and crashed.
+    # ``MistralCommonBackend`` IS a tokenizer carrying pad/eos ids; its inner ``.tokenizer`` object
+    # has none, so the unwrap must stay capability-aware (unwrap_tokenizer handles this).
     from swift.dev.template.processor import unwrap_tokenizer
 
     tokenizer = unwrap_tokenizer(processor)
@@ -286,10 +264,8 @@ def _prepare_seq_cls_config(config, model_config: ModelConfig, info, pad_token_i
     config.tie_word_embeddings = False
     if getattr(config, "pad_token_id", None) is None:
         config.pad_token_id = pad_token_id
-        # HF's GenericForSequenceClassification reads get_text_config().pad_token_id, and a
-        # VL-style checkpoint (Qwen3.5 etc.) nests the text tower in text_config: setting only the
-        # top-level attribute leaves the nested one None and any batch_size > 1 forward raises
-        # "Cannot handle batch sizes > 1 if no padding token is defined".
+        # HF reads get_text_config().pad_token_id; VL-style checkpoints nest the text tower in
+        # text_config, so set the nested one too or any batch_size > 1 forward raises.
         text_config = getattr(config, "text_config", None)
         if text_config is not None and getattr(text_config, "pad_token_id", None) is None:
             text_config.pad_token_id = pad_token_id
@@ -415,13 +391,8 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
     returns None. dp spans ALL ranks, so SP peers share one data rank (identical samples).
 
     This is also the ONLY seam that reads and validates ``parallel_spec`` on the supervised local
-    path, so callers must not gate it behind ``sequence_parallel_size > 1``: with SP=1 nothing else
-    parses the spec (``_twinkle_loader_layout`` returns early when ``nproc_per_node`` is None,
-    leaving the loader mesh None), and a local run then trains on the default mesh whatever
-    ``--parallel_spec`` said -- an unknown value is not even rejected. The ray-mode supervised
-    assemblies DO keep that gate, because there the spec is honored through ``build_parallel_mesh``
-    on the loader side while the model's mesh is sized by the DeviceGroup; handing build_model a
-    second mesh would change every ray chain for no gain.
+    path: callers must not gate it behind ``sequence_parallel_size > 1``, or with SP=1 nothing
+    parses the spec and an unknown value is not even rejected.
     """
     from twinkle import DeviceMesh
 
@@ -442,10 +413,8 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
 
     if spec:
         mesh = DeviceMesh.from_spec(spec, world_size=world)
-        # from_sizes silently GROWS a world of 1 to the spec's rank product,
-        # so a spec bigger than the declared ranks would only surface deep
-        # inside the worker's accelerate mesh init with an unreadable error.
-        # Fail HERE, at the one seam every caller (recipe and webui) shares.
+        # from_sizes silently grows a world of 1 to the spec's rank product; fail here, at the
+        # one seam every caller shares, instead of deep inside the worker's mesh init.
         if mesh.mesh.size != world:
             raise ValueError(
                 f"parallel_spec {spec!r} implies {mesh.mesh.size} ranks, but "
@@ -476,12 +445,9 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
     return DeviceMesh.from_sizes(world_size=world, dp_size=world, ulysses_size=sequence_parallel_size)
 
 
-#: ModelConfig fields the remote CLIENT itself reads: the served model's id, the family key that picks
-#: the readout head, the task type that selects it (and the loss), num_labels for seq_cls / reranker,
-#: and problem_type for the seq_cls loss. Every other field (dtype, context length, attention impl,
-#: rope scaling, added tokens, initial weights, ...) describes the server's build and would never reach
-#: the engine from here; build_model refuses it instead of dropping it silently.
-#: Declared as the consumed set, so a field added to ModelConfig is covered without touching this.
+#: ModelConfig fields the remote CLIENT itself reads (served id, family key, task, head size,
+#: loss selector); every other field describes the server's build and build_model refuses it
+#: instead of dropping it silently.
 _REMOTE_CLIENT_MODEL_FIELDS = frozenset({'model', 'model_type', 'num_labels', 'task_type', 'problem_type'})
 
 
@@ -502,18 +468,12 @@ def build_model(
     """ModelConfig + DistributedConfig -> a twinkle-native Model (no loss/optim yet).
 
     megatron -> MegatronModel (bridge), else TransformersModel; device_mesh is transformers-only.
-    remote_group/instance_id name the ray group; enable_router_replay is the MoE replay flag.
-    ``torch_dtype`` overrides parameter loading dtype on the transformers branch only (the online
-    recipes pass RLConfig.actor_param_dtype there, float32 unless set; the megatron branch ignores it).
-    Compute precision continues to follow ModelConfig.torch_dtype, independently of parameter storage.
+    ``torch_dtype`` overrides parameter loading dtype on the transformers branch only; compute
+    precision continues to follow ModelConfig.torch_dtype.
 
-    mode='remote' self-dispatches to the twinkle-client handle (``build_remote_model``): the
-    recipes and the webui canvas call this ONE entry in every mode, and the remote/ray
-    difference lives entirely in these builders -- the placement inputs below (device_mesh /
-    remote_group / instance_id / torch_dtype / enable_router_replay / train_config) describe the
-    LOCAL actor layout, which the server owns, so the remote branch accepts and ignores them
-    (the assemblies compute some of them for the dataloader and pass the same call in both
-    modes). Knobs that would silently die server-side are refused instead.
+    mode='remote' self-dispatches to the twinkle-client handle: the placement inputs describe the
+    LOCAL actor layout the server owns, so the remote branch accepts and ignores them; knobs
+    that would silently die server-side are refused instead.
     """
     if distributed_config.mode == 'remote':
         from swift.dev.config import ModelConfig
@@ -546,12 +506,9 @@ def build_model(
         from swift.dev.utils.hub import safe_snapshot_download
 
         if model_config.model_type is None:
-            # Pin the family from the ORIGINAL id before it is lost to the snapshot dir: the CLI's
-            # _resolve_model already rewrote `model` to a hash-named snapshot path (which matches
-            # no registered id); the portable id rides on `_model_id_or_path`. Without pinning,
-            # downstream re-resolution (_resolve_model_loader in both backend builders) falls back
-            # to the generic family-less load -- which the decision task's head-attachment guard
-            # rejects.
+            # Pin the family from the ORIGINAL id before it is lost to the hash-named snapshot
+            # path; without it downstream re-resolution falls back to the generic family-less
+            # load, which the decision task's head-attachment guard rejects.
             from swift.dev.model.loader import match_model_type
 
             model_ref = getattr(model_config, '_model_id_or_path', None) or model_config.model
@@ -594,12 +551,9 @@ def apply_full_param_freeze(
     """Consume TrainConfig's freeze/trainable knobs AND TunerConfig's tower freeze on a full model.
 
     Full-param path only (adapters select via target_modules); must run BEFORE configure_optimizer
-    (param groups build from requires_grad). Besides TrainConfig's five freeze/trainable knobs, a
-    full-parameter run also consumes ``freeze_llm`` / ``freeze_vit`` / ``freeze_aligner`` (legacy
-    ``_init_multimodal_full``): they are forwarded as ``freeze_towers`` and resolved against the
-    backend's OWN parameter-name space inside twinkle (HF prefixes on transformers, mcore prefixes
-    on megatron), so the towers really freeze on both backends instead of being silently inert.
-    No-op when no knob is set and no tuner config is given.
+    (param groups build from requires_grad). Tower freezes are forwarded as ``freeze_towers`` and
+    resolved against the backend's OWN parameter-name space inside twinkle, so they apply on both
+    backends. No-op when no knob is set and no tuner config is given.
     """
     freeze_towers = None
     if tuner_config is not None:
@@ -653,19 +607,13 @@ def build_ref_model(
 ) -> Optional[Any]:
     """One frozen auxiliary (reference / teacher), as the BARE twinkle model (cookbook shape).
 
-    ``disable_adapter`` returns the policy model itself with the caller-side contract "forward it
-    with ``disable_lora=True``" (the LoRA KL anchor -- same weights, adapters off); ``model_id``
-    empty returns ``None`` (the channel is off). Otherwise: build the frozen model in its own
-    remote group ``name`` sized by the GIVEN ``device_mesh`` (the caller derives it from its plan
-    or spec -- a None mesh is a single-rank build) and install the single frozen adapter. The
-    model IS the reference -- twinkle cookbooks forward it directly (``ref_model.forward_only``);
-    ``remote_group=name`` already encodes its placement. ``model_type`` / ``model_revision`` let an
-    architecturally distinct teacher override the policy's metadata; ``instance_id`` disambiguates
-    K same-group actors (MOPD's packed teachers); ``deepspeed`` is the teacher-only engine config.
-    On the megatron backend an auxiliary of the policy's own family is built with the policy's
-    ``megatron_config`` / ``moe_config`` / ``train_config`` too: the reference logps are compared
-    against the policy's, so the two builds must share every model-side option. An auxiliary with
-    another ``model_type`` keeps its own options.
+    ``disable_adapter`` returns the policy model itself (forward it with ``disable_lora=True``);
+    empty ``model_id`` returns ``None``. Otherwise the frozen model is built in its own remote
+    group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
+    adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
+    ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
+    config. On megatron, an auxiliary of the policy's own family shares the policy's
+    ``megatron_config`` / ``moe_config`` / ``train_config`` so the logps stay comparable.
     """
     if disable_adapter:
         if policy_model is None:
@@ -674,12 +622,9 @@ def build_ref_model(
     if not model_id:
         return None
     if distributed_config.mode == 'remote':
-        # mode='remote': the frozen auxiliary is ANOTHER served-model handle (the multi-tenant
-        # server hosts the reference / teacher next to the policy). The SAME caller contract --
-        # the bare model is the auxiliary, ``forward_only`` rides the handle -- and the same
-        # dev TemplateSpec the policy's processor was set with keeps the two encodes identical.
-        # A frozen ADAPTER preload is the server deployment's own configuration, not a client
-        # call: refusing it here keeps the knobs from silently not applying.
+        # mode='remote': the auxiliary is another served-model handle; a frozen adapter preload
+        # is the server deployment's own configuration, so refusing it here keeps knobs from
+        # silently not applying.
         if template_config is None:
             raise ValueError(
                 f'{name}: build_ref_model needs template_config under mode=remote: the served '
@@ -698,10 +643,8 @@ def build_ref_model(
         if model_revision is not None:
             config.model_revision = model_revision
         frozen = build_remote_model(config, distributed_config)
-        # set_template / set_processor are TrainingRequests: the served auxiliary needs its own
-        # training record. The served hosts are LoRA-mode, so the record is an untrained LoRA on the
-        # default LoRA config (a fresh slot's B matrices are zero: its forward is the base model);
-        # nothing steps it.
+        # set_template/set_processor are TrainingRequests: the served auxiliary needs a training
+        # record -- an untrained LoRA (zero B matrices = base-model forward) that nothing steps.
         from peft import LoraConfig
 
         from swift.dev.builder.adapter import _lora_common_kwargs
@@ -738,9 +681,8 @@ def build_ref_model(
         remote_group=name,
         instance_id=instance_id,
     )
-    # The auxiliary is forward-only (reference / teacher): freeze every parameter so mcore DDP skips
-    # the fp32 grad buffer entirely (distributed_data_parallel excludes requires_grad=False params).
-    # Must run before the lazy DDP wrap at forward_only and before any optimizer construction.
+    # Freeze every parameter so mcore DDP skips the fp32 grad buffer entirely; must run before
+    # the lazy DDP wrap at forward_only and before any optimizer construction.
     frozen.freeze_parameters(freeze_regex=".*")
     if len(adapters) > 1:
         raise ValueError(f"{name} currently supports exactly one frozen adapter per auxiliary model.")
@@ -787,9 +729,8 @@ def frozen_auxiliary_distributed_config(
         nproc_per_node=world_size,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
-        # A forward-only auxiliary (reference / teacher) never steps an optimizer: the distributed
-        # optimizer's fp32 main-param buffer is pure waste, and for a large teacher (e.g. 35B MoE) it
-        # OOMs the card. The params are frozen below too, so mcore DDP allocates no grad buffer either.
+        # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
+        # main-param buffer is pure waste and can OOM the card on a large teacher.
         use_distributed_optimizer=False,
     )
 
@@ -798,12 +739,9 @@ def _seq_cls_model_cls(config, model_loader=None) -> Tuple[str, bool]:
     """The class a seq_cls / reranker checkpoint builds with, by name, and whether it is the
     checkpoint's own (remote-code) class.
 
-    A remote-code reward checkpoint (Qwen2.5-Math-PRM, internlm2-reward) maps only AutoModel in its
-    auto_map and brings its own head, so the forced seq-cls auto class cannot resolve it and
-    from_pretrained raises "Unrecognized configuration class" (defect123). Honor the family loader's
-    declared class when it resolves the config's auto_map instead; the caller then loads with
-    trust_remote_code. One owner for the training build and ``load_model_processor`` (merge /
-    quantize / convert / inspection), which pick the class separately.
+    A remote-code reward checkpoint may map only AutoModel in its auto_map and bring its own
+    head; honor the family loader's declared class when it resolves the auto_map, and the caller
+    then loads with trust_remote_code.
     """
     model_cls_name = "AutoModelForSequenceClassification"
     auto_map = getattr(config, "auto_map", None)
@@ -1106,12 +1044,9 @@ def resolve_new_special_tokens(model_config: ModelConfig) -> List[str]:
 def apply_new_special_tokens(model, processor, config, new_special_tokens: List[str]) -> None:
     """Grow the tokenizer's special set and resize a raw-loaded model's embeddings to match.
 
-    The training side owns the canonical application (twinkle's TransformersModel / MegatronModel
-    take ``new_special_tokens`` as a constructor argument); this is the twin for models loaded
-    outside those constructors (weight transforms), called explicitly by whoever needs it.
-    ``load_model_processor`` already adds the tokens to its tokenizer (the encoding side);
-    the addition here is idempotent and the resize triggers whenever the embedding matrix
-    still trails the tokenizer, so call order between the two cannot drop the resize.
+    Twin of the training constructors' ``new_special_tokens`` for models loaded outside them.
+    The addition is idempotent and the resize triggers whenever the embedding matrix trails the
+    tokenizer, so call order cannot drop the resize.
     """
     from swift.dev.utils import HfConfigFactory
 
@@ -1167,9 +1102,8 @@ def _build_transformers_model(
     model_loader = _resolve_model_loader(model_config)
     hf_config = _build_hf_config(model_config, model_loader)
     if model_loader is None:
-        # The download step rewrites ModelConfig.model to the cache dir, which matches no registered id.
-        # Without a loader, model_arch never reaches twinkle and freeze_vit / all-linear narrowing silently
-        # degrade, so re-resolve from the checkpoint's own model_type.
+        # The download rewrites model to the cache dir, which matches no registered id; re-resolve
+        # from the checkpoint's own model_type or model_arch (freeze_vit / all-linear) degrades.
         model_loader = _resolve_model_loader(dataclasses.replace(model_config, model_type=hf_config.model_type))
         if model_loader is not None:
             hf_config = _build_hf_config(model_config, model_loader)
@@ -1192,16 +1126,9 @@ def _build_transformers_model(
     if distributed_config.deepspeed:
         strategy = "deepspeed"
         config = _resolve_deepspeed_config(distributed_config)
-        # The "auto" batch placeholders must be resolved before the strategy runs: neither HF
-        # Trainer (trainer_config_process) nor accelerate's dataloader-carrying prepare ever
-        # executes on this path, and a raw "auto" string crashes DeepSpeed's batch assertion
-        # (in ZeRO-3's zero.Init at model construction, or at Accelerator.prepare).
-        # The world size lives in the config on the ray path and in the environment on the local
-        # torchrun path (NPROC_PER_NODE/WORLD_SIZE), which is the same split build_dp_mesh documents.
-        # Reading only nproc_per_node with an `or 1` fallback sized train_batch_size for a single rank
-        # on every local DeepSpeed run, and DeepSpeed then rejected it against the real world
-        # ("train_batch_size is not equal to micro_batch_per_gpu * gradient_acc_step * world_size
-        # 4 != 1 * 4 * 2"), so ZeRO was unreachable through the standard local launch.
+        # Resolve the "auto" batch placeholders here: neither HF Trainer nor accelerate's
+        # dataloader-carrying prepare runs on this path, and a raw "auto" crashes DeepSpeed.
+        # World size comes from the config (ray) or the environment (local torchrun).
         world = distributed_config.nproc_per_node
         if not world:
             from twinkle.utils import Platform
@@ -1209,13 +1136,9 @@ def _build_transformers_model(
             world = Platform.get_world_size() if distributed_config.mode != 'ray' else 1
         micro_bs = (train_config.per_device_train_batch_size if train_config is not None else 1) or 1
         ga = (train_config.gradient_accumulation_steps if train_config is not None else 1) or 1
-        # gradient_clipping is the one "auto" placeholder that decides numerics rather than batch
-        # geometry. Neither HF Trainer nor accelerate's dataloader-carrying prepare runs here, and
-        # accelerate's own prepare fills this key with a hardcoded 1.0 (accelerator.py config_kwargs ->
-        # deepspeed_config_process(must_match=False)), while twinkle's fill_auto resolves only the batch
-        # keys. Left as "auto" it therefore becomes 1.0 no matter what the user asked for, and
-        # --max_grad_norm / --clip_grad are silently inert on the DeepSpeed path -- the engine's step does
-        # the clipping there, and the loop's clip_grad_and_step is a no-op on DeepSpeedOptimizerWrapper.
+        # gradient_clipping decides numerics: accelerate's prepare would hardcode 1.0 and twinkle
+        # fills only the batch keys, so resolve it here or --max_grad_norm is inert on DeepSpeed
+        # (the engine's step does the clipping there).
         from swift.dev.builder.optimizer import resolve_max_grad_norm
         clip = resolve_max_grad_norm(train_config) if train_config is not None else 1.0
         for key, value in (('train_micro_batch_size_per_gpu', micro_bs),
@@ -1224,9 +1147,8 @@ def _build_transformers_model(
                            ('gradient_clipping', clip)):
             if config.get(key) == 'auto':
                 config[key] = value
-        # ZeRO-3 bucket sizes: HF Trainer fills these "auto" values from config.hidden_size; a
-        # VL-style checkpoint nests it in text_config (PeftModel's .config never exposes it), so
-        # resolve them here from the resolved hidden size, using the same formula HF applies.
+        # ZeRO-3 bucket "auto" values come from hidden_size, nested in text_config on VL-style
+        # checkpoints; resolve them here with the same formula HF applies.
         zero_opt = config.get('zero_optimization')
         if isinstance(zero_opt, dict):
             text_config = getattr(hf_config, 'text_config', None) or hf_config
@@ -1242,17 +1164,13 @@ def _build_transformers_model(
         kwargs["deepspeed_config"] = config
     elif distributed_config.fsdp:
         strategy = "native_fsdp"
-        # --fsdp_config (plus the JSON a --fsdp preset/path names) reaches the FSDP strategies only
-        # through this ctor kwarg: the native strategy reads reshard_after_forward / mixed_precision
-        # / manual_prefetch / expert_parallel, the accelerate strategy the FullyShardedDataParallelPlugin
-        # fields. Without this forwarding the whole field is silently dead.
+        # --fsdp_config (and the JSON a preset/path names) reaches the FSDP strategies only through
+        # this ctor kwarg; without the forwarding the whole field is silently dead.
         from swift.dev.utils import resolve_fsdp_config
 
         kwargs["fsdp_config"] = resolve_fsdp_config(distributed_config.fsdp, distributed_config.fsdp_config)
-        # A frozen multimodal tower never needs an all-gather, so keep it out of sharding. Both
-        # strategies consume the same list: the native strategy resolves it to parameters, the
-        # accelerate plugin takes the module paths. recipe/preparation.py reads the same rule to
-        # switch the dummy-image keep-alive off once no part of the image path is sharded anymore.
+        # A frozen multimodal tower never needs an all-gather: keep it out of sharding (the native
+        # strategy resolves the list to parameters, the accelerate plugin takes module paths).
         if kwargs["fsdp_config"] is not None:
             frozen_towers = unsharded_multimodal_modules(model_loader, tuner_config)
             if frozen_towers:
@@ -1297,9 +1215,8 @@ def _build_transformers_model(
     if enable_router_replay:
         kwargs["enable_router_replay"] = True
 
-    # NEFTune + acc_strategy are transformers-family ctor kwargs consumed by the twinkle base
-    # constructor (megatron rejects both in _HF_ONLY). Plain-HF and unsloth both reach that
-    # constructor; the ST branch threads acc_strategy itself and rejects neftune in its guard.
+    # NEFTune + acc_strategy are transformers-family ctor kwargs (megatron rejects both); the ST
+    # branch threads acc_strategy itself and rejects neftune in its guard.
     if train_config is not None:
         if train_config.neftune_noise_alpha:
             kwargs["neftune_noise_alpha"] = train_config.neftune_noise_alpha
@@ -1365,11 +1282,6 @@ def _build_transformers_model(
             from twinkle.kernel import kernelize
             kernelize(model.model)
 
-    # gradient_checkpointing rides the TransformersModel ctor kwargs above (a kwarg twinkle gates
-    # worker-side, so --gradient_checkpointing false is honored under Ray too); the old post-hoc
-    # model.model.gradient_checkpointing_disable() undo is gone -- under Ray the driver-side proxy
-    # has no .model attribute, so it crashed exactly on the config it existed to honor.
-
     return model
 
 
@@ -1404,11 +1316,8 @@ def _loader_model_arch(model_loader) -> dict:
     """The twinkle ``model_arch`` declaration (language_model / vision_tower / aligner / generator
     module paths) of a resolved family loader, in the dict shape TransformersModel consumes.
 
-    model_arch drives twinkle's multimodal 'all-linear' narrowing (freeze_vit / freeze_aligner /
-    freeze_llm), the full-parameter tower freeze, and the frozen-tower no-autograd patch; without it
-    those silently degrade and LoRA lands on every linear in the model, vision tower included. The
-    generator (a non-LM-head output decoder) rides along so a full run always freezes it, matching
-    legacy ``_init_multimodal_full``.
+    Without it twinkle's multimodal 'all-linear' narrowing and tower freezes silently degrade;
+    the generator rides along so a full run always freezes it.
     """
     arch = model_loader.model_arch
     model_arch = {
@@ -1493,20 +1402,15 @@ def _build_sentence_transformer_model(
         "mixed_precision": kwargs["mixed_precision"],
         "ddp_config": kwargs.get("ddp_config"),
     }
-    # The loader is the authority on trust_remote_code for the ST backbone build: the base
-    # SentenceTransformerModel takes no model_loader, so thread the resolved flag through
-    # sentence_transformer_kwargs. gte-Qwen2's loader declares False -- its bundled modeling_qwen.py is a
-    # stale 4.41-era copy reading config.rope_theta (migrated into rope_parameters and dropped in
-    # transformers 5.x), so the native Qwen2Model must build the backbone. With no loader (an on-disk ST
-    # checkpoint of an unregistered family) the flag is left unset and _build_sentence_transformer's True
-    # default stands, since such a checkpoint may still ship remote code it needs.
+    # The loader is the authority on trust_remote_code for the ST backbone build (the base model
+    # takes no model_loader); with no loader the flag stays unset and the True default stands,
+    # since an unregistered local ST checkpoint may still ship remote code it needs.
     if model_loader is not None:
         st_kwargs["sentence_transformer_kwargs"] = {
             "trust_remote_code": getattr(model_loader, "trust_remote_code", True)
         }
-        # The loader's model_arch (language_model / vision_tower / aligner) drives twinkle's all-linear
-        # narrowing and the frozen-tower patch; forward it exactly as the plain transformers build does,
-        # else _patch_frozen_towers reads an unset attribute and all-linear LoRA lands on every linear.
+        # Forward the loader's model_arch as the plain transformers build does, else the
+        # frozen-tower patch reads an unset attribute and all-linear LoRA lands on every linear.
         st_kwargs["model_arch"] = _loader_model_arch(model_loader)
     # --fsdp selects the FSDP strategy on the ST path too (the deepspeed guard above points here),
     # so its config rides the same shared-kwarg forwarding.
@@ -1556,14 +1460,9 @@ def _resolve_deepspeed_config(distributed_config: DistributedConfig) -> Optional
 def _apply_mtp_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> None:
     """Forward the Multi-Token Prediction knobs to the worker-side model.
 
-    Most of them are mcore-bridge ModelConfig fields. ``mtp_freeze`` is NOT: it is a twinkle switch
-    (carry the heads, keep them out of the optimizer, mute their loss), consumed by
-    ``MegatronModel.__init__`` before the bridge config is built -- forwarding it into the config is
-    a TypeError. Training needs no switch at all: ``mtp_num_layers`` is the mcore field that builds
-    the heads, and mcore trains any heads it builds.
-
-    ``mtp_num_layers`` gates the rest; each knob is forwarded only when set so an unset
-    mtp_loss_scaling_factor keeps mcore's own default (None would override it).
+    ``mtp_freeze`` is a twinkle switch consumed by ``MegatronModel.__init__``, NOT a bridge config
+    field (forwarding it into the config is a TypeError). ``mtp_num_layers`` gates the rest; each
+    knob is forwarded only when set so unset values keep mcore's own defaults.
     """
     if model_config.mtp_num_layers is None:
         return
@@ -1831,10 +1730,8 @@ def _build_megatron_model(
     device_mesh = build_parallel_mesh(distributed_config)
     model_loader = _resolve_model_loader(model_config)
     hf_config = _build_hf_config(model_config, model_loader)
-    # A classification head is not tied to the token embedding. The transformers path unsets the
-    # tie in _apply_seq_cls_head, and mcore-bridge keys its seq_cls (score.weight) branch off
-    # untied weights; left tied, a CausalLM config sends the vocab-sized embedding into the
-    # [num_labels, hidden] head.
+    # Untie the head from the token embedding: mcore-bridge keys its seq_cls (score.weight)
+    # branch off untied weights; left tied, the vocab-sized embedding lands in the head.
     if model_config.task_type in ("seq_cls", "reranker"):
         hf_config.tie_word_embeddings = False
 
@@ -1933,11 +1830,9 @@ def _build_megatron_model(
                 raise ValueError('ModelConfig.num_labels is required for task_type="seq_cls".')
             extra_kwargs["num_labels"] = model_config.num_labels
     elif task_type == "decision":
-        # The dev family loader owns the readout head (mcore-bridge builds none); ship its
-        # (module, class) NAME -- a built nn.Module cannot cross the Ray boundary -- so the
-        # worker replays the build and attaches the head to the last-PP chunk
-        # (MegatronModel._attach_task_head). Branch-isolation / direct-backbone families raise
-        # here, at build time, before Ray starts.
+        # Ship the head's (module, class) NAME -- a built nn.Module cannot cross the Ray boundary;
+        # the worker replays the build and attaches the head to the last-PP chunk. Unsupported
+        # families raise here, at build time, before Ray starts.
         from swift.dev.model.loader.decision import ScoringLoader
 
         if not isinstance(model_loader, ScoringLoader):
@@ -1945,10 +1840,8 @@ def _build_megatron_model(
                 f'--backend megatron with task_type="decision" needs a decision family loader; '
                 f"model_type={model_config.model_type!r} resolved {model_loader!r}."
             )
-        # VPP is fine here: `is_last_pp` is judged per chunk (is_pipeline_last_stage(False,
-        # vp_stage) requires vp_stage == vpp-1 AND the last PP rank), and `carries_task_head`
-        # checks THIS chunk's task_head attribute -- the non-last virtual chunks fail both gates
-        # and fall through to the hidden-states pass-through the interleaving schedule expects.
+        # VPP is fine: is_last_pp is judged per chunk and carries_task_head checks this chunk's
+        # attribute, so non-last virtual chunks fall through to the hidden-states pass-through.
         extra_kwargs["task_head_loader"] = model_loader.task_head_loader()
 
     for name in ("vit_attn_impl", "language_model_only"):

@@ -1,16 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Tests for the unified dataset store (``swift.dev.dataset.store``).
-
-This is the one serialiser ``swift export --to_cached_dataset`` and ``swift infer`` both write through,
-so its contract is tested directly and offline: no model, no GPU, no network. Every backend, the field
-allow-list, and the reader's per-path mechanics (the ``length``->``lengths`` rename, the
-``truncation_strategy='delete'`` filter, the ``#N`` row budget) are exercised end to end -- write a store,
-read it back through :func:`load_dataset_store`, and assert on the columns and values that survive.
-
-The recipe-level chains that drive this writer (``export_cached_dataset`` and ``run_infer``) are covered
-in ``test_cached_dataset_store.py`` and the ``infer`` suite; here the primitives are pinned so a regression
-in the shared module is caught at its source rather than only through one of its two callers.
-"""
 import logging
 import os
 
@@ -233,10 +221,8 @@ def test_delete_filter_uses_longest_of_packed_list(tmp_path):
 
 
 def test_delete_filter_keeps_unmeasurable_empty_lengths(tmp_path):
-    """A row that could not be encoded carries ``lengths=[]`` (see MeasurePreprocessor, which keeps the
-    column ``List[int]`` on both branches); it is treated as length 0 and kept, to be substituted at
-    access time rather than dropped here. The measurable rows are list-typed too, as ``template.encode``
-    always emits ``lengths`` as a list."""
+    """An unencodable row carries ``lengths=[]`` and is kept as length 0, to be substituted at
+    access time; measurable rows are list-typed too (template.encode always emits a list)."""
     path = str(tmp_path / 'store')
     rows = [{'input_ids': [1], 'labels': [1], 'lengths': [5]}, {'input_ids': [], 'labels': [], 'lengths': []}]
     write_dataset_store(rows, path, backend='arrow')

@@ -1,12 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Rollout-side spec-decode acceptance: the per-replica counters an RL step folds into ratios.
-
-The sampler returns counts, not rates, so the aggregation has to sum the counts first and divide
-once -- averaging per-replica rates would weigh a replica that served one request as much as one
-that served a thousand. These tests pin that order, the empty cases (spec off, nothing recorded,
-a sampler without the method), and the ratio definitions the dashboard reads.
-"""
+"""The sampler returns per-replica counts, not rates: aggregation must sum counts first and divide
+once, or a barely-used replica would weigh as much as a busy one."""
 
 from __future__ import annotations
 from types import SimpleNamespace as NS

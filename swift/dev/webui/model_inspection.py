@@ -1,9 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Weightless model-structure and trainable-parameter inspection.
-
-The engine behind the webui structure panel; ``swift.dev.webui.inspection`` adds the stdio
-protocol. No training path imports this module.
-"""
 from __future__ import annotations
 import copy
 import hashlib
@@ -141,9 +136,8 @@ class _ConfigInfo:
     tags: List[str]
 
 
-#: Multimodal partition per family, mirroring ``ModelArch`` in ``loader/*.py`` (cross-checked by
-#: ``test_config_arch_matches_loader_arch``); copied rather than resolved so config mode imports
-#: no training stack. A family absent here renders as a plain LLM; the meta view is authoritative.
+#: Multimodal partition per family, mirroring ``ModelArch`` in ``loader/*.py``; copied so config
+#: mode imports no training stack. An absent family renders as a plain LLM (meta view authoritative).
 _CONFIG_ARCH: Tuple[Tuple[Tuple[str, ...], Dict[str, List[str]]], ...] = (
     (('qwen3vl', ), {
         'language_model': ['model.language_model', 'lm_head'],

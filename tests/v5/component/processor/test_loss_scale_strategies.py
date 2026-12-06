@@ -1,17 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""S18g — loss_scale strategy semantics: base strategies, overrides, family splits (L1).
-
-The loss_scale subsystem decides which rendered parts contribute to the loss. The BASE strategies
-(``default`` = assistant responses only, ``last_round`` = the last response only, ``all`` =
-everything) are pinned on a 2-round conversation; a message's own ``loss`` field overrides the
-strategy (loss=0 masks that response); and the agent families (qwen keeps think+answer whole at 1.0;
-react splits into thought at 1.0 / action at 2.0) are pinned with their literal split outputs.
-
-The existing processor tests only carry loss_scale as a field -- no strategy-truth tests existed.
-
-Maps to ut_plan S18-36..39.
-"""
 import pytest
 
 from swift.dev.template.loss_scale.base import ContextType
@@ -35,7 +22,7 @@ def _scales(strategy, messages=MSGS):
 
 
 class TestBaseStrategies:
-    """S18-36/39: the three ALL_BASE_STRATEGY semantics on a 2-round conversation."""
+    """The three ALL_BASE_STRATEGY semantics on a 2-round conversation."""
 
     def test_default_trains_responses_only(self):
         assert _scales('default') == [0.0, 1.0, 0.0, 1.0]
@@ -47,7 +34,7 @@ class TestBaseStrategies:
         assert _scales('all') == [1.0, 1.0, 1.0, 1.0]
 
     def test_base_strategy_is_binary(self):
-        """S18-36: the base strategies emit 0/1 weights carried in labels (-100 masks), so no
+        """The base strategies emit 0/1 weights carried in labels (-100 masks), so no
         per-token loss_scale field is needed."""
         assert get_loss_scale('default').is_binary is True
 
@@ -68,10 +55,10 @@ class TestMessageOverride:
 
 
 class TestFamilyStrategies:
-    """S18-37/38: the registered agent families and their context splits."""
+    """The registered agent families and their context splits."""
 
     def test_registered_families_all_resolve(self):
-        """S18-38: every key in loss_scale_map resolves to a distinct LossScale subclass; the three
+        """Every key in loss_scale_map resolves to a distinct LossScale subclass; the three
         base strategy names are NOT map keys (they parameterize the base class)."""
         assert set(loss_scale_map) == {'agentflan', 'alpha_umi', 'base', 'hermes',
                                        'ignore_empty_think', 'qwen', 'react'}
@@ -95,7 +82,7 @@ class TestFamilyStrategies:
         assert weights == [1.0, 2.0, 2.0]
 
     def test_qwen_is_not_binary(self):
-        """S18-36: qwen may emit fractional weights, so is_binary is not True (a per-token
+        """qwen may emit fractional weights, so is_binary is not True (a per-token
         loss_scale field is emitted instead of label masking)."""
         assert get_loss_scale('qwen').is_binary is not True
 

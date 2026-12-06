@@ -14,9 +14,8 @@ class InferConfig(Config):
     """
 
     # === Engine ===
-    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler subclass/plugin source, 'no' (none), or
-    # 'openai': the chat-completions API of an already-served model (needs --infer_url; --model is
-    # then only the served name, and no local model, tokenizer or template is loaded).
+    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler source, 'no', or 'openai' (chat API of
+    # an already-served model: needs --infer_url; --model is only the served name, nothing loads locally).
     sampler: Any = 'transformers'
     #: OpenAI-compatible base_url for sampler='openai' (e.g. http://127.0.0.1:8100/v1); no local engine
     #: is built and --model is only the served name: the server answers and applies its own template.
@@ -25,11 +24,8 @@ class InferConfig(Config):
     infer_api_key: Optional[str] = None
     # Requests batched into one engine call; transformers backend only (vLLM/SGLang self-batch).
     max_batch_size: int = 1
-    #: GPUs each sampler worker sees. 1 (default) is pure data parallel -- one worker per card, the
-    #: historical layout. >1 shards ONE worker across that many cards (dp = cards // this), so a
-    #: transformers engine with ``device_map='auto'`` splits a model too large for one card across
-    #: the worker's cards instead of offloading experts to meta (which breaks peft's lazy LoRA
-    #: parametrization on the first forward). Opt-in; vLLM/SGLang keep their own tensor-parallel knob.
+    #: GPUs each sampler worker sees. 1 (default) = one worker per card; >1 shards ONE worker across
+    #: that many cards (dp = cards // this), letting device_map='auto' split an oversized model.
     sampler_gpus_per_worker: int = 1
 
     # === Dataset ===
@@ -68,10 +64,8 @@ class InferConfig(Config):
 
     # === Synthesis: reward knobs ===
     reward_threshold: Optional[float] = None  # candidates scoring at/below this are dropped
-    # (prm_threshold is gone as a field: v4's spelling is a LEGACY_ALIASES rename of
-    # reward_threshold, rewritten at argv level -- an API caller using the old name now gets an
-    # explicit TypeError instead of a silently dead knob.)
-    # Drop the whole prompt when this fraction of its candidates already score above threshold.
+    # Drop the whole prompt when this fraction of its candidates already score above threshold
+    # (the old prm_threshold spelling is a LEGACY_ALIASES rename of reward_threshold).
     easy_query_threshold: Optional[float] = None
     # Min-max normalise each prompt's scores before ranking/thresholding (relative, not absolute).
     normalize_rewards: bool = False

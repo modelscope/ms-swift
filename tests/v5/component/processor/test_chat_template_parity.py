@@ -1,39 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Every registered template, checked against the tokenizer's own ``apply_chat_template``.
+"""Every registered template, checked token-for-token against the tokenizer's own apply_chat_template.
 
-``apply_chat_template`` is the reference because it is the model author's jinja, shipped in
-``tokenizer_config.json``: if dev's template renders a different prompt string then inference in any
-other runtime sees different text than training did, and no loss curve will show it.
-
-The check is a case matrix rather than a single conversation. Each case exercises one shape the
-official jinja itself defines the rendering for:
-
-- plain string content and OpenAI content-parts content (the parts form is what multimodal
-  families require, and what the ``mm_*`` cases pin down),
-- single and multi turn, with and without a system message,
-- inference (``add_generation_prompt=True``) and training (full conversation, final eos),
-- tool calls with dict and with string ``arguments`` (both appear in real data),
-- a tool response followed by a user message and consecutive user messages -- the sequences the
-  OpenAI format allows and the official jinjas render as separate turns.
-
-Messages are handed to dev in the same shape the official template accepted (plain string or
-content parts), so both sides see identical input. A case the official jinja cannot render at all
-(e.g. string tool arguments on a template whose jinja requires a dict) is skipped with that reason:
-without a reference there is nothing to compare against. The tool-description layer (what dev's
-agent template injects into the system prompt when ``tools`` are passed) is deliberately not part
-of this matrix: it is training-time prompt content chosen per family, not the message-structure
-contract the matrix guards.
-
-Skipping is per template+case and always carries the reason: no registered model, an unfetchable
-tokenizer, no shipped chat template, or an official render failure on the case's input. A dev-side
-error is never a skip -- it is the failure this test exists to catch. The one exception is the
-decision family (``swift/dev/template/families/decision.py``): its input is a record of questions and
-options, not a dialogue, so a chat sample is the wrong probe for it. Those templates are skipped
-here with that reason and checked by ``test_decision_templates_refuse_a_dialogue_sample`` instead.
-
-Token ids rather than decoded text: ``decode`` is not the inverse of ``encode`` for sentencepiece
-tokenizers -- it reinserts word-piece boundaries as spaces (``assistant`` came back as
-``ass istant``), which reads like a template defect and is not one.
+Compare token ids, not decoded text (sentencepiece decode is not the inverse of encode); a dev-side
+error is a failure, never a skip. Decision families read records, not dialogues, and are checked by
+test_decision_templates_refuse_a_dialogue_sample instead.
 """
 
 import pytest
@@ -295,9 +265,8 @@ _TASK_ORACLES = {
     "yufeng_xguard": _yufeng_xguard_task_cases,
 }
 
-#: template -> repository used to load the tokenizer/processor instead of the representative.
-#: gme-Qwen2-VL's remote code pins transformers<4.52, so its processor cannot load in this env; it is
-#: a Qwen2-VL checkpoint and shares that tokenizer byte for byte, which is all the format check needs.
+#: template -> substitute repository for loading the tokenizer/processor: gme-Qwen2-VL's remote code
+#: pins transformers<4.52, but it shares the Qwen2-VL tokenizer byte for byte.
 _PROCESSOR_SUBSTITUTE = {"qwen2_gme": "Qwen/Qwen2-VL-2B-Instruct"}
 
 
@@ -519,20 +488,17 @@ def _decision_template_names():
 
 def _decision_refusal_match(template):
     """Each decision family's own refusal text: most name the missing extra_kwargs fields;
-    H2O (8fa7187dc) names the empty `questions` list it read out of them. Branching on the
-    template keeps a generic `questions` mention from satisfying H2O's pin."""
+    H2O names the empty `questions` list it read out of them. Branching on the template keeps a
+    generic `questions` mention from satisfying H2O's pin."""
     return r"H2O expects exactly one question" if template == "h2o" else r"extra_kwargs"
 
 
 def test_decision_templates_refuse_a_dialogue_sample():
     """A decision template reads a record, not a chat: it must say so instead of guessing.
 
-    Every decision family consumes ``question_ids`` / ``kinds`` / ``questions`` /
-    ``options`` / ``criteria``, written into ``extra_kwargs`` by its dataset preprocessor. A
-    dialogue sample carries none of them, so the template has to fail loudly and name the missing
-    field: rendering a per-option record out of chat turns would train the decision head on
-    nonsense while the dialogue matrix stayed quiet about it. Reverse check: teach any of these
-    templates to render a plain dialogue sample and this test goes red.
+    Every decision family consumes ``question_ids`` / ``kinds`` / ``questions`` / ``options`` /
+    ``criteria`` from ``extra_kwargs``; a dialogue sample carries none of them, so the template must
+    fail loudly and name the missing field.
     """
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
@@ -564,13 +530,10 @@ class TemplateSurvey:
     def candidates() -> dict:
         """template name -> every model id registered against it, in registration order.
 
-        The registry is keyed by model_type, so walk it once and collect the model ids per
-        template. The first entry is the representative; the rest are fallbacks for the matrix:
-        a family's first registered checkpoint may be a Base repo that ships no chat jinja at
-        all (gemma4, glm4_5, mistral_2512), while an instruct sibling registered against the
-        SAME template ships the family's official jinja. Comparing against that sibling is the
-        same oracle, not a weaker one -- without it the whole family silently escapes assertion.
-        Templates with no registered model cannot be checked this way and are left out.
+        The first entry is the representative; the rest are fallbacks: a family's first registered
+        checkpoint may be a Base repo with no chat jinja while an instruct sibling registered against
+        the SAME template ships the family's official jinja. Templates with no registered model are
+        left out.
         """
         from swift.dev.model.loader import MODEL_MAPPING as DEV_MODEL_MAPPING
         from swift.model.register import MODEL_MAPPING
@@ -670,11 +633,9 @@ def _attempt_candidate(template, candidate):
 def _is_synthetic_template(template) -> bool:
     """True for templates registered with ``EmptyTemplateMeta`` (bare ``{{QUERY}}``, no chat turns).
 
-    Such a template (``dummy``, ``emu3_gen``) has no official chat-jinja oracle by design: its
-    registered "siblings" are unrelated backbones (ModernBERT, gte-Qwen2, ...), so the sibling
-    fallback must not pair it with some other model's chatml jinja -- that comparison is
-    apples-to-oranges, not coverage. These keep their first candidate only (skipped if it ships
-    no jinja, exactly as before the fallback existed).
+    Such a template has no official chat-jinja oracle: its registered "siblings" are unrelated
+    backbones, so the sibling fallback must not pair it with another model's jinja; it keeps its
+    first candidate only (skipped if that ships no jinja).
     """
     from swift.dev.template.families.utils import EmptyTemplateMeta
     from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
@@ -788,10 +749,8 @@ def _matrix_report(templates, case_specs):
     return failures, skips
 
 
-#: PR-tier core: one representative per mainstream rendering mechanism (qwen text+hermes tools,
-#: qwen VL parts, llama3 header tools, glm4 tools, deepseek, gemma no-system merge, a task-oracle
-#: embedding family). Names are pinned deliberately; the rot guard below fails loudly if a family
-#: is renamed, and NEW families still enter the daily full matrix automatically via REPRESENTATIVES.
+#: PR-tier core: one representative per mainstream rendering mechanism; names are pinned (the rot
+#: guard below fails loudly on rename), and new families enter the daily full matrix automatically.
 _CORE_FAMILIES = ("qwen3_5", "qwen2_5_vl", "llama3_2", "glm4", "deepseek_v3_1", "gemma3_text", "qwen3_emb")
 #: The shapes that carry the most rendering risk: generation suffix, multi-turn, system handling,
 #: tool calls in both argument forms, and the content-parts multimodal path.
@@ -836,16 +795,9 @@ _WIRE_TOKEN_FAMILIES = ("mistral_2501", "pixtral")
 
 @pytest.mark.parametrize("template", _WIRE_TOKEN_FAMILIES)
 def test_wire_tokens_reach_the_instance_and_are_emitted_once(template):
-    """A declared wire token is emitted as its id exactly once, wherever the piece appears.
-
-    Kills three ways the declaration silently stops working (F25-R1, all three were live at once):
-    an unannotated override in a dataclass is not a field, so the instance keeps the base default
-    (empty); the wired branch of ``_concat_context_list`` fell through and appended the text after
-    the id; the round separator / response suffix bypassed the wiring altogether.
-    Reverse: drop the annotation on ``Mistral3TemplateMeta.wire_tokens`` -> the first assert is red;
-    remove the ``continue`` -> the ``_concat_context_list`` assert is red; revert ``_wire`` on the
-    separator -> the last assert is red.
-    """
+    """A declared wire token is emitted as its id exactly once, wherever the piece appears: the
+    dataclass field annotation must reach the instance, ``_concat_context_list`` must not append the
+    text after the id, and the round separator / response suffix must go through the wiring too."""
     from swift.dev.template.base import ContextType
 
     dev_template, tokenizer, _, skip_reason = _setup_template(template)

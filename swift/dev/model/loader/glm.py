@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the GLM / GLM-4 / GLM-4V families, from ``swift/model/models/glm.py``.
-
-Only the transformers-native GLM-4-era models are migrated here. Legacy packed several chat formats
-into one ``model_type`` via per-``ModelGroup`` ``template`` overrides; dev has one ``template`` per
-loader, so each format becomes its own thin subclass with ``architectures=[]`` (a *template variant*
-that must never win reverse-lookup -- only the base family owns the HF class name). The invented
-variant ids follow the template name (matching the llama convention): ``glm4_z1_rumination``,
-``glm4_7``, ``glm5_1``, ``glm5_2``, ``glm4_5v``.
-
-Every legacy GLM-4V loader carried ``patch_get_input_embeddings(model.visual, 'patch_embed')``;
-PATCH_INVENTORY.md marks that obsolete, so it is dropped and the vision loaders are plain.
-
-Not migrated here (bucket C, see MODEL_MIGRATION.md): ``chatglm2``/``chatglm3`` + ``codegeex4``
-(same remote-code ``ChatGLMModel`` as ``chatglm4`` below, but pinned ``transformers<4.42`` -- dead on
-5.5), and ``cogvlm``/``cogagent_*``/``cogvlm2`` (remote-code, ``transformers<4.42``, borrowed vicuna
-tokenizer).
-"""
-
 from __future__ import annotations
 
 from .base import ModelArch, ModelLoader, register_model
@@ -200,14 +182,14 @@ class GlmOcrLoader(Glm4vLoader):
 class GlmEdgeVLoader(ModelLoader):
     model_type = "glm_edge_v"
     model_cls = "transformers:AutoModelForCausalLM"
-    processor_cls = "transformers:AutoImageProcessor"  # legacy forced AutoImageProcessor as the processor
+    processor_cls = "transformers:AutoImageProcessor"
     architectures = ["GlmForCausalLM"]
     template = "glm_edge_v"
     requires = ["transformers>=4.46"]
     tags = ["vision"]
     is_multimodal = True
-    # 'glm-edge-4b-chat' is also listed under `glm_edge` (a legacy duplication); id-match resolves it
-    # to whichever registers first (glm_edge, the text family) -- ported faithfully.
+    # 'glm-edge-4b-chat' is also listed under `glm_edge`; id-match resolves it to whichever
+    # registers first (glm_edge, the text family).
     models = ["ZhipuAI/glm-edge-v-2b", "ZhipuAI/glm-edge-4b-chat"]
 
     @property
@@ -217,18 +199,8 @@ class GlmEdgeVLoader(ModelLoader):
 
 @register_model
 class CogVLM2VideoLoader(ModelLoader):
-    """CogVLM2-Video: remote-code ``CogVLMVideoForCausalLM`` (absent from transformers 5.5), loaded via
-    ``AutoModelForCausalLM`` + the ``trust_remote_code`` flag.
-
-    Legacy's ``CogVLM2Loader`` body is *entirely* obsolete on dev: it ran
-    ``patch_output_to_input_device`` over every vision MLP / post-attention layernorm and hand-moved the
-    ``boi``/``eoi`` parameters onto the projector's device -- all of it working around HF ``device_map``
-    sharding, which dev does not use (twinkle owns placement; see PATCH_INVENTORY.md). With those
-    dropped this becomes a plain declarative loader.
-
-    Only ``cogvlm2_video`` migrates: its ``transformers>=4.42`` is a floor, whereas the image-only
-    ``cogvlm``/``cogvlm2``/``cogagent_*`` siblings pin ``transformers<4.42`` (dead on 5.5).
-    """
+    """CogVLM2-Video: remote-code ``CogVLMVideoForCausalLM`` (absent from transformers 5.5), loaded
+    via ``AutoModelForCausalLM`` + trust_remote_code."""
 
     model_type = "cogvlm2_video"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -242,7 +214,7 @@ class CogVLM2VideoLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.cogvlm`: no aligner partition declared.
+        # No aligner partition declared.
         return ModelArch(language_model="model.layers", vision_tower="model.vision")
 
 
@@ -252,23 +224,10 @@ class CogVLM2VideoLoader(ModelLoader):
 class _ChatGLMLoader(ModelLoader):
     """Shared base for the remote-code ``ChatGLMModel`` checkpoints (glm-4-9b era).
 
-    The one legacy behaviour worth keeping is the ``_pad`` signature fix: these checkpoints ship an
-    old tokenizer whose ``_pad`` predates transformers' ``padding_side`` argument, so a caller passing
-    ``padding_side=None`` (which transformers itself now does) raises ``TypeError``. The wrapper drops
-    that key only when the underlying ``_pad`` cannot accept it. It patches the tokenizer *class*
-    because that is where ``_pad`` lives, and is idempotent via the ``_origin_pad`` marker.
-
-    Dropped from legacy:
-      * the global ``CrossEntropyLoss.forward`` override that moved ``target`` onto the inputs' device
-        -- a cross-device workaround for HF ``device_map`` sharding, which dev does not use (twinkle
-        owns placement, so labels and logits already share a device). Patching a *torch* class
-        globally for one model family is exactly the kind of blast radius PATCH_INVENTORY rules out.
-      * ``quantization_config.llm_int8_skip_modules = ['output_layer']`` -- QLoRA is not wired through
-        dev's loader path (build_model never receives a quantization config).
-      * the dynamic-class tokenizer surgery (fetch the class from ``auto_map``, set ``_auto_class``,
-        ``remove_property``): the g7 ``trust_remote_code`` flag already routes ``AutoTokenizer``
-        through the checkpoint's ``auto_map``. Only re-add pieces of it if a specific checkpoint is
-        observed to fail.
+    These checkpoints ship an old tokenizer whose ``_pad`` predates transformers' ``padding_side``
+    argument, so passing ``padding_side=None`` raises ``TypeError``. The wrapper drops that key only
+    when the underlying ``_pad`` cannot accept it; it patches the tokenizer *class* (where ``_pad``
+    lives) and is idempotent via the ``_origin_pad`` marker.
     """
 
     model_cls = "transformers:AutoModelForCausalLM"
@@ -278,7 +237,7 @@ class _ChatGLMLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.chatglm`: the head is `transformer.output_layer`, not `lm_head`.
+        # The head is `transformer.output_layer`, not `lm_head`.
         return ModelArch(language_model=["transformer.encoder"], lm_head="transformer.output_layer")
 
     def process_tokenizer(self, tokenizer):
@@ -301,13 +260,9 @@ class _ChatGLMLoader(ModelLoader):
 
 @register_model
 class ChatGLM4Loader(_ChatGLMLoader):
-    """glm-4-9b (the pre-GLM-4-0414 remote-code line). Legacy's extra step: some of these checkpoints
-    list the chat control tokens in ``tokenizer.special_tokens`` but never register them, so
-    ``<|user|>`` tokenizes into several pieces -- detected and repaired by adding them.
-
-    Legacy split this family into two groups purely for bookkeeping (glm-4-9b* and LongWriter-glm4-9b);
-    both speak the ``chatglm4`` template, so they are one loader here.
-    """
+    """glm-4-9b (the pre-GLM-4-0414 remote-code line). Some checkpoints list the chat control tokens
+    in ``tokenizer.special_tokens`` but never register them, so ``<|user|>`` tokenizes into several
+    pieces -- detected and repaired by adding them."""
 
     model_type = "chatglm4"
     template = "chatglm4"
@@ -329,20 +284,13 @@ class ChatGLM4Loader(_ChatGLMLoader):
 
 @register_model
 class ChatGLM4VLoader(_ChatGLMLoader):
-    """glm-4v-9b / cogagent-9b: the vision half of the same remote-code ``ChatGLMModel`` class, hence a
-    declared ``architectures`` (a *task/modality* difference, not a template variant -- reverse-lookup
+    """glm-4v-9b / cogagent-9b: the vision half of the remote-code ``ChatGLMModel`` class, hence a
+    declared ``architectures`` (a modality difference, not a template variant -- reverse-lookup
     returns chatglm4 and chatglm4v together and the caller disambiguates by id).
 
-    ``build_processor`` keeps the ``image_size=1120`` default legacy wrote into ``init_kwargs``; the
-    checkpoint's own preprocessor config omits it and the template relies on it.
-
-    Legacy's ``get_model`` body was purely HF ``device_map`` work (``patch_output_to_input_device`` on
-    every vision MLP / layernorm once >=4 GPUs per process, plus hand-moving ``boi``/``eoi`` onto the
-    projector's device); obsolete on dev and dropped, same call as ``CogVLM2VideoLoader`` above.
-
-    Only the ``cogagent-9b-20241220`` group's ``transformers>=4.42`` is a plain floor; the
-    ``glm-4v-9b`` group additionally pins ``<4.45``, which is dead on 5.5 -- the id stays registered
-    (id matching still resolves it) but it will fail the version check, exactly as legacy would.
+    ``build_processor`` sets ``image_size=1120``: the checkpoint's own preprocessor config omits it
+    and the template relies on it. The ``glm-4v-9b`` checkpoints pin ``transformers<4.45`` and will
+    fail the version check on 5.5; the id stays registered so id matching still resolves it.
     """
 
     model_type = "chatglm4v"

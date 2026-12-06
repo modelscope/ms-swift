@@ -1,20 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Packing must survive the WHOLE InputProcessor pipeline, not just the dataset split.
-
-Why this file exists: packing is a three-stage relay -- PackingDataset decides which samples share
-a sequence, the InputProcessor flattens + concatenates them into one variable-length sequence, and
-the model isolates attention via cu_seqlens. Each stage looked fine in isolation, yet packing was
-broken end to end (a packed item is a list[dict], which the processor never flattened -> AttributeError;
-and the position_ids that make packing detectable were injected for the megatron framework only).
-
-The pre-existing tests only covered _pack's construction (mocked) and the unpack helpers in
-isolation, so nothing ever pushed real packed data through the processor -- which is exactly why the
-bug survived. These tests do that, and assert the packed LAYOUT (multiple 0-resets in position_ids
-+ correct cu_seqlens), because packing's failure mode is silently-wrong numerics rather than a crash:
-without the reset form, flash-attn treats the concatenation as ONE sequence and attention leaks
-across samples while loss still looks reasonable.
-"""
+"""Packing must survive the whole InputProcessor pipeline: a packed item is a list[dict] that gets
+flattened, and per-row 0-based position_ids yield the multiple-0-reset form that cu_seqlens and
+flash-attn sample isolation depend on."""
 
 from __future__ import annotations
 from types import SimpleNamespace
@@ -27,7 +14,7 @@ from swift.dev.template.families.gemma import DiffusionGemmaTemplate, Gemma4Temp
 
 
 def _packed_batch():
-    """One packed item = list of rows, exactly what PackingDataset.__getitem__ yields (packing.py:130).
+    """One packed item = list of rows, exactly what PackingDataset.__getitem__ yields.
 
     Two rows of length 3 and 2; identity_collate passes the list through, so the processor receives
     [[row, row]] (a batch of one packed group).
@@ -47,14 +34,9 @@ def _processor(framework: str) -> InputProcessor:
 @pytest.mark.parametrize("framework", ["transformers", "megatron"])
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_packed_batch_flattened_and_position_ids_reset(framework):
-    """A packed list[list[dict]] must flatten and get per-row position_ids on BOTH backends.
-
-    Flattening mirrors legacy Template.data_collator (template/base.py:1668-1669). The per-row
-    position_ids are the producer of the packed layout: each row gets range(len(input_ids)), so the
-    later concatenation yields the multiple-0-reset form. Legacy's packing_row is backend-agnostic,
-    so a transformers-only or megatron-only injection would leave the other backend's packed batch
-    without position_ids -- and flash-attn would then attend across sample boundaries silently.
-    """
+    """A packed list[list[dict]] must flatten and get per-row position_ids on BOTH backends: each row
+    gets range(len(input_ids)), so concatenation yields the multiple-0-reset form; a backend-only
+    injection would let flash-attn attend across sample boundaries silently."""
     prepared = _processor(framework).prepare_inputs(_packed_batch())
 
     # flattened: one packed group of 2 rows -> 2 features (not 1 list, not a crash)
@@ -66,15 +48,9 @@ def test_packed_batch_flattened_and_position_ids_reset(framework):
 
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_packed_collate_produces_packed_position_ids_and_cu_seqlens():
-    """End-to-end: the collated micro batch must be detectable as packed, with right cu_seqlens.
-
-    This is the load-bearing assertion. After prepare_inputs + collate_fn under padding_free,
-    twinkle's _collate_macro_batch concatenates the rows, so position_ids [0,1,2] + [0,1] become
-    [0,1,2,0,1]. That reset pattern is what _is_packed_position_ids detects and what
-    _get_packed_seq_params turns into cu_seqlens=[0,3,5] (sequence boundaries) -- the signal that
-    keeps attention inside each original sample. If flattening or the position_ids injection
-    regresses, position_ids degrades to a single monotonic run and this assertion fails.
-    """
+    """End-to-end: after prepare_inputs + collate_fn under padding_free, position_ids [0,1,2]+[0,1]
+    become [0,1,2,0,1]; that reset pattern is what _is_packed_position_ids detects and
+    _get_packed_seq_params turns into cu_seqlens=[0,3,5], keeping attention inside each sample."""
     processor = _processor("transformers")
     collated = processor.collate_fn(processor.prepare_inputs(_packed_batch()))
     batch = collated[0]
@@ -136,28 +112,19 @@ def test_bookkeeping_fields_dropped_and_model_inputs_passed_through():
 
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_align_routed_experts_uses_padded_length_not_stale_cache():
-    """routed_experts must be aligned to the POST-pad_cp sequence length.
+    """routed_experts must be aligned to the POST-pad_cp sequence length: pad_cp extends
+    input_ids/labels to a multiple of 2*cp_size but does NOT pad routed_experts, so it must run
+    before align_routed_experts.
 
-    twinkle's pipeline runs pad_cp before align_routed_experts (processor/base.py:71-83) because
-    pad_cp extends input_ids/labels to a multiple of 2*cp_size but does NOT pad routed_experts.
-    With the old order routed_experts stayed short and silently misaligned with the tokens.
-
-    The `length` below is deliberately stale: dev's prepare_inputs drops it as bookkeeping, and
-    twinkle's align_routed_experts derives the target from input_ids anyway -- so neither path can
-    align against a pre-pad value. Both defences are load-bearing and this asserts the outcome.
+    The `length` below is deliberately stale: prepare_inputs drops it as bookkeeping and
+    align_routed_experts derives the target from input_ids anyway.
     """
     import twinkle
     from twinkle import DeviceMesh
 
     seq, layers, topk, cp = 5, 2, 4, 2  # 5 is not a multiple of 2*cp=4 -> pad_cp extends to 8
-    # A REAL mesh, and twinkle initialized, are both required for the mesh to survive construction:
-    # InputProcessor is @remote_class-decorated, and that wrapper does two different things to the
-    # argument depending on global state. With no device group it strips every DeviceMesh from the
-    # kwargs; with a device group but an argument that is not a DeviceMesh instance (a duck-typed
-    # SimpleNamespace, as this test used to pass) it REPLACES it with twinkle's global default mesh.
-    # Either way pad_cp then sees cp_world_size 1 or no mesh at all, silently becomes a no-op, and the
-    # failure surfaces as an unpadded length rather than as anything about the mesh -- so assert the
-    # object identity too.
+    # A REAL DeviceMesh and twinkle.initialize are required: the @remote_class wrapper strips or
+    # replaces non-DeviceMesh arguments, silently no-oping pad_cp -- so assert object identity too.
     twinkle.initialize(mode="local")
     mesh = DeviceMesh.from_sizes(world_size=cp, cp_size=cp)
     processor = InputProcessor(device_mesh=mesh, framework="megatron", padding_free=True)
@@ -187,19 +154,9 @@ def test_align_routed_experts_uses_padded_length_not_stale_cache():
 
 
 def test_packing_derives_padding_free():
-    """packing=True must DERIVE padding_free=True, not fail -- legacy sets it for the user.
-
-    Legacy does `if self.packing: self.padding_free = True` (arguments/sft_args.py:186-189), so
-    `--packing true` on its own is the normal usage and existing scripts never pass padding_free.
-    The derivation is what makes packing actually pack: without padding_free the rows are
-    pad-collated and packing silently does nothing.
-
-    Scope of who this protects (measured, not assumed): scripts coming through the legacy CLI are
-    ALREADY safe either way -- SftArguments.__post_init__ sets padding_free=True upstream and
-    args_to_configs carries it into TemplateConfig, so a fail-fast rule would not have hit them.
-    The derivation matters for the dev-native CLI and for code constructing Configs directly, where
-    no god-class __post_init__ back-fills the coupled field.
-    """
+    """packing=True must DERIVE padding_free=True, not fail: `--packing true` on its own is normal
+    usage, and without padding_free the rows are pad-collated and packing silently does nothing.
+    The derivation matters for the dev-native CLI and code constructing Configs directly."""
     from swift.dev.config import (
         CheckpointConfig,
         DatasetConfig,
@@ -255,11 +212,8 @@ class _StubTemplate:
         # auto (None): text -> eager, multimodal -> lazy (avoids encoding all media twice)
         (False, {}, "eager"),
         (True, {}, "lazy"),
-        # DESIGN INVARIANT (not ordinary cases): auto must back off to eager for every feature a
-        # cross-config rule inspects. That is what keeps validate_configs a pure function of the
-        # Configs -- it can assume auto never produces a rule-violating value, so it only has to
-        # reject EXPLICIT opt-ins. Deleting any of these `not ...` guards from _encode_mode would
-        # silently break that assumption; these three rows go red first.
+        # DESIGN INVARIANT: auto must back off to eager for every feature a cross-config rule inspects,
+        # so validate_configs can assume auto never produces a rule-violating value (only explicit opt-ins).
         (True, {"group_by_length": True}, "eager"),
         (True, {"packing": True}, "eager"),
         (True, {"cached_dataset": ["c"]}, "eager"),
@@ -314,11 +268,8 @@ def test_explicit_lazy_tokenize_with_streaming_raises():
         _validate(dataset_config)
 
 
-# --- defect124: embedding contrastive groups must survive megatron micro-batching -------------
-# prepare_inputs flattens an embedding group (anchor+positive+negatives) into flat per-sequence
-# rows carrying a scalar anchor mask (1.0 on the anchor). The megatron scheduler then micro-batches
-# those flat rows; splitting mid-group orphans anchors/negatives and InfoNCE's nonzero(labels) parse
-# builds ragged groups that index past the doc bank. micro_batch_size must count GROUPS here.
+# Embedding contrastive groups must survive megatron micro-batching: splitting mid-group orphans
+# anchors/negatives, so micro_batch_size must count GROUPS, not flat sequences.
 
 
 def _emb_row(ids, anchor):

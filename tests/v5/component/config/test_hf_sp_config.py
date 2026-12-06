@@ -2,15 +2,10 @@
 
 """Ulysses sequence parallelism (TemplateConfig.sequence_parallel_size) on the HF backend.
 
-Why these guards exist. The knob was accepted by the config and forwarded to the template
-(builders/template.py) long before any training-path consumer existed: an sp>1 run SILENTLY trained
-with SP=1. Now that run_sft wires a real mesh (build_dp_mesh), validate_configs must reject
-every combination where the mesh would be meaningless or the twinkle SP strategy would crash at the
-first forward -- failing at validation in milliseconds instead of after the weights load.
-
-Nothing here touches an accelerator. The guard matrix is a pure function of the Configs and needs no
-process group (the rejections all fire before the divisibility check); the accepted case and the mesh
-math need world_size>=2, so they run under torchrun with a gloo (CPU) group via the hf_sp_mesh runner.
+validate_configs must reject every combination where the mesh would be meaningless or the
+twinkle SP strategy would crash at first forward -- an accepted-but-unwired sp>1 silently
+trains with SP=1. The guard matrix needs no process group; the accepted case and the mesh math
+need world_size>=2 and run under torchrun with a gloo (CPU) group via the hf_sp_mesh runner.
 """
 
 from __future__ import annotations
@@ -22,9 +17,8 @@ import pytest
 
 from ..._runners import Runners
 
-# Local copies of the feature-suite launcher helpers: this file must not import from a suite
-# that arrives later in the plan. Port bases are pid-seeded so two concurrent invocations of
-# this file cannot join each other's rendezvous (kept below the ephemeral range).
+# Port bases are pid-seeded so two concurrent invocations of this file cannot join each
+# other's rendezvous (kept below the ephemeral range).
 _PORT_BASE = 20000 + (os.getpid() % 500) * 20
 
 
@@ -107,9 +101,8 @@ def test_sp_with_unwired_rl_type_is_rejected(rl_type):
 
 
 def test_sp_with_ppo_is_accepted_because_the_critic_uses_its_own_mesh():
-    """PPO no longer refuses SP: the critic forwards the whole batch through its own mesh and the
-    per-sample values line up with the policy's by sample order, whatever either data_world_size is.
-    Pinned as accepted so re-adding the refusal is a visible decision, not a silent one."""
+    """PPO accepts SP: the critic forwards the whole batch through its own mesh and per-sample
+    values line up with the policy's by sample order; pinned as accepted."""
     _validate(
         rl_type="ppo",
         **{
@@ -171,8 +164,8 @@ def test_wired_rl_fsdp_sp_is_accepted(rl_type):
 
 
 def test_rft_fsdp_sp_is_accepted_because_they_are_two_mesh_dimensions():
-    """FSDP and Ulysses compose as fsdp_size x ulysses_size (build_dp_mesh); rft builds that same
-    mesh, so the former refusal was stale."""
+    """FSDP and Ulysses compose as fsdp_size x ulysses_size (build_dp_mesh); rft builds that
+    same mesh."""
     _validate(rl_type="rft", **{
         "template_config.sequence_parallel_size": 2,
         "distributed_config.mode": "ray",

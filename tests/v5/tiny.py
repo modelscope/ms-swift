@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Offline stand-ins for a real checkpoint and a real dataset.
-
-Tests that *run* training (as opposed to inspecting a config) used to each download a real
-0.5B checkpoint. That makes the suite depend on the hub being up, on ~1 GB of cache per model, and
-on a warm-up that dwarfs the thing under test. Everything here is built locally instead: a 4-layer
-model with random weights is enough to prove that a code path is *wired*, which is what feature and
-capability tests assert. Numerical claims still need real weights -- see ``feature/sft/test_alignment.py``.
-
-Nothing here imports ``swift.dev``: legacy swift's tests want the same two stand-ins and have no
-``ModelLoader`` registry to build a model through, so this module stays on the plain transformers path
-and the dev-only way of building a *family's own* architecture lives next door in ``tiny_loader.py``,
-reaching :meth:`TinyModel.build` as its ``builder`` argument.
-"""
+"""Offline checkpoint/dataset stand-ins on the plain transformers path: nothing here imports
+``swift.dev``; the dev-only family-loader builder lives in ``tiny_loader.py``."""
 import importlib
 import math
 from pathlib import Path
@@ -19,39 +8,24 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 import json
 
-#: How the model itself gets constructed. A builder receives the snapshot directory holding a real
-#: checkpoint's config/tokenizer files and the size fields to force on it, and returns a fresh,
-#: randomly-initialised model. Everything else -- which tokenizer, which sizes, where the result is
-#: written -- stays with :meth:`TinyModel.build`.
+#: A builder receives the snapshot directory (config/tokenizer files) plus the size fields to force,
+#: and returns a fresh, randomly-initialised model.
 Builder = Callable[[str, Dict[str, Any]], Any]
 
 
 class TinyModel:
-    """Build a 4-layer randomly-initialised model and save it as an ordinary model directory.
+    """Build a 4-layer randomly-initialised model with a REAL tokenizer (vocab ~151k, hence tied
+    bf16 weights and tiny dims); head counts stay divisible by 2 so tp=2 / cp=2 can shard them.
 
-    The tokenizer is a *real* one, so templates render real chat markup and ``apply_chat_template``
-    stays a meaningful reference. That keeps ``vocab_size`` at ~151k, and the embedding then
-    dominates the parameter count -- which is why the dimensions below are as small as they are and
-    why weights are tied and stored in bf16. Measured on Qwen2:
-
-        hidden=256, untied, fp32 -> 80.0M params, 320 MB
-        hidden=128, tied,   bf16 -> 39.4M params,  79 MB   <- these settings
-
-    ``num_attention_heads`` and ``num_key_value_heads`` stay divisible by 2 so a tp=2 / cp=2 run on
-    a two-GPU slot can shard them.
-
-    Weights are randomly initialised, NOT left uninitialised: ``no_init_weights()`` hands back
-    whatever was in the allocated memory, which measured non-finite and drove the first loss to nan.
-    Letting ``from_config`` run the real initialiser is both correct and faster -- 1.45s versus
-    3.74s -- and lands the first loss on ``ln(vocab_size)``, which is what ``initial_loss`` asserts.
+    Weights must be randomly initialised, not left uninitialised: ``no_init_weights()`` yields
+    non-finite memory; the real initialiser lands the first loss on ``ln(vocab_size)``.
     """
 
     LAYERS = 4
     TOKENIZER = 'Qwen/Qwen2.5-0.5B-Instruct'
     CONFIG_CLS = 'transformers.Qwen2Config'
-    #: Every dense architecture is ambiguous in the registry (``Qwen2ForCausalLM`` matches both
-    #: ``qwen2`` and ``qwen2_gte``; ``LlamaForCausalLM`` matches four), and a locally built directory
-    #: has no hub id to disambiguate it -- so callers must always pass model_type explicitly.
+    #: Dense architectures are ambiguous in the registry and a locally built directory has no hub
+    #: id to disambiguate it -- callers must always pass model_type explicitly.
     MODEL_TYPE = 'qwen2'
     TEMPLATE = 'qwen2_5'
     DIMS = {
@@ -65,13 +39,8 @@ class TinyModel:
 
     @staticmethod
     def tokenizer_dir(model_id: Optional[str] = None) -> str:
-        """Snapshot only the tokenizer/config files -- never the weights.
-
-        A LOCAL directory passes through untouched: a box that already holds
-        the snapshot (the modelscope cache) must not depend on the hub being
-        reachable -- a hub outage would otherwise fail the build at the
-        revision check even with every needed file on disk.
-        """
+        """Snapshot only the tokenizer/config files, never the weights; a LOCAL directory passes
+        through untouched so a cached box never depends on the hub being reachable."""
         from modelscope import snapshot_download
         resolved = model_id or TinyModel.TOKENIZER
         import os
@@ -80,32 +49,25 @@ class TinyModel:
             return resolved
         return snapshot_download(
             resolved,
-            # '*.tiktoken' covers the tiktoken BPE vocab files shipped by QWen-style remote
-            # tokenizers (qwen.tiktoken, emu3.tiktoken, hy.tiktoken); without them the remote
-            # code receives vocab_file=None and dies with "expected str ... not NoneType".
+            # '*.tiktoken' covers tiktoken BPE vocab files shipped by QWen-style remote tokenizers;
+            # without them the remote code receives vocab_file=None and dies.
             allow_patterns=['*.json', '*.txt', '*.jinja', '*.model', '*.py', '*.tiktoken'],
         )
 
     @staticmethod
     def transformers_builder(config_cls: Optional[str] = None) -> Builder:
-        """The default builder: instantiate a config class directly, then ``from_config`` it.
+        """The default builder: instantiate a config class (dotted path), then ``from_config`` it.
 
-        ``config_cls`` is a dotted path (``transformers.Qwen3MoeConfig``) so a model table can name an
-        architecture declaratively. Deliberately depends on nothing but transformers -- legacy swift
-        wants the same tiny checkpoint and has no :class:`~swift.dev.model.loader.ModelLoader`
-        registry to build it through, so the default path must stay free of dev-only concepts. The
-        snapshot directory is unused here: the architecture is built from scratch rather than read off
-        the real checkpoint (which is what the loader-backed builder in ``tiny_loader.py`` does).
+        Depends on nothing but transformers; the snapshot directory is unused (the loader-backed
+        builder in ``tiny_loader.py`` reads the real checkpoint instead).
         """
 
         def _build(snapshot_dir: str, dims: Dict[str, Any]):
             from transformers import AutoModelForCausalLM
             module, _, name = (config_cls or TinyModel.CONFIG_CLS).rpartition('.')
             config = getattr(importlib.import_module(module), name)(**dims)
-            # transformers 5.x folds rope_theta into config.rope_parameters and drops the flat
-            # attribute, but from_config's random-init path still reads config.rope_theta. Mirror it
-            # back so the initialiser finds it on every transformers version (setattr sticks; the
-            # ctor kwarg is migrated away and does not).
+            # transformers 5.x folds rope_theta into config.rope_parameters; from_config's random
+            # init still reads config.rope_theta, so mirror it back (setattr sticks, the kwarg doesn't).
             if getattr(config, 'rope_theta', None) is None:
                 rope_parameters = getattr(config, 'rope_parameters', None) or {}
                 config.rope_theta = rope_parameters.get('rope_theta', 10000.0)
@@ -122,11 +84,8 @@ class TinyModel:
               **overrides) -> str:
         """Write a loadable model directory to ``dest`` and return its path.
 
-        ``overrides`` go straight into the config, which is how a MoE row shrinks ``num_experts`` or
-        an MTP row adds its own knobs. ``config_cls`` selects the architecture for the default
-        builder; pass ``builder`` instead to construct the model some other way -- dev's own model
-        tables hand in ``tiny_loader.loader_builder(model_type)``, which inherits the registered
-        family loader so a row names a family rather than restating its transformers classes.
+        ``overrides`` go straight into the config; ``config_cls`` selects the default builder's
+        architecture, or pass ``builder`` (e.g. ``tiny_loader.loader_builder(model_type)``) instead.
         """
         import torch
         from transformers import AutoTokenizer
@@ -150,12 +109,8 @@ class TinyModel:
 
     @staticmethod
     def initial_loss(model_dir: Union[str, Path]) -> float:
-        """The loss a randomly-initialised model must start near: ``ln(vocab_size)``.
-
-        Any real training path that reports a first loss far from this is not reading the labels it
-        thinks it is -- a shifted, masked or double-normalised loss shows up here immediately, which
-        a plain "is it finite" check would miss.
-        """
+        """The loss a randomly-initialised model must start near: ``ln(vocab_size)``; a first loss
+        far from it means shifted, masked or double-normalised labels."""
         with (Path(model_dir) / 'config.json').open() as f:
             return math.log(json.load(f)['vocab_size'])
 
@@ -219,11 +174,8 @@ class TinyData:
 
     @staticmethod
     def embedding(path: Union[str, Path], n: int = 8) -> str:
-        """embedding: ``positive_messages`` / ``negative_messages`` are lists OF message lists.
-
-        Shape copied from a registered loader (``StsbPreprocessor``): each entry is its own
-        conversation holding a single user turn, not a user/assistant pair.
-        """
+        """embedding: ``positive_messages`` / ``negative_messages`` are lists OF message lists, each
+        entry its own conversation holding a single user turn (shape copied from a registered loader)."""
         rows = [{
             'messages': [{
                 'role': 'user',

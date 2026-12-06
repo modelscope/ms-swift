@@ -1,21 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-04 (L2): smoke-run the train/task-head-group v5 examples (seq_cls / reranker / embedding).
-
-The plan row's per-family sub-lists (bert / qwen2_5 / multi_label / regression / the eight
-reranker variants / qwen3-embedding / gme ...) are LEGACY scripts (no ``USE_SWIFT_V5`` flag,
-``--tuner_type`` old syntax, ``--eval_steps`` the offline path no longer takes) kept for docs
-coordination; the v5 entries under ``examples/train/{seq_cls,reranker,embedding}/`` are exactly
-one ``train.sh`` each, and they are what this file smokes.
-
-Dataset substitution: the scripts' hub datasets become the repo's own tiny self-contained
-corpora (``examples/train/data/{seq_cls,reranker,embedding}.jsonl``, 8 rows each) so the smoke
-stays offline; every other flag is verbatim.
-"""
 import pytest
 
 from tests.v5.feature.examples.conftest import MODEL_INSTRUCT, assert_smoke
 
-EXAMPLES_DATA = __import__('pathlib').Path(__file__).parents[4] / 'examples' / 'v5' / 'train' / 'data'  # 1a1d516e7
+EXAMPLES_DATA = __import__('pathlib').Path(__file__).parents[4] / 'examples' / 'v5' / 'train' / 'data'
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
@@ -90,9 +78,8 @@ def test_reranker_example_smokes(tmp_path):
 
 
 def test_embedding_example_smokes(tmp_path):
-    """examples/train/embedding/train.sh: ``--task_type embedding`` with infonce on LoRA; the
-    script pins ``--attn_impl flash_attention_2`` (the cuDNN SDPA bf16 backward NaN workaround)
-    and so does this smoke, verbatim."""
+    """``--task_type embedding`` with infonce on LoRA; keeps the script's ``--attn_impl
+    flash_attention_2`` (the cuDNN SDPA bf16 backward NaN workaround) verbatim."""
     out_dir = str(tmp_path / 'embedding_out')
     _run([
         '--model', MODEL_INSTRUCT,

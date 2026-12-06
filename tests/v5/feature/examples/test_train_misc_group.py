@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-07 (L2): smoke-run the train/misc-group v5 examples (streaming / cached_dataset).
-
-The plan row's other members (multimodal rlhf dpo/kto/gkd, on_policy_distillation) live under
-``examples/rl/`` and belong to S16-08; ``custom/`` belongs to S16-17. The two scripts this file
-smokes are the ones under ``examples/train/``:
-
-- ``streaming/train.sh``: ``--streaming true`` + shuffle buffer + delete truncation, verbatim
-  (the streaming SFT chain itself is pinned by S3-65; this test pins the example's flag surface
-  through ``sft_main``).
-- ``cached_dataset/train.sh``: the TWO-STAGE chain exactly as written -- stage 1 ``swift export
-  --to_cached_dataset`` builds a token cache from the raw jsonl, stage 2 ``swift sft
-  --cached_dataset`` trains from it (with the eval cadence reading the cached val split). Both
-  stages run through their real CLI mains.
-"""
 import pytest
 
 from tests.v5.feature.examples.conftest import MODEL_INSTRUCT, assert_smoke
@@ -56,10 +42,8 @@ def test_streaming_example_smokes(tmp_path, sft_rows):
 
 
 def test_cached_dataset_example_smokes(tmp_path, sft_rows):
-    """examples/train/cached_dataset/train.sh: stage 1 builds the token cache (``swift export
-    --to_cached_dataset``), stage 2 trains from it (``swift sft --cached_dataset``) with the eval
-    cadence reading the cached val split. The split ratio widens from the script's 0.02 (over
-    2000 hub rows) to 0.25 so the 16-row smoke actually holds a val split."""
+    """Two-stage chain: ``swift export --to_cached_dataset`` builds the token cache, ``swift sft
+    --cached_dataset`` trains from it; the split widens to 0.25 so the 16-row smoke holds a val split."""
     cache_dir = str(tmp_path / 'self_cognition_cached')
     from swift.dev.cli.export import export_main
     export_main([

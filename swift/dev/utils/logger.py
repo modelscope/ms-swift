@@ -1,12 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""dev's own logger, copied from ``swift.utils.logger`` so the dev stack is self-contained.
-
-One deliberate difference from legacy: the logger is named ``swift.dev`` rather than ``swift``.
-In a dev run legacy ``swift.utils.logger`` is still imported (for the handful of complex utils
-dev keeps on legacy) and it attaches a ``StreamHandler`` to the global ``swift`` logger. If dev
-attached to that same logger too, every record would be emitted twice. A distinct name with
-``propagate=False`` keeps dev's handler off the shared ``swift`` logger entirely.
-"""
+"""Dev logger, named ``swift.dev`` with propagate=False so records are not also emitted by legacy's ``swift`` logger."""
 import importlib.util
 import logging
 import os
@@ -17,14 +10,10 @@ from typing import Optional
 
 
 class _LateBoundStreamHandler(logging.StreamHandler):
-    """Resolve ``sys.stderr`` at EMIT time instead of pinning it at construction.
+    """Resolve ``sys.stderr`` at emit time instead of pinning it at construction.
 
-    A plain ``StreamHandler()`` captures the import-time ``sys.stderr`` object. Under fd-level
-    capture (pytest ``capfd``) the fixture redirects fd 2 to a tmpfile AFTER import, but the
-    pinned handler keeps writing into the old stream object, so the record never reaches the
-    fixture -- e.g. the ``twinkle initialized with DeviceGroups`` line vanishes from
-    ``capfd.readouterr()`` even though it shows in the report's global capture. Binding live
-    makes any consumer's stderr redirection (capfd/capsys, ray worker forwarding) see the log.
+    A plain StreamHandler pins the import-time stderr object and misses later fd-level redirection
+    (pytest capfd/capsys, ray worker forwarding); binding live keeps those consumers seeing the log.
     """
 
     @property
@@ -39,9 +28,8 @@ class _LateBoundStreamHandler(logging.StreamHandler):
 
 # Avoid circular reference
 def _get_local_rank() -> int:
-    # Logging is configured while this module is imported, so a blank or non-numeric LOCAL_RANK
-    # (e.g. `LOCAL_RANK=` left in a launcher script or a Dockerfile) must fall back to the unset
-    # default instead of raising, otherwise importing swift.utils fails.
+    # A blank or non-numeric LOCAL_RANK must fall back to the unset default instead of raising,
+    # otherwise importing this module during logging setup fails.
     try:
         return int(os.getenv('LOCAL_RANK', -1))
     except ValueError:
@@ -98,9 +86,8 @@ def get_logger(log_file: Optional[str] = None, log_level: Optional[int] = None, 
         file_mode: Specifies the mode to open the file, if filename is
             specified (if filemode is unspecified, it defaults to 'w').
     """
-    # Read the env flags lazily: importing ``swift.dev.utils.env`` at module scope would execute the
-    # heavy ``swift.dev.utils`` package ``__init__`` (torch / hub) and break this leaf module's
-    # stdlib-only load contract.
+    # Read env flags lazily: a module-scope import of swift.dev.utils.env would run the heavy
+    # package __init__ (torch / hub) and break this leaf module's stdlib-only load contract.
     from swift.dev.utils.env import log_level as _env_log_level, log_only_master
 
     if log_level is None:
@@ -113,13 +100,8 @@ def get_logger(log_file: Optional[str] = None, log_level: Optional[int] = None, 
         add_file_handler_if_needed(logger, log_file, file_mode, log_level)
         return logger
 
-    # handle duplicate logs to the console
-    # Starting in 1.8.0, PyTorch DDP attaches a StreamHandler <stderr> (NOTSET)
-    # to the root logger. As logger.propagate is True by default, this root
-    # level handler causes logging messages from rank>0 processes to
-    # unexpectedly show up on the console, creating much unwanted clutter.
-    # To fix this issue, we set the root logger's StreamHandler, if any, to log
-    # at the ERROR level.
+    # Silence root StreamHandlers (e.g. the one PyTorch DDP attaches) to ERROR so rank>0
+    # records do not clutter the console through propagation.
     for handler in logger.root.handlers:
         if type(handler) is logging.StreamHandler:
             handler.setLevel(logging.ERROR)

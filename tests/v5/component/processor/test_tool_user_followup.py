@@ -149,10 +149,8 @@ def test_qwen_literal_placeholders_and_structured_calls():
     native = copy.deepcopy(structured)
     native['messages'][1] = {'role': 'tool_call', 'content': call}
     native['messages'][2]['role'] = 'tool_response'
-    # preserve_trajectory (twinkle 012aff34 "统一完整 Trajectory 返回与共享模板契约", adopted via the
-    # template-inheritance refactor) keeps the source messages verbatim, so the OpenAI tool_calls form
-    # and the native tool_call/tool_response form each preserve their own messages. The encoding itself
-    # must still be identical: compare every field except messages (position_ids is a tensor).
+    # preserve_trajectory keeps source messages verbatim, so both tool-call forms preserve their own
+    # messages but must encode identically; compare every field except messages (position_ids is a tensor).
     import torch
     enc_structured = template.encode(structured)
     enc_native = template.encode(native)
@@ -168,11 +166,8 @@ def test_qwen_literal_placeholders_and_structured_calls():
 
 
 def test_placeholder_literals_in_a_user_turn_survive_verbatim():
-    """A user's text is payload: the engine may substitute slots in its prompt blocks, never inside it.
-
-    Substituting one slot at a time rescans what the previous slot injected, so a literal '{{RESPONSE}}'
-    would be rewritten by the response it just carried in -- data corruption the jinja never does.
-    """
+    """User text is payload: slot substitution must never rewrite literals inside it (substituting one
+    slot at a time would rescan injected content and corrupt a literal '{{RESPONSE}}')."""
     tokenizer = _make_tokenizer()
     template = get_template(tokenizer, template_type='qwen3_5')
     template.set_mode('train')
@@ -265,13 +260,8 @@ def test_glm_tool_followup_matches_the_shipped_jinja(kind, strategy, users):
 
 @pytest.mark.parametrize('users', [0, 2])
 def test_glm4_5_tool_followup_keeps_one_turn_opener(users):
-    """GLM-4.5 ships no chat template, so its own documented layout is what this pins.
-
-    The marker accounting is the failure surface: a doubled assistant opener is what a tool round
-    renders when the block carries its own opener and the turn adds another, and a tool response
-    without the observation marker is the other side of the same merge. With no follow-up the
-    response continues straight after the tool block, which is the other opener path.
-    """
+    """GLM-4.5 ships no chat template, so this pins its documented layout: one assistant opener per
+    turn (never doubled) and one observation marker before the tool response."""
     processor = _shipped('glm4_5')
     tokenizer = getattr(processor, 'tokenizer', processor)
     encoded = _dev_encode(processor, 'glm4_5', _glm_data(users))

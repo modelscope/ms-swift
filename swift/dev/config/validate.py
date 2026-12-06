@@ -182,11 +182,9 @@ def _check_dynamic_batching(train_config: "TrainConfig", rl_config: Optional["RL
 
 
 def _check_micro_batch_order(train_config: "TrainConfig", rl_config: Optional["RLConfig"], is_megatron: bool) -> None:
-    """``micro_batch_order`` is validated whatever ``dynamic_batching`` is, and a non-default value is
-    refused unless the run really forwards it to the model: only the shared policy recipe's planned
-    micro-batches carry it (``recipe.batching.micro_batch_config_from``), and only on the HF/Unsloth
-    backend (Megatron splits fixed-stride micro-batches and never reads the order). Elsewhere the value
-    was validated and then silently dropped."""
+    """``micro_batch_order`` is validated whatever ``dynamic_batching`` is; a non-default value is
+    refused unless the run forwards it to the model: only the shared policy recipe's planned
+    micro-batches carry it, and only on the HF/Unsloth backend."""
     if train_config.micro_batch_order not in ("none", "descending", "ends_small"):
         raise ValueError("micro_batch_order must be none, descending or ends_small.")
     if train_config.micro_batch_order == "none":
@@ -235,9 +233,8 @@ def _check_remote_mode(
 ) -> None:
     """mode='remote' preconditions: a server to talk to, and a path the client port covers.
 
-    The remote mode drives a twinkle-server through twinkle_client, so everything that assumes
-    local processes (torchrun ranks, DeviceMesh, in-process engines) is off the table; refuse
-    loudly instead of letting the build fail somewhere deep with an unrelated error.
+    Everything that assumes local processes (torchrun ranks, DeviceMesh, in-process engines) is
+    refused loudly instead of failing deep in the build.
     """
     if distributed_config.mode != "remote":
         return
@@ -261,14 +258,8 @@ def _check_remote_mode(
             "--mode remote requires --server_base_url (the twinkle-server gateway root; "
             "twinkle_client appends '/api/v1' itself)."
         )
-    # twinkle_client unconditionally appends '/api/v1' to the base (unless it already ends with
-    # it), so the gateway must be deployed with --route_prefix /api/v1 and the base URL carries
-    # no path. Anything else (/v1, a doubled /v1/api/v1, ...) answers every request with 404.
-    # Exception: the public twinkle namespace gateways (webui's default endpoint) are served
-    # UNDER a path prefix — https://www.modelscope.cn/twinkle (+ .ai mirror) already routes
-    # <prefix>/api/v1/* to the gateway, so client's appended /api/v1 lands correctly. A bare
-    # base without the prefix would 404 there. Keep rejecting any other path: those are
-    # almost always a mis-pasted full API root and would double up to /<path>/api/v1.
+    # twinkle_client appends '/api/v1' to the base, so the gateway base URL carries no path --
+    # except the public twinkle namespace gateways served under a prefix (modelscope.cn/twinkle, .ai).
     from urllib.parse import urlparse
 
     _parsed_base = urlparse(distributed_config.server_base_url)
@@ -283,9 +274,8 @@ def _check_remote_mode(
         )
     if rl_config is not None:
         _check_remote_rl(rl_config, rollout_config, checkpoint_config)
-    # A served auxiliary (reference / teacher / reward) is ANOTHER handle on the server, which owns
-    # its layout: build_ref_model ignores the spec under remote, and the reward builder would turn
-    # the frozen model into a LOCAL ray actor. Either way the knob does not do what it says.
+    # A served auxiliary (reference/teacher/reward) is another server handle owning its layout;
+    # the local parallel-spec knob does not do what it says under remote.
     auxiliary_layouts = [
         (f"rl_config.{name}", getattr(rl_config, name, None))
         # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
@@ -300,11 +290,10 @@ def _check_remote_mode(
             "under --mode remote, or run mode=ray."
         )
     # A frozen (adapter-less) scalar reward model cannot score through the served forward path:
-    # the client's forward_only needs a training handle the frozen build never creates (P8).
+    # the client's forward_only needs a training handle the frozen build never creates.
     _check_remote_frozen_reward(reward_config)
-    # backend under remote names the SERVER-side model app's engine (hf or megatron): both are
-    # legal, because configure_optimizer's two branches are already descriptions that cross HTTP
-    # ('AdamW' for the transformers app, 'MegatronOptimizer' + its kwargs for the megatron one).
+    # backend under remote names the SERVER-side model app's engine (hf or megatron): both legal,
+    # configure_optimizer's branches are descriptions that cross HTTP.
     if has_adapter(tuner_config) and tuner_config.tuner != "lora":
         raise ValueError(
             f"--mode remote does not support tuner={tuner_config.tuner!r}: the server-side "
@@ -323,9 +312,8 @@ def _check_remote_mode(
                 "Use a plain init remotely."
             )
     if has_adapter(tuner_config) and tuner_config.tuner == "lora":
-        # The freeze_llm/vit/aligner partitioning steers the LOCAL all-linear expansion against the
-        # in-process module graph; the remote LoraConfig carries none of it, so an explicit freeze
-        # would be silently dropped.
+        # freeze_llm/vit/aligner steer the LOCAL all-linear expansion against the in-process module
+        # graph; the remote LoraConfig carries none of it, so an explicit freeze would be dropped.
         changed = set(_changed_fields(tuner_config))
         dropped = {"freeze_llm", "freeze_vit", "freeze_aligner"}.intersection(changed)
         if dropped:
@@ -376,21 +364,13 @@ def _check_remote_mode(
 
 
 def _check_remote_frozen_reward(reward_config: Optional["RewardConfig"]) -> None:
-    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote (P8 / H10(e)).
+    """Refuse a served frozen (adapter-less) SCALAR reward model under mode=remote.
 
-    The runtime crash condition is ``RewardSpec.kind == 'scalar'`` AND ``dist.mode == 'remote'``
-    AND ``not spec.adapter``: builder/reward.py::_build_frozen_reward_model only calls
-    ``add_adapter_to_model`` when the spec carries an adapter, so an adapter-less frozen RM is a
-    remote handle with NO training, and ``RewardModel.score`` -> ``forward_only`` dies in the
-    client (twinkle_client multi_lora_transformers._training_values: "Create this training with
-    add_adapter_to_model on this object before using it.") because twinkle's ForwardOnlyRequest
-    inherits TrainingRequest's REQUIRED training_id/adapter_name. The scalar half of
-    reward/scorer.py::resolve_reward_model is read through ``family_task_type``: the slot's explicit
-    ``{channel}_task_type`` wins, else the registry family chain (a pinned scalar head, or
-    ``is_reward`` -> seq_cls) -- no checkpoint IO. Rule-only channels, the
-    sampler-reuse judge (no model id), API judges and generative judges never reach forward_only;
-    an id whose head only the checkpoint config knows is undecidable at config time and stays
-    accepted (the handle-less-forward protocol change is a separate feature).
+    An adapter-less frozen RM is a remote handle with NO training, and ``RewardModel.score`` ->
+    ``forward_only`` requires a training handle, so it dies in the client. Scalar-ness is read
+    through the slot's explicit ``{channel}_task_type`` or the registry family chain (no checkpoint
+    IO); rule-only channels, sampler-reuse/API/generative judges never reach forward_only, and an
+    id whose head only the checkpoint config knows stays accepted.
     """
     if reward_config is None:
         return
@@ -436,18 +416,12 @@ def _check_remote_rl(
     rollout_config: Optional["RolloutConfig"],
     checkpoint_config: Optional["CheckpointConfig"] = None,
 ) -> None:
-    """mode='remote' + RL: the coverage of the client object sources, refused gap by gap.
+    """mode='remote' + RL: refuse only what lives in the LOCAL actor fabric with no client port.
 
-    Every recipe algorithm runs remotely with the SAME loop code: the policy, the critic, the
-    frozen reference / teacher / reward models are each a twinkle_client model handle (the
-    multi-tenant server hosts as many served models as the run needs), the rollout rides the
-    HTTPSampler face over the served engine, and the weight channel is the save -> adapter_uri
-    hand-off. Refused here is only what genuinely lives in the LOCAL actor fabric with no client
-    port: the colocate / elastic devices, the delta weight transports, the R2 recording
-    workflow, the sampling-replay engine, and the EMA reference sync. R3 transports the
-    sampler-exported routing through the protocol for replay on the served model. The multi-turn
-    rollout / tools / harness need no refusal: the rollout, its sandbox env and the driver all
-    run in-process in this client, sampling each turn through the HTTPSampler face.
+    Every algorithm runs remotely with the same loop code (client model handles, HTTPSampler
+    rollout, save -> adapter_uri weight hand-off). Refused: colocate/elastic devices, delta weight
+    transports, the recording workflow, the sampling-replay engine, and the EMA reference sync.
+    Multi-turn rollout/tools/harness run in-process in the client and need no refusal.
     """
     from .process import normalize_advantage_estimator
 
@@ -470,18 +444,16 @@ def _check_remote_rl(
         and checkpoint_config is not None
         and checkpoint_config.resume_from_checkpoint
     ):
-        # PPO's two-model save nests the critic at <policy-ckpt>/value_model locally; remotely the
-        # critic checkpoint lives in its OWN server-side training run, and no protocol channel links
-        # the two, so a remote PPO resume cannot find the step-aligned critic.
+        # PPO's critic checkpoint lives in its OWN server-side training run remotely; no protocol
+        # channel links it to the policy checkpoint, so a remote PPO resume cannot find the critic.
         raise ValueError(
             "--mode remote does not support PPO resume yet: the critic checkpoint sits in its own "
             "server-side training run and no policy->value checkpoint association crosses the "
             "protocol. Restart the remote run, or resume with mode=ray."
         )
     if rl_config.sync_ref_model:
-        # The EMA pair streams the policy's weights into the reference through a checkpoint-engine
-        # channel; remotely the policy and the reference are separate served models, so the sync
-        # would have to ride a server-side path that does not exist yet.
+        # The EMA pair streams policy weights into the reference through a checkpoint-engine channel;
+        # remotely they are separate served models and no server-side sync path exists yet.
         raise ValueError(
             "--mode remote does not support --sync_ref_model (the EMA policy->reference weight stream "
             "is a checkpoint-engine channel between local actors). Drop it, or run mode=ray."
@@ -536,8 +508,7 @@ def _check_megatron_runtime_configs(
     if megatron_config.manual_gc_steps < 0:
         raise ValueError("manual_gc_steps must be >= 0.")
     # use_cpu_initialization is owned, not configured: the mcore-bridge backend always builds on CPU
-    # and moves shards in create_model (its bridge pops the forwarded copy and forces True), and the
-    # megatron-bridge path never reads it -- an explicit setting is dead on both.
+    # and forces True; the megatron-bridge path never reads it -- an explicit setting is dead on both.
     if "use_cpu_initialization" in _changed_fields(megatron_config):
         raise ValueError(
             "use_cpu_initialization is owned by the megatron backends (mcore-bridge always builds on "
@@ -572,9 +543,8 @@ def _check_rl_advanced(
             "session reward plus the terminal checks column -- into the reward fold; 0.0 keeps them "
             f"recorded but out of training), got {reward_config.env_reward_weight}."
         )
-    # The env-family rewards exist only with the sandbox env (they are that session's reward and the
-    # dataset's terminal checks run inside it). Refused here rather than by the estimator mid-training,
-    # where it used to fail the whole batch.
+    # The env-family rewards exist only with the sandbox env (session reward + terminal checks run
+    # inside it); refused here rather than mid-training.
     if reward_config is not None and reward_config.env_reward_weight != 1.0 and not _env_channel(rollout_config):
         raise ValueError(
             f"env_reward_weight={reward_config.env_reward_weight} is read only with the sandbox env "
@@ -800,17 +770,10 @@ def _check_weight_sync_backend(rollout_config: Optional["RolloutConfig"], rl_con
 def _check_weight_sync_deepspeed(distributed_config: "DistributedConfig", rl_config: Optional["RLConfig"]) -> None:
     """Reject checkpoint-engine weight sync on the DeepSpeed tier it cannot serve correctly.
 
-    CPU offload (zero2_offload / zero3_offload): the fp32 master lives on the CPU and the bf16
-    parameters are written back from it with a non-blocking copy, so a sync that reads the model's
-    parameters can read values that do not yet reflect the update that just finished. The same tier
-    also fails to reproduce a run bitwise when resumed from a checkpoint taken after five or more
-    updates, while non-offload ZeRO-2 and FSDP2 reproduce it exactly; that divergence is inside
-    DeepSpeed's cpu_offload branch, not in this stack.
-
-    Non-offload ZeRO-3 used to fail here too -- ``merge_adapter`` read an empty local LoRA shard
-    because nothing had gathered the partitioned parameters -- so the refusal was removed once the
-    sync started gathering them first (``TransformersModel._get_weight_generator`` ->
-    ``strategy.params_for_read``). Its end-to-end fidelity is verified separately.
+    CPU offload (zero2_offload / zero3_offload): the bf16 parameters are written back from the CPU
+    fp32 master with a non-blocking copy, so a sync can read values that do not yet reflect the
+    finished update; the same tier also fails bitwise resume reproduction (inside DeepSpeed's
+    cpu_offload branch). Non-offload ZeRO-3 is allowed: the sync gathers partitioned parameters first.
     """
     from swift.dev.utils.utils import deepspeed_cpu_offload
 
@@ -1120,8 +1083,7 @@ def _check_rollout_tools(rollout_config: Optional["RolloutConfig"], rl_config: O
         if getattr(rollout_config, name) < 1:
             raise ValueError(f"{name} must be >= 1, got {getattr(rollout_config, name)}.")
     # Multi-turn rollout is assembled by the shared MultiTurnRollout/StreamingDriver mechanism, which
-    # GRPO and PPO both build (PPO's GAE recurses continuously over the longer multi-turn sequence and
-    # its cross-turn mask reuses the same turn_spans/loss_scale). Sampling (rl_config is None, TUI) exempt.
+    # GRPO and PPO both build. Sampling (rl_config is None, TUI) exempt.
     if rollout_config.max_turns is not None and rl_config is not None and rl_config.rl_type not in POLICY_RL_TYPES:
         raise ValueError(
             f"multi-turn rollout (max_turns) is supported by the policy recipes "
@@ -1179,10 +1141,8 @@ def validate_infer_config(infer_config: Optional["InferConfig"]) -> None:
     from swift.dev.utils.storage import is_remote_url
 
     if is_remote_url(infer_config.result_path):
-        # The incremental writers append + resume against .tmp/.resume/.final beside the real
-        # output; a staging-upload lease cannot express that, so an object-store result_path
-        # would silently create a bogus local `oss:` tree. Refuse until a remote store
-        # writer exists; point at a local path (upload afterwards) instead.
+        # Incremental writers append/resume against .tmp/.resume/.final beside the real output; an
+        # object-store result_path cannot express that -- use a local path and upload afterwards.
         raise ValueError(
             "--result_path does not support oss:// / s3:// yet: the infer output is appended "
             "and resumed in place, which object storage cannot host. Write to a local path "
@@ -1594,10 +1554,10 @@ def _check_segments(
 ) -> None:
     """Reject collected-segment combinations the loop cannot honour (no silently dead knob).
 
-    ``segment_policy='collect'`` delivers one episode as several training rows; the PRM segment
-    accounting is episode-level and is not re-mapped onto those rows, and the discount only has
-    rows to act on under collect. The uniform-broadcast warning notes the sequence-mean loss
-    default weights a multi-row episode by its row count (CompactionRL's token-level ablation).
+    ``segment_policy='collect'`` delivers one episode as several training rows; PRM segment
+    accounting is episode-level and not re-mapped onto rows, and the discount only acts under
+    collect. The uniform-broadcast warning notes the sequence-mean loss weights a multi-row
+    episode by its row count.
     """
     if rollout_config is None:
         return
@@ -1737,13 +1697,10 @@ def _check_distillation(cfg: "RLConfig", model_config: Optional["ModelConfig"] =
 def _check_mopd_teacher(cfg: "RLConfig", model_config: Optional["ModelConfig"]) -> None:
     """MOPD's teacher contradictions, at validate time instead of after the actors are built.
 
-    Two cases: (1) the single teacher IS the policy (the self-distillation derivation that reuses the
-    policy actor with its adapter disabled) -- MOPD distils from K separate domain teachers, so the
-    configuration is contradictory no matter when it is caught; (2) an explicitly stated
-    ``teacher_model_type`` that differs from the policy family -- the teacher forward assumes the
-    policy-side batch layout (a packed 4D attention mask from a VL policy crashes a dense teacher),
-    so a heterogeneous teacher is not supported yet. An unset ``teacher_model_type`` inherits the
-    policy family (the same-family contract), which stays valid.
+    (1) the single teacher IS the policy -- MOPD distils from K separate domain teachers, so this
+    is contradictory; (2) an explicit ``teacher_model_type`` differing from the policy family --
+    the teacher forward assumes the policy-side batch layout, so a heterogeneous teacher is not
+    supported. An unset ``teacher_model_type`` inherits the policy family and stays valid.
     """
     self_teacher = getattr(cfg, "_teacher_use_disable_adapter", False) or (
         cfg.teacher_model
@@ -1908,9 +1865,9 @@ def _check_param_groups(tuner_config: Optional["TunerConfig"]) -> None:
 def _check_trainable_tokens_head(tuner_config: Optional["TunerConfig"], model_config: "ModelConfig") -> None:
     """tuner=trainable_tokens builds no adapter, so a fresh seq_cls/reranker head has no save lane.
 
-    The head rides LoRA's modules_to_save on the lora path; trainable_tokens trains raw embedding
-    slices and the checkpoint format has no slot for the classification head, so the reloaded model
-    would score with a random head. Refuse the combination until the head-save closes.
+    The head rides LoRA's modules_to_save; trainable_tokens trains raw embedding slices and the
+    checkpoint format has no slot for the head, so the reloaded model would score with a random
+    head. Refuse the combination.
     """
     if not has_adapter(tuner_config) or tuner_config.tuner != "trainable_tokens":
         return
@@ -1925,7 +1882,7 @@ def _check_trainable_tokens_head(tuner_config: Optional["TunerConfig"], model_co
 def _check_muon(train_config: "TrainConfig", distributed_config: "DistributedConfig", is_megatron: bool) -> None:
     """Reject muon pairings that Megatron itself refuses, or that would train something else.
 
-    Break from legacy: raises on the distributed optimizer instead of silently turning it off.
+    Raises on the distributed optimizer instead of silently turning it off.
     """
     if not is_megatron:
         # Point a Megatron `optimizer='muon'` mistake at the transformers spelling instead of letting
@@ -2014,11 +1971,8 @@ def _check_unsloth_strategy(
         from swift.dev.builder.adapter import is_base_modifying_init
 
         if is_base_modifying_init(tuner_config.init_weights):
-            # A base-modifying LoRA init (pissa/olora/lora-ga/loftq...) needs the initial-adapter snapshot
-            # plus a post-training conversion against it. UnslothModel injects LoRA its own way (not a
-            # peft PeftModel), so TransformersModel.save_initial_adapter's isinstance guard returns False
-            # and the snapshot would be silently MISSING -- the conversion would only explode later, at
-            # merge time, for lack of initial_model. Fail here instead.
+            # A base-modifying LoRA init (pissa/olora/lora-ga/loftq...) needs the initial-adapter
+            # snapshot; unsloth injects LoRA its own way so the snapshot would be missing -- fail here.
             raise NotImplementedError(
                 f'backend="unsloth" does not support base-modifying LoRA init ({tuner_config.init_weights!r}): '
                 "the initial-adapter snapshot that the post-training conversion folds against is not "
@@ -2030,15 +1984,9 @@ def _check_unsloth_strategy(
 def _check_unsloth_eval(train_config: "TrainConfig", distributed_config: "DistributedConfig") -> None:
     """Refuse in-training evaluation on backend='unsloth' until the upstream recompute bug is fixed.
 
-    Under a multi-rank run unsloth's gradient checkpointing uses torch's NON-reentrant checkpoint
-    (unsloth/models/vision.py: ``use_reentrant = not is_distributed()``), which requires the backward
-    recompute to save exactly the tensors the forward saved. An eval forward between training steps
-    leaves unsloth's patched decoder layers saving a different count on the recompute, so the first
-    post-eval backward aborts with ``torch.utils.checkpoint.CheckpointError`` and every later forward
-    fails with DDP "Expected to have finished reduction" -- with the loss silently degrading to 0
-    in between, because the worker-side exception never reaches the driver. Upstream bug family:
-    unslothai/unsloth#14063; reproduced on unsloth 2026.11.2 with Qwen3.5-4B, multi-rank DDP and
-    eval_on_start (single-rank runs take the reentrant path and are not verified either way).
+    Under multi-rank runs unsloth uses non-reentrant checkpointing; an eval forward between training
+    steps changes the saved-tensor count on recompute, so the first post-eval backward aborts and
+    later forwards fail with DDP reduction errors.
     """
     if distributed_config.backend != "unsloth":
         return
@@ -2128,9 +2076,8 @@ def _check_megatron_fsdp(distributed_config: "DistributedConfig", is_megatron: b
     """
     if not distributed_config.use_megatron_fsdp:
         if is_megatron and distributed_config.data_parallel_sharding_strategy != "no_shard":
-            # mcore reads this field only in distributed/fsdp/mcore_fsdp_adapter.py; the plain DDP
-            # wrapper stores it and ignores it, so the run replicates parameters while the config
-            # names a ZeRO level. Loud, not fatal: it is also the shipped default.
+            # mcore reads this field only in its FSDP adapter; the plain DDP wrapper ignores it, so
+            # the run replicates parameters while the config names a ZeRO level. Loud, not fatal.
             logger.warning(
                 "DistributedConfig.data_parallel_sharding_strategy=%r has no effect without "
                 "use_megatron_fsdp=True: megatron only honours it in the Megatron-FSDP wrapper, so "
@@ -2156,8 +2103,7 @@ def _check_megatron_fsdp(distributed_config: "DistributedConfig", is_megatron: b
         )
 
     # Megatron-FSDP with context parallelism is NOT refused here: megatron asserts that pairing only
-    # for hybrid CP (training/arguments.py), so an ordinary CP run stays legal. The e2e gate is
-    # gap_20261129/QUEUE.md N1; a failure under cp > 1 is a bug to fix, not a refusal to restore.
+    # for hybrid CP, so an ordinary CP run stays legal; a failure under cp > 1 is a bug to fix.
 
     model_parallel = max(distributed_config.tensor_model_parallel_size, distributed_config.pipeline_model_parallel_size)
     if model_parallel > 1:
@@ -2190,11 +2136,9 @@ def _check_enable_kernel(
 ) -> None:
     """--enable_kernel kernelizes one local HF model; refuse every shape it silently no-ops on.
 
-    The surgery patches module objects in place, so it needs the real model on THIS process: under
-    mode=ray the driver only holds a proxy stub, and the Megatron / unsloth / sentence-transformer
-    build branches never reach the kernelize call at all. A config that would do nothing is
-    refused rather than ignored. (The worker-side Liger path is the separate, always-supported
-    ``--use_liger_kernel`` knob.)
+    The surgery patches module objects in place, so it needs the real model on THIS process:
+    mode=ray holds only a proxy stub, and the Megatron/unsloth/sentence-transformer branches never
+    reach the kernelize call. (The worker-side Liger path is the separate ``--use_liger_kernel``.)
     """
     if not model_config.enable_kernel:
         return
@@ -2419,11 +2363,9 @@ _MIN_VERIFIED_VLLM = "0.25.1"
 def _check_spec_backend(rollout_config: "RolloutConfig") -> None:
     """Reject or flag spec configurations the installed engine cannot honour.
 
-    vLLM is pinned to the oldest release this path is verified against: it needs
-    ``AsyncLLM(stat_loggers=...)`` for the acceptance metrics and a drafter loader that accepts the
-    checkpoint's MTP tensors. SGLang receives the draft weights through its own ``update_weights``
-    selector, so it depends on the installed build rather than on anything here -- warned, not
-    enforced.
+    vLLM is pinned to the oldest verified release: it needs ``AsyncLLM(stat_loggers=...)`` and a
+    drafter loader accepting the checkpoint's MTP tensors. SGLang receives draft weights through
+    its own ``update_weights`` selector -- warned, not enforced.
     """
     if rollout_config.vllm_speculative_config:
         try:
@@ -2454,12 +2396,9 @@ def _check_mtp_rollout(
 ) -> None:
     """Reject speculative-decoding rollouts whose draft cannot survive the run.
 
-    A model-native MTP rollout is three coupled pieces, not one knob: the engine-side spec config
-    (here), the trainer-side head (``mtp_num_layers``) and the draft half of the weight sync (the
-    bridge widens the export to the checkpoint's MTP layers -- ``mtp.*`` for Qwen3-Next style
-    families, extra ``model.layers.<N>`` blocks for DeepSeek/Qwen2 style ones). Each failure below
-    is one of them silently missing -- the run then drafts with weights that stopped tracking the
-    policy, which costs throughput without touching any loss.
+    A model-native MTP rollout needs three coupled pieces: the engine-side spec config, the
+    trainer-side head (``mtp_num_layers``) and the draft half of the weight sync. Each failure
+    below is one silently missing -- the run drafts with stale weights, costing throughput.
     """
     spec = rollout_config.vllm_speculative_config if rollout_config is not None else None
     if rollout_config is None:
@@ -2522,10 +2461,8 @@ def _check_mtp_rollout(
 def _check_megatron_attn_backend(
     model_config: "ModelConfig", template_config: "TemplateConfig", is_megatron: bool
 ) -> None:
-    """padding_free needs a variable-length (THD) attention kernel (megatron path).
-
-    legacy silently downgrades here; dev raises deliberately (no softmax_type field, guard unreachable).
-    """
+    """padding_free needs a variable-length (THD) attention kernel (megatron path); dev raises
+    rather than silently downgrading."""
     if not is_megatron or not template_config.padding_free:
         return
     if model_config.attn_impl is None:
@@ -2566,10 +2503,7 @@ _FLASH_ATTN_AVAILABILITY = {
 
 def _check_attn_impl_availability(model_config: "ModelConfig") -> None:
     """Fail fast (at validation, before the model loads) when the requested flash attention
-    generation is not installed.
-
-    transformers would also reject it, but only after the config/weights work and with a
-    generic message; this points at the exact pip package instead.
+    generation is not installed, pointing at the exact pip package.
     """
     probe_name, package = _FLASH_ATTN_AVAILABILITY.get(model_config.attn_impl or "", (None, None))
     if probe_name is None:
@@ -2603,10 +2537,9 @@ def _check_attn_impl_availability(model_config: "ModelConfig") -> None:
 def _check_attn_dtype_support(model_config: 'ModelConfig', is_megatron: bool) -> None:
     """Refuse an ``attn_impl`` / ``torch_dtype`` pair the model family declares broken.
 
-    The family loader is the one place that knows which attention path trains correctly on its
-    architecture (``ModelLoader.unsupported_attn_dtypes``); validation reads it before anything
-    loads, so the run fails at start-up with the fix in the message instead of NaNs mid-training.
-    Only the transformers backend: Megatron has its own attention stack.
+    The family loader (``ModelLoader.unsupported_attn_dtypes``) knows which attention path trains
+    correctly on its architecture; validation reads it before anything loads. Transformers backend
+    only: Megatron has its own attention stack.
 
     TODO: the declaration has no environment dimension. The same sdpa + bf16 backward NaN was seen on
     Qwen2.5 in a torch 2.14.1 / transformers 5.19 environment (results/R/DESIGN-1203/FINDING_f5s4_nan.md)
@@ -2647,10 +2580,8 @@ def _check_attn_dtype_support(model_config: 'ModelConfig', is_megatron: bool) ->
 def _check_padding_free_attn(
     model_config: "ModelConfig", template_config: "TemplateConfig", dataset_config: "DatasetConfig", is_megatron: bool
 ) -> None:
-    """padding_free/packing requires a flash attention kernel on the transformers backend.
-
-    Mirrors legacy sft_args._check_padding_free (dev dropped it); None is unsupported too.
-    """
+    """padding_free/packing requires a flash attention kernel on the transformers backend;
+    None is unsupported too."""
     if is_megatron or not (template_config.padding_free or dataset_config.packing):
         return
     feature = "packing" if dataset_config.packing else "padding_free"
@@ -2678,8 +2609,7 @@ def _check_group_by_length(dataset_config: "DatasetConfig", template_config: "Te
             "~packing_length and implies padding_free, so length grouping cannot help. "
             "Use packing alone, or set group_by_length=False."
         )
-    # Streaming has no random access and no precomputed `lengths` column, so the sampler cannot group --
-    # previously this died later as an opaque 'lengths must be provided'.
+    # Streaming has no random access and no precomputed `lengths` column, so the sampler cannot group.
     if dataset_config.streaming:
         raise ValueError(
             "group_by_length requires a map-style dataset: streaming datasets have no `lengths` "
@@ -2696,7 +2626,7 @@ def _check_group_by_length(dataset_config: "DatasetConfig", template_config: "Te
 
 
 def _check_lazy_tokenize(dataset_config: "DatasetConfig") -> None:
-    """Explicit lazy_tokenize=True conflicts with packing / streaming (legacy base_args.py:136-140).
+    """Explicit lazy_tokenize=True conflicts with packing / streaming.
 
     None is auto, and auto backs off to eager when either is on, so only the explicit opt-in conflicts.
     """
@@ -2715,7 +2645,7 @@ def _check_lazy_tokenize(dataset_config: "DatasetConfig") -> None:
 def _check_data_sharding(dataset_config: "DatasetConfig") -> None:
     """data_sharding needs a shuffled order to reshuffle; it is a no-op under sequential reads.
 
-    The group_by_length conflict is NOT fatal here: build_dataset performs legacy's warning downgrade.
+    The group_by_length conflict is NOT fatal here: build_dataset warns and downgrades.
     """
     if dataset_config.data_sharding and not dataset_config.train_dataloader_shuffle:
         raise ValueError(
@@ -2730,8 +2660,8 @@ def _check_streaming(dataset_config: "DatasetConfig") -> None:
 
     Resume works (skip_consumed_samples); only the epoch count is unrestorable after a resume.
     """
-    # A cached_dataset is a map-style Dataset written by save_to_disk, so it cannot participate in the
-    # streaming pipeline. Legacy asserts the same in SwiftSft._prepare_dataset.
+    # A cached_dataset is a map-style Dataset written by save_to_disk, so it cannot participate in
+    # the streaming pipeline.
     if dataset_config.streaming and (dataset_config.cached_dataset or dataset_config.cached_val_dataset):
         raise ValueError(
             "cached_dataset does not support streaming=True: the exported cache is a map-style "
@@ -2779,9 +2709,8 @@ def _check_megatron_recompute(
             "recompute. Drop one of the two."
         )
     if train_config.gradient_checkpointing and not granularity:
-        # recompute_granularity defaults to 'selective'; an empty value here means the user turned it
-        # off explicitly (or normalized 'none'), so confirm that is what they wanted rather than
-        # silently running a no-recompute training with a gc flag that does nothing on this backend.
+        # recompute_granularity defaults to 'selective'; an empty value means the user turned it off
+        # explicitly -- confirm that, since the gc flag does nothing on this backend.
         logger.warning(
             "gradient_checkpointing=True has no effect on the Megatron backend, and this run will NOT "
             "recompute (recompute_granularity is off). If you wanted activation-memory savings, "
@@ -3050,10 +2979,9 @@ _MEGATRON_PARALLEL_SIZES = (
 def _context_parallel_size(distributed_config: "DistributedConfig") -> int:
     """The context-parallel width the run will actually have.
 
-    Two knobs spell it: ``context_parallel_size`` (Megatron's size fields) and the ``cp`` axis of
-    ``parallel_spec`` (the DeviceMesh string, parsed at build time and never written back to the size
-    fields). Every CP gate reads this one: a gate that reads only the size field lets
-    ``--parallel_spec dp1cp2`` walk past it.
+    Two knobs spell it: ``context_parallel_size`` and the ``cp`` axis of ``parallel_spec`` (never
+    written back to the size fields). Every CP gate reads this one, so ``--parallel_spec dp1cp2``
+    cannot walk past a gate.
     """
     cp = distributed_config.context_parallel_size or 1
     spec = distributed_config.parallel_spec
@@ -3133,7 +3061,7 @@ def _check_selective_recompute(distributed_config: "DistributedConfig", is_megat
 
 
 def _check_pipeline_decoder_layers(distributed_config: "DistributedConfig", is_megatron: bool) -> None:
-    """The per-stage decoder layer overrides need a pipeline to distribute across (legacy :832-835).
+    """The per-stage decoder layer overrides need a pipeline to distribute across.
 
     With pipeline_model_parallel_size == 1 both stages are the whole model, so there is nothing to move.
     """
@@ -3171,7 +3099,7 @@ def _check_freeze_ratio_pp(
 
 
 def _check_tp_comm_overlap(distributed_config: "DistributedConfig", is_megatron: bool) -> None:
-    """TP comm/GEMM overlap only exists when sequence parallelism splits the activations (legacy :896-898).
+    """TP comm/GEMM overlap only exists when sequence parallelism splits the activations.
 
     The overlap hides the TP collectives behind the GEMM, and they only appear under sequence_parallel.
     """
@@ -3188,7 +3116,7 @@ def _check_tp_comm_overlap(distributed_config: "DistributedConfig", is_megatron:
 def _check_sequence_parallel_tp(distributed_config: "DistributedConfig", is_megatron: bool) -> None:
     """Sequence parallelism splits activations across the TP ranks, so it needs TP > 1.
 
-    legacy silently turns it off here (:890-891); dev raises -- the memory profile must not be a surprise.
+    Raises rather than silently turning it off -- the memory profile must not be a surprise.
     """
     if not is_megatron:
         return
@@ -3236,10 +3164,8 @@ def _check_checkpoint_runtime(
             "--resume_from_checkpoint is set: the run would silently start from scratch. Point "
             "--resume_from_checkpoint at a checkpoint, or drop the flag."
         )
-    # A per-save hub upload reads the checkpoint files right after save() returns, which is exactly the
-    # window async_save leaves the write in flight; the two cannot compose. hub_strategy='end' is the
-    # exception: save_final_checkpoint flushes the background writes (wait_async_saves) and the final
-    # save itself is synchronous (async_save is disabled for it), so that upload reads landed files.
+    # A per-save hub upload reads files right after save(), the window async_save leaves the write in
+    # flight. hub_strategy='end' is the exception: the final save flushes and is synchronous.
     if checkpoint_config.async_save and checkpoint_config.push_to_hub and checkpoint_config.hub_strategy != "end":
         raise ValueError(
             "async_save is incompatible with push_to_hub except hub_strategy=end: a per-save "
@@ -3255,9 +3181,8 @@ def _check_checkpoint_runtime(
             "logging_strategy='epoch' has no epoch boundary in the online RL family, so the run would "
             "never log. Use logging_strategy steps (with logging_steps), or no."
         )
-    # The online family reads save_steps as a raw step count (no total-steps ratio resolution like
-    # the offline family's _resolve_step_interval): a fractional value makes ``step % save_steps``
-    # hit every step (a checkpoint per update), and a non-integer one silently misaligns the cadence.
+    # The online family reads save_steps as a raw step count: a fractional value makes ``step %
+    # save_steps`` hit every step, and a non-integer one silently misaligns the cadence.
     if (
         online
         and checkpoint_config.save_steps
@@ -3398,20 +3323,15 @@ def _check_rl_param_dtype(
 ) -> None:
     """Refuse a non-default ``actor_param_dtype`` on a run that would silently ignore it.
 
-    The knob reaches ONE place: the policy and distillation recipes hand it to ``build_model`` as the
-    transformers branch's parameter-storage dtype. Nothing reads it on the megatron branch (storage
-    follows TrainConfig.main_params_dtype), under mode='remote' (the server owns the policy), in the
-    recipes that pin no dtype, or for a full-parameter policy (its training strategy keeps fp32 master
-    weights whatever dtype the parameters were loaded as).
+    The knob only reaches the transformers branch's parameter-storage dtype in the policy and
+    distillation recipes: nothing reads it on megatron, under mode='remote', in recipes that pin
+    no dtype, or for a full-parameter policy (fp32 master weights regardless).
     """
     dtype = getattr(rl_config, "actor_param_dtype", "float32") if rl_config is not None else "float32"
     if dtype == "float32":
         return
-    # A PPO critic reuses actor_param_dtype for its OWN parameter storage: assembly.build_critic wires
-    # it into the critic's megatron main_params_dtype / main_grads_dtype / precision-aware optimizer
-    # state (the megatron buffer ignores the model load dtype), and into the transformers load dtype.
-    # So the knob is not ignored on a PPO run even under megatron or a full-parameter policy; other
-    # megatron / full-policy runs still ignore it and are refused.
+    # A PPO critic reuses actor_param_dtype for its OWN parameter storage (megatron precision-aware
+    # optimizer state / transformers load dtype), so the knob is not ignored on a PPO run.
     critic_consumes = rl_config.rl_type == "ppo"
     reason = None
     if is_megatron:
@@ -3474,7 +3394,7 @@ def _check_sp_hf_feasibility(
     # FSDP and Ulysses are two mesh dimensions (fsdp_size x ulysses_size, see build_dp_mesh) and
     # compose without a guard here.
 
-    # Legacy asserts this at collate time (swift/template/base.py); dev fails fast at validation.
+    # Checked at validation rather than at collate time.
     if template_config.padding_side != "right":
         raise ValueError(
             f'sequence_parallel_size={sp} requires padding_side="right" (got '
@@ -3509,9 +3429,8 @@ def _check_rl_sequence_parallel(
         return
     sp = template_config.sequence_parallel_size
     rl_type = getattr(rl_config, "rl_type", None)
-    # No critic guard: the critic forwards the same whole batch through its own mesh and the
-    # collected per-sample values align with the policy's by sample order, whatever either
-    # data_world_size is.
+    # No critic guard: the critic forwards the same whole batch through its own mesh; per-sample
+    # values align with the policy's by sample order, whatever either data_world_size is.
     if rl_type not in _RL_SP_WIRED_TYPES:
         raise ValueError(
             f"rl_type={rl_type!r} does not support sequence_parallel_size={sp} on the dev path: "

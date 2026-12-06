@@ -1,29 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Data contract shared by Template / Head / Loss / Trainer:
-
-A batch flattens the questions of all records into `total_q` rows. Because each question
-scores a different number of options (noul=2, choice=n, score=6), the per-option logits are
-ragged and are stored padded:
-
-    model.forward(...) -> ScoringOutput
-        logits:      FloatTensor [total_q, max_opt]   per-option logits, padded
-        option_mask: BoolTensor  [total_q, max_opt]   True = a real option slot
-        kinds:       LongTensor  [total_q]            0=noul, 1=choice, 2=score (per-kind temp)
-        counts:      LongTensor  [num_records]        questions per record (regroup total_q at decode)
-
-    meta (assembled by Template._post_encode, consumed by ScoringHead.forward):
-        n_options:      List[int]                 per-question option count (len == total_q)
-        question_spans: List[Tuple[int, int]]     per-question token span (Clef/OmniJev pool)
-        option_spans:   List[List[Tuple[int,int]]] per-question per-option token span
-        verbalizer_ids: List[List[int]]           per-option lm_head column to read (JEV)
-        decide_idx:     List[int]                 per-question <decide> token position (Kev)
-        opt_idx:        List[List[int]]           per-question </opt> token positions (Kev)
-        bias / temperatures: calibration buffers (JEV/OmniJev), kept on the head
-
-    labels (training), consumed by ScoringLoss and DecisionScoringMetric:
-        target_probs: FloatTensor [total_q, max_opt]  padded target distribution
-                  (one-hot for Clef/OmniJev CE, soft for JEV distillation; pad cols = 0)
-"""
+"""Shared Template/Head/Loss/Trainer data contract: a batch flattens all questions into ``total_q``
+rows; ``ScoringOutput`` carries padded per-option ``logits``/``option_mask`` ``[total_q, max_opt]``,
+``kinds`` and per-record ``counts``; meta carries the per-question locating/calibration fields and
+labels carry the padded ``target_probs`` ``[total_q, max_opt]``."""
 
 import json
 import math
@@ -93,10 +72,8 @@ def masked_argmax(logits: torch.Tensor, option_mask: torch.Tensor, dim: int = -1
 
 
 def get_scoring_head(model: nn.Module) -> Optional[nn.Module]:
-    # twinkle's attach registers one head under the dual names task_head / scoring_head; nn.Module
-    # deduplicates named_modules by object identity, so the head shows up under its FIRST name
-    # (task_head) only. Match either alias or the calibration / checkpoint callbacks silently
-    # find no head and skip.
+    # The head is registered under dual names task_head / scoring_head but named_modules dedups by
+    # identity (first name wins); match either alias or callbacks silently find no head.
     for name, module in model.named_modules():
         if name == "scoring_head" or name.endswith(".scoring_head") or name == "task_head" or name.endswith(
             ".task_head"):
@@ -122,13 +99,9 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
 def _rebuild_head_via_loader(head_cls, model, base_model_dir: str, adapters, config) -> Optional[nn.Module]:
     """Rebuild a head the way the training/infer loader does when no artifact survives.
 
-    A remote-trained decision checkpoint carries only the serving host's slot export
-    (``task_head.safetensors``): no ``scoring_head.json`` meta, and a generic backbone ships no
-    factory artifact either, so ``head_cls.from_pretrained`` cannot rebuild it. The loader that
-    TRAINED such a head never needed those artifacts -- it builds from the tokenizer
-    (``GenericDecisionLoader.build_task_head`` -> ``JevVerbalizerHead.from_tokenizer``). Replay
-    that family build here; the trained slot state is overlaid afterwards by ``load_pretrained``.
-    Returns None when the family cannot rebuild without artifacts (the caller then fails loudly).
+    A remote-trained checkpoint carries only the slot export (``task_head.safetensors``), so
+    ``from_pretrained`` cannot rebuild it; replay the family's tokenizer-based build here and
+    overlay the trained slot state afterwards. Returns None when the family cannot rebuild.
     """
     info = getattr(model, "model_info", None) or getattr(model, "model_meta", None)
     model_type = getattr(info, "model_type", None)
@@ -224,10 +197,8 @@ class ScoringHead(nn.Module):
     # skips passing lm_logits
     needs_lm_logits: bool = False
     keep_fp32: bool = False
-    # Set by subclasses over an encoder-style backbone (AutoModel on a BERT-family config, e.g.
-    # LayaHead's ModernBERT): the backbone forward already returns `last_hidden_state` and computes
-    # no lm logits, so the loader's forward wrapper reads `last_hidden_state` directly instead of
-    # forcing `output_hidden_states=True` and slicing `hidden_states[-1]`.
+    # Set by subclasses over an encoder-style backbone: the forward already returns
+    # `last_hidden_state` and no lm logits, so the loader's wrapper reads it directly.
     encoder_backbone: bool = False
     head_type: Optional[str] = None
     # (filename, environment override, optional subdirectory). Any factory artifact takes
@@ -332,9 +303,8 @@ class ScoringHead(nn.Module):
 
     HEAD_WEIGHTS_NAME = "scoring_head.safetensors"
     HEAD_META_NAME = "scoring_head.json"
-    #: The serving host's attached-head slot export (twinkle's checkpoint name for the same head).
-    #: A remote-trained adapter carries ONLY this file -- no scoring_head.* pair -- so the reload
-    #: path must recognize it as a trained-head source too.
+    #: The serving host's attached-head slot export; a remote-trained adapter carries ONLY this
+    #: file, so the reload path must recognize it as a trained-head source too.
     TASK_HEAD_WEIGHTS_NAME = "task_head.safetensors"
 
     def head_state_dict(self) -> Dict[str, torch.Tensor]:
@@ -363,31 +333,21 @@ class ScoringHead(nn.Module):
                 continue
             dst = os.path.join(export_dir, filename)
             if os.path.exists(dst):
-                # Laya ships two same-named factory variants (typed-decisions / multilingual
-                # subfolders); the FIRST artifact wins, matching `_from_factory`'s resolution
-                # order, so a later variant cannot silently replace the config the head was
-                # actually built from.
+                # Laya ships two same-named factory variants; the FIRST artifact wins, matching
+                # `_from_factory`'s resolution order.
                 continue
             shutil.copy(src, dst)
 
     def load_pretrained(self, load_directory: str) -> bool:
         """Three scenarios:
-        - Adapter checkpoint (LoRA): ``HEAD_WEIGHTS_NAME`` exists → load weights from it (the head
-          is NOT inside the LoRA adapter).
-        - Remote-trained adapter: only the serving host's slot export ``TASK_HEAD_WEIGHTS_NAME``
-          exists → load the trained state from that file (keys carry the ``task_head.`` prefix and
-          include the head's non-persistent calibration/architecture buffers).
-        - Full-finetune checkpoint: neither weights file is present → extract the head's parameters
-          from the model weight files. The backbone loader has not restored these parameters,
-          because the scoring head was not attached yet.
+        - Adapter checkpoint (LoRA): ``HEAD_WEIGHTS_NAME`` exists -> load weights from it.
+        - Remote-trained adapter: only the slot export ``TASK_HEAD_WEIGHTS_NAME`` exists -> load the
+          trained state from it (keys carry the ``task_head.`` prefix and non-persistent buffers).
+        - Full-finetune checkpoint: neither file present -> extract the head's parameters from the
+          model weight files (the backbone loader has not restored them).
 
-        In all cases, if ``HEAD_META_NAME`` carries non-parameter calibration state (temperatures,
-        biases, etc. from ``extra_state_for_save``), it is applied to the head so a reloaded
-        TRAINED checkpoint restores its fitted calibration, not the factory defaults.
-
-        Both files are looked up in ``load_directory`` first, then under its
-        ``HEAD_EXPORT_SUBDIR`` subdirectory (a merged / exported model dir carries its head
-        artifacts there).
+        ``HEAD_META_NAME`` calibration state is applied in all cases. Both files are looked up in
+        ``load_directory`` first, then under its ``HEAD_EXPORT_SUBDIR`` subdirectory.
         """
         from safetensors.torch import load_file
 
@@ -588,11 +548,8 @@ class JevVerbalizerHead(ScoringHead):
         """Score pre-read full-vocab logits: ``[total_q, vocab]`` rows, one per question, each
         already sliced at its readout position by the caller.
 
-        Two readout granularities share this scoring core: the transformers backend goes
-        through ``forward`` (which reads the rows out of one normal forward's lm_logits),
-        while the megatron backend hands pre-read rows directly -- its forward_step owns the
-        position machinery (packed / CP / mask) and gathers the vocab-parallel shards first.
-        A third granularity would be another entry method, not a change to this one.
+        The transformers backend goes through ``forward``; the megatron backend hands pre-read
+        rows directly (its forward_step owns the position machinery and vocab-parallel gather).
         """
         kinds = [int(k) for k in meta["kinds"]]
         n_options = [int(n) for n in meta["n_options"]]
@@ -1845,7 +1802,7 @@ class OmniJevHead(ScoringHead):
         per_question_features: Sequence[Tuple[torch.Tensor, torch.Tensor, Optional[torch.Tensor]]],
         meta: Dict[str, Any],
     ) -> ScoringOutput:
-        """Branch entry point (decision G1). The loader runs the two-stage cached branch forward"""
+        """Branch entry point: the loader runs the two-stage cached branch forward."""
         kinds = [int(k) for k in meta["kinds"]]
         n_options = [int(n) for n in meta["n_options"]]
         counts = meta.get("counts")

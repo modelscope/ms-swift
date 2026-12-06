@@ -1,18 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""freeze_llm / freeze_vit / freeze_aligner survive the full->None fold AND a checkpoint roundtrip.
-
-REVIEW-FIX-1206 U1 (items 8/14 of CODE_REVIEW_FINAL_1206). Two contracts, CPU-only:
-
-  - ``select_tuner`` folds a DEFAULT full TunerConfig to None, keeps one whose freeze knobs differ
-    from the class defaults, and keeps one whose knobs were RESTORED from a checkpoint's args.json
-    by ``_restore_checkpoint_args`` (a setattr, so the field is NOT in ``_explicit_fields`` -- the
-    pre-fix explicit-field check dropped exactly this case).
-  - ``write_ckpt_args_json`` persists freeze_llm/freeze_vit/freeze_aligner into args.json, and
-    ``_restore_checkpoint_args`` (the --load_args reader) puts all three back onto a fresh config.
-
-No model, no GPU: the writer/reader are pure functions over the atomic Configs.
-"""
+"""freeze_llm / freeze_vit / freeze_aligner survive the full->None fold and a checkpoint args.json roundtrip."""
 
 import json
 import os
@@ -36,9 +23,8 @@ def test_explicit_freeze_llm_true_full_is_kept():
 
 
 def test_explicit_knob_equal_to_default_folds_like_the_default():
-    # keeps_full_freeze compares VALUES, not the explicit-field set (7a4c6f027): a knob equal to
-    # the class default folds to None, which is harmless -- the folded spelling gets the same
-    # defaults in apply_full_param_freeze. Only knob-carrying (non-default) configs survive.
+    # keeps_full_freeze compares VALUES, not the explicit-field set: a knob equal to the class default
+    # folds to None (same defaults apply); only non-default knob-carrying configs survive.
     assert select_tuner(TunerConfig(tuner='full', freeze_vit=True)) is None
 
 

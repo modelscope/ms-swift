@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# RFT's visible training main: five segments, then the rejection-sampling round loop (one driver per round).
 from __future__ import annotations
 import os
 import sys
@@ -51,12 +50,7 @@ logger = get_logger()
 
 
 def _rft_log_line(record: dict, loss: float) -> str:
-    """Console head signal for RFT: loss plus this round's mean total reward when one was computed.
-
-    The reward is what actually shows rejection sampling working -- the SFT loss on the kept
-    completions starts near its floor and stays flat -- so the step line leads with ``reward`` when
-    the round produced one.
-    """
+    """Console head signal for RFT: loss plus this round's mean total reward when one was computed."""
     reward = record.get("train/total_reward")
     reward_str = f"  reward={reward:.4f}" if reward is not None else ""
     return f"step {record.get('step')}  loss={loss:.4f}{reward_str}"
@@ -86,10 +80,8 @@ class RFTState:
 def rft_kept_per_prompt(rl_config: "RLConfig", num_samples: int) -> int:
     """Upper bound on completions RFT keeps PER PROMPT -- the budget's effective ``num_generations``.
 
-    Mirrors :meth:`RFTSelector._select_keep` from config alone (no rewards exist yet, since the
-    budget is sized before any rollout): ``best_of_n`` keeps 1, ``top_k`` keeps ``min(rft_top_k, N)``,
-    ``threshold`` can keep all N (the reward-dependent mode, so its budget is the all-clear bound).
-    ``rft_max_samples_per_prompt`` caps every mode; MUST stay in sync with ``_select_keep``.
+    ``best_of_n`` keeps 1, ``top_k`` keeps ``min(rft_top_k, N)``, ``threshold`` can keep all N;
+    ``rft_max_samples_per_prompt`` caps every mode. MUST stay in sync with ``_select_keep``.
     """
     select = rl_config.rft_select
     if select == "best_of_n":
@@ -107,10 +99,8 @@ def rft_kept_per_prompt(rl_config: "RLConfig", num_samples: int) -> int:
 class RFTSelector:
     """The rejection-sampling selector + reward-metric holder RFT's round loop drives.
 
-    ``num_generations`` is the per-prompt sample count N (``rft_num_samples`` or
-    ``num_generations``): every block of N samples is one prompt's generation set, and the filter
-    runs per block. The selector owns the ``CompletionRewardMetric`` the loop feeds once per round;
-    ``step_telemetry`` folds it into every step record (``StepState``'s ``extra_metrics_fn``).
+    Every block of ``num_generations`` samples is one prompt's generation set; the filter runs
+    per block. Owns the round reward metric ``step_telemetry`` folds into step records.
     """
 
     def __init__(
@@ -143,10 +133,7 @@ class RFTSelector:
     def accumulate_metric(self, rewards_matrix: Any, completion_lengths: List[int]) -> None:
         """Feed one round's WHOLE generated rollout into the reward metric (reset-then-accumulate).
 
-        Called before rejection so the logged reward tracks the policy's improving sample quality --
-        filtering first would make the metric read only the kept winners and hide the trend. The
-        matrix is the round's collected ORM score rows (straight off the driver's batch summaries,
-        so no trajectory is materialised for it).
+        Called before rejection so the logged reward tracks sample quality, not just kept winners.
         """
         from twinkle.metric import CompletionRewardMetric
 
@@ -165,9 +152,7 @@ class RFTSelector:
     def step_telemetry(self) -> dict:
         """The per-optimizer-step metric fold read by the loop's ``StepState``.
 
-        Every step of one round reports the same round-level reward (RFT re-samples only between
-        rounds, so the reward is naturally one value per round); ``calculate`` is non-resetting and
-        returns an empty mapping when nothing was accumulated.
+        Every step of one round reports the same round-level reward; ``calculate`` is non-resetting.
         """
         if self._reward_metric is None:
             return {}
@@ -189,9 +174,8 @@ class RFTSelector:
     def select(self, num_rows: int, rewards: List[float]) -> List[int]:
         """Apply the rejection filter across every prompt group, returning the kept row indices.
 
-        Pure numeric rule over the collected score rows: the caller slices its reference list with
-        the returned indices (kept best-first), so the completions stay references end to end --
-        no advantage / log-prob columns exist in RFT.
+        The caller slices its reference list with the returned indices (kept best-first), so the
+        completions stay references end to end.
         """
         n = self.num_generations
         if num_rows % n != 0:
@@ -210,9 +194,8 @@ class RFTSelector:
 def _resume_round(checkpoint_config: "CheckpointConfig", rft_state: RFTState) -> int:
     """Seed the round counter from the checkpoint's ``component_states['rft']`` (0 when absent).
 
-    The model-side restore already ran (:func:`resume_training`); a weights-only checkpoint carries
-    no trainer_state.json, which means a fresh round 0 -- the same fresh-run reading the model side
-    took. ``rft_state`` is updated in place; the return is the seeded ``next_round``.
+    A weights-only checkpoint carries no trainer_state.json, which means a fresh round 0.
+    ``rft_state`` is updated in place; the return is the seeded ``next_round``.
     """
     path = checkpoint_config.resume_from_checkpoint
     if not path or checkpoint_config.resume_only_model:
@@ -232,11 +215,10 @@ def _resume_round(checkpoint_config: "CheckpointConfig", rft_state: RFTState) ->
 
 
 def _reown_kept_payloads(payloads):
-    """Materialise the kept trajectories in this (driver) process and re-put them so THIS process
-    owns the training payloads (``RayHelper.reown`` carries the rationale, defect129/G35 item7).
+    """Materialise the kept trajectories in this process and re-put them so THIS process owns the
+    training payloads (see ``RayHelper.reown``).
 
-    Only the KEPT subset is materialised (bounded by rejection sampling), never the full rollout.
-    Outside ray (local mode) the payloads are already plain values and pass through untouched.
+    Only the KEPT subset is materialised; outside ray the payloads pass through untouched.
     """
     from twinkle.infra._ray.ray_helper import RayHelper
 
@@ -244,17 +226,12 @@ def _reown_kept_payloads(payloads):
 
 
 def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, dataloader, num_samples, window):
-    """Generate and score one round, returning the kept trajectories (this process's own refs) and
-    their row lengths.
+    """Generate and score one round, returning the kept trajectories (this process's own refs)
+    and their row lengths.
 
-    The driver hands each batch out as it travels (references) with its row-aligned score
-    column riding the facts; the round collects the references plus the facts' numeric columns
-    (score rows, response lengths), so rejection sampling and the reward metric never materialise
-    a trajectory. Only the KEPT subset is materialised and re-owned here (see
-    :func:`_reown_kept_payloads`) so training never depends on the rollout/driver borrow chain.
-    The round's policy is the one the previous round trained: one sync first (colocated, it hands
-    the devices to the sampler), then one driver over the whole prompt set; the devices come back
-    on every exit.
+    Rejection sampling and the reward metric work on references plus the facts' numeric columns;
+    only the KEPT subset is materialised and re-owned here. One weight sync first, then one
+    driver over the whole prompt set; the devices come back on every exit.
     """
     import torch
 
@@ -291,18 +268,14 @@ def sample_and_select(cluster: RFTResources, configs: RecipeConfigs, selector, d
             ],
             dtype=torch.float32,
         )
-        # Feed the whole generated rollout (before rejection) into the reward metric, so the logged
-        # train/total_reward tracks the policy's improving sample quality -- the SFT loss on the kept
-        # subset alone hides it.
+        # Feed the whole rollout (before rejection) into the reward metric so train/total_reward
+        # tracks sample quality, not just the kept subset.
         selector.accumulate_metric(rewards_matrix, lengths)
         rewards = weighted_rewards(rewards_matrix, reward_config.orm_weights).tolist()
         kept = selector.select(len(trajs), rewards)
         kept_lengths = [lengths[i] for i in kept]
-        # Re-own the kept payloads in THIS process BEFORE the driver close (while the driver's
-        # borrow chain is still intact, so the fetch succeeds). defect129/G35 item7: closing the
-        # driver ray.kills the borrowing actor, and Ray's reference counting can erase the rollout
-        # owner's entry before the trainer's borrow propagates -- anchoring refs in main does not
-        # close that race. Owning the kept objects here removes the cross-actor chain entirely.
+        # Re-own the kept payloads BEFORE the driver close: closing ray.kills the borrowing actor,
+        # and reference counting can erase the rollout owner's entry before the borrow propagates.
         kept_trajs = _reown_kept_payloads([trajs[i] for i in kept])
     finally:
         close_driver_preserving_error(driver)
@@ -329,7 +302,7 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
             state, update, lengths[start:end], micro_batch_kwargs={"micro_batch_size": micro_batch_size}
         )
         state.micro_step += (end - start) // train_batch_size
-        # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
+        # Mirror the SFT per-step callback dispatch: fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
         state.publish_state()
         state.handler.on_step_begin()
@@ -342,9 +315,8 @@ def train_selected_samples(cluster, state, trajs, lengths, train_batch_size, sav
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
         state.handler.on_optimizer_step()
         state.record(extra_metrics=balance_metrics)
-        # The periodic save is DEFERRED to the round boundary (the round component
-        # commits with it, keeping every checkpoint round-atomic); snapshot the
-        # callback's one-shot request before the tail clears it.
+        # The periodic save is deferred to the round boundary (round-atomic checkpoints); snapshot
+        # the callback's one-shot request before the tail clears it.
         wanted = state.handler.control.should_save
         state.step_tail()
         if wanted or (save_steps and state.global_step % save_steps == 0):
@@ -413,18 +385,15 @@ def run_rft(
         raise ValueError(f"RFT needs at least one sampled completion per prompt, got {num_samples}.")
     if rl_config.rft_iterations < 1:
         raise ValueError(f"rft_iterations must be >= 1, got {rl_config.rft_iterations}.")
-    # The optimizer's LR-scheduler horizon, derived BEFORE the cluster builds the optimizer: each of
-    # the rft_iterations rounds generates the whole prompt set and SFTs the kept completions, so the
-    # budget sizes those rounds with the per-prompt kept count as the effective num_generations and
-    # no replay (num_iterations=1); an explicit --max_steps still overrides.
+    # The LR-scheduler horizon, derived before the optimizer builds: rounds x kept-per-prompt as
+    # the effective num_generations, no replay; an explicit --max_steps overrides.
     from swift.dev.builder import resolve_rl_dp_size
 
     remote_run = distributed_config.mode == "remote"
     dp_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size, model_config)
     train_batch_size = train_config.per_device_train_batch_size * dp_size
-    # One resolved value feeds BOTH the step budget and the round's generation chunking: the derived
-    # default fills whole optimizer updates on the sampling axis (num_samples per prompt), never the
-    # whole dataset -- see resolve_generation_batch_size.
+    # One resolved value feeds the step budget and the round's generation chunking: whole optimizer
+    # updates on the sampling axis, never the whole dataset (see resolve_generation_batch_size).
     generation_batch_size = resolve_generation_batch_size(
         rollout_config.generation_batch_size,
         num_prompts=len(prompt_rows),
@@ -433,10 +402,8 @@ def run_rft(
         train_batch_size=train_batch_size,
         gradient_accumulation_steps=train_config.gradient_accumulation_steps,
     )
-    # The optimizer's LR-scheduler horizon, derived BEFORE the cluster builds the optimizer: each of
-    # the rft_iterations rounds generates the whole prompt set and SFTs the kept completions, so the
-    # budget sizes those rounds with the per-prompt kept count as the effective num_generations and
-    # no replay (num_iterations=1); an explicit --max_steps still overrides.
+    # The LR-scheduler horizon, derived before the optimizer builds: rounds x kept-per-prompt as
+    # the effective num_generations, no replay; an explicit --max_steps overrides.
     max_steps = resolve_rollout_max_steps(
         train_config.max_steps,
         rollout_step_budget(
@@ -507,9 +474,8 @@ def run_rft(
     def save(name: str, is_final: bool = False) -> str:
         """One training checkpoint with the round component, so a resume replays whole rounds only.
 
-        Generated / selected samples are never checkpointed, so a checkpoint saved mid-round would
-        have the round's optimizer steps but not its completions; committing ``next_round`` and the
-        save together at the round boundary keeps every checkpoint round-atomic.
+        Samples are never checkpointed; committing ``next_round`` with the save at the round
+        boundary keeps every checkpoint round-atomic.
         """
         state.publish_state()
         return save_training_step(
@@ -560,9 +526,8 @@ def run_rft(
             if state.reached_max() or state.should_stop():
                 break
         if state.global_step == 0:
-            # No round produced a full mini-batch, so the run trained nothing. Saving now would hand
-            # back an untrained checkpoint that looks like a completed run -- fail loudly instead
-            # (contract: an empty selected set is never a silent 0-step run).
+            # A 0-step run trained nothing; saving would hand back an untrained checkpoint that
+            # looks completed -- fail loudly instead.
             raise RuntimeError(
                 f"RFT took 0 optimizer steps across {rl_config.rft_iterations} rejection-sampling round(s) "
                 f"(max_steps={max_steps}); no round kept enough completions to fill a train_batch_size="
@@ -573,9 +538,8 @@ def run_rft(
         state.handler.on_train_end()
         save_final_checkpoint(cluster.model, save, enabled=_save_final)
     finally:
-        # Before the tracker closes: the summary's status only leaves 'running' on a stage='run'
-        # record, and close() is what writes the summary -- so the finish runs first inside the
-        # guarded teardown, and a cleanup error cannot mask the in-flight training exception.
+        # The summary's status only leaves 'running' on a stage='run' record and close() writes it,
+        # so the finish runs first; a cleanup error must not mask the training exception.
         finalize_rl_resources(
             state,
             resources=cluster,

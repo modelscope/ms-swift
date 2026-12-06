@@ -1,11 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Runner for one capability combination: apply config overrides, train, save, report.
 
-Launched by ``capability/test_capability.py`` under ``torchrun``; never imported. Overrides arrive as
-one JSON blob per Config so the test side stays declarative and this side stays dumb.
-
-Usage: capability.py '<json spec>' where the spec holds one dict per Config plus ``output_dir`` and
-``result_path``.
+Launched under ``torchrun``; never imported. Usage: capability.py '<json spec>' with one dict
+per Config plus ``output_dir`` and ``result_path``.
 """
 import json
 import sys

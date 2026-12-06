@@ -1,10 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Writer / checkpoint / candidate-cache tests (tmp_path, no GPU, no model).
-
-Covers the "write to file" half of the pipeline: the plain incremental jsonl writer (and its append
-contract that ``test_cli_entrypoints.py`` also pins), the four-file checkpointed resume scheme behind a
-'dpo' / resumed run, and the prompt-keyed candidate cache (legacy's ``cache_files``).
-"""
 import json
 import os
 
@@ -46,11 +40,8 @@ def test_incremental_writer_appends_to_a_preexisting_file(tmp_path):
 
 
 def test_two_writer_sessions_on_one_path_union_their_rows(tmp_path):
-    """QFIX-1205 item A forensics: two independent writer sessions (what two concurrent runs on
-    one shared result_path produce) append into ONE file -- the rows are the union, duplicates
-    included. The writer neither locks nor dedups across sessions: a 4-prompt fixture yielding
-    6 rows (two prompts twice) is the signature of a double launch, not of a sampler/streaming
-    defect. Pins the append-by-design contract the forensic conclusion rests on."""
+    """Two independent writer sessions on one shared path append into ONE file: the rows are the
+    union, duplicates included -- the writer neither locks nor dedups across sessions."""
     path = str(tmp_path / 'out.jsonl')
     run_a = StoreWriter(path, 'jsonl')  # the instance that answered all 4 prompts
     run_b = StoreWriter(path, 'jsonl')  # the instance that answered only 2 (its other 2 failed)
@@ -60,7 +51,7 @@ def test_two_writer_sessions_on_one_path_union_their_rows(tmp_path):
         if i in (1, 2):  # interleaved, as the two concurrent legs flushed
             run_b.write([{'response': f'b{i}', 'prompt': i}])
     rows = _read_jsonl(path)
-    assert len(rows) == 6  # 4 + 2, the observed i9_basename row count
+    assert len(rows) == 6  # 4 + 2
     prompts = [r['prompt'] for r in rows]
     assert sorted(p for p in set(prompts) if prompts.count(p) > 1) == [1, 2]
     # Every session's own rows survive verbatim -- no cross-session overwrite or dedup.
@@ -177,7 +168,7 @@ def test_checkpoint_writer_resume_skips_finished_batches(tmp_path):
     assert {'response': 'a'} in rows and {'response': 'b'} in rows
 
 
-# --- StoreWriter, checkpoint mode: crash-window reconciliation (defect120) --------------
+# --- StoreWriter, checkpoint mode: crash-window reconciliation --------------
 
 
 def test_resume_drops_snapshot_rows_beyond_the_state_record(tmp_path):

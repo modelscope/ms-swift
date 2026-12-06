@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""CPU regressions for online RL precision and prompt ordering (no model download)."""
 import unittest
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -23,9 +21,8 @@ class PrecisionAndShuffleTests(unittest.TestCase):
                     config = ModelConfig(model='/unused', torch_dtype=dtype)
                     stack.enter_context(patch('swift.dev.utils.hub.safe_snapshot_download', side_effect=lambda x, **kw: x))
                     stack.enter_context(patch.object(builder, '_resolve_model_loader', return_value=None))
-                    # A real HF config always carries model_type; build_model's no-loader fallback
-                    # re-resolves from it, so the mock must supply it (the value is irrelevant here --
-                    # _resolve_model_loader is patched to None regardless -- it only has to exist).
+                    # build_model's no-loader fallback re-resolves model_type from the HF config, so
+                    # the mock must supply it (the value is irrelevant; it only has to exist).
                     stack.enter_context(
                         patch.object(builder, '_build_hf_config', return_value=SimpleNamespace(model_type='qwen2')))
                     stack.enter_context(patch.object(builder, '_apply_ray_placement'))
@@ -54,9 +51,8 @@ class PrecisionAndShuffleTests(unittest.TestCase):
             batches = list(dl)
             self.assertEqual([len(batch) for batch in batches], [4, 4, 4, 4, 1])
             rows = [row for batch in batches for row in batch]
-            # 6d82dd8ac packs prompt_extras into user_data (build_prompt_dataloader -> pack_user_data);
-            # the id rides user_data and JSON-decodes back to the int (cf F12). Ordering / tail-batch /
-            # content==id intent is unchanged -- only the read path moved off the flat row['id'].
+            # prompt_extras are packed into user_data (pack_user_data); the id rides user_data and
+            # JSON-decodes back to the int.
             ids = [user_data_get(row['user_data'], 'id') for row in rows]
             self.assertTrue(all(row['messages'][0]['content'] == str(i) for row, i in zip(rows, ids)))
             return ids
@@ -86,21 +82,16 @@ class PrecisionAndShuffleTests(unittest.TestCase):
 
         def order(seed):
             dl = build_prompt_dataloader(rows, seed=seed, batch_size=4, shuffle=True)
-            # 6d82dd8ac: extras packed into user_data; read the decoded id (cf F12 / the ordering test).
+            # extras are packed into user_data; read the decoded id.
             return [user_data_get(row['user_data'], 'id') for batch in dl for row in batch]
 
         self.assertEqual(order(42), order(42))
         self.assertNotEqual(order(42), order(43))
 
     def test_recipe_prompt_dataloader_seed_source_is_data_seed(self):
-        """defect98: the prompt shuffle must ride data_seed, not the run seed.
-
-        PLAN
-        | case | input | expected | failure it kills |
-        | ast_guard×3 | run_{policy,rft,distill}.py build_prompt_dataloader call | seed kwarg is dataset-config data_seed | run seed leaking into data order (seed!=data_seed reshuffles prompts, confounding seed-vs-data reproducibility) |
-        | behavior_seed_controls_order | builder seed 42 vs 43, shuffle=True | different row order | dead shuffle seed |
-        Reverse-verify: revert any call site to train_config.seed -> the guard turns RED.
-        """
+        """The prompt shuffle must ride data_seed, not the run seed (a run seed leaking into data
+        order confounds seed-vs-data reproducibility). AST guard on each recipe's
+        build_prompt_dataloader call."""
         import ast
         from pathlib import Path
 
@@ -109,9 +100,8 @@ class PrecisionAndShuffleTests(unittest.TestCase):
             'rft': 'swift/dev/recipe/rft/run_rft.py',
             'distill': 'swift/dev/recipe/distill/run_distill.py',
         }
-        # 7ba131edd folded grpo/ppo/real into run_policy(configs: RecipeConfigs): the policy entry
-        # reads the dataset config off the single dataclass, so its seed expression is
-        # configs.dataset.data_seed; the eight-positional family still names dataset_config directly.
+        # run_policy reads the dataset config off the single RecipeConfigs dataclass
+        # (configs.dataset.data_seed); the other recipes name dataset_config directly.
         expected_seed = {
             'policy': 'configs.dataset.data_seed',
             'rft': 'dataset_config.data_seed',

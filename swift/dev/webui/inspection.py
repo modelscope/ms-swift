@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Model-node adapter for the weightless structure inspector."""
 from __future__ import annotations
 import sys
 from typing import Any, Mapping

@@ -1,16 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A8 (gap_20261129 L1 dead-knob dynamic probe): preference + distillation knob effect, CPU PR-tier.
-
-Extends the GRPO/REAL knob differential probe to DPO/KTO/CPO/ORPO/SimPO and GKD/OPSD/MOPD.
-Every knob is built into the REAL twinkle loss class and fed real fp32 tensors; perturbing it
-must change the loss. Threshold fixed BEFORE measuring: |delta| > 1e-4 (fp32 noise ~1e-6..1e-7).
-Mask negative control: perturbing logits OUTSIDE the loss mask must NOT change the loss (< 1e-6).
-Each family carries a reverse control: neutralize the wire in-process (monkeypatch, auto-restored),
-show the probe goes RED, then restore GREEN. Injections are runtime-only (no source writes), so no
-token can leak into a tree; the marker is emitted from INSIDE the patched function for the log.
-
-Product code under test (live tree): twinkle/src/twinkle/loss/{dpo,gkd,opsd,mopd}.py.
-"""
+"""Knob-effect differential probe: perturbing a knob on the real twinkle loss must change the loss
+(|delta| > 1e-4); perturbing logits OUTSIDE the loss mask must not (< 1e-6). Reverse controls
+neutralize the wire via auto-restored monkeypatch, never source writes."""
 
 import os
 import time

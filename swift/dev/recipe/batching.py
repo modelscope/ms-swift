@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Controller-side batch grouping: dataloader GA windows and DP balancing for post-rollout batches."""
-
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
@@ -16,12 +14,10 @@ logger = get_logger()
 
 
 def micro_batch_config_from(train_config: "TrainConfig") -> Dict[str, Any]:
-    """The model's micro-batching options, derived from ``train_config`` in one place.
+    """Derive the model's micro-batching options from ``train_config``.
 
-    A config field the recipe leaves out of these kwargs is a knob nobody reads, so the recipe does
-    not pick a subset by hand: ``micro_batch_order`` applies to planned micro-batches whether or not
-    ``dynamic_batching`` is on, and the dynamic fields ride along only when it is (validate confines
-    them to the policy recipes on the HF backend, like the order itself).
+    Pass every knob: ``micro_batch_order`` always applies; the dynamic fields ride along only
+    when ``dynamic_batching`` is on.
     """
     options: Dict[str, Any] = {
         "micro_batch_size": train_config.per_device_train_batch_size,
@@ -46,12 +42,9 @@ def balance_update(
 ) -> Tuple[List[Any], Dict[str, float]]:
     """Reorder one optimizer batch's trajectories so ``slice_dp`` splits the workload evenly.
 
-    Every per-sample training signal rides the trajectories, so reordering the list is the
-    whole permutation: callers hand back the returned list and every field stays aligned.
-    Balancing is skipped (the batch keeps its order, no metrics) when ``state.dp_balance``
-    is off, when ``lengths`` is None (dataset rows whose reference features are never
-    materialised), or by the planner itself for DP=1 / uneven batches. The PPO value model
-    is never reordered: its rank-local token mean is not permutation-invariant.
+    Callers must use the returned list: per-sample signals ride the trajectories. Skipped (order
+    kept, no metrics) when ``state.dp_balance`` is off, ``lengths`` is None, or DP=1 / uneven
+    batches. The PPO value model is never reordered: its token mean is not permutation-invariant.
     """
     if not getattr(state, "dp_balance", False) or lengths is None:
         return update, {}
@@ -73,12 +66,8 @@ def balance_update(
 def _group_rows(episode_ids: List[Any], group_size: int) -> Optional[List[int]]:
     """The row count of every prompt group, or ``None`` when every episode is one row.
 
-    An episode's collected segments are delivered consecutively, so a run of equal ``episode_id`` is one
-    episode and ``group_size`` consecutive episodes are one prompt group. One row per episode means the
-    planner's fixed ``group_size`` stride already matches the groups. Otherwise a group covers a variable
-    number of rows (segment_policy='collect', defect76) and the planner needs the groups' row counts to
-    keep each whole group on one rank. Reads the light per-row ``episode_ids`` facts, never the
-    trajectory rows (references under ray).
+    A run of equal ``episode_id`` is one episode; ``group_size`` consecutive episodes form one
+    prompt group, which must stay whole on one rank.
     """
     episodes: List[int] = []
     for index, episode_id in enumerate(episode_ids):
@@ -104,13 +93,10 @@ def balance_lanes(
 ) -> Tuple[List[Any], Optional[List[int]], Optional[List[int]]]:
     """Plan the DP-balanced order for the whole-batch forwards (reference/teacher/old-logps lanes).
 
-    Returns ``(permuted, order, restore)``: feed the lanes ``permuted``, permute every row-aligned
-    argument their consumer reads alongside them (the batch's score rows) with ``order``, and
-    row-align its returned rows back to the caller's order with ``restore``. Whole prompt groups of
-    ``group_size`` episodes move as blocks, so positional group math stays correct.
-    ``(trajs, None, None)`` keeps the caller's order when balancing is off or when the batch has no
-    row lengths; a shape that cannot keep groups whole on equal ranks keeps the caller's order too
-    (fixed-size groups: warned; collected groups of a variable row count: the planner's identity plan).
+    Returns ``(permuted, order, restore)``: feed the lanes ``permuted``, permute row-aligned
+    arguments with ``order``, and map returned rows back with ``restore``. Prompt groups of
+    ``group_size`` episodes move as blocks. ``(trajs, None, None)`` keeps the caller's order when
+    balancing is off, lengths are missing, or groups cannot stay whole on equal ranks.
     """
     if not getattr(state, "dp_balance", False) or not lengths:
         return trajs, None, None

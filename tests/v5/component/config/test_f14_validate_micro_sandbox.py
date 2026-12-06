@@ -1,20 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — 15-F-1 (U5b:19) and 15-F-7 (U5b:21): validate guards, PR tier.
-
-15-F-1 (``_check_micro_batch_order`` + ``micro_batch_config_from``):
-  (a) micro_batch_order='bogus' -> ValueError 'must be none, descending or ends_small';
-  (b) 'descending' + dpo (non-policy recipe) -> 'applied only by the policy recipes';
-  (c) 'descending' + grpo + is_megatron=True -> 'Megatron backend';
-  (d) 'descending' + grpo + transformers -> no raise;
-  (e) micro_batch_config_from derives {micro_batch_size, micro_batch_order} and adds the three
-      dynamic fields iff dynamic_batching=True.
-15-F-7 (``_check_rollout_tools`` dead-knob guard):
-  sandbox tool + default kind + sandbox_env_kwargs -> "does not read ['sandbox_env_kwargs']";
-  sandbox_env_name with default kind -> raise; openenv_client + name / openenv + both -> no raise.
-
-Oracle: the docstring contracts + the dataclass fields (POLICY_RL_TYPES = {grpo, ppo, real}),
-asserted against the REAL validators. Reverse: each raise case has a paired legal input that must
-NOT raise (the guard discriminates, it does not raise unconditionally). CPU-only, unmarked L1.
+"""Validate guards: ``_check_micro_batch_order`` (legal orders, policy recipes only, no Megatron),
+``micro_batch_config_from`` (adds the dynamic fields iff dynamic_batching=True), and
+``_check_rollout_tools``' dead-knob guard (each sandbox kind reads only its own knobs). Every
+raise case has a paired legal input that must NOT raise. CPU-only L1.
 """
 import pytest
 

@@ -1,15 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""L3 bridge parity: the incremental render is what the shipped jinja renders, or its own refusal.
-
-The full render of a conversation is pinned to the checkpoint's chat template by the parity matrix.
-What these cases add is the *incremental* path: a rollout appends turns to a conversation it has
-already rendered, so the ids it appends must be exactly the tail the full render adds. When the
-jinja itself rewrites a turn it already wrote (Qwen3 renders its empty think block on the last
-message only, so appending a tool response moves it), dev does not copy the rewrite: render_delta
-pins preserve_thinking and returns a bridge only once it is verified to equal the tail of dev's own
-full render -- and must refuse instead of splicing an unverifiable bridge into a training sequence.
-"""
+"""L3 bridge parity: render_delta's appended ids must equal the tail of the full render; when the
+jinja rewrites a closed turn, dev pins preserve_thinking and returns a bridge only once verified
+against its own full render, refusing an unverifiable bridge."""
 
 import copy
 
@@ -141,15 +133,8 @@ def test_tool_observe_bridge_matches_the_shipped_jinja(family):
         )
 
     if family == "qwen3":
-        # The shipped Qwen3 jinja moves its empty think block to the last message, so appending a
-        # tool response rewrites the closed assistant turn: the official pair is NOT a prefix
-        # extension. dev deliberately does not copy that rewrite -- render_delta pins
-        # preserve_thinking (the same design test_qwen3_user_followup_survives_the_official_history_rewrite
-        # pins for user follow-ups), so dev's own closed/reopened renders stay prefix-extensional
-        # and the incremental path returns the bridge once it is verified equal to the tail of
-        # dev's full render -- checked below for every family. Refusing unconditionally was the
-        # old contract; the refusal itself is still required (and covered) at the contract level
-        # in twinkle tests/template/test_render_delta_contract.py whenever no bridge verifies.
+        # Qwen3's jinja moves its empty think block to the last message, so appending a tool response
+        # rewrites the closed turn; dev pins preserve_thinking and verifies the bridge against its own render.
         assert not monotonic, "qwen3's jinja no longer rewrites the closed turn on a tool response"
     else:
         assert monotonic, f"{family}: the jinja rewrites the closed history when the tool turn is appended"
@@ -196,11 +181,8 @@ def test_qwen3_user_followup_survives_the_official_history_rewrite(enable_thinki
         )
         return list(_unwrap_official(encoded))
 
-    # The shipped jinja itself rewrites the closed turn -- it drops the non-trailing
-    # assistant's reasoning when a user follow-up arrives, so the official pair of renders
-    # is NOT prefix-extensional. The incremental protocol must not copy that rewrite
-    # (a GRPO coding rollout appends user turns all the time): it pins preserve_thinking
-    # and returns a stable delta anchored on the official render of the appended turn alone.
+    # The jinja drops the non-trailing assistant's reasoning on a user follow-up (not prefix-extensional);
+    # render_delta pins preserve_thinking and anchors the delta on the official render of the appended turn.
     closed_ids = official(history, False)
     reopened_ids = official([*history, *appended], True)
     assert reopened_ids[: len(closed_ids)] != closed_ids

@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The decision (System-1 scoring) families: one backbone loader + one attachable ``ScoringHead``.
-
 from __future__ import annotations
 import os
 from functools import wraps
@@ -57,16 +55,9 @@ def _is_moe_layout(config: PretrainedConfig) -> bool:
 def _register_thx02_autoconfig() -> None:
     """Teach ``AutoConfig`` the ``thx02`` model_type (idempotent; module import time).
 
-    THX-02's top-level ``config.json`` is its own (``model_type: thx02`` with the Qwen3.5 backbone
-    nested under ``backbone_config``), which stock transformers cannot load. ``Thx02Loader.build_config``
-    parses it itself, but twinkle's internal ``Template(self.tokenizer_id)`` (built in every optimizer
-    group) runs a plain ``AutoConfig.from_pretrained`` on the model dir and would raise. Registering a
-    ``Qwen3_5Config`` subclass that reads ``backbone_config`` keeps every ``AutoConfig`` consumer
-    working; re-registering the same class is a no-op.
-
-    The Qwen3.5 config family only exists on transformers >= 5. On older stacks (e.g. the isolated
-    qwen_asr env pinned to 4.57.6) the backbone class is absent -- thx02 cannot load there anyway,
-    so skip the registration instead of breaking every OTHER loader's import of this module.
+    THX-02's top-level config nests the Qwen3.5 backbone under ``backbone_config``; registering a
+    ``Qwen3_5Config`` subclass keeps plain ``AutoConfig.from_pretrained`` consumers working. On
+    transformers < 5 the backbone class is absent, so skip registration rather than break imports.
     """
     try:
         from transformers import Qwen3_5Config
@@ -101,9 +92,9 @@ def get_original_forward(module):
 def patch_module_forward(module, new_forward):
     """Replace ``module.forward`` with ``new_forward`` bound to the module, once per module.
 
-    A module loaded with ``device_map`` keeps its callable under ``_old_forward`` (hooks dispatch
-    through ``forward``), so the replacement goes there; every other module has its ``forward``
-    replaced. ``get_original_forward`` reads whichever this function left in place.
+    A ``device_map``-loaded module keeps its callable under ``_old_forward`` (hooks dispatch
+    through ``forward``), so the replacement goes there; ``get_original_forward`` reads whichever
+    this function left in place.
     """
     if getattr(module, "_patched", False):
         return
@@ -135,12 +126,8 @@ class ScoringLoader(ModelLoader):
         return model
 
     def build_backbone(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        """The backbone construction alone; families with a second checkpoint layout override this.
-
-        Split out of :meth:`build_model` so a family that ships both a multimodal and a text-only
-        layout (e.g. JEV) can substitute the model class for one layout while the head build /
-        attach / trained-head reload tail stays shared.
-        """
+        """The backbone construction alone; families with a second checkpoint layout override this,
+        keeping the head build / attach / trained-head reload tail shared."""
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_head(self, model: PreTrainedModel, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
@@ -156,9 +143,8 @@ class ScoringLoader(ModelLoader):
     def attach_scoring_head(self, model: PreTrainedModel, head: ScoringHead) -> None:
         """Attach the head for the forward-layer readout dispatch -- no forward patching.
 
-        The placement rules (dtype/device alignment, the dual ``task_head`` / ``scoring_head``
-        names, output-embedding wiring) live on the decision task's spec
-        (``twinkle.model.tasks.Decision``); this loader only supplies the head object.
+        Placement rules (dtype/device alignment, dual head names, output-embedding wiring) live on
+        the decision task's spec (``twinkle.model.tasks.Decision``); this loader only supplies the head.
         """
         from twinkle.model.tasks import get_task_spec_obj
 
@@ -167,11 +153,9 @@ class ScoringLoader(ModelLoader):
     def _attach_task_forward(self, model: PreTrainedModel, dispatcher, dispatch: Dict[str, Any]) -> None:
         """Install a load-time custom task forward (the 'task_forward' readout kind).
 
-        The branch-isolation / direct-backbone families drive the backbone themselves
-        (multiple passes over a shared KV prefix, or reading past the top-level lm_head),
-        which the generic head readout cannot express. The custom forward replaces the
-        module forward and is marked ``task_forward`` so twinkle's dispatch takes the
-        plain call and lets it consume the batch's decision meta itself.
+        For families that drive the backbone themselves (branch passes over a shared KV prefix, or
+        reading past the top-level lm_head). The forward is marked ``task_forward`` so twinkle's
+        dispatch takes the plain call and lets it consume the batch's decision meta itself.
         """
         origin_forward = get_original_forward(model)
 
@@ -185,10 +169,9 @@ class ScoringLoader(ModelLoader):
     def task_head_loader(self) -> Tuple[str, str]:
         """The ``(module, class)`` name pair a twinkle worker replays ``build_task_head`` on.
 
-        A built head (an nn.Module with live tensors) cannot cross the Ray worker boundary, so
-        the backend builders ship this NAME instead; the worker rebuilds the head from the
-        local model path / config / tokenizer and attaches it (per-backend: to the HF model
-        or to the last-PP chunk / a head slot on multi-LoRA).
+        A built head (live tensors) cannot cross the Ray worker boundary, so builders ship this
+        name; the worker rebuilds the head from the local model path / config / tokenizer and
+        attaches it.
         """
         return type(self).__module__, type(self).__name__
 
@@ -196,11 +179,8 @@ class ScoringLoader(ModelLoader):
     def build_task_head(cls, model_dir: str, config: PretrainedConfig, processor) -> ScoringHead:
         """Worker-side head build (classmethod: no loader instance on the worker).
 
-        Backend-agnostic: called wherever the head must be built worker-side -- megatron's
-        ``_attach_task_head`` / head slots, or a transformers multi-adapter attach. The default
-        replays the family's ``head_cls.from_pretrained``; families whose head needs the
-        tokenizer override. The transformers-only ``task_forward`` families override with a
-        raise, and hidden-state heads fail at the megatron readout (``needs_lm_logits``).
+        The default replays the family's ``head_cls.from_pretrained``; families whose head needs
+        the tokenizer override. Transformers-only ``task_forward`` families override with a raise.
         """
         if cls.head_cls is None:
             raise NotImplementedError(f"{cls.__name__} must set `head_cls` or override `build_task_head`.")
@@ -228,9 +208,8 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
     model_type = "jev"
     head_cls = JevVerbalizerHead
     models = ["autotrust/JEV-9B", "autotrust/JEV-27B", "autotrust/JEV-27B-VL", "autotrust/JEV-35B"]
-    # A decision family is a template/behaviour variant of its backbone, so it stays reachable by
-    # id match or an explicit `--model_type` only: reverse lookup from the backbone's architecture
-    # class name must keep landing on the one base family (qwen3_5).
+    # A decision family is a behaviour variant of its backbone: reachable by id match or explicit
+    # `--model_type` only; architecture reverse lookup must keep landing on the base family (qwen3_5).
     template = "jev"
     architectures = ()
     requires = ["transformers>=5.2.0", "qwen_vl_utils>=0.0.14", "decord"]
@@ -250,13 +229,10 @@ class JevLoader(ScoringLoader, Qwen3_5Loader):
 
     @classmethod
     def resolve_model_cls(cls, config=None) -> type:
-        """Layout-aware: the text-only checkpoints (``qwen3_5_text``) are bare
-        ``Qwen3_5ForCausalLM`` and the MoE ones (``qwen3_5_moe``) are
-        ``Qwen3_5MoeForConditionalGeneration`` -- the same classes ``build_backbone`` loads them
-        with -- while the declared default is the dense multimodal
-        ``Qwen3_5ForConditionalGeneration``. The weightless dummy build (streaming merge's meta
-        base) bypasses ``build_backbone``, so it resolves the class here; without the config the
-        dense multimodal default stands (class-level callers)."""
+        """Layout-aware: text-only checkpoints (``qwen3_5_text``) load ``Qwen3_5ForCausalLM`` and MoE
+        ones (``qwen3_5_moe``) ``Qwen3_5MoeForConditionalGeneration``, matching ``build_backbone``;
+        the declared default is the dense multimodal class. The weightless dummy build bypasses
+        ``build_backbone``, so it resolves the class here; without a config the default stands."""
         if config is not None and _is_text_layout(config):
             from transformers import Qwen3_5ForCausalLM
 
@@ -491,7 +467,7 @@ class KevLoader(ScoringLoader, Qwen3_5Loader):
     models = ["jaredpalmer/kev-0.8b", "jaredpalmer/kev-4b", "jaredpalmer/kev-9b"]
     template = "kev"
     architectures = ()
-    # Text-only Base checkpoints: not a vision family (legacy pinned the same via its tags).
+    # Text-only Base checkpoints: not a vision family.
     is_multimodal = False
     requires = ["transformers>=5.2.0", "qwen_vl_utils>=0.0.14", "decord"]
     tags = ["decision"]
@@ -567,14 +543,9 @@ def noncausal_full_attention_mask(
 ):
     """2D padding mask -> the per-layer `full_attention` mask.
 
-    The broadcastable `[B, 1, 1, S]` view is enough on GPU, but Ascend FlashAttention only accepts
-    `[B, N, Sq, Skv]` / `[B, 1, Sq, Skv]` / `[1, 1, Sq, Skv]` / `[Sq, Skv]`, so on NPU the query axis
-    is materialised into `[B, 1, S, S]`.
-
-    HF's FlashAttention integration takes the plain `[B, S]` padding mask instead: it unpads to
-    varlen and attends over every valid token when the layer is noncausal. A 4-D view would reach
-    `_upad_input`, which requires `[B, S]` and derives a 3-D `cu_seqlens` from a 4-D mask
-    (`cu_seqlens_q must have shape (batch_size + 1)`).
+    On NPU the query axis is materialised into `[B, 1, S, S]` (Ascend FlashAttention rejects the
+    broadcastable `[B, 1, 1, S]` view). With HF FlashAttention the plain `[B, S]` padding mask must
+    pass through: `_upad_input` requires `[B, S]` and cannot derive cu_seqlens from a 4-D mask.
     """
     if flash_attention:
         return padding_mask
@@ -586,10 +557,9 @@ def noncausal_full_attention_mask(
 
 
 def enable_noncausal_full_attention(language_model) -> None:
-    """Bidirectional full attention, causal gated-deltanet: THX-02 and H2O read their markers inside ONE
-    sequence, so the full-attention layers attend over the non-padding tokens in both directions while
-    the linear-attention layers stay causal. Installed as a forward pre-hook on the text model, converting
-    the 2D padding mask into the per-layer-type mask mapping that Qwen3.5 accepts."""
+    """Bidirectional full attention, causal gated-deltanet: full-attention layers attend over the
+    non-padding tokens in both directions while linear-attention layers stay causal. Installed as a
+    forward pre-hook converting the 2D padding mask into the per-layer-type mask mapping Qwen3.5 accepts."""
     from transformers.masking_utils import create_recurrent_attention_mask
 
     # FlashAttention learns "noncausal" from the layer's is_causal flag plus the 2-D padding mask
@@ -859,9 +829,8 @@ class LayaLoader(ScoringLoader):
                 or os.path.isfile(os.path.join(cand, "model.safetensors.index.json"))
             ):
                 return cand
-        # Processor-only loads (load_model=False) may see a config/tokenizer-only snapshot with no
-        # weights downloaded yet; the encoder config still identifies the checkpoint layout.
-        # Weight-backed candidates above keep priority, so model-build behaviour is unchanged.
+        # Processor-only loads may see a config/tokenizer-only snapshot; encoder/config.json still
+        # identifies the layout. Weight-backed candidates above keep priority.
         for cand in candidates:
             if cand and os.path.isfile(os.path.join(cand, "encoder", "config.json")):
                 return cand

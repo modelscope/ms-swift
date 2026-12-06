@@ -1,19 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F01 (S02-1): the four inlined-prompt-opener families render the assistant opener exactly once.
-
-The v5 fix moved the opener out of ``prompt`` into a single owner, ``response_opener``, which the
-base renders once per assistant turn (``template/base.py`` ~2411). A prompt that ALSO ends with the
-opener would render it twice. This guards the opener-count contract at token level for the family
-whose representative tokenizer loads in this environment (glm_edge_v).
-
-The other three families are registered ENVIRONMENT blockers this round (measured, see
-results/H/f_template_data/VERDICT.md): their representative processors cannot load under
-transformers 5.16.1 / Python 3.12 (deepseek_vl2, deepseek_janus_pro) or the hub record is gone with
-an empty cache (sail_vl2). They are skipped with the measured reason -- a skip is not a pass.
-
-glm_edge_v also gets a token-level parity check against the official jinja: its registration
-spelled the wire newlines as a literal backslash-n (h01_fix_parity/VERDICT.md:109, x5 fd=1).
-"""
+"""The inlined-prompt-opener families render the assistant opener exactly once: it is owned by
+``response_opener``, so a prompt that also ends with the opener would render it twice."""
 
 import pytest
 
@@ -33,8 +20,8 @@ OPENERS = {
     "sail_vl2": "<|im_start|>assistant",
 }
 
-# Measured environment blockers (full evidence in VERDICT.md). Static reasons keep the PR tier off
-# the network / remote-code git fetch that attempting these representatives would trigger.
+# Static environment-blocker reasons keep the PR tier off the network / remote-code git fetch that
+# attempting these representatives would trigger.
 BLOCKED = {
     "deepseek_vl2": "ENV: transformers 5.16.1 removed is_flash_attn_2_available; DeepSeek-VL2 remote "
     "siglip_vit.py:15 imports it (processor load fails, load_model=False)",

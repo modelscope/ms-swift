@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F13 (gap_20261129, QUEUE:136) — U5c static/doc guards + 02-D-1 teardown structure, PR tier.
-
-Rows covered (report line -> test):
-  01-F-3 / R-5 (U5c:13)  -> test_v4_docs_prefix_every_routed_cli_with_the_v4_flag
-  01-F-4      (U5c:15)  -> test_v4_py_env_assignments_only_in_rft
-  01-D-1      (U5c:14)  -> test_v4_readme_documents_the_routing_prefix
-  R-17        (U5c:19)  -> test_router_replay_docs_point_at_live_flags
-  02-D-1      (U5c:17)  -> test_rl_examples_teardown_closes_driver_before_reclaim /
-                           test_rl_examples_reclaim_sleeps_sampler_before_reclaim
-                           (the 2-GPU colocate smoke of U5c:18 is owed-a-GPU, registered in VERDICT)
-
-Every guard is a pure function over text/AST so the reverse control perturbs ONE point of the
-INPUT in-process (no product-source injection): the guard must go red on the perturbed input and
-stay green on the real tree. Oracle: ``swift/cli/main.py::ROUTE_MAPPING`` (which subcommands the
-v4 router actually routes), the filesystem, and the处置表 structure — not another product path.
-
-CPU-only, unmarked L1.
-"""
 import ast
 import json
 import re
@@ -72,11 +54,8 @@ def _logical_lines(block):
 
 
 def _routed_violations(text, route_names):
-    """Routed CLI invocations whose env prefix lacks USE_SWIFT_V5=0.
-
-    A block with ``export USE_SWIFT_V5=0`` is exempt as a whole; ``web-ui`` is exempt (no v4 route
-    conflict). Returns [(line, subcommand)] for every violation.
-    """
+    """Routed CLI invocations whose env prefix lacks USE_SWIFT_V5=0, as [(line, subcommand)]; blocks
+    exporting the flag and ``web-ui`` are exempt."""
     violations = []
     for block in _md_shell_blocks(text):
         if re.search(r'export\s+USE_SWIFT_V5=0', block):
@@ -113,7 +92,7 @@ def _doc_texts(path):
 
 
 def test_v4_docs_prefix_every_routed_cli_with_the_v4_flag():
-    """01-F-3: every routed `swift <sub>` / `megatron <sub>` line in v4 docs/examples carries the
+    """Every routed `swift <sub>` / `megatron <sub>` line in v4 docs/examples carries the
     USE_SWIFT_V5=0 prefix (or its block exports it)."""
     routes = _route_mapping()
     bad = []
@@ -136,7 +115,7 @@ def test_v4_docs_prefix_reverse_unprefixed_line_is_caught():
     assert _routed_violations('```shell\nswift web-ui\n```', routes) == []
 
 
-# --- 01-F-4: env assignments in v4 python ----------------------------------------------------
+# --- env assignments in v4 python --------------------------------------------------------------
 
 def _env_assignment_files(sources):
     """sources: {relpath: source}. Returns the set of files assigning USE_SWIFT_V5 into the env."""
@@ -181,7 +160,7 @@ def test_v4_py_env_assignments_reverse_new_assignment_is_caught():
     assert _env_assignment_files({'x.py': "os.putenv('USE_SWIFT_V5', '0')\n"}) == {'x.py'}
 
 
-# --- 01-D-1: README routing section -----------------------------------------------------------
+# --- README routing section ---------------------------------------------------------------------
 
 def _readme_routing_ok(text):
     return ('## Routing to the v4 CLI' in text and 'USE_SWIFT_V5=0 swift sft' in text
@@ -199,7 +178,7 @@ def test_v4_readme_reverse_removed_section_is_caught():
     assert not _readme_routing_ok(perturbed)
 
 
-# --- R-17: router replay docs point at live flags ----------------------------------------------
+# --- router replay docs point at live flags ------------------------------------------------------
 
 def test_router_replay_docs_point_at_live_flags():
     # (1) the two v4 router_replay.md carry no runnable swift/megatron CLI and point at online-rl.mdx
@@ -245,7 +224,7 @@ def test_router_replay_reverse_swapped_sections_are_caught():
     assert not (0 <= swapped.find(first) < swapped.find(second))
 
 
-# --- 02-D-1: RL example teardown structure -----------------------------------------------------
+# --- RL example teardown structure ---------------------------------------------------------------
 
 def _call_name(node):
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
@@ -273,9 +252,8 @@ def _teardown_structure(source):
     reclaim_idx = [i for i, n in enumerate(names) if n == 'reclaim']
     inner_ok = bool(reclaim_idx) and close_idx < reclaim_idx[-1] and names[-1] == 'reclaim'
     outer_ok = 'finalize_rl_resources' in [_call_name(s) for s in outer.finalbody]
-    # the statements right after the inner Try: on_train_end() first, a final checkpoint save
-    # before the outer finally (a critic wait_async_saves may sit between them). The examples
-    # migrated the final save from save_final_checkpoint(...) to the checkpoint manager ckpts.final().
+    # After the inner Try: on_train_end() first, then a final checkpoint save before the outer
+    # finally (a critic wait_async_saves may sit between them).
     body = outer.body
     idx = body.index(inner)
     following = [_call_name(s) for s in body[idx + 1:]]
@@ -341,9 +319,8 @@ def _exec_sync_reclaim(source, colocate):
         calls.append('reclaim_devices')
 
     stub = Resources()
-    # The examples' sync/reclaim closures reference their component locals by bare name
-    # (model/sampler/engine/rollout/...); the recording stubs below ignore the arguments, so
-    # benign objects let the closures run and record the call order under test.
+    # The closures reference component locals by bare name; benign stub objects let them run
+    # and record the call order under test.
     components = {name: object() for name in
                   ('model', 'sampler', 'engine', 'reference', 'reward', 'trainer', 'critic', 'teacher', 'rollout')}
     env = dict(publish_policy=publish_policy, reclaim_training_devices=reclaim_training_devices,

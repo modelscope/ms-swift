@@ -1,9 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A-06 sglang_lora: _enable_lora reserves rank AND target modules for sglang's lazy LoRA.
-
-Zero-card. Oracle: sglang's check_lora_server_args requires both max_lora_rank and lora_target_modules
-when lora_paths is empty at engine build; the vllm branch already sized rank, the sglang branch did not.
-"""
+"""sglang's check_lora_server_args requires max_lora_rank and lora_target_modules when lora_paths is empty."""
 import json
 import os
 

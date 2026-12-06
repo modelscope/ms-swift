@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the decision corpora: the ``open_jev_*`` hub releases and the offline mini samples.
-
-One family per typed-decision model family: the corpus row shape is model-specific, so each
-loader pairs the data source with the matching ``ScoringPreprocessor`` subclass, which fans a raw
-record out into the standard decision row (``messages`` + ``questions``/``kinds``/``options``/
-``target_probs``). The ``_v11`` families read the smaller Open-Jev-v1.1 release, which publishes
-a single subset.
-
-The ``<family>_decision`` loaders read the OFFLINE mini corpora shipped with swift under
-``swift/dev/dataset/decision_data`` (a mirror of ``examples/train/decision/data``): a few rows per
-family, loadable with ``--dataset jev_decision`` (no ``--external_plugins``, no network) for smoke
-runs and the example scripts.
-"""
+"""Decision-corpus loaders: each family pairs its data source with the matching ScoringPreprocessor;
+the ``<family>_decision`` loaders read offline mini corpora shipped with swift (no network needed)."""
 import os
 
 from .base import DatasetLoader, register_dataset

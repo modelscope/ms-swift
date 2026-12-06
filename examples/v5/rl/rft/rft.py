@@ -1,11 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# RFT (Rejection-sampling Fine-Tuning) with the whole process written out. Each round
-# (rft_iterations): publish the policy -> generate rft_num_samples completions per prompt over the
-# WHOLE prompt set and score them with the ORM -> SELECT the kept completions per prompt
-# (rft_select='best_of_n' keeps the best one) -> SFT the kept set (plain cross-entropy: the rejection
-# filter IS the learning signal) -> a checkpoint at the round boundary.
-# Convergence signal: train/total_reward climbing at ROUND boundaries (the SFT loss is not).
-# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/rft/rft.py
+
 import torch
 
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
@@ -135,9 +129,8 @@ def main() -> None:
         for round_index in range(rl.rft_iterations):
             if state.reached_max():
                 break
-            # PUBLISH, GENERATE + SCORE, SELECT: one publication (colocated, it hands the GPUs to the
-            # sampler), one StreamingDriver over the whole prompt set, then the rejection rule over
-            # the weighted rewards. Only the kept trajectories are materialised.
+            # PUBLISH, GENERATE + SCORE, SELECT: one publication per round, one driver over the whole
+            # prompt set, then the rejection rule; only kept trajectories are materialised.
             publish_policy(cluster.engine, rollout, colocate=cluster.colocate)
             driver = build_rft_driver(
                 configs, cluster=cluster, prompt_dataloader=dataloader, num_samples=num_samples,
@@ -163,9 +156,8 @@ def main() -> None:
                 selector.accumulate_metric(rewards_matrix, lengths)
                 rewards = weighted_rewards(rewards_matrix, configs.reward.orm_weights).tolist()
                 kept = selector.select(len(trajs), rewards)
-                # Re-own the kept payloads in THIS process BEFORE the driver close (the close kills the
-                # borrowing actor, and Ray's reference counting can erase the rollout owner's entry
-                # before the trainer's borrow propagates).
+                # Re-own kept payloads in THIS process BEFORE driver close: the close kills the borrowing
+                # actor and Ray refcounting can erase the owner's entry before the borrow propagates.
                 from twinkle.infra._ray.ray_helper import RayHelper
                 kept_trajs = RayHelper.reown([trajs[i] for i in kept])
             finally:

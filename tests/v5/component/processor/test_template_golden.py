@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The representative text families encode exactly like the chat template their checkpoint ships.
-
-Legacy is not the oracle: dev follows the model author's inference path, so the reference here is the
-jinja the checkpoint itself renders. The parity matrix pins the ids for its shared case shapes; this
-file re-checks them per intent and adds the field-level invariants one render can get wrong -- labels
-stay target-aligned, loss_scale covers every position, and the scoring / engine forms only truncate or
-repeat the very same render.
-
-A jinja that rejects the ``system`` role (the Gemma 2 templates do) is compared on the system-less
-shape, because that is the only shape its own inference path uses.
-"""
+"""The representative text families encode exactly like the chat template their checkpoint ships
+(the jinja, not legacy, is the oracle); a jinja that rejects the system role is compared system-less."""
 
 import copy
 
@@ -112,18 +103,9 @@ def test_preference_sides_match_the_shipped_chat_template(family):
 
 
 def test_system_folding_and_consecutive_user_turns_follow_dev_rules():
-    """The two message shapes whose rule is dev's own, not the jinja's: a hand-written text is the oracle.
-
-    The shipped jinja renders every system message as its own turn; dev folds the leading system
-    blocks into ONE head joined by a blank line. It never merges consecutive user turns either: each
-    is its own block, the round keeps one opener. Neither rule can be pinned against the jinja, so
-    without this case a template edit could change both silently (the full parity row is the only
-    other place they are rendered, and it is red by decision for the families that differ).
-    Kills: joining the system blocks with another separator, dropping the second block, merging the
-    two user turns into one, opening the assistant turn twice.
-    Reverse: write the expected text with '\\n' instead of '\\n\\n' between the system blocks, or with
-    'first\\n\\nsecond' in a single user block -> red.
-    """
+    """The two message shapes whose rule is dev's own, not the jinja's: leading system blocks fold
+    into ONE head joined by a blank line, and consecutive user turns are never merged (each is its
+    own block, the round keeps one opener). A hand-written text is the oracle."""
     dev, renderer = _family("qwen2_5")
     tokenizer = getattr(renderer, "tokenizer", None) or renderer
 

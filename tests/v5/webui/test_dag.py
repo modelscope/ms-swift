@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""DAGController click semantics over fake bindings (S20 20e).
-
-Real scheduling, fake engines: every case asserts an observable the
-controller owns -- receipts, source takes/commits, invocation counts and
-wall-clock spans. Parallelism is proven by overlapping spans, never by
-completion order."""
+"""DAGController click semantics over fake bindings: parallelism is proven by overlapping spans,
+never by completion order."""
 import copy
 import time
 
@@ -17,7 +13,7 @@ from ._fakes import (base_declaration, build_controller, edge, node, overlapping
 class TestFrameClicks:
     """One click on a frame member turns exactly one circle."""
 
-    def test_first_click_turns_one_circle(self):  # S20-27
+    def test_first_click_turns_one_circle(self):
         controller, fakes, _events, _recorded = build_controller(base_declaration())
         receipt = controller.run_component('sync')
         assert receipt['rounds'] == 1 and receipt['optimizer_steps'] == 1
@@ -30,7 +26,7 @@ class TestFrameClicks:
         for stage in ('score', 'adv', 'train', 'sync'):
             assert len(fakes[stage].invocations) == 1
 
-    def test_reclick_turns_one_more_circle_without_rebuilds(self):  # S20-32
+    def test_reclick_turns_one_more_circle_without_rebuilds(self):
         controller, fakes, _events, _recorded = build_controller(base_declaration())
         controller.run_component('sync')
         receipt = controller.run_component('sync')
@@ -42,13 +38,13 @@ class TestFrameClicks:
         # The cross-frame producer advances with every consuming round.
         assert fakes['chall'].takes == 2
 
-    def test_steps_budget_turns_two_circles(self):  # S20-33
+    def test_steps_budget_turns_two_circles(self):
         controller, fakes, _events, _recorded = build_controller(base_declaration())
         receipt = controller.run_component('train', steps=2)
         assert receipt['rounds'] == 2 and receipt['optimizer_steps'] == 2
         assert fakes['driver'].takes == 2 and fakes['chall'].takes == 2
 
-    def test_observe_leaves_the_batch_pending(self):  # S20-34
+    def test_observe_leaves_the_batch_pending(self):
         controller, fakes, _events, _recorded = build_controller(base_declaration())
         controller.run_component('sync', observe=True)
         # Observation suppresses every side effect.
@@ -66,7 +62,7 @@ class TestFrameClicks:
 class TestLoopFreeClicks:
     """Clicks on loop-free targets: prerequisites once, then the target alone."""
 
-    def test_target_downstream_never_runs(self):  # S20-30
+    def test_target_downstream_never_runs(self):
         controller, fakes, _events, _recorded = build_controller(
             with_checkpoint(base_declaration()))
         controller.run_component('train')
@@ -74,7 +70,7 @@ class TestLoopFreeClicks:
         assert len(fakes['train'].invocations) == 1
         assert fakes['ckpt'].invocations == []
 
-    def test_reclick_runs_the_target_alone(self):  # S20-31
+    def test_reclick_runs_the_target_alone(self):
         controller, fakes, _events, _recorded = build_controller(
             with_checkpoint(base_declaration()))
         controller.run_component('ckpt')
@@ -102,14 +98,14 @@ class TestParallelism:
                 frame['members'].append('fwd')
         return declaration
 
-    def test_independent_branches_overlap(self):  # S20-28
+    def test_independent_branches_overlap(self):
         controller, fakes, _events, _recorded = build_controller(
             self._parallel_declaration(), delays={'score': 0.3, 'fwd': 0.3})
         controller.run_component('train')
         assert overlapping(fakes['score'].spans[0], fakes['fwd'].spans[0]), \
             'score and fwd must run concurrently'
 
-    def test_dependent_branch_waits(self):  # S20-29
+    def test_dependent_branch_waits(self):
         controller, fakes, _events, _recorded = build_controller(
             self._parallel_declaration(), delays={'score': 0.3, 'fwd': 0.3})
         controller.run_component('train')
@@ -119,7 +115,7 @@ class TestParallelism:
 class TestPauseResumeStop:
     """Control lands on node boundaries and never kills submitted work."""
 
-    def test_pause_drains_then_resume_completes(self):  # S20-35 / S20-36
+    def test_pause_drains_then_resume_completes(self):
         controller, fakes, events, _recorded = build_controller(
             base_declaration(), delays={'score': 0.4, 'adv': 0.4, 'train': 0.4, 'sync': 0.4})
         result = {}
@@ -137,7 +133,7 @@ class TestPauseResumeStop:
         assert result['receipt']['state'] == 'completed'
         assert fakes['driver'].commits == [1]
 
-    def test_stop_blocks_new_nodes_only(self):  # S20-37
+    def test_stop_blocks_new_nodes_only(self):
         controller, fakes, _events, _recorded = build_controller(
             base_declaration(), delays={'score': 0.3, 'adv': 0.3, 'train': 0.3})
         result = {}
@@ -154,7 +150,7 @@ class TestPauseResumeStop:
 class TestCrossFrameDependency:
     """A consuming round forces the producing loop to turn once more."""
 
-    def test_producer_freshens_per_consuming_round(self):  # S20-38
+    def test_producer_freshens_per_consuming_round(self):
         controller, fakes, _events, _recorded = build_controller(
             base_declaration(), batches=5)
         receipt = controller.run()

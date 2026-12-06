@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MULTIMODAL EMBEDDING training at the COMPONENT level -- the code twin of train.sh.
-#
-# The embedding objective (InfoNCE, whole-batch forward, EmbeddingMetric) applied to a VL model:
-# rows in vl_embedding.jsonl pair images/text as (anchor, positive). Same seams as ../embedding/
-# train.py -- task='embedding', configure_embedding_loss + configure_embedding_metric -- with the
-# qwen VL media pipeline encoding the images (MAX_PIXELS caps the visual-token budget).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/multimodal_embedding/train.py
-# Convergence signal: pos_sim rising / neg_sim flat-down (EmbeddingMetric).
-
 import math
 import os
 
@@ -38,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~12 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:
@@ -71,9 +55,8 @@ def main() -> None:
     quantize_config = cfg['quantize_config']
     output_dir = checkpoint_config.output_dir
 
-    # THE OBJECTIVE: InfoNCE over in-batch negatives (positive pairs pulled together, other rows'
-    # positives pushed apart). configure_embedding_loss also wires the Matryoshka dims (mrl_dims).
-    # The embedding metric (pos_sim/neg_sim) registers via configure_metric AFTER the optimizer.
+    # THE OBJECTIVE: InfoNCE over in-batch negatives; configure_embedding_loss also wires the
+    # Matryoshka dims. The embedding metric registers via configure_metric AFTER the optimizer.
     def objective(model):
         configure_embedding_loss(model, loss_type=train_config.loss or 'infonce', mrl_dims=train_config.mrl_dims)
 
@@ -112,9 +95,8 @@ def main() -> None:
             dataloader.set_epoch(epoch)
         for group, batch_count in grouped_training_batches(dataloader, ga):
             state.begin_step(batch_count)
-            # WHOLE-BATCH forward: embedding input_ids are produced INSIDE forward (the
-            # InputProcessor builds them from the raw rows), so the sample-level micro-batcher
-            # cannot split this task -- submit the whole group as one call (no micro_batch_size).
+            # WHOLE-BATCH forward: input_ids are built inside forward, so the sample-level
+            # micro-batcher cannot split this task -- submit the whole group (no micro_batch_size).
             model.forward_backward(inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1)
             state.before_optimizer_step()
             # OPTIMIZER STEP: clip gradients to max_grad_norm, then apply the update + LR schedule.

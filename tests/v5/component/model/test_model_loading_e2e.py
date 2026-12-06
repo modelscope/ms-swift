@@ -1,28 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Family loading smoke: real checkpoints, tiny and hermetic, driven end to end through the loader.
-
-``test_model.py`` pins the *contract* (which methods exist, what the data formats are) and never loads
-a model -- it says so itself: "Constructing a real twinkle Model needs a downloadable model + process
-group, so those paths are covered by skip-guarded integration tests". This file is that missing loading
-smoke, made hermetic so it needs neither:
-
-- every checkpoint is BUILT here from a reduced-layer transformers config and saved to ``tmp_path``, so
-  there is nothing to download and no network;
-- ``TransformersModel`` constructs config/processor/model through the family ``ModelLoader``'s six hooks
-  WITHOUT a process group -- ``_try_init_process_group`` is a no-op at world size 1 -- so no GPU and no
-  ``torchrun``;
-- the models are a few thousand parameters, so construction and even a forward pass stay in the fast lane.
-
-Each representative family proves a different hook actually fires, by an observable effect rather than a
-mock: qwen2_5 loads and runs a forward; llama's ``process_config`` forces ``pretraining_tp`` off;
-gemma3_text's ``build_model`` defaults attention to eager; qwen3_moe builds its expert layers;
-qwen2_5_vl's ``build_processor`` selects the multimodal processor and ``process_model`` installs the
-vision keep-alive. One test instruments a loader to pin that all six hooks fire, in order.
-
-The Megatron branch shares the exact same loader config path (``_build_hf_config`` == ``build_config`` +
-``process_config``), so it is smoked at the config level; constructing a ``MegatronModel`` needs mcore +
-Ray + a device mesh, which is out of scope for a loading smoke.
-"""
+"""Hermetic family-loading smoke: tiny checkpoints built locally; no network, GPU or process group needed."""
 import importlib.util
 import os
 import sys
@@ -30,10 +7,8 @@ import sys
 import pytest
 import torch
 
-# ---- tiny checkpoint builders: one per representative family ------------------------------------
-#
-# Each writes a real (weights + tokenizer) checkpoint reduced to 2 layers / hidden 16 so it loads on
-# CPU in well under a second, while still exercising the family's real transformers classes and hooks.
+# Tiny checkpoint builders: real weights + tokenizer reduced to 2 layers / hidden 16 so they load on CPU
+# while still exercising each family's real transformers classes and hooks.
 
 
 def _save_tokenizer(directory):
@@ -100,9 +75,8 @@ def _build_qwen2_5_vl(directory):
     config = transformers.Qwen2_5_VLConfig(text_config=text, vision_config=vision)
     transformers.Qwen2_5_VLForConditionalGeneration(config).save_pretrained(directory)
     _save_tokenizer(directory)
-    # A multimodal checkpoint ships a (pre)processor config, which is what makes build_processor take
-    # the AutoProcessor branch; the VL processor needs an image and a video processor alongside the
-    # tokenizer.
+    # The (pre)processor config makes build_processor take the AutoProcessor branch; the VL processor
+    # needs an image and a video processor alongside the tokenizer.
     from transformers import PreTrainedTokenizerFast
     tokenizer = PreTrainedTokenizerFast(
         tokenizer_file=os.path.join(str(directory), 'tokenizer.json'), unk_token='w0', pad_token='w0')
@@ -243,9 +217,8 @@ def test_qwen2_5_vl_loads_multimodal_processor_and_installs_keep_alive(tmp_path)
     assert model.model.__class__.__name__ == 'Qwen2_5_VLForConditionalGeneration'
     # A (pre)processor config on disk makes build_processor pick AutoProcessor -> the VL processor.
     assert model._default_tokenizer.__class__.__name__ == 'Qwen2_5_VLProcessor'
-    # The ZeRO-3 vision keep-alive now lives on the data side: the family loader builds a
-    # MultimodalGraphAdapter (InputProcessor consumes it at collate time), driven by
-    # model_arch.vision_tower / aligner.
+    # Vision keep-alive lives on the data side: the loader builds a MultimodalGraphAdapter (consumed by
+    # InputProcessor at collate time), driven by model_arch.vision_tower / aligner.
     adapter = loader.build_multimodal_graph_adapter(model._default_tokenizer, model.model.config)
     assert adapter is not None
     assert loader.model_arch.vision_tower == ['model.visual']
@@ -256,11 +229,9 @@ def test_qwen2_5_vl_loads_multimodal_processor_and_installs_keep_alive(tmp_path)
 
 
 def test_megatron_config_path_runs_loader_build_and_process_config(tmp_path):
-    """``_build_megatron_model`` builds its HF config through the very same loader hooks.
+    """The Megatron path builds its HF config through the same loader hooks (build_config + process_config).
 
-    Constructing a MegatronModel needs mcore + Ray + a device mesh, so the smoke stops where the
-    loader is actually used on that branch: ``_build_hf_config`` == ``build_config`` + ``process_config``
-    (+ the rope/max-length overrides the caller threads in).
+    Full MegatronModel construction needs mcore + Ray + a device mesh, so only the config path is smoked.
     """
     from swift.dev.builder.model import _build_hf_config, _resolve_model_loader
     from swift.dev.config import ModelConfig
@@ -279,24 +250,8 @@ def test_megatron_config_path_runs_loader_build_and_process_config(tmp_path):
     assert rope_scaling['factor'] == 64.0  # ceil(4096 / 64 declared max positions)
 
 
-# ---- declared class candidates and the ``prepare`` seam (20-D-1 / B-3) --------------------------
-# PLAN (case | input | expected | failure it kills):
-#  P1 ordered candidates | (missing module, in-tree V3 config) | V3 config class | a tuple declaration
-#     aborting on the first failed import (the old try/except-at-import it replaces).
-#  P2 nothing resolves | (missing, missing) | ImportError naming BOTH specs and ``Owner.attr`` | a
-#     silent Auto* fallback hiding a class the environment lacks.
-#  P3 deepseek_v32 | build_config on a real dir | first candidate's class + trust_remote_code=True |
-#     regression of the removed override (class attr must drive the kwarg).
-#  P4 prepare | tiny qwen2_5, dtype+attn given | hooks in order, config carries dtype/attn, no
-#     trust_remote_code kwarg when None | sampler-worker path skipping dtype/attn; engine's False
-#     forced on a remote-code family.
-#  P5 ASR without qwen_asr | native transformers, build_model/build_model_from_config | ImportError
-#     from resolve_model_cls BEFORE any from_pretrained | the G47-d hole: native class loading the
-#     thinker-layout checkpoint with every weight unused.
-#  P6 ASR source order | fake ``qwen_asr`` package on sys.path, native registered | package imported
-#     before the config is built | the old CONFIG_MAPPING_NAMES probe never importing it.
-#  P7 training builder | load_model_processor with rope_scaling | rope + dtype on the prepared config |
-#     ``_apply_rope_scaling`` dropped from the prepare branch.
+# Declared class candidates and the ``prepare`` seam: ordered fallback with named refusals, dtype/attn
+# threading, and ASR package-before-native import ordering.
 
 
 def test_ordered_class_candidates_resolve_first_available_and_name_every_refusal():

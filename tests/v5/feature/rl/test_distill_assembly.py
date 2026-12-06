@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S7 rows 11 / 12 (L1): the distillation assembly's dispatch surface -- signal forms, teacher
-group planning, the ``_build_teachers`` guards, and the self-teacher derivation.
-
-Cheap tier (no Ray / vLLM / GPU, mirroring ``test_recipes.py``): these are the pure decision
-functions the cluster build consults BEFORE any actor exists, so a stub policy sentinel and a
-capturing ``build_ref_model`` seam are the faithful inputs -- the e2e tier
-(``test_algorithms_e2e.py`` gkd/opsd/mopd + ``test_distill_teacher_e2e.py``) proves the resolved
-shapes really train.
-
-Row 11 pins the three signal forms (``DISTILL_SIGNALS``) and everything keyed off them: which
-DeviceGroups get planned (``distill_group_requests``) and which teacher shape gets built. Row 12
-pins the teacher resolution itself: the adapter-disabled base (``return [model], disable_lora``),
-the dynamic self teacher (OPSD's default), the separate frozen teacher (build_ref_model kwargs),
-MOPD's K teachers (pack vs spread, weights), every guard that must refuse an ambiguous combo, and
-``_derive_rl_teacher`` -- the config-time rule that turns ``teacher_model == [the student]`` into
-the disable-adapter form.
-"""
 import pytest
 
 from swift.dev.config import (
@@ -30,17 +13,12 @@ from swift.dev.config import (
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import DISTILL_SIGNALS, _build_teachers, distill_group_requests
 
-# --- row 11: signal forms ---------------------------------------------------------------------
+# --- signal forms -------------------------------------------------------------------------------
 
 
 def test_distill_signals_map_exactly_the_three_distill_types():
-    """Each distill rl_type speaks exactly one teacher signal form; no other type is a distiller.
-
-    Hand oracle: gkd scores full-vocab teacher LOGITS (generalized JSD over the vocabulary),
-    opsd scores response-only teacher LOGPS on a privileged prompt, mopd fuses K per-teacher
-    MULTI_LOGPS channels. A silent remap (e.g. gkd->logps) would build the wrong worker and the
-    wrong teacher shape downstream.
-    """
+    """Each distill rl_type speaks exactly one teacher signal form (gkd->logits, opsd->logps,
+    mopd->multi_logps); no other type is a distiller."""
     assert DISTILL_SIGNALS == {'gkd': 'logits', 'opsd': 'logps', 'mopd': 'multi_logps'}
 
 
@@ -76,18 +54,14 @@ def _stub_teachers(monkeypatch):
 
 
 def _build(rl_config, model='POLICY', tuner='lora'):
-    # 7ba131edd unified the policy/offline recipe layer: _build_teachers now takes ONE RecipeConfigs
-    # dataclass (configs.model / configs.rl / configs.tuner / configs.distributed) instead of the
-    # per-config keyword prefix. The decision logic, build_ref_model kwargs and guard messages are
-    # unchanged, so every assertion below still pins the same contract.
+    # _build_teachers takes one RecipeConfigs dataclass (configs.model / .rl / .tuner / .distributed).
     configs = RecipeConfigs(
         model=ModelConfig(model='student'),
         template=TemplateConfig(),
         dataset=DatasetConfig(),
         train=TrainConfig(),
-        # _build_teachers reads configs.distributed unconditionally: every production caller passes
-        # a real config, and the GKD offload branch reads .mode to refuse the combination with
-        # mode='remote'. The default (mode='local') is the non-remote path these cases are about.
+        # _build_teachers reads configs.distributed unconditionally; the GKD offload branch reads .mode
+        # to refuse mode='remote'. The default mode='local' is the non-remote path these cases test.
         distributed=DistributedConfig(),
         tuner=(TunerConfig(tuner=tuner) if tuner else None),
         rl=rl_config,
@@ -181,7 +155,7 @@ def test_build_teachers_mopd_options_key_is_not_infra_reserved(monkeypatch):
     assert options['teacher_groups'] == ['teacher', 'teacher']
 
 
-# --- row 12: the guards (ambiguous / infeasible teacher combos must refuse) -------------------
+# --- teacher guards (ambiguous / infeasible combos must refuse) ----------------------------------
 
 
 @pytest.mark.parametrize('rl_type,extra,tuner,match', [
@@ -216,7 +190,7 @@ def test_single_teacher_id_refuses_a_list_for_single_teacher_algos():
         single_teacher_id(['a', 'b'], algo='distill')
 
 
-# --- row 12: the config-time self-teacher derivation -------------------------------------------
+# --- config-time self-teacher derivation ---------------------------------------------------------
 
 
 def _derive(model='student-id', tuner='lora', **rl_extra):

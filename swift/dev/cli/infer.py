@@ -124,8 +124,7 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
     pass, and dp>1 would open competing REPLs (torchrun) or shard the batch (DP>1 sampler)."""
     from swift.dev.builder import is_pooling_task
     # The REPL builds its own sampler and never enters Inferencer.__call__, so the dataset path's
-    # remote refusal does not cover it: without this gate --mode remote silently chats with a LOCAL
-    # engine while the named server is ignored.
+    # remote refusal does not cover it; guard here or --mode remote silently chats with a LOCAL engine.
     if distributed_config is not None and distributed_config.mode == 'remote':
         from swift.dev.recipe.infer.inferencer import REMOTE_MODE_REFUSAL
         raise ValueError(REMOTE_MODE_REFUSAL)
@@ -145,13 +144,10 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
 def infer_main(argv: Optional[List[str]] = None):
     """SIGTERM/SIGINT contract: clean up, then exit -- never leave the GPU behind.
 
-    The default SIGTERM action kills the process before any cleanup runs, orphaning the vLLM
-    EngineCore child with the whole card's memory; and when a library handler lets the main thread
-    finish instead, interpreter shutdown can join a non-daemon third-party thread (tqdm's monitor)
-    forever. Both forms held a card for hours after an interrupted infer. The handler turns the
-    signal into SystemExit so the component's finally shuts the engine down, and the wrapper then
-    hard-exits once cleanup is done, so no lingering thread can hold the process (and its GPU)
-    hostage. A second signal restores the default action and kills immediately.
+    The handler turns the signal into SystemExit so the component's finally shuts the engine
+    down; the wrapper then hard-exits once cleanup is done so no lingering non-daemon thread
+    holds the process (and its GPU). A second signal restores the default action and kills
+    immediately.
     """
     import os
     import signal
@@ -188,9 +184,8 @@ def _infer_main(argv: Optional[List[str]] = None):
     interactive = cli_config.eval_human or not has_dataset
     if interactive:
         _guard_interactive(configs['distributed_config'], configs['model_config'].task_type)
-    # The message-only 'no' backend and the OpenAI client load no local weights, so a dataset run
-    # skips model resolution: --model is then just the served name. Interactive still resolves for
-    # 'no': the REPL builds its chat template from the model.
+    # 'no' and 'openai' load no local weights, so a dataset run skips model resolution (--model is
+    # the served name); interactive 'no' still resolves -- the REPL builds its chat template from it.
     resolve_model = infer_config.sampler not in ('no', 'openai') or (interactive and infer_config.sampler == 'no')
     process_and_validate_configs(
         configs, add_version=False, create_output_dir=False, resolve_model=resolve_model)

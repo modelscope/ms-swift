@@ -8,10 +8,8 @@ from typing import Any, Dict, List, Optional
 class RlCliCompatConfig:
     """Deprecated RLHF aliases retained for command-line compatibility.
 
-    ``response_length`` owning its spelling here suppresses the parser-level alias fold, so the
-    value lands on this config and ``_apply_rl_compat`` folds it manually. ``--seq_kd`` is refused
-    up front by ``reject_legacy_only_flags`` (its removal note lives in legacy_coverage), so it has
-    no compat field here.
+    ``response_length`` owning its spelling here suppresses the parser-level alias fold, so
+    ``_apply_rl_compat`` folds it manually; ``--seq_kd`` is refused by ``reject_legacy_only_flags``.
     """
 
     response_length: Optional[int] = None
@@ -102,17 +100,11 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         tuner_config = select_tuner(tuner_config)
 
     _apply_rl_compat(passed, generation_config, rl_config, rlhf_compat)
-    # mode='remote' stays remote for every rl_type: the recipes drive a twinkle-server through
-    # twinkle_client with the SAME loop code (only the object sources -- model / sampler / weight
-    # sync -- swap at assembly time), and validate refuses, knob by knob, the combinations whose
-    # implementation has no client port yet. This must precede the mode='ray' overrides below,
-    # which would otherwise silently turn a remote request into a local Ray run.
+    # mode='remote' stays remote for every rl_type (same loop over twinkle_client; validate refuses
+    # unported knobs). Must precede the mode='ray' overrides, which would turn remote into local Ray.
     if distributed_config.mode != "remote":
-        # The online family rolls out on a separate vLLM/SGLang sampler over Ray and syncs weights
-        # into it; on-policy generation must be backend-general (in-process ``model.generate`` is
-        # transformers-only). Default DISAGGREGATED: the sampler gets its own GPUs (no trainer/
-        # sampler time-sharing, no colocate interrupt/restore dance); pass --sampler_mode colocate
-        # to fold it onto the trainer's.
+        # The online family rolls out on a separate vLLM/SGLang sampler over Ray with weight sync;
+        # default DISAGGREGATED (sampler owns its GPUs); --sampler_mode colocate folds it onto the trainer.
         if rl_config.rl_type in ONLINE_RL_TYPES:
             rollout_config.sampler_mode = rollout_config.sampler_mode or "disaggregated"
             distributed_config.mode = "ray"
@@ -121,10 +113,8 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         elif rl_config.rl_type in PREFERENCE_RL_TYPES:
             distributed_config.mode = "ray"
         else:
-            # Fail loudly: the two sets above are hand-kept in sync with RLConfig.rl_type's Literal, and a
-            # value missing from both would otherwise silently fall back to mode='local', which RL never
-            # supports. (mode='remote' is exempt: the remote recipes dispatch by rl_type themselves and
-            # never read these family sets -- the guard would otherwise fire on EVERY remote parse.)
+            # Fail loudly: these sets are hand-kept in sync with RLConfig.rl_type's Literal; a missing
+            # value would fall back to mode='local'. Remote is exempt (its recipes dispatch by rl_type).
             raise ValueError(
                 f"--rl_type {rl_config.rl_type!r} is not classified in parse_rl_configs. Every rl_type must "
                 f"force distributed_config.mode='ray' (RL has no mode='local' path): add it to the online family "

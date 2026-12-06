@@ -1,7 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Minimal tool-call protocol shared by dev agent templates."""
-
 from dataclasses import dataclass
 from typing import Any, Optional, Union
 

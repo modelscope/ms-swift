@@ -1,7 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Build a public dev Template from the dev-native family registry."""
-
 from __future__ import annotations
 import dataclasses
 from copy import deepcopy
@@ -46,14 +43,8 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
     if expected_config_cls is not None and not isinstance(config, expected_config_cls):
         model_cls = AutoModelForCausalLM
     config = deepcopy(config)  # HF construction may mutate attention/dtype fields.
-    # set_quantized_state: under DeepSpeed ZeRO-3 transformers' ``_from_config`` runs
-    # ``initialize_weights_zero3``, which gathers-and-copies into parameters -- on this meta model
-    # that is ``copy_`` onto meta tensors and raises NotImplementedError. The meta model never
-    # holds weights (its only job is borrowing config-driven methods like ``get_rope_index``), so
-    # skipping weight init is semantically correct. transformers itself uses this exact
-    # combination (torch.device("meta") + set_quantized_state) for the same purpose in
-    # modeling_utils' own init_contexts -- the public "weights do not come from random init"
-    # switch, not a quantization-only knob.
+    # set_quantized_state skips weight init: ZeRO-3's initialize_weights_zero3 would copy_ onto
+    # meta tensors and raise; this meta model never holds weights (config-driven methods only).
     from transformers.modeling_utils import set_quantized_state
 
     with torch.device("meta"), set_quantized_state():
@@ -215,19 +206,14 @@ def build_template(template_config: TemplateConfig, processor: Any, *, task_type
                    media_types: Optional[FrozenSet[str]] = None) -> Template:
     """TemplateConfig + processor -> :class:`swift.dev.template.Template`.
 
-    Family resolution and implementation both live under ``swift.dev.template``. ``task_type`` stays
-    explicit because a processor loaded without model weights may not carry the requested training task.
-    ``media_types`` overrides the processor-derived set -- the spec round-trip passes the spec's own
-    value so a rebuilt template is what the spec says (an empty set is a valid value: a text-only
-    template), instead of silently re-deriving from the worker-side processor.
+    ``task_type`` stays explicit (a processor loaded without weights may not carry the training
+    task). ``media_types`` overrides the processor-derived set; an empty set is a valid value
+    (a text-only template), so the spec round-trip passes the spec's own value.
     """
     from swift.dev.template.register import get_template, get_template_meta
 
-    # ``delete`` is realised dataset-side (rows that raise MaxLengthError are dropped/marked
-    # unusable before training), so the encoder itself always raises. Passing 'delete' through
-    # to the template would instead arm twinkle's batch_encode silent-drop branch
-    # (template/base.py: `except MaxLengthError: if self.truncation_strategy != 'delete': raise`),
-    # quietly emptying an over-budget batch -- the fail-loudly contract 7f194bfea dropped.
+    # 'delete' is realised dataset-side, so the encoder always raises; passing 'delete' through
+    # would arm twinkle's batch_encode silent-drop branch and quietly empty an over-budget batch.
     truncation_strategy = template_config.truncation_strategy
     if truncation_strategy in (None, 'delete'):
         truncation_strategy = 'raise'
@@ -279,11 +265,8 @@ def build_template(template_config: TemplateConfig, processor: Any, *, task_type
         multimodal_graph_adapter=_multimodal_graph_adapter(processor),
         **kwargs,
     )
-    # The append path is the rollout's incremental encoding, where a row that no longer fits
-    # must surface as observe()/extend() returning False (the episode ends early with what it
-    # has), not raise: a mid-rollout overflow is one truncated episode, not a broken run. The
-    # encoder-side strategy above deliberately stays "raise" -- a too-long TRAINING row is a
-    # dataset problem worth failing on (dataset-side "delete" drops such rows before encode).
+    # The append path (rollout incremental encoding) must return False on overflow, not raise;
+    # the encoder-side strategy stays 'raise' -- a too-long training row is a dataset problem.
     template._append_truncation_strategy = template_config.truncation_strategy or "delete"
 
     model_type = getattr(model_info, "model_type", None) or getattr(processor.model_meta, "model_type", None)

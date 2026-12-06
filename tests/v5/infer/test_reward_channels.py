@@ -1,25 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Reward-channel resolution, judging and device placement for ``run_infer`` (no GPU, no reward download).
-
-``--reward_funcs`` (a callable ORM) is already covered end to end by ``test_pipeline_fast`` /
-``test_backends_e2e``. This file covers the OTHER reward surface the ``math_prm_orm_ray.sh`` example and
-its cousins ride: a MODEL reward channel (a model id named in ``--orm`` / ``--prm``), which ``run_infer``
-resolves into one of four kinds before it builds anything --
-
-* ``api``: an http(s) endpoint (checked first, so a URL is never fed to ``get_model_info_meta``);
-* ``scalar``: a seq_cls/reranker RM scored by a forward -- GPU-resident, so it needs its own twinkle
-  DeviceGroup, which only ``mode='ray'`` can place (the guard ``test_scalar_reward_needs_ray`` pins);
-* ``generative_reuse``: a causal_lm judge whose base IS the sampler's model, scored THROUGH that sampler;
-* ``generative_independent``: a causal_lm judge on its own model/engine (also GPU-resident -> ray).
-
-The decision is driven by the reward model's real ``task_type`` from ``get_model_info_meta``, so the
-pure-function tests monkeypatch it (a seq_cls/causal_lm stand-in) rather than downloading a 7B PRM. The
-headline ``test_generative_judge_scores_candidates_through_run_infer`` then drives the WHOLE chain with no
-GPU: resolve -> ``_build_model_reward`` -> a real ``_GenerativeJudgeReward`` reusing a scripted sampler ->
-``_judge_query`` render -> ``_parse_judge_score`` -> ``_RewardChannels.score`` -> ``_emit_all`` scores.
-Only the sampler is scripted (it plays both the candidate generator and the reused judge, told apart by
-the judge template's marker), so the verdicts -- and thus the emitted scores -- are exact.
-"""
+"""Model reward channels resolve to api / scalar / generative_reuse / generative_independent;
+GPU-resident kinds (scalar, independent judge) require ``mode='ray'``."""
 import pytest
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 
@@ -33,10 +14,8 @@ _JUDGE_MARKER = '=== Candidate response ==='
 
 
 def _patch_task_type(monkeypatch, task_type):
-    """Stand in for ``swift.dev.model.loader.resolve_model_info``: only ``task_type`` drives the
-    reward-kind choice, so a seq_cls/causal_lm stand-in avoids resolving (and downloading) a real
-    reward model. ``model_dir`` points at the cached Qwen2.5 tokenizer (a real local dir), because
-    the sampler/judge builders read the tokenizer from it."""
+    """Stub ``resolve_model_info``: only ``task_type`` drives the reward-kind choice; ``model_dir``
+    points at the cached tokenizer because the sampler/judge builders read it from there."""
     from swift.dev.model.loader.base import LoaderModelInfo
     from tests.v5.tiny import TinyModel
     model_dir = TinyModel.tokenizer_dir(MODEL)
@@ -148,9 +127,8 @@ def testparse_judge_score(text, expected):
 
 
 def test_scalar_reward_needs_ray(monkeypatch):
-    """The guard ``math_prm_orm_ray.sh`` satisfies with ``--mode ray``: a scalar PRM keeps its own model
-    resident on GPU, which only a ray DeviceGroup can place, so a non-ray run is rejected up front --
-    before any dataset load, sampler build or model download."""
+    """A scalar PRM keeps its model GPU-resident, which only a ray DeviceGroup can place: a non-ray
+    run is rejected up front, before any dataset load, sampler build or model download."""
     from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
                                   RewardConfig, TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
@@ -182,14 +160,9 @@ def template():
 
 
 class _ScriptedJudgeSampler:
-    """One sampler playing both roles a ``generative_reuse`` judge needs.
-
-    For a generation call it returns ``num_samples`` candidate sequences; for a judge call (recognized by
-    the judge template's ``=== Candidate response ===`` marker, which embeds the completion being scored)
-    it returns a deterministic ``Reward: <score>`` verdict for that completion. Building both through the
-    real template's tokenizer keeps ``samples_from_responses`` / ``sampled_texts`` on their production
-    shapes. Stateless, so the concurrent group sampling cannot race it.
-    """
+    """One sampler playing both roles of a ``generative_reuse`` judge: generation calls return
+    candidates; judge calls (recognized by the judge template's marker) return a deterministic
+    ``Reward: <score>`` verdict. Stateless, so concurrent group sampling cannot race it."""
 
     def __init__(self, template, answers, verdicts):
         self.template = template
@@ -243,11 +216,8 @@ _ScriptedJudgeSampler.sample._enable_continous_work = True
 
 
 def test_generative_judge_scores_candidates_through_run_infer(template, monkeypatch, tmp_path):
-    """The end-to-end model-reward chain on one card with no download: an ``--orm`` naming the
-    sampler's model resolves to ``generative_reuse``, so the judge scores THROUGH the (scripted) sampler,
-    its ``Reward: <score>`` verdicts are parsed, weighted by ``orm_channel_weight`` (1.0, unnormalized) and
-    emitted per candidate. Asserts the exact scores, proving resolve -> build -> judge -> channels -> emit
-    are wired, not merely that a ``scores`` key appeared."""
+    """An ``--orm`` naming the sampler's model resolves to ``generative_reuse``: the judge scores
+    through the (scripted) sampler and its parsed verdicts are emitted per candidate as exact scores."""
     import swift.dev.builder as builders
     from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
                                   TemplateConfig)

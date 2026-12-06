@@ -1,12 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Forward payloads never materialise in the session: lanes are selected by NAME off the handle.
-
-The ray driver holds no logps / logits: a ``model_forward`` hands on a LaneRef (the handle plus
-its declared channel names), the consumers pick their lane without touching the payload, split it
-lazily per micro batch, and the worker-side bodies (encode / KL) resolve the handles where they
-run. The handles here are stand-ins whose ``result`` raises -- any materialisation fails the test.
-"""
+"""Forward payloads never materialise in the session: lanes are selected by NAME off the handle
+and split lazily; the stand-in handles' ``result`` raises, so any materialisation fails the test."""
 from __future__ import annotations
 
 import copy
@@ -148,10 +143,9 @@ class TestLanes:
         assert _deref(LaneRef({'logps': 1}, ('logps', ))) == {'logps': 1}
 
     def test_preview_resolves_object_refs_nested_in_the_lane(self, monkeypatch):
-        """A stash channel hands its payload out element-wise: the lane is a reference whose
-        payload is a LIST of bare ObjectRefs (no ``result``). The overview's head and the
-        page's rows must show the stashed elements, not ``ObjectRef(...)`` reprs -- and the
-        page materialises only its rows, never the whole lane."""
+        """A stash channel's lane is a reference whose payload is a LIST of bare ObjectRefs (no
+        ``result``): the overview's head and the page's rows must show the stashed elements, and
+        the page materialises only its rows, never the whole lane."""
         import swift.dev.webui.numeric as numeric
         from swift.dev.webui.session import DEREF_DEPTH, GraphSession, _lane_payload, _lane_summary
 

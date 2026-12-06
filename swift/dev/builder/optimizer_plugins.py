@@ -1,19 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The ``param_groups`` extension point: plugins that contribute optimizer param-group rules.
-
-A param_groups plugin neither builds the optimizer nor touches the model -- it returns a list of
-declarative, serializable grouping *rules* (grammar documented on
-:func:`swift.dev.builder.optimizer.build_param_groups_spec`). dev composes the built-in rules (multimodal
-per-tower learning rates, LoRA+) with whatever the user selects through
-``TrainConfig.param_groups_plugins``, and hands the whole spec to twinkle's ``set_optimizer``, which
-applies it worker-side on both backends (transformers: split the decay/no-decay groups by rule;
-megatron: translate each rule into an mcore ``config_overrides`` entry).
-
-Emitting *data* rather than a callable is what lets the customization cross the Ray boundary: the
-driver only ever holds a PROXY model with no real parameters, so the matching (by name glob, param
-``ndim``, or parent-module type) has to happen on the worker against the live model. twinkle therefore
-stays model-agnostic -- it interprets the rules but hardcodes no tower or tuner naming.
-"""
+"""The ``param_groups`` extension point: plugins return declarative, serializable param-group rules
+(not callables) so the spec crosses the Ray boundary and twinkle applies it worker-side on both
+backends; the rule grammar is documented on ``build_param_groups_spec``."""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -43,8 +31,6 @@ class ParamGroupsPlugin(SwiftPlugin):
         raise NotImplementedError
 
 
-#: Declared at the bottom of the base's own module (never in an ``__init__.py``) so the kind exists
-#: before any ``@PluginRegistry.register('param_groups', ...)`` decorator runs -- see the ordering note
-#: in :mod:`swift.dev.utils.plugin`. This module is listed in ``PluginRegistry._BUILTIN_KIND_MODULES`` so a
-#: user's ``--external_plugins`` file can register against the kind under a clean interpreter.
+#: Declared in the base's own module (never ``__init__.py``) so the kind exists before any register
+#: decorator runs; listed in ``PluginRegistry._BUILTIN_KIND_MODULES`` for ``--external_plugins``.
 PARAM_GROUPS = PluginRegistry.register_kind('param_groups', ParamGroupsPlugin, config_field='param_groups_plugins')

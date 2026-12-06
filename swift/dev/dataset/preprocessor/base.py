@@ -21,10 +21,8 @@ logger = get_logger()
 class Preprocessor:
     """Run a row transform over a dataset, dropping rows it cannot convert.
 
-    ``format_name`` and ``columns`` are readable as class attributes, so a dataset declares its quirks
-    by subclassing rather than registering a pre-built instance: a loader's ``preprocessor`` is shared
-    by every load, while this object carries per-load mutable state (detected converter, traceback
-    counter) -- a shared instance, legacy's ``preprocess_func=SomePreprocessor(...)``, leaks across loads.
+    ``format_name`` and ``columns`` are class attributes so a dataset declares quirks by
+    subclassing; per-load mutable state lives on the instance (a shared instance leaks across loads).
     """
 
     # Declarations, overridable per subclass; see the constructor for the per-instance forms.
@@ -80,9 +78,8 @@ class Preprocessor:
     def converter(self):
         """The :class:`FormatConverter` for this dataset, built on first use.
 
-        Lazy so a subclass that builds standard rows itself never pays for detection, and under
-        ``num_proc > 1`` each worker builds its own rather than shipping one across the process
-        boundary.
+        Lazy so a subclass building standard rows itself never pays for detection; under
+        ``num_proc > 1`` each worker builds its own.
         """
         if self._converter is None:
             from ..format_converter import get_converter
@@ -99,10 +96,9 @@ class Preprocessor:
     def preprocess(self, row: Dict[str, Any]) -> Optional[Union[Dict[str, Any], List[Dict[str, Any]]]]:
         """Convert one raw row to a standard row (``None`` drops it, a list fans out).
 
-        The row arrives exactly as the dataset stores it -- renaming happens inside the converter,
-        the opposite of legacy's dataset-wide pre-rename. Subclasses tweak ``row`` and call ``super()``
-        or build the standard row themselves; to *read* a standard field first call
-        :meth:`standardise`.
+        The row arrives as the dataset stores it -- renaming happens inside the converter.
+        Subclasses tweak ``row`` and call ``super()`` or build the standard row themselves;
+        to read a standard field first call :meth:`standardise`.
         """
         return self.converter.convert(row)
 
@@ -144,19 +140,15 @@ class Preprocessor:
         map_kwargs: Dict[str, Any] = {"batched": True}
         if isinstance(dataset, HfDataset):
             map_kwargs["batch_size"] = batch_size if batch_size is not None else 1000
-            # A live pydevd/debugpy session injects itself into every multiprocessing spawn
-            # ('import pydevd; settrace(...)'), and the spawned map workers then fail on the
-            # debugger socket of THIS process (ConnectionRefused under torchrun children) and die,
-            # taking the run's coordination lock (rank 0) with them. The pool never worked under
-            # a debugger anyway -- fall back to the in-process map instead of crashing.
+            # A live pydevd/debugpy session breaks spawned map workers (debugger socket of THIS
+            # process); fall back to the in-process map instead of crashing.
             if num_proc >= 2 and 'pydevd' in sys.modules:
                 logger.warning(f'pydevd/debugpy is tracing this process; dataset_num_proc={num_proc} is '
                                'ignored (spawned map workers crash on the debugger socket). Preprocessing '
                                'runs in-process: slower under a debugger session, same results.')
                 num_proc = 1
-            # num_proc <= 1 maps in-process: a one-worker pool is pure spawn overhead, and a spawned
-            # worker rebuilds an UNPATCHED ArrowWriter (see _pin_message_columns_for_pool), which
-            # fails to serialise mixed-type message content (a tool_call dict beside plain text).
+            # num_proc <= 1 maps in-process: a spawned worker rebuilds an UNPATCHED ArrowWriter
+            # (see _pin_message_columns_for_pool) and fails on mixed-type message content.
             map_kwargs["num_proc"] = num_proc if num_proc >= 2 else None
             if num_proc >= 2:
                 dataset = self._pin_message_columns_for_pool(dataset)
@@ -182,21 +174,18 @@ class Preprocessor:
     def prepare_dataset(self, dataset):
         """Hook for work that must happen once per dataset, before any row is seen.
 
-        Fetching the media archive that rows only reference by relative path belongs here, and
-        whatever it stores on ``self`` reaches the workers of a ``num_proc > 1`` run, the instance
-        being pickled after this point. Returning the dataset (rather than mutating it) lets the hook
-        narrow it too.
+        Fetching a media archive belongs here; whatever it stores on ``self`` reaches the workers
+        of a ``num_proc > 1`` run (the instance is pickled after this point). Returning the dataset
+        lets the hook narrow it too.
         """
         return dataset
 
     @contextmanager
     def pin_features(self):
-        """Pin the Arrow type of the unstable columns for one ``map``, by overriding the features the
-        writer is constructed with -- a single write pass, versus rereading and rewriting the whole
-        table to cast afterwards.
+        """Pin the Arrow type of the unstable columns for one ``map`` by overriding the writer's
+        features -- a single write pass, versus rereading and rewriting the table to cast afterwards.
 
-        Unlike legacy's ``_patch_arrow_writer``, only columns the output actually has are pinned:
-        legacy assigned all of them, giving every dataset all-null ``images``/``objects`` columns.
+        Only columns the output actually has are pinned.
         """
         from datasets import Value
         from datasets.arrow_writer import ArrowWriter
@@ -232,14 +221,10 @@ class Preprocessor:
     def _pin_message_columns_for_pool(self, dataset):
         """Carry the message-column pin into pooled map workers as DATA, not as a class patch.
 
-        ``pin_features`` patches ``ArrowWriter.__init__`` in THIS process only. datasets' pool
-        workers on a spawn start method re-import the module and rebuild an unpatched writer, so
-        mixed-type message content (a ``tool_call`` dict beside plain text) fails to serialise --
-        and with ``strict=False`` the row is silently DROPPED. The worker's writer is seeded from
-        the input shard's features (``writer_features = shard.features``), and those features are
-        pickled to the worker as data, so casting the message columns to ``List[Json]`` here makes
-        the pin survive any start method. Forked workers already inherit the patched class, so
-        only a spawned pool pays the cast pass.
+        ``pin_features`` patches ``ArrowWriter.__init__`` in THIS process only; spawn-start workers
+        rebuild an unpatched writer and mixed-type message content fails to serialise (silently
+        dropped with ``strict=False``). The worker's writer is seeded from the pickled input-shard
+        features, so casting the message columns to ``List[Json]`` here survives any start method.
         """
         try:
             from datasets.features import Json
@@ -293,9 +278,8 @@ class Preprocessor:
     def serialised(key: str = "dataset_preprocess", sticky: bool = False):
         """Let one rank run the pass and write its cache first, then the rest read it.
 
-        ``sticky`` is set by the caller when the key already identifies the result (see the
-        ``__call__`` lock-key comment). See :meth:`DatasetLoader.serialised` for why this is not
-        ``safe_ddp_context``.
+        ``sticky`` is set when the key already identifies the result; see
+        :meth:`DatasetLoader.serialised` for why this is not ``safe_ddp_context``.
         """
         from twinkle.utils import processing_lock
 
@@ -305,9 +289,8 @@ class Preprocessor:
     def map_cache_path(dataset) -> str:
         """Where to cache the ``map`` of a dataset that has no cache files of its own.
 
-        A hub dataset keeps its Arrow files on disk, so ``map`` caches beside them; one built in
-        memory has nowhere to put that, so the result is keyed by the fingerprint ``datasets``
-        already computes (rows + transform) and reused on a second launch.
+        A hub dataset caches beside its Arrow files; one built in memory is keyed by the
+        fingerprint ``datasets`` computes (rows + transform) and reused on a second launch.
         """
         from modelscope.hub.utils.utils import get_cache_dir
 
@@ -334,9 +317,7 @@ class Preprocessor:
     def rows_to_batched(rows: List[Dict[str, Any]]) -> Dict[str, List[Any]]:
         """Rows back to a column-major batch, unioning keys and padding absent ones with ``None``.
 
-        Rows can carry different keys (one turn has images, the next does not), so the column set is
-        the union and missing cells become ``None``; an empty result is zero rows via an empty
-        ``messages`` column.
+        An empty result is zero rows via an empty ``messages`` column.
         """
         if not rows:
             return {"messages": []}
@@ -351,8 +332,7 @@ class Preprocessor:
     def pop_first(row: Dict[str, Any], *keys: str) -> Any:
         """Pop the first of ``keys`` the row actually has, or ``None``.
 
-        For a field a dataset spells inconsistently that a subclass must consume itself, rather than
-        leave to the converter's aliases.
+        For a field a subclass must consume itself rather than leave to the converter's aliases.
         """
         for key in keys:
             if key in row:
@@ -366,10 +346,8 @@ class Preprocessor:
         if messages is None:
             return
         assert len(messages) > 0, f"messages: {messages}"
-        # reasoning_content is a first-class per-message field: the OpenAI converter and
-        # normalize_messages preserve it, and the family folds it into the think block at encode
-        # time (_fold_reasoning_content). Dropping it here would silently empty every thinking-ON
-        # training turn, so it must survive the stray-key clean alongside loss/loss_scale.
+        # reasoning_content is a first-class per-message field folded into the think block at encode
+        # time; it must survive the stray-key clean alongside loss/loss_scale.
         allowed_message_keys = {"role", "content", "loss", "loss_scale", "reasoning_content"}
         allowed_roles = {"system", "user", "assistant", "tool_call", "tool_response", "tool"}
         for message in messages:
@@ -383,8 +361,7 @@ class Preprocessor:
         """Validate and normalise the bounding boxes of a grounding row's ``objects``.
 
         A box of the wrong length walks ``zip(bbox[::2], bbox[1::2])`` into silently wrong
-        coordinates, and swapped corners (``x1 > x2``) normalise into a negative-area region. Legacy
-        also pinned the key order of ``objects``, unneeded now the column is pinned as ``Json()``.
+        coordinates, and swapped corners (``x1 > x2``) normalise into a negative-area region.
         """
         objects = row.get("objects")
         if not objects:
@@ -419,16 +396,13 @@ class Preprocessor:
 class MessagesRepairPreprocessor(Preprocessor):
     """A dialogue dataset whose ``messages`` column must be fixed before it can be converted.
 
-    Legacy passed a ``repair_messages=`` callable on ``MessagesPreprocessor``, putting each repair in
-    an argument list; here it is an override point -- a named method on the loader's own preprocessor.
-    """
+    The repair is an override point: a named method on the loader's own preprocessor."""
 
     def repair(self, messages: Any) -> Optional[Any]:
         """Return the repaired dialogue, or ``None`` / empty to drop the row.
 
-        The value arrives unparsed: repairing an almost-literal string is the point, so parsing first
-        would destroy the input. The base parses whatever comes back; a repair that inspects turns
-        calls :meth:`FormatConverter.parse_literal` itself, exactly as legacy's repair callables did.
+        The value arrives unparsed: repairing an almost-literal string is the point. The base
+        parses whatever comes back; a repair inspecting turns calls ``parse_literal`` itself.
         """
         raise NotImplementedError
 

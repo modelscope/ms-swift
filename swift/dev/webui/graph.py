@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""v3 声明、端口校验与同轮依赖规划；不加载模型或执行用户代码。"""
 from __future__ import annotations
 
 import copy
@@ -52,13 +51,9 @@ class FrameSpec:
 class ResourceSpec:
     """The canvas-level GPU allocation the resource page edits.
 
-    ``local`` picks explicit card ids on this machine (the session process is
-    launched with exactly those cards visible); ``cluster`` names a ray
-    address plus the total GPU count the remote cluster offers. ``remote``
-    names a twinkle-server endpoint: the model / sampler engines are served
-    objects over HTTP and no local card is planned at all. An empty
-    local spec means "no GPU allocated" -- any GPU component then fails
-    loudly at DeviceGroup planning instead of silently falling back.
+    ``local`` picks explicit card ids; ``cluster`` names a ray address plus total GPU count;
+    ``remote`` names a twinkle-server endpoint (no local card planned). An empty local spec
+    means no GPU allocated -- GPU components fail loudly at DeviceGroup planning.
     """
     mode: str = 'local'
     cards: Tuple[int, ...] = ()
@@ -100,15 +95,13 @@ class Graph:
         for frame in self.frames:
             for member in frame.members:
                 self._frame_of[member] = frame.id
-        #: (node_id, port_key) -> (source_id, source_port)：作用域解析结果。
-        #: 一条边把源节点带入目标节点的作用域（连通即共享），沿非反馈边传递；
-        #: 只有 Resource 节点的输出口是作用域变量，Stage 的输出走显式连线。
+        #: (node_id, port_key) -> (source_id, source_port)：作用域解析结果；连通即共享，
+        #: 沿非反馈边传递，只有 Resource 节点的输出口是作用域变量。
         self._scope_resolution: Dict[Tuple[str, str], Tuple[str, str]] = {}
         self._validate_nodes()
         self._validate_edges()
-        # Cross-frame legality runs BEFORE scope resolution: an illegal
-        # cross-frame CTRL edge must be named as such, not surface as the
-        # scope ambiguity it incidentally creates downstream.
+        # Cross-frame legality runs BEFORE scope resolution so an illegal cross-frame CTRL edge
+        # is named as such, not as incidental scope ambiguity.
         self._validate_cross_frame()
         self._validate_inputs()
         self._validate_frames()
@@ -418,11 +411,8 @@ class Graph:
     def _scope_sources(self, node_id: str) -> Dict[str, List[Tuple[str, str]]]:
         """沿身份边可达的 Resource 节点导出变量（kind -> [(节点, 输出口)]）。
 
-        传递规则见 ``_identity_edges``：数据边与前向 CTRL 共享变量，feedback
-        回边是同轮末尾回到轮初不向轮初注入，SOURCE 控制句柄边只传句柄不传
-        变量，跨环边共享身份（它们只是轮边界）。Stage 的输出口不是作用域
-        变量——需要 Stage 产物里的身份（如 train_step 的训练后模型引用）必须
-        显式连线。"""
+        数据边与前向 CTRL 共享变量；feedback 回边不向轮初注入，SOURCE 控制句柄边只传句柄，
+        跨环边共享身份。Stage 的输出口不是作用域变量，需要其产物身份必须显式连线。"""
         result: Dict[str, List[Tuple[str, str]]] = {}
         for member in self._reachable(node_id, self._identity_edges()):
             if member == node_id:
@@ -485,11 +475,9 @@ class Graph:
                 raise GraphValidationError(f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
 
     def _validate_group_width(self) -> None:
-        """同 frame 内声明了组宽的成员（注册项 ``group_width``：上游 generate/driver 与消费
-        advantage/select）组宽必须一致，值不一致会让组完整性检查在 reward/估计阶段才爆
-        炸——组宽是算法分组的事实，前移到提交期点名拒绝（历史上两次事故都是漏配后静默
-        跑到一半）。Graph 只读注册项的这条元信息，新增带组宽的组件只需在注册项上声明。
-        未显式配置按注册表默认值参与比较；非法值留给参数校验层，不当二道法官。"""
+        """同 frame 内声明了组宽的成员（注册项 ``group_width``）组宽必须一致，不一致在
+        提交期点名拒绝而非留给 reward/估计阶段爆炸。未显式配置按注册表默认值参与比较；
+        非法值留给参数校验层。"""
 
         def width(node_id: str) -> Optional[int]:
             descriptor = self.descriptor(node_id)
@@ -519,8 +507,7 @@ class Graph:
         """encode(format=preference_pairs) 下游 train_step 的 micro_batch_size 必须是偶数。
 
         配对格式把每条记录编成 chosen/rejected 两条序列，偏好损失按偶奇拆分并要求每个微批
-        成对；micro_batch_size 按序列计，缺省 1 会在第一步撞上损失的偶数断言。这里在提交期
-        点名拒绝，并顺着 batch 边找消费它的训练步（中间可经过 select 等透传批的 stage）。
+        成对；顺着 batch 边找消费它的训练步（中间可经过 select 等透传批的 stage）。
         """
         for node in self.nodes:
             descriptor = self.descriptor(node.id)
@@ -548,12 +535,8 @@ class Graph:
                     pending.append(edge.target)
 
     def _validate_temperature(self) -> None:
-        """同环内采样温度与读 logps 的训练/前向温度必须同值。
-
-        recipe 里前向 logps 直接用 ``sampling_params.temperature``；画布上采样配置（driver / generate 的
-        generation_config）与 train_step / model_forward 的 temperature 是各自独立的参数，填两次就会漂，
-        而不一致时 ratio 与 ref_logps 都在错误的温度下计算且不报错。这里在提交期点名拒绝；未显式配置
-        采样温度的图（沿用引擎默认）不参与比较。
+        """同环内采样温度与读 logps 的训练/前向温度必须同值，不一致在提交期点名拒绝。
+        未显式配置采样温度的图（沿用引擎默认）不参与比较。
         """
         def sampling_temperature(node_id: str) -> Optional[float]:
             descriptor = self.descriptor(node_id)
@@ -627,9 +610,8 @@ class Graph:
         for edge in self.cross_frame_edges():
             if self._is_feedback(edge):
                 raise GraphValidationError(f'edge {edge.id}: feedback 不能跨环')
-            # Only data edges may cross frames: a CTRL/SOURCE edge would smuggle
-            # an inter-loop ordering the producing loop's finished round already
-            # expresses (control handles are flow, not data, by category).
+            # Only data edges may cross frames: a CTRL/SOURCE edge would smuggle an inter-loop
+            # ordering the producing loop's finished round already expresses.
             port = self.descriptor(edge.target).port(edge.target_port, 'in')
             if port.control or KIND_CATEGORIES.get(port.kind) == KIND_CATEGORY_FLOW:
                 raise GraphValidationError(
@@ -637,19 +619,14 @@ class Graph:
 
     def _data_edges(self) -> List[EdgeSpec]:
         """同轮依赖包括正向 CTRL；反馈、跨环边和控制句柄不触发数据提取。
-
-        跨环边（环 A 消费环 B 的输出，以及环成员喂环外消费者）不进入同轮
-        闭包：供数方作为独立执行单元由控制器按轮供数，不成为消费方的闭包
-        成员。"""
+        跨环边不进入同轮闭包：供数方是独立执行单元，由控制器按轮供数。"""
         return [edge for edge in self.edges if not self._is_feedback(edge)
                 and not self._is_cross_frame(edge)
                 and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
 
     def _identity_edges(self) -> List[EdgeSpec]:
-        """身份共享边：数据边与前向 CTRL（含跨环与环→环外）。
-
-        作用域解析与同轮调度用不同的边集：跨环边是供数时机的轮边界，不是
-        身份边界——环外的 checkpoint 仍要能沿环内训练步的连线解析到模型。"""
+        """身份共享边：数据边与前向 CTRL（含跨环与环→环外）。跨环边是供数时机的轮边界，
+        不是身份边界；作用域解析与同轮调度用不同的边集。"""
         return [edge for edge in self.edges if not self._is_feedback(edge)
                 and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
 
@@ -699,11 +676,8 @@ class Graph:
         return self._reachable(target, self._data_edges())
 
     def upstream_presence(self, target: str) -> Set[str]:
-        """Everything that must EXIST before ``target`` runs: the data closure
-        plus the producers behind wired control ports. A control edge extracts
-        no batch, but the resident it names -- a dataloader's source handle --
-        must be started before the consumer builds, the same construction
-        dependency the topological order already carries."""
+        """Everything that must EXIST before ``target`` runs: the data closure plus the producers
+        behind wired control ports (a control edge extracts no batch but its resident must be started)."""
         edges = [edge for edge in self.edges
                  if not self._is_feedback(edge) and not self._is_cross_frame(edge)]
         return self._reachable(target, edges)
@@ -795,8 +769,7 @@ class GraphUpgrade:
     USE_ARGUMENTS = {'training_old': 'old_logps', 'ref': 'ref_logps',
                      'teacher': 'teacher_logps', 'rollout': 'rollout_logps'}
     # v3->v4 升级器拥有的参数：v2->v3 迁移不得把它们当无出路的残留报 issue
-    # （升级随后会把每个搬到它的新去处：mode 删除、loss/scorer 升为节点、
-    # driver 的批大小移到插入的 dataloader 上）。
+    # （升级随后会把每个搬到它的新去处）。
     V4_LIFTED_PARAMS = {'model': ('mode',), 'sampler': ('mode',),
                         'train_step': ('loss', 'loss_kwargs'),
                         'score': ('scorer', 'scorer_kwargs'),
@@ -910,9 +883,8 @@ class GraphUpgrade:
                 if self._nodes().get(edge['source'], {}).get('type') == 'dataloader':
                     continue
                 origin_source, origin_port = edge['source'], edge['source_port']
-                # v3 carried the prompt-face batching on the driver itself;
-                # v4 owns it on the dataloader node, so the knob MOVES there
-                # (a stale undeclared param on the driver would block confirm).
+                # v3 carried prompt-face batching on the driver; v4 owns it on the dataloader
+                # node, so the knob MOVES there (a stale undeclared param would block confirm).
                 batch_size = driver.setdefault('params', {}).pop('batch_size', 8)
                 loader_id = self._new_node(
                     f'{driver["id"]}:loader', 'dataloader',
@@ -1048,8 +1020,7 @@ class GraphUpgrade:
                     edge['target_port'] = 'trajectory'
                 elif edge['target_port'] in ('traj', 'trajectory') and st in (
                         'streaming_driver', 'generate', 'select', 'dataloader'):
-                    # v4 的补充身份口：v4 原文拼作 traj（此处读的是升级前的原始口），
-                    # _fold_reward_shapes 先跑一步、已按新名 trajectory 重接。
+                    # v4 的补充身份口（原文拼作 traj）：_fold_reward_shapes 先跑已按新名重接，
                     # 评分/筛选链的 trajectory 边已接管估计器输入。
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
@@ -1100,10 +1071,9 @@ class GraphUpgrade:
         self.candidate['version'] = 6
 
     def _upgrade_v4_to_v5(self) -> None:
-        """v4 -> v5：轨迹成为唯一样本载荷。samples 口改名 trajectory；评分与训练
-        目标写回轨迹本身；前向汇成单一 MODEL_OUTPUT 出口；REWARD/SIGNAL/ADV
-        包装通道随声明一起消失。折叠只在等价确定时执行——reward_shape 的
-        beta/kl 收进下游估计器 kwargs；reduce 没有确定等价，保留为待确认项。"""
+        """v4 -> v5：轨迹成为唯一样本载荷；samples 改名 trajectory，评分与训练目标写回轨迹，
+        前向汇成单一 MODEL_OUTPUT 出口。折叠只在等价确定时执行；reduce 没有确定等价，
+        保留为待确认项。"""
         self._fold_reward_shapes()
         self._replay_v4_ports()
         for node in self.candidate['nodes']:
@@ -1118,9 +1088,8 @@ class GraphUpgrade:
             if node['type'] == 'advantage':
                 raw_kwargs = params.get('kwargs')
                 if isinstance(raw_kwargs, str):
-                    # v4 presets stored dict-shaped kwargs as JSON text; a plain dict(...) on
-                    # that string dies halfway through the migration. Parse it; anything
-                    # unparseable stays loud.
+                    # v4 presets stored dict-shaped kwargs as JSON text; parse it (a plain
+                    # dict(...) on the string would die); anything unparseable stays loud.
                     raw_kwargs = json.loads(raw_kwargs)
                 kwargs = dict(raw_kwargs or {})
                 if 'gamma' in params:
@@ -1153,11 +1122,9 @@ class GraphUpgrade:
     def _retire_encoder_params(self, node: dict, check_wires: bool) -> None:
         """model_forward / train_step no longer encode: the ``encode`` node does.
 
-        Their old ``tokenizer`` / ``template_config`` only mattered for raw rows. The knobs are
-        retired as soon as a pass meets them (an undeclared knob would otherwise read as
-        'undetermined'); whether a raw-row wire needs an encode node is judged only once the
-        edges carry current port names (``check_wires``), and the upgrade says so instead of
-        silently dropping the knobs and letting the first step fail.
+        Their old ``tokenizer`` / ``template_config`` knobs are retired as soon as a pass meets
+        them; whether a raw-row wire needs an encode node is judged only once the edges carry
+        current port names (``check_wires``).
         """
         if node['type'] not in ('model_forward', 'train_step'):
             return

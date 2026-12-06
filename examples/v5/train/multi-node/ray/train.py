@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MULTI-NODE (RAY) SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Same data-parallel loop as ../../multi-gpu/ray/train.py, but the ray cluster spans NODES: attach
-# to an existing multi-node cluster (RAY_ADDRESS env / `ray start` on each node) and set
-# nproc_per_node to the TOTAL rank count across the cluster (4 here). ray_exp_name names the
-# session so workers find each other. The driver process orchestrates; every rank is a ray actor
-# on whichever node owns its GPU. No code difference from single-node ray -- placement is config.
-#
-# RAY MODE: mode='ray', nproc_per_node=4 (total). REFERENCE-ONLY: needs a multi-node ray cluster.
-# SIMPLIFIED vs the recipe: no resume / eval / best-model tracking (run_supervised has them).
-#
-# Run: RAY_ADDRESS=<cluster> /usr/local/bin/python examples/v5/train/multi-node/ray/train.py
-# Convergence signal: the loss falling; 4-way data parallelism across nodes.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -37,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 2 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

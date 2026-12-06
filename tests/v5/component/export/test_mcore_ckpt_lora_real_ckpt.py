@@ -1,25 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Real-checkpoint tests for ``_remap_base_read_keys`` (A-07 / MAIN-REG E2).
+"""Real torch_dist checkpoint tests for ``_remap_base_read_keys`` (CPU, single rank, gloo).
 
-The synthetic key-set tests in ``test_mcore_ckpt_lora_keys.py`` pin the remap MAPPING, but they
-hand the helper a ready-made key set and never execute the Megatron metadata call inside
-``_remap_base_read_keys`` -- so they stayed green while the helper asked
-``dist_checkpointing.load_sharded_metadata``, an attribute the package ``__init__`` does not
-export (``AttributeError`` at export time, A/logs/a07exp_export_fwd.log). These tests write a
-REAL small ``torch_dist`` checkpoint (single rank, gloo, CPU only) and drive the helper against
-it, so the actual Megatron API is invoked:
-
-* the checkpoint is written with megatron's own save pipeline -- ``save_preprocess`` /
-  ``save_common`` / ``_replace_state_dict_keys_with_sharded_keys`` / ``mcore_to_pyt_state_dict``
-  / ``MCoreSavePlanner`` / ``save_config`` -- with torch DCP's synchronous ``FileSystemWriter``
-  as the storage step. ``dist_checkpointing.save`` itself cannot run zero-card on this mcore
-  (its sync-save staging, ``filesystem_async.preload_tensors``, unconditionally calls
-  ``torch.cuda.synchronize()``); the planner, key translation and on-disk format are identical.
-* the read side is 100% real: ``serialization.load_sharded_metadata`` (tensors AND
-  ShardedObjects) and ``dist_checkpointing.load`` with ``TorchDistLoadShardedStrategy``.
-* the metadata-API contract is pinned too: ``load_tensors_metadata`` omits ShardedObjects, so a
-  tensors-only key set would leave the wrapped TE ``_extra_state`` read keys bare and the load
-  would still fail (``Missing key in checkpoint state_dict: ..._extra_state/shard_0_1``).
+dist_checkpointing.save cannot run zero-card (its async staging calls torch.cuda.synchronize()),
+so the checkpoint is written via megatron's save pipeline with a sync FileSystemWriter.
+load_tensors_metadata omits ShardedObjects, so the remap must use load_sharded_metadata.
 """
 
 import os
@@ -116,8 +100,8 @@ def _read_key(value):
 
 
 def test_remap_base_read_keys_on_real_lora_checkpoint(pg, tmp_path):
-    """THE regression the synthetic tests missed: ``_remap_base_read_keys`` must survive the REAL
-    Megatron metadata call, and the remapped template must actually load the checkpoint."""
+    """``_remap_base_read_keys`` must survive the real Megatron metadata call, and the remapped
+    template must actually load the checkpoint."""
     ck = _write_torch_dist_checkpoint(tmp_path, {"model": _lora_wrapped_sd()})
     state = {"model": _bare_model_sd()}
     # Executes the real metadata API -- an unavailable attribute raises AttributeError here.
@@ -137,8 +121,8 @@ def test_remap_base_read_keys_on_real_lora_checkpoint(pg, tmp_path):
 
 
 def test_unremapped_bare_template_reproduces_the_keyerror(pg, tmp_path):
-    """Root defect at unit level: without the remap the real torch_dist planner raises the A-07
-    ``KeyError: ... from model not in state dict`` (megatron torch.py ``_validate_global_shapes``)."""
+    """Without the remap the real torch_dist planner raises ``KeyError: ... from model not in
+    state dict`` (megatron torch.py ``_validate_global_shapes``)."""
     ck = _write_torch_dist_checkpoint(tmp_path, {"model": _lora_wrapped_sd()})
     state = {"model": _bare_model_sd()}
     # torch DCP wraps planner failures in CheckpointException, which derives from BaseException.

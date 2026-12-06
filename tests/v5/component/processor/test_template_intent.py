@@ -1,7 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Real native encoders for split rows and explicit per-call intent; no model downloads."""
-
 import copy
 import threading
 from dataclasses import dataclass
@@ -61,15 +59,8 @@ def test_encode_prompt_selects_images_for_backend(backend, monkeypatch):
     tensor = torch.ones(1, 3, 2, 2)
     engine_image = tensor if backend == "transformers" else "resized.png"
 
-    # d41e77952 ("统一完整 Trajectory 编码与采样契约") removed the PromptEncoding/RolloutState wrapper:
-    # encode_prompt now returns the full Trajectory (twinkle PromptEncoder protocol). The per-backend
-    # media selection moved INTO encode (base.py "Serving engines consume the media the engine encoding
-    # loaded"): 'images' carries the rollout media -- the ORIGINAL source for transformers (which
-    # consumes the expanded payload), the engine-preprocessed image for serving backends -- while the
-    # expanded tensor payload lives under 'pixel_values' (the d41e77952 dev media key), and
-    # mm_processor_kwargs lives IN the trajectory. Multimodal serving trajectories must carry
-    # engine_input_ids (twinkle template/contract/encoding.py::engine_input_ids guard); the transformers
-    # backend skips the placeholder check (7a0f31c79) because it consumes the expanded feature ids.
+    # encode_prompt returns the full Trajectory: 'images' carries the rollout media (original source for
+    # transformers, engine-preprocessed for serving backends); the expanded payload lives under 'pixel_values'.
     def encode(_sample, *, intent, engine):
         assert engine == backend
         assert intent.expand_media
@@ -101,11 +92,8 @@ def test_vllm_encode_prompt_keeps_resize_override_only_for_processed_images(with
     sample = {"messages": [{"role": "user", "content": "question"}], "videos": ["original.mp4"]}
     engine_kwargs = {"do_resize": False, "do_sample_frames": False, "video_metadata": [], "fps": 2}
 
-    # d41e77952 Trajectory contract (see above): encode returns the full trajectory once; the vllm
-    # resize-override fixup (#10602) still lives IN encode_prompt and now edits the trajectory's own
-    # mm_processor_kwargs: drop do_resize/do_sample_frames/video_metadata (they describe the
-    # template's pre-processing; vLLM must process the original videos itself), keep fps, and move
-    # do_resize into images_kwargs when processed images ride along.
+    # The vllm resize-override fixup lives in encode_prompt: drop do_resize/do_sample_frames/video_metadata
+    # (vLLM processes the original videos itself), keep fps, move do_resize into images_kwargs for images.
     def encode(_sample, *, intent, engine):
         assert intent.expand_media
         return {
@@ -185,12 +173,8 @@ def test_preference_split_is_rejected_before_pair_encoding(kto, monkeypatch):
         template.encode(kto_sample_from_row(row) if kto else preference_sample_from_row(row))
 
 
-# 6d82dd8ac scoped check_generation_prompt to intents that produce labels (TRAIN) or a generation
-# prompt (INFER/ENGINE): `intent.with_labels or intent.add_generation_prompt`. SCORE has neither
-# (with_labels=False, add_generation_prompt=False) -- scoring accepts a user-only query without a
-# generation prompt, so it is NOT a role conflict (covered by
-# test_scoring_tasks_accept_user_queries_without_emitting_labels). Only the three enforcing intents
-# are parametrized here; the rejection assertion is unchanged for them.
+# check_generation_prompt is scoped to intents with labels (TRAIN) or a generation prompt (INFER/ENGINE);
+# SCORE has neither, so a user-only query is not a role conflict and is not parametrized here.
 @pytest.mark.parametrize("intent", [INFER, ENGINE, TRAIN])
 @pytest.mark.parametrize("form", ["dict", "template_inputs", "dataclass"])
 def test_explicit_intent_rejects_role_conflict_without_alias(intent, form):

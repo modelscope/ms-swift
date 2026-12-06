@@ -1,17 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A7 (gap_20261129 L1 wiring extension): Rollout/Train/Reward/Generation Config field->reader.
-
-CPU PR-tier durable guards for the verified wiring paths (the exhaustive sum-checked classification
-lives in scripts/wire_through_guard.py + results/H/a_wiring/VERDICT.md). Each test exercises the REAL
-product function with a perturbed value and asserts the value arrives -- a dispatch that does not
-resolve fails here. No mocks, no source writes.
-
-Covered:
-  * RolloutConfig vllm_*/sglang_* engine knobs -> build_engine_args (asdict prefix dispatch).
-  * GenerationConfig sampling knobs -> sampling_params_dict (getattr-loop dispatch).
-  * RewardConfig orm_*/prm_* companions -> resolve_channel (f-string getattr dispatch).
-  * GATE_ONLY findings: TrainConfig galore_optim_per_parameter / galore_with_embedding rejected.
-  * GenerationConfig unsupported knobs rejected (num_beams>1, structured_outputs_regex, lone top_logprobs).
+"""Config field->reader wiring guards: each test exercises the REAL product function with a
+perturbed value and asserts the value arrives -- a dispatch that does not resolve fails here.
+No mocks, no source writes.
 """
 
 from pathlib import Path
@@ -129,7 +119,7 @@ def test_reward_companion_dispatch(channel):
 
 @pytest.mark.parametrize("field", ["galore_optim_per_parameter", "galore_with_embedding"])
 def test_galore_unsupported_gate(field):
-    """GATE_ONLY finding: the two legacy GaLore knobs are rejected, never wired (twinkle has no impl)."""
+    """The two legacy GaLore knobs are rejected, never wired (twinkle has no impl)."""
     from swift.dev.config.validate import _check_galore
 
     tc = TrainConfig(use_galore=True, **{field: True})

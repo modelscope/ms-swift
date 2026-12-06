@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Small runtime helpers used by dev templates.
-
-This module deliberately owns the few generic utilities templates need, so family modules do not
-import the legacy ``swift.utils`` package.
-"""
+"""Generic runtime helpers for dev templates; do not import legacy ``swift.utils`` here."""
 
 from __future__ import annotations
 import logging

@@ -1,29 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 CPO at the COMPONENT level -- the code twin of cpo.sh, with the training process exposed.
-#
-# CPO (Contrastive Preference Optimization) is a REFERENCE-FREE approximation of DPO: it drops the
-# frozen reference and the ref_logps forward, keeping the contrastive chosen-vs-rejected term and
-# adding cpo_alpha * a supervised CE loss on the chosen response (the "behavior cloning" regularizer
-# that keeps the policy fluent without a reference anchor). Cheaper per step than DPO (one fewer
-# model forward); beta still scales the contrastive term.
-#
-# NOTE on the objective: the CPO paper's preference term is a DPO-style margin against a reference
-# policy, -log sigmoid(beta * ((logp_c - logp_ref_c) - (logp_r - logp_ref_r))). This implementation
-# (like TRL and legacy ms-swift) is the reference-free variant of that term, -log sigmoid(beta *
-# (logp_c - logp_r)) with sequence-summed logps, plus cpo_alpha * NLL(chosen); no reference model is
-# built for rl_type cpo.
-#
-# What this file exposes: rl_type/beta/cpo_alpha -> RLConfig; the preference interleave -> the
-# PreferenceBatchEncoder seam (no reference forward for this type); the update -> the loop below.
-#
-# RAY MODE: mode='ray', nproc_per_node=2 mirrors cpo.sh. SIMPLIFIED vs the recipe: no resume /
-# best-model tracking -- full scaffolding in swift/dev/recipe/rlhf/run_dpo.py + run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/rl/cpo/cpo.py
-# Convergence signal: the loss falling; logps/chosen rising vs logps/rejected (NO rewards/* tags --
-# those are reference-gated and CPO has no reference).
 
 import math
 
@@ -50,7 +25,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:
@@ -99,9 +73,8 @@ def main() -> None:
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
-    # THE PREFERENCE ENCODER (the family's micro_step seam): one call interleaves chosen/rejected
-    # into 2B sequences. CPO is reference-free, so the encoder skips the ref_logps forward; the
-    # loss reads the policy logps alone (plus the chosen CE term weighted by cpo_alpha).
+    # PREFERENCE ENCODER: interleaves chosen/rejected into 2B sequences; CPO is reference-free,
+    # so no ref_logps forward -- the loss reads policy logps plus cpo_alpha * CE(chosen).
     encoder = PreferenceBatchEncoder(
         model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
@@ -119,9 +92,8 @@ def main() -> None:
     state.publish_state()
     state.handler.on_train_begin()
 
-    # THE TRAINING LOOP: same cadence as SFT -- ga dataloader batches per optimizer update. The
-    # record count of each group must divide the DP size (whole preference units per rank); the
-    # encoder enforces that and doubles the micro-batch count for the interleaved sequences.
+    # THE TRAINING LOOP: ga dataloader batches per optimizer update; each group's record count must
+    # divide the DP size (the encoder enforces this and doubles the micro-batch count).
     epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
     for epoch in range(epochs):
         if state.reached_max() or state.should_stop():

@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Remote resume must restore the client dataloader position from the transmitted
-``consumed_train_samples`` counter (A-09 resume continuity).
-
-The remote SaveRequest carries ``consumed_train_samples`` but NOT ``component_states``, so the full
-dataloader state never crosses the wire. ``_seed_counters`` used to restore the data position ONLY
-from ``component_states['dataloader']``, leaving a remote resume to replay data from row 0 while
-``global_step`` continues -- the first resumed step's loss then does not connect with the
-uninterrupted run of the same config. twinkle's ``DataLoader.skip_consumed_samples`` rebuilds the
-pass/offset from the cumulative counter; these zero-card tests pin that ``_seed_counters`` uses it
-when the full dataloader state is absent, while leaving the local full-state path untouched.
-"""
+"""Remote SaveRequest carries consumed_train_samples but not component_states, so _seed_counters must
+rebuild the dataloader position from the counter (skip_consumed_samples) when full state is absent."""
 
 import pytest
 import torch

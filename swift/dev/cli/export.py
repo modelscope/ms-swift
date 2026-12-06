@@ -145,9 +145,8 @@ def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
 
     _validate_export(configs)
     _derive_output_dir(configs)
-    # After the derivation too: an oss:// adapter would otherwise derive a remote output_dir.
-    # Export writers (merge / quantize / convert / cached-dataset) produce a final artifact
-    # through local file APIs, so the store cannot host them yet.
+    # After the derivation too: export writers produce a local artifact through local file APIs,
+    # so an oss:// output_dir (even one derived from an oss:// adapter) cannot host them.
     from swift.dev.utils.storage import is_remote_url
 
     output_dir = configs["checkpoint_config"].output_dir
@@ -183,9 +182,8 @@ def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
         result = converted
 
     if convert_config.merge_lora:
-        # to_peft_format chains like quant/push: the derived `{adapter}-peft` dir is where to_peft
-        # itself just wrote, so merge must fall back to its own `{converted}-merged` default
-        # (legacy clears output_dir for `to_peft_format or quant_method or to_ollama or push_to_hub`).
+        # to_peft_format chains like quant/push: merge must fall back to its own `{converted}-merged`
+        # default instead of the derived `{adapter}-peft` dir to_peft just wrote.
         chains = bool(quantize_config.quant_method or checkpoint_config.push_to_hub
                       or convert_config.to_peft_format)
         merged = run_merge_lora(

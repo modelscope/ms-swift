@@ -19,9 +19,8 @@ logger = get_logger()
 class Merger(BaseWeightTransform):
     """Fold ``tuner_config.adapters`` into the base weights of ``model_config``.
 
-    Named after the operation rather than after one adapter format. The base is loaded in full
-    precision (a quantized base cannot absorb adapter deltas correctly) and each adapter is merged
-    in turn, which is additive -- equivalent to stacking them all at once.
+    The base is loaded in full precision (a quantized base cannot absorb adapter deltas
+    correctly); adapters are merged in turn, which is additive.
     """
 
     def __init__(
@@ -53,14 +52,11 @@ class Merger(BaseWeightTransform):
             raise ValueError('ModelConfig.model is required: the adapters are merged INTO this base model.')
 
     def default_output_dir(self) -> str:
-        """Legacy's convention: merge next to the first adapter, so no extra argument is needed."""
+        """Merge next to the first adapter, so no extra argument is needed."""
         return f'{self.tuner_config.adapters[0]}-merged'
 
     def skip(self, output_dir: str) -> bool:
-        """An existing directory is left untouched unless ``replace_if_exists``.
-
-        Merging is idempotent, and re-writing multi-GB weights by accident is expensive.
-        """
+        """An existing directory is left untouched unless ``replace_if_exists`` (merging is idempotent)."""
         if os.path.exists(output_dir) and not self.replace_if_exists:
             logger.info(f'The weight directory for the merged LoRA already exists in {output_dir}, '
                         'skipping the saving process.')
@@ -70,9 +66,8 @@ class Merger(BaseWeightTransform):
     def run(self, output_dir: str) -> str:
         """Merge through the streaming path when eligible, otherwise the materialized path.
 
-        The streaming path keeps peak memory at a single module; the materialized path -- load the
-        whole base, ``merge_and_unload``, ``save_checkpoint`` -- is the fallback for everything
-        streaming deliberately does not cover, so the result is the same either way.
+        Streaming keeps peak memory at a single module; the materialized path loads the whole
+        base and ``merge_and_unload``s it. The result is the same either way.
         """
         streaming = StreamingLoraMerge(
             self.model_config,
@@ -91,10 +86,8 @@ class Merger(BaseWeightTransform):
     def _write_family_record(self, output_dir: str) -> None:
         """Record the family the merged weights came from, so the directory describes itself.
 
-        The merged name carries no family clue, and the merge's own skip branch never loads a model
-        that could recover it: without this record a second deploy of the same adapter, or a plain
-        infer of the merged directory, cannot resolve a loader or a template. An existing record
-        (the adapter's args.json copied beside the weights) already says it, so it is left alone.
+        Without it a later deploy/infer of the merged directory cannot resolve a loader or
+        template; an existing record (args.json beside the weights) is left alone.
         """
         from dataclasses import replace
 
@@ -130,11 +123,8 @@ class Merger(BaseWeightTransform):
             self._check_tie_word_embeddings(peft_model)
             model = peft_model.merge_and_unload()
 
-        # A remote-trained seq_cls / reranker adapter carries its head beside the LoRA weights
-        # (task_head.safetensors, the server host's attached-head slot), not inside them, so nothing
-        # above restored it and the model still holds the freshly initialized head. Write the
-        # trained rows into the model's own head so the merged model is a plain standard
-        # ``*ForSequenceClassification`` checkpoint, the same artifact a local run merges to.
+        # A remote-trained seq_cls/reranker adapter carries its head in task_head.safetensors
+        # beside the LoRA weights; write the trained rows into the model's own head.
         from swift.dev.model.decision_head import get_scoring_head
 
         head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
@@ -143,9 +133,8 @@ class Merger(BaseWeightTransform):
             raise ValueError(
                 f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
                 'model has one readout head, so merge one adapter at a time.')
-        # A decision adapter carries task_head.safetensors too (the serving host's slot export of its
-        # scoring head). That head never enters the backbone weights: it rides its own sidecar,
-        # written below by export_merged_scoring_head from the adapter's scoring_head.* files.
+        # A decision adapter's task_head.safetensors never enters the backbone: it rides its own
+        # sidecar, written below by export_merged_scoring_head.
         if head_weights and get_scoring_head(model) is not None:
             logger.info(f'The decision head of {head_weights[0]} is exported beside the merged weights.')
         elif head_weights:
@@ -177,13 +166,8 @@ class Merger(BaseWeightTransform):
             logger.info(f'Restored the trained classification head from {head_weights[0]}')
 
         logger.info('Saving merged weights...')
-        # A decision base carries its head dual-mounted (twinkle's task_head / scoring_head);
-        # the merged dir must ship a PURE base -- the head rides its own sidecar export below.
-        # head_state_prefixes asks the model which mounts actually exist: a headless base
-        # (causal_lm, or a seq_cls head living in modules_to_save) strips nothing, and a
-        # legacy single-mount checkpoint (THX-02's task_forward attach) strips just its one
-        # prefix -- state_dict emits a key under EVERY mount (it does not dedupe shared
-        # modules), so filtering only 'scoring_head.' would leak 'task_head.*' keys.
+        # The merged dir must ship a pure base; strip EVERY head mount prefix (state_dict emits a
+        # key under each mount, so filtering only 'scoring_head.' would leak 'task_head.*').
         from twinkle.model.tasks import head_state_prefixes
 
         prefixes = head_state_prefixes(model)
@@ -217,32 +201,27 @@ class Merger(BaseWeightTransform):
     def _load_base_model(self):
         """Load the base model in full precision for the merge.
 
-        A quantized base cannot absorb adapter deltas correctly (huggingface/peft#2321), and the
-        merge CLI parses no load-time quantization, so the base is full-precision by construction.
-        ``device_map`` rides in as a load override because ``ModelConfig`` no longer carries it.
+        A quantized base cannot absorb adapter deltas correctly; ``device_map`` rides in as a
+        load override because ``ModelConfig`` no longer carries it.
         """
         from swift.dev.builder import apply_new_special_tokens, load_model_processor, resolve_new_special_tokens
 
         logger.info(f'merge_device_map: {self.device_map}')
         overrides = {} if self.device_map is None else {'device_map': self.device_map}
-        # Legacy's loader derived a default placement unconditionally ('auto' whenever no explicit
-        # map was given); without it a raw load materializes the whole base in host RAM. The
-        # streaming path never loads weights, so this only shapes the materialized fallback.
-        # An explicit map (infer/deploy pin 'cpu') or model_kwargs entry wins.
+        # Default 'auto' placement: a raw load would materialize the whole base in host RAM; an
+        # explicit map (infer/deploy pin 'cpu') or model_kwargs entry wins.
         if 'device_map' not in overrides and 'device_map' not in (self.model_config.model_kwargs or {}):
             overrides['device_map'] = 'auto'
         model, processor = load_model_processor(self.model_config, load_model=True, **overrides)
-        # The base must carry the adapter's vocabulary before peft injects against it: a
-        # new-special-token run trained with a resized embedding, and the shapes only line up
-        # after the same resize here.
+        # The base must carry the adapter's vocabulary before peft injects against it: a resized
+        # embedding only lines up after the same resize here.
         apply_new_special_tokens(model, processor, model.config, resolve_new_special_tokens(self.model_config))
         return model, processor
 
     def _build_template(self, processor, model):
         """Build the template and attach the model when the template needs it.
 
-        Multimodal templates read submodules off the model during encoding; legacy wires this up
-        inside prepare_model_template. It matters here only because of the attach-time patching.
+        Matters here only for the attach-time patching some multimodal templates do.
         """
         from swift.dev.builder import build_template
         from swift.dev.config import TemplateConfig
@@ -256,10 +235,9 @@ class Merger(BaseWeightTransform):
     def _check_tie_word_embeddings(model) -> None:
         """Untie word embeddings when only ONE side of the tie was actually trained.
 
-        If a tuner wrapped the embeddings via modules_to_save, the two are no longer the same
-        tensor but the config still claims tie_word_embeddings=True -- reloading would drop the
-        trained output embedding. Flipping the flag keeps both; guarded broadly (like legacy) as
-        a best-effort fix-up.
+        modules_to_save breaks the shared tensor while the config still claims
+        tie_word_embeddings=True; flipping the flag keeps both trained sides on reload.
+        Best-effort, guarded broadly.
         """
         from swift.dev.utils import HfConfigFactory
 
@@ -279,10 +257,8 @@ class Merger(BaseWeightTransform):
 class StreamingLoraMerge(StreamingWeightTransform):
     """Fold LoRA adapters into the base weights one module at a time, never holding the whole model.
 
-    A meta base supplies the architecture, peft injects the adapters; each base tensor passes
-    through untouched or, on a LoRA target, is materialized alone, merged via peft's own
-    ``LoraLayer.merge()`` -- bit-identical to ``merge_and_unload`` for every variant whose
-    injection does not read the base weight -- emitted, and released. Scope: ``is_supported``.
+    A meta base supplies the architecture; each LoRA target is materialized alone, merged via
+    peft's ``LoraLayer.merge()``, emitted, and released. Scope: ``is_supported``.
     """
 
     #: peft nests the wrapped transformers model under ``base_model.model.``, so stripping this prefix
@@ -405,9 +381,7 @@ class StreamingLoraMerge(StreamingWeightTransform):
         """Pull one adapter's weights off meta and onto CPU, leaving the base weightless.
 
         peft couples an adapter's device to its base layer's, so injecting onto a meta base parks
-        ``lora_A``/``lora_B`` on meta with no data -- the adapters are small, so reload them and
-        assign directly. ``_insert_adapter_name_into_state_dict`` is peft's own key remapping (the
-        on-disk keys omit the adapter-name segment), so the assigned keys line up exactly.
+        the LoRA weights on meta; reload them and assign directly with peft's own key remapping.
         """
         from peft.utils import load_peft_weights
         from peft.utils.save_and_load import _insert_adapter_name_into_state_dict
@@ -427,10 +401,8 @@ class StreamingLoraMerge(StreamingWeightTransform):
     def stream_tensors(self, state: dict):
         """Yield every base key, merging LoRA targets in place and passing the rest through.
 
-        The output key set is exactly the base checkpoint's: a merge changes a weight's values,
-        never its key. A module's merged tensors are freed once all its keys (weight and, when
-        present, bias) have been emitted, which -- with the saver flushing per shard -- caps peak
-        memory at one shard plus one module.
+        The output key set is exactly the base checkpoint's; a module's merged tensors are freed
+        once all its keys have been emitted, capping peak memory at one shard plus one module.
         """
         pending = {}
         for key in state:
@@ -451,9 +423,8 @@ class StreamingLoraMerge(StreamingWeightTransform):
     def _merge_module(self, module_path: str, state: dict) -> dict:
         """Materialize one module's base weight, fold in the LoRA delta via peft, and cache it.
 
-        The merged tensors are cached until every key of the module has been emitted (weight and
-        bias arrive as separate keys, in checkpoint order). Right after merging, the base layer is
-        reset to a meta parameter so peft holds no materialized weight while the next module runs.
+        Cached until every key of the module has been emitted; the base layer is then reset to a
+        meta parameter so peft holds no materialized weight while the next module runs.
         """
         cached = self._merged_cache.get(module_path)
         if cached is not None:
@@ -487,10 +458,8 @@ class StreamingLoraMerge(StreamingWeightTransform):
     def save_metadata(self, output_dir: str) -> None:
         """Write config / generation_config / tokenizer and copy the adapters' sidecar files.
 
-        Reproduces only the non-weight half of ``save_checkpoint``: the config from the same
-        post-processed meta base the materialized path would save, and ``save_checkpoint(None,
-        ...)`` reused verbatim for the processor and extra-file copy, keeping the sidecar set
-        identical to the materialized output.
+        The non-weight half of ``save_checkpoint``, keeping the sidecar set identical to the
+        materialized output.
         """
         from swift.dev.model import save_checkpoint
 
@@ -597,9 +566,8 @@ def _peft_state_dict(state_dict: Dict[str, Any], adapter: str) -> Dict[str, Any]
 def _write_peft_adapter_config(adapter_config: Dict[str, Any], adapter_dir: str) -> None:
     """Write ``adapter_config.json`` in plain peft form, dropping swift's own keys.
 
-    Swift-only knobs (LoRA+ lr ratios, lora dtype, ...) have no peft field; the ones legacy's own
-    converter preserved for its reload path ride the sibling ``additional_config.json``, exactly
-    as legacy's extended ``LoraConfig.save_pretrained`` wrote them.
+    Swift-only knobs with no peft field (LoRA+ lr ratios, lora dtype, ...) ride the sibling
+    ``additional_config.json``.
     """
     import dataclasses
 
@@ -620,7 +588,7 @@ def _write_peft_adapter_config(adapter_config: Dict[str, Any], adapter_dir: str)
 
 
 def _load_adapter_state(adapter_dir: str) -> Dict[str, Any]:
-    """Load one adapter directory's weights (safetensors only, mirroring legacy's refusal of .bin)."""
+    """Load one adapter directory's weights (safetensors only; the .bin form is refused)."""
     weights_path = os.path.join(adapter_dir, _ADAPTER_WEIGHTS_NAME)
     if not os.path.isfile(weights_path):
         raise ValueError(f'{adapter_dir} carries no {_ADAPTER_WEIGHTS_NAME}: the safetensors file is '
@@ -662,10 +630,8 @@ def _save_to_peft_format(ckpt_dir: str, output_dir: str) -> None:
         _write_peft_adapter_config(configs[adapter], adapter_dir)
 
     if 'default' in adapter_names:
-        # Hoist the default adapter to the top level: peft's load path expects the config and the
-        # weights side by side, with no per-adapter subdirectory. Only adapter_config.json moves
-        # explicitly; the rest of the subdirectory (including additional_config.json, which has no
-        # meaning at the top level) leaves with the rmtree, matching legacy's exact output.
+        # Hoist the default adapter to the top level: peft expects config and weights side by side;
+        # only adapter_config.json moves explicitly, the rest of the subdirectory leaves with rmtree.
         default_dir = os.path.join(output_dir, 'default')
         shutil.move(os.path.join(default_dir, _ADAPTER_CONFIG_NAME),
                     os.path.join(output_dir, _ADAPTER_CONFIG_NAME))

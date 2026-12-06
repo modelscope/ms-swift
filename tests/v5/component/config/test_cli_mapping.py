@@ -203,7 +203,7 @@ def test_bootstrap_versions_output_and_abspaths_resume(tmp_path):
 
 
 def test_dev_route_switch_defaults_to_v5_with_v4_opt_out(monkeypatch):
-    # c478407aa made v5 the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v5, and '0' opts into v4.
+    # v5 is the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v5, and '0' opts into v4.
     monkeypatch.delenv('USE_SWIFT_V5', raising=False)
     assert resolve_route('sft', ROUTE_MAPPING) == 'swift.dev.cli.sft'
     assert resolve_route('export', ROUTE_MAPPING) == 'swift.dev.cli.export'
@@ -307,10 +307,9 @@ def test_megatron_rlhf_parser_applies_megatron_surface(monkeypatch):
 
 
 def test_rl_mode_remote_survives_parse_for_every_family():
-    """--mode remote stays remote for every rl_type: the recipes drive a twinkle-server
-    through twinkle_client with the same loop code, so the mode='ray' overrides below must
-    not silently turn a remote request into a local Ray run (and no sampler_mode default is
-    stamped -- the served sampler owns its own placement)."""
+    """--mode remote stays remote for every rl_type: the mode='ray' overrides must not turn a
+    remote request into a local Ray run, and no sampler_mode default is stamped (the served
+    sampler owns its own placement)."""
     from swift.dev.cli.rl import parse_rl_configs
 
     for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
@@ -333,22 +332,8 @@ def test_rl_mode_defaults_to_ray_with_a_disaggregated_sampler():
     assert offline['rollout_config'].sampler_mode is None
 
 
-# --- the CLI <-> recipe call contract (shared positional shape) -----------------------------
-#
-# ``run_rl_configs`` dispatches the eight-positional online family (distill / rft) through ONE
-# call site: eight positionals then a fixed keyword set. That only works while those recipes agree
-# on their leading parameter names AND their order. A single recipe losing one parameter shifts
-# every later positional by a place, and the collision surfaces as a TypeError at dispatch -- or,
-# worse, as a config silently landing in the wrong parameter.
-#
-# Both recipes below lost ``template_config`` to a ``# noqa`` placed between the first two
-# parameters, which runs to the end of the line. The file stays valid Python, ``ast.parse`` and
-# import both succeed, and the parameter is simply absent from the AST -- so no structural check
-# can see it. Only pinning the contract and comparing the recipes to each other catches it.
-#
-# 7ba131edd folded grpo/ppo/real into ONE policy entry, ``run_policy(configs: RecipeConfigs)``:
-# that family no longer shares the eight-positional shape, so its own single-dataclass contract
-# is pinned below (the policy tests) instead of being parametrized into the online family.
+# --- the CLI <-> recipe call contract: the online recipes must share the leading positional
+# names AND order, or run_rl_configs' single dispatch call binds configs to wrong parameters.
 
 _ONLINE_POSITIONALS = (
     'model_config', 'template_config', 'dataset_config', 'train_config', 'distributed_config',
@@ -383,8 +368,8 @@ def test_every_online_recipe_shares_one_positional_shape(rl_type):
 
 
 def test_the_cli_dispatch_binds_against_every_online_recipe():
-    """Replay run_rl_configs' actual call -- eight positionals plus its keyword set -- against each
-    recipe signature. This is the collision the shipped bug produced at runtime."""
+    """Replay run_rl_configs' actual call -- eight positionals plus its keyword set -- against
+    each recipe signature."""
     positional = [object()] * _DISPATCH_POSITIONAL_COUNT
     keywords = {name: object() for name in _DISPATCH_KEYWORDS}
     for rl_type, recipe in _online_recipes().items():
@@ -410,12 +395,8 @@ def test_the_offline_family_drops_rollout_and_generation():
     assert _positionals(run_dpo) == _OFFLINE_POSITIONALS
 
 
-# --- the policy family's own contract (7ba131edd) -------------------------------------------
-#
-# grpo/ppo/real no longer have their own entries: run_rl_configs' POLICY_RL_TYPES branch builds
-# ONE RecipeConfigs dataclass and calls run_policy(configs, output_dir=...). The eight-positional
-# family above cannot see that contract, so it is pinned here with the same bite: the leading
-# parameter, the keyword-only tail, and a bind replay of the CLI's actual call.
+# --- the policy family's own contract: run_rl_configs' POLICY_RL_TYPES branch builds ONE
+# RecipeConfigs dataclass and calls run_policy(configs, output_dir=...).
 
 
 def _policy_recipe():
@@ -437,9 +418,8 @@ def test_policy_recipe_takes_one_configs_dataclass():
 
 
 def test_the_cli_dispatch_binds_against_the_policy_recipe():
-    """Replay run_rl_configs' policy branch -- one RecipeConfigs positional plus output_dir --
-    against run_policy's signature; the OLD eight-positional dispatch must no longer bind (the
-    refactor moved the family, so a regression back to the old shape is a TypeError at dispatch)."""
+    """Replay run_rl_configs' policy branch -- one RecipeConfigs positional plus output_dir;
+    the old eight-positional dispatch must no longer bind."""
     from swift.dev.recipe.configs import RecipeConfigs
     recipe = _policy_recipe()
     configs = RecipeConfigs(
@@ -475,10 +455,8 @@ def _recipe_configs_cli_keywords(source_path):
 
 
 def test_recipe_configs_carries_every_config_the_policy_branch_threads():
-    """run_rl_configs' policy branch constructs RecipeConfigs from the parsed mapping by name;
-    a field dropped from the dataclass (or renamed) is a TypeError on EVERY grpo/ppo/real run.
-    The expectation is parsed from the CLI's actual construction site, so adding or removing a
-    keyword in cli/rl.py -- not just editing the dataclass -- turns this test red."""
+    """RecipeConfigs fields must equal the keywords cli/rl.py actually threads, parsed from the
+    CLI's construction site so adding/removing a keyword on either side turns this test red."""
     import dataclasses
 
     from swift.dev.recipe.configs import RecipeConfigs
@@ -490,15 +468,10 @@ def test_recipe_configs_carries_every_config_the_policy_branch_threads():
 
 
 def test_no_signature_line_carries_a_parameter_after_a_comment():
-    """Repo-wide guard for the defect class itself: a comment inside a ``def`` signature runs to the
-    end of the line, so anything written after it on that line is deleted from the signature while
-    the file stays valid Python.
-
-    The AST cannot report this -- the swallowed parameter is simply not there -- so the parameter
-    list's own source lines are scanned for text after a ``#`` that still looks like an annotated
-    parameter or a default. Only a comment written while the parentheses are still open can swallow
-    anything: a trailing comment after the closing ``)`` is harmless, and so are directive comments
-    (``# noqa: C901``, ``# type: ignore``), which carry no quoted annotation and no assignment.
+    """Repo-wide guard: a comment inside an open ``def`` signature swallows any parameter-looking
+    text after it on that line while the file stays valid Python, so the AST cannot report it.
+    Scan the parameter list's source lines for text after '#' that looks like an annotated
+    parameter or a default; directive comments (noqa / type: ignore) carry neither.
     """
     import ast
     import re
@@ -521,9 +494,8 @@ def test_no_signature_line_carries_a_parameter_after_a_comment():
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
             depth = 0
-            # Only a comment written while the parameter list's parentheses are still open can
-            # swallow a parameter, so the depth filter -- not the scanned span -- is what decides.
-            # Prose in the body and a trailing comment after the closing ')' both sit at depth 0.
+            # Only a comment while the parameter list's parentheses are open can swallow a
+            # parameter; body prose and a trailing comment after ')' both sit at depth 0.
             for number in range(node.lineno, node.body[0].lineno):
                 line = lines[number - 1]
                 comment_at = line.find('#')

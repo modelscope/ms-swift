@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 ORPO at the COMPONENT level -- the code twin of orpo.sh, with the training process exposed.
-#
-# ORPO (Odds Ratio Preference Optimization) is a SINGLE-STAGE reference-free objective: the SFT CE
-# on the chosen response plus an odds-ratio penalty that pushes the chosen/rejected odds apart --
-# no reference model, no separate SFT stage. Here beta carries the odds-ratio term's weight
-# (lambda_orpo in the paper). Like CPO/SimPO it skips the ref_logps forward entirely.
-#
-# What this file exposes: rl_type/beta -> RLConfig; the preference interleave -> the
-# PreferenceBatchEncoder seam; the update -> forward_backward + clip_grad_and_step in the loop.
-#
-# RAY MODE: mode='ray', nproc_per_node=2 mirrors orpo.sh. SIMPLIFIED vs the recipe: no resume /
-# best-model tracking -- full scaffolding in swift/dev/recipe/rlhf/run_dpo.py + run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/rl/orpo/orpo.py
-# Convergence signal: the loss falling; logps/chosen rising vs logps/rejected (NO rewards/* tags --
-# reference-gated, and ORPO has no reference).
 
 import math
 
@@ -43,7 +25,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:
@@ -92,9 +73,8 @@ def main() -> None:
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
-    # THE PREFERENCE ENCODER (the family's micro_step seam): one call interleaves chosen/rejected
-    # into 2B sequences. ORPO is reference-free, so the encoder skips the ref_logps forward; the
-    # loss computes the odds ratio from the policy logps alone.
+    # PREFERENCE ENCODER: interleaves chosen/rejected into 2B sequences; ORPO is reference-free,
+    # the odds ratio comes from the policy logps alone.
     encoder = PreferenceBatchEncoder(
         model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
@@ -112,9 +92,8 @@ def main() -> None:
     state.publish_state()
     state.handler.on_train_begin()
 
-    # THE TRAINING LOOP: same cadence as SFT -- ga dataloader batches per optimizer update. The
-    # record count of each group must divide the DP size (whole preference units per rank); the
-    # encoder enforces that and doubles the micro-batch count for the interleaved sequences.
+    # THE TRAINING LOOP: ga dataloader batches per optimizer update; each group's record count must
+    # divide the DP size (the encoder enforces this and doubles the micro-batch count).
     epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
     for epoch in range(epochs):
         if state.reached_max() or state.should_stop():

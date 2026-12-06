@@ -175,13 +175,9 @@ def configure_optimizer(model: TrainableModel,
         # Megatron's native optimizer + OptimizerParamScheduler; the step unit is OPTIMIZER steps
         # (twinkle's lr_step() advances 1/step) -- legacy spells the same curve in samples.
         start_wd, end_wd = megatron_weight_decay_bounds(cfg)
-        # clip_grad MUST ride here: Megatron clips inside step() and twinkle's clip_grad_and_step
-        # ignores its max_grad_norm argument entirely.
-        # min_lr must reach the OPTIMIZER too: the scheduler reads the bound off the param group
-        # first, so leaving the group's 0.0 lets cosine decay past the floor all the way to 0.
-        # Dtypes travel as NAME strings: the set_optimizer call is a description that must cross
-        # HTTP intact in mode='remote' (a torch.dtype object is not a JSON value); the model side
-        # normalizes the name back to a torch dtype.
+        # clip_grad and min_lr MUST ride here: Megatron clips inside step() and the scheduler reads
+        # min_lr off the param group. Dtypes travel as NAME strings so the call crosses HTTP intact
+        # in mode='remote' (a torch.dtype is not JSON); the model side normalizes them back.
         dtype_map = {'fp32': 'float32', 'fp16': 'float16', 'bf16': 'bfloat16', 'fp8': 'uint8'}
         model.set_optimizer(
             'MegatronOptimizer',
@@ -260,10 +256,8 @@ def configure_optimizer(model: TrainableModel,
         opt_kwargs['eps'] = cfg.adam_epsilon
     # Name-specific constructor args (fused / Adafactor flags) -- see naming._OPTIM_EXTRA_KWARGS.
     opt_kwargs.update(extra_kwargs)
-    # MuonClip / GaLore read their knobs off the param groups that create_*_param_groups stamps from
-    # the config object, so the same key passed as a constructor arg would be silently overridden by
-    # the group-level value. Merge the keys the user set via optim_args into the config instead, so
-    # the escape hatch actually wins. Galore maps by constructor/group key name, not field name.
+    # MuonClip/GaLore read their knobs off the param groups, which would override constructor args;
+    # merge optim_args into the config instead (Galore maps by constructor key, not field name).
     parsed_optim_args = parse_optim_args(cfg.optim_args)
     if muon_config is not None:
         muon_config.update({key: value for key, value in parsed_optim_args.items()

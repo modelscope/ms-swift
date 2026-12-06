@@ -1,20 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F19(b): every ``examples/...`` path referenced under docs/v4 resolves on this checkout.
-
-Same scan as test_v4_examples_reference_existing_example_paths, but over the v4 DOCUMENTATION tree
-(docs/v4/**/*.md) instead of the examples tree. A dangling reference is a path the reader cannot
-open. The two Decision.md references to ``ablation_jev_confidence.py`` were a REGISTERED doc defect
-(the script was never committed); QFIX-1205 item 9 corrected both language pairs, so the allowlist
-is empty and ANY dangling path fails this guard.
-"""
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 _PATTERN = re.compile(r'(?<![\w/])examples/[\w\-./]+')
 
-# No registered dangling target remains: the Decision.md temperature-ablation reference was
-# corrected in both docs/v4 trees (gap_20261129 QFIX-1205 item 9).
+# Allowlist of known dangling doc targets; empty, so any dangling path fails this guard.
 _REGISTERED_DANGLING: set = set()
 
 

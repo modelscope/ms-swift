@@ -1,35 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end coverage of EVERY hand-writable plugin kind, through ``run_infer``'s real consumption points.
-
-``examples/infer/code/custom_plugins.py`` carries all five name-selected kinds (reward sync + reward async,
-tool, model loader, dataset loader, template) in one file, and ``custom_sampler.py`` carries the sixth (a
-custom sampler, selected by source). This file proves each of them actually WORKS -- not that it imports,
-but that the run consumes it at the seam it is meant for -- driving the real production code on CPU:
-
-  * reward (sync + async) + dataset + plugin loading: a real ``run_infer`` generative pass
-    (``backend='no'``, cache-served candidates) whose rows come from the registered ``demo_synthetic``
-    dataset loader and whose ``scores`` are the sum of the sync ``length_bonus`` and the ASYNC
-    ``async_length_bonus`` rule. The async rule rides the same ``--orm`` list; ``compute_rewards_per_func``
-    gathers its coroutine, so the combined score is the proof both ran.
-  * plugin loading is also pinned in a FRESH interpreter (a subprocess), because the in-process registry
-    is global: once any test imports the file the name stays registered, masking a load-order regression.
-  * model loader + template: ``demo_qwen2`` lands in ``MODEL_MAPPING`` with its family, and ``demo_chatml``
-    builds over the real tokenizer (``load_model=False``) into a template that encodes the chatml markup and
-    now carries an ``agent_template`` (so it can drive tools -- the example pairs it with ``--tools``).
-  * sampler: ``_resolve_sampler`` resolves the external ``custom_sampler.py`` source to its ``Sampler``
-    subclass, the exact call ``build_sampler`` makes.
-  * tool: a real multi-turn rollout through ``run_infer`` (the ``custom_plugins_infer.sh`` shape) with the
-    example's OWN ``demo_chatml`` template and ``word_count`` tool, a scripted sampler standing in for the
-    engine (no weights, no GPU). The observation is the real tool's output, so the per-episode ToolManager
-    dispatched into the plugin.
-  * per-channel ``parallel_spec``: ``_resolve_reward_channel`` (the function ``run_infer`` calls with
-    ``orm_parallel_spec`` / ``prm_parallel_spec``) attaches the spec to a channel's reward-model slot and
-    leaves a rule slot model-less, so the spec is inert there.
-
-The tool rollout complements ``test_tools_multiturn_e2e.py`` (which runs a ``calculator`` over ``qwen2_5``):
-here the point is that the EXAMPLE's own template + tool + agent_template wire together, which is what makes
-``custom_plugins_infer.sh`` runnable.
-"""
 import json
 import os
 from pathlib import Path
@@ -47,7 +16,6 @@ from tests.v5.infer.conftest import write_cache_file
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _REPO = Path(__file__).resolve().parents[3]
-# 1a1d516e7 split examples into examples/v5, then 2818563be renamed infer/code -> infer/plugin.
 CUSTOM_PLUGINS = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_plugins.py'
 CUSTOM_SAMPLER = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_sampler.py'
 
@@ -71,12 +39,8 @@ def _hermes_call(name, arg_key, arg_val):
 
 @pytest.fixture(scope='module')
 def example_plugins():
-    """Import ``custom_plugins.py`` once through the real loader, the way ``run_infer`` does.
-
-    Registration is a process-global side effect and idempotent, so loading here lets the registry-inspecting
-    tests read ``MODEL_MAPPING`` / the template registry without each re-importing. The subprocess test below
-    is deliberately NOT covered by this: it needs a clean interpreter to see the pre-load state.
-    """
+    """Import ``custom_plugins.py`` once through the real loader; registration is process-global and
+    idempotent. The subprocess test needs a clean interpreter and must not use this fixture."""
     PluginRegistry.load_configured(PluginConfig(external_plugins=[str(CUSTOM_PLUGINS)]))
     return CUSTOM_PLUGINS
 
@@ -93,32 +57,18 @@ def tokenizer_processor():
     return proc
 
 
-# ---------------------------------------------------------------------
 # reward (sync + async) + dataset loader + plugin loading, through run_infer
-# ---------------------------------------------------------------------
 
 
 def _expected_score(text: str) -> float:
-    """What the two example rules must sum to for one completion: ``length_bonus`` (sync) caps len/100 at
-    1.0, ``async_length_bonus`` (async) caps len/200 at 1.0, and the ORM channel adds them with unit
-    weights (``normalize_rewards`` off, ``orm_channel_weight`` 1.0). Recomputing it here -- rather than
-    hardcoding a number -- is the assertion that BOTH rules ran: drop the async one and every score falls to
-    ``len/100`` alone."""
+    """Sum of the two example rules: sync ``length_bonus`` caps len/100 at 1.0, async
+    ``async_length_bonus`` caps len/200 at 1.0; the ORM channel adds them with unit weights."""
     return min(len(text) / 100.0, 1.0) + min(len(text) / 200.0, 1.0)
 
 
 def test_reward_and_dataset_plugins_drive_the_scoring_pipeline(example_plugins, tmp_path):
-    """One real ``run_infer`` generative pass wiring three plugin kinds at once:
-
-    * ``--external_plugins`` loads the file, so ``demo_synthetic`` (dataset loader) and ``length_bonus`` /
-      ``async_length_bonus`` (reward rules) all resolve by name;
-    * the rows come from the registered dataset loader -- the three synthetic prompts, no hub access;
-    * each candidate's ``scores`` is the sum of the SYNC and the ASYNC rule, proving ``compute_rewards_per_func``
-      gathered the coroutine rather than dropping or awaiting it one-by-one.
-
-    ``backend='no'`` serves candidates from ``cache_files``, so this stays offline while still crossing the
-    real sample -> score -> emit -> write path.
-    """
+    """One ``run_infer`` pass wires three plugin kinds: rows come from the ``demo_synthetic`` dataset
+    loader and each candidate's score is the sum of the sync and async reward rules."""
     cache = write_cache_file(
         str(tmp_path / 'cache.jsonl'),
         [([{
@@ -159,12 +109,8 @@ def test_reward_and_dataset_plugins_drive_the_scoring_pipeline(example_plugins, 
 
 
 def test_reward_name_is_unresolvable_without_the_plugin_file():
-    """The registry is process-global, so an in-process test cannot see the pre-load state: once any test
-    imports ``custom_plugins.py`` the name stays registered. A FRESH interpreter reproduces the honest
-    order and pins the contract both ways. It first loads a DIFFERENT plugin file (``custom_tools.py``)
-    to declare swift's built-in kinds without defining ``length_bonus``, so the ``reward`` kind exists but
-    the name is absent -- a loud miss, not a silent 0 -- and only loading ``custom_plugins.py`` resolves
-    it. That is exactly what ``--external_plugins`` buys a run."""
+    """In a fresh interpreter (the registry is process-global), ``length_bonus`` stays missing after
+    loading a different plugin file and resolves only once ``custom_plugins.py`` is loaded."""
     import subprocess
     import sys
 
@@ -183,15 +129,12 @@ def test_reward_name_is_unresolvable_without_the_plugin_file():
     assert 'POST:RESOLVED' in proc.stdout, proc.stdout
 
 
-# ---------------------------------------------------------------------
 # model loader + template plugins, through the real builders
-# ---------------------------------------------------------------------
 
 
 def test_model_loader_plugin_registers_its_family(example_plugins):
-    """``@register_model`` put ``demo_qwen2`` into ``MODEL_MAPPING`` with the family it declares, so
-    ``--model_type demo_qwen2`` selects THIS loader (which checkpoint ids it covers, which template it
-    speaks, which class it loads) rather than falling through to an external-source lookup."""
+    """``@register_model`` puts ``demo_qwen2`` into ``MODEL_MAPPING`` with its declared family, so
+    ``--model_type demo_qwen2`` selects this loader."""
     from swift.dev.model.loader import MODEL_MAPPING
 
     loader = MODEL_MAPPING.get('demo_qwen2')
@@ -202,20 +145,16 @@ def test_model_loader_plugin_registers_its_family(example_plugins):
 
 
 def test_template_plugin_builds_and_is_tool_capable(example_plugins, tokenizer_processor):
-    """``register_template`` wrote ``demo_chatml`` into the legacy registry ``build_template`` resolves, so
-    ``--template demo_chatml`` builds a real dev template: it encodes the chatml markup, and -- because the
-    TemplateMeta now declares ``agent_template='hermes'`` -- it can drive a multi-turn tool rollout (the
-    example pairs it with ``--tools word_count``). Without that field ``template.agent_template`` raises, so
-    this is the regression for the example's tool run."""
+    """``--template demo_chatml`` builds a real template encoding the chatml markup; its
+    ``agent_template='hermes'`` declaration makes it tool-capable."""
     from swift.dev.builder.template import build_template
 
     template = build_template(TemplateConfig(template='demo_chatml', max_length=2048), tokenizer_processor)
     encoded = template.encode({'messages': [{'role': 'user', 'content': 'hi'}]})
     ids = encoded['input_ids'] if isinstance(encoded, dict) else encoded
     decoded = template.tokenizer.decode(ids)
-    # the exact chatml markup the TemplateMeta's prompt/chat_sep/suffix declare. The special tokens are
-    # built from chr(60)/chr(62) rather than typed as literals: in this repo's terminal a literal
-    # FIM-style control token in an edit is indistinguishable from harness control markup and gets mangled.
+    # the exact chatml markup the TemplateMeta declares; tokens are built from chr(60)/chr(62) --
+    # literal FIM-style control tokens in source edits get mangled.
     im_start = chr(60) + '|im_start|' + chr(62)
     im_end = chr(60) + '|im_end|' + chr(62)
     assert decoded == f'{im_start}user\nhi{im_end}\n{im_start}assistant\n'
@@ -224,16 +163,12 @@ def test_template_plugin_builds_and_is_tool_capable(example_plugins, tokenizer_p
     assert template.agent_template is not None
 
 
-# ---------------------------------------------------------------------
 # sampler plugin, resolved from an external source
-# ---------------------------------------------------------------------
 
 
 def test_sampler_plugin_resolves_from_its_source_file():
-    """A custom sampler is selected by pointing ``--sampler`` AT ITS FILE, not by an ``@register`` (its kind
-    is declared lazily inside ``build_sampler``). ``_resolve_sampler`` -- the exact call ``build_sampler``
-    makes -- loads the source through the unified loader and picks the twinkle ``Sampler`` subclass out of
-    it, with no built-in engine attached."""
+    """A custom sampler is selected by pointing ``--sampler`` at its file; ``_resolve_sampler`` loads
+    the source and picks the twinkle ``Sampler`` subclass, with no built-in engine attached."""
     from twinkle.sampler import TransformersSampler
 
     from swift.dev.builder.sampler import _resolve_sampler
@@ -244,19 +179,13 @@ def test_sampler_plugin_resolves_from_its_source_file():
     assert engine is None  # an external source is not one of the named built-in engines
 
 
-# ---------------------------------------------------------------------
 # tool plugin, through the real multi-turn rollout
-# ---------------------------------------------------------------------
 
 
 class _ScriptedToolSampler:
-    """Returns a canned ``word_count`` tool call on the first turn and a canned answer afterwards,
-    building each continuation through the REAL ``append_completion`` (whose feature the ledger
-    re-checks against its own token accounting).
-
-    The reply is chosen by counting assistant turns on the complete trajectory, not mutable sampler
-    state, because the engine samples a group concurrently. ``sample`` is declared
-    ``_enable_continous_work`` since the engine samples one trajectory per call."""
+    """Canned ``word_count`` call on turn 0, canned answer afterwards, each continuation built through
+    the real ``append_completion``. The reply is chosen by counting assistant turns (the engine samples
+    a group concurrently); ``sample`` is ``_enable_continous_work`` (one trajectory per call)."""
 
     def __init__(self, template, call_text, answer_text):
         self.template = template
@@ -290,12 +219,9 @@ class _ScriptedToolSampler:
 
 
 def test_tool_plugin_runs_the_real_multiturn_loop(example_plugins, tokenizer_processor, tmp_path):
-    """The example's own ``demo_chatml`` template + ``word_count`` tool drive a REAL multi-turn rollout
-    through ``run_infer`` (the ``custom_plugins_infer.sh`` shape). Only the sampler is scripted, so
-    everything downstream of ``sample`` is production code: the engine opens the episode, bakes the tool
-    schema into the prompt via the template's ``agent_template``, parses the model's call, the per-episode
-    ``ToolManager`` dispatches into the plugin's ``_WordCount``, and the observation is fed back for the
-    final answer. The trajectory's tool turn carries the real word count, proving the plugin executed."""
+    """The example's ``demo_chatml`` template + ``word_count`` tool drive a real multi-turn rollout
+    through ``run_infer``; only the sampler is scripted, so the real tool observation proves the
+    plugin executed."""
     import swift.dev.builder as builders
 
     prompt = {'messages': [{'role': 'user', 'content': 'How many words are in "hello there world"?'}]}
@@ -339,16 +265,12 @@ def test_tool_plugin_runs_the_real_multiturn_loop(example_plugins, tokenizer_pro
     assert trajectory[-1] == {'role': 'assistant', 'content': 'There are 3 words.'}
 
 
-# ---------------------------------------------------------------------
 # per-channel parallel_spec, at the seam run_infer resolves it
-# ---------------------------------------------------------------------
 
 
 def test_per_channel_parallel_spec_attaches_to_the_model_slot_only(example_plugins):
-    """``run_infer`` threads ``orm_parallel_spec`` / ``prm_parallel_spec`` into ``_resolve_reward_channel``,
-    which attaches the spec to the channel's reward-MODEL slot (so its DeviceGroup width / DeviceMesh derive
-    from it) and leaves a rule slot model-less, where the spec is inert. Asserting both directions pins the
-    per-channel routing: a rule-only ``--orm`` ignores the spec; a channel that resolves a model carries it."""
+    """``_resolve_channel`` attaches the parallel spec to a reward-model slot only; a rule-only
+    channel stays model-less and the spec is inert there."""
     from swift.dev.recipe.infer.inferencer import _resolve_channel
 
     # a rule-only channel holds no model, so the spec stays inert (no spec to attach anywhere)

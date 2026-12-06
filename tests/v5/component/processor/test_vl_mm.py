@@ -1,18 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Multimodal (VL) encode + collate regression tests.
-
-Scope: multimodal is a sample->batch data-format concern. The dev Template (TRAIN) must produce
-input_ids / pixel_values / image_grid_thw bit-identical to legacy swift (the ground truth the model was
-trained on); the InputProcessor must batch media through the family's `_data_collator_mm_data`
-(concatenated, not padded) and derive mRoPE position ids per row -- matching legacy's batch computation on
-every real token, for padded AND packed batches. CP/SP splitting is the Model's job (out of scope).
-
-Needs only the Qwen2.5-VL processor/config (no weights) + image processing, so the encode cases
-run in the PR tier on any box; the collate cases additionally need one accelerator (twinkle's
-``to_tensor`` moves features to the local device) and carry ``accel(1)``; the engine round-trip
-stays ``slow``.
-"""
+"""VL encode/collate parity with legacy: media concatenated (not padded), mRoPE positions per row;
+collate cases need one accelerator, engine round-trips are slow."""
 
 import copy
 
@@ -93,11 +82,8 @@ def _collate(dev, samples, padding_free):
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 @pytest.mark.parametrize("padding_free", [False, True])
 def test_vl_batch_matches_legacy_collator(vl, padding_free):
-    """dev processor == legacy _data_collator on media (concat) and mRoPE positions (real tokens).
-
-    Regression: dev used to inject arange position_ids for VL rows, which HF expands into three
-    IDENTICAL rope axes -- mRoPE silently degraded to 1-D RoPE with every test green.
-    """
+    """dev processor == legacy _data_collator on media (concat) and mRoPE positions; identical rope
+    axes would mean mRoPE silently degraded to 1-D RoPE."""
     dev, legacy = vl
     encoded = [dev.encode(_sample(1)), dev.encode(_sample(2, answer="Two pictures of noise."))]
     # return_length: legacy's packing_row reads each row's `length`.
@@ -133,14 +119,8 @@ def test_vl_batch_matches_legacy_collator(vl, padding_free):
 @pytest.mark.slow
 @pytest.mark.parametrize("template_type,model_id", sorted(_ENGINE_MODE_CASES.items()))
 def test_native_engine_encode_agrees_with_the_full_render(template_type, model_id):
-    """The native engine prompt is the very prompt the inference intent renders.
-
-    The text rendering itself is pinned to the checkpoint's chat template by the parity matrix. What
-    is checked here is that the prompt form handed to the engine (one placeholder per image, not the
-    expanded form) agrees with the full inference render it was built from -- legacy is not a
-    reference: the served ids have no official counterpart to compare against, because the processor
-    exposes the expanded form only through the model's own image-token count.
-    """
+    """The engine prompt (one placeholder per image) must agree with the full inference render it
+    was built from; legacy is not a reference for the served ids."""
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.dev.template import ENGINE, INFER
@@ -192,12 +172,8 @@ def test_vl_single_row_keeps_the_batch_axis(vl):
 
 @pytest.mark.slow
 def test_vl_rollout_encode_preserves_image_refs(vl, tmp_path):
-    """Encoding preserves caller-owned raw media; each engine loads its own media view.
-
-    e2f27753b made the serving-engine rollout trajectory carry the media the ENGINE encoding loaded
-    (serving engines do not accept raw paths/URLs), while the transformers engine keeps the original
-    refs (it consumes the expanded pixel_values). The caller's row is never mutated either way.
-    """
+    """Serving-engine rollouts carry engine-loaded media (engines reject raw paths/URLs) while the
+    transformers engine keeps the original refs; the caller's row is never mutated."""
     from PIL import Image
 
     dev, _ = vl
@@ -226,16 +202,8 @@ def test_vl_rollout_encode_preserves_image_refs(vl, tmp_path):
 
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_mixed_image_text_batch_fills_missing_mm_token_type_ids():
-    """A mixed image+text batch must collate without KeyError, matching legacy.
-
-    Only multimodal samples carry sequence-level mm fields like mm_token_type_ids (dev Template
-    emits it under `requires_mm_token_type_ids and any(mm_mask)`, exactly like legacy qwen.py). But
-    twinkle's _collate_macro_batch unions all sample keys and then indexes every sample with
-    `item[key]`, so a text row with no mm_token_type_ids raised KeyError. legacy pads such fields up
-    to the full batch with the padding value (a 2-image/2-text batch -> shape (4, L), text rows
-    all-zero); dev's prepare_inputs reproduces that fill. Pure-CPU: builds the ragged dicts directly,
-    no model needed.
-    """
+    """A mixed image+text batch must collate without KeyError: prepare_inputs fills missing
+    mm_token_type_ids on text rows with zeros, matching legacy's batch padding."""
     from swift.dev.processor import InputProcessor
 
     ip = InputProcessor()
@@ -268,8 +236,7 @@ def test_mixed_image_text_batch_fills_missing_mm_token_type_ids():
 @pytest.mark.accel(1)  # twinkle to_tensor moves features to the local accelerator
 def test_all_text_batch_leaves_no_mm_token_type_ids():
     """A pure-text batch must NOT gain a phantom mm_token_type_ids: the fill only fires when the
-    field is present on some-but-not-all rows, never when it is absent everywhere (legacy emits it
-    for no text row either)."""
+    field is present on some-but-not-all rows."""
     from swift.dev.processor import InputProcessor
 
     ip = InputProcessor()

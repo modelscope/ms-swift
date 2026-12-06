@@ -1,33 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+"""Megatron-FSDP config/wrapper contract (CPU only, no process group).
 
-"""Megatron-FSDP: the wrapper twinkle used to ignore, and the three things that must agree with it.
-
-Why this exists. megatron ships two sharded data-parallel implementations, and Megatron-FSDP is
-selected by a key on ``DistributedDataParallelConfig`` (``use_megatron_fsdp``) rather than by
-constructing a different config object. twinkle passes its ddp_config dict straight into that
-dataclass, so before this change the flag was ACCEPTED by the config and then ignored: the wrapper
-class was hardcoded to DistributedDataParallel. A run configured for FSDP replicated its parameters
-instead of sharding them, with no error and no warning -- the same shape of failure as the FP4
-param-gather hole (see test_low_precision.py).
-
-Choosing the wrapper is not enough on its own. Three other things are decided elsewhere and have to
-agree with it, which is why they now all live on MegatronStrategy:
-
-1. CUDA_DEVICE_MAX_CONNECTIONS. DDP with tensor parallelism wants ``1`` so kernels are issued in call
-   order and a collective really overlaps the GEMM after it; FSDP wants more than 1 so its concurrent
-   parameter all-gathers are not serialized. twinkle used to hardcode ``1`` in three places. The value
-   is latched by the CUDA driver when the context is created, so it must be written before
-   ``set_device()`` -- hence a classmethod called by the model rather than work done in the strategy's
-   own ``__init__``, which runs after the device is set. megatron is explicit that this is a
-   performance knob and not a correctness one, so getting it wrong is slow rather than broken.
-2. ``start_param_sync``. DDP has it, Megatron-FSDP does not (FSDP drives its own all-gathers from
-   module hooks). ``finish_param_config`` reached for it unconditionally, which is an AttributeError
-   under FSDP as soon as the overlap knobs are both on.
-3. The checkpoint sharding type. Megatron-FSDP stores optimizer state as DTensors and megatron only
-   accepts ``fsdp_dtensor`` for it; twinkle hardcoded ``dp_reshardable``.
-
-Nothing here touches a GPU or initializes a process group: every test is a pure function of the
-configs, of megatron's class surface, or of the environment dict.
+CUDA_DEVICE_MAX_CONNECTIONS is latched at CUDA context creation, so it must be written before
+set_device(); Megatron-FSDP stores optimizer state as DTensors (sharding type fsdp_dtensor) and
+drives its own parameter all-gathers from module hooks (no start_param_sync on V1).
 """
 from __future__ import annotations
 import os
@@ -75,26 +51,19 @@ def test_fsdp_on_the_transformers_backend_is_rejected():
 
 
 def test_fsdp_with_context_parallelism_is_accepted():
-    """The FSDP x CP refusal was DELETED per the 2026-11-29 21:10 ruling (megatron 放开校验): mcore's
-    param/grad buffers reduce over the combined dp+cp group, so the combination is accepted at config
-    time. Its truth value is carried by the e2e queue items N1 (use_megatron_fsdp x CP2 SFT+resume),
-    N2 (R3 x CP2 GRPO) and N3 (R2 x CP2 GRPO) -- not by a config-time refusal. Do NOT re-add the gate.
-    """
+    """FSDP x CP is accepted: mcore's param/grad buffers reduce over the combined dp+cp group.
+    Do NOT re-add a config-time refusal."""
     _validate(use_megatron_fsdp=True, context_parallel_size=2)
 
 
 def test_context_parallelism_without_fsdp_is_still_accepted():
-    """CP alone is an ordinary supported run (FSDP x CP is accepted too now -- see the acceptance
-    test above; the refusal this file used to pin was deleted by the 21:10 ruling)."""
+    """CP alone is an ordinary supported run."""
     _validate(context_parallel_size=2)
 
 
 def test_the_transformers_fsdp_knob_is_untouched_by_this_check():
-    """DistributedConfig.fsdp and use_megatron_fsdp are different knobs for different backends.
-
-    Named similarly enough that conflating them is the obvious mistake; this pins that setting the
-    transformers one does not trip the megatron check.
-    """
+    """DistributedConfig.fsdp (transformers) and use_megatron_fsdp (megatron) are different
+    knobs; setting the former must not trip the megatron check."""
     _validate(backend='hf', fsdp='full_shard')
 
 
@@ -110,10 +79,8 @@ def _fsdp_kwargs(**distributed_overrides):
 
 
 def test_fsdp_is_forwarded_as_a_ddp_config_key():
-    """The flag travels INSIDE ddp_config, written by _build_megatron_model under its own guard:
-    that dict is what twinkle reads to pick the wrapper class, and what megatron's
-    DistributedDataParallelConfig is then built from. (The old _apply_fsdp_kwargs helper is inlined
-    into the builder now; the guard means an off/default run adds no key at all.)"""
+    """The flag travels inside ddp_config, written by _build_megatron_model under its own truthy
+    guard; that dict picks twinkle's wrapper class and builds DistributedDataParallelConfig."""
     import ast
     import inspect
 
@@ -129,8 +96,8 @@ def test_fsdp_is_forwarded_as_a_ddp_config_key():
 
 
 def test_fsdp_defaults_off_so_a_ddp_run_adds_no_key():
-    """DistributedConfig defaults the flag off, and the builder writes it only under its own truthy
-    guard -- a plain DDP run therefore reaches twinkle exactly as it did before FSDP existed."""
+    """The flag defaults off and the builder writes it only under a truthy guard, so a plain
+    DDP run adds no key."""
     from swift.dev.config import DistributedConfig
     assert DistributedConfig(backend='megatron', nproc_per_node=1).use_megatron_fsdp is False
     assert DistributedConfig(backend='megatron', nproc_per_node=1, use_megatron_fsdp=False).use_megatron_fsdp \
@@ -199,12 +166,8 @@ def test_uses_fsdp_reads_both_spellings(ddp_config, expected):
 
 
 def test_fsdp_path_pins_the_device_connection_count():
-    """MegatronModel.__init__ raises CUDA_DEVICE_MAX_CONNECTIONS to 32 under Megatron-FSDP: the
-    sharded wrapper needs the extra connections, and twinkle's own worker bootstrap leaves '1'
-    behind. (The old MegatronStrategy.apply_process_env is gone; the pin now runs model-side,
-    unconditionally -- an explicit preset value is overwritten on the FSDP path, unlike the old
-    preserve-explicit behaviour.) Verified structurally: constructing a MegatronModel needs a live
-    process group."""
+    """MegatronModel.__init__ sets CUDA_DEVICE_MAX_CONNECTIONS=32 under FSDP, overwriting any
+    preset value; verified structurally since construction needs a live process group."""
     import inspect
     strategy_mod = pytest.importorskip('twinkle.model.megatron.strategy.megatron')
     from twinkle.model.megatron import megatron as twinkle_megatron
@@ -238,9 +201,8 @@ def test_strategy_rejects_fsdp_without_the_distributed_optimizer():
 
 
 def test_strategy_accepts_fsdp_with_context_parallelism():
-    """Strategy-side twin of the config acceptance above: twinkle's _check_fsdp deliberately does NOT
-    refuse cp > 1 (the 21:10 ruling deleted that gate; its comment points at the N1 e2e sign-off).
-    The distributed-optimizer and tp/pp refusals in _check_fsdp remain and stay covered below."""
+    """twinkle's _check_fsdp deliberately does not refuse cp>1; the distributed-optimizer and
+    tp/pp refusals remain."""
     _strategy({'use_megatron_fsdp': True}, device_mesh=SimpleNamespace(cp_world_size=2))._check_fsdp()
 
 
@@ -259,12 +221,8 @@ def test_strategy_check_tolerates_a_mesh_without_a_cp_attribute():
 
 
 def _fsdp_classes():
-    """The real Megatron-FSDP implementation classes.
-
-    On megatron-core>=0.20 ``FullyShardedDataParallel`` is a factory FUNCTION, so probing it with
-    hasattr/issubclass either raises TypeError or answers about the function object rather than the
-    wrapper -- a vacuous pass. Resolve the same way twinkle's unwrap_model does.
-    """
+    """On megatron-core>=0.20 FullyShardedDataParallel is a factory FUNCTION, so hasattr/issubclass
+    probes on it are vacuous; resolve the concrete classes as unwrap_model does."""
     pytest.importorskip('megatron.core')
     try:
         from megatron.core.distributed.fsdp.mcore_fsdp_adapter import (FullyShardedDataParallelV1,
@@ -284,12 +242,8 @@ def test_fsdp_provides_every_wrapper_method_twinkle_calls():
 
 
 def test_fsdp_param_sync_hook_is_probed_per_instance_not_assumed():
-    """finish_param_config guards config.param_sync_func with hasattr on each model chunk.
-
-    That per-instance probe is the contract, not "FSDP never has start_param_sync": V1 lacks the
-    hook while V2 provides it, so a blanket assumption would be wrong on one of them. Pin that the
-    guard exists and that the two implementations really do differ, which is what makes it necessary.
-    """
+    """finish_param_config probes start_param_sync per model chunk: V1 lacks the hook while V2
+    provides it, so a blanket assumption would be wrong on one of them."""
     import inspect
     strategy_mod = pytest.importorskip('twinkle.model.megatron.strategy.megatron')
     from megatron.core.distributed import DistributedDataParallel as DDP

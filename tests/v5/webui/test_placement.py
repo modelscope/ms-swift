@@ -1,9 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Device-group planning over the resource section (S20 20d).
-
-The oracle is the explicit rank table: which cards a component's group owns,
-how many GPUs each rank commands, and that two components never share a slot.
-Every refusal asserts the guard's message naming the offending node."""
+"""Device-group planning over the resource section: the oracle is the explicit rank table; every
+refusal asserts the guard's message naming the offending node."""
 import pytest
 
 from swift.dev.webui.graph import Graph, GraphValidationError
@@ -25,13 +22,13 @@ def refusal(declaration):
 class TestResourcePlanning:
     """The resource page's two shapes and the occupancy math."""
 
-    def test_empty_local_cards_refused(self):  # S20-19
+    def test_empty_local_cards_refused(self):
         declaration = base_declaration()
         declaration['resource'] = {'mode': 'local', 'cards': []}
         message = refusal(declaration)
         assert '本机模式未选择任何卡' in message
 
-    def test_demand_beyond_cards_refused_by_node(self):  # S20-20
+    def test_demand_beyond_cards_refused_by_node(self):
         declaration = base_declaration()
         declaration['resource'] = {'mode': 'local', 'cards': [0, 1]}
         for entry in declaration['nodes']:
@@ -40,7 +37,7 @@ class TestResourcePlanning:
         message = refusal(declaration)
         assert '仅剩' in message or '需要再占' in message
 
-    def test_gpu_ids_with_conflicting_count_refused(self):  # S20-21
+    def test_gpu_ids_with_conflicting_count_refused(self):
         declaration = base_declaration()
         for entry in declaration['nodes']:
             if entry['id'] == 'policy':
@@ -49,7 +46,7 @@ class TestResourcePlanning:
         message = refusal(declaration)
         assert 'gpu_ids 与 gpu_count 同时设置' in message
 
-    def test_gpu_ids_win_over_count(self):  # S20-22
+    def test_gpu_ids_win_over_count(self):
         declaration = base_declaration()
         for entry in declaration['nodes']:
             if entry['id'] == 'policy':
@@ -60,7 +57,7 @@ class TestResourcePlanning:
         group = next(g for g in plan.groups if g.name == 'policy')
         assert group.ranks == (2,)
 
-    def test_two_cards_mean_two_ranks(self):  # S20-23
+    def test_two_cards_mean_two_ranks(self):
         declaration = base_declaration()
         for entry in declaration['nodes']:
             if entry['id'] == 'policy':
@@ -70,7 +67,7 @@ class TestResourcePlanning:
         assert group.ranks == (0, 1)
         assert group.gpus_per_worker == 1
 
-    def test_overlapping_gpu_ids_refused(self):  # S20-24
+    def test_overlapping_gpu_ids_refused(self):
         declaration = base_declaration()
         for entry in declaration['nodes']:
             if entry['id'] in ('policy', 'policy_q'):
@@ -78,16 +75,14 @@ class TestResourcePlanning:
         message = refusal(declaration)
         assert '同时被' in message and 'policy' in message
 
-    def test_cluster_shape_and_numeric_group_constant(self):  # S20-25
+    def test_cluster_shape_and_numeric_group_constant(self):
         declaration = base_declaration()
         declaration['resource'] = {'mode': 'cluster',
                                    'cluster_address': 'ray://127.0.0.1:10001',
                                    'cluster_gpus': 8}
         plan = plan_of(declaration)
-        # nproc_per_node is the GPU placement-group bundle's RESERVED size ({GPU: nproc}), not the
-        # resource page's card count: reserving all 8 when the GPU groups only occupy 3 made a
-        # co-located deploy (whose sampler draws from the same cluster) unable to fit (#10651).
-        # A GPU-free graph keeps the slot_count fallback.
+        # nproc_per_node is the GPU placement-group bundle's RESERVED size, not the page's card
+        # count (over-reserving blocks a co-located deploy); a GPU-free graph keeps slot_count.
         gpu_ranks = sum(len(ranks) for ranks in plan.cards.values())
         assert gpu_ranks == 3  # what the base declaration's GPU groups occupy
         assert plan.nproc_per_node == 3  # the reserved bundle size, not the page's 8 cards

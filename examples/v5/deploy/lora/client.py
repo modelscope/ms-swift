@@ -1,19 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Minimal OpenAI chat client for ``swift deploy`` serving a merged LoRA checkpoint.
-
-``examples/v5/deploy/lora/deploy.sh`` merges ONE LoRA adapter into its base weights and serves the result as a
-single plain model under ``--served_model_name`` (``merged``). So this client is just an OpenAI chat client
-pointed at that name -- there is no adapter to select per request, because the adapter is already baked into
-the served weights. ``/models`` lists exactly that one name; this script confirms it and then sends a prompt.
-
-(Online per-request adapter hot-swap -- one server serving base + several named adapters -- is documented as
-reference-only at the bottom of deploy.sh; it is not wired end-to-end yet, so it is not exercised here.)
-
-Run the server first (``bash examples/v5/deploy/lora/deploy.sh``), then:
-    python examples/v5/deploy/lora/client.py
-"""
-# MEASURED: client verified against server (2026-11-24)
 from __future__ import annotations
 
 import os

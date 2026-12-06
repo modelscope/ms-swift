@@ -44,11 +44,8 @@ def test_megatron_step1_loss_matches_hf_bf16_reference():
     labels_aligned = [-100] * 8 + ids[8:]
     pos = list(range(len(ids)))
 
-    # The fp32 reference is the TRUTH this asserts against; the bf16 reference is recorded only to
-    # document the precision band. On this 8-token mean one token's nll moves 3.84 -> 4.00 between
-    # fp32 and bf16 logits, so an HF-bf16 reference carries a ~0.02 SYSTEMATIC offset that is the
-    # reference's own rounding, not a Megatron defect (megatron's loss reduction keeps fp32 accuracy
-    # and lands ~1e-3 from the fp32 reference).
+    # The fp32 reference is the truth asserted against; the HF-bf16 reference carries a ~0.02
+    # systematic rounding offset and is recorded only to document the precision band.
     ref_fp32 = _hf_reference_loss(model_path, ids, labels_aligned, dtype=torch.float32)
     ref_bf16 = _hf_reference_loss(model_path, ids, labels_aligned, dtype=torch.bfloat16)
 
@@ -91,13 +88,8 @@ def test_megatron_step1_loss_matches_hf_bf16_reference():
 
 @pytest.mark.slow
 def test_megatron_bridge_step1_loss_matches_hf_bf16_reference():
-    """dev MegatronModel on the megatron-bridge (AutoBridge) backend (DP=2, bf16) step-1 loss ==
-    the same HF bf16 reference the mcore backend hits (<1e-2), showing both backends build the
-    same-shaped model and normalize loss the same way.
-
-    Only the forward path is exercised; backward grad scaling / MoE dispatch / NPU overrides are
-    checked by code review, not this loss test.
-    """
+    """megatron-bridge (AutoBridge) backend (DP=2, bf16) step-1 loss == the same HF bf16
+    reference (<1e-2); forward path only."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
     try:
@@ -161,16 +153,9 @@ def test_megatron_bridge_step1_loss_matches_hf_bf16_reference():
 
 @pytest.mark.slow
 def test_megatron_bridge_save_produces_loadable_hf_checkpoint(tmp_path):
-    """megatron-bridge save loop (shim.save_weights -> AutoBridge.save_hf_weights): after one
-    train step + model.save(...), the checkpoint dir must be loadable by a plain
-    transformers.from_pretrained AND run forward -- i.e. the shim writes real HF-format weights
-    and twinkle's own hf_config.save_pretrained yields a complete config.json.
-
-    This is the artifact-parity + save-loop judge. It specifically guards the known
-    megatron-bridge pitfall where the bridge's own config reconstruction drops
-    num_attention_heads/model_type (which would make from_pretrained forward crash). We rely on
-    twinkle saving the ORIGINAL hf_config, and this test proves that path holds end to end.
-    """
+    """After one train step + save, the checkpoint must load via plain
+    transformers.from_pretrained AND forward. Twinkle saves the ORIGINAL hf_config: the bridge's
+    own config reconstruction drops num_attention_heads/model_type."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
     try:
@@ -242,9 +227,8 @@ def test_megatron_bridge_save_produces_loadable_hf_checkpoint(tmp_path):
     print(f'\nmegatron-bridge save->HF from_pretrained OK: {sorted(os.listdir(ckpt))}')
 
 
-# The loss test above is the *behavioral* proof (runs the real mcore path through
-# MegatronStrategy). These tests are the *structural* proof that delegation is wired
-# correctly, so a plumbing regression is caught without a 2-GPU Ray run.
+# Structural proof that delegation is wired correctly, so a plumbing regression is caught
+# without a 2-GPU Ray run.
 
 
 class _FakeBackend:
@@ -307,11 +291,8 @@ def test_strategy_delegates_both_methods_to_backend():
 
 
 def test_strategy_defaults_to_mcore_backend():
-    """MegatronStrategy's bridge_backend default resolves to the mcore backend, so a dev Config
-    that leaves bridge_backend unset runs the same backend as before the twinkle sink-down.
-
-    The default is a NAME (not an instance) because that is what rides across the ray worker
-    boundary; assert both the declared default and that it resolves to the mcore backend."""
+    """bridge_backend defaults to the mcore backend by NAME -- a name, not an instance, is what
+    rides across the ray worker boundary."""
     import inspect
 
     from twinkle.model.megatron.bridge import MCoreBridgeBackend, resolve_bridge_backend
@@ -322,11 +303,7 @@ def test_strategy_defaults_to_mcore_backend():
     assert isinstance(resolve_bridge_backend(default), MCoreBridgeBackend)
 
 
-# ----------------------------------------------------------------------
-# MegatronBridgeBackend structural plumbing (fast; no megatron.bridge import).
-# The capability flags and the shim's guards are pure Python -- they run without a
-# Megatron env. The build/create/forward path is the slow behavioral proof below.
-# ----------------------------------------------------------------------
+# ---- MegatronBridgeBackend structural plumbing (fast; no megatron.bridge import) ----------
 
 
 def test_megatron_bridge_backend_satisfies_protocol():
@@ -339,9 +316,8 @@ def test_megatron_bridge_backend_satisfies_protocol():
 
 
 def test_megatron_bridge_backend_selectable_by_name():
-    """resolve_bridge_backend maps the 'megatron-bridge' NAME to the AutoBridge backend -- the name
-    (not an instance) is what rides across the ray worker boundary and what MegatronStrategy.__init__
-    resolves, so the two backends are truly interchangeable by string alone."""
+    """resolve_bridge_backend maps the name to the AutoBridge backend; the name (not an
+    instance) is what rides across the ray worker boundary."""
     from twinkle.model.megatron.bridge import MegatronBridgeBackend, resolve_bridge_backend
 
     backend = resolve_bridge_backend('megatron-bridge')
@@ -379,13 +355,9 @@ def test_megatron_bridge_rejects_explicit_provider_option_it_cannot_apply(monkey
 
 
 def test_megatron_bridge_shim_per_adapter_state_dict_is_isolated():
-    """The shim's peft_format=True save/export path (multi-tenant: distinct adapter per tenant)
-    extracts ONLY the requested adapter's LoRA delta via peft.get_peft_model_state_dict. Verified
-    on a tiny CPU PeftModel with two adapters (no GPU / no megatron.bridge needed): each adapter's
-    state dict is disjoint, non-empty, and keys carry no adapter-name suffix (HF PEFT layout).
-
-    Also asserts the genuinely-unsupported kwargs still fail-fast (converter / only_master_rank),
-    and that a missing adapter name raises rather than silently exporting nothing."""
+    """peft_format=True extracts only the requested adapter's LoRA delta (disjoint, non-empty,
+    HF PEFT keys without adapter-name suffix); unsupported kwargs fail fast and a missing
+    adapter name raises."""
     import torch.nn as nn
 
     from peft import LoraConfig, get_peft_model
@@ -435,14 +407,9 @@ def test_megatron_bridge_shim_per_adapter_state_dict_is_isolated():
 
 
 def test_megatron_bridge_shim_rejects_sharded_peft_save(monkeypatch):
-    """Per-adapter (peft_format=True) save/export must FAIL-FAST under TP/PP>1, not silently write
-    an incomplete adapter. get_peft_model_state_dict returns each rank's LOCAL lora params; under
-    DP they're replicated (rank0 complete) but under TP/PP they're sharded and this shim does not
-    gather them. The DP-only slow tests can't catch this, so guard it here by faking mpu's parallel
-    sizes -- no GPU / no real megatron init needed.
-
-    A regression here (guard removed) would let a TP/PP run emit a corrupt adapter_model.safetensors.
-    """
+    """Per-adapter save/export must fail fast under TP/PP>1: get_peft_model_state_dict returns
+    rank-local params, sharded under TP/PP and not gathered by this shim (DP replicates them,
+    so DP-only is fine)."""
     import torch.nn as nn
 
     from peft import LoraConfig, get_peft_model
@@ -493,12 +460,7 @@ def test_megatron_bridge_shim_rejects_sharded_peft_save(monkeypatch):
     _MCoreCompatBridgeShim._reject_sharded_peft()  # must NOT raise
 
 
-# ----------------------------------------------------------------------
-# Megatron LoRA (mcore-bridge). Training capability is inherited from twinkle
-# (add_adapter_to_model -> get_peft_model + mcore-bridge dispatch_megatron -> LoraParallelLinear);
-# dev only needs (a) apply_tuner fail-fast when the active backend can't do LoRA, and
-# (b) a bit-parity proof that the mcore-bridge LoRA path is correct under dev orchestration.
-# ----------------------------------------------------------------------
+# ---- Megatron LoRA (mcore-bridge): apply_tuner fail-fast gate + bit-parity proof ------------
 
 
 class _NoLoRABackend:
@@ -529,7 +491,7 @@ class _FakeModel:
 
 
 def _TunerCfg(**overrides):
-    """The real TunerConfig (a hand-rolled namespace kept drifting from the dataclass's fields)."""
+    """The real TunerConfig with LoRA defaults."""
     from swift.dev.config import TunerConfig
     return TunerConfig(
         tuner='lora',
@@ -542,22 +504,11 @@ def _TunerCfg(**overrides):
 
 @pytest.mark.slow
 def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
-    """dev Megatron LoRA (mcore-bridge, DP=2, fp32): resume completely restores the LoRA adapter,
-    bit-for-bit, independent of the resumed model's own random init.
-
-    The Megatron path has no has_adapter branch in resume_from_checkpoint, so apply_tuner must run
-    first to rebuild the PeftModel; resume then loads the saved adapter (+ optimizer + RNG) over it.
-
-    Gate:
-      phase1 = seed 0, 1 step, save(adapter+optimizer).
-      resumed = seed 999 (different), apply_tuner, resume(phase1), 0 further steps, save adapter.
-      => resumed adapter == phase1 adapter, max|diff| == 0. The different seed proves the load is
-         complete: if resume left any lora_* at its seed-999 init, the diff would be ~O(0.02), not 0.
-
-    Scope: a multi-step post-resume trajectory does NOT bit-match an uninterrupted run (~1.4e-4 in
-    fp32). That residual comes from mcore's distributed-optimizer state round-trip (Adam moments),
-    not from adapter/weight restoration, so it is not gated here.
-    """
+    """Resume must restore the LoRA adapter bit-for-bit regardless of the resumed model's random
+    init: apply_tuner rebuilds the PeftModel first (Megatron resume has no has_adapter branch),
+    then resume loads adapter + optimizer + RNG. Seeds 0 vs 999 prove completeness (max|diff|==0).
+    Multi-step post-resume trajectories are not bit-gated (mcore distributed-optimizer round-trip
+    residual, not adapter restore)."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
 
@@ -572,9 +523,8 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
     ids = list(range(10, 26))
     labels_shifted = ([-100] * 8 + ids[8:])[1:] + [-100]
     pos = list(range(len(ids)))
-    # twinkle Megatron GA contract: GA == number of microbatches in the `inputs` list; each
-    # forward_backward(inputs=<list>) + clip_grad_and_step() == ONE optimizer step. Unlike the
-    # transformers path, ga is NOT a kwarg to forward_backward (it derives from len(inputs)).
+    # twinkle Megatron GA contract: GA == len(inputs) microbatches; each forward_backward(inputs)
+    # + clip_grad_and_step() is ONE optimizer step (ga is not a kwarg here).
     micro_batches = [{
         'input_ids': ids,
         'labels': labels_shifted,
@@ -595,9 +545,8 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
         return {n: t.detach().float().cpu().clone() for n, t in sd.items() if 'lora_' in n}
 
     def phase(*, tuner_seed, n_opt_steps, out, name, save_optimizer=False, resume_from=None, resume_adapter=None):
-        """One full init->build->(resume)->train->save->shutdown cycle. Each phase runs in its
-        own twinkle session, so the models never coexist (avoids Ray actor-name collision) and
-        only the on-disk checkpoint carries state across phases."""
+        """One init->build->(resume)->train->save->shutdown cycle in its own twinkle session
+        (avoids Ray actor-name collision); only the checkpoint carries state across phases."""
         twinkle.initialize(
             mode='ray',
             nproc_per_node=2,
@@ -650,24 +599,14 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
         f'fresh init (product bug in adapter/state restore).')
 
 
-# ----------------------------------------------------------------------
-# Megatron LoRA on the megatron-bridge (AutoBridge) backend. Same HF get_peft_model path as mcore
-# (both build the same GPTModel); the only backend-specific surface is save. These prove LoRA
-# train+save+resume hold on the megatron-bridge backend.
-# ----------------------------------------------------------------------
+# ---- Megatron LoRA on the megatron-bridge (AutoBridge) backend: train + save + resume -------
 
 
 @pytest.mark.slow
 def test_megatron_bridge_lora_save_produces_loadable_peft_adapter(tmp_path):
-    """dev Megatron LoRA on the megatron-bridge backend (DP=2, fp32): apply_tuner -> 1 step ->
-    model.save() must produce a standard PEFT adapter dir (adapter_config.json +
-    adapter_model.safetensors) that plain peft.PeftModel.from_pretrained loads AND runs forward.
-
-    LoRA on megatron-bridge goes through the same HF get_peft_model path as mcore (default adapter
-    -> twinkle saves with is_peft_format=False, so the bridge shim's peft_format branch is not used).
-
-    Scope: default-adapter save path only; MoE / PP / multi-adapter are checked by code review.
-    """
+    """apply_tuner -> 1 step -> save must produce a standard PEFT adapter dir loadable by plain
+    peft.PeftModel.from_pretrained (and forward). The default adapter saves with
+    is_peft_format=False, so the shim's peft_format branch is not used."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
     try:
@@ -740,13 +679,9 @@ def test_megatron_bridge_lora_save_produces_loadable_peft_adapter(tmp_path):
 
 @pytest.mark.slow
 def test_megatron_bridge_lora_resume_restores_adapter_bit_identical(tmp_path):
-    """megatron-bridge analogue of test_megatron_lora_resume_restores_adapter_bit_identical: same
-    gate -- phase1(seed0, 1 step, save adapter+optim) then resumed(seed999, apply_tuner, resume,
-    0 steps, save) => adapters bit-identical (max|diff|==0), proving resume fully overwrites the
-    seed-999 init on the megatron-bridge backend too.
-
-    Scope: multi-step post-resume trajectory is not bit-gated (that ~1e-4 residual is mcore
-    distributed-optimizer round-trip, not adapter restore)."""
+    """Same bit-identical resume gate as the mcore test: phase1(seed0, 1 step, save adapter+optim)
+    vs resumed(seed999, apply_tuner, resume, 0 steps) => max|diff|==0. Multi-step post-resume
+    trajectory is not bit-gated (mcore distributed-optimizer round-trip residual)."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
     try:
@@ -836,23 +771,10 @@ def test_megatron_bridge_lora_resume_restores_adapter_bit_identical(tmp_path):
 
 @pytest.mark.slow
 def test_megatron_bridge_lora_non_default_adapter_save_isolated(tmp_path):
-    """dev Megatron LoRA on megatron-bridge, NON-DEFAULT adapter name (DP=2, fp32): training under a
-    named adapter (a tenant name, not 'default') and saving must exercise the shim's peft_format=True
-    branch and produce that tenant's OWN loadable PEFT adapter.
-
-    This is the multi-tenant judge as it's actually reachable: twinkle's add_adapter_to_model does
-    NOT support stacking a 2nd adapter on the SAME model instance (its _patch_adapter re-runs
-    get_peft_model, and 'all-linear' finds no raw Linear on an already-wrapped PeftModel ->
-    "No modules were targeted"). So multi-tenant = one named adapter per model INSTANCE. We assert:
-      - the non-default adapter_name routes through the shim's peft_format=True save (adapter_name !=
-        'default' -> twinkle is_peft_format=True), producing adapter_config.json +
-        adapter_model.safetensors loadable by peft.PeftModel.from_pretrained;
-      - the exported per-adapter delta is REAL (lora_B non-zero after a step), proving the
-        get_peft_model_state_dict(adapter_name) path captured the trained adapter, not zeros/empty.
-
-    NOTE (scope + honest limitation): stacking multiple adapters on ONE model instance is a twinkle
-    limitation (surfaced while writing this test), NOT fixed here. Covers dense DP=2; MoE/PP by review.
-    """
+    """A non-default adapter name routes through the shim's peft_format=True save and must
+    export that adapter's real trained delta (lora_B non-zero after a step), loadable by plain
+    peft. Twinkle cannot stack a 2nd adapter on one model instance ('all-linear' finds no raw
+    Linear on a wrapped PeftModel), so multi-tenant = one named adapter per instance."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
     try:
@@ -932,9 +854,8 @@ def test_megatron_bridge_lora_non_default_adapter_save_isolated(tmp_path):
     assert sum(1 for n, _ in pm.named_parameters() if 'lora' in n.lower()) > 0, \
         f'{dir_a} reloaded with no lora params (non-default adapter save produced empty adapter)'
 
-    # The shim's peft_format=True branch must export the ADAPTER's real trained delta, not zeros.
-    # After 1 optimizer step, lora_B (zero-init) has moved, so a correct per-adapter export has
-    # non-zero lora_B weights. A broken/empty export would be all-zero (or missing lora_B).
+    # After 1 optimizer step lora_B (zero-init) has moved, so a correct per-adapter export has
+    # non-zero lora_B; a broken/empty export would be all-zero or missing lora_B.
     lora = read_lora(dir_a)
     assert lora, 'no lora weights in the saved non-default adapter'
     b_keys = [k for k in lora if 'lora_B' in k]

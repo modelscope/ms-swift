@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # ruff: noqa: C901
-# RFT's device and cluster assembly: the frozen-reward groups and the explicit actor build.
 from __future__ import annotations
 from copy import copy
 from typing import TYPE_CHECKING, List, Optional, Tuple
@@ -28,9 +27,8 @@ logger = get_logger()
 def rft_group_requests(reward_config: "RewardConfig") -> List[Tuple[str, Optional[str]]]:
     """The disjoint DeviceGroups RFT's frozen reward models need -> ``[(name, spec)]``.
 
-    RFT has no reference and no teacher (it is cross-entropy SFT on filtered completions), so each
-    MODEL in the orm channel is its only frozen auxiliary -- one ``reward_<i>`` group per model,
-    exactly the names :func:`resolve_reward_scorers` builds below (both sides split the channel).
+    One ``reward_<i>`` group per orm MODEL, matching the names :func:`resolve_reward_scorers`
+    builds (both sides split the channel).
     """
     from swift.dev.reward.scorer import split_channel
 
@@ -76,8 +74,8 @@ def initialize_rft_cluster(
             "use 'manual' or 'estimate' for a static plan."
         )
     sp = template_config.sequence_parallel_size
-    # mode='remote' runs ONE client process (the sft assembly's remote shape for the model;
-    # the sampler / weight sync / rollout take their remote object sources below).
+    # mode='remote' runs ONE client process; the sampler / weight sync / rollout take their
+    # remote object sources below.
     remote_run = distributed_config.mode == "remote"
     # build_dp_mesh is the only seam that reads and validates parallel_spec on the local path, so
     # it must not be gated behind SP>1; ray keeps the gate (see its docstring) so no ray chain moves.
@@ -118,10 +116,8 @@ def initialize_rft_cluster(
         template_config=template_config,
     )
     params = rollout_sampling_params(rl_config.max_completion_length, generation_config)
-    # One rollout for every generation (single-turn is the one-turn degenerate); under ray it is
-    # an actor on the CPU rollout group, remotely a plain in-process object over the client
-    # sampler handle. Seeded from --seed like the other training recipes (ppo/grpo/distill), so
-    # rejection sampling reproduces across runs with the same seed.
+    # One rollout for every generation; under ray an actor on the CPU rollout group, remotely an
+    # in-process object. Seeded from --seed so rejection sampling reproduces across runs.
     rollout = build_rollout(
         sampler, template, rollout_config, sampling_params=params, remote=not remote_run, inflight=inflight,
         seed=train_config.seed,
@@ -171,10 +167,8 @@ def build_rft_driver(
 ) -> StreamingDriver:
     """One round's StreamingDriver: every prompt once, one group of ``num_samples`` per batch.
 
-    No checkpoint manager: the policy is frozen for the round (synced once before it), so nothing is
-    stale and every group is handed out, the last one included; about ``window`` groups run ahead.
-    The orm channel scores every finished episode; ``orm_scorer_names`` name the scores the
-    batches' summaries carry.
+    No checkpoint manager: the policy is frozen for the round, so every group is handed out;
+    about ``window`` groups run ahead. The orm channel scores every finished episode.
     """
     rollout_config = configs.rollout
     import math

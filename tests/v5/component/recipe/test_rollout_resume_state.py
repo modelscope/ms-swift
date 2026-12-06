@@ -1,13 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The online recipes resume through the streaming driver's own component state.
-
-``StreamingDriver.state_dict`` (twinkle #399) holds the prompt stream as the driver sees it: the
-dataloader cursor inside its actor, the rows drawn but not yet trained and the queries not yet
-handed out. A checkpoint saves it with the weight manager's version; a resume hands it back
-through ``driver.load_state_dict`` -- after the first weight publication, because the saved
-queries come back as fresh rollouts. Before this the recipes persisted a hand-computed draw
-cursor, which skipped every drawn-but-untrained prompt on resume.
-"""
+"""Online recipes resume through StreamingDriver.state_dict; a resume hands it back via
+driver.load_state_dict only AFTER the first weight publication (saved queries return as fresh rollouts)."""
 import ast
 from pathlib import Path
 from types import SimpleNamespace
@@ -139,9 +132,8 @@ def loop(monkeypatch):
 def _fit(state, driver, log):
     def train_batch(rows, facts):
         log.append("train")
-        # The real recipes' train_batch counts the optimizer step (StepState.record does
-        # ``global_step += 1``); without it reached_max() never fires at max_steps=1 and the
-        # loop rightly publishes again before the driver runs dry.
+        # train_batch must count the optimizer step (StepState.record does global_step += 1), or
+        # reached_max() never fires at max_steps=1.
         state.global_step += 1
 
     online.fit_rollout(state, driver, sampler=None, engine=None, rollout_config=SimpleNamespace(parameter_sync_step=1),
@@ -149,13 +141,8 @@ def _fit(state, driver, log):
 
 
 def test_a_resumed_run_applies_the_driver_state_after_the_first_publication(loop):
-    """PLAN (case | input | expected | failure it kills):
-    resumed | ``resume_driver_state`` set | publish -> load -> first batch | the saved queries
-    generating before the restored weights are on the sampler
-    fresh   | no state to apply                         | publish -> first batch, no load      | a load call on an unsaved run
-    final   | the loop ends                            | the state is read BEFORE close        | reading a closed driver (empty list)
-    Reverse: move the load above ``sync`` -> the first case's order fails; drop the finally capture -> the third fails.
-    """
+    """A resumed run loads the driver state after the first publication; a fresh run never loads;
+    the final state is read BEFORE close (a closed driver reads empty)."""
     state = _rollout_state()
     state.resume_driver_state = DRIVER_STATE
     driver = _Driver(loop, DRIVER_STATE)
@@ -198,14 +185,8 @@ def _state_classes_built(tree):
 
 
 def test_a_recipe_that_calls_fit_rollout_builds_a_rollout_step_state():
-    """PLAN (case | input | expected | failure it kills):
-    distill | ``run_distill.py`` builds a plain ``StepState`` | red | a state that cannot carry the driver's:
-    every save raised ``AttributeError: final_driver_state`` and a resume silently restarted the
-    stream (measured: GKD wrote no checkpoint at ``8127b537b``)
-    policy  | ``run_policy.py`` builds ``RolloutStepState`` | green | the scan not seeing the known callers
-    Reverse: rename the ``fit_rollout`` call -> the known-caller assert fails; build ``StepState`` in
-    either caller -> red.
-    """
+    """Every recipe calling fit_rollout must build a RolloutStepState; a plain StepState cannot
+    carry the driver's resume state."""
     callers = {}
     for path in Path(recipe_package.__file__).parent.rglob("*.py"):
         tree = ast.parse(path.read_text(encoding="utf-8"), str(path))
@@ -220,12 +201,8 @@ def test_a_recipe_that_calls_fit_rollout_builds_a_rollout_step_state():
 
 
 def test_a_plain_step_state_is_refused_before_the_driver_is_touched(loop):
-    """PLAN (case | input | expected | failure it kills):
-    plain | a ``StepState`` | ``AssertionError`` naming ``RolloutStepState``; nothing published, the
-    driver neither read nor closed | the loop degrading to a state-less run: the resume state dropped
-    and the final save left without a driver state, both without an error
-    Reverse: drop the ``isinstance`` assert in ``fit_rollout`` -> no raise.
-    """
+    """A plain StepState is refused with an AssertionError naming RolloutStepState before anything
+    is published or the driver read/closed."""
     state = object.__new__(StepState)
     driver = _Driver(loop, DRIVER_STATE)
     with pytest.raises(AssertionError, match="RolloutStepState"):

@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Qwen-VL ``vision_process`` setup, internalized from legacy ``swift.model.models.qwen``.
-
-This is a dev-loader-time tweak of the ``qwen_vl_utils.vision_process`` module (env-driven pixel/frame
-budgets + a base64/url-tolerant video reader), NOT a reusable model monkey-patch -- so it lives in dev
-rather than ``twinkle.patch``. The base64 materialization still routes through ``swift.template.load_file``
-because dev's Qwen-VL path is still on the legacy template (that coupling is retired with #3, not here);
-what this module DOES remove is the dependency on ``swift.model.models.qwen``.
-"""
+"""Dev-loader-time setup of ``qwen_vl_utils.vision_process``: env-driven pixel/frame budgets and a
+base64/url-tolerant video reader (not a reusable model monkey-patch)."""
 
 import os
 

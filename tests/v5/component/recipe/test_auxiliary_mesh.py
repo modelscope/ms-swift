@@ -1,28 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""0f5b45088 (the PPO critic's own DeviceGroup): a spec-less auxiliary must build with a SINGLE-RANK
-mesh, because that is how initialize_rl_devices plans it (`mesh.world_size if mesh else 1`).
-auxiliary_mesh used to return None for a spec-less group, _apply_ray_placement then synthesized the
-POLICY's DP mesh, and a one-worker critic carrying a two-rank mesh made slice_dp tile stride 2 over
-1 worker -- the `stride * length == world_size` check passes, so half the batch was never dispatched.
-Observed on the GPU leg: critic worker n_inputs=256 for 512 trajectories, GAE raised
-"the 'values' lane of value_out carries 256 rows for 512 trajectories".
-
-PLAN (case | input | expected | kills):
- 1 planned-None | spec None, meshes {'critic': None} | world_size 1 | the None passthrough itself
- 2 estimate-path | spec None, meshes {} | world_size 1 | re-derivation dropping the single-rank default
- 3 no-meshes | spec None, meshes None | world_size 1 | same, via the `(meshes or {})` branch
- 4 spec-honored | spec 'dp2', meshes {} | world_size 2 | a blanket 1-rank default ignoring the spec
- 5 spec-over-None | spec 'dp2', meshes {'critic': None} | world_size 2 | planned None shadowing the spec
- 6 planned-wins | spec None, meshes {'critic': dp2} | that exact object | re-deriving over a planned mesh
- 7 dispatch-1rank | 1 worker, world_size 1, 512 rows | 512 dispatched | the fix not reaching the wire
- 8 dispatch-2rank | 1 worker, world_size 2, 512 rows | 256 dispatched | documents the silent half-loss
-
-Oracle = the planner's own `mesh.world_size if mesh else 1`, plus twinkle's slice_dp tiling.
-Reverse-verify: restore `if mesh is not None or not spec: return mesh` -> cases 1/2/3 RED (None),
-case 7 stays GREEN only because it builds its mesh directly; the GPU leg's new_py arm is the
-end-to-end reverse-verify (256-for-512 before, whole batch after).
-"""
+"""A spec-less auxiliary must build a SINGLE-RANK mesh (the planner's `mesh.world_size if mesh else 1`);
+a wider mesh over one worker passes slice_dp's tiling check but silently drops half the batch."""
 
 import pytest
 from twinkle.infra.dispatch import _dispatch_args

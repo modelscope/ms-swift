@@ -1,37 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""use_megatron_fsdp must actually SHARD parameters, not just be accepted by the config.
-
-``component/megatron/test_fsdp.py`` proves the flag is validated and forwarded into ddp_config, and
-that megatron's wrapper classes expose the methods twinkle calls. Every one of those tests is a pure
-function of configs or of the class surface -- none constructs a wrapped model. So they cannot see
-the original defect this feature was added for: the flag ACCEPTED and then IGNORED, with the wrapper
-hardcoded to DistributedDataParallel, replicating parameters while reporting an FSDP run. That is
-difficulty (3), "a field existing is not the field being wired".
-
-PLAN (case | input | expected | failure it kills):
-* DDP baseline | use_megatron_fsdp=False | plain tensors, full shape on every rank
-  | a wrapper that shards when it was not asked to.
-* FSDP + optim_grads_params | sharding requested | every parameter is a DTensor placed Shard(0),
-  the local shards SUM to the logical row count, and each rank owns strictly less than the whole model
-  | the flag being ignored (plain tensors / Replicate placement) -- the silent replication.
-* FSDP + no_shard | the megatron default | DTensors but Replicate placement
-  | conflating "wrapped by FSDP" with "sharded": no_shard is a legitimate FSDP mode, so a test
-    that asserted Shard(0) unconditionally would be wrong, and one that accepted Replicate for
-    optim_grads_params would miss the real hole.
-
-Two judged properties were corrected against measurement, because the obvious assertions are wrong:
-
-* Byte totals are NOT the judge. FSDP keeps fp32 main params, so an FSDP run can hold MORE bytes per
-  rank than a bf16 DDP replica while still owning only part of the model. Measured here: DDP 40010240
-  bytes/rank vs FSDP 80020480 -- comparing bytes would call sharding a failure.
-* Per-parameter ``local < logical`` is NOT the judge either. Megatron-FSDP assigns whole parameters
-  into per-rank buckets rather than splitting every tensor evenly: measured linear_proj.weight
-  (128x128) lands entirely on rank0 (local 128) with rank1 holding 0 rows, while the 151665-row
-  embedding splits 75833/75832. So the invariants are the SUM across ranks and the aggregate ownership
-  per rank, not a strict per-tensor reduction.
-
-Needs 2 real GPUs; run under torchrun (see _CHILD invocation below).
-"""
+"""Needs 2 real GPUs, run under torchrun. Judge sharding by DTensor placement, the SUM of local rows
+across ranks and aggregate per-rank ownership -- not byte totals (FSDP keeps fp32 main params) nor a
+strict per-tensor local < logical (Megatron-FSDP buckets whole parameters per rank)."""
 import os
 import pathlib
 import subprocess
@@ -113,9 +83,8 @@ def _run(tmp_path, model_dir, *, use_fsdp, strategy, port):
     script = tmp_path / 'child.py'
     script.write_text(_CHILD)
     env = dict(os.environ)
-    # torchrun exports MASTER_ADDR/MASTER_PORT/RANK/WORLD_SIZE into this process. Passing them on
-    # would poison later single-rank tests that use os.environ.setdefault('MASTER_PORT', ...) -- they
-    # would inherit this rendezvous instead of their own. Drop the launcher's variables.
+    # Drop torchrun's rendezvous vars: passing them on would poison later single-rank tests that
+    # setdefault MASTER_PORT and would inherit this rendezvous instead of their own.
     for var in ('MASTER_ADDR', 'MASTER_PORT', 'RANK', 'WORLD_SIZE', 'LOCAL_RANK', 'LOCAL_WORLD_SIZE',
                 'GROUP_RANK', 'ROLE_RANK', 'ROLE_NAME', 'ROLE_WORLD_SIZE', 'TORCHELASTIC_RUN_ID'):
         env.pop(var, None)
@@ -130,9 +99,8 @@ def _run(tmp_path, model_dir, *, use_fsdp, strategy, port):
          f'--master_port={port}', str(script)],
         env=env, cwd=root, capture_output=True, text=True, timeout=900)
     import json
-    # torchrun multiplexes both ranks' stdout; concurrent FSDP_PROBE prints can interleave at the byte
-    # level, merging two payloads onto one line (json.loads then raises "Extra data"). Scan every
-    # FSDP_PROBE marker and raw_decode the JSON object after it, independent of line boundaries.
+    # torchrun multiplexes ranks' stdout and probe prints can interleave mid-line; raw_decode the
+    # JSON after each FSDP_PROBE marker, independent of line boundaries.
     decoder = json.JSONDecoder()
     reports = []
     stdout = proc.stdout
@@ -186,11 +154,7 @@ def test_fsdp_with_param_sharding_really_shards(tmp_path, tiny_model_dir):
 
 
 def test_fsdp_no_shard_is_replicated_by_design(tmp_path, tiny_model_dir):
-    """megatron's default sharding strategy is 'no_shard': FSDP-wrapped but NOT sharded.
-
-    Pinned so the sharding test above cannot be "fixed" by accepting Replicate, and so a future
-    change of megatron's default is visible rather than silently altering memory behaviour.
-    """
+    """megatron's default 'no_shard' strategy is FSDP-wrapped but NOT sharded (Replicate placement)."""
     reports = _run(tmp_path, tiny_model_dir, use_fsdp=True, strategy='no_shard', port=29693)
     for rep in reports:
         assert 'FullyShardedDataParallel' in rep['wrapper']

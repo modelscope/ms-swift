@@ -21,11 +21,9 @@ class TemplateMeta:
     <|im_start|>user\n{{QUERY}}<|im_end|>\n   # ...prompt again for the next round's query...
     {{RESPONSE}}<|im_end|>                  # ...suffix ends the final response
 
-    The opener is split out of ``prompt`` so a round can hold several query messages -- consecutive
-    user messages, or a tool response followed by a user message -- each rendering its own block
-    like the official jinja does, with the opener appearing once, before the response.
-    ``response_opener=None`` marks a family whose prompt carries no opener (agent react style:
-    queries are bare blocks and responses start wherever the response text starts).
+    The opener is split out of ``prompt`` so a round can hold several query messages, each
+    rendering its own block with the opener appearing once before the response.
+    ``response_opener=None`` marks a family whose prompt carries no opener (agent react style).
     """
 
     template_type: str
@@ -45,9 +43,8 @@ class TemplateMeta:
     is_thinking: bool = False
     #: Default thinking policy; None leaves the official template's switch unspecified.
     default_enable_thinking: Optional[bool] = False
-    #: The family's official default splits by checkpoint (e.g. by model size), so no single boolean
-    #: above fits every checkpoint: ``Template.init_processor`` then takes the default from the
-    #: checkpoint's own chat jinja. An explicit ``enable_thinking`` from the caller still wins.
+    #: Official default splits by checkpoint, so take the default from the checkpoint's own
+    #: chat jinja; an explicit caller ``enable_thinking`` still wins.
     detect_thinking_default_from_jinja: bool = False
     #: Thinking-only models ignore an explicit request to disable reasoning.
     force_thinking: bool = False
@@ -56,30 +53,23 @@ class TemplateMeta:
     #: empty think block the official jinja places before the final response of a training render
     #: (Qwen3-style templates); None when the official renders the final turn as bare content.
     train_final_think_block: Optional[str] = None
-    #: an assistant turn that continues right after tool outputs renders without the turn opener
-    #: (DeepSeek V3.1-style: the tool outputs close the assistant turn, the follow-up text just
-    #: continues); default keeps the opener before every response.
+    #: An assistant turn continuing right after tool outputs renders without the turn opener
+    #: (DeepSeek V3.1-style); default keeps the opener before every response.
     suppress_opener_after_tool: bool = False
-    #: the jinja prints the tools block AFTER the system block (Mistral 2512: '[AVAILABLE_TOOLS]'
-    #: follows '[/SYSTEM_PROMPT]') instead of inside it; the encoder emits the agent template's
-    #: tools text on its own between the two. Not combinable with a post-system prompt.
+    #: Tools block prints AFTER the system block (Mistral 2512), not inside it;
+    #: not combinable with a post-system prompt.
     tools_after_system: bool = False
-    #: control tokens the TEXT tokenizer may split into pieces although the vocabulary holds them
-    #: as one token (tekken's chat markers: only the conversation encoder emits their ids). A
-    #: template piece that is exactly one of them is emitted as its token id whenever this
-    #: tokenizer's text path splits it; a tokenizer whose text path already yields the single id
-    #: leaves it as text.
+    #: Control tokens the text tokenizer may split although the vocab holds them as one token
+    #: (tekken chat markers); a piece equal to one is emitted as its token id when split.
     wire_tokens: Tuple[str, ...] = ()
-    #: the jinja keeps no trailing whitespace after the opener when the opener ends the generation
-    #: prompt but keeps it before a response (GLM-4-0414 and Idefics3 both do this); strip only in
-    #: the prompt-final case.
+    #: Strip trailing opener whitespace only when the opener ends the generation prompt
+    #: (GLM-4-0414 / Idefics3 keep it before a response).
     strip_opener_whitespace: bool = False
     #: the jinja omits the response opener entirely at the generation prompt (Mistral-Nemo-style:
     #: '[/INST] ' before a response, '[/INST]' when the prompt ends there)
     opener_on_generation_prompt: bool = True
-    #: a prompt-final opener that is not the response opener at all: some jinjas write
-    #: '<|im_start|>assistant \n' before a response but '<|im_start|>assistant\n' when the prompt
-    #: ends there (LLaVA-OneVision), which stripping a whitespace character cannot express.
+    #: A prompt-final opener distinct from the response opener (LLaVA-OneVision writes
+    #: 'assistant \n' before a response but 'assistant\n' at the generation prompt).
     generation_opener: Optional[Prompt] = None
     history_thinking_prefix: str = ""  # head of a history turn once its thinking is removed
 
@@ -105,7 +95,6 @@ class TemplateMeta:
         return [p.replace("{{SYSTEM}}", "") if isinstance(p, str) else p for p in prefix]
 
     def _check_template_meta(self):
-        # check
         for x in [self.prefix, self.prompt, self.suffix]:
             assert isinstance(x, list)
         for x in [self.chat_sep, self.system_prefix, self.response_opener]:

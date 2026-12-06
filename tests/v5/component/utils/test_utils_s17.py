@@ -1,15 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S17 — swift/dev/utils L1 tests: the naming tables, scoring kernels, env switches and hub
-dispatch, each pinned against a hand-computed oracle (never a round-trip through the same table).
-
-Already covered elsewhere and NOT repeated here: plugin registry protocol (component/plugin),
-placement planning and weighted-reward metrics (feature/rl/test_scoring_utils.py), optim alias
-spot checks (feature/sft/test_alignment.py -- this file pins the FULL mapping tables).
-"""
 import pytest
 
 
-# --- 17a: the naming tables, in full ---------------------------------------------------------
+# --- naming tables, in full -------------------------------------------------------------------
 
 
 def test_optim_name_map_covers_every_entry_round_trippable_and_rejects_unknown():
@@ -35,9 +28,8 @@ def test_scheduler_map_translates_each_style():
 
 
 def test_hf_attn_names_translate_and_versioned_names_fail_fast():
-    """transformers-style attn names reach the Megatron surface translated; version-pinned names
-    (flash_attention_2/3/4) collapse to the flash KERNEL with the pin itself enforced separately
-    by twinkle's MegatronStrategy, and an unsupported pin or HF-only kernel fails fast."""
+    """transformers-style attn names translate to the Megatron surface; version-pinned flash names
+    collapse to the flash kernel (the pin is enforced by twinkle), unsupported names fail fast."""
     from swift.dev.utils.naming import _HF_ONLY_ATTN_NAMES, _HF_TO_MEGATRON_ATTN, resolve_megatron_attn_backend
 
     for hf_name, mcore_name in _HF_TO_MEGATRON_ATTN.items():
@@ -79,7 +71,7 @@ def test_resolve_loss_maps_and_rejects():
         resolve_loss('bananarama_loss')
 
 
-# --- 17b: scoring kernels with hand-computed oracles ------------------------------------------
+# --- scoring kernels with hand-computed oracles ------------------------------------------------
 
 
 def _feature(labels, completion_mask=None):
@@ -100,9 +92,7 @@ def test_response_positions_picks_the_scored_span():
     # an all-masked row (prompt-only) has no response at all
     assert response_positions(_feature([-100, -100])) == []
 def test_resolve_galore_target_variants_and_refusals():
-    """GaLore upgrades ONLY the bases that have a variant: AdamW->GaLoreAdamW, the HF Adafactor
-    CLASS (what resolve_optim_target returns for 'adafactor') -> GaLoreAdafactor, while Adam /
-    SGD / Muon are refused rather than silently training an unprojected optimizer. The quantized
+    """GaLore upgrades only bases with a variant (AdamW, the HF Adafactor class); others are refused.
     QGaLore is AdamW-only; quantize+Adafactor is refused instead of dropping the quantization."""
     from transformers.optimization import Adafactor
 
@@ -120,9 +110,8 @@ def test_resolve_galore_target_variants_and_refusals():
 
 
 def test_response_token_scores_aligns_batched_frame():
-    """The whole-batch frame -> one score list per feature, each row indexed at its OWN response
-    positions so right-padding never shifts a feature's scores; a missing output raises unless
-    and a row-count mismatch is refused loudly."""
+    """The whole-batch frame maps to one score list per feature at its OWN response positions, so
+    right-padding never shifts scores; a missing output or row-count mismatch is refused loudly."""
     import torch
 
     from swift.dev.utils.scoring import response_token_scores
@@ -151,7 +140,7 @@ def test_response_token_scores_aligns_batched_frame():
     with pytest.raises(RuntimeError, match='rows for'):
         response_token_scores(torch.zeros(3, 5), feats)
     # variable-length Megatron microbatches (list frame, tensor or JSON-serialized rows) keep
-    # feature order across the concat -- migrated from twinkle when the scorer moved here.
+    # feature order across the concat.
     mb_feats = [{'labels': [-100, 1]}, {'labels': [1, -100]}, {'labels': [-100, 1, 1]}]
     batches = [torch.tensor([[1., 2.], [3., 4.]]), torch.tensor([[5., 6., 7.]])]
     assert response_token_scores({'logps': batches}, mb_feats) == [[2.], [3.], [6., 7.]]
@@ -177,7 +166,7 @@ def test_copy_inputs_roundtrips_and_copies():
     assert batch[0]['input_ids'][0].item() == 1
 
 
-# --- 17c: env switches and hub dispatch -------------------------------------------------------
+# --- env switches and hub dispatch --------------------------------------------------------------
 
 
 def test_use_hf_hub_reads_the_env(monkeypatch):
@@ -213,9 +202,8 @@ def test_dist_setting_and_master_from_env(monkeypatch):
 
 
 def test_strtobool_table_and_env_readers(monkeypatch):
-    """The boolean env primitive accepts the full y/yes/t/true/on/1 (and negative) set and raises
-    on anything else; the readers on top of it (RANDOM_DATASET_RESPONSE, LOG_ONLY_MASTER) and the
-    level/flags with defaults (LOG_LEVEL upper-cased, LOG_ONLY_MASTER defaulting true)."""
+    """The boolean env primitive accepts the full y/yes/t/true/on/1 (and negative) set and raises on
+    anything else; the readers on top apply their documented defaults."""
     from swift.dev.utils import env as env_utils
 
     assert env_utils._strtobool('YES') == 1 and env_utils._strtobool('off') == 0
@@ -277,9 +265,8 @@ def test_get_hub_dispatches_on_use_hf():
 
 
 def test_safe_snapshot_download_local_path_short_circuits(monkeypatch, tmp_path):
-    """A directory that exists on disk IS the model dir -- no hub call is ever made (the download
-    method is monkeypatched to raise, proving the short-circuit); a nonexistent ABSOLUTE path is
-    refused rather than silently fabricated."""
+    """An existing directory IS the model dir (no hub call is ever made); a nonexistent ABSOLUTE
+    path is refused rather than silently fabricated."""
     from swift.dev.utils import hub as hub_mod
 
     def _raising_download(*args, **kwargs):
@@ -295,9 +282,8 @@ def test_safe_snapshot_download_local_path_short_circuits(monkeypatch, tmp_path)
 
 
 def test_logger_is_namespaced_and_shared():
-    """dev has exactly ONE logger, named 'swift.dev' (distinct from legacy's 'swift' so records
-    are never emitted twice); every get_logger() call returns that same object, and the
-    once-helpers (info_once/warning_once) are attached to it."""
+    """dev has exactly ONE shared logger named 'swift.dev' (distinct from legacy's 'swift' so records
+    are never emitted twice), with the once-helpers attached."""
     from swift.dev.utils.logger import get_logger
 
     a = get_logger()
@@ -309,9 +295,8 @@ def test_logger_is_namespaced_and_shared():
 
 
 def test_logger_level_follows_env_and_master_only_quiets_non_master(monkeypatch):
-    """LOG_LEVEL names the level dev's loggers emit at; LOG_ONLY_MASTER=true (the default) keeps
-    non-master ranks at ERROR. Both read through env accessors, and the effective level mapping is
-    the stdlib name -> numeric one."""
+    """LOG_LEVEL names the emit level; LOG_ONLY_MASTER=true (the default) keeps non-master ranks at
+    ERROR; both read through env accessors."""
     import logging
 
     from swift.dev.utils import env as env_utils
@@ -329,13 +314,12 @@ def test_logger_level_follows_env_and_master_only_quiets_non_master(monkeypatch)
     assert env_utils.log_only_master() is True
 
 
-# --- 17d: utils.py misc pieces with hand-computed oracles --------------------------------------
+# --- utils.py misc pieces with hand-computed oracles --------------------------------------------
 
 
 def test_add_version_to_work_dir_nests_and_counts(tmp_path):
-    """Repeated runs get v0-, v1-, v2- sub-folders (never overwrite); non-vX names are ignored by
-    the scan. The versioning helper only NAMES the sub-folder, so each run must materialize it
-    (makedirs, as the real training driver does) for the next call to see it."""
+    """Repeated runs get v0-, v1-, ... sub-folders (never overwrite); the helper only NAMES the
+    sub-folder, so each run must materialize it for the next call to see it."""
     import os
 
     from swift.dev.utils.utils import add_version_to_work_dir
@@ -367,9 +351,8 @@ def test_append_to_jsonl_appends_rows_and_creates_parents(tmp_path):
 
 
 def test_check_json_format_masks_tokens_and_reprs_oddballs():
-    """The jsonl-safety fold: scalars pass through, bool stays bool, bytes are masked, torch
-    objects are stripped to a bare name, and any key containing '_token' (token_safe) is nulled so
-    a serialized row never leaks credentials."""
+    """The jsonl-safety fold: scalars pass, bytes masked, torch objects stripped to a bare name, and
+    any '_token' key nulled (token_safe) so a serialized row never leaks credentials."""
     import torch
 
     from swift.dev.utils.utils import check_json_format
@@ -435,10 +418,8 @@ def test_deepspeed_spec_resolution_and_zero_stage(tmp_path):
 
 
 def test_fsdp_spec_resolution_and_guards(tmp_path):
-    """The FSDP spec resolves like the deepspeed one: the bundled preset's fsdp_config section is
-    the base, an explicit --fsdp_config dict merges on top (user beats file), a custom JSON file
-    path is read, off returns None, and a value that is neither preset nor file is REFUSED (it
-    would silently select no configuration at all -- the presence-only no-op this replaces)."""
+    """The FSDP preset's fsdp_config section is the base, an explicit dict merges on top (user beats
+    file); off returns None and a value that is neither preset nor file is refused."""
     import json as _json
 
     from swift.dev.utils.utils import resolve_fsdp_config
@@ -471,15 +452,12 @@ def test_validate_tags_uses_the_controlled_vocabulary():
         validate_tags(['sft', 'CoT'], context='fam-x')
 
 
-# --- 17e: naming vs legacy -- the anti-drift reconciliation anchor -----------------------------
+# --- naming vs legacy: the anti-drift reconciliation anchor -------------------------------------
 
 
 def test_naming_tables_agree_with_the_ecosystem_names():
-    """S17-20: the swift-side names dev accepts must stay inside the names the wider ecosystem
-    spells the same way -- every _OPTIM_NAME_MAP key is a real transformers OptimizerNames value
-    (plus dev's deliberate 'adamw'/'adam' spell-throughs and the twinkle 'muon'), and every
-    _SCHED_NAME_MAP key is a real transformers SchedulerType value. A renamed-or-dropped upstream
-    alias turns this red and forces a deliberate decision instead of a silent dead key."""
+    """Every _OPTIM_NAME_MAP key is a real transformers OptimizerNames value (plus declared dev
+    extensions) and every _SCHED_NAME_MAP key a real SchedulerType value."""
     from transformers.training_args import OptimizerNames, SchedulerType
 
     from swift.dev.utils.naming import _OPTIM_NAME_MAP, _SCHED_NAME_MAP
@@ -504,9 +482,8 @@ def test_naming_tables_agree_with_the_ecosystem_names():
 def test_score_gather_keeps_disjoint_duplicate_and_reordered_positions():
     import torch
 
-    # The row-level gather is reached directly: the public response_token_scores derives each row's
-    # positions from its labels, which are ascending and unique, so it cannot express the duplicate,
-    # reordered and empty position lists this case exists to break.
+    # The row-level gather is reached directly: response_token_scores derives ascending unique
+    # positions from labels and cannot express duplicate/reordered/empty position lists.
     from swift.dev.utils.scoring import _row_scores as row_token_scores
 
     row = torch.arange(8).float()
@@ -516,9 +493,8 @@ def test_score_gather_keeps_disjoint_duplicate_and_reordered_positions():
 
 
 def test_split_hub_scheme_picks_the_hub_and_strips_the_prefix():
-    """``--model`` / ``--adapters`` accept ``hf://`` / ``ms://`` like ``--dataset`` does: the scheme is
-    the hub choice and the download takes the bare id. A local path, a bare id and a bare scheme are
-    left alone (no hub choice is implied)."""
+    """hf:// / ms:// schemes pick the hub and the download takes the bare id; a local path, bare id
+    or bare scheme is left alone (no hub choice implied)."""
     from swift.dev.utils.hub import split_hub_scheme
 
     assert split_hub_scheme('hf://Qwen/Qwen2.5-0.5B-Instruct') == (True, 'Qwen/Qwen2.5-0.5B-Instruct')

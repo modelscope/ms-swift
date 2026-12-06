@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 CUSTOM-DATASET SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Demonstrates declaring a LOCAL dataset without writing a loader plugin: dataset_info.json maps
-# the name 'my_qa' to data.jsonl (columns/query-response layout declared in the json). Pass the
-# json path via DatasetConfig.custom_dataset_info and select the name with dataset=['my_qa'].
-# The loop is the standard LoRA SFT one -- the custom part is purely the dataset registration.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/custom/dataset/train.py
-# Convergence signal: the loss falling over the local qa rows.
 
 import math
 from swift.dev.loss import configure_loss
@@ -36,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

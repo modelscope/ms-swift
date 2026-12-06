@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The distillation recipes' visible training main: five segments, then ONE loop over the streaming driver.
 from __future__ import annotations
 import random
 import sys
@@ -53,9 +52,8 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: The checkpoint's component key for the off-policy side of the mix: the ``lmbda`` draws taken so far,
-#: the position of the dataset rows drawn (the loader's own ``get_state``) and the optimizer steps
-#: left in the off-policy block being trained.
+#: Checkpoint component key for the off-policy side: the ``lmbda`` draws so far, the loader
+#: position, and the optimizer steps left in the off-policy block being trained.
 OFF_POLICY_STATE_KEY = "distill_off_policy"
 
 
@@ -95,7 +93,7 @@ def train_distill_rows(
         )
         # The driver issues the teacher forward; its logits / logps stay references inside these kwargs.
         signal = teacher_signal(cluster, update, use_student)
-        # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
+        # Mirror the SFT per-step callback dispatch: fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
         state.publish_state()
         state.handler.on_step_begin()
@@ -229,23 +227,18 @@ def run_distill(
         empty_cache_steps=train_config.torch_empty_cache_steps,
     )
 
-    # Same contract as the policy recipes: the driver's own state is what a resume hands back,
-    # with the rows of the delivery in training the checkpoint already covers.
-    # The off-policy stream position is this recipe's own (the driver only tracks the on-policy
-    # stream), so it is saved beside the rollout state and restored before the loop resumes.
+    # The driver's state is what a resume hands back; the off-policy stream position is this
+    # recipe's own, saved beside the rollout state and restored before the loop resumes.
     off_policy = build_lazy_dataloader(
         off_policy_rows, distill_encode_row(template), seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle)
     # The lmbda draw sequence: block ``d`` draws from ``Random(seed + d)``, so the count replays it.
     draws = 0
-    # The driver tracks the on-policy stream only, and its last delivery stays unacknowledged until
-    # the next pull: a checkpoint taken inside an off-policy block must not describe that delivery
-    # -- trained in full already -- as partly trained, or the resume trains its tail rows twice.
+    # The driver's last delivery stays unacknowledged until the next pull: a checkpoint inside an
+    # off-policy block must not mark that fully-trained delivery as partly trained (double training).
     training_driver_batch = False
-    # Optimizer steps left in the off-policy block being trained (0 outside one). The block's rows
-    # are drawn per optimizer step, never ahead of the training, so the loader position is exact at
-    # any checkpoint; the step count is what tells a resume that the block's remaining steps stay
-    # off-policy instead of drawing a new source.
+    # Optimizer steps left in the off-policy block (0 outside one); tells a resume to finish the
+    # block off-policy instead of drawing a new source.
     off_steps_left = 0
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
@@ -306,12 +299,8 @@ def run_distill(
         )
     ):
         logger.info("[perf] profiling enabled for the online %s loop.", rl_config.rl_type.upper())
-    # segment 5: ONE visible loop (every placement and lmbda rides the stream). Every block of
-    # ``batch_size`` rows draws its source: with probability ``lmbda`` the student's next driver batch
-    # (on-policy), otherwise the next ``batch_size`` dataset completions (off-policy, GKD adds its
-    # supervised CE term). The draws before each on-policy block run first, so the weight sync --
-    # which, colocated, hands the devices to the sampler -- happens only right before the driver is
-    # asked for a batch.
+    # segment 5: one loop; each block of batch_size rows draws on-policy with probability lmbda,
+    # else off-policy dataset completions; weight sync happens right before each driver pull.
     def train_off_policy() -> bool:
         """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
         nonlocal draws, off_steps_left

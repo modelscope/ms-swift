@@ -1,25 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""End-to-end SFT tests: the dev happy path and a legacy-vs-dev comparison.
-
-Two things the component-level alignment tests do NOT cover:
-  1. That the full assembly (CLI -> direct Config parsing -> run_sft -> run_offline -> save) runs
-     to completion on real weights and produces a usable checkpoint. Every builder is unit-
-     tested in isolation, but the wired-together green path was only ever hand-run.
-  2. That the dev pipeline agrees with the *actual legacy pipeline* (swift sft_main /
-     Seq2SeqTrainer), not just an HF shifted-CE reference. The same training values drive both.
-
-Comparison precision (legacy uses HF Seq2SeqTrainer: internal shift + mean-reduction + HF
-scheduler; dev uses the twinkle offline loop: encode-time shift + sum-reduction + GA lagging one
-micro-step):
-  - step-1 loss is compared bit-exactly under bs=1/ga=1, where GA/scheduler differences are
-    not yet in play, so the first update's loss is directly comparable.
-  - subsequent steps only check that dev tracks legacy step-for-step within a small relative
-    band (same natural-order samples) -- exact per-step equality is not expected once
-    GA/scheduler + sum-vs-mean normalization compound as weights update.
-
-All tests are @pytest.mark.slow (real 0.5B weights + GPU); run with -m slow.
-"""
 import os
 
 import pytest
@@ -49,9 +28,8 @@ def _sft_values(tmp_out, **overrides):
         'logging_steps': 1,
         'seed': 42,
         'data_seed': 42,
-        # Disable BOTH shuffle knobs so legacy and dev iterate the dataset in the same natural
-        # order and thus train on the same first sample (legacy's HF loader shuffles via
-        # train_dataloader_shuffle=True by default; dev's loader via dataset_shuffle).
+        # Disable BOTH shuffle knobs so legacy and dev iterate the same natural order (legacy's HF
+        # loader shuffles via train_dataloader_shuffle by default; dev's via dataset_shuffle).
         'dataset_shuffle': False,
         'train_dataloader_shuffle': False,
         'tuner_type': 'full',
@@ -74,9 +52,8 @@ def _build_dev_argv(tmp_out, **overrides):
     values = _sft_values(tmp_out, **overrides)
     # Tracker setup is still fail-loud; logging_steps itself is consumed by the dev training loop.
     values.pop('report_to')
-    # Training defaults to ray, which sizes the 'model' group by the visible devices when
-    # nproc_per_node is unset, while the legacy entry is called in-process as ONE rank. Pin the width
-    # so both pipelines take the same global batch on a multi-card host.
+    # Pin nproc_per_node=1: the ray default sizes the 'model' group by visible devices, while the
+    # legacy entry runs in-process as ONE rank; both must take the same global batch.
     values.setdefault('nproc_per_node', 1)
     argv = []
     for name, value in values.items():
@@ -86,9 +63,7 @@ def _build_dev_argv(tmp_out, **overrides):
     return argv
 
 
-# ----------------------------------------------------------------------
-# Gap 1: dev happy path (CLI -> run_sft -> checkpoint) runs to completion
-# ----------------------------------------------------------------------
+# Dev happy path (CLI -> run_sft -> checkpoint) runs to completion
 
 
 @pytest.mark.slow
@@ -125,9 +100,7 @@ def test_dev_sft_happy_path_via_cli(tmp_path):
     assert meta.get('model_type'), 'model_type missing from args.json'
 
 
-# ----------------------------------------------------------------------
-# Gap 2: legacy-vs-dev comparison (same argv)
-# ----------------------------------------------------------------------
+# Legacy-vs-dev comparison (same argv)
 
 
 def _legacy_step_losses(sft_args):
@@ -172,11 +145,8 @@ def test_legacy_vs_dev_step1_loss_bit_close(tmp_path):
 def test_legacy_vs_dev_multistep_trend(tmp_path):
     """Over several steps dev loss tracks legacy step-for-step (same natural-order samples).
 
-    With shuffle disabled both pipelines see the same sample sequence, so the per-step loss
-    SHAPE must match (each step's loss reflects that step's sample). Absolute equality is NOT
-    expected past step 1 (GA lag + scheduler-shape + sum-vs-mean normalization diverge as
-    weights update), so this asserts every step stays close in relative terms rather than
-    demanding a monotone trend -- on tiny no-shuffle data legacy itself is non-monotone.
+    Absolute equality is NOT expected past step 1 (normalization/scheduler differences compound),
+    so each step must stay close in relative terms; no monotone trend is demanded.
     """
     from swift.dev.cli.sft import sft_main as dev_sft_main
 
@@ -193,9 +163,8 @@ def test_legacy_vs_dev_multistep_trend(tmp_path):
 
     assert len(legacy_losses) >= 3 and len(dev_losses) >= 3
     n = min(len(legacy_losses), len(dev_losses))
-    # Per-step tracking: dev follows legacy's loss curve within a small relative band. The band
-    # widens after step 1 because weight updates diverge slightly (different normalization), but
-    # step 1 (no update yet) must be tight and later steps must not drift far.
+    # Per-step tracking within a relative band: step 1 (no update yet) must be tight; later steps
+    # widen slightly as weight updates diverge but must not drift far.
     for i in range(n):
         rel = abs(dev_losses[i] - legacy_losses[i]) / max(abs(legacy_losses[i]), 1e-8)
         limit = 5e-3 if i == 0 else 0.15

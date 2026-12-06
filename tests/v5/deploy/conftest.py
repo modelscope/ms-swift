@@ -1,19 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared fixtures for the ``swift deploy`` suite.
-
-Two tiers, mirroring ``tests/v5/infer``:
-
-- **fast** (no GPU, no download): call ``build_server_config`` / ``parse_deploy_configs`` directly and
-  assert on the assembled ``ServerConfig`` / parsed Configs. Nothing here imports a model at module scope.
-- **slow** (``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``): :func:`run_deploy_process` really spawns
-  ``run_deploy`` in a subprocess -- a local Ray head + Ray Serve + a vLLM engine on the real
-  ``Qwen/Qwen3.5-4B`` -- and yields the gateway base URL once ``{route_prefix}/models`` answers 200. The
-  tests then drive it over HTTP (OpenAI surface) or through ``twinkle_client`` (token-in-token-out), which
-  is the same path ``examples/deploy/vllm`` uses, so a green suite means the examples work as written.
-
-``Qwen3.5-4B`` is a unified vision-language model, so one checkpoint covers both the text and the
-multimodal serving tests.
-"""
+"""Deploy suite fixtures: the fast tier asserts on assembled configs; the slow tier spawns a real
+server (run_deploy_process) on one accelerator and drives it over HTTP."""
 from __future__ import annotations
 import base64
 import io
@@ -31,9 +18,8 @@ MODEL_TYPE = 'qwen3_5'
 TEMPLATE = 'qwen3_5'
 API_KEY = 'EMPTY'
 SERVED_NAME = 'policy'
-#: vLLM engine args shared by every slow server: eager mode skips CUDA-graph capture (faster bring-up),
-#: a bounded context and a modest utilisation keep the replica well inside a single card's free memory
-#: (0.5, not 0.9, so a previous module's server that has not fully released the GPU cannot OOM this one).
+#: vLLM args shared by every slow server: eager mode skips CUDA-graph capture; utilisation 0.5 (not
+#: 0.9) leaves room for a previous module's server that has not fully released the GPU.
 ENGINE_ARGS: Dict[str, Any] = {
     'gpu_memory_utilization': 0.5,
     'enforce_eager': True,
@@ -72,12 +58,8 @@ _TEMPLATE_CACHE: Dict[str, Any] = {}
 
 
 def build_template():
-    """The model's real twinkle chat template (tokenizer only, no weights), cached per process.
-
-    Built exactly as the served sampler builds it -- ``get_template_for_model`` picks the class and
-    ``construct_class`` instantiates it with ``model_id`` -- so a token-in-token-out test encodes its
-    prompt with the same template the server has pinned, without loading the model a second time.
-    """
+    """The model's real twinkle chat template (tokenizer only, no weights), cached per process and
+    built exactly as the served sampler builds it."""
     if 'template' not in _TEMPLATE_CACHE:
         import twinkle.template
         from twinkle.template import Template
@@ -89,11 +71,8 @@ def build_template():
 
 
 def encode_prompt_ids(messages) -> list:
-    """Encode a chat prompt to ``input_ids`` with the real template -- what a token-in-token-out loop feeds.
-
-    ``add_generation_prompt=True`` appends the assistant turn opener, so the ids are a ready-to-continue
-    prompt exactly like the one the server would build from the same messages.
-    """
+    """Encode a chat prompt with the real template; add_generation_prompt=True appends the assistant
+    opener, matching the ready-to-continue prompt the server would build."""
     from twinkle.data_format import Trajectory
     encoded = build_template().encode(Trajectory(messages=list(messages)), add_generation_prompt=True)
     input_ids = encoded['input_ids']
@@ -101,11 +80,8 @@ def encode_prompt_ids(messages) -> list:
 
 
 def build_configs(*, deploy_overrides: Optional[Dict[str, Any]] = None, port: int = 8000):
-    """The dev Configs ``run_deploy`` needs, with ``DeployConfig`` overridden per test.
-
-    ``served_model_name`` defaults to ``SERVED_NAME`` so the sampler is mounted at a stable, short name
-    (the client's ``model`` must equal it). ``api_key`` defaults to ``API_KEY`` so the auth path is on.
-    """
+    """The dev Configs run_deploy needs; served_model_name defaults to SERVED_NAME (the client's
+    ``model`` must equal it) and api_key to API_KEY so the auth path is on."""
     from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
     model_config = ModelConfig(model=MODEL, model_type=MODEL_TYPE, torch_dtype='bfloat16')
     template_config = TemplateConfig(template=TEMPLATE)
@@ -122,17 +98,8 @@ def build_configs(*, deploy_overrides: Optional[Dict[str, Any]] = None, port: in
 
 @pytest.fixture(scope='session')
 def live_server():
-    """Factory: spawn a real ``swift deploy`` server and yield its base URL, then tear it down.
-
-    Returns a callable used as a context manager so a test (or a module-scoped fixture) controls the
-    server's lifetime::
-
-        with live_server(backend='vllm', deploy_overrides={'enable_data_plane': True}) as srv:
-            srv.get('/models')
-
-    The yielded object exposes ``base_url`` (``{scheme}://127.0.0.1:{port}{route_prefix}``), ``port``,
-    ``deploy_config`` and thin ``get`` / ``post`` / ``stream`` HTTP helpers that inject the Bearer key.
-    """
+    """Factory returning a context manager that spawns a real swift deploy server; yields a
+    LiveServer with base_url, port, deploy_config and get/post/stream helpers carrying the Bearer key."""
     from swift.dev.recipe.infer.run_deploy import run_deploy_process
 
     @contextmanager

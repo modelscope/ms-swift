@@ -106,9 +106,8 @@ class GracefulExitCallback(TrainCallback):
                            'Send it again to abort immediately.')
             self._requested = True
             return
-        # The promised abort: restore the original disposition and re-raise, so the default
-        # handler terminates now (or a pre-existing custom handler finally gets its call). The
-        # old code only re-set the flag -- the docstring's "abort immediately" was a lie.
+        # Second signal aborts now: restore the original disposition and re-raise so the default
+        # handler terminates (or a pre-existing custom handler gets its call).
         original = self._saved_handlers.get(signum, signal.SIG_DFL)
         try:
             signal.signal(signum, original)

@@ -1,14 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``CustomCrossEntropyLoss``: the ``--loss_type cross_entropy`` SFT loss.
-
-Two things are pinned. The denominator: only positions whose *next* label is not ``-100`` count, so a
-padded batch is not diluted by its padding -- and ``num_items_in_batch``, which the Trainer supplies
-when gradient-accumulation batches are fused, overrides that count. The shift: the loss is computed by
-*rolling* the labels rather than slicing the logits, so when ``labels[0]`` is not ``-100`` the final
-position trains toward the first token. Standard templates mask the prompt, so ``labels[0]`` is -100
-and the wrap-around never fires -- but it is the actual behavior, and it is what a refactor to logit
-slicing would silently change.
-"""
+"""Only positions whose next label is not -100 count toward the denominator
+(num_items_in_batch overrides it), and labels are rolled rather than logits sliced."""
 import types
 
 import pytest

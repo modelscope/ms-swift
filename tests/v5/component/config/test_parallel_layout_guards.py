@@ -1,15 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Config-time gates for parallel layouts that used to pass validation and fail mid-run.
-
-PLAN (case | input | expected | failure it kills):
-1 cp_via_parallel_spec        | transformers backend, parallel_spec='dp1cp2'                 | refused, naming parallel_spec          | the CP backend gate reads only context_parallel_size, so the spec walks past it and the run crashes mid-training
-2 replay_cp_size              | enable_sampling_replay + context_parallel_size=2 (megatron)  | refused at config time                 | the only refusal living in twinkle's first training forward
-3 replay_cp_spec              | enable_sampling_replay + parallel_spec='dp1cp2'              | refused at config time                 | the same, spelled the other way
-4 replay_without_cp            | enable_sampling_replay + parallel_spec='dp2tp2'              | accepted                               | over-refusing every parallel_spec
-5 remote_aux_layout            | mode=remote + prm_parallel_spec='dp2'                        | refused, naming the knob               | a frozen reward model silently placed as a LOCAL ray actor under remote
-6 remote_aux_layout_ref       | mode=remote + reference_parallel_spec='dp2'                 | refused                                 | the reference path silently ignoring the spec under remote
-7 remote_plain_aux            | mode=remote, no auxiliary layout                              | accepted                                | refusing remote RL altogether
+"""Config-time gates for parallel layouts that would otherwise fail mid-run: the CP backend
+gate must read parallel_spec too, sampling replay x CP is refused at config time, and remote
+mode refuses auxiliary parallel layouts (naming the knob) without over-refusing plain remote RL.
 """
 import pytest
 

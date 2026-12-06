@@ -16,21 +16,17 @@ from ..register import register_template
 from ..utils import Context
 from .qwen import Qwen3_5Template, QwenTemplateMeta
 
-# NOTE: `QUESTION_TYPES` lives in `swift.dev.model.decision_head`, but a module-level import here
-# would create a swift.dev.template -> swift.dev.model load cycle. Imported lazily inside the
-# methods that need it.
+# QUESTION_TYPES lives in swift.dev.model.decision_head; import it lazily inside methods
+# to avoid a swift.dev.template -> swift.dev.model load cycle.
 _OPTION_LETTERS = string.ascii_uppercase
 
 
 class DecisionBatchMixin:
-    """The dev InputProcessor glue shared by every decision template.
+    """InputProcessor glue shared by every decision template.
 
-    Per-row ``decision_meta`` / ``target_probs`` are model payload (not text fields), so
-    ``pop_media`` moves them into the media slot. ``collate_media`` hands the vision payload on to
-    the family collator and stashes the decision fields; ``_post_collate`` -- which sees the fully
-    collated batch -- flattens them into the one ``decision_meta`` dict plus the
-    ``[total_q, max_opt]`` ``labels`` tensor the patched decision forward consumes. The flattening
-    mirrors ``Template._decision_data_collator`` field for field.
+    ``decision_meta`` / ``target_probs`` ride the media slot; ``_post_collate`` flattens them
+    into one ``decision_meta`` dict plus the ``[total_q, max_opt]`` ``labels`` tensor the
+    patched decision forward consumes.
     """
 
     @staticmethod
@@ -57,9 +53,8 @@ class DecisionBatchMixin:
         targets = inputs.pop("decision_targets", None)
         seq_lens = inputs.pop("decision_seq_lens", None)
         attention_mask = inputs.get("attention_mask")
-        # Only a 2D [B, S] padding mask encodes per-row lengths. Megatron's non-padding-free
-        # collate emits a 4D inverted causal mask [B, 1, S, S], whose last-dim sum is a nested
-        # list; keep the pre-padding real lengths recorded by _prepare_media_row for it.
+        # Only a 2D [B, S] padding mask encodes per-row lengths; for Megatron's 4D causal
+        # mask keep the pre-padding lengths recorded by _prepare_media_row.
         if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
             seq_lens = attention_mask.sum(dim=-1).tolist()
         seq_lens = [int(s) for s in (seq_lens or [])] or None
@@ -88,11 +83,8 @@ class DecisionBatchMixin:
             if nq:
                 max_opt = max(max_opt, max(n_options))
         flat["max_opt"] = max_opt
-        # Derive the side from the batch itself: the dev InputProcessor pads by the configured
-        # padding_side (right by default) at training and at inference alike, while the legacy
-        # template collator pads left at inference. Asserting left padding here made the readout land
-        # on pad tokens for every row shorter than the batch max. An unpadded batch reads the same
-        # either way.
+        # Derive the padding side from the batch itself: the dev InputProcessor pads by the
+        # configured padding_side at training and inference alike (legacy pads left at inference).
         if isinstance(attention_mask, torch.Tensor) and attention_mask.dim() == 2:
             flat["left_padding"] = not bool(attention_mask[:, 0].all())
         else:
@@ -105,8 +97,8 @@ class DecisionBatchMixin:
             for meta, target in zip(metas, targets):
                 if meta is None:
                     continue
-                # An unlabeled decision record keeps its questions in the flat decision_meta, so
-                # emit all-zero target rows to hold the [total_q, max_opt] labels aligned (the
+                # Unlabeled records keep their questions in decision_meta: emit all-zero rows
+                # to hold the [total_q, max_opt] labels aligned.
                 for q in target if target is not None else [None] * len(meta.get("n_options") or []):
                     row = [0.0] * max_opt
                     if q is not None:
@@ -119,22 +111,12 @@ class DecisionBatchMixin:
 
 
 class DecisionTemplate(DecisionBatchMixin):
-    """Shared logic for decision templates that render the bare ``[kind]/[state]/[question]/
-    [options]/[decision]:`` completion prompt and attach single-question ``decision_meta``.
+    """Decision templates rendering the bare ``[kind]/[state]/[question]/[options]/[decision]:``
+    completion prompt with single-question ``decision_meta``.
 
-    Feeds vLLM a raw ``CompletionRequest`` (profile prefix='', ``add_special_tokens=False``) with
-    this exact layout, each field separated by a single newline and the whole prompt ending at
-    ``[decision]:`` (no trailing newline)::
-
-        [kind] {kind}
-        [state] {state}
-        [question] {question}
-        [options]
-        {option lines}
-        [decision]:
-
-    Subclasses set ``_error_prefix`` for model-specific error messages and may override
-    ``_max_choice_options`` to cap the number of ``choice`` options.
+    Feeds vLLM a raw ``CompletionRequest`` (prefix='', ``add_special_tokens=False``), fields
+    separated by single newlines, ending at ``[decision]:`` with no trailing newline.
+    Subclasses set ``_error_prefix`` and may override ``_max_choice_options``.
     """
 
     supported_task_types = frozenset({"decision"})
@@ -250,9 +232,8 @@ register_template(
     )
 )
 
-# Clef's fixed system prompt / chat scaffolding
-# The whole sequence is assembled by hand (NOT via a chat template) so the token spans the
-# JointSchemaHead pools over land exactly where encode_record puts them.
+# Clef's fixed system prompt / scaffolding, assembled by hand (NOT via a chat template) so
+# the token spans the JointSchemaHead pools over land exactly where encode_record puts them.
 _CLEF_SYSTEM_PROMPT = (
     "Read the complete state and schema. Decide every field jointly. Each answer "
     "must be exactly one of that field's allowed options."
@@ -767,27 +748,10 @@ _H2O_PREFILL = "Answer:"
 
 
 class H2OTemplate(Thx02Template):
-    """H2O single-question readout template.
+    """H2O single-question readout template, byte-compatible with the released h2o_lightning_shim.py.
 
-    One question per sequence, byte-compatible with the released `h2o_lightning_shim.py`:
-
-        <|im_start|>system
-        {system}<|im_end|>
-        <|im_start|>user
-        record: {state}
-        question: {instructions}
-        options:
-        A) name: description
-        ...<|im_end|>
-        <|im_start|>assistant
-        <think>
-
-        </think>
-
-        Answer:
-
-    The head reads the last hidden state of the final prompt token (the `Answer:` prefill), so records
-    are never truncated and packing is not supported.
+    The head reads the last hidden state of the final prompt token (the `Answer:` prefill),
+    so records are never truncated and packing is not supported.
     """
 
     @staticmethod
@@ -860,9 +824,8 @@ class H2OTemplate(Thx02Template):
 register_template(QwenTemplateMeta(MLLMTemplateType.h2o, template_cls=H2OTemplate, default_system=None))
 
 
-# Mirror of startlux_decision/jevfmt.py::_norm (official package): keep byte-identical semantics --
-# it decides whether a criterion is a bare restatement of the option name, and the Stage A align
-# test asserts our prompt matches the official one exactly.
+# Mirror of startlux_decision/jevfmt.py::_norm: keep byte-identical semantics; the Stage A
+# align test asserts our prompt matches the official one exactly.
 def _startlux_norm(s: Any) -> str:
     return re.sub(r"[\s_\-]+", " ", str(s)).strip().lower()
 

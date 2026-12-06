@@ -1,10 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Offline builder regressions: real family rendering and HF models built from config on meta.
-
-No checkpoint, tokenizer download, legacy registry, or mock model factory is needed.
-"""
-
 import copy
 import pickle
 import socket
@@ -427,13 +422,8 @@ print(json.dumps(positions.tolist()))
 
 
 def test_meta_model_survives_zero3_flag():
-    """A ZeRO-3 actor builds its meta helper while the process-wide flag is already set.
-
-    transformers' ``_from_config`` answers that flag with ``initialize_weights_zero3``, whose
-    gathered init copies into parameters -- ``copy_`` onto meta tensors raises. The builder must
-    skip weight init (``set_quantized_state``: weights never come from random init here) without
-    breaking the flag for the real models built afterwards.
-    """
+    """ZeRO-3 gathered init uses copy_, which raises on meta tensors, so the builder must skip
+    weight init without clearing the process-wide flag for real models built afterwards."""
     pytest.importorskip("deepspeed")
     from transformers.integrations.deepspeed import (
         HfDeepSpeedConfig,

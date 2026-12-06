@@ -1,24 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""freeze_llm / freeze_vit / freeze_aligner must be consumed by the FULL-parameter path too.
-
-Ruling IDE_RULINGS_1206 §6: under ``--tuner full`` the freeze_* knobs were silently inert --
-only the LoRA ``_patch_adapter`` path consumed them. The fix threads them through
-``apply_full_param_freeze`` -> twinkle ``TrainableModel.freeze_parameters(freeze_towers=...)``,
-where each backend resolves the tower prefixes in its OWN parameter-name space (HF prefixes on
-transformers, mcore prefixes on megatron). These CPU-only guards cover:
-
-  - twinkle's ``_tower_freeze_names`` -- the legacy ``_init_multimodal_full`` split semantics
-    (freeze flag -> freeze prefixes; an UNFROZEN aligner -> trainable prefixes; generator always
-    frozen; empty partition -> inert),
-  - the merged ordering: user ``trainable_parameters`` still wins over a tower freeze,
-  - dev's ``apply_full_param_freeze`` forwarding (with and without a TunerConfig; the legacy
-    five-knob call shape is unchanged),
-  - the CLI parse: a full TunerConfig with EXPLICIT freeze_* knobs survives ``select_tuner`` /
-    ``_select_megatron_tuner``; a default full config still folds to None,
-  - the backend ``_tower_prefixes`` hooks (transformers model_arch dict; megatron visual_cls
-    class attributes), without loading weights or touching a GPU.
-"""
+"""freeze_llm / freeze_vit / freeze_aligner are consumed by the FULL-parameter path too, via
+apply_full_param_freeze -> freeze_parameters(freeze_towers=...); each backend resolves tower prefixes
+in its own parameter-name space."""
 
 from types import SimpleNamespace
 
@@ -48,8 +31,8 @@ def test_default_full_freezes_vit_and_aligner_not_llm():
 
 
 def test_unfrozen_aligner_becomes_explicitly_trainable():
-    # legacy _init_multimodal_full: freeze_aligner=False adds the aligner to trainable_parameters
-    # so it survives a broad freeze_parameters / freeze_parameters_ratio.
+    # freeze_aligner=False adds the aligner to trainable_parameters so it survives a broad
+    # freeze_parameters / freeze_parameters_ratio.
     from twinkle.model.base import _tower_freeze_names
 
     freeze, trainable = _tower_freeze_names(
@@ -208,10 +191,8 @@ def test_explicit_freeze_knobs_survive_full_fold():
     tuner = configs["tuner_config"]
     assert tuner is not None and tuner.tuner == "full" and tuner.freeze_vit is False
     assert not has_adapter(tuner)  # still the full-parameter path
-    # 7a4c6f027 switched select_tuner to VALUE comparison (keeps_full_freeze: "the value is
-    # compared, not the explicit-field set") so a restored knob survives too. An explicit value
-    # EQUAL to the class default therefore folds to None -- harmless: the folded spelling gets
-    # the same defaults in apply_full_param_freeze. (The pre-fix explicit-field contract kept it.)
+    # select_tuner compares VALUES, not the explicit-field set, so a restored knob survives; an
+    # explicit value equal to the class default folds to None (the folded spelling gets the same defaults).
     configs = parse_sft_configs(_sft_argv("--tuner", "full", "--freeze_vit", "true"))
     assert configs["tuner_config"] is None
 

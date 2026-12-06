@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""S8a — GRPO advanced importance-sampling kernels (L1).
-
-Two IS surfaces on the twinkle GRPOLoss the dev config drives:
-``rollout_importance_sampling_mode`` (the policy-vs-SAMPLER gap correction, four modes + off) and
-``importance_sampling_level`` (the policy-vs-OLD-POLICY ratio the PPO term uses, three levels --
-token / sequence (GSPO) / sequence_token (GSPO-token gradient trick)). Each mode/level is pinned
-with a hand-computed oracle on two tokens with ratios [0.5, 3.0].
-
-CHORD's dual-RPC serialization and the mu warmup/cosine schedule live in ``swift.dev.recipe.chord``
-(``chord_forward_backward``), called from run_policy's training loop -- they are covered by the S7
-chord e2e instead (S7-43).
-
-Maps to ut_plan S8-09 (alignment-adjacent IS levels) and S8-14 (rollout IS modes).
-"""
 import math
 
 import pytest
@@ -27,10 +12,8 @@ class _StubModel:
         self.loss_kwargs = {}
 
     def set_loss(self, loss, loss_key=None, **kwargs):
-        # Mirrors TransformersModel.set_loss(loss_cls, **kwargs): the loss arrives as a registry
-        # NAME -- the serializable form that crosses the ray boundary -- and loss_key plus the loss
-        # hyperparameters all ride in as keyword arguments. A stub that named only `loss`, or only
-        # `loss` and `loss_key`, rejected every real call carrying epsilon / beta / threshold.
+        # Mirrors TransformersModel.set_loss: loss arrives as a registry name; loss_key and the
+        # loss hyperparameters all ride in as keyword arguments.
         self.losses[loss_key] = loss
         self.loss_kwargs[loss_key] = kwargs
 
@@ -45,11 +28,8 @@ def _grpo_loss(**overrides):
     model = _StubModel()
     configure_rl_loss(model, RLConfig(rl_type='grpo', **overrides))
     key = None if None in model.losses else next(iter(model.losses))
-    # Resolve exactly the way TransformersModel.set_loss does -- construct_class accepts a loss class
-    # name and builds the instance from the captured kwargs. That is what makes the kernel's instance
-    # state (rollout_importance_sampling_mode, rollout_importance_sampling_threshold,
-    # importance_sampling_level) observable here; asserting against the bare class would silently pass
-    # with every hyperparameter dropped on the floor.
+    # Resolve via construct_class like TransformersModel.set_loss, so the instance hyperparameters
+    # are observable; asserting against the bare class would silently drop them.
     return construct_class(model.losses[key], Loss, twinkle.loss, **model.loss_kwargs[key])
 
 

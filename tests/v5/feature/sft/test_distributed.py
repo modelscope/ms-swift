@@ -1,32 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""切分方式 (维度 5) x 启动方式 (维度 8) -- coverage map plus the one launch mode nothing else drives.
-
-Where each parallel / launch combination is ALREADY gated end to end on real weights (this file adds
-to that matrix, it never re-runs it):
-
-  - transformers dp2 -- the reported loss is the GLOBAL token-weighted mean, not an avg-of-avg:
-    ``test_e2e.py::test_run_sft_hf_dp_loss_is_globally_token_weighted``.
-  - transformers sp2 (Ulysses) and the hybrid world=4/sp=2 layout -- loss == the single-process loss
-    on the same global batch (SP is a pure re-partition):
-    ``test_e2e.py::test_run_sft_hf_sp_matches_single`` / ``::test_run_sft_hf_sp_hybrid_dp``.
-  - megatron tp2 / pp2 / cp2 / ep2 / sp -- each completes its steps with finite loss and writes a
-    checkpoint (tiny weights, so availability not numerics):
-    ``capability/test_capability.py::test_combination_trains_and_saves``.
-  - megatron tp2+sp real-weight legacy parity -- 50-step lr bit-exact + banded loss vs legacy:
-    ``test_e2e.py::test_megatron_dense_cli_vs_legacy_50_steps``.
-  - single card (a plain process, no launcher, twinkle default dp=1 mesh):
-    ``test_e2e.py::test_run_sft_end_to_end_happy_path``.
-
-The launch mode NONE of the above exercises is **Ray on the transformers backend**. Every Ray run in
-``test_e2e.py`` is megatron (``DistributedConfig(backend='megatron', mode='ray')``), and every
-transformers multi-GPU run there is torchrun (``mode='local'``). The transformers Ray assembly is
-distinct on both ends: ``initialize_twinkle`` builds a 'model' DeviceGroup the workers join while the
-driver only orchestrates (``assembly.py``), ``build_model`` places the model there through
-``_apply_ray_placement`` (a pure-DP mesh, since the transformers backend has no TP/PP weight
-sharding), and the DP scatter moves OUT of the dataloader's ``ShardedBatchSampler`` INTO
-``forward_backward``'s ``dispatch='slice_dp'`` on the driver (``train_loop.py``). A torchrun-local
-test cannot reach any of that, so it is driven here.
-"""
 import os
 
 import json
@@ -65,16 +37,10 @@ def _write_toy_dataset(path):
 def test_run_sft_hf_ray_launch_end_to_end(tmp_path):
     """transformers-backend SFT launched through Ray (mode='ray', nproc_per_node=2) must train.
 
-    This is the launch-mode gate for the non-megatron Ray path. The driver runs the loop once and
-    scatters each batch across the two DP workers via ``forward_backward(dispatch='slice_dp')``; the
-    workers hold the model in the 'model' DeviceGroup built by ``initialize_twinkle``. A green run
-    means that whole driver/worker assembly wired up and stepped the optimizer -- which the torchrun
-    (local-mode) dp/sp tests in ``test_e2e.py`` structurally cannot exercise.
-
+    The driver scatters each batch across the DP workers via ``forward_backward(dispatch='slice_dp')``.
     per_device_train_batch_size must be >= the DP size (2): slice_dp splits each driver batch across
-    the two workers, so a batch of 1 would starve one (same constraint the megatron Ray runs note).
-    LoRA keeps the checkpoint small and additionally exercises the adapter's own OptimizerGroup under
-    the Ray DP mesh, mirroring the torchrun dp runner.
+    the workers, so a batch of 1 would starve one. LoRA also exercises the adapter's OptimizerGroup
+    under the Ray DP mesh.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')

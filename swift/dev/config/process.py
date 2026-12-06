@@ -80,17 +80,13 @@ def process_configs(
 
     Idempotent: running it twice leaves the same result, so callers may repeat the lifecycle.
     """
-    # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (the
-    # patch applies once at import and reads this var); create_workers copies os.environ to every
-    # worker. The switch is platform-detected, not user-configured: the model patch imports
-    # torch_npu unconditionally, so a torch_npu-less host (GPU/MPS/CPU) must keep it OFF while
-    # NPU keeps it ON. Legacy v4 still accepts the argv flag; the env var set here wins there.
+    # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (read once
+    # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
     from twinkle.utils import Platform
 
     _npu_patch = str(Platform.get_platform().__name__ == "NPU")
-    # An externally set value that disagrees with the platform verdict is being overridden here;
-    # say so rather than silently swallowing it (the env is v5's authority, but the clobber should
-    # be visible to whoever set it).
+    # An externally set value disagreeing with the platform verdict is overridden here; log the
+    # clobber rather than swallowing it.
     _external = os.environ.get("SWIFT_ENABLE_NPU_MODEL_PATCH")
     if _external is not None and _external != _npu_patch:
         logger.warning(
@@ -137,9 +133,8 @@ def process_configs(
     _derive_grad_accum_dtype(model_config, train_config, is_megatron)
     _derive_per_token_loss(model_config, train_config, rl_config, is_megatron)
     if rollout_config is not None:
-        # Both entry points run this function: the CLI through process_and_validate_configs, and the
-        # recipe path (initialize_rl_devices) on its own. A rollout derivation kept only in the
-        # former is a no-op for every example that builds RecipeConfigs in Python.
+        # Both entry points run this function (CLI and initialize_rl_devices); a derivation kept
+        # only in the CLI path would be a no-op for recipes built in Python.
         _derive_async_mode(rollout_config)
         _derive_colocate_sleep_level(rollout_config)
 
@@ -245,9 +240,8 @@ def bootstrap_run(
     _export_model_kwargs(model_config)
     _login_hub(dataset_config)
     if resolve_model and not remote_mode:
-        # remote: ModelConfig.model names the SERVER-side served model and must survive verbatim
-        # (a local snapshot dir would corrupt the client URL); the local tokenizer that the
-        # dataset encode needs is resolved separately by load_model_processor.
+        # remote: ModelConfig.model names the SERVER-side served model and must survive verbatim;
+        # the local tokenizer for dataset encode is resolved separately by load_model_processor.
         _resolve_model(model_config, dataset_config)
     _resolve_adapters(tuner_config, dataset_config)
 
@@ -271,10 +265,8 @@ def _prepare_output_dir(
 
     if checkpoint_config.resume_from_checkpoint:
         resume = checkpoint_config.resume_from_checkpoint
-        # remote: the handle names a checkpoint in the SERVER's store (a twinkle:// URI or a
-        # server-local dir). Neither is reachable from this filesystem, so abspath would glue the
-        # client cwd onto it and the existence probe would reject a valid handle; the server
-        # resolves it in model.resume_from_checkpoint.
+        # remote: the handle names a checkpoint in the SERVER's store, unreachable from this
+        # filesystem; abspath/existence probes would corrupt or reject it -- the server resolves it.
         if not remote_mode:
             resume = _resolve_resume(resume, dataset_config)
         checkpoint_config.resume_from_checkpoint = resume
@@ -283,10 +275,8 @@ def _prepare_output_dir(
 def _resolve_resume(resume: str, dataset_config: Optional["DatasetConfig"]) -> str:
     """Resolve a local-run resume point: a filesystem path, an object-store URL, or a hub repo id.
 
-    The same three sources ``--model`` / ``--adapters`` accept, so a checkpoint pushed to the hub
-    resumes anywhere without a manual download step. Unlike a model snapshot, a checkpoint repo
-    also carries the optimizer / scheduler / rng state, so the download keeps EVERY file (the
-    default auxiliary-file filter drops ``*.pt`` / ``*.pth``).
+    A checkpoint repo also carries optimizer/scheduler/rng state, so the download keeps EVERY file
+    (the default auxiliary-file filter drops ``*.pt`` / ``*.pth``).
     """
     from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
     from swift.dev.utils.storage import Storage, is_remote_url
@@ -323,10 +313,8 @@ def _resolve_model(model_config: "ModelConfig", dataset_config: Optional["Datase
     use_hf = scheme_hf if scheme_hf is not None else (dataset_config.use_hf if dataset_config is not None else None)
     hub_token = dataset_config.hub_token if dataset_config is not None else None
     model_config.model = model_id
-    # Preserve the user-passed id before overwriting with the local dir: args.json records the
-    # portable id (`swift infer <ckpt>` re-resolves it anywhere); transient attr, not a CLI field.
-    # The parse-time checkpoint scan may already have stored one (and resolved .model to the local
-    # dir in the same breath) -- the FIRST id wins: it is the one actually typed by the user.
+    # Preserve the user-passed id before overwriting with the local dir (args.json records the
+    # portable id); the FIRST id wins -- it is the one actually typed by the user.
     model_config._model_id_or_path = getattr(model_config, "_model_id_or_path", None) or model_config.model
     model_config.model = safe_snapshot_download(
         model_config.model, revision=model_config.model_revision, use_hf=use_hf, hub_token=hub_token
@@ -460,7 +448,7 @@ def _try_megatron_decay_style(lr_scheduler: str) -> Optional[str]:
 def _derive_virtual_pipeline(distributed_config: "DistributedConfig", is_megatron: bool) -> None:
     """Resolve the virtual-pipeline width, and the two overlaps that only exist when it is set.
 
-    Mirrors legacy _init_vpp_size: a layout implies the stage count; 1 normalises to None.
+    A layout implies the stage count; 1 normalises to None.
     """
     if not is_megatron:
         return
@@ -500,7 +488,7 @@ def _layout_num_stages(layout: str) -> Optional[int]:
 def _derive_grad_accum_dtype(model_config: "ModelConfig", train_config: "TrainConfig", is_megatron: bool) -> None:
     """Accumulate gradients in fp32 when training in bf16 and keeping fp32 master gradients.
 
-    Mirrors legacy _map_dtype: a bf16 reduction would round every accumulation. Only ever turns it on.
+    A bf16 reduction would round every accumulation. Only ever turns it on.
     """
     explicit = getattr(train_config, "_explicit_fields", set())
     if (
@@ -517,10 +505,7 @@ def _derive_grad_accum_dtype(model_config: "ModelConfig", train_config: "TrainCo
 def _derive_per_token_loss(
     model_config: "ModelConfig", train_config: "TrainConfig", rl_config: Optional["RLConfig"], is_megatron: bool
 ) -> None:
-    """Average the loss per token for plain causal-LM training, per batch otherwise.
-
-    Mirrors legacy _set_default; only fills in None.
-    """
+    """Average the loss per token for plain causal-LM training, per batch otherwise; only fills None."""
     if not is_megatron or train_config.calculate_per_token_loss is not None:
         return
     is_causal_lm = model_config.task_type in (None, "causal_lm")
@@ -529,7 +514,7 @@ def _derive_per_token_loss(
 
 
 def _derive_vit_gradient_checkpointing(train_config: "TrainConfig", tuner_config: Optional["TunerConfig"]) -> None:
-    """Follow the LLM tower's checkpointing; legacy keyed it off ``freeze_vit`` and lost it (#9945)."""
+    """Follow the LLM tower's gradient checkpointing."""
     if train_config.vit_gradient_checkpointing is not None:
         return
     if train_config.gradient_checkpointing is None:
@@ -551,7 +536,7 @@ def _derive_packing(dataset_config: "DatasetConfig", template_config: "TemplateC
 def _derive_split_dataset_ratio(dataset_config: "DatasetConfig") -> None:
     """Stop carving a validation split off the train set once a real one is available.
 
-    Mirrors legacy data_args:110-116; only lowers the ratio to 0, never raises it.
+    Only lowers the ratio to 0, never raises it.
     """
     if dataset_config.split_dataset_ratio <= 0:
         return
@@ -565,11 +550,10 @@ def _derive_split_dataset_ratio(dataset_config: "DatasetConfig") -> None:
 def _derive_eval_schedule(
     train_config: "TrainConfig", dataset_config: "DatasetConfig", checkpoint_config: Optional["CheckpointConfig"]
 ) -> None:
-    """Make the evaluation cadence follow the save cadence, and turn it off when nothing validates it.
+    """Make the evaluation cadence follow the save cadence; no eval data forces 'no'.
 
-    Mirrors legacy _init_eval_strategy: no eval data forces 'no'; eval_steps inherits save_steps.
-    The strategy is a free string on the config, so it is lowercased here once and every consumer
-    (the recipe, callbacks, validation) compares it as settled.
+    eval_steps inherits save_steps; the free-string strategy is lowercased here once so every
+    consumer compares it as settled.
     """
     if train_config.eval_strategy is not None:
         train_config.eval_strategy = train_config.eval_strategy.lower()
@@ -598,9 +582,9 @@ def _derive_eval_schedule(
 
 
 def _derive_streaming_dataloader_workers(dataset_config: "DatasetConfig") -> None:
-    """Read a streaming dataset from a single worker (legacy megatron_base_args:54-57).
+    """Read a streaming dataset from a single worker; only lowers.
 
-    An IterableDataset has no random access; several workers duplicate or race. Only lowers.
+    An IterableDataset has no random access; several workers duplicate or race.
     """
     if not dataset_config.streaming:
         return
@@ -615,7 +599,7 @@ _BNB_COMPUTE_DTYPE = {"float16": "float32", "float32": "float32", "bfloat16": "b
 
 
 def _derive_bnb_compute_dtype(model_config: "ModelConfig", quantize_config: Optional["QuantizeConfig"]) -> None:
-    """Default the bnb 4-bit compute dtype from the model's torch_dtype (legacy quant_args:116-122).
+    """Default the bnb 4-bit compute dtype from the model's torch_dtype.
 
     When unset it tracks the model's dtype, so a bf16 run does not compute in fp32.
     """
@@ -638,15 +622,9 @@ def _derive_async_mode(rollout_config: "RolloutConfig") -> None:
 def _derive_colocate_sleep_level(rollout_config: "RolloutConfig") -> None:
     """Colocate shares one device, so the engine must sleep unless the caller explicitly said not to.
 
-    ``sleep_level`` defaults to 0 (engine resident), which is only viable when the sampler owns its
-    GPUs. Under ``sampler_mode='colocate'`` the product's own contract says the opposite --
-    ``_check_parameter_sync``: "the sampler sleeps while the trainer holds the shared GPUs" -- and
-    the product's own colocate manager already sleeps at level 1 (``CheckpointEngineManager(
-    sleep_level=1)`` in recipe/utils.py). Only the config default disagreed, so a colocate run that
-    did not spell the knob out kept the engine resident and OOM'd the trainer: measured on the OPSD
-    example (4B student, vllm_gpu_memory_utilization=0.5), rank 0 died allocating 8.07 GiB with
-    0.48 GiB free while the engine still held 50.8 GiB of the 97.9 GiB card. An EXPLICIT sleep_level
-    -- including an explicit 0 -- is left alone. Idempotent.
+    ``sleep_level`` defaults to 0 (engine resident), only viable when the sampler owns its GPUs;
+    under ``sampler_mode='colocate'`` default it to 1 so the engine sleeps while the trainer holds
+    the shared GPUs. An EXPLICIT sleep_level -- including 0 -- is left alone. Idempotent.
     """
     if rollout_config.sampler_mode != "colocate":
         return
@@ -658,7 +636,7 @@ def _derive_colocate_sleep_level(rollout_config: "RolloutConfig") -> None:
 
 
 def _derive_rl_task_type(model_config: "ModelConfig", rl_config: Optional["RLConfig"]) -> None:
-    """A reward model is a single-logit sequence classifier (legacy rlhf_args.py::_init_rm).
+    """A reward model is a single-logit sequence classifier.
 
     `rl_type=rm` trains a seq_cls head with num_labels=1; only fills in defaults.
     """
@@ -678,7 +656,7 @@ _RL_BETA_DEFAULTS = {"grpo": 0.04, "gkd": 0.5, "simpo": 2.0, "opsd": 0.0, "mopd"
 def _derive_rl_beta(rl_config: Optional["RLConfig"]) -> None:
     """Fill the reference-deviation weight with the chosen algorithm's default.
 
-    The scattered legacy defaults collected into one table; only fills None (`--beta 0` preserved).
+    Only fills None (`--beta 0` preserved).
     """
     if rl_config is None or rl_config.beta is not None:
         return
@@ -689,10 +667,8 @@ def _derive_rl_beta(rl_config: Optional["RLConfig"]) -> None:
 def _derive_rl_loss_scale(
     template_config: "TemplateConfig", rl_config: Optional["RLConfig"], rollout_config: Optional["RolloutConfig"] = None
 ) -> None:
-    """Default the loss-mask strategy to the algorithm's sensible one (legacy _set_loss_scale).
-
-    'last_round' everywhere except GRPO/PPO multi-turn (-> 'default'); coincide on single-turn data.
-    """
+    """Default the loss-mask strategy: 'last_round' everywhere except GRPO/PPO multi-turn
+    (-> 'default'); the two coincide on single-turn data."""
     if rl_config is None or getattr(rl_config, "rl_type", None) is None:
         return
     if "loss_scale" in getattr(template_config, "_explicit_fields", set()):
@@ -731,9 +707,8 @@ def _derive_rl_ref_model(
         and not rl_config.ref_adapters
         and not rl_config.ref_model
     ):
-        # A LoRA run's default reference is the policy actor itself (disable_adapter), but that
-        # lane is suppressed under sync_ref_model -- so neither the EMA nor the KL anchor would
-        # exist, silently. Fail loudly instead.
+        # A LoRA run's default reference is the policy actor (disable_adapter), but sync_ref_model
+        # suppresses that lane -- neither EMA nor KL anchor would exist. Fail loudly instead.
         raise ValueError(
             "sync_ref_model on a LoRA run needs an explicit --ref_model (or --ref_adapters) for a "
             "separate frozen reference: without one, the in-actor disable_adapter reference is "
@@ -761,10 +736,7 @@ def _derive_rl_teacher(
 
 
 def _derive_grpo_reward_defaults(rl_config: Optional["RLConfig"]) -> None:
-    """Choose the reward-normalisation defaults that match the GRPO advantage estimator.
-
-    Mirrors legacy _init_grpo; only fills None.
-    """
+    """Choose the reward-normalisation defaults that match the GRPO advantage estimator; only fills None."""
     if rl_config is None or rl_config.rl_type not in POLICY_RL_TYPES:
         return
     normalize_rl_type(rl_config)
@@ -785,12 +757,9 @@ def _derive_grpo_reward_defaults(rl_config: Optional["RLConfig"]) -> None:
 
 
 def _derive_reward_rule_defaults(reward_config: Optional["RewardConfig"], rl_config: Optional["RLConfig"]) -> None:
-    """Port legacy's rule-reward backfills (rlhf_args.py / rlhf_trainers arguments).
-
-    ``cosine_max_len`` and ``soft_max_length`` default to ``max_completion_length``; the soft
-    overlong reward still requires an explicit ``soft_cache_length`` (legacy asserts the same
-    instead of inventing one).
-    """
+    """Backfill rule-reward defaults: ``cosine_max_len`` and ``soft_max_length`` default to
+    ``max_completion_length``; the soft overlong reward still requires an explicit
+    ``soft_cache_length``."""
     if reward_config is None or rl_config is None:
         return
     if "cosine" in reward_config.orm and reward_config.cosine_max_len is None:
@@ -805,10 +774,9 @@ def _derive_reward_rule_defaults(reward_config: Optional["RewardConfig"], rl_con
 def _derive_best_model_metric(train_config: "TrainConfig", rl_config: Optional["RLConfig"]) -> None:
     """Pick the metric that selects the best checkpoint, and which direction counts as better.
 
-    GRPO -> reward, generation -> ROUGE, else eval_loss; PPO stays unset (loss not monotone in
-    quality). The supervised eval loop publishes its metrics under ``eval_``-prefixed keys
-    (``utils.py::track_best`` reads this dict), so the val-loss default is ``eval_loss`` --
-    legacy's bare ``loss`` never matches a key there and silently disabled best-model tracking.
+    GRPO -> reward, generation -> ROUGE, else eval_loss; PPO stays unset. The supervised eval loop
+    publishes ``eval_``-prefixed keys, so the val-loss default is ``eval_loss`` (bare ``loss``
+    never matches and would silently disable best-model tracking).
     """
     rl_type = getattr(rl_config, "rl_type", None) if rl_config is not None else None
     if train_config.metric_for_best_model is None:
@@ -821,7 +789,7 @@ def _derive_best_model_metric(train_config: "TrainConfig", rl_config: Optional["
 
 
 def _normalize_recompute_granularity(distributed_config: "DistributedConfig") -> None:
-    """Treat the string 'none' as no recomputation (legacy megatron_args:797-798).
+    """Treat the string 'none' as no recomputation.
 
     Every downstream check tests the field for None, so "off" gets a single representation.
     """

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Shared recipe utilities: save / resume / step cadence (all families) + per-family assembly pieces.
 from __future__ import annotations
 import math
 import os
@@ -75,13 +74,9 @@ def finalize_rl_resources(
 ) -> None:
     """Teardown in fixed order; a cleanup error must not mask the in-flight training exception.
 
-    ``resources`` is the family's resource bundle: it supplies the model / sampler / engine / rollout
-    and the auxiliary closers (its ``owned()`` actors), so a hand-written loop passes one object.
-
-    ``finish`` is the recipe's terminal metric record (it reads sys.exc_info() itself for the
-    run status); it runs first so a later cleanup failure cannot skip it. On the success path a
-    real teardown failure still surfaces; while a training exception is in flight it wins and
-    cleanup errors stay logged.
+    ``resources`` supplies the model/sampler/engine/rollout and the auxiliary closers.
+    ``finish`` is the recipe's terminal metric record and runs first; on the success path a
+    real teardown failure still surfaces.
     """
     from twinkle.perf import Perf
 
@@ -148,7 +143,7 @@ REF_GROUP = "ref"
 CRITIC_GROUP = "critic"
 
 
-#: The console cadence when no LoggingConfig was supplied (legacy logging_steps=1: every step).
+#: The console cadence when no LoggingConfig was supplied (every step).
 _FALLBACK_LOGGING_STEPS = 1
 
 
@@ -184,7 +179,7 @@ def rollout_metrics(
 
 
 class SaveKnobs(NamedTuple):
-    """One training run's checkpoint-writing settings (the dissolved CheckpointSaver half)."""
+    """One training run's checkpoint-writing settings."""
 
     output_dir: str
     no_save_optim: bool
@@ -200,9 +195,7 @@ class SaveKnobs(NamedTuple):
     hub_pusher: Optional[Callable[..., None]]
     hub_strategy: str
     #: mode='remote': the server owns the checkpoint store (save returns a twinkle:// URI), so
-    #: the local-dir branches (converted adapter, async writer) are off and the hub push uploads
-    #: through the model handle. Derived from DistributedConfig.mode -- backend identity is read
-    #: off the config, never the model.
+    #: local-dir branches are off and the hub push uploads through the model handle.
     remote: bool = False
 
 
@@ -234,8 +227,7 @@ def build_save_knobs(
 def is_main_process() -> bool:
     """True on the rank that owns single-instance side effects (the converted adapter, the hub push).
 
-    Under torchrun every rank drives its own copy of the loop, so an unguarded push would run once
-    per rank; under ray the loop runs only on the driver, where ``dist`` is not initialized.
+    Under torchrun every rank drives its own loop copy; under ray only the driver runs it.
     """
     import torch.distributed as dist
 
@@ -247,8 +239,7 @@ def initial_adapter_dir(
 ) -> Optional[str]:
     """``output_dir/initial_model`` when a base-modifying LoRA init rewrites the base weight.
 
-    A base-modifying init (pissa ...) makes every saved checkpoint need the initial-adapter snapshot
-    plus a converted copy; a plain init needs neither, so the knob stays None.
+    A plain init needs neither snapshot nor converted copy, so the knob stays None.
     """
     from swift.dev.builder import is_megatron_backend
     from swift.dev.builder.adapter import is_base_modifying_init
@@ -272,9 +263,7 @@ def initial_adapter_dir(
 def snapshot_initial_adapter(model: Any, initial_adapter_dir: Optional[str]) -> None:
     """Snapshot a base-modifying LoRA init once, before any training step touches it.
 
-    Idempotent: an existing snapshot (a resumed run already made one) is left as is, because the
-    injection re-runs deterministically from the same base checkpoint but re-running it here would
-    be a second, needless SVD pass. Main-process only: under torchrun every rank drives this path.
+    Idempotent (an existing snapshot is left as is); main-process only.
     """
     if initial_adapter_dir is None or not is_main_process():
         return
@@ -296,15 +285,10 @@ def build_hub_pusher(
 ) -> Optional[Callable[..., None]]:
     """A callable that uploads one checkpoint to the hub, or None when pushing is off.
 
-    ``push(checkpoint_dir, model=None)``. A local directory goes through twinkle's
-    ``HubOperation`` rather than ``TrainableModel.upload_to_hub``: the latter hardcodes
-    ``private=True`` and never passes a revision, so it would silently ignore
-    ``hub_private_repo`` / ``hub_revision``. A ``twinkle://`` checkpoint (mode='remote': the
-    server owns the store and there is no local directory) is uploaded by the server through the
-    model handle, once at the end of the run, which is always private and on master.
-    ``hub_model_id`` may be empty only there: the server then names the repo after the caller's
-    own namespace and the trained base. ``HubOperation`` dispatches ModelScope vs HF off the
-    repo_id prefix (``hf://`` / ``ms://``).
+    ``push(checkpoint_dir, model=None)``. Local dirs go through twinkle's ``HubOperation``
+    (honors ``hub_private_repo`` / ``hub_revision``); a ``twinkle://`` checkpoint is uploaded by
+    the server through the model handle, once at the end, always private and on master.
+    ``hub_model_id`` may be empty only there.
     """
     cfg = checkpoint_config
     if cfg is None or not cfg.push_to_hub:
@@ -360,18 +344,14 @@ def write_ckpt_args_json(
 ) -> None:
     """Write the self-describing args.json ``swift infer`` reads back from the checkpoint.
 
-    Legacy dumped the full argument dict; the read side (cli/parser.py) consumes only force-load
-    keys (always applied), load keys (applied when the reader's value is empty) and --load_data_args
-    fields. Those key sets live once in config/checkpoint_config.py and this writer iterates them,
-    so a key the reader expects is written here the day it is declared. ``plugin_config`` is not
-    threaded into the recipes (plugins load at the CLI layer), so ``external_plugins`` is the one
-    read-side key this writer never emits.
+    Iterates the force-load / load / data key sets declared in config/checkpoint_config.py;
+    ``external_plugins`` is the one read-side key never emitted (plugins load at the CLI layer).
     """
     import json
     import torch.distributed as dist
 
     # Master-only: the checkpoint dir exists on the master rank alone (twinkle's save_pretrained
-    # guards on Platform.is_master()), so an unguarded open() elsewhere raised under multi-GPU DDP.
+    # guards on Platform.is_master()).
     if dist.is_available() and dist.is_initialized() and dist.get_rank() != 0:
         return
 
@@ -421,9 +401,8 @@ def write_ckpt_args_json(
             value = getattr(dataset_config, name, None)
             if value is not None:
                 args[name] = value
-    # Resolved metadata and portable ids win over the CLI spellings captured above: the model id
-    # re-resolves on any machine, and the template the run actually built (possibly the meta default
-    # rather than the user's) is what reproduces this checkpoint.
+    # Resolved metadata and portable ids win over the CLI spellings: the model id re-resolves on
+    # any machine, and the template the run actually built reproduces this checkpoint.
     args["model"] = getattr(model_config, "_model_id_or_path", None) or model_config.model
     if getattr(model_meta, "model_type", None) is not None:
         args["model_type"] = model_meta.model_type
@@ -452,10 +431,8 @@ MANAGER_STATE_KEY = "checkpoint_manager"
 def streaming_driver_state(driver: Any, *, trained_rows: int = 0) -> Optional[dict]:
     """The driver's component state, or ``None`` when it cannot be read.
 
-    ``collect='first'`` normally materializes the single worker's dict; once the driver is closed
-    the dispatch hands back the raw per-worker list, and after an actor failure the call itself
-    raises. A caller running inside a ``finally`` must not let that second error replace the
-    training error, so the failure is reported, not raised.
+    A caller running inside a ``finally`` must not let a read failure replace the training
+    error, so the failure is reported, not raised.
     """
     try:
         state = driver.state_dict(trained_rows=trained_rows)
@@ -469,15 +446,9 @@ def rollout_component_states(driver: Any, engine: Any, *, trained_rows: int = 0,
                               final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
     """What an online recipe saves beside the training state: the rollout's own resume state.
 
-    ``StreamingDriver.state_dict`` holds the prompt stream as the driver sees it -- the dataloader
-    cursor inside its actor, the rows drawn but not yet trained and the queries not yet handed
-    out -- and the weight manager's logical version is saved with it (twinkle refuses to resume a
-    driver state without it). The recipe's own client dataloader is never iterated (the driver
-    runs a serialized copy), so it has no position of its own to save. ``final_driver_state`` is
-    the snapshot taken before ``fit_rollout`` closed the driver. An engine without a
-    ``state_dict`` (the remote weight sync) carries no version: then neither is saved.
-    ``trained_rows`` is how many rows of the delivery being trained the checkpoint already covers
-    (``RolloutGeometry.trained_rows``); the driver records it only while a delivery is unacknowledged.
+    The driver's state holds the prompt stream as the driver sees it; the weight manager's
+    logical version is saved with it (twinkle refuses to resume without it). ``trained_rows`` is
+    how many rows of the delivery being trained the checkpoint already covers.
     """
     manager_state = getattr(engine, "state_dict", None)
     if not callable(manager_state):
@@ -493,10 +464,8 @@ def restore_rollout_state(
 ) -> Optional[dict]:
     """Restore the weight manager's version; return the driver state for ``fit_rollout`` to apply.
 
-    The driver state is NOT applied here: ``StreamingDriver.load_state_dict`` re-submits every
-    saved query as a fresh rollout, so it must run once the restored weights are published to the
-    sampler. ``None`` for a fresh run, for ``ignore_data_skip``, or for a checkpoint written
-    without it.
+    NOT applied here: the saved queries re-roll out and must generate with the restored weights
+    first. ``None`` for a fresh run, ``ignore_data_skip``, or a checkpoint written without it.
     """
     driver_state = component_states.get(DRIVER_STATE_KEY)
     if ignore_data_skip or driver_state is None:
@@ -523,21 +492,12 @@ def save_training_step(
 ) -> str:
     """One training checkpoint: the twinkle-native write, the converted adapter, the hub push.
 
-    ``consumed_train_samples`` / ``component_states`` carry the data position: the offline family
-    reads them off its dataloader; an online recipe passes its step count plus what
-    ``rollout_component_states`` returns.
-    Returns the checkpoint dir (twinkle's save result is a deferred handle under ray, so the dir is
-    the only portable return).
+    ``consumed_train_samples`` / ``component_states`` carry the data position. Returns the
+    checkpoint dir (twinkle's save result is a deferred handle under ray).
     """
     if knobs.remote:
-        # The server owns the store: model.save returns a twinkle:// URI (the portable handle the
-        # loop treats as "the checkpoint dir"), and the local-dir side effects below (converted
-        # adapter, args.json copy) have no directory to act on; the hub push uploads that URI from
-        # the server. save is synchronous on the client (_await_task blocks to the terminal
-        # state), so no wait_async_saves either. No component state rides the call: SaveRequest has
-        # no field for it. The cumulative consumed_train_samples counter DOES ride the call, and
-        # resume rebuilds the client dataloader pass/offset from it (skip_consumed_samples); only
-        # state beyond that counter is lost (announced below and at resume).
+        # The server owns the store: model.save returns a twinkle:// URI and local-dir side effects
+        # have no directory; component_states cannot ride SaveRequest (only consumed_train_samples).
         if component_states:
             logger.warning(
                 "remote save does not transmit component_states (SaveRequest has no field for them): "
@@ -605,10 +565,8 @@ def _restore_training(
 ) -> dict:
     """Restore the trainable model and return twinkle's training-progress state ({} when no resume).
 
-    Weights / optimizer / scheduler / RNG are restored here; the caller then seeds its loop counters
-    and the data position from the returned state. Full-parameter checkpoints always provide the
-    model weights (build_model redirected the model id); a tuned run keeps the original base and
-    reloads its adapter through the ``adapter_name`` path below.
+    Weights / optimizer / scheduler / RNG are restored here; the caller seeds its loop counters
+    and the data position from the returned state.
     """
     from swift.dev.builder import is_megatron_backend
     from swift.dev.utils.storage import Storage
@@ -618,9 +576,8 @@ def _restore_training(
         return {}
     resume_kwargs = {"resume_only_model": bool(checkpoint_config and checkpoint_config.resume_only_model)}
     if distributed_config.mode == "remote":
-        # A twinkle:// URI names a checkpoint in the SERVER's store; the handle restores weights,
-        # optimizer, scheduler and progress state in one call, so the local trainer_state.json
-        # probe below (and the megatron kwargs) do not apply.
+        # A twinkle:// URI names a checkpoint in the server's store; the handle restores everything
+        # in one call, so the local trainer_state.json probe and megatron kwargs do not apply.
         if has_adapter(tuner_config):
             resume_kwargs["adapter_name"] = "default"
         return model.resume_from_checkpoint(path, **resume_kwargs)
@@ -667,11 +624,8 @@ def _seed_counters(state: dict, *, dataloader: Any, ignore_data_skip: bool) -> T
         if "dataloader" in component_states:
             dataloader.load_state(component_states["dataloader"])
         else:
-            # Remote resume: SaveRequest carries consumed_train_samples but NOT component_states, so
-            # the full dataloader state never crossed the wire. The cumulative counter did, and
-            # twinkle's DataLoader rebuilds the pass/offset from it (skip_consumed_samples). Without
-            # this a remote resume replays data from row 0 while global_step continues, so the first
-            # resumed step's loss does not connect with the uninterrupted run of the same config.
+            # Remote resume: only consumed_train_samples crossed the wire; twinkle's DataLoader
+            # rebuilds the pass/offset from it (skip_consumed_samples) instead of replaying row 0.
             consumed = int(state.get("consumed_train_samples", 0) or 0)
             skip = getattr(dataloader, "skip_consumed_samples", None)
             if consumed > 0 and skip is not None:
@@ -704,8 +658,7 @@ def resume_training(
 ) -> Tuple[int, int, int]:
     """Restore the trainable model, then seed the loop counters and the data position.
 
-    Returns :class:`ResumeProgress`. The offline family passes its dataloader (its saved component
-    state restores the read position); an online recipe reads ``component_states`` off the result
+    Returns :class:`ResumeProgress`; an online recipe reads ``component_states`` off the result
     to hand the streaming driver its own state back (``restore_rollout_state``).
     """
     state = _restore_training(model, checkpoint_config, distributed_config, megatron_config, tuner_config)
@@ -755,8 +708,8 @@ def _log_line(record: dict, loss: float) -> str:
             return str(value)
 
     gn = record.get("grad_norm")
-    # The tracker hands over the metric's own string; reformatting it with .4f rounded a small
-    # nonzero norm (already printed in scientific notation by the metric) back to 0.0000.
+    # The tracker hands over the metric's own string; .4f would round a small nonzero norm
+    # (printed in scientific notation) back to 0.0000.
     gn_str = f"  grad_norm={_fmt(gn, '.6g')}" if gn is not None else ""
     # TrainMetric names single-group lr 'learning rate' and multi-group 'learning rate(param group N)'
     # (LoRA runs have several optimizer groups); the head line shows the first group's lr.
@@ -770,8 +723,8 @@ def _log_line(record: dict, loss: float) -> str:
     mtp = record.get("mtp_loss")
     mtp_str = f"  mtp_loss={_fmt(mtp)}" if mtp is not None else ""
     channel_str = "".join(f"  {key}={_fmt(value)}" for key, value in record.items() if key.startswith("loss_"))
-    # The legacy rollout_correction diagnostics, when the loop computed them: the signed KL is
-    # the acceptance number for a freshly synced sampler (target < 1e-2).
+    # Rollout-correction diagnostics, when the loop computed them: the signed KL is the
+    # acceptance number for a freshly synced sampler (target < 1e-2).
     correction_str = "".join(
         f"  {label}={_fmt(record[key], '.3g')}"
         for label, key in (
@@ -787,9 +740,8 @@ def _log_line(record: dict, loss: float) -> str:
 def _mtp_metrics(model: Any) -> Dict[str, float]:
     """Per-depth MTP loss (and acceptance rate, on megatron >= 0.19) for this step, or {}.
 
-    Kept out of ``calculate_metric``: megatron accumulates the MTP loss in a module-level tracker of
-    its own rather than through twinkle's Metric objects, and it must be drained each step or the
-    reported value grows without bound. Absent on transformers and whenever MTP is off.
+    megatron accumulates the MTP loss in its own module-level tracker; it must be drained each
+    step or the reported value grows without bound. Absent on transformers and when MTP is off.
     """
     pop = getattr(model, "pop_mtp_metrics", None)
     if pop is None:
@@ -800,10 +752,8 @@ def _mtp_metrics(model: Any) -> Dict[str, float]:
 class StepState:
     """The training loop's step cadence, shared by EVERY recipe family (online and offline).
 
-    Owns the global/micro step counters, the per-step metric record (``model.calculate_metric`` +
-    the megatron MTP drain, coerced to numeric scalars), the ``RunTracker`` write, the console line,
-    the callback fan-out (``on_log`` per record), the CallbackState publication, and the step-end
-    tail (the boundary save / eval cadence, ``on_step_end``, the transient control flags).
+    Owns the step counters, the per-step metric record, the ``RunTracker`` write, the console
+    line, the callback fan-out, the CallbackState publication, and the step-end tail.
     """
 
     def __init__(
@@ -857,9 +807,8 @@ class StepState:
         self.best_metric: Optional[float] = None
         self.history: List[dict] = []
         self.stream_stats: Dict[str, Any] = {}
-        # Run-level logs (metrics_raw / summary / metrics.jsonl, reporter dirs) are appended in
-        # place, so an oss:// / s3:// output_dir keeps them on local disk; checkpoint callbacks
-        # still get the real output_dir.
+        # Run-level logs are appended in place, so an oss:// / s3:// output_dir keeps them on local
+        # disk; checkpoint callbacks still get the real output_dir.
         from swift.dev.utils.storage import local_run_dir
 
         self._output_dir = local_run_dir(output_dir)
@@ -890,10 +839,9 @@ class StepState:
     def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
 
-        Reads the NORMALIZED per-token loss (+ every algorithm metric) via the driver-callable
-        ``model.calculate_metric`` (works for transformers + Ray-remote Megatron): the raw
-        ``forward_backward`` loss under ``reduction='sum'`` is a token-sum, not comparable across
-        steps. The periodic save / eval / ``on_step_end`` tail is :meth:`step_tail`'s, not this's.
+        Reads the NORMALIZED per-token loss via ``model.calculate_metric`` (the raw
+        ``forward_backward`` loss under ``reduction='sum'`` is a token-sum). The save/eval tail
+        is :meth:`step_tail`'s.
         """
 
         from twinkle.perf import Perf
@@ -910,17 +858,8 @@ class StepState:
         else:
             due = self.global_step % _FALLBACK_LOGGING_STEPS == 0
         should_log = due or self.handler.control.should_log
-        # twinkle.metric is the single source of every algorithm metric: merge the WHOLE component
-        # output, coercing display strings to numbers but keeping the values that are genuinely
-        # textual; ``loss`` is re-pinned as the normalized float.
-        #
-        # This used to be coerce_metric_scalars, which drops every non-numeric entry, and that
-        # silently lost TrainMetric's 'total time elapse' and 'speed' -- they are formatted strings,
-        # so no sft run persisted a per-step training speed at all, while the eval path (which keeps
-        # non-numeric values verbatim) did persist eval_speed. The reporter routes non-numeric values
-        # to attributes.non_numeric_values rather than to the numeric table, and the tracker's writer
-        # path re-coerces with _coerce_scalar, so carrying them is what makes the timing visible
-        # without breaking any consumer that reads the record as numbers.
+        # Merge the WHOLE component output, coercing display strings to numbers but keeping
+        # genuinely textual values (the reporter routes them to attributes.non_numeric_values).
         record = {"step": self.global_step}
         record.update(normalize_metric_values(metrics))
         record["loss"] = loss
@@ -935,13 +874,8 @@ class StepState:
             # Fold the window's merged per-rank perf summary in only on a logging step: the
             # perf_dump fan-out is blocking, so keeping it off every step leaves it off the hot path.
             record.update(Perf.collect_step_summary())
-        # defect53: a rollout recipe's extra aggregates (advantage, reward, policy_version, staleness)
-        # are measured once per rollout batch and stay constant across the ga window's optimizer steps,
-        # yet they sit in the same step-keyed record as the genuinely per-step loss/grad_norm/lr. Without
-        # a label a reader cannot tell an iteration-level constant from a fresh per-step measurement. Tag
-        # provenance only when the recipe declares its extra iteration-level (GRPO); the default 'step'
-        # recipes (SFT, and PPO/RFT whose extra mixes per-step critic objectives) emit no map, so no
-        # field is mislabeled and their schema is unchanged.
+        # Tag provenance only when the recipe declares its extra iteration-level: rollout aggregates
+        # stay constant across the ga window's steps, unlike the per-step loss/grad_norm/lr.
         if self._extra_metrics_granularity != "step" and extra:
             granularity = {key: "step" for key in record if key not in ("step", "metric_granularity")}
             for key in extra:
@@ -966,9 +900,7 @@ class StepState:
     def _write_metrics_jsonl(self, record: Dict[str, Any]) -> None:
         """Append the step record as one JSON line to ``<output_dir>/metrics.jsonl``.
 
-        The machine-readable curve source for monitors (the webui tail-loads it instead of
-        parsing the console line); main-process only, best-effort: a metrics write must
-        never kill a training step.
+        Main-process only, best-effort: a metrics write must never kill a training step.
         """
         if not is_main_process():
             return
@@ -995,10 +927,8 @@ class StepState:
     ) -> None:
         """The end-of-optimizer-step tail: periodic save, periodic eval, on_step_end, its requests.
 
-        The order is the old loop's save branch followed by its post-step tail: the save_steps
-        checkpoint first, then a due eval, then ``on_step_end`` (where EarlyStop / GracefulExit
-        raise their flags), then honour + clear the transient ``should_save`` / ``should_evaluate``
-        / ``should_log`` flags so a one-shot request does not repeat on every subsequent step.
+        Order: the save_steps checkpoint, a due eval, ``on_step_end``, then honour + clear the
+        transient ``should_save`` / ``should_evaluate`` / ``should_log`` flags.
         """
         if save is not None and self.save_steps and self.global_step % self.save_steps == 0:
             save(f"checkpoint-{self.global_step}")
@@ -1038,21 +968,9 @@ class StepState:
     def finish_metrics(self, *, stream_stats=None, status: str = "completed") -> None:
         """Emit the terminal run record, which is what takes the persisted summary out of 'running'.
 
-        The reducer advances its run status only on a ``stage='run'`` record
-        (``twinkle/metric/reporting.py``: ``if record.stage == 'run': self.run_status = record.status``)
-        and the reporter writes ``summary.json`` from that status when it closes. The rollout family
-        emits such a record from :meth:`RolloutStepState.finish_rollout_metrics`; the offline family
-        closed the tracker without ever emitting one, so every sft run's ``summary.json`` reported
-        ``status='running'`` however it ended. A completed run was then indistinguishable from an
-        abandoned one, and anything that treats a non-terminal status as "still in flight" -- a stop
-        gate, a dashboard, a reaper -- reported finished runs as running. Measured on three chains that
-        all wrote ``exit_code=0`` and a full 30 steps: NRA120, NRA100 and NRA66 each stayed at
-        ``status='running'``.
-
-        Kept separate from ``finish_rollout_metrics`` rather than folded into ``RunTracker.close``:
-        the rollout record carries that family's own counters, and a second ``stage='run'`` record
-        emitted by ``close`` would overwrite the ``run_status`` and ``result`` the rollout totals just
-        set. Each family states its own terminal record, the way each already states its own steps.
+        The reducer advances its run status only on a ``stage='run'`` record; each family states
+        its own terminal record (a second one from ``RunTracker.close`` would overwrite the
+        rollout totals).
         """
         from twinkle.metric import MetricRecord
 
@@ -1080,20 +998,10 @@ class StepState:
 class RolloutStepState(StepState):
     """A :class:`StepState` for the recipes that train on a streaming driver (GRPO / PPO, distillation).
 
-    It is also what carries the driver's resume state and the pre-close snapshot (``fit_rollout``
-    refuses any other state), so every recipe that calls ``fit_rollout`` builds this class even when
-    it does not set up the iteration metrics below.
-
-    Adds the iteration-level statistics layer on top of the step cadence. The split of labour:
-    TIMING lives in twinkle.perf (the dispatch layer auto-spans every remote call on the
-    driver's default recorder; ``fold_iteration_metrics`` reads that recorder's window
-    reduction), THROUGHPUT formulas live in twinkle.metric.ThroughputMetric, and only the
-    recipe-specific facts (sample lengths, turns, visit accounting) live here. The module-level
-    ``rollout_*`` functions are back-compat shims onto these methods.
-
-    The rollout fields are always initialised (even before ``setup_rollout_metrics``), so the
-    observe/record calls in a loop that never set up metrics are harmless no-ops -- the same
-    contract the free functions had via ``getattr(state, ..., None)``.
+    Also carries the driver's resume state and pre-close snapshot (``fit_rollout`` refuses any
+    other state). Adds iteration-level statistics: TIMING lives in twinkle.perf, THROUGHPUT in
+    twinkle.metric.ThroughputMetric; only recipe-specific facts live here. The rollout fields
+    are always initialised, so observe/record calls without setup are harmless no-ops.
     """
 
     def __init__(self, *args, **kwargs):
@@ -1108,10 +1016,8 @@ class RolloutStepState(StepState):
         self._iteration_started_ns: Optional[int] = None
         self._iteration_facts: Optional[Dict[str, Any]] = None
         self._memory_rows: Optional[List[Dict[str, Any]]] = None
-        # The streaming driver's resume state: what ``restore_rollout_state`` read off the checkpoint
-        # (``fit_rollout`` applies it after the first weight publication) and what the final save
-        # persists (captured before the driver is closed -- close releases its actor pool, after
-        # which ``state_dict`` is unreadable).
+        # The driver's resume state (applied by fit_rollout after the first weight publication) and
+        # the pre-close snapshot the final save persists (close makes state_dict unreadable).
         self.resume_driver_state: Optional[dict] = None
         self.final_driver_state: Optional[dict] = None
 
@@ -1156,10 +1062,7 @@ class RolloutStepState(StepState):
             self._memory_rows = None
 
     def observe_rollout_batch(self, summary: Dict[str, Any]) -> None:
-        """Attach this iteration's rollout facts (lengths / truncation / turns), off the light summary.
-
-        The facts are the driver's row-level batch summary -- reading them off the trajectories
-        would mean materialising a whole rollout batch for its metadata."""
+        """Attach this iteration's rollout facts (lengths / truncation / turns), off the light summary."""
         from twinkle.perf import default_recorder
 
         batch = self._iteration_facts
@@ -1168,12 +1071,8 @@ class RolloutStepState(StepState):
         batch["lengths"] = list(zip(summary.get("prompt_lengths") or (), summary.get("response_lengths") or ()))
         batch["truncated"] = [bool(flag) for flag in (summary.get("truncated") or ())]
         batch["turns"] = list(summary.get("turns") or ())
-        # The admission version of every sample in the batch, which both summary producers carry
-        # (``streaming_driver._sample_facts`` and ``processor.trajectory.batch_summary``). Kept as the
-        # whole delivered batch rather than narrowed to the rows ``record_rollout_training`` later
-        # keeps: the anchor is stamped as a minimum, and a minimum over a superset is never larger
-        # than over the kept subset, so this stays on the conservative side without needing an
-        # index-to-version mapping the summary does not provide.
+        # The admission version of every sample in the delivered batch; the anchor is a minimum,
+        # so a superset stays conservative without an index-to-version mapping.
         batch["policy_versions"] = [
             int(version) for version in (summary.get("policy_versions") or ()) if version is not None
         ]
@@ -1220,9 +1119,8 @@ class RolloutStepState(StepState):
         # span stamps must come from one clock or the window would select the wrong spans.
         ended_ns = default_recorder.now_ns()
 
-        # Phase timings from the driver recorder: every remote call in the window was
-        # auto-spanned by name; fold to union-of-intervals and carve out the logging band.
-        # 'step' is the old contract: the window's wall time MINUS that excluded band.
+        # Phase timings from the driver recorder: auto-spanned remote calls folded to union-of-
+        # intervals minus the logging band; 'step' is the window's wall time minus that band.
         raw = (
             default_recorder.phase_totals(exclude=("_logging",), window=(started_ns, ended_ns))
             if default_recorder.enabled
@@ -1241,9 +1139,8 @@ class RolloutStepState(StepState):
                     publications = delta
                 self._stream_previous[name] = stats[name]
 
-        # The disaggregated branch has no 'gen' span on the driver (generation happens on the
-        # sampler behind the driver's pull), so fall back to iteration-start -> samples-received,
-        # exactly the old rollout_phase_times contract.
+        # The disaggregated branch has no 'gen' span on the driver; fall back to iteration-start ->
+        # samples-received.
         received_ns = batch.get("received_ns")
         if "gen" not in timings and received_ns is not None:
             timings["gen"] = max(0.0, (received_ns - started_ns) / 1e9)
@@ -1282,12 +1179,8 @@ class RolloutStepState(StepState):
             MetricRecord(
                 stage="rollout",
                 optimizer_step=self.global_step,
-                # The version anchor of the batch this iteration actually trained: the minimum over
-                # its samples, which is the conservative reading ("every row is at least this
-                # stale") and the one the reporter folds into the run summary's per-context
-                # ``policy_version``. Reporting it only as a metric value -- which is what the step
-                # log does -- leaves that summary field permanently None, so a completed run cannot
-                # say which policy version it ended on even though every step logged one.
+                # The version anchor of the trained batch: the minimum over its samples
+                # (conservative); the reporter folds it into the run summary's policy_version.
                 policy_version=(min(batch["policy_versions"]) if batch["policy_versions"] else None),
                 values=values,
                 attributes={
@@ -1345,9 +1238,8 @@ class RolloutStepState(StepState):
         )
 
 
-# Optimizer updates each derived rollout batch covers. Colocate pays a sleep/wake + weight-sync
-# handover per batch, so a batch covering a single update makes that overhead dominate; a horizon
-# in the usual 4-32 range keeps it amortized while the first batch still finishes in minutes.
+# Optimizer updates each derived rollout batch covers; colocate pays a sleep/wake + weight-sync
+# handover per batch, so a small horizon keeps that overhead amortized.
 _STEPS_PER_ROLLOUT_BATCH = 8
 
 
@@ -1362,26 +1254,17 @@ def resolve_generation_batch_size(
 ) -> int:
     """Resolve the rollout batch size (in prompts) an online-RL round generates in one go.
 
-    An explicit ``generation_batch_size`` passes through unchanged. The derived default fills
-    whole optimizer updates: ``train_batch_size * gradient_accumulation_steps`` samples = that
-    many completions = ``global_batch / num_generations`` prompts, times ``num_iterations``
-    replays and ``_STEPS_PER_ROLLOUT_BATCH`` updates, capped at the prompt pool (a batch cannot
-    draw more prompts than the dataset holds). The previous fallback -- the whole dataset in the
-    first batch -- turned any sizeable dataset into hours of generation before the first training
-    log line, indistinguishable from a hang.
+    An explicit value passes through; the derived default fills whole optimizer updates
+    (``train_batch_size * GA / num_generations`` prompts x ``num_iterations`` x
+    ``_STEPS_PER_ROLLOUT_BATCH``), capped at the prompt pool.
     """
     if generation_batch_size is not None:
         return generation_batch_size
     global_batch_size = train_batch_size * max(1, gradient_accumulation_steps)
     prompts_per_update = math.ceil(global_batch_size / max(1, num_generations))
     derived = prompts_per_update * _STEPS_PER_ROLLOUT_BATCH * max(1, num_iterations)
-    # A generation batch draws prompts from the dataset, so the derived default must not exceed the
-    # prompt pool: a larger batch is degenerate (the dataloader cannot fill it) and, under colocate,
-    # ``stream_batch_size`` rounds the delivery batch UP to ``generation_batch_size * num_generations``
-    # -- beyond the rows the whole run can deliver, so the StreamingDriver never hands out a batch and
-    # the recipe silently trains zero steps (the 64258f47e regression). ``rollout_step_budget`` already
-    # caps at ``num_prompts``; capping here keeps the batch and the budget consistent. An explicit
-    # ``generation_batch_size`` still passes through unchanged.
+    # Cap at the prompt pool: a larger batch is degenerate and, under colocate, rounds the delivery
+    # beyond the rows the run can deliver -- the driver would never hand out a batch (0-step run).
     return max(1, min(num_prompts, derived))
 
 
@@ -1466,10 +1349,7 @@ class RolloutGeometry(NamedTuple):
     def trained_rows(self, global_step: int) -> int:
         """Rows of the delivery being trained that ``global_step`` optimizer steps already cover.
 
-        Every delivery fills exactly ``steps_per_batch`` updates, so the offset inside the current
-        one is ``global_step % steps_per_batch`` and each update consumes ``batch_size //
-        steps_per_batch`` rows (``train_batch_size`` x GA). A remainder of 0 is a batch tail: the
-        whole delivery is trained.
+        A remainder of 0 is a batch tail: the whole delivery is trained.
         """
         steps = global_step % self.steps_per_batch
         return self.batch_size if steps == 0 else steps * (self.batch_size // self.steps_per_batch)
@@ -1552,17 +1432,9 @@ def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
                                 batch_size: int) -> int:
     """The StreamingDriver's budget in handed batches, resume-aware.
 
-    A checkpoint taken inside a delivered batch records that batch as handed while the trainer has
-    only run part of its optimizer steps. The driver's state already counts that batch as not
-    handed (it replays the delivery and hands it out again), so the budget is the batches already
-    handed PLUS the batches the remaining steps still need -- otherwise ``handed >=
-    ceil(max_steps / steps_per_batch)`` holds at restore and the run resumes into zero updates with
-    a clean exit.
-
-    The replayed delivery is one of those batches, and it only carries the rows the checkpoint had
-    not trained (``replay_skip_rows``), which cover part of the remaining updates by itself: the
-    replayed delivery is counted once and only the updates beyond its rows ask for further
-    deliveries. ``batch_size`` is the number of rows one delivery carries.
+    The driver's state counts a partially-trained delivery as not handed (it replays it), so the
+    budget is batches already handed PLUS the batches the remaining steps need; the replayed
+    delivery only carries the untrained rows (``replay_skip_rows``) and is counted once.
     """
     if resume_driver_state is None:
         return math.ceil(max_steps / steps_per_batch)
@@ -1625,10 +1497,8 @@ def plan_device_groups(
 def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, Any]]) -> Any:
     """The mesh one auxiliary builds with: the planned one, else re-derived from its (rewritten) spec.
 
-    No spec means a SINGLE-RANK group, which is how the planner sizes it (`mesh.world_size if mesh
-    else 1`). Returning None instead lets _apply_ray_placement synthesize the POLICY's DP mesh, and a
-    one-worker group carrying a two-rank mesh makes slice_dp tile stride 2 over 1 worker: the
-    `stride * length == world_size` check passes, so half the batch is silently never dispatched.
+    No spec means a SINGLE-RANK group; returning None would let ray placement synthesize the
+    policy's DP mesh and silently leave half the batch undispatched on a one-worker group.
     """
     mesh = (meshes or {}).get(group)
     if mesh is not None:
@@ -1647,10 +1517,9 @@ def initialize_rl_devices(
 ) -> Tuple[Template, Optional[RLResourcePlan], Dict[str, Optional[DeviceMesh]]]:
     """Prepare the configs, build the template, and initialize twinkle + perf for an online-RL run.
 
-    Returns ``(template, resource_plan, auxiliary_meshes)``: the plan is the ClusterAdapter's (already
-    APPLIED -- derived parallel sizes written back into the configs before twinkle.initialize reserves
-    the GPUs) or ``None``; the meshes map each auxiliary group to the DeviceMesh its model shards with
-    (empty under an estimate plan). ``group_requests`` supplies this recipe's own frozen-model groups.
+    Returns ``(template, resource_plan, auxiliary_meshes)``: the plan is already APPLIED (derived
+    parallel sizes written back before twinkle.initialize) or None; the meshes map each auxiliary
+    group to its DeviceMesh. ``group_requests`` supplies the recipe's frozen-model groups.
     """
     import twinkle
     from twinkle import DeviceGroup, DeviceMesh, Platform
@@ -1716,10 +1585,8 @@ def initialize_rl_devices(
             "sampler needs a CheckpointEngineMixin engine. Use 'vllm' or 'sglang'."
         )
     if distributed_config.mode == "remote":
-        # The single-process client run: no local twinkle runtime, DeviceGroups, or perf actors to
-        # initialize -- the server owns the trainer and the sampler, and build_remote_model binds
-        # the transport. The remote weight channel (save -> adapter_uri) needs no placement plan,
-        # so no plan or estimate runs here. Only the vllm-served sampler has a client port today.
+        # Single-process client run: the server owns the trainer and sampler; no local runtime,
+        # DeviceGroups, perf actors or placement plan to initialize.
         if backend != "vllm":
             raise ValueError(
                 f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
@@ -1792,11 +1659,8 @@ def initialize_rl_devices(
     ]
     if SANDBOX in (rollout_config.tools or ()):
         cpu_groups.append(DeviceGroup(name=ENV_GROUP, ranks=rollout_config.sandbox_num_workers, device_type="CPU"))
-    # An inference engine pins NCCL_CUMEM_ENABLE inside the actor process it starts in (sglang writes
-    # 0 unless the variable is already set), while the trainer keeps NCCL's default of 1. A checkpoint
-    # communicator spans both processes, and a cuMem / legacy-IPC mismatch leaves the broadcast source
-    # waiting forever for a shareable fd that the peer never sends. Every actor inherits the driver's
-    # environment, so pinning it here makes the two halves agree; an explicit user value still wins.
+    # Pin NCCL_CUMEM_ENABLE so trainer and sampler agree: a cuMem/legacy-IPC mismatch leaves a
+    # checkpoint broadcast waiting forever for a shareable fd; an explicit user value wins.
     os.environ.setdefault("NCCL_CUMEM_ENABLE", "0")
     twinkle.initialize(
         mode="ray",
@@ -1827,15 +1691,9 @@ def build_rl_sampler(
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
-    The planned layout (estimate/adaptive) sizes the replica pool and stamps the elastic instance id;
-    the static shape reads the rollout_config replica knobs (estimate's apply_plan already rewrote
-    them, so the two agree). Colocate pins the sleep/save knob the borrow-and-return loop needs.
-    Under ``distributed_config.mode='remote'`` the sampler is the client ROLLOUT face instead: an
-    HTTPSampler over the server's served engine, so no engine args or replicas are built locally.
-    The same dev TemplateSpec the model's processor was set with rebuilds the server-side
-    template; the HTTPSampler wraps the served handle in the exact ``sample`` face
-    MultiTurnRollout drives (the complete Trajectory and media in, twinkle SampleResponse out), so single-
-    and multi-turn rollouts stay mode-blind.
+    Colocate pins the sleep/save knob. Under mode='remote' the sampler is an HTTPSampler over the
+    server's served engine (no local engine args or replicas); the dev TemplateSpec rebuilds the
+    server-side template.
     """
     if distributed_config is not None and distributed_config.mode == "remote":
         if rollout_config.rollout_sampler != "vllm":
@@ -1856,9 +1714,8 @@ def build_rl_sampler(
         sampler = ClientSampler(model_config.model)
         spec = build_template_spec(template_config, model_config)
         sampler.set_template("SwiftTemplate", template_spec=spec)
-        # The rollout drives the served engine through the HTTPSampler: it carries the episode's
-        # complete Trajectory, stamps the synced adapter per call, and returns the twinkle
-        # SampleResponse the rollout's type guards require (the bare handle speaks protocol models).
+        # The HTTPSampler carries the episode's complete Trajectory, stamps the synced adapter per
+        # call, and returns the twinkle SampleResponse the rollout's type guards require.
         return HTTPSampler(sampler, template)
     from twinkle import DeviceMesh
 
@@ -1867,13 +1724,11 @@ def build_rl_sampler(
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
     if backend == "vllm":
-        # RL implements DP with independently dispatched sampler actors. Each actor owns
-        # only one TP x PP replica; forwarding the outer DP size would make every vLLM
-        # engine launch that many replicas again, outside its assigned device range.
+        # RL implements DP with independently dispatched sampler actors; forwarding the outer DP
+        # size would make every vLLM engine launch that many replicas again outside its device range.
         sampler_engine_args["data_parallel_size"] = 1
-        # Every RL weight sync lands through twinkle's vLLM worker extension. Install the
-        # quant-aware subclass so an FP8 / MXFP4 engine can absorb the trainer's BF16 stream;
-        # it is a pass-through when the engine is not quantized. An explicit engine arg wins.
+        # Install the quant-aware worker extension so an FP8/MXFP4 engine can absorb the trainer's
+        # BF16 stream (pass-through when unquantized); an explicit engine arg wins.
         from twinkle.sampler.vllm_sampler.quant_sync import QUANT_SYNC_WORKER_EXTENSION
 
         sampler_engine_args.setdefault("worker_extension_cls", QUANT_SYNC_WORKER_EXTENSION)
@@ -1882,10 +1737,8 @@ def build_rl_sampler(
     if enable_sampling_replay:
         sampler_engine_args["enable_sampling_replay"] = True
     if rollout_config.weight_sync_backend == "delta_sharded":
-        # The delta lane needs its engine-side registration in place before the sampler starts:
-        # vLLM builds a weight-transfer engine per worker from weight_transfer_config, and SGLang
-        # resolves the delta loader (registered in custom_weight_loader) by per-request
-        # load_format. The KV-release lane additionally needs the sleep/memory-saver knob on.
+        # The delta lane needs engine-side registration before the sampler starts (vLLM weight-
+        # transfer engine / SGLang delta loader); the KV-release lane needs the sleep knob on.
         if backend == "vllm":
             from twinkle import Platform
 
@@ -1937,13 +1790,11 @@ def resolve_reward_scorers(
     worker_group: Optional[str] = None,
     quantize_config: Optional["QuantizeConfig"] = None,
 ) -> Tuple[List[Any], List[str]]:
-    """One reward channel -> ``(scorer workers, metric names)``, one worker per ``--<channel>`` entry, in order.
+    """One reward channel -> ``(scorer workers, metric names)``, one worker per ``--<channel>`` entry.
 
-    ``channel`` is 'orm' or 'prm': the merged ``--<channel>`` list resolves through
-    ``resolve_channel``; each rule becomes a ``FunctionWorker`` and each reward MODEL goes through
-    ``build_reward_model`` onto its own group (``reward_<i>`` / ``prm_<i>`` -- the SAME names the
-    recipe's group plan allocated). Every worker sits on ``worker_group``. A PRM model must resolve
-    SCALAR (online RL places only a seq_cls/reranker frozen PRM today).
+    Rules become ``FunctionWorker``s; reward MODELs go through ``build_reward_model`` onto their
+    own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated). A PRM model
+    must resolve SCALAR.
     """
     from twinkle.reward import FunctionWorker
 
@@ -1966,9 +1817,8 @@ def resolve_reward_scorers(
         backend=backend,
     )
     funcs, names = get_reward_funcs(plan.rules, reward_config)
-    # instance_id per entry: ray names a worker after its construction call site, so every handle
-    # built by this one comprehension would otherwise get the same actor name and the second
-    # --orm entry would fail to start with ActorAlreadyExistsError.
+    # instance_id per entry: ray names a worker after its call site, so one comprehension would
+    # give every handle the same actor name (ActorAlreadyExistsError).
     scorers = [
         FunctionWorker(func, remote_group=worker_group, instance_id=f"{channel}{index}")
         for index, func in enumerate(funcs)
@@ -2022,10 +1872,8 @@ def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[
 def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
     """The online-RL prompt rows as the loaded dataset (arrow-backed), never a Python list.
 
-    The resource estimator samples prompt lengths from it by index and the prompt dataloader
-    (:func:`swift.dev.builder.build_prompt_dataloader`) reads each row when it is drawn, so a
-    dataset of any size costs no heap; ``load_prompt_only_rows`` refuses ``streaming=True`` (a stream has no
-    row count for the batch geometry or the resume position).
+    The estimator and dataloader read rows by index, so any dataset size costs no heap;
+    ``streaming=True`` is refused (no row count for the batch geometry or the resume position).
     """
     from swift.dev.builder import load_prompt_only_rows
 
@@ -2040,14 +1888,9 @@ def prompt_rows_from_dataset(
 ) -> Tuple[Any, List[List[dict]], List[Dict[str, Any]]]:
     """The loaded prompt rows with their prompt message views and non-message columns.
 
-    Returns ``(rows, prompts, extras)``: ``rows`` is the loaded dataset (see :func:`load_prompt_rows`),
-    ``prompts`` the message lists with any trailing assistant turn stripped, ``extras`` everything
-    else (solution/target/teacher_prompt/...) keyed per prompt. ``prompts`` / ``extras`` ARE Python
-    lists, one entry per row -- for a UI that indexes them; a training loop reads ``rows`` through a
-    dataloader instead.
-
-    ``system`` (``TemplateConfig.system``) is written into the messages of ``prompts``, so a prompt
-    carries its system turn itself whichever sampler or template encodes it.
+    Returns ``(rows, prompts, extras)``: ``prompts`` are message lists with any trailing assistant
+    turn stripped, ``extras`` everything else per prompt (Python lists, for a UI that indexes
+    them). ``system`` is written into the prompt messages.
     """
     rows = load_prompt_rows(dataset_config)
     prompts: List[List[dict]] = []
@@ -2092,10 +1935,8 @@ def initialize_supervised_twinkle(
 ) -> None:
     """Initialize twinkle for EVERY offline backend -- required for a DeviceMesh to reach the model.
 
-    mode='ray' builds the 'model' DeviceGroup the workers hold (build_model targets it with
-    remote_group='model'); everything else initializes 'local'. ``auxiliary_groups`` is one
-    ``(name, world_size)`` per FULL-PARAMETER frozen auxiliary (the RLHF family's reference):
-    a disjoint group appended after the 'model' ranks. The seed bundle re-seeds every ray worker.
+    mode='ray' builds the 'model' DeviceGroup; everything else initializes 'local'.
+    ``auxiliary_groups`` appends one disjoint group per full-parameter frozen auxiliary.
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -2246,10 +2087,8 @@ def resolve_step_intervals(
 def plan_supervised_steps(recipe: str, train_config: "TrainConfig", dataloader: Any) -> int:
     """The optimizer-step budget, with the zero-step fail-fast.
 
-    ``N <= ga`` micro-batches yield 0 optimizer steps (the GA gate lags one step, so a dataset that
-    never fills a full lagged window would run forward/backward but NEVER update the model); rather
-    than silently run a no-op training, fail with an actionable message. Runs BEFORE build_model so
-    we fail before loading heavy weights.
+    A dataloader too small for GA yields 0 optimizer steps; fail with an actionable message
+    BEFORE build_model rather than silently run a no-op training.
     """
 
     if train_config.max_steps and train_config.max_steps > 0:
@@ -2283,10 +2122,8 @@ def build_generative_eval(
 ) -> Optional[GenerativeEval]:
     """Build the resident generative-eval sampler and its inputs; None when the run scores val-loss.
 
-    Per ``TrainConfig.eval_sampler_backend``: 'transformers' (default) wraps the live training module
-    (no second weight copy, no sync); 'vllm'/'sglang' place a co-resident engine in the trainer's
-    'model' DeviceGroup and weight-sync it through a CheckpointEngineManager (ray mode only --
-    validate refuses it otherwise), with the colocate hand-over bracketing each eval run.
+    'transformers' wraps the live training module; 'vllm'/'sglang' place a co-resident engine in
+    the 'model' DeviceGroup, weight-synced through a CheckpointEngineManager (ray mode only).
     """
     if not train_config.predict_with_generate:
         return None
@@ -2338,9 +2175,8 @@ def build_generative_eval(
         device_mesh=build_dp_mesh(distributed_config, template_config.sequence_parallel_size),
         remote_group="model",
     )
-    # Eval has no RolloutConfig. Sleep at level 1 so the trainer still gets the device back; the
-    # manager's colocate sync wakes the weights, pushes them, offloads the trainer and wakes the KV
-    # cache (the RL rollout's own sequence, so it cannot drift).
+    # Eval has no RolloutConfig; sleep level 1 gives the device back, and the manager's colocate
+    # sync follows the RL rollout's own wake/push/offload sequence.
     manager = CheckpointEngineManager(
         model=model,
         sampler=sampler,
@@ -2365,20 +2201,14 @@ def build_generative_eval(
     )
 
 
-# The absorbed training infrastructure: the loop cadence helpers, the tracker and the
-# single-teacher resolver (was recipe/common).
+# Loop cadence helpers, the tracker and the single-teacher resolver.
 
 
 def filter_perf_actors(candidates: Dict[str, Any]) -> Dict[str, Any]:
     """Keep only the genuine ``@remote_class`` actors from a ``label -> object`` candidate map.
 
-    A dev assembly / loop owns a mix of remote actors and plain in-process objects (a local dataloader, the
-    template). ``twinkle.infra`` injects the ``perf_on`` control handle onto every ``@remote_class`` and only
-    those, so ``hasattr(handle, 'perf_on')`` is exactly the "is a profileable actor" test -- and
-    ``Perf.initialize`` must be handed only actors. Nothing is lost by dropping a plain object: under local
-    mode its ``@timed`` spans still land in the one shared driver recorder (labelled ``driver``), and under Ray
-    only the actors that own worker ranks have per-rank timings to dump. ``None`` candidates are dropped too, so
-    a caller can list every object it might have built without guarding each one.
+    ``twinkle.infra`` injects ``perf_on`` onto every ``@remote_class`` and only those, so
+    ``hasattr(handle, 'perf_on')`` is the profileable-actor test; None candidates are dropped too.
     """
     return {label: handle for label, handle in candidates.items() if handle is not None and hasattr(handle, "perf_on")}
 
@@ -2386,17 +2216,9 @@ def filter_perf_actors(candidates: Dict[str, Any]) -> Dict[str, Any]:
 def flatten_evalscope_report(summary: Any) -> Dict[str, float]:
     """Flatten EvalScope report rows into a ``{metric_name: score}`` dict.
 
-    ``summarize`` returns one report dict per benchmark (an ``evalscope.report.Report`` dump): its
-    overall score is keyed by the benchmark ``name``, and each entry in ``metrics`` contributes its
-    own name/score. ``metric_for_best_model`` on the generative path names one of these keys, so
-    best-model tracking and ``on_evaluate`` read a flat mapping rather than the nested report.
-
-    Rows are read back through ``Report.from_dict`` -- evalscope's single read path -- because the
-    serialized shape is schema-versioned: report v2 (evalscope >= 1.11) stores ``metrics`` with
-    ``identity`` plus a ``primary_metric_identity`` instead of the v1 convenience ``score``/``name``
-    keys, and the model's compat properties (``Report.score``, ``Metric.name``) resolve both shapes.
-    Hand-picking the v1 keys off a v2 dump silently yielded an EMPTY mapping, leaving best-model
-    tracking blind on every Native eval.
+    Rows are read through ``Report.from_dict`` because the serialized shape is schema-versioned
+    (v2 stores identities instead of v1's score/name keys); hand-picking v1 keys would yield an
+    empty mapping on v2 dumps.
     """
     from evalscope.report.report import Report
 
@@ -2427,23 +2249,11 @@ def evaluate_loss(
 ) -> Optional[dict]:
     """Val-loss eval: the normalized per-token loss over eval_dataloader (None if there is none).
 
-    Mirrors the train metric path on the eval side: each val batch runs ``forward_only`` (no grad)
-    then ``calculate_loss`` (fills this batch's loss); a final ``calculate_metric(False)`` aggregates
-    and resets. Megatron already produced the loss inside forward_only -- its ``calculate_loss``
-    is a no-op returning inf; the metric state is already populated.
-
-    ``eval_group_size`` batches N dataloader batches into one forward call (1 = the historic
-    one-batch-per-call). N > 1 serves Megatron's VPP scheduler, which rejects a forward whose
-    micro-batch count is below PP or not a multiple of it (each dataloader batch is one
-    micro-batch here); training groups by GA, so GA is the batch count the schedule already
-    proved schedulable. A trailing partial group cannot satisfy that floor and is dropped:
-    eval is a sampled estimate, and padding would double-count the padded rows in the
-    per-token loss.
-
-    ``micro_batch_size=None`` submits each eval batch as one whole forward -- required for
-    tasks the forward-only micro-batcher cannot split at sample level (record-level labels,
-    one-record-to-many-sequence expansions) and for packed eval rows (the task set lives in
-    ``supervised.py``'s ``_WHOLE_BATCH_EVAL_TASKS``).
+    Each val batch runs ``forward_only`` then ``calculate_loss``; a final
+    ``calculate_metric(False)`` aggregates and resets. ``eval_group_size`` batches N dataloader
+    batches per forward for Megatron's VPP scheduler (a trailing partial group is dropped).
+    ``micro_batch_size=None`` submits each batch as one whole forward (record-level tasks and
+    packed eval rows).
     """
     if eval_dataloader is None:
         return None
@@ -2455,19 +2265,8 @@ def evaluate_loss(
     def _forward(chunk: list) -> None:
         kwargs = micro_step_kwargs(chunk, micro_batch_size=micro_batch_size)
         model.forward_only(**kwargs)
-        # Transformers computes the loss here from the recorded forward; Megatron reports
-        # the loss its fused forward already produced. The return value is unused either way.
-        # The loss INPUTS ride in the call kwargs, not in the recorded inputs/outputs: an offline
-        # preference batch carries ref_logps (and KTO label/z_kl) alongside `inputs`.
-        # forward_backward hands its own **kwargs to both forward and calculate_loss, so eval must
-        # hand over the same ones -- calling calculate_loss() bare dropped ref_logps and every
-        # offline DPO eval raised "DPO requires ref_logps unless reference_free=True".
-        # What must NOT ride along is the forward's own shaping/planning: `task` selects the readout
-        # and `micro_batch_size` plans the split (both added by sft's `_supervised_micro_kwargs`).
-        # No loss consumes either -- locally they were passed through and ignored -- but the remote
-        # calculate_loss body is an AdapterRequest, which declares neither and has no passthrough,
-        # so mirroring them made every remote seq_cls/reranker eval raise
-        # "AdapterRequest has no field 'task'/'micro_batch_size'".
+        # Loss INPUTS (ref_logps, KTO label/z_kl) must ride calculate_loss, but the forward's own
+        # 'task'/'micro_batch_size' must NOT: the remote AdapterRequest declares neither.
         model.calculate_loss(
             **{k: v for k, v in kwargs.items() if k not in ("inputs", "task", "micro_batch_size")})
 
@@ -2498,10 +2297,8 @@ def evaluate_loss(
         if key.startswith("loss_"):
             result[f"eval_{key}"] = float(value)
         elif key != "loss":
-            # Non-loss metrics (decision's acc/record_acc/ece, or a task head's own component)
-            # pass through under an eval_ prefix. Values that are already numeric stay numeric so
-            # best-model tracking can compare them; formatted strings ('0.9000', '-') ride along
-            # verbatim -- forcing them through float() would crash the eval loop.
+            # Non-loss metrics pass through under an eval_ prefix; numeric values stay numeric for
+            # best-model tracking, formatted strings ride verbatim (float() would crash).
             try:
                 result[f"eval_{key}"] = float(value)
             except (TypeError, ValueError):
@@ -2516,10 +2313,8 @@ def evaluate_loss(
 def evaluate_generate(generative: Optional[GenerativeEval], *, global_step: int) -> Optional[dict]:
     """Generative eval: run an EvalScope benchmark over the resident sampler (None if unwired).
 
-    Only rank 0 drives EvalScope (a single process owns the report files); the other ranks wait at a
-    barrier so the next training step stays collective-safe. ``enter``/``exit`` bracket the run with
-    the weight-sync + memory schedule for a co-resident vllm/sglang engine; they run on every rank
-    (under ray the driver drives the remote workers, under torchrun they are collective).
+    Only rank 0 drives EvalScope; the other ranks wait at a barrier. ``enter``/``exit`` bracket
+    the run with the weight-sync + memory schedule on every rank.
     """
     if generative is None:
         return None
@@ -2614,15 +2409,8 @@ def load_best_model(
 def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int) -> int:
     """Optimizer-update count for a given number of micro-batches under twinkle GA.
 
-    twinkle's do_grad_sync fires at cur_step = ga, 2*ga, ... (every COMPLETE accumulation window;
-    the one-micro-step lag was removed in twinkle ad08e5b1, #361 "synchronize gradients on completed
-    accumulation steps"), so over N micro-batches the number of optimizer steps is floor(N/ga).
-    Used to size the LR scheduler's num_training_steps so it matches the actual number of steps taken.
-
-    No production caller today: every recipe runs ga=1 and sizes the scheduler horizon via
-    plan_supervised_steps / the rollout step budget instead. The contract only bites at
-    MODEL-LEVEL ga>1, and this function stays as that contract's oracle (the alignment tests
-    pin configure_optimizer's num_training_steps against it).
+    twinkle syncs gradients at every COMPLETE accumulation window, so the count is floor(N/ga).
+    No production caller today; the alignment tests pin configure_optimizer's horizon against it.
     """
     ga = max(1, gradient_accumulation_steps)
     return num_micro_batches // ga
@@ -2631,16 +2419,8 @@ def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int
 def backend_owns_gradient_accumulation(model) -> bool:
     """True when the backend's ``forward_backward`` internalizes gradient accumulation.
 
-    The webui train_step component forks on exactly this axis: most backends (transformers) leave
-    the micro-batch schedule to the caller -- one micro-batch per ``forward_backward``, the
-    optimizer stepped every ga-th call -- while a backend that owns its own schedule needs the
-    caller to instead group the ga batches and call ``forward_backward`` once per optimizer step;
-    in dev that is Megatron, whose 1F1B pipeline derives GA from the length of the micro-batch
-    LIST it is handed. A future such backend (e.g. torchtitan/veomni running pipeline parallelism)
-    is recognized HERE, so the dispatch stays a two-way fork on this capability rather than
-    growing a branch per backend name. (The recipe loops moved this fork down into twinkle with
-    the micro-batch rework; this copy serves the webui component, which still schedules
-    driver-side -- see webui/components/training.py.)
+    Most backends leave the micro-batch schedule to the caller; Megatron derives GA from the
+    length of the micro-batch LIST it is handed. The webui train_step component forks on this.
     """
     try:
         from twinkle.model.megatron import MegatronModel
@@ -2652,12 +2432,8 @@ def backend_owns_gradient_accumulation(model) -> bool:
 def is_grad_sync_boundary(micro_step: int, gradient_accumulation_steps: int) -> bool:
     """Whether ``micro_step`` is an optimizer-update boundary, computed driver-side.
 
-    Replicates twinkle's ``OptimizerGroup.do_grad_sync`` (a pure function of ``cur_step`` and the
-    accumulation size: boundary when ga==1, else at every complete window cur_step = ga, 2ga, ...;
-    the one-micro-step lag was removed in twinkle ad08e5b1) using the caller's own ``micro_step``
-    as ``cur_step``. Module-level because the optimizer group lives on the WORKERS: under Ray the
-    driver-side model is a proxy with no such attribute, so the webui component's loop must derive
-    the boundary here instead of reaching into the proxy.
+    Replicates twinkle's ``OptimizerGroup.do_grad_sync`` (boundary when ga==1, else every complete
+    window); module-level because under Ray the driver-side model is a proxy with no optimizer.
     """
     ga = gradient_accumulation_steps
     return ga == 1 or (micro_step > 0 and micro_step % ga == 0)
@@ -2684,11 +2460,9 @@ def collect_manual_gc(enabled: bool, interval: int, step: int) -> None:
 
 
 def collect_empty_cache(model: "TrainableModel", interval: Optional[int], step: int) -> None:
-    """Release the device caching allocator every ``interval`` optimizer steps (torch_empty_cache_steps).
+    """Release the device caching allocator every ``interval`` optimizer steps.
 
-    A remote model call, not a driver-local ``torch.cuda.empty_cache()``: under Ray the loop runs on the
-    driver while the tensors live on the workers, so the release has to be dispatched to them (the model
-    method is ``dispatch='all'``). None/0 disables it.
+    A remote model call (dispatch='all'): under Ray the tensors live on the workers. None/0 disables.
     """
     if interval and step % interval == 0:
         model.empty_cache()
@@ -2731,9 +2505,8 @@ def save_training_checkpoint(
     model.save(name, output_dir=output_dir, save_optimizer=not no_save_optim, **kwargs)
     ckpt_dir = os.path.join(output_dir, name)
     if requantize_source is not None:
-        # A full-parameter BF16 export of a packed source is not loadable by the packed
-        # rollout engine (DeepSeek-V4's FlashMLA o_proj reads FP8 weight_scale_inv).
-        # Restore the source's packed format in place, using the trained weights.
+        # A full-parameter BF16 export of a packed source is not loadable by the packed rollout
+        # engine; restore the source's packed format in place with the trained weights.
         from twinkle.sampler.vllm_sampler.quant_sync.requantize import requantize_checkpoint
 
         requantize_checkpoint(ckpt_dir, requantize_source)
@@ -2749,11 +2522,8 @@ _SECRET_FIELDS = {"swanlab_token", "swanlab_secret", "swanlab_webhook_url"}
 def _coerce_scalar(value: Any) -> Optional[float]:
     """Coerce one metric value to a finite number for scalar logging, or None when it is not numeric.
 
-    twinkle.metric components format many of their outputs as fixed-precision strings -- LossMetric's
-    ``loss``/``grad_norm``, DPOMetric's ``rewards/*`` and ``logps/*``, EmbeddingMetric's ``pos_sim`` -- so a
-    plain ``isinstance(value, (int, float))`` filter would drop every one of them from the scalar backends.
-    This reuses twinkle's own numeric parser (it already handles int/float/numeric-string/``tensor(...)``)
-    and strips a trailing ``%`` so DPOMetric's ``rewards/accuracies`` (``'85.0%'``) logs as ``85.0``.
+    Reuses twinkle's numeric parser (int/float/numeric-string/``tensor(...)``) and strips a
+    trailing ``%`` so ``'85.0%'`` logs as ``85.0``.
     """
     from twinkle.metric.reporting import _finite_number
 
@@ -2768,15 +2538,8 @@ def _coerce_scalar(value: Any) -> Optional[float]:
 def normalize_metric_values(metrics: Dict[str, Any]) -> Dict[str, Any]:
     """Coerce display strings to numbers, keeping genuinely textual values.
 
-    A recipe's extra metrics are a mixed dict: PPO's critic objective arrives as LossMetric's display
-    string ``'0.89551'`` beside genuinely textual telemetry such as ``speed='0.36 iters/s'``, and a
-    component's own dict carries the same mix -- ``TrainMetric`` formats both ``total time elapse`` and
-    ``speed`` as strings. Dropping the non-numeric half would silently lose that telemetry, so anything
-    that is not a pure number passes through untouched; the reporter files it under
-    ``attributes.non_numeric_values`` instead of the numeric table. Without this the persisted
-    ``metrics.jsonl`` carries the SAME conceptual quantity as a float under one key (the policy's
-    ``loss``, re-pinned by the loop) and as a string under another (``value_loss``), which breaks any
-    consumer that reads the file as a numeric table.
+    Dropping the non-numeric half would lose telemetry (e.g. TrainMetric's speed); the reporter
+    files non-numeric values under ``attributes.non_numeric_values`` instead of the numeric table.
     """
     result: Dict[str, Any] = {}
     for key, value in metrics.items():
@@ -2786,7 +2549,7 @@ def normalize_metric_values(metrics: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _raw_metric_value(value: Any) -> Any:
-    """Adapt legacy percentages; leave all other normalization to Twinkle."""
+    """Adapt percentage strings; leave all other normalization to Twinkle."""
     if isinstance(value, str) and value.strip().endswith("%"):
         number = _coerce_scalar(value)
         if number is not None:
@@ -2858,27 +2621,16 @@ class RunTracker:
     ) -> Dict[str, Any]:
         """Filter and write one metric record; returns the record actually emitted.
 
-        ``persist=False`` fans the record out to the console and the tensorboard/wandb/swanlab writers
-        without writing it to the metric reporter again. The epoch-end call needs exactly that: with
-        ``logging_strategy='epoch'`` it is the only point where ``should_log`` is true, so it is what
-        emits the epoch-boundary line, but the observation it carries was already persisted by the step
-        that produced it. Persisting it a second time wrote a byte-identical duplicate at the final
-        optimizer step of every run, which made that step's interval ambiguous and so made segmented
-        timing unjudgeable from the persisted metrics.
-
-        Declaring the re-emission at the call site is what makes this safe: no deduplication key is
-        needed, and none would work. Two train observations at the same ``optimizer_step`` (a
-        re-emission and a genuinely new one) are indistinguishable by step, and comparing values would
-        be worse still: two steps whose metrics happen to be equal are a legitimate outcome, not a
-        duplicate. Evaluation observations carry ``stage='evaluation'`` so they never masquerade as
-        train records in the persisted stream.
+        ``persist=False`` fans the record out to the console and writers without writing it to
+        the metric reporter again (the epoch-end re-emission was already persisted by its
+        producing step). Evaluation observations carry ``stage='evaluation'``.
         """
         filtered = self._filter_metrics(metrics)
         if self._metric_reporter is not None and persist:
             from twinkle.metric import MetricRecord
 
-            # Twinkle normalizes scalars and preserves other raw observations in
-            # attributes. Only percentage strings need Swift's legacy conversion.
+            # Twinkle normalizes scalars and preserves other raw observations in attributes; only
+            # percentage strings need Swift's conversion.
             raw = {key: _raw_metric_value(value) for key, value in metrics.items()}
             self.record(
                 MetricRecord(stage=stage, optimizer_step=step, values=raw, attributes={"step_unit": "optimizer_update"})
@@ -3053,10 +2805,8 @@ def _register_swanlab_notification(swanlab: Any, config: "LoggingConfig") -> Non
 def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optional[str]:
     """Resolve the one teacher id a single-teacher algorithm distils from, or ``None`` for no teacher.
 
-    ``RLConfig.teacher_model`` is a list (shared with MOPD, which distils from K teachers); GKD/OPSD and
-    GRPO's RLSD/SDAR take exactly one. ``None``/empty passes through so the caller applies its own
-    no-teacher semantics (self-distillation, or its own error); more than one is rejected here rather than
-    silently training on the first and ignoring the rest.
+    ``None``/empty passes through to the caller's own no-teacher semantics; more than one entry
+    is rejected rather than silently training on the first.
     """
     if not teacher_model:
         return None
@@ -3072,9 +2822,8 @@ def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optio
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
     """Flush asynchronous writes before the optional synchronous final checkpoint."""
     if enabled:
-        # The final save is synchronous, and its args.json must land after every earlier
-        # checkpoint's background write finished. The remote handle has no background writer
-        # (each client save blocks to the terminal state), so the wait is a no-op there.
+        # The final save is synchronous and its args.json must land after every background write;
+        # the remote handle has no background writer, so the wait is a no-op there.
         wait_async = getattr(model, "wait_async_saves", None)
         if callable(wait_async):
             wait_async()
@@ -3085,10 +2834,8 @@ def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool
 class Checkpointer:
     """One run's checkpoint writes for a hand-written loop.
 
-    Binds the save knobs, the model and the ``StepState`` once, so the loop only hands ``ckpts.save``
-    to :meth:`StepState.end_step` and never re-derives them. The data position saved with every
-    checkpoint comes from ``component_states`` when given (the online family), else from the
-    dataloader's own state (the offline family).
+    Binds the save knobs, model and ``StepState`` once; the data position comes from
+    ``component_states`` when given (online), else the dataloader's own state (offline).
     """
 
     def __init__(

@@ -19,10 +19,8 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: Grace period (seconds) between SIGTERM and a forced SIGKILL when stopping a deploy subprocess.
-#: Must cover the launcher's full graceful teardown (controller/engine release + blocking
-#: ``serve.delete`` of every owned app + ``serve.shutdown`` of the HTTP listener); see the
-#: ``run_deploy_process`` finally block. A reverse control can restore the pre-fix value (10s).
+#: Grace period (seconds) between SIGTERM and a forced SIGKILL; must cover the launcher's full
+#: graceful teardown (see the ``run_deploy_process`` finally block).
 _DEPLOY_TEARDOWN_GRACE_S = 120.0
 
 
@@ -40,15 +38,10 @@ def run_deploy(
 ) -> None:
     """Serve the model until interrupted, by launching twinkle-server on Ray Serve.
 
-    ``template_config`` resolves to a serializable template spec (the sampler runs inside a Ray
-    actor): the dev ``TemplateSpec`` plus the ``SwiftTemplate`` name, so the served sampler encodes with
-    the same dev Template the training side builds -- which needs ``register`` to run in every worker,
-    hence the swift worker-startup hook is published here, before Ray comes up. ``generation_config`` is
-    accepted for parity with ``run_infer`` but its sampling defaults are NOT applied server-side -- a
-    warning names any that were set. Blocks until SIGINT/SIGTERM; twinkle's launcher installs the
-    handlers and calls serve.shutdown(). With ``deploy_config.detach`` the driver returns once the
-    applications are RUNNING and the deployment keeps living on the Ray cluster; deployments of
-    different model names coexist behind one shared gateway (the registry widens per deployment).
+    The swift worker-startup hook is published before Ray comes up so every worker can resolve
+    the ``SwiftTemplate`` spec. ``generation_config`` defaults are NOT applied server-side (a
+    warning names any that were set). With ``deploy_config.detach`` the driver returns once the
+    applications are RUNNING; different model names coexist behind one shared gateway.
     """
     from swift.dev.builder.server_plugin import WORKER_SETUP_HOOK
     from swift.dev.utils.plugin import publish_worker_setup_hook
@@ -73,9 +66,8 @@ def run_deploy(
         )
 
     public_name = _public_name(deploy_config, model_config)
-    # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches.
-    # mode no longer implies 'auto' -- it is the default now, and a plain deploy must still be able
-    # to start its own cluster.
+    # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches;
+    # mode does not imply 'auto'.
     ensure_ray_cluster(
         namespace=deploy_config.ray_namespace, address=deploy_config.ray_address, persistent=deploy_config.detach
     )
@@ -137,20 +129,11 @@ def build_server_config(
 ) -> Any:
     """dev Configs -> a twinkle-server ``ServerConfig`` (gateway + sampler [+ data plane]).
 
-    Separate from :func:`run_deploy` so the assembled config can be inspected, dumped to YAML, or
-    handed to ``launch_server`` by a caller that manages Ray itself. The gateway is mounted at
-    ``route_prefix`` and the sampler at ``{route_prefix}/sampler/{public_name}`` -- twinkle's proxy
-    rebuilds that exact path from the request's model, so the two must agree.
-
-    The sampler pins ``SwiftTemplate`` + a dev ``TemplateSpec``, a name that only resolves once
-    ``swift.dev.builder.server_plugin.register`` has run in the worker: a caller that launches this
-    config itself must publish ``WORKER_SETUP_HOOK`` (``publish_worker_setup_hook``) or set
-    ``TWINKLE_WORKER_SETUP_HOOK`` in the app's ``runtime_env.env_vars`` before the workers start.
-
-    ``gateway_supported_models`` overrides the gateway registry (defaults to this deployment's
-    own name); coexisting deployments pass the union with every live sampler's name.
-    ``skip_apps`` drops application names from the assembled config -- callers use it to leave
-    an already-running shared app (e.g. the data-plane) untouched.
+    Gateway mounts at ``route_prefix``, sampler at ``{route_prefix}/sampler/{public_name}`` --
+    the proxy rebuilds that path from the request's model, so the two must agree. A caller
+    launching this config itself must publish ``WORKER_SETUP_HOOK`` (or set
+    ``TWINKLE_WORKER_SETUP_HOOK``) before the workers start. ``gateway_supported_models``
+    overrides the gateway registry; ``skip_apps`` leaves already-running shared apps untouched.
     """
     from twinkle_server.config import (
         ApplicationSpec,
@@ -197,9 +180,8 @@ def build_server_config(
     supported_models: List[Any] = list(gateway_supported_models or [public_name])
     if conflicting_names := adapter_mapping.keys() & supported_models:
         raise ValueError(f"Adapter names conflict with base models: {', '.join(sorted(conflicting_names))}")
-    # Adapter names join the registry as dict entries carrying base_model (str entries stay
-    # plain base models) -- GatewayServer._normalize_models accepts both shapes, and
-    # the gateway routes an adapter's name to this deployment's sampler through it.
+    # Adapter names join the registry as dict entries carrying base_model; the gateway routes an
+    # adapter's name to this deployment's sampler through it.
     supported_models += [{"model_name": name, "base_model": public_name} for name in adapter_mapping]
     skip = set(skip_apps or ())
     applications: List[Any] = []
@@ -230,8 +212,7 @@ def build_server_config(
                 sampler_type=sampler_type,
                 engine_args=sampler_engine_args or None,
                 # The sampler router shares the gateway's proxy port: give it the SAME credential,
-                # or a caller could bypass --api_key by posting to {route_prefix}/sampler/{name}
-                # directly (twinkle's token middleware accepts every token as tenant identity).
+                # or a caller could bypass --api_key by posting to the sampler route directly.
                 api_key=deploy_config.api_key,
                 data_plane_url=data_plane_url,
                 template=template_spec,
@@ -338,9 +319,7 @@ def _server_config_with(gateway_spec: Any, deploy_config: DeployConfig) -> Any:
 def _url_scheme(deploy_config: DeployConfig) -> str:
     """``https`` when TLS is configured, else ``http`` -- the one place the scheme is decided.
 
-    Every URL this module builds for the running server (the data-plane dial target, the readiness
-    probe, the base URL yielded to callers) must agree with how Ray Serve's proxy was started, which
-    ``HttpOptions`` drives off ``ssl_certfile``.
+    Every URL built for the running server must agree with how Ray Serve's proxy was started.
     """
     return "https" if deploy_config.ssl_certfile else "http"
 
@@ -373,8 +352,8 @@ def _validate(deploy_config: DeployConfig, quantize_config: Optional[QuantizeCon
 def _warn_unapplied_generation_defaults(generation_config: Optional[GenerationConfig]) -> None:
     """Name any server-side generation defaults that the twinkle-server path does not inject.
 
-    The gateway translates each request's own sampling knobs, so a ``GenerationConfig`` default set
-    here would be silently ignored; warning (only when something was set) keeps that visible.
+    The gateway translates each request's own sampling knobs, so GenerationConfig defaults set
+    here would be silently ignored.
     """
     if generation_config is None:
         return
@@ -414,11 +393,9 @@ def _sampler_engine_args(
     *,
     model_config: Optional[ModelConfig] = None,
 ) -> Dict[str, Any]:
-    """The engine args for the server sampler: the caller's, plus max_logprobs, LoRA sizing,
-    the family loader's ``trust_remote_code`` (same rule as the in-process sampler: sglang defaults
-    it to False, which breaks a remote-code family such as PaddleOCR-VL) and, on the transformers
-    backend, the family ``model_loader`` import spec so the served engine builds the same model
-    class the pinned template encodes for."""
+    """Engine args for the server sampler: the caller's, plus max_logprobs, LoRA sizing, the
+    family loader's ``trust_remote_code``, and (transformers backend) the family ``model_loader``
+    import spec so the served engine builds the model class the pinned template encodes for."""
     resolved = dict(engine_args or {})
     # max_logprobs is a vLLM engine-startup flag (sglang has no equivalent -- its logprobs are
     # per-request), so vllm-only; LoRA sizing uses the same helper the in-process sampler uses.
@@ -433,13 +410,8 @@ def _sampler_engine_args(
         if loader is not None:
             resolved.setdefault("trust_remote_code", loader.trust_remote_code)
             if backend in ("pt", "transformers") and "model_cls" not in resolved:
-                # Same rule as the in-process build_sampler: the served TransformersEngine must
-                # replay the family loader's construction, or it falls back to AutoModelForCausalLM
-                # while the pinned SwiftTemplate is the family's (e.g. qwen3_5, which emits
-                # mm_token_type_ids) -- generate then rejects those kwargs with a 500, and a LoRA
-                # trained on the family layout (model.language_model.*) finds no target modules.
-                # A class name survives Ray/JSON; vllm/sglang load by config architectures and
-                # never read this key.
+                # The served TransformersEngine must replay the family loader's construction, or
+                # it falls back to AutoModelForCausalLM while the pinned SwiftTemplate is the family's.
                 cls = type(loader)
                 resolved.setdefault("model_loader", f"{cls.__module__}:{cls.__name__}")
     return resolved
@@ -448,16 +420,9 @@ def _sampler_engine_args(
 def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Dict[str, Any]] = None) -> tuple:
     """``(device_group, device_mesh, nproc_per_node)`` dicts for the sampler deployment.
 
-    ``ranks=nproc`` gives tensor parallelism across all allocated GPUs by default (Ray sets
-    CUDA_VISIBLE_DEVICES from it, which a vLLM engine without explicit TP falls back to); ``dp_size``
-    comes from the shared DP-mesh builder, 1 unless data parallelism was requested. The device types
-    come from the platform probe (NPU clusters address ``npu`` devices); the mesh dict needs none --
-    DeviceMesh fills its own device_type the same way on the worker side.
-
-    ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline), the same number the RL
-    path sizes its sampler group with (``recipe/utils.py``): one engine worker spans exactly that
-    many GPUs, and twinkle refuses a sampler group whose width disagrees with the engine's
-    ``tensor_parallel_size``. ``ranks`` must tile by it: one worker per ``width`` ranks.
+    ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline); twinkle refuses a
+    sampler group whose width disagrees with the engine's ``tensor_parallel_size``, and
+    ``ranks`` must tile by it: one worker per ``width`` ranks.
     """
     from twinkle import Platform
 
@@ -509,13 +474,9 @@ def _deployment(name: str, deploy_config: DeployConfig) -> Dict[str, Any]:
 def _sampler_pool(deploy_config: DeployConfig) -> Dict[str, Any]:
     """Sampler-pool replica knobs for twinkle's ``SamplerController``.
 
-    The sampler's Ray Serve deployment options cannot express the pool size: twinkle forces
-    ``num_replicas=1`` on every per-instance deployment (each instance owns its own GPU
-    allocation) and pops ``autoscaling_config``. The pool is sized by ``SamplerArgs.min_replicas``
-    / ``max_replicas`` (demand-driven scale-up via ``target_ongoing_requests``, idle scale-down
-    via twinkle's own sweep), so the public ``--num_replicas`` / ``--autoscaling`` knobs must be
-    mapped there -- forwarding them only as Serve deployment options silently dropped them for
-    the inference engine (the pool stayed at one replica regardless of ``--num_replicas``).
+    twinkle forces ``num_replicas=1`` on per-instance deployments, so the pool is sized by
+    ``SamplerArgs.min_replicas``/``max_replicas``; the public ``--num_replicas``/``--autoscaling``
+    knobs must be mapped there or they are silently dropped.
     """
     if deploy_config.num_replicas is None:
         return {}
@@ -555,9 +516,7 @@ def _merge_single_adapter(model_config: ModelConfig, template_config: TemplateCo
 def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs):
     """Context manager that serves in a subprocess and yields the base URL once it answers.
 
-    Legacy's ``run_deploy``, kept because evaluation harnesses want a live endpoint without giving
-    up the current process (an in-process server would share its event loop, GPU and Ray). Spawn,
-    not fork: forking a parent that already holds a CUDA context breaks the child much later.
+    Spawn, not fork: forking a parent that already holds a CUDA context breaks the child later.
     """
     import multiprocessing
     from contextlib import contextmanager
@@ -574,14 +533,8 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
         process = multiprocessing.get_context("spawn").Process(target=run_deploy, args=args, kwargs=kwargs, daemon=True)
         process.start()
         try:
-            # The gateway proxy answers /models as soon as Ray Serve mounts it, but the vLLM/SGLang
-            # sampler keeps loading the engine for another minute or so; a caller handed the URL at
-            # that point 404s (sampler route not yet proxied) or 503s (pool not ready) on every
-            # generation route. Wait for one real generation to succeed so the yielded endpoint can
-            # actually serve -- the same readiness the blocking/detach CLI paths wait for. The probe
-            # is a 1-token completion: the sampler app is mounted under a dynamic resource-pool route
-            # the parent cannot reconstruct, so the only stable readiness signal is the generation
-            # path itself.
+            # /models answers before the engine finishes loading; wait for one real 1-token
+            # generation so the yielded endpoint can actually serve (its route is not reconstructible).
             model_config = args[0] if args else kwargs.get("model_config")
             ready_probe = None
             if model_config is not None:
@@ -602,15 +555,8 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
             yield f"{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}"
         finally:
             process.terminate()
-            # The twinkle launcher's graceful teardown is sequential and takes well over ten
-            # seconds: it stops the sampler/training controllers (releasing vLLM/SGLang engines and
-            # placement groups), re-deploys the gateway to unpublish discovery, then ``serve.delete``
-            # each owned app -- which BLOCKS until every replica stops (~2s per replica) -- and only
-            # then calls ``serve.shutdown()`` to release the cluster HTTP listener. A short grace
-            # SIGKILLs the child mid-teardown, before ``serve.shutdown()`` runs, orphaning the Serve
-            # controller + proxy: the listener stays bound (a later deploy attaches to the zombie and
-            # its requested port never opens) and detached sampler controllers leak. Wait long enough
-            # for the graceful path to finish; SIGKILL is only a last resort for a truly stuck child.
+            # The launcher's graceful teardown takes well over ten seconds; a short grace SIGKILLs
+            # the child mid-teardown, orphaning the Serve controller/proxy and its bound listener.
             process.join(timeout=_DEPLOY_TEARDOWN_GRACE_S)
             if process.is_alive():
                 logger.warning(
@@ -632,18 +578,9 @@ def _wait_until_accessible(
 ) -> None:
     """Poll ``{route_prefix}/models`` until it answers 200, failing fast if the child dies first.
 
-    An HTTP probe, not a bare socket connect: the port opens when Ray Serve's proxy is up, but the
-    gateway is ready a little later -- yielding before that hands the caller a URL that 404s. For
-    HTTPS the cert is typically self-signed, so verification is off for this probe only.
-
-    ``api_key`` rides along as a Bearer header: when auth is on the gateway answers an unauthenticated
-    probe with 401 FOREVER (the server is healthy but the probe can never see it), so the readiness
-    handshake must present the same credential the caller will use.
-
-    ``ready_probe`` is a ``(url, body)`` minimal generation request: the gateway answers ``/models``
-    long before the sampler engine finishes loading, so a second phase parks until one real generation
-    returns 200 (the route 404s while the sampler app is still mounted and 503s while the pool warms).
-    Without it a caller receives a URL whose generation routes are not yet live.
+    ``api_key`` must ride along as a Bearer header (an unauthenticated probe gets 401 forever).
+    ``ready_probe`` is a ``(url, body)`` minimal generation request: /models answers long before
+    the engine finishes loading, so a second phase waits for one real generation to return 200.
     """
     import ssl
     import time

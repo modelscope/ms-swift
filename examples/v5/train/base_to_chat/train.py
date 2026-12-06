@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 BASE->CHAT SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Starts from a BASE checkpoint (Qwen3.5-4B-Base, no Instruct suffix): the repo ships no chat format.
-# use_chat_template=True makes swift's registered family template impose the chat structure
-# (chatml turn markers) during encoding -- the training-side format comes from swift, NOT from any
-# chat_template.jinja in the checkpoint. This is exactly how a base model is turned into a chat
-# model: same SFT loop as ../full/train.py, only the encoding contract differs.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/base_to_chat/train.py
-# Convergence signal: the loss falling; after training the base model answers in chat format.
 
 import math
 from swift.dev.loss import configure_loss
@@ -37,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: PASS full-param 16 steps loss 2.6198->1.2358 Δθ≠0 tuner_config=None (2026-11-26, f695138b3)
 
 
 def build_configs() -> dict:

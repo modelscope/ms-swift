@@ -1,16 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Data-side bindings: iterators, generation, encoding, selection, binding.
-
-The two iterator bindings carry the batch-handover contract from the plan:
-
-- ``DataloaderComponent``: the native dataloader is created once; state
-  save/restore reuses the existing get_state/load_state/set_epoch surface.
-- ``StreamingDriverComponent``: the driver is built ONCE through the existing
-  assembly path, ``iter`` is called at most once (a driver is single-use), and
-  every later call is ``next`` + ``commit``. The click budget NEVER becomes the
-  driver's terminating max_steps; a click never aborts; release drains the
-  single-slot queue through the public iterator before aborting.
-"""
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
@@ -18,25 +6,19 @@ from typing import Any, Dict, List, Optional
 from ..component import ComponentError, IteratorComponent, StageComponent, slot_values
 from ..numeric import lane_handle
 
-#: The RLConfig fields the streaming driver reads -- the same two the recipes hand their rollout
-#: (``num_generations`` sizes a group, ``max_completion_length`` caps the sampling budget). Every
-#: other field configures the training-side loss, which this node does not build.
+#: The RLConfig fields the streaming driver reads; every other field configures the
+#: training-side loss, which this node does not build.
 _DRIVER_RL_FIELDS = frozenset({'num_generations', 'max_completion_length'})
 
 
 class DataloaderComponent(IteratorComponent):
     """for batch in dataloader -- advanced on demand, cursor preserved.
 
-    ``source`` picks the dataset's face: ``prompts`` iterates the prompt
-    view (assistant tail stripped -- the generation side's input), ``rows``
-    iterates the full training rows (the supervised side's input). Both are
-    the same resident dataset resource, one loader per face. ``shuffle`` and
-    ``drop_last`` are the loader's own; the prompts face keeps its partial
-    tail batch (a dropped batch would be dropped prompts). ``num_epochs``
-    (rows face only) re-iterates the loader once the pass is exhausted, calling
-    ``set_epoch`` first so a shuffled order changes per pass -- the recipe's
-    ``num_train_epochs``. The prompts face stays single-pass (the driver owns
-    its own epochs)."""
+    ``source`` picks the face: ``prompts`` iterates the prompt view (assistant tail stripped),
+    ``rows`` the full training rows. The prompts face keeps its partial tail batch and stays
+    single-pass; ``num_epochs`` (rows only) re-iterates calling ``set_epoch`` so a shuffled order
+    changes per pass. ``shuffle`` / ``drop_last`` are the loader's own (drop_last: rows only).
+    """
 
     type = 'dataloader'
 
@@ -96,16 +78,14 @@ class DataloaderComponent(IteratorComponent):
                 set_epoch(self._epoch - 1)
             self._iterator = iter(self.obj)
             batch = next(self._iterator)
-        # The batch port projects the LAST delivered batch (the same live-view
-        # contract the streaming driver's trajectory lane follows), so consumers
-        # wired to it read batch data, not the resident loader object.
+        # The batch port projects the LAST delivered batch, so consumers wired to it read
+        # batch data, not the resident loader object.
         self._current = batch
         return batch
 
     def port_value(self, key: str) -> Any:
-        """The loader's lanes: batch = the last delivered batch (the data
-        face), source = this control handle (the resident loader rides on
-        ``obj`` -- the face a streaming driver's prompts input wants)."""
+        """The loader's lanes: batch = last delivered batch, source = this control handle
+        (the resident loader rides on ``obj``)."""
         if key == 'source':
             return self
         return getattr(self, '_current', None) or []
@@ -137,12 +117,10 @@ def _orm_adapter(scorer: Any) -> Any:
 class StreamingDriverComponent(IteratorComponent):
     """The async control plane as an on-demand batch source.
 
-    Construction uses the existing builder with the TOTAL budget; iteration
-    starts once. ``take_batch`` returns the batch's trajectories (the rollout's
-    ledger-merged dicts); ``commit`` records the real optimizer steps of the
-    consumption. The driver gets no checkpoint manager -- weight pushes are the
-    graph's own weight_sync stage -- so it runs ``max_staleness`` batches ahead
-    of the consumer and never drops a group as stale.
+    Built once with the TOTAL budget; iteration starts once. ``take_batch`` returns the batch's
+    trajectories; ``commit`` records the real optimizer steps. The driver gets no checkpoint
+    manager -- weight pushes are the graph's weight_sync stage -- so it runs ``max_staleness``
+    batches ahead of the consumer and never drops a group as stale.
     """
 
     type = 'streaming_driver'
@@ -166,10 +144,8 @@ class StreamingDriverComponent(IteratorComponent):
             raise ComponentError(
                 f'{self.node_id}: streaming_driver needs exactly one of a wired engine (a sampler) '
                 'or a wired episode (a rollout)')
-        # The prompt stream is the wired dataloader's SOURCE handle: the native
-        # loader rides on its ``obj`` (batching, seed and the face choice live
-        # on THAT node, not here). The batch port is the data face -- the rows
-        # of the last delivered batch -- and cannot stand in for the loader.
+        # The prompt stream must be the dataloader's SOURCE handle (the native loader rides on
+        # its ``obj``); the batch data port cannot stand in for the loader.
         prompt_source = inputs.get('prompts')
         if getattr(prompt_source, 'type', None) != 'dataloader':
             raise ComponentError(
@@ -206,11 +182,8 @@ class StreamingDriverComponent(IteratorComponent):
                     'budget included); set it on the rollout node')
             rollout = episode
         else:
-            # The rollout encodes episodes with a template held HERE: under a
-            # disaggregated ray placement the sampler's own template lives on its
-            # remote actor and cannot be read off the driver-side proxy, so this
-            # node builds its own (the tokenizer/model_config params carry the
-            # identity, the same contract train_step and model_forward follow).
+            # The rollout needs a template held HERE: under disaggregated ray placement the
+            # sampler's template lives on its remote actor, unreadable off the driver-side proxy.
             from .resources import build_template_from
             template = build_template_from(
                 str(self.params.get('tokenizer') or ''),
@@ -224,17 +197,14 @@ class StreamingDriverComponent(IteratorComponent):
                 # without an rl_config leaves the key out, which is what to_sampling_params gave).
                 sampling_params=rollout_sampling_params(
                     rl_config.max_completion_length if rl_given else None, gen_config))
-        # One batch is whole groups and whole optimizer updates; max_steps counts
-        # optimizer steps, the driver counts batches. The click budget is NOT
+        # max_steps counts optimizer steps, the driver counts batches. The click budget is NOT
         # passed here: a click must never make the driver terminate.
         update_rows = int(self.params.get('train_batch_size', 8) or 8) * int(
             self.params.get('gradient_accumulation_steps', 1) or 1)
         batch_size = math.lcm(update_rows, num_generations)
         max_steps = int(self.params.get('max_steps', 0) or 0)
-        # The admission scoring binding (W5): wired scorers run per episode inside
-        # the driver under their slot names, so the group verdict rules on real
-        # scores and every delivered batch's facts carry its named score columns -- the
-        # same scorer identity a downstream score node reuses instead of rescoring.
+        # Wired scorers run per episode inside the driver under their slot names, so group verdicts
+        # rule on real scores and each batch's facts carry named score columns for downstream reuse.
         scorers = inputs.get('scorers') or []
         orm_names = [str(slot) for slot, _scorer in scorers]
         self._orm_workers = []
@@ -272,8 +242,7 @@ class StreamingDriverComponent(IteratorComponent):
         return rows
 
     def port_value(self, key: str) -> Any:
-        """The iterator's lanes: trajectory = the last delivered batch, source =
-        this control handle (for ports that name the driver itself)."""
+        """The iterator's lanes: trajectory = last delivered batch, source = this control handle."""
         if key == 'source':
             return self
         return getattr(self, '_current', None) or []
@@ -309,13 +278,11 @@ class StreamingDriverComponent(IteratorComponent):
 class ChallengerComponent(IteratorComponent):
     """The agentic task generator as a resident batch source.
 
-    ``start`` builds the REAL AgenticChallenger over the wired backend and env
-    and iterates it in fixed batches (``max_tasks`` trajectories per batch);
-    ``take_batch`` hands over the native ChallengeBatch and the port projection
-    reads the two lanes off the LAST delivered batch (grouped natively, the
-    consumer flattens by advantage group). The challenger has no
-    acknowledgement of its own: ``commit`` records the real optimizer steps of
-    the consumption, nothing more."""
+    ``start`` builds the AgenticChallenger over the wired backend and env and iterates it in fixed
+    batches (``max_tasks`` trajectories each); the lanes read off the last delivered batch
+    (grouped natively, the consumer flattens by advantage group). ``commit`` only records the
+    real optimizer steps of the consumption.
+    """
 
     type = 'challenger'
 
@@ -397,10 +364,9 @@ class ChallengerComponent(IteratorComponent):
 class GenerateStage(StageComponent):
     """One blocking batch generation over the prompt rows.
 
-    The engine face is whichever the wire carries: a wired episode IS the
-    episode engine; a bare sampler gets a cached MultiTurnRollout wrapper --
-    the same class the streaming driver uses, so the trajectories downstream
-    (score/advantage/train) have one shape regardless of who generated them."""
+    A wired episode IS the episode engine; a bare sampler gets a cached MultiTurnRollout wrapper,
+    so downstream trajectories have one shape regardless of who generated them.
+    """
 
     type = 'generate'
 
@@ -414,11 +380,8 @@ class GenerateStage(StageComponent):
             rows = batch
         if rows is None:
             raise ComponentError(f'{self.node_id}: generate needs a wired prompt batch')
-        # Sampling knobs are the REAL GenerationConfig fields (the typed
-        # generation_config param), translated through the SAME builder the
-        # recipes use; each episode carries them in user_data, which the
-        # rollout reads over its own defaults. No config means the engine's
-        # construction-time defaults stand.
+        # Sampling knobs are the real GenerationConfig fields, translated through the same builder
+        # the recipes use; no config means the engine's construction-time defaults stand.
         from dataclasses import asdict
 
         from swift.dev.builder.sampler import to_sampling_params
@@ -497,9 +460,8 @@ class ScoreStage(StageComponent):
         if not isinstance(samples, list):
             samples = batch if isinstance(batch, list) else []
         if not samples:
-            # Refuse an empty/None batch rather than delegate: twinkle's score() raises a plain
-            # ValueError on empty input, but the stage contract is a ComponentError naming the
-            # unwired trajectory port (an empty score batch is indistinguishable from a drained one).
+            # Refuse an empty/None batch with a ComponentError naming the unwired trajectory port;
+            # an empty score batch is indistinguishable from a drained one.
             raise ComponentError(f'{self.node_id}: score needs a wired trajectory batch')
         transform = getattr(self, '_score_transform', None)
         if transform is None:
@@ -512,9 +474,8 @@ class ScoreStage(StageComponent):
         try:
             trajs, scores, metric = transform.score(samples, scorers=scorers)
         except (ValueError, TypeError) as e:
-            # Surface the shared scoring engine's contract violations as ComponentError so the
-            # graph executor treats them as stage failures (a scorer that does not score every
-            # row fails loudly -- no silent truncation, no padding).
+            # Surface scoring-engine contract violations as ComponentError so the executor treats
+            # them as stage failures (a scorer must score every row -- no truncation or padding).
             msg = str(e)
             if 'scores for' in msg:
                 msg = f'{msg} -- a scorer scores every row'

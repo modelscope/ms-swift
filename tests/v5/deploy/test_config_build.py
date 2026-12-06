@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Config-assembly tests for ``swift deploy`` (no GPU, no model download).
-
-``build_server_config`` turns dev's Configs into a twinkle-server ``ServerConfig``; ``_validate`` rejects
-knob combinations the server cannot honour; ``_derive_sampler_type`` maps a backend + the data-plane flag
-onto a twinkle ``sampler_type``. These pin that translation -- the surface a wrong field name or a missed
-guard would silently break -- without launching anything. ``build_server_config`` only *names* the model
-(a template lookup by string), so no weights are touched here.
-"""
 
 import importlib
 from unittest.mock import Mock
@@ -119,14 +111,12 @@ def test_build_server_config_gateway_and_sampler():
     assert sampler.args.model_id == MODEL
     assert sampler.args.api_key == "EMPTY"
     assert sampler.args.data_plane_url is None
-    # the template is pinned at construction. f2871af62 changed the pin from twinkle's family-map
-    # class name to SwiftTemplate + a serialized dev TemplateSpec (the same shape the remote client
-    # paths post); the spec must still carry the configured template family.
+    # the template is pinned at construction as SwiftTemplate + a serialized dev TemplateSpec;
+    # the spec must carry the configured template family.
     assert sampler.args.template["template_cls"] == "SwiftTemplate"
     assert sampler.args.template["template_spec"]["template_type"] == "qwen3_5"
-    # transformers (pt) is a served backend: the server ships a ``torch`` sampler_type for it, so
-    # neither _validate nor build_server_config may refuse it. Megatron still has no server sampler
-    # (builder/sampler.py::_derive_sampler_type refuses it, covered above).
+    # transformers (pt) is a served backend via the 'torch' sampler_type; Megatron has no server
+    # sampler and is refused by _derive_sampler_type.
     _validate(DeployConfig(), None, "pt")
     pt_cfg = build_server_config(
         _model_config(),
@@ -211,12 +201,8 @@ def test_build_server_config_sglang_data_plane_derives_async():
 
 
 def test_build_server_config_wires_per_request_adapter_routing():
-    """A name->path adapter mapping must reach BOTH ends of the route (581a10e1c replaced the old
-    refusal): the gateway registers each adapter name with its base_model so _resolve_base_model
-    routes the request here, and the sampler receives the paths so the engine actually loads them.
-    The failure this kills is the original silent one -- names registered but paths dropped, so
-    every request answers from the BASE model while looking healthy.
-    """
+    """A name->path adapter mapping must reach BOTH ends: the gateway registers each name with its
+    base_model, and the sampler receives the paths so the engine loads them, not the base model."""
     cfg = build_server_config(
         _model_config(),
         TemplateConfig(template="qwen3_5"),
@@ -235,14 +221,8 @@ def test_build_server_config_wires_per_request_adapter_routing():
 
 
 def test_build_server_config_wires_adapter_routing_for_torch():
-    """The transformers (torch) deploy carries the SAME name->path adapter mapping as vllm: the
-    gateway registers each adapter name and the sampler receives the paths, so a request querying
-    the adapter's public name routes through ``deploy_adapters`` -> ``sample(adapter_path=...)`` ->
-    ``TransformersEngine.load_lora``. torch reserves no engine LoRA slots (peft loads per request),
-    so ``_enable_lora`` adds nothing here -- the routing rides the adapter mapping, not engine_args.
-    This pins that a torch deploy does NOT drop the deployed adapters (the I1 'answers from base'
-    symptom was a client querying the BASE name, which correctly serves base; querying the adapter
-    name serves the adapter)."""
+    """The torch deploy carries the same name->path adapter mapping as vllm; peft loads per request
+    so no engine LoRA slots are reserved -- routing rides the adapter mapping, not engine_args."""
     cfg = build_server_config(
         _model_config(),
         TemplateConfig(template="qwen3_5"),
@@ -328,7 +308,7 @@ def test_deployment_autoscaling():
     assert "num_replicas" not in opts
 
 
-# --- sampler pool replicas (G28: --num_replicas must reach the engine pool) -------------
+# --- sampler pool replicas -------------------------------------------------------------
 
 
 def test_sampler_pool_unset_keeps_twinkle_defaults():
@@ -353,9 +333,8 @@ def test_sampler_pool_rejects_zero_replicas():
 
 
 def test_build_server_config_num_replicas_sizes_sampler_pool():
-    """twinkle forces num_replicas=1 on every per-instance Serve deployment and pops
-    autoscaling_config, so the pool size must ride on SamplerArgs.min/max_replicas --
-    otherwise --num_replicas only scales the gateway and the engine pool stays at 1."""
+    """twinkle forces num_replicas=1 on every per-instance Serve deployment, so the pool size must
+    ride on SamplerArgs.min/max_replicas or --num_replicas only scales the gateway."""
     cfg = build_server_config(
         _model_config(),
         TemplateConfig(template="qwen3_5"),
@@ -408,10 +387,8 @@ def test_persistence_is_the_server_default():
 
 
 def test_device_spec_sizes_a_sampler_worker_by_the_engine_parallel_width():
-    """One sampler worker spans tensor x pipeline GPUs -- the rule the RL path sizes its sampler
-    group with. The deploy path used to leave ``gpus_per_worker`` at its default 1, so
-    ``--sglang_tp_size 2`` was refused at startup ("tensor_parallel_size must equal
-    gpus_per_worker") and deploy could only run tp=1."""
+    """One sampler worker spans tensor x pipeline GPUs (gpus_per_worker), the same rule the RL path
+    sizes its sampler group with; ranks must tile by that width."""
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.infer.run_deploy import _device_spec
 

@@ -2,20 +2,15 @@
 
 """Standalone entry that runs ONE dev transformers-backend SFT shape under sequence parallelism.
 
-Launched by feature/sft/test_e2e.py::test_run_sft_hf_sp_matches_single twice over the SAME samples:
-once under ``torchrun --nproc_per_node=2`` with sequence_parallel_size=2 (--shape sp2, each rank
-holds HALF of every sequence) and once as a plain single process (--shape single). SP is a pure
-re-partition -- the gathered loss must equal the single-process loss on the same global batch.
-
-Each rank writes ``{out}.rank{RANK}.json`` with its loss trajectory plus the SP plumbing facts
-(mesh ulysses size, _enable_sp, sp_strategy constructed), read back off the model run_sft built.
+--shape sp2 (sequence_parallel_size=2, each rank holds half of every sequence) vs --shape single;
+the gathered loss must equal the single-process loss on the same global batch. Each rank writes
+``{out}.rank{RANK}.json`` with its loss trajectory and SP plumbing facts.
 
 Usage:
     python -m torch.distributed.run ... tests/v5/_runners/hf_sp.py \
         --shape {sp2|single} --data DATA.jsonl --out RESULT.json --out_dir DIR [--padding_free]
 
-Model/template default to the sibling dp runner's (Qwen2.5-0.5B + qwen2_5 via modelscope);
-SP_TEST_MODEL / SP_TEST_TEMPLATE override them (e.g. a local path on an offline machine).
+SP_TEST_MODEL / SP_TEST_TEMPLATE override the model/template defaults (e.g. a local path offline).
 """
 
 import argparse
@@ -42,8 +37,8 @@ def _peak_mem_mb():
 
 
 def _run(shape, data_path, out_dir, padding_free, max_length, sp_size, max_steps):
-    """run_sft with sequence_parallel_size=2 (sp2) or 1 (single); see _hf_dp_runner for the
-    capturing-build_model rationale (run_sft does not return the model it built)."""
+    """run_sft with sequence_parallel_size=sp_size (sp2) or 1 (single); build_model is wrapped to
+    capture the model run_sft built (see hf_dp.py)."""
     import swift.dev.builder as builders
     from swift.dev.config import (
         CheckpointConfig,
@@ -81,10 +76,8 @@ def _run(shape, data_path, out_dir, padding_free, max_length, sp_size, max_steps
                 padding_free=padding_free,
             ),
             DatasetConfig(dataset=[data_path], dataset_shuffle=False),
-            # One optimizer step on the untouched initial weights, so sp2 and single are comparable
-            # without any update/scheduler compounding. Both shapes see the SAME global batch of 2:
-            # under sp2 the loader's data_world_size is world/ulysses=1, so both SP ranks receive
-            # identical samples and each computes half of every sequence.
+            # One optimizer step on untouched initial weights; both shapes see the SAME global batch
+            # of 2 (under sp2 data_world_size=1, both SP ranks get identical samples, each half).
             TrainConfig(
                 learning_rate=1e-5,
                 lr_scheduler="constant",

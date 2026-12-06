@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Guards for the seq_cls / reranker classification head landing in LoRA's modules_to_save.
-
-LoRA only trains and persists ``target_modules``; a seq_cls/reranker run builds a fresh
-classification head on top of the base model, so unless that head is listed in ``modules_to_save``
-it is neither trained nor saved -- the reloaded checkpoint carries a randomly-initialized head and
-the model's predictions are meaningless. dev cannot probe the head's real name from the built model
-here (under Ray ``apply_tuner`` runs against a driver-side proxy and the config is serialized before
-the workers build the adapter), so it lists both candidate HF head names; peft matches
-``modules_to_save`` by ``endswith`` and silently ignores the entry the family lacks.
-
-Pure config building -- no weights, no GPU, no Ray.
-"""
+"""A seq_cls/reranker head must be listed in LoRA's modules_to_save or it is neither trained
+nor saved; both candidate HF head names are listed and peft matches by endswith."""
 import pytest
 import torch
 
@@ -76,9 +65,8 @@ def test_lora_config_without_task_type_has_no_head():
 
 
 def test_adapter_config_carries_head_for_head_tasks():
-    """A head task (reranker/seq_cls) puts the untrained head module into modules_to_save, so a
-    fresh head is SAVED with the adapter instead of silently dropping to a random one. (The adalora
-    tuner this case used is gone -- SUPPORTED_TUNER_TYPES is full/lora/trainable_tokens now.)"""
+    """A head task puts the head module into modules_to_save so a fresh head is SAVED with the
+    adapter instead of dropping to a random one on reload."""
     config = _build_adapter_config(TunerConfig(tuner='lora'), task_type='reranker')
     assert set(_SEQ_CLS_HEAD_MODULES).issubset(set(config.modules_to_save))
 
@@ -115,15 +103,9 @@ def test_apply_tuner_default_has_no_head():
     assert not model.config.modules_to_save
 
 
-# --- the head actually survives a reload (item 7: Megatron-trained seq_cls LoRA -> transformers) ----
-#
-# A Megatron seq_cls/reranker run trains its head through peft ``modules_to_save`` (the mcore
-# ``output_layer`` name, exported back under the HF ``score`` name). Reloading that checkpoint on the
-# transformers backend must restore the TRAINED head, not a fresh random one. The config lists every
-# candidate head name (``score``/``classifier``/``output_layer``); peft matches by ``endswith`` and
-# ignores the names the loaded model lacks, so the HF ``score`` head is wrapped and its saved weight
-# restored. This pins that roundtrip on a tiny CPU model -- no GPU, no Ray, no network -- using the
-# product's own ``_lora_common_kwargs`` to derive ``modules_to_save``.
+# --- the head actually survives a reload (Megatron-trained seq_cls LoRA -> transformers) --------
+# The config lists every candidate head name (score/classifier/output_layer); peft matches by
+# endswith and ignores names the loaded model lacks, so the saved head weight is restored.
 
 
 class _TinySeqCls(torch.nn.Module):

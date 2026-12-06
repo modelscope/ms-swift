@@ -1,7 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Tests for Twinkle kernel integration config."""
-
 from __future__ import annotations
 
 

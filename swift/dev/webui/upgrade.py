@@ -1,12 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""旧图升级的 one-shot 服务入口。
-
-前端在读取 flows 后、渲染节点前调用（``POST /api/workflow/upgrade``，中间件
-spawn ``python -m swift.dev.webui.upgrade``）：stdin 收一份画布声明 JSON，
-stdout 回一份 GraphUpgrade.preview 的完整结果（candidate/changes/choices/
-validation_error/can_confirm）。升级只在副本上展开，choices 未清零时
-``can_confirm=False``，页面据此展示升级问题并禁止运行/自动保存。
-"""
+"""旧图升级的 one-shot 服务入口：stdin 收一份画布声明 JSON，stdout 回一份
+GraphUpgrade.preview 的完整结果。升级只在副本上展开，choices 未清零时
+``can_confirm=False``，页面据此禁止运行/自动保存。"""
 from __future__ import annotations
 
 import json

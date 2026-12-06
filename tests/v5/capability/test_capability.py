@@ -1,17 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Key models x capability combinations, on 4-layer models shrunk from each family's real config.
+"""Key models x capability combinations on tiny 4-layer models shrunk from real configs.
 
-Two tables and one policy function. The tables say what exists; ``CombinationPolicy.for_model`` says
-which combinations get run, and it is deliberately the only place that decision lives -- the policy
-is expected to change, the tables and the runner are not.
-
-Why combinations do not explode: a slot has two GPUs, so ``tp * pp * cp * ep * dp <= 2`` and at most
-ONE parallel dimension can be enabled at a time. That collapses the five parallel switches from 2^5
-to the six ``PARALLEL`` entries below, leaving only the orthogonal switches to cross-product.
-
-Assertions are about availability, not numbers: random weights make loss values meaningless, so a
-combination passes when it completes its steps with finite loss and writes a checkpoint. Numerical
-claims live in ``feature/sft/test_alignment.py``, which needs real weights.
+Assertions are about availability (finite loss + checkpoint), not numbers; random weights make
+loss values meaningless. ``CombinationPolicy.for_model`` is the only place deciding what runs.
 """
 import os
 import sys
@@ -31,13 +22,8 @@ from tests.v5.tiny_loader import loader_builder
 class ModelSpec:
     """One key model: how to build it tiny, and which capabilities apply to it.
 
-    ``model_type`` does double duty: it is what the run is given, and it is how the tiny checkpoint is
-    built -- ``loader_builder`` inherits that family's registered loader, so this table never names a
-    transformers config or model class. It has to be a name BOTH registries know (``qwen2``, not
-    ``qwen2_5``): ``run_sft`` still asks legacy swift for the processor, and legacy lumps all of Qwen2.5
-    under ``qwen2``. ``model_id`` is the real checkpoint the tokenizer and the starting ``config.json``
-    are snapshotted from (config/tokenizer files only, never weights), which is what keeps the MoE
-    geometry below a shrink of a real one rather than an invention.
+    ``model_type`` must be a name BOTH registries know (``qwen2``, not ``qwen2_5``); ``model_id``
+    is the real checkpoint the config/tokenizer files (never weights) are snapshotted from.
     """
 
     name: str
@@ -130,24 +116,16 @@ MODELS = [
         template='glm4',
         supports=frozenset({'dp2', 'tp2', 'pp2', 'cp2', 'sp', 'packing', 'padding_free'}),
     ),
-    # deepseek-v2.5 MoE: MLA + routed experts shrunk from the real geometry. REGISTERED GAP
-    # (upstream): transformers 5.20.1's DeepseekV2Moe references self.num_experts on the
-    # group_limited_greedy path without assigning it, and the shrunk MLA geometry still trips a
-    # shape mismatch inside sdpa on the DP2 training path (single-process forward is fine). The
-    # spec stays in the table (marked xfail below) so the day upstream fixes land, these turn
-    # red-for-real and the grid runs. deepseek_v3 needs the `kernels` fp8 package on this box.
+    # deepseek-v2.5 MoE: MLA + routed experts shrunk from the real geometry; strict-xfail for an
+    # upstream sdpa shape-mismatch gap on the DP2 training path (see _XFAIL_REASONS).
     ModelSpec(
         name='deepseek-moe',
         model_type='deepseek_v2_5',
         model_id='deepseek-ai/DeepSeek-V2.5',
         template='deepseek_v2_5',
         supports=frozenset({'dp2', 'tp2', 'pp2', 'ep2', 'packing', 'padding_free'}),
-        # MLA heads do not shrink like GQA's: kv projections are per-head-rank in MLA geometry,
-        # so the whole MLA block is shrunk together (q_lora/kv_lora ranks and head dims), not by
-        # the generic TinyModel.DIMS (num_key_value_heads=2 against MLA head dims is a shape
-        # mismatch inside sdpa attention). topk_method stays 'greedy': the real V2.5 value
-        # ('group_limited_greedy') hits an upstream transformers bug on the shrunk geometry
-        # (DeepseekV2Moe.num_experts is referenced but never assigned on that path).
+        # The whole MLA block must shrink together (lora ranks + head dims), not via generic DIMS;
+        # topk_method stays 'greedy' to avoid an upstream transformers bug on the shrunk geometry.
         extra={
             'hidden_size': 256,
             'num_attention_heads': 4,
@@ -165,11 +143,8 @@ MODELS = [
             'topk_method': 'greedy',
         },
     ),
-    # minicpm-v 2.6: the MiniCPM vision line (vision tower + adaptor). REGISTERED PRODUCT GAP:
-    # the family's model class lives in the checkpoint's auto_map (remote code), and dev's
-    # model_cls import resolves `transformers:MiniCPMV` as a transformers attribute only, so the
-    # run dies before the first step. Strict-xfail until remote-code model_cls resolution consumes
-    # the config's auto_map.
+    # minicpm-v 2.6: the model class lives in the checkpoint's auto_map (remote code);
+    # strict-xfail registered gap (see _XFAIL_REASONS).
     ModelSpec(
         name='minicpm-v',
         model_type='minicpmv2_6',
@@ -177,10 +152,8 @@ MODELS = [
         template='minicpmv2_6',
         supports=frozenset({'dp2', 'packing'}),
     ),
-    # internvl3 (HF layout): vision tower via the merged "internvl_hf" path. REGISTERED PRODUCT
-    # GAP: on a text-only SFT batch the vision tower contributes nothing to the loss and DDP
-    # refuses the unused parameters (find_unused_parameters is not enabled for this family), so
-    # the grid is strict-xfail until that knob (or tower freezing) is wired for internvl.
+    # internvl3 (HF layout): text-only SFT leaves the vision tower unused and DDP refuses the
+    # unused parameters; strict-xfail registered gap (see _XFAIL_REASONS).
     ModelSpec(
         name='internvl',
         model_type='internvl',
@@ -244,9 +217,8 @@ class CapabilityRun:
     def launch(spec: ModelSpec, switches: Tuple[str, ...], tmp_path) -> List[float]:
         from swift.dev.model.loader import resolve_loader_cls
         if getattr(resolve_loader_cls(spec.model_type, None), 'is_multimodal', False):
-            # A VL checkpoint survives neither the dense DIMS nor an AutoTokenizer-only save: the
-            # tower/merger geometry is wired to the text sizes, so only the depth shrinks and the
-            # full processor (image processor included) is saved beside the weights.
+            # VL checkpoints: only the depth shrinks (tower/merger geometry is wired to the text
+            # sizes) and the full processor is saved beside the weights.
             from tests.v5.tiny_loader import build_tiny_multimodal
             model_dir = build_tiny_multimodal(
                 tmp_path / 'model', model_type=spec.model_type, model_id=spec.model_id)
@@ -254,31 +226,18 @@ class CapabilityRun:
             model_dir = TinyModel.build(
                 tmp_path / 'model', tokenizer_id=spec.model_id, builder=loader_builder(spec.model_type),
                 **spec.extra)
-        # Enough rows that PACKING still yields >= GPUS packs. Templates without a default system
-        # prompt (qwen3 / glm4 / qwen2_5_vl) encode these tiny turns to ~12-20 tokens, so the default
-        # 8 rows pack into a SINGLE <256-token pack. twinkle's ShardedBatchSampler drops any global
-        # batch narrower than min_batch_size (= the DP world size, here GPUS) so every DP rank keeps a
-        # sample -- with 1 pack < 2 ranks that drop leaves "Epoch 0 yielded no training batches". This
-        # is adequate-data sizing, not a relaxed assertion: 64 short rows give every family >= GPUS
-        # packs (qwen3 ~8, glm4 ~4) while staying tiny/fast. Non-packing rows just get more batches.
+        # 64 short rows so packing yields >= GPUS packs for every family; ShardedBatchSampler drops
+        # global batches narrower than the DP world size ("Epoch 0 yielded no training batches").
         data_path = TinyData.sft(tmp_path / 'data.jsonl', n=64)
         result_path = str(tmp_path / 'result.json')
         buckets = CapabilityRun.overrides(switches)
 
-        # The parallel sizes / sequence_parallel / mtp_num_layers are megatron-only knobs:
-        # validate._check_backend_specific (_MEGATRON_PARALLEL_SIZES) and _check_mtp refuse them on
-        # the transformers backend ("Remove it, or switch DistributedConfig.backend"), and the dev
-        # megatron runners (_runners/megatron_sft.py) all pass backend='megatron' explicitly. dp2
-        # writes no distributed knob and stays on the transformers DDP path. Derive the backend from
-        # the folded buckets so every megatron-only switch (any PARALLEL entry but dp2, plus mtp)
-        # selects it without a second hand-maintained list.
+        # Parallel sizes / sequence_parallel / mtp are megatron-only (validate refuses them on the
+        # transformers backend); derive the backend from the buckets. dp2 stays on transformers DDP.
         if buckets['distributed'] or 'mtp_num_layers' in buckets['model']:
             buckets['distributed']['backend'] = 'megatron'
-            # builders/model.py::build_parallel_mesh REQUIRES nproc_per_node on the megatron backend
-            # ("it sets the DeviceMesh world size ... no default, since a wrong world size silently
-            # builds the wrong data-parallel layout"). This launch IS the torchrun below, single
-            # node with --nproc_per_node=GPUS, so the world size is exactly CombinationPolicy.GPUS
-            # (same contract as _runners/megatron_sft.py reading WORLD_SIZE under torchrun).
+            # build_parallel_mesh REQUIRES nproc_per_node on megatron (no default); the torchrun
+            # below launches exactly GPUS ranks on a single node.
             buckets['distributed']['nproc_per_node'] = CombinationPolicy.GPUS
 
         payload = {
@@ -286,10 +245,8 @@ class CapabilityRun:
                 'model': model_dir,
                 'model_type': spec.model_type,
                 'torch_dtype': 'bfloat16',
-                # bf16 pairs flash_attention_2 (batch discipline); packing/padding_free on the
-                # transformers backend REQUIRE a flash kernel (validate._check_padding_free_attn),
-                # and on megatron the name translates to AttnBackend.flash
-                # (utils.naming.resolve_megatron_attn_backend), the legacy-matching default.
+                # packing/padding_free on transformers REQUIRE a flash kernel; on megatron the name
+                # translates to AttnBackend.flash, the legacy-matching default.
                 'attn_impl': 'flash_attention_2',
                 **buckets['model']
             },
@@ -326,31 +283,20 @@ class CapabilityRun:
             return json.load(f)['losses']
 
 
-#: Specs whose grid is a REGISTERED GAP, one reason PER SPEC (U8 B3: the old single reason named
-#: DeepseekV2Moe for all three, which is wrong for the two vision families). Strict xfail so a fix
-#: turning them green also turns this marker red and forces a revisit. GPU re-verification of each
-#: entry is owed to the accel(2) weekly tier; reasons below state the code as of dev-swift-v5.
+#: Registered-gap specs, one reason per spec. Strict xfail so a fix turning them green also turns
+#: this marker red and forces a revisit; GPU re-verification owed to the accel(2) weekly tier.
 _XFAIL_REASONS = {
-    # Upstream geometry gap, not a swift bug: the shrunk MLA block still trips a shape mismatch
-    # inside sdpa on the DP2 training path (single-process forward is fine). Note: the older
-    # "DeepseekV2Moe.num_experts referenced but never assigned" sub-claim does NOT hold on the
-    # installed transformers 5.16.1 -- DeepseekV2TopkRouter.__init__ assigns it from
-    # config.num_experts (aliased to n_routed_experts in DeepseekV2Config).
+    # Upstream geometry gap: the shrunk MLA block trips an sdpa shape mismatch on the DP2
+    # training path (single-process forward is fine).
     'deepseek-moe': 'registered upstream gap: shrunk DeepSeek-V2.5 MLA/MoE geometry hits an sdpa '
                     'shape mismatch on the DP2 training path (GPU re-verify owed)',
-    # Product gap, not upstream: on a text-only SFT batch the vision tower contributes nothing to
-    # the loss, and the builder derives find_unused_parameters = not gradient_checkpointing for a
-    # full run (swift/dev/builder/model.py, "DDP find_unused_parameters" block); TrainConfig
-    # defaults gradient_checkpointing=True and this grid never sets ddp_find_unused_parameters,
-    # so DDP aborts on the unused tower parameters.
+    # Product gap: the builder derives find_unused_parameters = not gradient_checkpointing (default
+    # True), so DDP aborts on the unused vision tower parameters.
     'internvl': 'registered product gap: text-only SFT leaves the InternVL vision tower unused and '
                 'DDP find_unused_parameters resolves False (gradient_checkpointing default True); '
                 'the knob/tower-freezing is not wired for this family',
-    # Registered remote-code family gap. The original mechanism text ("model_cls resolves
-    # transformers:MiniCPMV as a transformers attribute only") is stale at this HEAD:
-    # MiniCPMVLoader declares model_cls="transformers:AutoModelForCausalLM" and the base loader
-    # passes trust_remote_code=True whenever the config carries auto_map. Whether the tiny
-    # remote-code checkpoint now builds+trains is unverified without the 2-GPU run (owed).
+    # Remote-code family gap: the loader now uses AutoModelForCausalLM + trust_remote_code;
+    # tiny-checkpoint training is unverified without the 2-GPU run (owed).
     'minicpm-v': 'registered remote-code gap: MiniCPM-V class lives in the checkpoint auto_map; '
                  'loader now uses AutoModelForCausalLM + trust_remote_code, tiny-checkpoint '
                  'training unverified (GPU re-verify owed)',
@@ -392,8 +338,8 @@ def test_combination_trains_and_saves(spec, switches, tmp_path):
 
 
 def test_every_spec_builds_and_supports_only_known_switches():
-    """S14-11: each table row resolves to its family loader (a dead model_type key would make the
-    whole row a silent no-op) and its supports set stays inside the known switch universe."""
+    """Each table row resolves to its family loader and its supports set stays inside the known
+    switch universe."""
     from swift.dev.model.loader import resolve_loader_cls
 
     for spec in MODELS:
@@ -411,8 +357,8 @@ def test_every_spec_builds_and_supports_only_known_switches():
 
 
 def test_combination_policy_generates_the_expected_grid():
-    """S14-12: the policy's grid, on a spec that supports everything: every parallel dimension x
-    every orthogonal width up to MAX_ORTHOGONAL, minus the packing/padding_free mutual exclusion."""
+    """The policy's grid on an all-supports spec: every parallel dimension x orthogonal widths up
+    to MAX_ORTHOGONAL, minus the packing/padding_free mutual exclusion."""
     spec = ModelSpec(name='all', model_type='qwen2', model_id='m', template='t',
                      supports=frozenset(PARALLEL) | set(ORTHOGONAL))
     combos = CombinationPolicy.for_model(spec)

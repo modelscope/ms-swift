@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Resource bindings: built-once native objects (model, template, dataset...).
-
-Every binding follows the same shape: collect the Config-class spellings from
-the canvas params (names ARE the field names; only the few combined canvas
-spellings split here), construct the native object through the EXISTING
-builders, keep it resident. Nothing native learns about the canvas.
-"""
 
 from __future__ import annotations
 import dataclasses
@@ -50,10 +43,8 @@ def _coerce(value: Any, hint: Any, node_id: str, key: str) -> Any:
         args = [a for a in typing.get_args(hint) if a is not type(None)]
         hint = args[0] if args else str
         origin = typing.get_origin(hint)
-    # v3 typed values arrive as native JSON: a list stays a list, a number
-    # stays a number. Only string spellings (the legacy panel form) go
-    # through the parse path below -- str(['x']) would smuggle the repr
-    # brackets into the value and corrupt ids and paths.
+    # Typed values arrive as native JSON (a list stays a list, a number stays a number); only
+    # string spellings go through the parse path -- str(['x']) would smuggle repr brackets in.
     if origin in (list, typing.List) or hint in (typing.List, list):
         if isinstance(value, list):
             inner = typing.get_args(hint)
@@ -66,9 +57,8 @@ def _coerce(value: Any, hint: Any, node_id: str, key: str) -> Any:
     elif isinstance(value, (int, float)) and hint is float:
         return float(value)
     if not isinstance(value, str):
-        # Only the explicitly scalar hints mismatch loudly; str / Any /
-        # Literal and unknown hints take the value as-is (the typed form
-        # is the source of truth).
+        # Only explicitly scalar hints mismatch loudly; str / Any / Literal and unknown hints
+        # take the value as-is.
         if hint is int or hint is float or hint is bool:
             raise ComponentError(f"{node_id}.{key}: expected {hint.__name__}, got {type(value).__name__}")
         return value
@@ -99,13 +89,9 @@ def _configs():
 def _reject_unknown_kwargs(cls: Any, kwargs: Dict[str, Any], node_id: str, label: str) -> None:
     """Fail loudly on a constructor kwarg no ``__init__`` in the MRO names.
 
-    Some native constructors accept ``**kwargs`` and silently drop what they
-    do not know (the GRPO loss family forwards nothing) -- a typo on the panel
-    would then run on defaults without a trace. The guard collects the named
-    parameters of every ``__init__`` in the class chain: a name absent
-    everywhere is refused here, before the silent drop can happen. Catch-all
-    parameters (``*args`` / ``**kwargs``) do not count -- their names are
-    spelling artefacts, not settable fields."""
+    Constructors taking ``**kwargs`` may silently drop unknown names and run on defaults;
+    catch-all parameters (``*args`` / ``**kwargs``) do not count as settable fields.
+    """
     import inspect
 
     named = set()
@@ -133,16 +119,11 @@ def build_template_from(
 ) -> Any:
     """The encoding rule for ONE tokenizer source: a resident real template.
 
-    The processor loads WITHOUT the model (``load_model=False``), so the rule
-    exists before any GPU model does. ``load_model_processor`` returns
-    ``(model_or_None, processor)`` -- only the processor is consumed here.
-    ``model_kv`` carries identity fields the tokenizer load also needs (a
-    locally built directory is ambiguous without an explicit ``model_type``);
-    it must stay consistent with the model's own ModelConfig. ``task_type`` is
-    the forward task the template encodes for (``seq_cls`` / ``embedding`` /
-    ``reranker`` / ``decision`` ...): the recipes thread it from
-    ``ModelConfig.task_type``; a processor loaded without weights may not carry
-    it, so the caller states it. A missing source fails loudly by name."""
+    The processor loads WITHOUT the model (``load_model=False``). ``model_kv`` carries identity
+    fields the tokenizer load needs and must stay consistent with the model's ModelConfig;
+    ``task_type`` is the forward task the template encodes for (a processor loaded without
+    weights may not carry it). A missing source fails loudly by name.
+    """
     from swift.dev.builder import build_template, load_model_processor
     model_id = str(tokenizer_id or '').strip()
     if not model_id:
@@ -174,23 +155,16 @@ def is_encoded(items: Any) -> bool:
 class ModelComponent(ResourceComponent):
     """The trainable f_theta: build_model over ModelConfig/DistributedConfig.
 
-    The session is ALWAYS ray or remote: mode is fixed here, and the placement
-    rides the session's device plan -- the injected ``remote_group`` names the
-    model's own DeviceGroup, the card spec sizes ``nproc_per_node``, and
-    ``parallel_spec`` (explicit tp/pp/dp) shapes the mesh. A remote-mode
-    session (``remote_target``) instead builds a served-model handle over the
-    twinkle-server: no local cards, no DeviceGroup, and build_model /
-    apply_tuner self-dispatch inside the builders (the same entry every
-    recipe uses, so the canvas and the recipes cannot drift apart). The
-    backend is a plain parameter: both tiers go through the SAME
-    ``build_model`` entry with zero backend branches here; the megatron tier
-    additionally passes its megatron/moe config groups through."""
+    Placement rides the session's device plan: ``remote_group`` names the model's DeviceGroup,
+    the card spec sizes ``nproc_per_node``, ``parallel_spec`` shapes the mesh. A remote-mode
+    session builds a served-model handle over the twinkle-server instead. Both backends go
+    through the same ``build_model`` entry with zero backend branches here.
+    """
 
     type = "model"
 
-    #: build 在并行阶段会首次加载的模块（含函数体内 lazy import 的入口）：
-    #: 预热必须覆盖它们，否则 worker 的深链 import 会与主线程设备构建的
-    #: transformers 首次加载交错（半初始化模块上的 from-import 失败）。
+    #: build 并行阶段首次加载的模块（含 lazy import 入口）：预热必须覆盖它们，
+    #: 否则 worker 的深链 import 会与主线程的 transformers 首次加载交错而失败。
     IMPORTS = ('swift.dev.config', 'swift.dev.builder.model', 'swift.dev.builder.adapter',
                'transformers')
 
@@ -203,9 +177,8 @@ class ModelComponent(ResourceComponent):
         model_config = _fill(config_pkg.ModelConfig, model_kv, self.node_id)
         dist_kv = dict(self.params.get("distributed_config") or {})
         if self.remote_target is not None:
-            # mode='remote': the model is a served-model handle over the endpoint the resource
-            # page names; ``model`` is the server-side served id. build_model self-dispatches
-            # inside the builders, so everything below is the same call the local mode makes.
+            # mode='remote': a served-model handle over the resource page's endpoint; ``model`` is
+            # the server-side served id. build_model self-dispatches inside the builders.
             dist_kv.update({"mode": "remote", "backend": backend, "server_base_url": self.remote_target.server_url})
             if self.remote_target.server_api_key:
                 dist_kv["server_api_key"] = self.remote_target.server_api_key
@@ -243,11 +216,8 @@ class ModelComponent(ResourceComponent):
         # _fill fails loudly on a name that is not a real field.
         train_kv = dict(self.params.get("train_config") or {})
         train_config = _fill(config_pkg.TrainConfig, train_kv, self.node_id) if train_kv else None
-        # The mesh is derived inside build_model from parallel_spec +
-        # nproc_per_node (build_dp_mesh for transformers, the megatron bridge
-        # for megatron) -- the same derivation every recipe uses, so the
-        # webui and the policy recipe cannot drift apart in placement. Under remote the served
-        # engine owns the layout and the builders' entry ignores the placement inputs.
+        # The mesh is derived inside build_model from parallel_spec + nproc_per_node, the same
+        # derivation every recipe uses; under remote the served engine owns the layout.
         self.obj = build_model(
             model_config,
             dist_config,
@@ -258,10 +228,8 @@ class ModelComponent(ResourceComponent):
             remote_group=self.remote_group or None,
         )
         if has_adapter(tuner_config):
-            # The adapter install is a SEPARATE step after build_model (the same
-            # apply_tuner every recipe runs); without it train_type='lora'
-            # silently degrades to a full-parameter run. GA threads the
-            # optimizer-group scale the recipes pass from TrainConfig.
+            # apply_tuner is a separate step after build_model; without it train_type='lora'
+            # silently degrades to a full-parameter run.
             from swift.dev.builder.adapter import apply_tuner
             apply_tuner(
                 self.obj,
@@ -272,9 +240,8 @@ class ModelComponent(ResourceComponent):
             )
         if self.params.get("freeze"):
             if self.remote_target is not None:
-                # The client handle has no in-process parameter graph to freeze: a frozen
-                # resident is a local concept (a served model's adapter policy is
-                # server-side).
+                # The client handle has no in-process parameter graph to freeze; a served model's
+                # adapter policy is server-side.
                 raise ComponentError(
                     f"{self.node_id}: a remote served-model handle cannot freeze parameters "
                     "in-process. Drop freeze, or run this node on a local / cluster resource."
@@ -295,9 +262,8 @@ class DatasetComponent(ResourceComponent):
 
     type = "dataset"
 
-    #: swift.dev.dataset 是 load_prompt_only_rows 深链的 lazy 入口，其顶层
-    #: 连带加载 transformers（swift.dev.utils.utils 的 from-import）——预热它
-    #: 才能保证 worker 线程的 from transformers import 命中已加载模块。
+    #: swift.dev.dataset 是 load_prompt_only_rows 深链的 lazy 入口，顶层连带加载
+    #: transformers——预热它才能保证 worker 线程的 from-import 命中已加载模块。
     IMPORTS = ("swift.dev.config", "swift.dev.recipe.utils", "swift.dev.dataset")
 
     def build(self, inputs: Dict[str, Any]) -> Any:
@@ -322,10 +288,8 @@ class DatasetComponent(ResourceComponent):
             }
         })
         dataset_config = _fill(_configs().DatasetConfig, kv, self.node_id)
-        # A node loads its dataset WHOLE: the prompt-rows path never carves a train/val split (the
-        # offline recipes do that inside their own dataset build). A ratio put here would be copied
-        # into the config and then silently do nothing, so it is refused by name; a held-out set is a
-        # second dataset node whose ``dataset_config.val_dataset`` names it.
+        # A node loads its dataset WHOLE; split_dataset_ratio would silently do nothing, so it is
+        # refused -- a held-out set is a second dataset node named by dataset_config.val_dataset.
         if not dataset_config.dataset and not dataset_config.val_dataset:
             raise ComponentError(f'{self.node_id}: dataset is empty (set dataset, or dataset_config.val_dataset)')
         if dataset_config.split_dataset_ratio:
@@ -345,15 +309,11 @@ class DatasetComponent(ResourceComponent):
 class SamplerComponent(ResourceComponent):
     """A resident inference engine over an explicit model id, DISAGGREGATED.
 
-    The engine owns its planned DeviceGroup (the injected ``remote_group``)
-    -- never a card shared with a trainer. The tokenizer/template comes from
-    the SAME id (one source of truth); the parallel width is the declared
-    ``parallel_spec`` (tp, default: one engine spanning every declared card),
-    and ``engine_args`` keep any explicit override. The engine and its knobs
-    ride ``build_sampler``'s real signature. A remote-mode session
-    (``remote_target``) builds no engine: the sampler is the client rollout
-    face the recipes' ``build_rl_sampler`` builds under mode='remote' -- an
-    ``HTTPSampler`` over the server's served engine."""
+    The engine owns its planned DeviceGroup (``remote_group``), never a card shared with a
+    trainer; tokenizer/template come from the same id. ``parallel_spec`` sets the parallel
+    width (tp); ``engine_args`` keep explicit overrides. A remote-mode session builds an
+    ``HTTPSampler`` client face over the server's served engine instead of a local engine.
+    """
 
     type = "sampler"
 
@@ -386,11 +346,8 @@ class SamplerComponent(ResourceComponent):
             raise ComponentError(f"{self.node_id}: model_config: {exc}") from None
         engine = str(self.params.get("engine", "vllm") or "vllm")
         if self.remote_target is not None:
-            # mode='remote': no engine is built here. The sampler is the client ROLLOUT face (the
-            # recipes' build_rl_sampler under remote): an HTTPSampler over the server's served engine,
-            # reached through the client transport the session bootstrap bound. The dev template's
-            # spec rebuilds the server-side template; weight sync stamps each saved adapter onto this
-            # face, and it returns the SampleResponse the rollouts' type guards require.
+            # mode='remote': no engine built here -- an HTTPSampler over the server's served engine.
+            # The template spec rebuilds the server-side template; weight sync stamps adapters onto it.
             if engine != 'vllm':
                 raise ComponentError(
                     f"{self.node_id}: a remote resource page serves the vLLM stack only -- engine={engine!r} "
@@ -413,10 +370,8 @@ class SamplerComponent(ResourceComponent):
             self.obj = HTTPSampler(sampler, template)
             return self.obj
         engine_args = dict(self.params.get('engine_args') or {})
-        # The engine's shape mirrors its DeviceGroup: tp GPUs per worker,
-        # cards/tp workers. Derived from the declared spec exactly as the
-        # planner sized the group, so the engine and the group cannot
-        # drift; an explicit engine_args entry still wins.
+        # The engine's shape mirrors its DeviceGroup (tp GPUs per worker, cards/tp workers), derived
+        # exactly as the planner sized the group; an explicit engine_args entry still wins.
         cards = self._card_count()
         tp = sampler_tp(str(self.params.get("parallel_spec") or ""), cards)
         engine_args.setdefault("tensor_parallel_size", tp)
@@ -525,13 +480,9 @@ class GroupRuleComponent(ResourceComponent):
 class _UserFormulaLoss(Loss):
     """A user formula wrapped in the native Loss interface.
 
-    The formula is called with everything the native call site passes: the
-    encoded batch (``inputs``), the model output (``outputs``) and the named
-    loss kwargs (the arguments port's slots). A formula that declares fewer
-    names fails loudly at the first call -- the signature is the contract,
-    nothing is guessed or dropped. Channel defaults stay those of the base
-    class (logps); a formula needing rarer channels belongs in a plugin that
-    subclasses Loss directly.
+    Called with the encoded batch (``inputs``), the model output (``outputs``) and the named loss
+    kwargs; a formula declaring fewer names fails loudly at the first call. Channel defaults stay
+    the base class's (logps); rarer channels need a plugin subclassing Loss directly.
     """
 
     def __init__(self, formula: Any):
@@ -544,11 +495,10 @@ class _UserFormulaLoss(Loss):
 class LossComponent(ResourceComponent):
     """L(theta) as a resident object: a registered native loss, or a formula.
 
-    ``kind`` names the twinkle loss registry and constructs the native class
-    once with typed kwargs; ``code`` replaces it with the user formula
-    wrapped in the native Loss interface. The object rides the LOSS channel
-    to train_step, which installs it on the model's own loss registry --
-    construction here, behaviour native."""
+    ``kind`` names the twinkle loss registry (constructed once with typed kwargs); ``code``
+    replaces it with a user formula wrapped in the Loss interface. The object rides the LOSS
+    channel to train_step, which installs it on the model's own loss registry.
+    """
 
     type = "loss"
 
@@ -576,15 +526,12 @@ class LossComponent(ResourceComponent):
         except NotImplementedError as exc:
             raise ComponentError(f"{self.node_id}: unknown loss {kind!r}: {exc}") from None
         kwargs = dict(self.params.get("loss_kwargs") or {})
-        # Unknown names are refused BEFORE the constructor: the GRPO family
-        # swallows ``**kwargs`` silently, and a panel typo must not run on
-        # defaults without a trace. Type mismatches still surface from the
-        # constructor itself.
+        # Unknown names are refused BEFORE the constructor: the GRPO family swallows **kwargs
+        # silently, and a panel typo must not run on defaults without a trace.
         _reject_unknown_kwargs(cls, kwargs, self.node_id, f"loss {kind!r}")
         if self.remote_target is not None:
-            # A remote train_step installs the loss on the served model by NAME + scalar
-            # kwargs (the panel values are JSON scalars by construction, so they cross
-            # verbatim); the resident is the spec instead of the in-process instance.
+            # A remote train_step installs the loss by NAME + scalar kwargs; the resident is the
+            # spec instead of the in-process instance.
             from swift.dev.builder.remote import RemoteLossSpec
 
             self.obj = RemoteLossSpec(
@@ -601,12 +548,10 @@ class LossComponent(ResourceComponent):
 class ScorerComponent(ResourceComponent):
     """r(tau) as a resident callable: a registered reward family, or user code.
 
-    ``kind`` names the ``reward_rules`` plugin registry under the SAME dual
-    construction the recipes use (SwiftPlugin rules take a filled
-    RewardConfig; native rules take typed kwargs directly); ``code`` replaces
-    it with the user's ``score(rows)`` callable. The object rides the SCORER
-    channel to score, which calls it once per batch -- construction here,
-    behaviour native."""
+    ``kind`` names the ``reward_rules`` registry (SwiftPlugin rules take a filled RewardConfig;
+    native rules take typed kwargs); ``code`` replaces it with the user's ``score(rows)``
+    callable. The object rides the SCORER channel to score, called once per batch.
+    """
 
     type = "scorer"
 
@@ -627,9 +572,8 @@ class ScorerComponent(ResourceComponent):
                 f'{sorted(reward_rules)} -- the registry is open, plugins extend it '
                 'through swift.dev.reward')
         kwargs = dict(self.params.get('scorer_kwargs') or {})
-        # 注册表双构造协议：SwiftPlugin 型规则吃 args=Config（超参从 Config
-        # 字段读，字段名校验由 _fill 承担）；twinkle 原生规则类型化旋钮直接
-        # 透传，未知名先经白名单拒绝。
+        # 注册表双构造协议：SwiftPlugin 型规则吃 args=Config（字段名校验由 _fill 承担）；
+        # twinkle 原生规则类型化旋钮直接透传，未知名先经白名单拒绝。
         if issubclass(cls, SwiftPlugin):
             self.obj = cls(args=_fill(_configs().RewardConfig, kwargs, self.node_id))
         else:
@@ -641,10 +585,9 @@ class ScorerComponent(ResourceComponent):
 class ToolsetComponent(ResourceComponent):
     """The real tool plugins: module sources loaded through twinkle's loader.
 
-    A plugin module's module-level Tool instances ARE the payload -- the
-    declaration and the implementation are the same thing, exactly like the
-    plugin path the recipes use. Runtime binding to an environment lease is
-    the consumer's business (rollout / challenger)."""
+    A plugin module's module-level Tool instances ARE the payload; runtime binding to an
+    environment lease is the consumer's business (rollout / challenger).
+    """
 
     type = "toolset"
 
@@ -675,23 +618,18 @@ class ToolsetComponent(ResourceComponent):
 class SandboxEnvComponent(ResourceComponent):
     """The tool-call sandbox; ``kind`` picks the native backend.
 
-    Every backend (LocalEnv / AgentEnv / OpenEnv / OpenEnvClient) implements
-    the standard Env interface, so the consumers -- the rollout env lease,
-    the challenger's envs -- are kind-agnostic. ``sandbox_config`` keys must
-    be the chosen backend's real constructor fields: unknown names are
-    refused before construction (these constructors take ``**kwargs`` and
-    would otherwise silently drop a typo and run on defaults). Credentials
-    never ride the graph: agentenv's api key is read at build time from the
-    environment variable named by ``api_key_env``.
+    ``sandbox_config`` keys must be the backend's real constructor fields (unknown names are
+    refused before construction -- these constructors take ``**kwargs`` and would silently drop
+    a typo). Credentials never ride the graph: agentenv's api key is read at build time from
+    the environment variable named by ``api_key_env``.
     """
 
     type = "sandbox_env"
 
     IMPORTS = ("twinkle_agentic.envs",)
 
-    #: Constructor fields that take a Python callable. No canvas spelling can
-    #: author one, so setting them here is refused with a pointer at native
-    #: code rather than deferred to a confusing failure inside a rollout.
+    #: Constructor fields that take a Python callable; no canvas spelling can author one, so
+    #: setting them here is refused with a pointer at native code.
     _CALLABLE_ONLY_FIELDS = ("pre_tool_call", "action_mapper")
 
     _BACKENDS = ("local", "agentenv", "openenv", "openenv_client")
@@ -746,10 +684,8 @@ class ApiEndpointComponent(ResourceComponent):
 
         base_url = self.params.get("base_url", "") or None
         model = self.params.get("model", "") or "unknown"
-        # Credentials never ride the graph: the key is read from the environment
-        # variable api_key_env names (the sandbox's rule). A local compatible
-        # endpoint takes any placeholder key, but the SDK refuses to construct
-        # without one. No request is sent at build time.
+        # Credentials never ride the graph: the key is read from the env var api_key_env names;
+        # a placeholder key stands in otherwise (the SDK refuses to construct without one).
         api_key_env = str(self.params.get("api_key_env") or "")
         api_key = "EMPTY"
         if api_key_env:
@@ -780,14 +716,11 @@ class CodeComponent(ResourceComponent):
         return self.obj
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
-        """Stage form: the entry is called once per batch with the wired
-        ports as keyword arguments; it returns a dict keyed by its DECLARED
-        output ports.
+        """Stage form: the entry is called once per batch with the wired ports as keyword arguments.
 
-        Stage nodes do not ride the resource pre-build channel, so the code
-        loads lazily on the first invoke. A return that misses a declared
-        output port is a contract violation and fails loudly -- a silently
-        absent lane reads as "the round produced nothing" downstream."""
+        Returns a dict keyed by its declared output ports; a missing port fails loudly. The code
+        loads lazily on the first invoke (stage nodes do not ride the resource pre-build channel).
+        """
         if self.obj is None:
             self.build({})
         outputs = self.obj(**inputs)

@@ -1,18 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """mcore ``torch_dist`` checkpoint kernels for the dev weight-transform conversions.
 
-Ported from legacy ``swift.megatron.utils.megatron_lm_utils`` (``save_mcore_checkpoint`` /
-``load_mcore_checkpoint`` / ``_filter_adapter_state_dict`` / ``_load_iteration``) and
-``swift.megatron.utils.patcher`` (``patch_merge_fn``), narrowed to the conversion contract:
-a format migration writes no optimizer/RNG state and resumes no training, so those halves of
-the legacy kernels are absent by construction rather than gated behind flags.
-
-What replaces legacy's ``MegatronArguments`` carrier is ``parallel_meta``: a small JSON-safe
-dict describing the parallel layout a checkpoint was written with. It is stored under
-``state_dict['args']`` (as a :class:`argparse.Namespace`, the form mcore's consistency check
-and legacy readers expect) and mirrored into ``args.json`` by the caller, so both legacy
-``load_mcore_checkpoint`` and ``MegatronArguments.load_args_config`` still find every key they
-read (tp/pp/cp/ep/etp sizes, no_save_optim/no_save_rng, consumed_train_samples, ...).
+``parallel_meta`` (a JSON-safe parallel-layout dict) is stored under ``state_dict['args']`` as
+an :class:`argparse.Namespace` and mirrored into ``args.json`` by the caller.
 """
 from __future__ import annotations
 import os
@@ -54,12 +44,7 @@ def _dp_group_with_cp():
 
 
 def _sharded_sd_metadata() -> Dict[str, Any]:
-    """The metadata every ShardedTensor and the checkpoint's common state carry.
-
-    The conversion equivalent of legacy ``get_sharded_sd_metadata``: no optimizer state is ever
-    written, so ``distrib_optim_sharding_type`` only needs the plain-DDP value, and the FSDP /
-    pre-0.14 reshard modes legacy selected from training flags cannot occur here.
-    """
+    """The metadata every ShardedTensor and the checkpoint's common state carry (no optimizer state is written)."""
     return {
         'singleton_local_shards': False,
         'chained_optim_avoid_prefix': True,
@@ -81,9 +66,8 @@ def _preprocess_common_before_consistancy_check(common_state_dict):
 def patch_merge_fn(state_dict_model: Dict[str, Any]) -> None:
     """Replace mcore's ``apply_swiglu_sharded_factory`` merge with a shared-storage-aware one.
 
-    Upstream concatenates the SwiGLU gate/up shards even when they already share one storage,
-    which both copies needlessly and breaks TP>1 resharding (NVIDIA/Megatron-LM#1380).
-    Ported verbatim from legacy ``swift.megatron.utils.patcher.patch_merge_fn``.
+    Upstream concatenates SwiGLU gate/up shards even when they share one storage, which copies
+    needlessly and breaks TP>1 resharding.
     """
     from megatron.core.dist_checkpointing.mapping import ShardedTensorFactory
 
@@ -110,8 +94,8 @@ def patch_merge_fn(state_dict_model: Dict[str, Any]) -> None:
 def _filter_adapter_state_dict(state_dict: Dict[str, Any], peft_format: bool, adapter_name: str = 'default') -> None:
     """Keep only the LoRA keys (``peft_format=True``) or only the base keys (``False``), in place.
 
-    Ported verbatim from legacy. The ``False`` half also strips ``base_layer.`` /
-    ``modules_to_save.{adapter}.`` path segments so a merged model loads as a plain one.
+    The ``False`` half also strips ``base_layer.`` / ``modules_to_save.{adapter}.`` path segments
+    so a merged model loads as a plain one.
     """
     if 'model' in state_dict:
         n_models = 1
@@ -129,9 +113,8 @@ def _filter_adapter_state_dict(state_dict: Dict[str, Any], peft_format: bool, ad
                 adapter_modules = ('lora_A', 'lora_B', 'modules_to_save')
                 if any(f'.{module}.' in k for module in adapter_modules):
                     if adapter_name != 'default':
-                        # A PEFT checkpoint stores the adapter under the `default` slot while the target
-                        # model looks its tensors up under `adapter_name`. Only the READ key (`v.key`) is
-                        # remapped; the state-dict key stays as the model expects it.
+                        # PEFT stores the adapter under `default` while the model looks it up under
+                        # `adapter_name`; remap only the READ key (`v.key`), not the state-dict key.
                         for module in adapter_modules:
                             v.key = v.key.replace(f'.{module}.{adapter_name}.', f'.{module}.default.')
                     new_state_dict[k] = v
@@ -194,21 +177,10 @@ def _remap_tensor_read_key(value: Any, checkpoint_keys: set) -> bool:
 def _remap_wrapped_read_keys(state_dict_model: Dict[str, Any], checkpoint_keys: set) -> int:
     """Point base-weight READ keys at the peft-wrapped names a LoRA checkpoint stores them under.
 
-    A LoRA-training checkpoint (v5 twinkle save, and legacy ``peft_format=False`` saves) is the
-    sharded state dict of the *wrapped* model: every targeted linear keeps its frozen base tensors
-    under ``base_layer.`` -- including the fused TE layernorm of a hybrid linear-attention block,
-    saved as ``...self_attention.in_proj.base_layer.layer_norm_weight`` -- and its TE
-    ``_extra_state`` under ``base_layer._extra_state``. The conversion reads those base weights
-    into a BARE model whose read keys carry no wrapper segment, and
-    ``_filter_adapter_state_dict`` only strips wrappers from the model side (the legacy
-    full-checkpoint direction), so without this fallback the torch_dist planner raises
-    ``KeyError: ... in_proj.layer_norm_weight from model not in state dict``.
-
-    Only keys ABSENT from the checkpoint are remapped, and only onto a wrapped name the
-    checkpoint actually holds; a genuinely missing tensor still fails loudly. The local
-    state-dict keys are untouched -- ``ShardedBase.key`` is the checkpoint lookup key, and the
-    loader maps results back to the original dict keys, so the bare model still receives its own
-    names. Returns the number of remapped entries.
+    A LoRA checkpoint keeps frozen base tensors (and TE ``_extra_state``) under ``base_layer.``;
+    the bare model's read keys carry no wrapper segment. Only keys absent from the checkpoint
+    are remapped, and only onto wrapped names it actually holds; local state-dict keys are
+    untouched. Returns the number of remapped entries.
     """
     from megatron.core.dist_checkpointing.mapping import ShardedObject, ShardedTensor, ShardedTensorFactory
 
@@ -242,10 +214,8 @@ def _remap_base_read_keys(sharded_state_dict: Dict[str, Any], checkpoint_dir: st
     """
     if peft_format:
         return
-    # ``load_sharded_metadata`` lives in ``serialization`` -- the package ``__init__`` re-exports
-    # only ``load_tensors_metadata``, which omits ShardedObjects. The remap needs the object keys
-    # too: a LoRA checkpoint stores the TE ``_extra_state`` under ``base_layer.`` as well, and a
-    # tensors-only key set would leave those read keys bare and the load would still fail.
+    # load_sharded_metadata (in serialization) includes ShardedObjects; the tensors-only re-export
+    # would miss the TE ``_extra_state`` keys a LoRA checkpoint stores under ``base_layer.``.
     from megatron.core.dist_checkpointing.serialization import load_sharded_metadata
 
     checkpoint_keys = set(load_sharded_metadata(checkpoint_dir))
@@ -265,9 +235,7 @@ def save_mcore_dist_checkpoint(models: List[Any], output_dir: str, parallel_meta
                                iteration: int = 1) -> None:
     """Write bare mcore models as a ``torch_dist`` checkpoint under ``output_dir``.
 
-    Mirrors legacy ``save_mcore_checkpoint`` with the optimizer/RNG/async halves dropped:
-    ``parallel_meta['no_save_optim']``/``['no_save_rng']`` are constants of a conversion. The
-    on-disk layout is unchanged -- ``iter_{iteration:07d}/`` plus the
+    No optimizer/RNG state is written; layout is ``iter_{iteration:07d}/`` plus the
     ``latest_checkpointed_iteration.txt`` tracker written by the master rank.
     """
     dist_checkpointing = _megatron_dist_checkpointing()
@@ -302,7 +270,7 @@ def save_mcore_dist_checkpoint(models: List[Any], output_dir: str, parallel_meta
         preprocess_common_before_consistancy_check=_preprocess_common_before_consistancy_check,
         content_metadata=metadata)
 
-    # Everyone must be done before the tracker is published (legacy keeps the same order).
+    # Everyone must be done before the tracker is published.
     if torch.distributed.is_initialized():
         torch.distributed.barrier()
 
@@ -338,9 +306,8 @@ def load_mcore_dist_checkpoint(models: List[Any],
                                adapter_name: str = 'default') -> int:
     """Load a ``torch_dist`` checkpoint into bare mcore models; returns the loaded iteration.
 
-    Mirrors legacy ``load_mcore_checkpoint`` with the optimizer/RNG/resume halves dropped. TP/PP
-    resharding is native to ``dist_checkpointing.load`` -- the mismatch log below is the only
-    legacy behavior kept (RNG is never restored by a conversion, ``finetune`` is always True).
+    TP/PP resharding is native to ``dist_checkpointing.load``; RNG is never restored by a
+    conversion and ``finetune`` is always True.
     """
     dist_checkpointing = _megatron_dist_checkpointing()
     from megatron.core.dist_checkpointing.strategies.fully_parallel import FullyParallelLoadStrategyWrapper
@@ -394,8 +361,8 @@ def load_mcore_dist_checkpoint(models: List[Any],
     state_dict = dist_checkpointing.load(sharded_state_dict, checkpoint_dir, load_strategy)
 
     if len(models) == 1:
-        # strict=False mirrors legacy: the sharded load template carries exactly the keys the
-        # checkpoint holds, so strictness would only reject checkpoint/model drift twice.
+        # strict=False: the load template carries exactly the keys the checkpoint holds, so
+        # strictness would only reject checkpoint/model drift twice.
         models[0].load_state_dict(state_dict['model'], strict=False)
     else:
         for i, model in enumerate(models):
@@ -408,9 +375,8 @@ def load_mcore_dist_checkpoint(models: List[Any],
     return iteration
 
 
-#: Mirror of ``fields(MegatronTunerMixin)`` (legacy megatron_args.py) plus the four non-tuner
-#: keys legacy ``MegatronArguments.load_args_config`` reads -- the args.json surface a source
-#: mcore checkpoint may carry that a conversion consumes.
+#: Tuner keys plus the non-tuner keys a conversion consumes -- the args.json surface a source
+#: mcore checkpoint may carry.
 _SOURCE_TUNER_KEYS = (
     'tuner_type',
     'freeze_llm',
@@ -436,11 +402,8 @@ _SOURCE_TUNER_KEYS = (
 def load_source_args(ckpt_dir: Optional[str]) -> Dict[str, Any]:
     """Read the tuner/task settings a source mcore checkpoint was trained with, from its args.json.
 
-    Port of legacy ``MegatronArguments.load_args_config``: only these keys are consumed, so only
-    these keys are picked out (an mcore checkpoint written by full training carries the whole
-    MegatronArguments surface, most of which is meaningless for a conversion). ``mcore_model``
-    is dropped for a full-parameter checkpoint -- legacy does the same, so a full checkpoint's
-    stale self-reference never pins a later conversion's source.
+    Only the consumed keys are picked out; ``mcore_model`` is dropped for a full-parameter
+    checkpoint so its stale self-reference never pins a later conversion's source.
     """
     res: Dict[str, Any] = {}
     if ckpt_dir is None:

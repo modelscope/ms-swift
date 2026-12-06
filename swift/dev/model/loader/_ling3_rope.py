@@ -1,9 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Scope TF5 construction changes to the official tiny default-RoPE remote code.
-
-Keep AutoModel loading and checkpoint parameter names intact. Temporary class
-patches exist only during controlled construction; attention math lives separately.
-"""
+"""Scope TF5 construction changes to the official Ling3-tiny default-RoPE remote code, keeping
+AutoModel loading and checkpoint parameter names intact; class patches live only during controlled
+construction."""
 import torch
 from contextlib import contextmanager
 from copy import deepcopy
@@ -117,9 +115,8 @@ def ling3_rope_construction(model_dir, config, model_kwargs):
             def initialize_base(self, *args, **kwargs):
                 if get_ident() != owner:
                     raise RuntimeError('Ling3 base construction requires the controlled thread')
-                # HF5 checks the new name before constructing both model levels.
-                # Bridge declared FA2 support only; do not advertise FA3/4 or
-                # change existing instances through a class capability flag.
+                # HF5 checks the new name before constructing both model levels; bridge declared
+                # FA2 support only -- do not advertise FA3/4 via a class capability flag.
                 self._supports_flash_attn = True
                 return original_base_init(self, *args, **kwargs)
 
@@ -166,9 +163,8 @@ def ling3_rope_construction(model_dir, config, model_kwargs):
             def default_rope(cfg, device=None, seq_len=None):
                 dim = cfg.qk_rope_head_dim
                 base = cfg.rope_parameters['rope_theta']
-                # Match TF4's CPU FP32 initialization before moving the buffer.
-                # A target-device formula can change backward operands even
-                # when the resulting BF16 forward outputs are equal.
+                # Match TF4's CPU FP32 initialization before moving the buffer: a target-device
+                # formula can change backward operands even when BF16 forward outputs are equal.
                 inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, device='cpu', dtype=torch.int64).float() / dim))
                 return inv_freq.to(device=device), 1.0
 

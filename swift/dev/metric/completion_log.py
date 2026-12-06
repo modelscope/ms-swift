@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# One batch's prompts and completions, read off the trajectories for the tracker and completions.jsonl.
 from __future__ import annotations
 import json
 import os
@@ -13,13 +12,10 @@ from twinkle.data_format import last_assistant_text
 class CompletionLog:
     """``(prompt messages, completion text)`` per trajectory; with ``path``, also append them to a JSONL.
 
-    The trajectories carry the messages (references under ray), so the rows are read where they
-    live and only the text comes back. Each JSONL line holds the step, the prompt, the completion
-    and its reasoning, the full messages, the completion length and the trajectory's ``truncated``
-    flag and reward accounting -- the named ``rewards.orm`` column (the score rows ``scores``,
-    row-aligned, as the driver hands them out beside the trajectories, when given; the trajectory's
-    own column otherwise) plus every rollout-owned reward key the trajectory carries
-    (``rewards.env``, ``rewards.check``, ...).
+    Each JSONL line holds the step, prompt, completion and reasoning, full messages, completion
+    length, the ``truncated`` flag and reward accounting: the named ``rewards.orm`` column (the
+    driver's ``scores`` rows when given, else the trajectory's own) plus every rollout-owned reward
+    key (``rewards.env``, ``rewards.check``, ...).
     """
 
     @remote_function(dispatch='all', collect='first', lazy_collect=False)
@@ -38,12 +34,8 @@ class CompletionLog:
             if path is not None:
                 assistant = next((m for m in reversed(messages) if m.get('role') == 'assistant'), {})
                 source = scores[index] if scores is not None else traj
-                # The scorer owns the orm names; the rollout owns every other reward key that
-                # rides the trajectory (rewards.env, rewards.check, whatever a later rollout
-                # adds), stamped at episode finish. The audit line accounts both, so training
-                # reward accounting can be verified from the run artifacts: a hardcoded key
-                # list dropped each new rollout channel as it appeared. ``baseline`` is the
-                # reference baseline, not a reward, and stays out.
+                # The scorer owns the orm names; the rollout owns every other reward key on the
+                # trajectory. Account both; ``baseline`` is the reference baseline, not a reward.
                 traj_rewards = traj.get('rewards') or {}
                 rewards = dict((source.get('rewards') or {}).get('orm') or {})
                 rewards.update({key: value for key, value in traj_rewards.items() if key not in ('orm', 'baseline')})

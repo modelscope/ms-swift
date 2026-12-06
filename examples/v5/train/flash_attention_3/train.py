@@ -1,18 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 FLASH-ATTENTION-3 SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Only difference from ../lora/train.py: attn_impl='flash_attention_3' selects the FA3 kernel
-# (Hopper-optimized async warp-specialized attention). The flag is passed straight to the HF
-# model config; on non-Hopper cards or without the FA3 interface installed the load fails loudly
-# -- fall back to flash_attention_2. The training loop is identical.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. REFERENCE-ONLY: FA3 needs Hopper hardware.
-# SIMPLIFIED vs the recipe: no resume / eval / best-model tracking (run_supervised has them).
-#
-# Run: CUDA_VISIBLE_DEVICES=<Hopper card> /usr/local/bin/python examples/v5/train/flash_attention_3/train.py
-# Convergence signal: the loss falling (numerically on par with FA2, faster on Hopper).
+# FA3 needs Hopper hardware and the FA3 interface installed; otherwise fall back to flash_attention_2.
 
 import math
 from swift.dev.loss import configure_loss
@@ -36,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: not run — flash_attn_3 not installed (2026-11-24)
 
 
 def build_configs() -> dict:

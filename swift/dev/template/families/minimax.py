@@ -131,9 +131,8 @@ class MinimaxVLTemplate(Template):
 
 @dataclass
 class MinimaxVLTemplateMeta(MinimaxTemplateMeta):
-    # the jinja ignores add_generation_prompt and always closes the render with the assistant
-    # opener, so a training sample carries one after its final response too; suffix is where dev
-    # puts what follows that response
+    # The jinja always closes the render with the assistant opener (ignoring
+    # add_generation_prompt), so the suffix carries what follows the final response.
     suffix: Prompt = field(
         default_factory=lambda: ["<end_of_sentence>\n", "<beginning_of_sentence>ai name=assistant\n"])
 

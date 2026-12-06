@@ -1,23 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared fixtures for the ``swift eval`` suite.
-
-Two tiers, mirroring ``tests/v5/deploy``:
-
-- **fast** (no GPU, no download): drive ``run_eval``'s real evaluation chain -- the twinkle ``Evaluator``
-  and EvalScope's Native ``run_task`` -- against a *scripted* sampler and a *hermetic* local benchmark, so
-  the whole seam (config -> Evaluator -> SamplerModelAPI -> evalscope -> summarize -> result_jsonl) runs for
-  real on CPU. Only the three model-construction calls (``build_sampler`` / ``load_model_processor`` /
-  ``build_template``) are replaced; nothing stubs the Evaluator or EvalScope itself. ``test_config_build``
-  and ``test_cli_parse`` cover the pure helpers and every CLI flag.
-- **slow** (``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``): spawn the real ``swift eval`` command with
-  exactly the arguments ``examples/eval/{eval,eval_lora}.sh`` use -- a real vLLM engine on
-  ``Qwen/Qwen2.5-0.5B-Instruct`` scoring a real EvalScope benchmark (and a live-loaded LoRA adapter) -- so a
-  green suite means the examples run as written.
-
-The hermetic benchmark is ``general_qa`` pointed at a local ``.jsonl`` (via ``dataset_args``' ``local_path``),
-which EvalScope loads from disk with no network. Its rows are Chinese so the BLEU/Rouge scorers take the
-``jieba`` path and never reach for NLTK's ``punkt_tab`` download -- keeping the fast tier truly offline.
-"""
+"""Eval suite fixtures: the fast tier runs the real Evaluator/EvalScope chain against a scripted
+sampler and a hermetic local Chinese general_qa jsonl (jieba scoring path, fully offline)."""
 from __future__ import annotations
 
 import json
@@ -29,13 +12,11 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pytest
 
-#: One real checkpoint for the slow tier; small enough to bring up quickly on a single card. ``model_type`` /
-#: ``template`` are never hardcoded: swift auto-resolves both from the model id exactly as ``swift eval`` does,
-#: which is the behaviour the examples rely on (and avoids pinning a wrong registry key).
+#: One real checkpoint for the slow tier; model_type/template are never hardcoded -- swift
+#: auto-resolves both from the model id exactly as ``swift eval`` does.
 MODEL = os.environ.get('EVAL_TEST_MODEL', 'Qwen/Qwen2.5-0.5B-Instruct')
-#: vLLM engine args shared by every slow run: eager mode skips CUDA-graph capture (faster bring-up) and a
-#: modest utilisation keeps the engine well inside one card's free memory (0.5, not the 0.9 default, so a
-#: previous module's engine that has not fully released the GPU cannot OOM this one).
+#: vLLM args shared by every slow run: eager mode skips CUDA-graph capture; utilisation 0.5 (not the
+#: 0.9 default) leaves room for a previous module's engine that has not fully released the GPU.
 ENGINE_ARGS: Dict[str, Any] = {
     'gpu_memory_utilization': 0.5,
     'enforce_eager': True,
@@ -55,11 +36,8 @@ QA_PAIRS: Tuple[Tuple[str, str], ...] = (
 
 def build_configs(*, eval_overrides: Optional[Dict[str, Any]] = None, sampler: str = 'vllm',
                   model: str = MODEL):
-    """The dev Configs ``run_eval`` needs, with ``EvalConfig`` overridden per test.
-
-    Returns ``(model_config, template_config, eval_config, infer_config)``. ``infer_config`` is included so a
-    test can drive ``build_engine_args`` off the same parsed backend the recipe would see.
-    """
+    """The dev Configs run_eval needs; returns (model, template, eval, infer) configs so a test can
+    drive build_engine_args off the same parsed backend the recipe would see."""
     from swift.dev.config import EvalConfig, InferConfig, ModelConfig, TemplateConfig
     model_config = ModelConfig(model=model, torch_dtype='bfloat16')
     template_config = TemplateConfig()
@@ -85,14 +63,8 @@ def hermetic_qa_dataset(tmp_path):
 
 
 class ScriptedSampler:
-    """A sampler that returns canned answers without touching a model -- the fast tier's model stand-in.
-
-    It answers each trajectory by matching the question embedded in the prompt against ``QA_PAIRS``, so the
-    decoded text equals the reference answer and EvalScope's scorers yield 1.0 no matter what order or how
-    many trajectories EvalScope submits concurrently. ``sample`` records the size of every call it receives:
-    a continuous-work sampler is driven one trajectory at a time (``SamplerModelAPI`` bypasses the batcher),
-    while a non-continuous one goes through ``SamplerBatcher``, which may coalesce several into one call.
-    """
+    """A canned-answer sampler matching questions against QA_PAIRS (scores 1.0 deterministically);
+    records per-call trajectory counts: continuous work submits one at a time, batched may coalesce."""
 
     #: ``model_id`` / ``template`` / ``device_mesh`` are read by the Evaluator and the batcher.
     model_id = 'scripted'
@@ -132,13 +104,8 @@ class ScriptedSampler:
 
 
 def _set_continuous(continuous: bool) -> None:
-    """Set/clear the class-level ``_enable_continous_work`` flag ``SamplerModelAPI`` reads.
-
-    The flag lives on the ``sample`` function (twinkle's remote_function sets it there) and
-    ``SamplerModelAPI`` reads it from ``type(sampler).sample``, so it is process-global: a non-continuous
-    test must clear what a previous continuous test set, hence delete (not set False) to restore the
-    ``getattr`` default regardless of run order.
-    """
+    """The flag lives on the sample function and is process-global; delete (not set False) to restore
+    the getattr default regardless of run order."""
     if continuous:
         ScriptedSampler.sample._enable_continous_work = True
     elif getattr(ScriptedSampler.sample, '_enable_continous_work', False):
@@ -162,11 +129,8 @@ def _last_user_content(trajectory: Any) -> str:
 
 
 def real_template():
-    """The model's real twinkle chat template (tokenizer only, no weights) -- for a test that needs decoding.
-
-    The hermetic fast tier does not need it (the QA scoring path never decodes tokens), so it is only used
-    where a real template is wanted; it downloads/caches just the tokenizer.
-    """
+    """The model's real twinkle chat template (tokenizer only), for tests that need decoding;
+    downloads/caches just the tokenizer."""
     from swift.dev.builder import build_template, load_model_processor
     from swift.dev.config import ModelConfig, TemplateConfig
     _, processor = load_model_processor(ModelConfig(model=MODEL), load_model=False)
@@ -188,12 +152,8 @@ def read_jsonl(path: str) -> List[Dict[str, Any]]:
 
 def run_eval_cli(args: Sequence[str], *, timeout: float = EVAL_TIMEOUT,
                  env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
-    """Run the real ``swift eval`` command in a subprocess, exactly as ``examples/eval`` does.
-
-    ``swift eval`` with ``USE_SWIFT_V5=1`` routes to ``python -m swift.dev.cli.eval``; prefer the installed
-    ``swift`` console script (the true example entry point) and fall back to the module form when it is not on
-    ``PATH``. Returns the completed process with combined stdout/stderr captured as text.
-    """
+    """Run the real ``swift eval`` command (USE_SWIFT_V5=1); prefer this interpreter's console script,
+    fall back to ``python -m swift.dev.cli.eval``. Returns the completed process with captured output."""
     run_env = dict(os.environ)
     run_env['USE_SWIFT_V5'] = '1'
     run_env.update(env or {})

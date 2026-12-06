@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Field ownership and shifted-label conventions for dev encoded trajectories."""
 from __future__ import annotations
 
 from twinkle.template.contract.encoding import model_payload_keys

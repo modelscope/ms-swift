@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""v5 reads an Open-Jev record whose state arrives as ``state_json``.
-
-The published corpus encodes the state as a JSON string; JEV renders it verbatim (compact JSON for a
-structured value) rather than flattening the dict to its values. A 3-level ``score`` question must keep
-its arity so the target distribution lines up with the head's verbalizer slots.
-"""
 import json
 import unittest
 

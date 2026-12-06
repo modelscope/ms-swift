@@ -1,32 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """The resident graph session: one workflow key, one long-lived ray process.
 
-Command protocol (the vite dev server drives this over stdin/stdout):
-
-- stdin: one JSON object per line -- ``run`` / ``pause`` / ``resume`` /
-  ``stop`` / ``release`` / ``preview`` / ``update`` / ``reset``, each
-  carrying a ``request_id`` (duplicate ids are acknowledged as duplicates,
-  not re-executed).
-- stdout: every line is ``[workflow] {json}`` -- session lifecycle, node
-  running/completed/failed/cached, edge usage, paused/resumed markers and
-  run results. Logs go to stderr; the stdout channel stays parseable.
-
-The session ALWAYS boots ray (there is no local mode): ``_bootstrap`` plans
-the graph's DeviceGroups from the declaration's resource section and
-declares them once at ``twinkle.initialize``.
-
-Execution runs on ONE background thread (the DAGController drives parallel
-ready sets there); every command replies immediately -- ``run`` returns
-``accepted`` and the result rides the ``run_end`` event, while ``pause`` /
-``resume`` / ``stop`` / ``preview`` never wait for execution.
-
-State machine: ``idle / running / pausing / paused / stopping / stopped /
-failed / reset_required / releasing / released``. ``stopped`` only means
-THIS call stopped issuing new node invocations -- resident components may
-still be finishing submitted work and the source may hold a bounded
-prefetch; ``release`` is the only path that terminates sources and closes
-resources. A browser disconnect never releases; the frontend closes its
-session explicitly.
+stdin: one JSON command per line (run / pause / resume / stop / release / preview / update /
+reset, each with a ``request_id``); stdout: ``[workflow] {json}`` events and replies, logs to
+stderr. Execution runs on one background thread; commands reply immediately. ``release`` is
+the only path that terminates sources and closes resources.
 """
 from __future__ import annotations
 
@@ -45,12 +23,8 @@ from .placement import NUMERIC_GROUP, plan_device_groups
 #: Fixed stdout prefix; the frontend splits on it and never parses logs.
 PREFIX = '[workflow] '
 
-#: The curve channel budget: components record their metric / reward history
-#: as a ``history`` list of small point dicts and the UI plots the whole
-#: series, so it keeps the LAST this-many points instead of the generic
-#: opaque-payload list cap (16) -- which would freeze the curve after 16
-#: rounds. Other nested lists (sample token masks, reward matrices) keep the
-#: generic cap; only the ``history`` key is this channel.
+#: The curve channel budget: ``history`` point lists keep the LAST this-many points; other
+#: nested lists keep the generic opaque-payload cap (16).
 HISTORY_PREVIEW_LIMIT = 512
 
 STATES = ('idle', 'running', 'pausing', 'paused', 'stopping', 'stopped', 'failed',
@@ -121,11 +95,9 @@ class GraphSession:
     def resolve(self, node_id: str) -> Any:
         """The resident binding for a node: built once, keyed by node id.
 
-        Fingerprints guard the once-ness: a changed construction param set
-        invalidates the resident (and, when training state exists, demands an
-        explicit reset instead of silently rebuilding under it). GPU
-        components receive their planned DeviceGroup name here -- the one
-        place residents are born.
+        Fingerprints guard the once-ness: a changed construction invalidates the resident (with
+        training state present it demands an explicit reset). GPU components receive their
+        planned DeviceGroup name here.
         """
         node = self._graph.node(node_id)
         if node_id in self._residents:
@@ -161,16 +133,11 @@ class GraphSession:
         return component
 
     def _fingerprint(self, node: NodeSpec) -> str:
-        """Construction fingerprint: the node's own params (and code blob) +
-        its upstream resources' fingerprints (a changed upstream IS a changed
-        resident).
+        """Construction fingerprint: the node's params + code blob + its upstream resources' fingerprints.
 
-        Upstream means wired inputs AND scope-resolved sources: a variable
-        the node consumes through connectivity (never through a wire) still
-        invalidates the resident when its defining node changes. The code
-        blob participates the same way params do -- an edited function body
-        must invalidate the resident, or the session keeps running the OLD
-        code silently."""
+        Upstream means wired inputs AND scope-resolved sources; an edited code body must
+        invalidate the resident.
+        """
         upstream_ids = []
         for source in self._graph.inputs_of(node.id).values():
             for edge in (source if isinstance(source, list) else [source]):
@@ -217,10 +184,8 @@ class GraphSession:
     def record_output(self, node_id: str, node_type: str, output: Any) -> None:
         """Keep one invocation's output for the preview surface, as-is.
 
-        Remote-execution stages hand back references: they are recorded
-        UNOPENED (a reference costs the session nothing), and only the
-        preview command -- the user explicitly asking to see the value --
-        materialises and bounds them."""
+        References are recorded UNOPENED; only the preview command materialises and bounds them.
+        """
         self._outputs[node_id] = {'node': node_id, 'type': node_type, 'output': output}
 
     # -- controller ----------------------------------------------------------
@@ -285,10 +250,8 @@ class GraphSession:
         target = cmd.get('target') or None
         steps = cmd.get('steps')
         observe = bool(cmd.get('observe'))
-        # Reset the controller's control plane HERE, synchronously with the
-        # acceptance: a pause/stop issued after this point targets THIS run and
-        # must survive the execution thread's start (the controller's entries
-        # never reset -- see DAGController.run_component's docstring).
+        # Reset the control plane HERE, synchronously with acceptance: a pause/stop issued after
+        # this point targets THIS run and must survive the execution thread's start.
         self.controller().reset_control()
         self.state = 'running'
         self.emit('run_begin', request_id=request_id, target=target or '', mode=mode,
@@ -408,9 +371,8 @@ class GraphSession:
                     'error': f'{node_id}.{lane}: 未声明输出通道；可用 {sorted(row["output"])}'}
         offset = _bounded_int(cmd.get('offset'), 'offset', 0, minimum=0)
         limit = _bounded_int(cmd.get('limit'), 'limit', 20, minimum=1, maximum=PREVIEW_LIMIT_MAX)
-        # The lane's top-level payload only (a reference chain resolves to a list of
-        # references); the page's rows are dereferenced below, so one click materialises
-        # one page, never the whole lane.
+        # The lane's top-level payload only; the page's rows are dereferenced below, so one click
+        # materialises one page, never the whole lane.
         value = _lane_payload(row['output'][lane])
         if isinstance(value, (list, tuple)):
             rows = [_bound(_deref(item)) for item in value[offset:offset + limit]]
@@ -461,12 +423,8 @@ class GraphSession:
                     handle.release()
                 except Exception:
                     pass
-        # A revision rebuilds the controller: the new graph's first click
-        # recomputes what still counts as un-run; residents and cursors stay.
-        # Outputs stay too: the snapshot follows the invalidation sweep above,
-        # so it carries only retained residents' results. Without this, a
-        # consumer wired over a CONTROL edge (its producer is outside the
-        # upstream closure) loses the producer's ports on every click.
+        # A revision rebuilds the controller; residents, cursors and retained outputs stay so
+        # control-wired producers keep their ports across clicks.
         self._retained_outputs = (self._controller.snapshot_outputs()
                                   if self._controller is not None else None)
         self._controller = None
@@ -510,12 +468,8 @@ DEREF_DEPTH = 4
 def _deref(value: Any, depth: int = 0) -> Any:
     """Resolve the references in a preview value, inside its containers too.
 
-    Two reference kinds reach the session: a twinkle lazy-collect handle (``.result()``
-    protocol) and a bare ray ``ObjectRef`` (``ray.put``, a stash channel), which has no
-    ``result`` -- so a container holding ObjectRefs used to preview as pagefuls of hex
-    reprs (a stash channel delivers element-wise: the resolved lane IS a list of
-    references). Dicts / lists / tuples are rebuilt with their members resolved, bounded
-    by ``DEREF_DEPTH``; callers page first, so materialisation stays bounded. A worker-side
+    Handles both twinkle lazy-collect handles (``.result()``) and bare ray ``ObjectRef``s.
+    Containers are rebuilt with members resolved, bounded by ``DEREF_DEPTH``; a worker-side
     exception raises here, with the same semantics as ``collect``.
     """
     value = _lane_payload(value)
@@ -539,20 +493,16 @@ def _lane_summary(value: Any) -> Any:
 
 
 def _bound(value: Any, depth: int = 0) -> Any:
-    """Bound a value for stdout: dicts/lists keep structure (bounded depth);
-    everything else becomes its string form. Heavy payloads never reach here
-    -- components record bounded summaries only. Depth 6: a lane page wraps
-    rows in a structural layer over node/port lanes, so a scalar riding a
-    preview page sits several layers deep."""
+    """Bound a value for stdout: dicts/lists keep structure (bounded depth 6); everything else
+    becomes its string form. Heavy payloads never reach here."""
     if depth > 6:
         return '...'
     if isinstance(value, dict):
         bounded: Dict[str, Any] = {}
         for key, item in list(value.items())[:32]:
             if str(key) == 'history' and isinstance(item, (list, tuple)):
-                # The curve channel (see HISTORY_PREVIEW_LIMIT): keep the
-                # TAIL so a long run's curve shows the recent window, not a
-                # frozen head.
+                # The curve channel: keep the TAIL so a long run's curve shows the recent window,
+                # not a frozen head.
                 bounded[str(key)] = [_bound(point, depth + 1)
                                      for point in list(item)[-HISTORY_PREVIEW_LIMIT:]]
             else:
@@ -589,8 +539,7 @@ def _optional_int(value: Any, name: str) -> Optional[int]:
     except (TypeError, ValueError):
         raise GraphValidationError(f'{name}: 需要整数，得到 {value!r}') from None
     if result < 0:
-        # A negative steps used to fall through as None = run unbounded: a typo the user cannot
-        # see, since the run just never stops. Reject it the same way a non-integer is rejected.
+        # Reject negative steps: falling through as None would mean run unbounded.
         raise GraphValidationError(f'{name}: 需要非负整数，得到 {value!r}')
     return result
 
@@ -605,11 +554,9 @@ def _remote_target(resource: Any) -> Optional[RemoteTarget]:
 def _bootstrap(declaration: Dict[str, Any]) -> None:
     """Bring up the ALWAYS-ray runtime and declare the graph's device groups.
 
-    Local: the resource page's cards become the process's visible GPUs (ray
-    maps its slots onto them). Cluster: attach to the given address; groups
-    are numbered over the announced GPU count. The numeric components' CPU
-    group rides along -- every group must exist here because twinkle only
-    declares groups at init time.
+    Local: the resource page's cards become the process's visible GPUs. Cluster: attach to the
+    given address. Every group (including the numeric CPU group) must exist here -- twinkle
+    only declares groups at init time.
     """
     import os
 
@@ -618,21 +565,13 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
     import twinkle
     from twinkle import DeviceGroup, Platform
 
-    # One namespace PER SESSION PROCESS, in every mode: actor names are deterministic (remote
-    # class + call site), and sessions that share one ray runtime would collide on the first named
-    # actor. They share one whenever this process attaches instead of starting its own: a cluster
-    # address, or the local runtime already running on the machine (a remote session beside its
-    # twinkle-server, whose cluster ray.init finds). The pid keeps the namespace unique yet
-    # traceable in logs; twinkle reads it when it names and looks up actors (TWINKLE_RAY_NAMESPACE).
+    # One namespace PER SESSION PROCESS: actor names are deterministic, and sessions sharing one
+    # ray runtime would collide; the pid keeps the namespace unique yet traceable in logs.
     os.environ['TWINKLE_RAY_NAMESPACE'] = f'webui_session_{os.getpid()}'
 
     if graph.resource.mode == 'remote':
-        # mode='remote': the model / sampler engines are served objects, so no local GPU group
-        # is declared and no card is made visible. The local ray runtime still boots for the
-        # resident CPU-side components (the numeric group); the client transport is bound HERE,
-        # so a dead server fails the session loudly at bootstrap instead of at the first node
-        # build. The env vars double as the documented fallback every later client object
-        # (the sampler over the same context) reads.
+        # mode='remote': served engines, no local GPU group; the CPU runtime still boots. The
+        # client transport binds HERE so a dead server fails loudly at bootstrap.
         from twinkle_client import init_twinkle_client
 
         target = _remote_target(graph.resource)
@@ -648,9 +587,8 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
               f'(served engines; CPU-only local runtime)', file=sys.stderr)
         return
     if graph.resource.mode == 'cluster':
-        # RAY_ADDRESS makes twinkle.initialize attach to the cluster instead of starting one; the
-        # workers inherit this process's env (PYTHONPATH included), so a dev checkout that is not
-        # pip-installed on the nodes still imports there.
+        # RAY_ADDRESS makes twinkle.initialize attach to the cluster; workers inherit this
+        # process's env (PYTHONPATH included), so a non-installed dev checkout still imports there.
         os.environ['RAY_ADDRESS'] = graph.resource.cluster_address
     else:
         # Ray's local slots map onto exactly the selected physical cards.
@@ -698,12 +636,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         _bootstrap(declaration)
         session = GraphSession(declaration, output_dir=output_dir)
     except Exception as exc:  # noqa: BLE001
-        # A bootstrap failure -- an invalid declaration the graph gate rejects
-        # (e.g. a v4 graph, which this webui does not run) or a runtime that
-        # cannot start -- must ride the stdout protocol as a loud diagnostic,
-        # not a silent EOF. The frontend only parses [workflow] lines; a crash
-        # to stderr would leave it watching a dead pipe with no error. Emit one
-        # error event on the protocol channel, then exit cleanly non-zero.
+        # A bootstrap failure must ride the stdout protocol as a loud diagnostic, not a silent
+        # EOF: emit one error event on the protocol channel, then exit cleanly non-zero.
         import traceback
         traceback.print_exc()
         sys.stdout.write(PREFIX + json.dumps(
@@ -722,9 +656,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             reply = {'event': 'reply', 'ok': False, 'error': 'malformed command line'}
         else:
             if not isinstance(cmd, dict):
-                # A legal JSON non-object ([] / null / 123 / "str") has no .get; reject it
-                # cleanly instead of an uncaught AttributeError killing the resident session
-                # mid-protocol (the frontend would see stdout EOF, not a diagnostic).
+                # A legal JSON non-object has no .get; reject cleanly instead of an uncaught
+                # AttributeError killing the resident session mid-protocol.
                 reply = {'event': 'reply', 'ok': False,
                          'error': 'command must be a JSON object'}
             else:
@@ -732,9 +665,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 try:
                     result = session.command(cmd)
                 except (GraphValidationError, ComponentError, DAGError) as exc:
-                    # A validation / control error is a clean reply, not a dead session: an
-                    # illegal preview window (GraphValidationError) or a component misuse must
-                    # leave the process driving the next command, so the error rides the reply.
+                    # A validation / control error is a clean reply, not a dead session: the
+                    # process must keep driving the next command.
                     result = {'ok': False, 'error': str(exc)}
                 reply = {'event': 'reply', 'op': op,
                          'request_id': str(cmd.get('request_id', '')), **result}
@@ -748,10 +680,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     if session.state != 'released':
         session._release()
     session._executor.shutdown(wait=True)
-    # The session always boots ray (_bootstrap). Tear the runtime down explicitly instead of
-    # leaving it to interpreter shutdown, where the CUDA/NCCL C-extension cleanup races the
-    # ray actor teardown and segfaults the driver on exit. _release already released the
-    # resident actors; this stops the local ray runtime so the process exits cleanly.
+    # Tear the ray runtime down explicitly: interpreter-shutdown CUDA/NCCL cleanup races the
+    # ray actor teardown and segfaults the driver on exit.
     try:
         import twinkle
         twinkle.shutdown()

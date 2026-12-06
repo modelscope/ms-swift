@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""通用组件 v5 注册表：数学职责、真实端口与类型化配置的唯一声明。"""
 from __future__ import annotations
 
 from .descriptor import KIND_ALLOWS, KIND_CATEGORIES, ComponentDescriptor, ParamSpec, PortSpec
@@ -7,10 +6,8 @@ from .descriptor import KIND_ALLOWS, KIND_CATEGORIES, ComponentDescriptor, Param
 REGISTRY_VERSION = 6
 ADVANTAGE_OPTIONS = ('grpo', 'grpo_passk', 'gae', 'rloo', 'remax', 'gpg', 'opo',
                      'reinforce_plus_plus', 'reinforce_pp_baseline')
-#: Every name here must resolve through ``swift.dev.utils.naming.resolve_loss`` -- the loss
-#: component's ``kind`` constructs straight out of that registry (twinkle's torch_loss_mapping plus
-#: the dev-registered decision losses), so this list is its webui-facing mirror, NOT the dev
-#: recipe's own loss mapping.
+#: Every name must resolve through ``swift.dev.utils.naming.resolve_loss``; this list is that
+#: registry's webui-facing mirror, NOT the dev recipe's own loss mapping.
 LOSS_OPTIONS = ('cross_entropy', 'channel', 'mse', 'chunked_cross_entropy', 'grpo', 'ppo',
                 'ppo_value', 'gspo', 'sapo', 'cispo', 'dis', 'bnpo', 'dr_grpo', 'real', 'gpg',
                 'gkd', 'opsd', 'mopd', 'kl_cov', 'clip_cov', 'geo_mean', 'dpo', 'kto',
@@ -22,10 +19,8 @@ LOSS_OPTIONS = ('cross_entropy', 'channel', 'mse', 'chunked_cross_entropy', 'grp
 #: (``swift.dev.dataset.schema.TASK_KEY_SPEC``). Each names WHAT the rows are, never an algorithm.
 ENCODE_FORMATS = ('conversation', 'preference_pairs', 'kto', 'seq_cls', 'embedding', 'reranker',
                   'decision')
-#: Optimizer / lr-scheduler names as TrainConfig spells them (``optim`` / ``lr_scheduler``):
-#: the keys of ``swift.dev.utils.naming._OPTIM_NAME_MAP`` / ``_SCHED_NAME_MAP``. Hand-written here
-#: like LOSS_OPTIONS (this module stays a pure declaration), and pinned against naming by
-#: tests/v5/webui/test_components.py so the two cannot drift.
+#: Optimizer / lr-scheduler names as TrainConfig spells them; hand-written (pure declaration)
+#: and pinned against swift.dev.utils.naming by tests/v5/webui/test_components.py.
 OPTIM_OPTIONS = ('adamw_torch_fused', 'adamw_torch', 'adamw', 'adam', 'sgd', 'adafactor', 'muon')
 SCHEDULER_OPTIONS = ('cosine', 'linear', 'constant', 'cosine_with_min_lr', 'constant_with_warmup',
                      'cosine_with_restarts', 'polynomial', 'inverse_sqrt')
@@ -33,10 +28,8 @@ P = PortSpec
 Q = ParamSpec
 D = ComponentDescriptor
 
-# Card allocation: a GPU component declares either a card count or an explicit
-# card list (ids win; setting both is a construction error). An empty spec
-# defaults to one card. The session plans one named DeviceGroup per declaring
-# component from these specs -- selecting N cards really occupies N cards.
+# Card allocation: a GPU component declares a card count or an explicit card list (ids win;
+# setting both is a construction error). An empty spec defaults to one card.
 GPU_PARAMS = (
     Q('gpu_count', '占卡数', 1, type='int', minimum=1,
       doc='声明占用几张卡；与卡列表同时设置是构造错误'),
@@ -267,10 +260,8 @@ SELECT = D('select', '样本筛选', 'Stage', '一次选择索引应用全部对
     params=(Q('select', '选择规则', 'threshold', options=('threshold', 'top_k', 'best_of_n'), phase='call'),
             Q('threshold', '阈值', 0.0, type='float', phase='call'),
             Q('top_k', '保留数', 1, type='int', minimum=1, phase='call'),
-            # Declared so best_of_n/top_k can actually group at the run's width: the component
-            # reads it, but an undeclared key is rejected by validate_params -- the grouping was
-            # pinned at the default 8 and silently mis-grouped any wider/narrower generate node.
-            # Must match the upstream generate/driver num_generations.
+            # Declared so best_of_n/top_k group at the run's width (undeclared keys are rejected);
+            # must match the upstream generate/driver num_generations.
             Q('num_generations', '分组宽度', 8, type='int', minimum=1, phase='call',
               doc='必须与上游生成/驱动节点一致')),
     group_width='num_generations', surface='algorithm')
@@ -342,9 +333,8 @@ WEIGHT_AVERAGE = D('weight_average', '参数平均', 'Stage', 'source/target 的
     params=(Q('mode', '方式', 'ema', options=('copy', 'ema'), phase='call'),
             Q('alpha', 'EMA 系数', 0.9, type='float', minimum=0, maximum=1, phase='call')), effects=('sync',),
     surface='runtime')
-#: Where the checkpoint stage writes by default, and what it names the save. The webui presets point
-#: their merge nodes at this path: keep one spelling (the default name is not 'checkpoint-final',
-#: which is what the recipes name their LAST save).
+#: Default checkpoint output dir and save name; webui merge presets point here. The default
+#: name is not 'checkpoint-final' (what the recipes name their LAST save).
 CHECKPOINT_DEFAULT_OUTPUT_DIR = 'output/checkpoints'
 CHECKPOINT_DEFAULT_NAME = 'checkpoint'
 
@@ -423,9 +413,8 @@ REGISTRY = {descriptor.type: descriptor for descriptor in (
 
 def validate_registry() -> None:
     from .schema import CHANNEL_SCHEMAS
-    # The wiring matrix must cover exactly the declared channels, and every
-    # cross-kind adaptation a port declares must be backed by the matrix --
-    # edge legality then has one source of truth for validator and frontend.
+    # The wiring matrix must cover exactly the declared channels, and every cross-kind
+    # adaptation a port declares must be backed by the matrix.
     if set(KIND_CATEGORIES) != set(CHANNEL_SCHEMAS):
         raise ValueError(f'kind matrix and channel schemas diverge: '
                          f'{sorted(set(KIND_CATEGORIES) ^ set(CHANNEL_SCHEMAS))}')
@@ -445,9 +434,8 @@ def validate_registry() -> None:
                 if kind not in CHANNEL_SCHEMAS:
                     raise ValueError(f'{descriptor.type}.{port.key}: 未声明通道 {kind}')
             for accepted in port.accepted_kinds:
-                # Same-kind acceptance is always legal (the matrix documents
-                # "its own kind always is"); the table only carries the
-                # CROSS-kind adaptations.
+                # Same-kind acceptance is always legal; the table only carries the CROSS-kind
+                # adaptations.
                 if accepted != port.kind and port.kind not in KIND_ALLOWS.get(accepted, ()):
                     raise ValueError(f'{descriptor.type}.{port.key}: 通道适配 {accepted}->{port.kind} '
                                      f'不在 KIND_ALLOWS 矩阵内')

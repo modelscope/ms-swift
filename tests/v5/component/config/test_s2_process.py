@@ -1,10 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S2a -- every cross-Config derivation in config/process.py, one behaviour per test (ut_plan S2-01..S2-26).
-
-Each derivation mirrors a legacy rule (the docstrings name them), so the oracle is the legacy
-behaviour stated in the plan: value in -> derived value out, refusal on the ambiguous cases. All
-tests are CPU-fast Config-only -- no model, no hub (the two resolution steps monkeypatch
-``safe_snapshot_download``). Test ids in docstrings.
+"""Every cross-Config derivation in config/process.py, one behaviour per test; each mirrors a
+legacy rule. CPU-fast Config-only -- no model, no hub (the resolution steps monkeypatch
+``safe_snapshot_download``).
 """
 from __future__ import annotations
 
@@ -74,7 +71,7 @@ def _explicit(config, *names):
     ('2', 1, 1, 2, 2, 8, 4),  # cp=2 likewise (cp is model-parallel too)
 ])
 def test_ga_derivation_from_global_batch_size(monkeypatch, world, tp, pp, cp, micro, gbs, expected):
-    """S2-01: GA = global_batch_size / (micro_batch * data_parallel); WORLD_SIZE takes precedence."""
+    """GA = global_batch_size / (micro_batch * data_parallel); WORLD_SIZE takes precedence."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
     if world is not None:
         monkeypatch.setenv('WORLD_SIZE', world)
@@ -86,7 +83,7 @@ def test_ga_derivation_from_global_batch_size(monkeypatch, world, tp, pp, cp, mi
 
 
 def test_ga_derivation_refusals(monkeypatch):
-    """S2-01 (refusals): transformers backend rejects global_batch_size outright; a non-divisible
+    """Refusals: transformers backend rejects global_batch_size outright; a non-divisible
     model-parallel split and a non-divisible batch both fail loudly; an explicit conflicting GA
     is an error while the matching value passes."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
@@ -115,7 +112,7 @@ def test_ga_derivation_refusals(monkeypatch):
 
 
 def test_eval_schedule_derivation():
-    """S2-02: no eval data -> 'no' (and eval_steps dropped, split ratio zeroed); eval_strategy
+    """No eval data -> 'no' (and eval_steps dropped, split ratio zeroed); eval_strategy
     inherits save_strategy; 'steps' inherits save_steps; an explicit strategy is kept."""
     # no eval data at all
     train, dataset, checkpoint = TrainConfig(), DatasetConfig(dataset=['d']), CheckpointConfig()
@@ -154,7 +151,7 @@ def test_eval_schedule_derivation():
 
 
 def test_streaming_dataloader_workers_derivation():
-    """S2-03: a streaming dataset forces dataloader_num_workers down to 1 (never raises it); a
+    """A streaming dataset forces dataloader_num_workers down to 1 (never raises it); a
     non-streaming dataset is untouched."""
     dataset = DatasetConfig(streaming=True, dataloader_num_workers=4)
     _derive_streaming_dataloader_workers(dataset)
@@ -177,7 +174,7 @@ def test_streaming_dataloader_workers_derivation():
     ('inverse_sqrt', 'inverse-square-root'),  # the mcore spelling of the same curve
 ])
 def test_lr_decay_style_mapping(scheduler, expected):
-    """S2-04: an unset lr_decay_style is derived from lr_scheduler through the mcore style map."""
+    """An unset lr_decay_style is derived from lr_scheduler through the mcore style map."""
     train = TrainConfig(lr_scheduler=scheduler)
     _derive_lr_decay_style(train, True)
     assert train.lr_decay_style == expected
@@ -185,7 +182,7 @@ def test_lr_decay_style_mapping(scheduler, expected):
 
 @pytest.mark.parametrize('train_scheduler', ['cosine', 'linear'])
 def test_lr_decay_style_explicit_and_conflict(train_scheduler):
-    """S2-04 (rest): an explicit style stands; an explicit style conflicting with an explicit
+    """An explicit style stands; an explicit style conflicting with an explicit
     scheduler is refused; a scheduler with no mcore mapping leaves the style alone."""
     train = _explicit(TrainConfig(lr_decay_style='linear'), 'lr_decay_style')
     _derive_lr_decay_style(train, True)
@@ -207,7 +204,7 @@ def test_lr_decay_style_explicit_and_conflict(train_scheduler):
 
 
 def test_virtual_pipeline_derivation(monkeypatch):
-    """S2-05: a layout implies the vpp width (stages / pp); 1 normalises to None; no vpp pins the
+    """A layout implies the vpp width (stages / pp); 1 normalises to None; no vpp pins the
     two overlaps off and defaults batch_p2p_comm to its complement; a layout not divisible by pp
     is refused."""
     monkeypatch.setattr('swift.dev.config.process._layout_num_stages', lambda layout: {
@@ -233,7 +230,7 @@ def test_virtual_pipeline_derivation(monkeypatch):
 
 
 def test_grad_accum_dtype_derivation():
-    """S2-06: a megatron bf16 run with fp32 master grads accumulates in fp32; explicit or
+    """A megatron bf16 run with fp32 master grads accumulates in fp32; explicit or
     non-bf16 runs are untouched."""
     train = TrainConfig(main_grads_dtype='fp32')
     _derive_grad_accum_dtype(ModelConfig(torch_dtype='bfloat16'), train, True)
@@ -253,7 +250,7 @@ def test_grad_accum_dtype_derivation():
 
 
 def test_recompute_granularity_none_normalisation():
-    """S2-07: the string 'none' becomes the None every downstream check tests against."""
+    """The string 'none' becomes the None every downstream check tests against."""
     distributed = DistributedConfig(recompute_granularity='none')
     _normalize_recompute_granularity(distributed)
     assert distributed.recompute_granularity is None
@@ -266,14 +263,14 @@ def test_recompute_granularity_none_normalisation():
 
 
 def test_vit_gradient_checkpointing_derivation():
-    """S2-08: the vision tower follows the LLM tower's gradient checkpointing (legacy #9945), an
-    explicit value wins, and ``freeze_vit`` is deliberately not consulted."""
+    """The vision tower follows the LLM tower's gradient checkpointing, an explicit value wins,
+    and ``freeze_vit`` is deliberately not consulted."""
     train = TrainConfig()
     _derive_vit_gradient_checkpointing(train, TunerConfig(tuner='lora', freeze_vit=False))
     assert train.vit_gradient_checkpointing is True
 
-    # Legacy used `not freeze_vit` here, which silently disabled ViT checkpointing on a frozen tower even
-    # while the LLM tower kept checkpointing. #9945 replaced that rule with "mirror the LLM tower".
+    # The rule mirrors the LLM tower even on a frozen tower: `not freeze_vit` would silently
+    # disable ViT checkpointing while the LLM tower keeps checkpointing.
     train = TrainConfig()
     _derive_vit_gradient_checkpointing(train, TunerConfig(tuner='lora', freeze_vit=True))
     assert train.vit_gradient_checkpointing is True
@@ -291,7 +288,7 @@ def test_vit_gradient_checkpointing_derivation():
 @pytest.mark.parametrize('torch_dtype, expected', [('float16', 'float32'), ('float32', 'float32'),
                                                    ('bfloat16', 'bfloat16')])
 def test_bnb_compute_dtype_mapping(torch_dtype, expected):
-    """S2-09: bnb's dequant compute dtype tracks the model dtype (fp16 computes in fp32 -- range)."""
+    """bnb's dequant compute dtype tracks the model dtype (fp16 computes in fp32 -- range)."""
     quantize = QuantizeConfig(quant_method='bnb')
     _derive_bnb_compute_dtype(ModelConfig(torch_dtype=torch_dtype), quantize)
     assert quantize.bnb_4bit_compute_dtype == expected
@@ -316,7 +313,7 @@ def test_bnb_compute_dtype_mapping(torch_dtype, expected):
 
 
 def test_async_mode_folding():
-    """S2-10: legacy async_generate=True folds to one_step_off; an explicit async_mode wins."""
+    """legacy async_generate=True folds to one_step_off; an explicit async_mode wins."""
     rollout = RolloutConfig(async_generate=True, async_mode='none')
     _derive_async_mode(rollout)
     assert rollout.async_mode == 'one_step_off'
@@ -329,11 +326,9 @@ def test_async_mode_folding():
 
 
 def test_rollout_derivations_reach_the_recipe_entry_point():
-    """Kills: the colocate sleep level and the legacy async folding living only in
-    process_and_validate_configs, so initialize_rl_devices (process_configs + validate_configs) never
-    ran them and a colocate example built in Python kept its engine resident until the trainer OOM'd.
-    Goes through process_configs itself, which both entry points share. Reverse: drop the rollout
-    block from process_configs -> red."""
+    """The colocate sleep level and the legacy async folding must run inside process_configs,
+    which both entry points share -- not only in process_and_validate_configs, or a colocate
+    run built in Python keeps its engine resident until the trainer OOMs."""
     def run(rollout):
         process_configs(
             ModelConfig(model='m'),
@@ -358,7 +353,7 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
 
 
 def test_rm_task_type_derivation():
-    """S2-12: rl_type=rm trains a seq_cls head with num_labels=1; other rl_types and explicit
+    """rl_type=rm trains a seq_cls head with num_labels=1; other rl_types and explicit
     task_types are untouched."""
     model = ModelConfig(model='m')
     _derive_rl_task_type(model, RLConfig(rl_type='rm'))
@@ -378,7 +373,7 @@ def test_rm_task_type_derivation():
     ('dpo', 0.1),  # not in the table -> the generic 0.1
 ])
 def test_rlhf_beta_defaults(rl_type, expected):
-    """S2-13: each algorithm's default beta (the collected legacy table); explicit wins, and
+    """Each algorithm's default beta (the collected legacy table); explicit wins, and
     --beta 0 is preserved rather than overwritten."""
     rl = RLConfig(rl_type=rl_type)
     _derive_rl_beta(rl)
@@ -389,7 +384,7 @@ def test_rlhf_beta_defaults(rl_type, expected):
 
 
 def test_rlhf_loss_scale_derivation():
-    """S2-14: every rl_type defaults loss_scale to last_round except grpo/ppo-with-max_turns
+    """Every rl_type defaults loss_scale to last_round except grpo/ppo-with-max_turns
     (default -- both train every assistant turn via the shared multi-turn mask); an explicit
     loss_scale survives."""
     template = TemplateConfig()
@@ -410,7 +405,7 @@ def test_rlhf_loss_scale_derivation():
 
     template = TemplateConfig()
     _derive_rl_loss_scale(template, RLConfig(rl_type='ppo'), RolloutConfig(max_turns=4))
-    assert template.loss_scale == 'default'  # PPO multi-turn trains every turn (D3)
+    assert template.loss_scale == 'default'  # PPO multi-turn trains every turn
 
     template = TemplateConfig()
     _derive_rl_loss_scale(template, RLConfig(rl_type='ppo'))  # single-turn ppo stays last_round
@@ -440,7 +435,7 @@ def test_mode_defaults_to_ray_on_both_entries():
 
 
 def test_rlhf_ref_model_derivation():
-    """S2-15: full-param dpo/kto/ppo/grpo default ref_model to the policy model; grpo beta=0
+    """full-param dpo/kto/ppo/grpo default ref_model to the policy model; grpo beta=0
     drops the reference; lora without ref_adapters needs an explicit one; a str ref_adapters
     is listified."""
     model = ModelConfig(model='m', model_type='qwen2')
@@ -460,9 +455,8 @@ def test_rlhf_ref_model_derivation():
     _derive_rl_ref_model(model, TunerConfig(tuner='lora'), rl)
     assert rl.ref_adapters == ['a'] and rl.ref_model == 'm'
 
-    # defect79 (4fc6255b8): LoRA + sync_ref_model suppresses the in-actor disable_adapter reference,
-    # so without an explicit ref the EMA/KL anchor would silently not exist -- fail loudly instead.
-    # PLAN: derive-loud (no ref) / derive-keeps (explicit ref untouched) / full-control (default).
+    # LoRA + sync_ref_model suppresses the disable_adapter reference, so without an explicit ref
+    # the EMA/KL anchor would silently not exist -- fail loudly instead.
     lora = TunerConfig(tuner='lora')
     with pytest.raises(ValueError, match='needs an explicit --ref_model'):
         _derive_rl_ref_model(model, lora, RLConfig(rl_type='grpo', beta=0.04, sync_ref_model=True))
@@ -475,7 +469,7 @@ def test_rlhf_ref_model_derivation():
 
 
 def test_grpo_reward_defaults():
-    """S2-16: kl_in_reward only for the reinforce-family estimators; scale_rewards follows the
+    """kl_in_reward only for the reinforce-family estimators; scale_rewards follows the
     per-estimator table."""
     rl = RLConfig(rl_type='grpo', advantage_estimator='rloo')
     _derive_grpo_reward_defaults(rl)
@@ -502,7 +496,7 @@ def test_grpo_reward_defaults():
     ('dpo', False, 'eval_loss'),
 ])
 def test_best_model_metric_derivation(rl_type, predict_with_generate, metric):
-    """S2-17: grpo selects reward, generation eval selects rouge-l, plain training selects
+    """grpo selects reward, generation eval selects rouge-l, plain training selects
     eval_loss (the supervised eval dict publishes prefixed keys), ppo leaves it unset;
     greater_is_better flips for loss."""
     train = TrainConfig(predict_with_generate=predict_with_generate)
@@ -516,7 +510,7 @@ def test_best_model_metric_derivation(rl_type, predict_with_generate, metric):
 
 
 def test_packing_and_split_ratio_derivation():
-    """S2-18: packing forces the padding-free representation and inherits max_length as the
+    """packing forces the padding-free representation and inherits max_length as the
     packing length; split_dataset_ratio is zeroed once a real val set (or streaming) exists."""
     dataset, template = DatasetConfig(packing=True), TemplateConfig(max_length=512)
     _derive_packing(dataset, template)
@@ -536,7 +530,7 @@ def test_packing_and_split_ratio_derivation():
 
 
 def test_per_token_loss_derivation():
-    """S2-19: plain megatron causal-LM training averages per token; an RL run averages per batch;
+    """plain megatron causal-LM training averages per token; an RL run averages per batch;
     an explicit value and the transformers backend are untouched."""
     train = TrainConfig()
     _derive_per_token_loss(ModelConfig(task_type='causal_lm'), train, None, True)
@@ -559,7 +553,7 @@ def test_per_token_loss_derivation():
 
 
 def test_resolve_model_snapshots_and_keeps_id(monkeypatch):
-    """S2-20: bootstrap resolves the model id to its local snapshot while preserving the portable
+    """bootstrap resolves the model id to its local snapshot while preserving the portable
     id on a transient attribute (args.json records it)."""
     calls = []
 
@@ -580,7 +574,7 @@ def test_resolve_model_snapshots_and_keeps_id(monkeypatch):
 
 
 def test_resolve_adapters_keeps_served_names(monkeypatch):
-    """S2-21: each adapter path is resolved to its local snapshot with the served name re-attached,
+    """each adapter path is resolved to its local snapshot with the served name re-attached,
     so deploy's routing label survives the resolution."""
     def fake_download(path, *, revision=None, use_hf=None, hub_token=None):
         return f'/cache/{path}'
@@ -592,7 +586,7 @@ def test_resolve_adapters_keeps_served_names(monkeypatch):
 
 
 def test_split_served_name():
-    """S2-22: ``name=path`` splits only when the head is a bare name; paths containing ``=`` and
+    """``name=path`` splits only when the head is a bare name; paths containing ``=`` and
     windows-style heads survive; a bare path reads as (None, path)."""
     assert split_served_name('a=/tmp/l1') == ('a', '/tmp/l1')
     assert split_served_name('/tmp/x=1') == (None, '/tmp/x=1')  # '/' in head: no split
@@ -606,7 +600,7 @@ def test_split_served_name():
 
 
 def test_prepare_output_dir_versioning(tmp_path):
-    """S2-23: the output dir is absolutised; add_version stamps a version subdir; create_output_dir
+    """the output dir is absolutised; add_version stamps a version subdir; create_output_dir
     off leaves the filesystem untouched; a missing resume path is refused."""
     checkpoint = CheckpointConfig(output_dir=str(tmp_path / 'run'))
     _prepare_output_dir(checkpoint, add_version=True, create_output_dir=True)
@@ -625,9 +619,8 @@ def test_prepare_output_dir_versioning(tmp_path):
 
 
 def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
-    """remote: the resume handle names a checkpoint in the SERVER's store, so this filesystem
-    cannot probe it. Kills: abspath gluing the client cwd onto a twinkle:// URI and the existence
-    probe then rejecting a valid handle. Reverse: drop the remote_mode guard -> red."""
+    """remote: the resume handle names a checkpoint in the SERVER's store, so it is kept
+    verbatim -- no abspath gluing of the client cwd and no local existence probe."""
     uri = 'twinkle://training_0e1f02a197944f3fbe348bbc4713c9f0/weights/checkpoint-10'
     checkpoint = CheckpointConfig(output_dir=str(tmp_path / 'run'), resume_from_checkpoint=uri)
     _prepare_output_dir(checkpoint, add_version=False, create_output_dir=False, remote_mode=True)
@@ -640,7 +633,7 @@ def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
 
 
 def test_export_model_kwargs_uppercases_into_environ(monkeypatch):
-    """S2-24: model_kwargs entries are exported as UPPERCASE env vars (the twinkle pre-import knobs)."""
+    """model_kwargs entries are exported as UPPERCASE env vars (the twinkle pre-import knobs)."""
     for key in ('CLI_RUNTIME_TEST',):
         monkeypatch.delenv(key, raising=False)
     _export_model_kwargs(ModelConfig(model_kwargs={'cli_runtime_test': 'yes'}))
@@ -649,7 +642,7 @@ def test_export_model_kwargs_uppercases_into_environ(monkeypatch):
 
 
 def test_login_hub_only_with_token(monkeypatch):
-    """S2-25: a hub_token triggers the hub login; without one the login is never attempted."""
+    """a hub_token triggers the hub login; without one the login is never attempted."""
     logins = []
     monkeypatch.setattr('swift.dev.utils.hub.get_hub',
                         lambda use_hf: type('H', (), {'try_login': staticmethod(
@@ -662,11 +655,8 @@ def test_login_hub_only_with_token(monkeypatch):
 
 
 def test_mtp_compat_fix(monkeypatch):
-    """S2-26: the megatron shim clears the loss scaling factor when there are no MTP layers.
-
-    ``--mtp_num_layers`` is the whole switch on both surfaces (build means train), so there is nothing
-    to derive on the MTP side -- but a stray scaling factor on a non-MTP run must still be dropped, or
-    validate_configs rejects an otherwise ordinary run.
+    """The megatron shim clears the loss scaling factor when there are no MTP layers, or
+    validate_configs rejects an otherwise ordinary run; ``--mtp_num_layers`` is the whole switch.
     """
     from swift.dev.cli._megatron_compat import _fix_mtp
 
@@ -681,9 +671,9 @@ def test_mtp_compat_fix(monkeypatch):
 
 
 def test_rlhf_teacher_self_distillation_detection():
-    """S2-15 companion (teacher half): a teacher that IS the student with no teacher_adapters is
-    self-distillation -- the flag is set and the teacher list drops to None; a str teacher_model
-    is listified; a distinct teacher keeps the list."""
+    """A teacher that IS the student with no teacher_adapters is self-distillation -- the flag
+    is set and the teacher list drops to None; a str teacher_model is listified; a distinct
+    teacher keeps the list."""
     model = ModelConfig(model='m')
     rl = RLConfig(rl_type='opsd', teacher_model='m')
     _derive_rl_teacher(model, TunerConfig(tuner='lora'), rl)

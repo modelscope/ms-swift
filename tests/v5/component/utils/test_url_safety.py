@@ -1,10 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""C3-MM04: SafeUrlFetcher / SafeMediaPath guards against untrusted media inputs.
-
-Real loopback HTTP servers with request counters -- a refusal must mean the request never went out,
-not merely that an exception surfaced after the fact. Every refusal case is paired with the
-environment escape hatch that legitimately allows the same shape.
-"""
+"""A refusal must mean the request never went out; every refusal case pairs with its env escape hatch."""
 import http.server
 import os
 import threading

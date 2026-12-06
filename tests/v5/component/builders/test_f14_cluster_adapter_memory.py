@@ -1,13 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — R-8 (U5b:23, named in QUEUE:137 "R-8 一并在此"; beyond the 20 named rows).
-
-``build_cluster_adapter`` (builder/streaming.py:231-244) forwards the rollout engine's card fraction
-through twinkle's ``engine_memory_fraction(rollout_config)``: vLLM's ``vllm_gpu_memory_utilization``
-or SGLang's ``sglang_mem_fraction_static`` — NOT a hardcoded value or the wrong engine's field.
-
-Oracle: twinkle ``cluster_adapter.py:31-36`` (the engine_memory_fraction mapping). The ClusterAdapter
-is monkeypatched to a recorder (the report's specified stand-in) so the forwarded kwarg is observable;
-the mapping under test (engine_memory_fraction) is the REAL twinkle function. CPU-only, unmarked L1.
+"""``build_cluster_adapter`` forwards the rollout engine's card fraction through twinkle's real
+``engine_memory_fraction``: vLLM's ``vllm_gpu_memory_utilization`` or SGLang's
+``sglang_mem_fraction_static`` -- not a hardcoded value or the wrong engine's field.
+ClusterAdapter is monkeypatched to a recorder so the forwarded kwarg is observable. CPU-only L1.
 """
 from types import SimpleNamespace
 

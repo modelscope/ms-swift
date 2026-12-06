@@ -48,9 +48,8 @@ def _patch_type_hints():
             if v is Any:
                 hints[k] = str
                 continue
-            # Optional[Any] (Union[Any, None]) carries the same string spec; the bare-Any branch
-            # above does not cover the Optional wrapper, which would otherwise reach argparse as
-            # type=Any and reject the spec ("invalid Any value").
+            # Optional[Any] carries the same string spec; the bare-Any branch above misses the
+            # Optional wrapper, which would reach argparse as type=Any and reject the spec.
             if get_origin(v) is Union and set(get_args(v)) == {Any, type(None)}:
                 hints[k] = Optional[str]
                 continue
@@ -125,8 +124,7 @@ def _coerce_mapping(value, annotation) -> dict:
 def _restore_scalar_or_list(config, name, annotation) -> None:
     """Collapse a lone CLI value back to a scalar for a ``Union[scalar, List[scalar]]`` field.
 
-    The parser view is ``List[scalar]`` so a repeated flag stays expressible, but consumers branch
-    on scalar-vs-list (a Megatron router wants a scalar ``moe_aux_loss_coeff``), so unwrap lone values.
+    The parser view is ``List[scalar]``, but consumers branch on scalar-vs-list, so unwrap lone values.
     """
     if get_origin(annotation) is not Union:
         return
@@ -178,11 +176,10 @@ def flag_names(argv: Sequence[str]) -> set:
 
 
 def keeps_full_freeze(tuner) -> bool:
-    """Whether a ``tuner='full'`` config carries a tower-freeze knob that differs from the default.
+    """Whether a ``tuner='full'`` config carries a non-default tower-freeze knob.
 
-    Full-parameter training reads ``freeze_llm`` / ``freeze_vit`` / ``freeze_aligner`` too, so such a
-    config must survive ``select_tuner``. The knob either comes from the CLI or is restored from a
-    checkpoint's args.json onto the same object, so the value is compared, not the explicit-field set.
+    Full-parameter training consumes freeze_llm/freeze_vit/freeze_aligner, so such a config must
+    survive ``select_tuner``; compare the value, not the explicit-field set (args.json restore).
     """
     if tuner is None or has_adapter(tuner):
         return False
@@ -194,12 +191,11 @@ def keeps_full_freeze(tuner) -> bool:
 
 
 def select_tuner(tuner):
-    """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter; GaLore
-    is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept.
+    """Map ``tuner='full'`` to None (no adapter); GaLore is a full-param optimizer technique whose
+    knobs live on TrainConfig, so no config is kept.
 
-    A full-param run's ``freeze_vit`` / ``freeze_aligner`` / ``freeze_llm`` are consumed by
-    ``apply_full_param_freeze``, so a full config carrying one keeps the config; the folded spelling
-    gets the same class defaults there."""
+    A full config carrying freeze_vit/freeze_aligner/freeze_llm is kept: apply_full_param_freeze
+    consumes those knobs."""
     if keeps_full_freeze(tuner):
         return tuner
     return tuner if has_adapter(tuner) else None
@@ -413,9 +409,8 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
         candidates.append((convert, 'mcore_model', convert.mcore_model, False, None))
 
     dataset = configs.get('dataset_config')
-    # eval_url runs everything against a remote endpoint; mode='remote' NAMES a server-side model
-    # (the served id), which must not be probed as a local checkpoint / snapshot source. backend
-    # 'openai' names a served model the same way: --model is what the server routes on.
+    # eval_url / mode='remote' / backend 'openai': --model NAMES a server-side served model id,
+    # which must not be probed as a local checkpoint / snapshot source.
     remote_only = bool(getattr(configs.get('eval_config'), 'eval_url', None)
                        or getattr(configs.get('distributed_config'), 'mode', None) == 'remote'
                        or getattr(configs.get('infer_config'), 'sampler', None) == 'openai')
@@ -430,9 +425,8 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
             if Storage.from_url(resolved).exists(args_object):
                 return Storage.from_url(resolved).download_file(args_object)
             continue
-        # `hf://` / `ms://` on a downloadable source picks the hub explicitly (like --dataset): the
-        # snapshot download and the portable record take the bare id. A served name in remote mode
-        # is left verbatim.
+        # `hf://` / `ms://` picks the hub explicitly (like --dataset); the snapshot download and
+        # portable record take the bare id. A served name in remote mode is left verbatim.
         from swift.dev.utils.hub import safe_snapshot_download, split_hub_scheme
         scheme_hf, bare = split_hub_scheme(source) if downloadable and not remote_only else (None, source)
         args_path = os.path.join(bare, 'args.json')
@@ -442,9 +436,8 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
                 revision=revision,
                 use_hf=scheme_hf if scheme_hf is not None else getattr(dataset, 'use_hf', None),
                 hub_token=getattr(dataset, 'hub_token', None))
-            # Keep the portable id alongside the resolved local dir: the swap happens even when the
-            # snapshot turns out to carry no args.json, and model family matching reads the id's
-            # basename (a snapshot dir's basename -- 'master', a hash -- matches nothing).
+            # Keep the portable id alongside the resolved local dir: the swap happens even without
+            # args.json, and family matching reads the id's basename (a snapshot dir's matches nothing).
             if not isinstance(owner, list) and key == 'model' and resolved != bare:
                 setattr(owner, '_model_id_or_path', bare)
             if isinstance(owner, list):
@@ -543,10 +536,8 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
             value = getattr(config, name, None)
             if old_value is not None and (value is None or isinstance(value, (list, tuple)) and not value):
                 setattr(config, name, old_value)
-    # A restored model_type only wins over an empty CLI value, but an explicitly given --model that
-    # resolves to a DIFFERENT family is a mixed identity (one family's weights driven by another
-    # family's loader/template). Warn when the model id can be matched locally -- unmatched ids
-    # (hub ids not yet downloaded, custom names) stay silent rather than guessing.
+    # A restored model_type only wins over an empty CLI value; an explicit --model resolving to a
+    # DIFFERENT family is a mixed identity -- warn when the id matches locally, stay silent otherwise.
     model_config = mapped.get('model_config')
     if model_config is not None and model_config.model_type is not None and model_config.model:
         from swift.dev.model.loader import match_model_type
@@ -600,9 +591,8 @@ def parse_configs(
         config._explicit_fields = {config_field.name for config_field in fields(config_class)
                                    if config_field.name in explicit_fields}
         configs.append(config)
-    # The checkpoint restore runs even with unrecognized args left over: they are either about to be
-    # refused (strict) or deliberately tolerated (--allow_unknown_args), and neither case changes what
-    # a checkpoint's args.json should fill back in.
+    # The checkpoint restore runs even with unrecognized args left over: they are about to be
+    # refused (strict) or tolerated (--allow_unknown_args); neither changes what args.json fills in.
     _restore_checkpoint_args(configs, default_load_args=load_args_default)
     for config in configs:
         _restore_config_types(config)

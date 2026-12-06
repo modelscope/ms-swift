@@ -1,32 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Classify client for ``swift deploy`` serving a cross-encoder reranker.
-
-``examples/v5/deploy/reranker/deploy.sh`` serves bge-reranker-base with ``--task_type reranker``. A reranker
-scores a (query, passage) pair through the classify pooling head, and -- unlike embedding -- the gateway
-exposes no OpenAI route for classify (its ``/embeddings`` hardcodes the pooling task to ``embed``). So this
-client talks to the sampler's own ``/twinkle/encode`` route directly:
-
-    {route_prefix}/sampler/{served_model_name}/twinkle/encode
-
-Routing is by URL: each served model has its own single-copy sampler mounted at
-``{route_prefix}/sampler/{served_model_name}`` (the old Ray Serve multiplexed sticky routing is gone).
-Hitting the sampler directly, the client only supplies the identity/auth headers the gateway would
-otherwise inject: ``twinkle.protocol.headers.build_request_headers(request_id, 'Bearer ' + api_key)``
-sets ``x-request-id`` (required by the server's auth middleware) and
-``Authorization``/``Twinkle-Authorization`` (the deployment's ``--api_key``). The reply is a TaskEnvelope;
-a completed task carries the per-pair scores under ``result['data']``.
-
-The pair is packed into a single user message because the server runs with ``--use_chat_template false``:
-twinkle then tokenizes the message's raw text, and for the XLM-RoBERTa-based bge-reranker the embedded
-``</s></s`` separator plus the tokenizer's own ``<s>...</s>`` reproduces the canonical ``<s>q</s></s>p</s>``
-cross-encoder encoding. A different reranker family needs its own separator.
-
-Each output row is the relevance logit/probability for one pair (bge-reranker-base is sigmoid-normalised, so
-it reads as a 0..1 relevance probability). Run the server first, then:
-    python examples/v5/deploy/reranker/client.py
-"""
-# MEASURED: client verified against server (2026-11-24)
+"""Reranker classify client: posts pairs to the sampler's /twinkle/encode (classify has no OpenAI route)."""
 from __future__ import annotations
 import os
 import time

@@ -1,9 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F17 row 15-D-2 / R-2 / 15-F-4 (ms-swift twin): build_engine_args judges against the public probe.
-
-Kills: 15-D-2 -- the config kept a private try/except probe and dropped user-changed unknown keys.
-Reverse: drop the default-value condition and the user-changed-key survival assertion goes red.
-Oracle: RolloutConfig dataclass defaults, read off the dataclass itself.
+"""build_engine_args judges unknown sglang knobs against the public probe: default-valued unknown
+keys are dropped while user-changed values survive; oracle is the RolloutConfig dataclass defaults.
 """
 import dataclasses
 

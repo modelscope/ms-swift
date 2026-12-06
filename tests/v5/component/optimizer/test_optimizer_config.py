@@ -1,28 +1,14 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Guards for the TrainConfig -> optimizer/scheduler forwarding, especially the Megatron branch.
-
-The Megatron path fails in a specific, quiet way: Megatron reads weight decay and grad clipping
-from its own knobs, which twinkle defaults on its own, so a value that is not forwarded produces a
-silently different training run rather than an error. dev originally had no Megatron optimizer
-surface at all and force-fitted the HF-shaped fields onto it, which is how weight_decay came to be
-overwritten by twinkle's 0.01 on the first optimizer step. The vs-legacy loss test cannot see this
-(0.1 vs 0.01 weight decay moves the loss far less than its tolerance band), so these tests assert
-the forwarding itself.
-
-Legacy swift keeps the two surfaces separate -- MegatronArguments owns clip_grad and the
-weight_decay_incr_style/start_weight_decay/end_weight_decay triple, while max_grad_norm is an HF arg
-the Megatron path never reads -- and dev now mirrors that split, so these tests also pin that
-per-backend fields reach the right backend and are refused on the wrong one.
-"""
+"""Guards for TrainConfig -> optimizer/scheduler forwarding: Megatron reads weight decay and grad
+clipping from its own knobs, so a value that is not forwarded silently changes the training run."""
 import pytest
 
 
 def _recording_megatron_model():
     """A dev MegatronModel subclass that records set_optimizer / set_lr_scheduler kwargs.
 
-    Subclassed rather than mocked so ``_is_megatron_model``'s isinstance check picks the Megatron
-    branch for real. Megatron's own __init__ is skipped: nothing here touches the model.
+    Subclassed (not mocked) so ``_is_megatron_model``'s isinstance check picks the Megatron branch;
+    Megatron's own __init__ is skipped.
     """
     from twinkle.model.megatron import MegatronModel
 
@@ -47,7 +33,7 @@ def _configure(**cfg_kwargs):
 
     cfg = TrainConfig(**cfg_kwargs)
     model = _recording_megatron_model()
-    # the megatron branch is selected by DistributedConfig now, not by the model's class
+    # the megatron branch is selected by DistributedConfig, not by the model's class
     configure_optimizer(model, cfg, num_training_steps=10,
                         distributed_config=DistributedConfig(backend='megatron'))
     return model.calls
@@ -78,12 +64,8 @@ def test_megatron_forwards_weight_decay_clip_grad_and_decay_style():
 
 
 def test_megatron_weight_decay_survives_a_scheduler_step():
-    """The decisive guard: OptimizerParamScheduler.step() rewrites param_group['weight_decay']
-    every step, so forwarding weight_decay to set_optimizer alone holds for zero steps.
-
-    Composes the real pieces -- our kwargs, twinkle's scheduler defaults, Megatron's scheduler --
-    so it stays honest if twinkle changes its defaults.
-    """
+    """OptimizerParamScheduler.step() rewrites param_group['weight_decay'] every step, so forwarding
+    weight_decay to set_optimizer alone holds for zero steps."""
     import torch
 
     from twinkle.model.megatron import MegatronModel
@@ -94,16 +76,15 @@ def test_megatron_weight_decay_survives_a_scheduler_step():
 
     param = torch.nn.Parameter(torch.zeros(2))
     optimizer = torch.optim.AdamW([param], lr=opt_kwargs['lr'], weight_decay=opt_kwargs['weight_decay'])
-    # Unbound call: _create_megatron_scheduler never touches self, and going through twinkle means
-    # every param we do NOT pass keeps twinkle's real default (that is where 0.01 came from).
+    # Unbound call: _create_megatron_scheduler never touches self; going through twinkle keeps every
+    # param we do NOT pass at twinkle's real default.
     scheduler = MegatronModel._create_megatron_scheduler(None, optimizer, **sched_kwargs)
 
     scheduler.step(increment=1)
     assert optimizer.param_groups[0]['weight_decay'] == 0.123
 
-    # Control: the same composition minus start_wd/end_wd is the bug this guards, so if twinkle's
-    # default ever stops overwriting weight_decay this assertion fails and says so, instead of the
-    # test above quietly becoming vacuous.
+    # Control: without start_wd/end_wd, twinkle's default overwrites weight_decay; if that ever stops,
+    # this assertion fails instead of the test above quietly becoming vacuous.
     bare = {k: v for k, v in sched_kwargs.items() if k not in ('start_wd', 'end_wd')}
     optimizer_bare = torch.optim.AdamW([torch.nn.Parameter(torch.zeros(2))],
                                        lr=opt_kwargs['lr'],
@@ -152,10 +133,8 @@ def test_inconsistent_weight_decay_schedule_fails_before_anything_is_built():
 def test_grad_clipping_threshold_is_one_knob_on_both_backends():
     """max_grad_norm clips on BOTH backends; clip_grad is a deprecated alias of it.
 
-    dev briefly split the two (max_grad_norm HF-only, clip_grad Megatron-only) to mirror legacy,
-    where the Megatron path never read max_grad_norm. But that silent drop was the defect, not a
-    contract worth preserving: the clipping threshold means the same thing in both, so setting it
-    under either name must take effect rather than raise.
+    The clipping threshold means the same thing in both, so setting it under either name must take
+    effect rather than raise.
     """
     from swift.dev.config import (
         DatasetConfig,
@@ -167,7 +146,7 @@ def test_grad_clipping_threshold_is_one_knob_on_both_backends():
     )
     from swift.dev.builder.optimizer import resolve_max_grad_norm
 
-    # Neither name is backend-restricted any more.
+    # Neither name is backend-restricted.
     _validate(max_grad_norm=0.5)
     _validate(clip_grad=0.5)
     for field in ('max_grad_norm', 'clip_grad'):
@@ -184,17 +163,12 @@ def test_grad_clipping_threshold_is_one_knob_on_both_backends():
 
 
 def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypatch):
-    """gradient_checkpointing is unread on Megatron, so the two directions are handled differently.
+    """gradient_checkpointing is unread on Megatron: default granularity 'selective' is consistent and
+    silent; gc on with recompute explicitly off ('none' normalizes to None) warns; an explicit False
+    alongside a configured granularity is a fatal contradiction.
 
-    (Lives here with the other backend-surface validate_configs tests.) recompute_granularity now
-    defaults to 'selective' (legacy megatron_args parity, daf3f91cc), so a default config has gc on
-    AND a real granularity -- consistent, silent. The warn case needs the user to turn recompute
-    explicitly off ('none' normalizes to None) while leaving the gc flag on: the config claims
-    recompute is on while the run does not recompute. An explicit False alongside a configured
-    granularity is a contradiction the user typed, so it is fatal.
-
-    Records are collected off the module logger rather than via caplog: swift's logging setup turns
-    propagation off, so nothing reaches pytest's root handler once any test has imported it.
+    Records are collected off the module logger, not caplog: swift's logging setup turns propagation
+    off, so nothing reaches pytest's root handler.
     """
     from swift.dev.config import (
         DatasetConfig,
@@ -210,9 +184,8 @@ def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypa
     monkeypatch.setattr(validate_mod.logger, 'warning', lambda msg, *a: warnings.append(msg))
 
     def check(train_kwargs, dist_kwargs):
-        # data_parallel_sharding_strategy='no_shard' keeps the unrelated Megatron-FSDP loud warning
-        # (validate.py:2136-2148) silent: this case pins the RECOMPUTE flags, and the shipped default
-        # sharding strategy would otherwise add one warning to every sub-case.
+        # 'no_shard' keeps the unrelated Megatron-FSDP warning silent: this case pins the RECOMPUTE
+        # flags, and the default sharding strategy would add one warning to every sub-case.
         dist_kwargs = {'data_parallel_sharding_strategy': 'no_shard', **dist_kwargs}
         validate_configs(
             ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), TrainConfig(**train_kwargs),
@@ -232,13 +205,8 @@ def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypa
 def test_hf_optimizer_name_is_refused_on_megatron():
     """optim names a torch/HF optimizer, which the Megatron path cannot build.
 
-    configure_optimizer always asks twinkle for Megatron's own distributed optimizer, so before this
-    check optim='sgd' trained with Adam and said nothing. Megatron's own non-Adam types (sgd, muon,
-    dist_muon in legacy) are not wired either, so this is the message a user asking for one gets.
-    The untouched default is legal on both backends -- it is legacy SftArguments' default too, so a
-    Megatron run that never names optim carries it without tripping. Naming it is a different act:
-    Config records the fields its holder named, so an explicit optim is refused on megatron even
-    when the value equals the default, exactly as spelling --optim on the CLI is.
+    The untouched default is legal on both backends, but an explicit optim is refused on megatron
+    even when the value equals the default (Config records the fields its holder named).
     """
     _validate()
     for name in ('adamw_torch_fused', 'sgd', 'muon'):
@@ -249,10 +217,8 @@ def test_hf_optimizer_name_is_refused_on_megatron():
 def test_learning_rate_default_lives_on_the_config():
     """No hidden lr fallback in configure_optimizer: what TrainConfig reports is what trains.
 
-    BREAK vs legacy, deliberate: legacy resolves lr from the tuner type (1e-5 full / 1e-4 otherwise)
-    in both surfaces, so a LoRA run built through the programmatic API now needs an explicit
-    learning_rate=1e-4. Keeping the tuner-aware rule would have meant resolving a TrainConfig field
-    from TunerConfig, i.e. a config whose reported value is not the value used.
+    Deliberate break vs legacy: no tuner-aware lr resolution, so a programmatic LoRA run needs an
+    explicit learning_rate=1e-4.
     """
     from swift.dev.config import TrainConfig
 
@@ -295,9 +261,8 @@ def test_megatron_optimizer_fields_are_refused_on_the_hf_backend():
 def test_hf_backed_schedules_reproduce_hf_lr_curve(swift_name, specific):
     """dev's adapter classes must trace exactly HF's lr curve -- the point is to REUSE HF's math.
 
-    Compares step by step against transformers.get_scheduler, so a wrong lambda (the class of bug
-    that made constant_with_warmup decay to zero) shows up as a diverging curve rather than as a
-    plausible-looking run.
+    Compares step by step against transformers.get_scheduler, so a wrong lambda shows up as a
+    diverging curve rather than a plausible-looking run.
     """
     import torch
 
@@ -407,22 +372,10 @@ def _hf_warmup_steps(warmup_ratio, num_training_steps):
         (0.5, 50),
     ])
 def test_hf_warmup_steps_match_transformers_exactly(warmup_ratio, num_training_steps):
-    """dev's warmup step count must equal TrainingArguments.get_warmup_steps, not merely resemble it.
+    """dev's warmup step count must equal TrainingArguments.get_warmup_steps: ceil(n * ratio).
 
-    Anchored against HF's own implementation rather than a restated formula, so a future change on
-    either side shows up here. HF computes math.ceil(num_training_steps * ratio)
-    (training_args.py::get_warmup_steps) and its schedules treat that as an integer step boundary.
-    transformers 5.x merged the old ``warmup_ratio`` knob into ``warmup_steps``: a float < 1 IS the
-    ratio (``int(warmup_steps) if warmup_steps >= 1 else ceil(n * warmup_steps)``), so the anchor
-    passes the ratio through ``warmup_steps``.
-
-    Why this test exists at all: dev used int(round(...)), which disagrees with HF whenever the
-    product lands on .5 (Python rounds 2.5 to 2) or anywhere below .5 of a step. warmup_ratio=0.05
-    over 50 steps -- dense.sh's own setting -- gave dev 2 warmup steps against HF's 3. The bug was
-    found from the Megatron side, but the fix touched this SHARED path, and the earlier
-    'HF is bit-identical to legacy' results were all obtained with warmup_ratio=0.0
-    (_megatron_sft_runner.py, test_sft_alignment.py), where every rounding rule agrees. That blind
-    spot is what this parametrisation closes; 2.5 is included deliberately.
+    transformers 5.x merged ``warmup_ratio`` into ``warmup_steps``: a float < 1 IS the ratio, so the
+    anchor passes the ratio through ``warmup_steps``.
     """
     import warnings
 
@@ -484,14 +437,8 @@ def test_megatron_warmup_stays_fractional_while_hf_rounds():
 def test_hf_lr_curve_matches_transformers_with_nonzero_warmup(sched_type, warmup_ratio):
     """The whole lr CURVE (not just the step count) must match transformers under real warmup.
 
-    The step-count comparison above only checks what dev passes in; this drives both schedulers and
-    compares every lr. Needed because dev does not reuse HF's get_scheduler -- 'cosine'/'linear' go to
-    twinkle's own warmup schedulers and the rest to dev/scheduler.py adapters -- so equality of the
-    curve is an assumption until asserted.
-
-    Non-zero warmup_ratio on purpose: every previously reported 'HF is bit-identical to legacy' result
-    used warmup_ratio=0.0 (the Megatron runner hardcodes it, and the HF alignment test is
-    forward-only and never reaches a scheduler), so the entire warmup ramp was untested on this path.
+    dev does not reuse HF's get_scheduler -- 'cosine'/'linear' go to twinkle's own warmup schedulers
+    and the rest to dev/scheduler.py adapters -- so equality of the curve must be asserted.
     """
     import warnings
 
@@ -500,10 +447,8 @@ def test_hf_lr_curve_matches_transformers_with_nonzero_warmup(sched_type, warmup
     from swift.dev.utils.naming import resolve_scheduler
     from transformers import TrainingArguments, get_scheduler
 
-    # resolve_scheduler returns a CLASS for dev's own adapters but a twinkle NAME for cosine/linear
-    # (twinkle resolves those against its own module). Resolve the name the same way twinkle does, so
-    # this drives whatever the real run would drive -- including twinkle's schedulers, whose
-    # equivalence to HF was itself only an assumption before this test.
+    # resolve_scheduler returns a CLASS for dev adapters but a twinkle NAME for cosine/linear; resolve
+    # the name the same way twinkle does so this drives whatever the real run would drive.
     resolved = resolve_scheduler(sched_type)
     if isinstance(resolved, str):
         import twinkle.module.scheduler as twinkle_scheduler
@@ -539,9 +484,8 @@ def test_hf_lr_curve_matches_transformers_with_nonzero_warmup(sched_type, warmup
                   if dev_curve[i] != pytest.approx(hf_curve[i], rel=1e-12, abs=1e-15)]
     assert not mismatches, (f'{sched_type} @ warmup_ratio={warmup_ratio}: {len(mismatches)}/{num_training_steps} lr '
                             f'values differ from transformers; first 3: {mismatches[:3]}')
-    # The ramp must actually be exercised, or this would pass vacuously on a flat curve. With
-    # num_warmup_steps>=2 the first lr is strictly below the last warmup lr; at exactly 1 the ramp is
-    # a single point, so only the sub-peak start is checkable.
+    # The ramp must actually be exercised, or this passes vacuously on a flat curve; at exactly one
+    # warmup step only the sub-peak start is checkable.
     assert num_warmup_steps >= 1, f'no warmup at all (ratio={warmup_ratio})'
     if num_warmup_steps >= 2:
         assert dev_curve[0] < dev_curve[num_warmup_steps - 1], \
@@ -550,11 +494,7 @@ def test_hf_lr_curve_matches_transformers_with_nonzero_warmup(sched_type, warmup
 
 
 def test_constant_with_warmup_holds_instead_of_decaying():
-    """The regression that motivated the adapter, asserted on the curve itself.
-
-    The old mapping (twinkle's LinearWarmupScheduler) decayed linearly to 0 after warmup, so a user
-    asking for a constant lr silently got an annealed one.
-    """
+    """constant_with_warmup must hold the lr after warmup, not decay to 0."""
     import torch
 
     from swift.dev.utils.naming import resolve_scheduler
@@ -590,10 +530,8 @@ def test_megatron_cosine_with_min_lr_requires_a_floor():
 def test_unsupported_lr_scheduler_type_fails_fast_on_both_backends():
     """A name neither backend can run must raise, not silently decay as cosine.
 
-    'reduce_lr_on_plateau' is a real HF SchedulerType (so legacy swift accepts it, since it forwards
-    lr_scheduler_type straight to HF Trainer) that neither backend can drive here: it steps on a
-    metric rather than a step count, which is not what configure_optimizer wires up. That makes it
-    the right shape of config to fail loudly rather than train a different schedule.
+    'reduce_lr_on_plateau' steps on a metric rather than a step count, which configure_optimizer does
+    not wire up, so it must fail loudly rather than train a different schedule.
     """
     from swift.dev.utils.naming import resolve_megatron_decay_style, resolve_scheduler
 

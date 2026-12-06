@@ -17,11 +17,7 @@ _FORMAT_EXAMPLE = ('<tool_call>{function-name}\n'
 
 
 class Ling3AgentTemplate(BaseAgentTemplate):
-    """Agent template for Ling-3.0 models (Bailing V3 format).
-
-    Tool calling uses tool_call/arg_key/arg_value XML tags,
-    matching the model's chat_template.jinja.
-    """
+    """Ling-3.0 (Bailing V3) agent template: tool_call/arg_key/arg_value XML tags."""
 
     supports_tool_schema = True
 
@@ -79,9 +75,8 @@ class Ling3AgentTemplate(BaseAgentTemplate):
         return tool_section
 
     def _format_tool_calls(self, tool_call_messages) -> str:
-        # Jinja: \n before each tool_call when (loop.first and content) or not loop.first.
-        # Since _format_tool_calls returns ONLY tool calls (content is separate),
-        # the first call gets no prefix, subsequent calls get \n.
+        # Only tool calls are returned here (content is separate), so the first call gets
+        # no \n prefix and subsequent calls are joined with \n, as the jinja does.
         parts = []
         for message in tool_call_messages:
             tool_call = self._parse_tool_call(message['content'])

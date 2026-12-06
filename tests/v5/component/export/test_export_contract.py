@@ -1,13 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S12 — export/merge/quantize contract tests (L1: CPU, no model forward).
-
-The export recipes (quantize / merge_lora / convert / cached_dataset / hub / to_peft) pair a
-procedural ``run_*`` entry with the transform class beside it; what can break silently is the ORCHESTRATION (which step runs,
-with what derived output directory, in what order) and the pass-through of the user's knobs. These
-tests pin exactly that, monkeypatching the transform class so each case asserts the calls the CLI
-actually made. The real-artifact e2e halves (S12-01/02/06/10/...) need a GPU and live in the slow
-tier separately.
-"""
 import json
 import os
 
@@ -33,13 +24,12 @@ def _configs(base_model, **overrides):
     return parse_export_configs(argv)
 
 
-# --- S12-04: quantizer kwargs go verbatim to the component, never mirrored on QuantizeConfig --
+# --- quantizer kwargs go verbatim to the component, never mirrored on QuantizeConfig -----------
 
 
 def test_quantize_kwargs_pass_through_to_the_component(monkeypatch, tmp_path):
-    """Knobs that live on QuantizeConfig ride quantize_config; twinkle-quantizer-only knobs
-    (``damp_percent`` & co.) go verbatim through ``**quantizer_kwargs`` — mirroring every one on
-    QuantizeConfig would drift, but the pass-through must not swallow a config field either."""
+    """Config fields ride quantize_config; quantizer-only knobs (``damp_percent`` & co.) pass
+    through verbatim via ``**quantizer_kwargs`` without swallowing a config field."""
     captured = {}
 
     class _FakeComponent:
@@ -72,7 +62,7 @@ def test_quantize_kwargs_pass_through_to_the_component(monkeypatch, tmp_path):
     assert not hasattr(QuantizeConfig(), 'damp_percent')
 
 
-# --- S12-11: merge output-directory semantics ---------------------------------------------
+# --- merge output-directory semantics ----------------------------------------------------------
 
 
 def test_merge_output_dir_defaults_to_adapter_merged(monkeypatch, tmp_path):
@@ -107,7 +97,7 @@ def test_merge_output_dir_defaults_to_adapter_merged(monkeypatch, tmp_path):
     assert calls['replace_if_exists'] is False
 
 
-# --- S12-13: to_peft_format directory layout ------------------------------------------------
+# --- to_peft_format directory layout -----------------------------------------------------------
 
 
 def _write_adapter_weights(path, tensor):
@@ -176,16 +166,12 @@ def test_to_peft_format_rejects_non_lora_and_extra_states(tmp_path):
         run_to_peft_format(str(extra), str(tmp_path / 'out2'))
 
 
-# --- S12-14: push_to_hub passes the knobs through (network mocked by design) ---------------
+# --- push_to_hub passes the knobs through (network mocked by design) -----------------------------
 
 
 def test_push_to_hub_requires_hub_model_id_and_forwards_knobs(monkeypatch, tmp_path):
-    """--hub_model_id is required; folder_path / commit_message / token reach the hub layer.
-
-    The upload goes through twinkle's HubOperation (the training-side channel); use_hf selects
-    the hf:// repo prefix it dispatches ModelScope vs HF off, and an unset revision defaults to
-    'master'.
-    """
+    """--hub_model_id is required; folder_path / commit_message / token reach twinkle's
+    HubOperation; use_hf selects the hf:// repo prefix and an unset revision defaults to 'master'."""
     from swift.dev.config import CheckpointConfig, DatasetConfig
     from swift.dev.recipe.export import run_push_to_hub
 
@@ -222,7 +208,7 @@ def test_push_to_hub_requires_hub_model_id_and_forwards_knobs(monkeypatch, tmp_p
     assert captured[2]['repo_id'] == 'hf://user/model'
 
 
-# --- S12-20: _validate_export rejection matrix ----------------------------------------------
+# --- _validate_export rejection matrix -----------------------------------------------------------
 
 
 def test_validate_export_rejects_bits_without_method_and_method_without_bits(base_model):
@@ -253,7 +239,7 @@ def test_validate_export_rejects_direction_ambiguity_and_merge_overlap(base_mode
 
 
 def test_validate_export_rejects_unsafe_to_hf_and_unwired_save_options(base_model):
-    """S12-09: mcore→HF always writes safetensors (a pickle path is refused at run level); the
+    """mcore→HF always writes safetensors (a pickle path is refused at run level); the
     --safe_serialization/--max_shard_size knobs are refused where they configure nothing."""
     from swift.dev.cli.export import _validate_export
 
@@ -264,13 +250,13 @@ def test_validate_export_rejects_unsafe_to_hf_and_unwired_save_options(base_mode
         _validate_export(_configs(base_model, to_mcore=True, max_shard_size='2GB'))
 
 
-# --- S12-19: the orchestration chain (which step runs, with what source) ---------------------
+# --- the orchestration chain (which step runs, with what source) ---------------------------------
 
 
 def test_run_export_configs_orchestrates_to_peft_merge_quant_push(monkeypatch, tmp_path, base_model):
     """The full chain: to_peft rewrites adapter[0], merge consumes it and clears the adapter list,
-    quantize runs on the merged weights, push uploads the last artifact. The legacy if/elif
-    contract means exactly ONE post-merge action per invocation."""
+    quantize runs on the merged weights, push uploads the last artifact; exactly ONE post-merge
+    action per invocation."""
     from swift.dev.cli import export as X
 
     events = []
@@ -324,8 +310,8 @@ def test_run_export_configs_orchestrates_to_peft_merge_quant_push(monkeypatch, t
 
 
 def test_run_export_configs_post_merge_actions_are_mutually_exclusive(monkeypatch, tmp_path, base_model):
-    """The legacy if/elif contract: quantize / cached_dataset / convert never run together, even
-    when several flags are set (the first branch wins)."""
+    """quantize / cached_dataset / convert never run together, even when several flags are set
+    (the first branch wins)."""
     from swift.dev.cli import export as X
 
     events = []
@@ -346,7 +332,7 @@ def test_run_export_configs_post_merge_actions_are_mutually_exclusive(monkeypatc
     assert events == ['quantize']  # the first branch wins, silently, exactly as legacy did
 
 
-# --- S12-17: lazy -> eager is forced at run level -------------------------------------------
+# --- lazy -> eager is forced at run level ---------------------------------------------------------
 
 
 def test_force_eager_encoding_for_cached_dataset(base_model):

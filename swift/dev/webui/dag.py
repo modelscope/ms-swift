@@ -1,39 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The cyclic-DAG controller: click semantics over a resident graph.
-
-One controller drives one graph revision on the session's single execution
-thread. Every control-surface method (``pause`` / ``resume`` / ``stop`` /
-``get_running_nodes`` / ``get_output``) is safe to call from the command
-thread while a run is active, so preview and control never wait for
-execution.
-
-Execution units:
-
-- ``run_component(target)`` -- one click. A loop-free target runs only what
-  has not run yet (a re-click with every prerequisite done runs the target
-  alone); a target inside a frame advances the frame's circle TO the target:
-  the first click runs the circle up to it and stops there, a re-click turns
-  one full lap back to it -- the frame's later members, then its earlier
-  members around the feedback edge -- without rebuilding any resident
-  resource. Cross-frame producers turn first: every consuming round reads a
-  fresh production.
-- ``run(target=None)`` -- the whole graph: an unceasing sequence of frame
-  circles until the sources exhaust, pause or stop; a ``target`` degenerates
-  to one click on that node.
-- ``observe=True`` runs a click with training side effects suppressed and the
-  batch left pending (the next real click reuses it).
-
-Parallelism (requirement 7): every segment executes as ready sets -- all
-nodes whose same-segment dependencies are complete are submitted together;
-unrelated branches never serialise. Resource builds stay on the driving
-thread (they mutate process-level build context); stage and task invocations
-run in the pool, and a node reports 'completed' only when its reference
-outputs are truly ready (LazyCollect handles are completion-probed).
-
-Batch handover lives in ``SourceHandle``: one resident iterator per source;
-take / commit-exactly-once / pending reuse / terminal exhaustion. Only real
-optimizer completions count as steps; a click budget counts the same way.
-"""
 from __future__ import annotations
 
 import threading
@@ -44,9 +9,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from .graph import FrameSpec, Graph
 
-#: Effects suppressed by an observe click: training, publishing and persisting
-#: side effects. ``code`` stays live -- a code component is a data-plane
-#: transform the round's data flow depends on.
+#: Effects suppressed by an observe click; ``code`` stays live (a data-plane transform the
+#: round's data flow depends on).
 SUPPRESSED_EFFECTS = frozenset({'train', 'sync', 'save', 'serve', 'external'})
 
 #: Concurrent stage invocations per segment. Remote execution makes each
@@ -87,10 +51,7 @@ def _collect_refs(value: Any, depth: int = 0) -> List[Any]:
 
 
 def _stage_note(outputs: Any) -> Optional[str]:
-    """A stage that no-op'd this circle marks its receipt ``{'state': 'skipped',
-    'reason': ...}``; surface it on the node event so the stream distinguishes a
-    real firing from a skip -- a cadence-gated weight_sync / checkpoint still
-    'completes' every circle, but only publishes / saves on the cadence."""
+    """Surface a stage's ``{'state': 'skipped', 'reason': ...}`` receipt on the node event."""
     if not isinstance(outputs, dict):
         return None
     for value in outputs.values():
@@ -195,10 +156,8 @@ class SourceHandle:
 class DAGController:
     """Drives clicks and whole-graph runs over the session's resident bindings.
 
-    The session supplies the component surface (``resolve``), the event
-    channel (``event``) and the output recorder (``record_output``); the
-    sources table is INJECTED and owned by the session so iterator cursors
-    survive across calls. Nothing here imports session internals.
+    The session supplies ``resolve`` / ``event`` / ``record_output``; the sources table is
+    injected and owned by the session so iterator cursors survive across calls.
     """
 
     def __init__(self, graph: Graph, *, resolve: Callable[[str], Any],
@@ -212,25 +171,14 @@ class DAGController:
         #: Iterator consumption progress is INJECTED by the session (the
         #: click-to-click cursor); SourceHandle state is per-source.
         self.sources: Dict[str, SourceHandle] = sources if sources is not None else {}
-        #: node_id -> port values of the node's LAST completion. Residents and
-        #: iterators hold projections; stages hold invoke outputs (references).
-        #: A revision rebuild seeds this from the previous controller's
-        #: snapshot: a consumer wired over a control edge (a loader's source
-        #: handle) has its producer OUTSIDE its upstream closure, so without
-        #: the carried outputs the first click after ANY update fails with
-        #: "upstream output unavailable".
+        #: node_id -> port values of the node's LAST completion; a revision rebuild seeds this from
+        #: the previous controller's snapshot so control-wired producers stay available.
         self._outputs: Dict[str, Dict[str, Any]] = dict(outputs or {})
-        #: frame_id -> completed rounds; cross-frame edge id -> producer round
-        #: the consumer last read. A consuming round turns a producer whose
-        #: rounds have not advanced past the consumed marker.
+        #: frame_id -> completed rounds; cross-frame edge id -> producer round the consumer last read.
         self._frame_rounds: Dict[str, int] = {}
         self._consumed: Dict[str, int] = {}
-        #: frame_id -> members already fired on the OPEN batch. A click may
-        #: stop mid-circle (WYSIWYG: run up to the clicked member); the next
-        #: click resumes from here. Empty = no open circle. ``_frame_steps``
-        #: accumulates the open batch's REAL optimizer steps as members fire,
-        #: so the acknowledgement survives an observe preview overwriting a
-        #: member's recorded output.
+        #: frame_id -> members already fired on the OPEN batch (empty = no open circle);
+        #: ``_frame_steps`` accumulates the open batch's real optimizer steps as members fire.
         self._frame_done: Dict[str, Set[str]] = {}
         self._frame_steps: Dict[str, int] = {}
         self._frames: Dict[str, FrameSpec] = {frame.id: frame for frame in graph.frames}
@@ -246,10 +194,8 @@ class DAGController:
     def reset_control(self) -> None:
         """Clear leftover stop/pause requests from a PREVIOUS run.
 
-        Only the run's acceptance point may call this: a reset that runs after
-        acceptance (e.g. at the execution thread's entry) would silently wipe a
-        pause/stop that arrived in the acceptance window -- the request is
-        genuine for THIS run, not a leftover.
+        Only the run's acceptance point may call this; a later reset would wipe a pause/stop
+        that arrived in the acceptance window.
         """
         self._stop.clear()
         self._paused.clear()
@@ -318,16 +264,11 @@ class DAGController:
                       observe: bool = False) -> Dict[str, Any]:
         """One click on ``target`` (default: the graph's last node).
 
-        Loop-free target: run the not-yet-run upstream closure, then the
-        target -- or the target alone on a re-click. Frame target: advance
-        the circle to the target -- the first click runs up to it and stops
-        there, a re-click turns one full lap back to it (``steps`` extends
-        the click to that many optimizer steps; one lap is the default).
-
-        The caller hands over a clean control plane (``reset_control`` runs at
-        the run's acceptance point, before any pause/stop for THIS run can
-        arrive); this entry never resets the flags itself -- a reset here would
-        swallow a request from the acceptance window.
+        Loop-free target: run the not-yet-run upstream closure, then the target (the target
+        alone on a re-click). Frame target: advance the circle to the target; a re-click turns
+        one full lap back to it (``steps`` extends the click to that many optimizer steps).
+        The caller hands over a clean control plane; this entry never resets pause/stop flags
+        itself -- a reset here would swallow a request from the acceptance window.
         """
         target = target or (self.graph.order[-1] if self.graph.order else None)
         if target is None:
@@ -353,8 +294,6 @@ class DAGController:
             return self.run_component(target, steps=steps)
         if not self.graph.frames:
             # A pure DAG runs to completion once: one click on the sink.
-            # observe is keyword-only on _run_segment_click -- omitting it
-            # used to blow up the whole full run with a TypeError.
             return self._run_segment_click(self.graph.order[-1], observe=observe)
         participation = set().union(*(
             self.graph.upstream_presence(node_id) for frame in self.graph.frames
@@ -405,9 +344,8 @@ class DAGController:
         """A click on a frame member: advance the circle to the target (an
         observe click previews one full circle instead, cursor untouched;
         preparation and cross-frame freshening ride each turn)."""
-        # Peek WITHOUT resolving: creating the handle here would build the
-        # component before its upstream resources exist, and the resident's
-        # fingerprint would then legitimately change at the next resolve.
+        # Peek WITHOUT resolving: creating the handle here would build the component before its
+        # upstream resources exist, changing the resident's fingerprint at the next resolve.
         handle = self.sources.get(frame.sources[0])
         if handle is not None and handle.exhausted:
             raise DAGError(
@@ -424,7 +362,7 @@ class DAGController:
             if receipt.get('stopped') or receipt.get('exhausted'):
                 break
             if steps is None:
-                break  # one click advances exactly to the target (requirement 8)
+                break  # one click advances exactly to the target
             if completed >= steps:
                 break
             if rounds > 1 and receipt.get('optimizer_steps', 0) <= 0:
@@ -438,12 +376,11 @@ class DAGController:
     def _click_frame(self, frame: FrameSpec, target: str) -> Dict[str, Any]:
         """One real click on a frame member: advance the circle to the target.
 
-        No open circle: take a batch and run the members up to the target --
-        the circle stays OPEN there (the batch pending, unacknowledged). A
-        click on a member the open circle already fired (the target itself
-        included) finishes that circle, acknowledges its batch, then turns a
-        fresh circle back to the target: one full lap. A click ahead of the
-        open circle's position advances to it on the SAME batch."""
+        No open circle: take a batch and run members up to the target, leaving the circle OPEN
+        (batch pending). A click on an already-fired member finishes that circle, acknowledges
+        its batch, then turns a fresh circle back to the target. A click ahead of the open
+        position advances on the SAME batch.
+        """
         source_id = frame.sources[0]
         members = set(frame.members)
         stages = members - {source_id}
@@ -518,12 +455,8 @@ class DAGController:
             self._frame_steps[frame.id] = 0
             self._frame_done[frame.id] = set()
             self._frame_rounds[frame.id] = self._frame_rounds.get(frame.id, 0) + 1
-            # The feedback CTRL edge fires with the round's acknowledgement:
-            # the consumers finished and the source may admit the next batch.
-            # It is never resolved through ``_inputs`` (a feedback edge is
-            # skipped there on purpose), so this is its only 'used' event --
-            # without it the frontend keeps the loop's back edge dimmed
-            # forever even though the circle really turned.
+            # The feedback CTRL edge fires with the round's acknowledgement; it is never resolved
+            # through _inputs, so this is its only 'used' event (keeps the frontend back edge lit).
             for edge_id in frame.feedback:
                 self._event('edge', edge_id=edge_id, state='used')
         return {'optimizer_steps': fired, 'committed': committed, 'stopped': stopped}
@@ -541,9 +474,8 @@ class DAGController:
         one circle from the top with side effects suppressed, leaving the
         open circle's progress and pending batch untouched."""
         source_id = frame.sources[0]
-        # Peek without resolving (see _run_frame_click); the handle itself is
-        # created only after preparation, when the component's upstream
-        # residents exist and its fingerprint is stable.
+        # Peek without resolving (see _run_frame_click); the handle is created only after
+        # preparation, when the upstream residents exist and the fingerprint is stable.
         existing = self.sources.get(source_id)
         if existing is not None and existing.exhausted:
             return {'optimizer_steps': 0, 'exhausted': True}
@@ -552,9 +484,8 @@ class DAGController:
                            '(cross-frame dependency cycle between frames)')
         self._turning.add(frame.id)
         try:
-            # Presence, not data closure: control-wired producers (a
-            # dataloader behind the driver's prompts port) extract no batch
-            # but must exist -- started and projected -- before members build.
+            # Presence, not data closure: control-wired producers extract no batch but must exist
+            # -- started and projected -- before members build.
             participation = set().union(*(self.graph.upstream_presence(node_id)
                                           for node_id in frame.members))
             self._emit_plan(participation, feedback=frame.feedback)
@@ -587,10 +518,8 @@ class DAGController:
             members = set(frame.members)
             plan = [node_id for node_id in self.graph.order
                     if node_id in members and node_id != source_id]
-            # An observe preview must not clobber the REAL outputs of members
-            # that already fired on the open batch: the completing click reads
-            # them as upstream inputs, and a suppressed {'observe': True} has
-            # no data ports. Snapshot them here, restore after the wave.
+            # An observe preview must not clobber the REAL outputs of members already fired on
+            # the open batch; snapshot them here, restore after the wave.
             saved: Dict[str, Dict[str, Any]] = {}
             if observe:
                 with self._lock:
@@ -642,9 +571,8 @@ class DAGController:
             producer = self._frames[producer_id]
             consumed = self._consumed.get(edge.id, 0)
             if self._frame_rounds.get(producer_id, 0) > consumed:
-                # Fresher than what this loop last read (the producer advanced
-                # on its own): consume it now and mark THAT round as consumed,
-                # so the next round turns the producer again.
+                # Fresher than what this loop last read: consume it now and mark THAT round
+                # consumed, so the next round turns the producer again.
                 self._consumed[edge.id] = self._frame_rounds[producer_id]
                 continue
             handle = self.sources.get(producer.sources[0])  # peek, never resolve
@@ -704,7 +632,7 @@ class DAGController:
         unrun = [node_id for node_id in self.graph.order
                  if node_id in closure and node_id not in self._outputs]
         if not unrun:
-            unrun = [target]  # requirement 8: re-click re-runs the target alone
+            unrun = [target]  # re-click re-runs the target alone
         elif target not in unrun:
             unrun.append(target)
         participation = closure | {target}
@@ -754,9 +682,8 @@ class DAGController:
         with ThreadPoolExecutor(max_workers=WAVE_WORKERS, thread_name_prefix='webui-dag') as pool:
             while pending or futures:
                 if not self._paused.is_set() and not self._stop.is_set():
-                    # Submit in rounds: an inline completion (resource build,
-                    # observe suppression) can free further nodes without any
-                    # pool wait in between.
+                    # Submit in rounds: an inline completion (resource build, observe suppression)
+                    # can free further nodes without any pool wait in between.
                     while True:
                         ready = [nid for nid in pending if dependencies[nid] <= done]
                         if not ready:
@@ -774,10 +701,8 @@ class DAGController:
                         self._mark_running(node_id, running=False)
                         error = future.exception()
                         if error is not None:
-                            # Cancel the un-started rest, then DRAIN: cancel() cannot stop a future
-                            # already executing, and the nodes they map to were marked running at
-                            # submit time. Leaving them in _running here made a failed run report
-                            # ghost "running" nodes to get_running_nodes() forever after.
+                            # Cancel the un-started rest, then DRAIN: cancel() cannot stop an
+                            # executing future, and its node was marked running at submit time.
                             remaining = list(futures)
                             for other in remaining:
                                 other.cancel()
@@ -809,9 +734,8 @@ class DAGController:
         inline (the driving thread); False when a pool future carries it."""
         descriptor = self.graph.descriptor(node_id)
         if observe and set(descriptor.effects) & SUPPRESSED_EFFECTS:
-            # Suppressed on the driving thread: no inputs are assembled (an
-            # effect node's outputs do not exist this round) and the node
-            # completes without ever entering the pool.
+            # Suppressed on the driving thread: no inputs assembled, the node completes without
+            # entering the pool.
             self._event('node', node_id=node_id, state='cached',
                         note='observe: side effect suppressed, batch stays pending')
             outputs = {'observe': True}
@@ -829,10 +753,8 @@ class DAGController:
             self._record_output(node_id, descriptor.type, outputs)
             return True
         if lifecycle == 'Iterator':
-            # Iterator components have no run(): a segment click starts the
-            # source once (cursor preserved -- frames take batches through the
-            # SourceHandle, and a streaming driver consumes the loader's own
-            # control handle), then projects the resident's port lanes.
+            # Iterator components have no run(): start the source once (cursor preserved), then
+            # project the resident's port lanes.
             self._start_source(node_id)
             outputs = self._projection(node_id, component)
             with self._lock:
@@ -878,12 +800,9 @@ class DAGController:
     def _await_stage_outputs(node_id: str, outputs: Any) -> None:
         """Hold 'running' until the stage's reference outputs are truly done.
 
-        Remote-execution stages return pending handles; a handle is
-        completion-probed with the Future-protocol ``done()`` (non-materialising)
-        so 'completed' always means the computation
-        finished -- never merely that the call was submitted. A FAILED task
-        also reports done: the exception surfaces at the consuming collect,
-        exactly like the kernel's own handle semantics."""
+        Handles are completion-probed with the Future-protocol ``done()`` (non-materialising);
+        a FAILED task also reports done -- the exception surfaces at the consuming collect.
+        """
         refs = _collect_refs(outputs)
         while refs and not all(ref.done() for ref in refs):
             time.sleep(0.05)
@@ -963,13 +882,9 @@ class DAGController:
             self._project_iterator(node_id)
 
     def _prepare_resources(self, participation: Set[str]) -> None:
-        """按已就绪依赖构建资源；无依赖关系的构建链（lane）彼此并行。
-
-        设备资源也在并行之列：在不相交 DeviceGroup 上创建 ray actor 是线程
-        安全的，而把模型构建串在 vllm 引擎构建之后会把两段墙钟时间相加而非
-        重叠（recipe 装配是重叠的）。绑定与懒导入仍在调用线程串行完成；
-        每个并行任务只写自己的输出副本，资源依赖在上一轮完成后才可用。
-        依赖 Stage 输出的资源留给正常波次执行。"""
+        """按已就绪依赖构建资源；无依赖的构建链（lane）彼此并行，设备资源也在并行之列
+        （不相交 DeviceGroup 上创建 ray actor 是线程安全的）。绑定与懒导入仍在调用线程
+        串行完成；依赖 Stage 输出的资源留给正常波次执行。"""
         pending = [node_id for node_id in self.graph.order if node_id in participation
                    and node_id not in self._outputs
                    and self.graph.descriptor(node_id).lifecycle == 'Resource']
@@ -982,11 +897,8 @@ class DAGController:
             bindings = {node_id: self._resolve(node_id) for node_id in ready}
             self._prewarm_imports(bindings)
             lanes = self.graph.access_plan(ready)
-            # Every lane is a dependency-independent chain, so the lanes build
-            # in parallel -- the device lanes too: creating ray actors on
-            # disjoint DeviceGroups is thread-safe, and serialising the model
-            # behind the vllm engine's build would add their wall-clocks
-            # instead of overlapping them (the recipe assemblies overlap).
+            # Every lane is a dependency-independent chain, so lanes build in parallel -- device
+            # lanes too: creating ray actors on disjoint DeviceGroups is thread-safe.
             with ThreadPoolExecutor() as pool:
                 futures = [pool.submit(self._build_resource_lane, lane, bindings)
                            for lane in lanes]
@@ -1030,13 +942,11 @@ class DAGController:
 
     @staticmethod
     def _prewarm_imports(bindings: Dict[str, Any]) -> None:
-        """Serially import each ready component's build-chain entry modules.
+        """Serially import each ready component's build-chain entry modules on the driving thread.
 
-        Runs on the driving thread BEFORE the pool starts. Importing one
-        module executes its whole dependency chain; done serially here, every
-        worker's later ``from X import Y`` hits sys.modules instead of racing
-        another thread's first load of X (a from-import against a
-        half-initialised module raises ImportError)."""
+        Done before the pool starts so every worker's later from-import hits sys.modules instead
+        of racing another thread's first load (a half-initialised module raises ImportError).
+        """
         import importlib
         for component in bindings.values():
             for module_name in getattr(component, 'IMPORTS', ()):
@@ -1090,12 +1000,9 @@ class DAGController:
         return total
 
     def _emit_plan(self, participation: Set[str], feedback: Sequence[str] = ()) -> None:
-        """本次参与范围不等于节点正在执行；下游无需先转动才能显示上游出线。
-
-        ``feedback`` 是本环的回环 CTRL 边 id。``inputs_of`` 有意跳过回环边
-        （它不投影为任何节点的入参），上面的遍历永远收不到它；不显式
-        补进计划边集合，前端 activeEdges 就不含回环线，它被永久压暗，
-        尽管环真的在转。"""
+        """本次参与范围不等于节点正在执行。``feedback`` 是本环的回环 CTRL 边 id：
+        ``inputs_of`` 有意跳过回环边，不显式补进计划边集合，前端 activeEdges
+        就不含回环线，它被永久压暗。"""
         edge_ids = []
         for node_id in self.graph.order:
             if node_id not in participation:

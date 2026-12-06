@@ -1,12 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""PRM step segmentation: the plugins that decide when a rollout step closes a segment.
+"""PRM step segmentation plugins: decide when a rollout step closes a segment.
 
-The driver's PRM channel scores the trajectory-so-far at every closed segment and stamps the
-per-segment scores into the score rows; WHERE those boundaries fall is this module's concern. A
-plugin resolves to a ``prm_segment(sample, traj) -> bool`` predicate -- the one the StreamingDriver
-consults after every step, where ``True`` closes the running segment. ``traj`` arrives in whatever
-form the driver holds it. PRMSegmentWorker evaluates content-based predicates at the compute
-boundary; the driver receives only their boolean verdicts.
+A plugin resolves to a ``prm_segment(sample, traj) -> bool`` predicate the StreamingDriver
+consults after every step; ``True`` closes the running segment.
 """
 from __future__ import annotations
 
@@ -48,10 +44,7 @@ class PRMSegmentScorer(SwiftPlugin):
 class TurnPRMScorer(PRMSegmentScorer):
     """The multi-turn default: one assistant turn (thought + action) is one PRM segment.
 
-    Agentic-RL PRM research scores a tool-using trajectory one assistant turn at a time -- a
-    turn's thought+action is the unit a PRM judges, and the tool observation it triggers is
-    context for the NEXT turn. That is exactly the driver's default (every step closes a
-    segment), so the predicate is ``None`` -- no extra mechanism.
+    This is the driver's default (every step closes a segment), so the predicate is ``None``.
     """
 
     name = 'turn'
@@ -63,12 +56,9 @@ class TurnPRMScorer(PRMSegmentScorer):
 class DelimiterPRMScorer(PRMSegmentScorer):
     """A segment closes at the turn whose assistant text contains the delimiter.
 
-    ``prm_step_delimiter`` ('\n' default): the step just finished closes the running segment when
-    its newest assistant text contains the delimiter; turns without one accumulate into the next
-    closing turn. Known limit versus the legacy token-space splitter: the streaming driver cuts
-    segments at STEP boundaries only, so several delimited steps inside ONE response are not
-    expressible -- a single-turn rollout degenerates to one segment (closed at done), and
-    multi-turn delimited reasoning (the delimiter marking turn ends) is the supported shape.
+    ``prm_step_delimiter`` ('\n' default). The driver cuts segments at STEP boundaries only:
+    several delimited steps inside ONE response are not expressible, and a single-turn rollout
+    degenerates to one segment.
     """
 
     name = 'delimiter'
@@ -102,10 +92,8 @@ def build_prm_segment(reward_config: Optional[Any], rollout_config: Optional[Any
                       remote_group: Optional[str] = None) -> Optional[Callable[[Any, Any], bool]]:
     """The driver's ``prm_segment`` predicate, or ``None`` (the driver default) without --prm.
 
-    ``prm_scorer`` unset picks by rollout shape, mirroring the legacy default: 'turn' for a
-    multi-turn rollout (``max_turns`` set), 'delimiter' otherwise. A registered name / class
-    resolves to its plugin; a plain callable is used as the predicate itself (the
-    ``prm_segment(sample, traj) -> bool`` contract).
+    ``prm_scorer`` unset picks 'turn' for a multi-turn rollout (``max_turns`` set), 'delimiter'
+    otherwise; a plain callable is used as the predicate itself.
     """
     if reward_config is None or not reward_config.prm:
         return None

@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Pytest config for the webui orchestration tests.
-
-Two environment duties the parent conftest does not carry:
-
-* ``twinkle`` is a nested source checkout (``twinkle/src``), not an installed
-  package on every box: prepend it to ``sys.path`` when the import cannot
-  resolve, so the component bindings (``twinkle.loss`` and friends) import.
-* preset-contract cases drive the REAL frontend ``presets.ts`` through
-  esbuild; the ``requires_node`` marker skips them where the webui toolchain
-  is absent instead of erroring mid-run.
-"""
+"""Webui test env: prepend the nested ``twinkle/src`` checkout when twinkle cannot resolve, and
+skip ``requires_node`` cases where the webui node toolchain is absent."""
 from __future__ import annotations
 
 import importlib.util
@@ -35,11 +26,8 @@ def _twinkle_resolves() -> bool:
 
 if not _twinkle_resolves():
     sys.path.insert(0, str(_TWINKLE_SRC))
-    # ``find_spec`` above imports the parent and the repo root's ``twinkle/``
-    # directory (the nested checkout root, no top-level ``__init__.py``)
-    # resolves as a NAMESPACE package, which lands in ``sys.modules`` and then
-    # shadows the real package under ``twinkle/src`` for every later import.
-    # Evict that stub so the insertion actually takes effect.
+    # The repo root's twinkle/ resolves as a NAMESPACE package and shadows the real package under
+    # twinkle/src; evict that stub so the sys.path insertion takes effect.
     _stale = sys.modules.get('twinkle')
     if _stale is not None and getattr(_stale, '__file__', None) is None:
         del sys.modules['twinkle']

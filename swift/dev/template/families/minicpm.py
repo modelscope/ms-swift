@@ -358,13 +358,8 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
             return context_list
 
     def _get_audio_num_tokens(self, audio_sample_len: int) -> int:
-        """Compute the number of <unk> placeholder tokens for an audio of given sample count.
-
-        This mirrors the official get_audio_placeholder logic:
-        1. mel frames = ceil(audio_samples / hop_length)
-        2. after CNN downsampling: (mel_frames - 1) // 2 + 1
-        3. after avg pooling: (cnn_frames - pool_step) // pool_step + 1
-        """
+        """Number of <unk> placeholder tokens for an audio of given sample count,
+        mirroring the official get_audio_placeholder downsampling (mel -> CNN -> avg pool)."""
         hop_length = self.processor.audio_processor.hop_length  # 160
         pool_step = self.config.audio_pool_step  # 5
         feature_lens = math.ceil(audio_sample_len / hop_length)
@@ -373,14 +368,9 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
         return output_lens
 
     def _extract_audio_features(self, audios: List[np.ndarray]):
-        """Extract mel features from audio arrays using the WhisperFeatureExtractor.
+        """Extract mel features via WhisperFeatureExtractor, chunking long audios (>30s).
 
-        Handles chunking of long audios (>30s) into segments.
-        Matches the official audio_feature_extract output format.
-
-        Returns:
-            audio_features: tensor [N, 80, max_frames] or [] if no audios
-            audio_feature_lens: [tensor([l1, l2, ...])] or None
+        Returns (audio_features [N, 80, max_frames] or [], audio_feature_lens or None).
         """
         audio_processor = self.processor.audio_processor
         max_audio_inp_len = self.MAX_AUDIO_DURATION * self.SAMPLING_RATE
@@ -492,9 +482,8 @@ class MiniCPMO4_5Template(MiniCPMV4_5Template):
                     loss_scale = loss_scale[: pos + 1] + [scale_val] * num_tokens + loss_scale[pos + 1 :]
                 offset += num_tokens
 
-        # Step 4: Compute image_bound using start/end token boundaries
-        # This is more robust than finding consecutive <unk> tokens, especially
-        # when both image and audio use <unk> as placeholder.
+        # Step 4: Compute image_bound from start/end token boundaries (robust when both
+        # image and audio use <unk> as placeholder).
         input_tensor_ids = torch.tensor(input_ids)
 
         if images:

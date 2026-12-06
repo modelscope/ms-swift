@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — G-3 (U5b:16), N-2 (U5b:33), 15-F-3 (U5b:17), PR tier.
-
-G-3  ``ModelLoader.compat_check_model_inputs``: idempotent; the patched
-     ``transformers.utils.generic.check_model_inputs`` accepts BOTH the bare ``@deco`` and the
-     4.x ``@deco()`` factory spelling; the decorated function stays callable with ``__wrapped__``
-     pointing at the original; ``Qwen3ASRLoader.build_config`` runs the compat before anything else
-     (``_swift_compat is True`` afterwards even when the qwen_asr package is absent).
-N-2  ``ModelLoader.init_generation_config`` via ``load_model_processor(load_model=True)``: a
-     ``generation_config.json`` with ``do_sample=true, temperature=0.0`` is aligned to greedy
-     (do_sample False, temperature 1.0, top_p 1.0); without the file the model keeps whatever
-     from_pretrained produced (measured below, not assumed).
-15-F-3 ``derive_model_config``: repoints BOTH ``.model`` and ``._model_id_or_path`` on a deep copy;
-     the original config is untouched; ``model=None`` changes nothing. Oracle: the resolution
-     precedence at builder/model.py (``_model_id_or_path or .model``) — the field contract itself.
-
-CPU-only, unmarked L1. Tiny real model dirs via the existing e2e helpers (imported, not edited).
-"""
 import json
 import os
 

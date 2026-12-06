@@ -1,30 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Reward client for ``swift deploy`` serving a reward model.
-
-A reward model scores a whole conversation with a single scalar. It rides the same classify pooling path as
-the reranker/seq_cls examples -- the sampler's ``/twinkle/encode`` route with ``pooling_params
-{'task': 'classify'}`` -- but each input is a full multi-turn trajectory rather than one text or a pair, and
-each output row has a single value (``num_labels=1``): the reward.
-
-Unlike the reranker, the server here keeps the chat template ON (its default): a reward model scores the
-conversation *as the model saw it during training*, so the trajectory is rendered with the model's own chat
-template before the pooling head reads the final position.
-
-classify has no OpenAI gateway endpoint, so the client posts to the sampler directly (each served model
-has its own single-copy sampler mount; the old Ray Serve multiplexed sticky routing is gone) and supplies
-the identity/auth headers via ``twinkle.protocol.headers.build_request_headers(request_id,
-'Bearer ' + api_key)``, retrying until the replica loads. The reply is a TaskEnvelope; a completed task
-carries the per-conversation rewards under ``result['data']``.
-
-REFERENCE-ONLY, matching deploy.sh: the cached internlm2 reward checkpoint needs trust_remote_code, which
-currently fails to deploy (see deploy.sh). The client mechanism is the one verified by
-examples/v5/deploy/reranker/client.py.
-
-Run the server first (``bash examples/v5/deploy/reward_model/deploy.sh``), then:
-    python examples/v5/deploy/reward_model/client.py
-"""
-# MEASURED: not run — FAIL: server broken (2026-11-24)
+"""Reward client (reference-only: the cached internlm2 checkpoint currently fails to deploy; see deploy.sh)."""
 from __future__ import annotations
 import os
 import time

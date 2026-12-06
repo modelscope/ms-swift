@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Offline preparation shared by task training and preference optimization."""
-
 from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
@@ -83,9 +81,8 @@ def build_offline_objects(
         )
     sp = template_config.sequence_parallel_size
     if remote:
-        # The server's slice_dp shards the global batch by its OWN data-parallel width, so the client
-        # dataloader must size that batch by the served DP (queried now, before the model/adapter exist).
-        # The loader stays unsharded on the single-process client (mesh dropped in _twinkle_loader_layout).
+        # The server's slice_dp shards by its OWN DP width, so size the client batch by the served
+        # DP (queried before the model/adapter exist); the client loader stays unsharded.
         from twinkle import DeviceMesh
         sp_mesh = DeviceMesh.from_sizes(dp_size=remote_data_world_size(model_config, distributed_config))
     else:

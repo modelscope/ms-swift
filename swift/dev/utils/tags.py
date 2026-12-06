@@ -1,13 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The controlled vocabulary for model / dataset ``tags``.
+"""Controlled vocabulary for model / dataset ``tags`` (labels only, no code branches on them).
 
-Tags are documentation-and-filtering labels only -- no code branches on them -- but an open-ended
-string field drifts: the same concept accumulates spelling variants (``cot``/``CoT``, ``qa``/``QA``,
-``multilingual``/``multi-lingual``, ``coding``/``code``, ``classification``/``cls``) that fragment the
-generated docs table and make tag filtering unreliable. :data:`CONTROLLED_TAGS` is the single source
-of truth for the allowed set; ``register_model`` / ``register_dataset`` validate against it, so
-introducing a tag is a deliberate edit here (canonical, lower-case) rather than an ad-hoc string
-coined at a registration site.
+New tags must be added to :data:`CONTROLLED_TAGS` (canonical, lower-case); registration validates
+against it.
 """
 from typing import Sequence
 
@@ -36,8 +31,7 @@ CONTROLLED_TAGS = frozenset({
 def validate_tags(tags: Sequence[str], *, context: str) -> None:
     """Fail loudly on any tag outside :data:`CONTROLLED_TAGS`.
 
-    ``context`` names the offending family / dataset so the error points back at the registration
-    site instead of surfacing as an anonymous vocabulary violation.
+    ``context`` names the offending family / dataset so the error points at the registration site.
     """
     unknown = [tag for tag in tags if tag not in CONTROLLED_TAGS]
     if unknown:

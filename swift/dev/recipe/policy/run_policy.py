@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared policy training with optional value estimation and critic updates."""
-
 from __future__ import annotations
 import os
 import sys
@@ -55,10 +53,8 @@ logger = get_logger()
 def finish_policy_metrics(state: RolloutStepState, *, remote: bool) -> None:
     """The terminal run record of a policy run, for ``finalize_rl_resources(finish=)``.
 
-    Remote skips setup_rollout_metrics (the perf device groups are the server's), so
-    finish_rollout_metrics would return early and the run would never state a terminal record:
-    summary.json stayed 'running' for a completed remote RL run. The client's own step counters
-    and the driver's stream totals are real, so it states the offline family's record with them.
+    Remote skips setup_rollout_metrics, so it states the record from the client's own step
+    counters and the driver's stream totals.
     """
     status = "failed" if sys.exc_info()[0] is not None else "loop_completed"
     if remote:
@@ -168,11 +164,8 @@ def train_mini_batches(
     total = len(trajs) * max(1, repeats)
     if total % update_size:
         logger.warning("Dropping %d policy sample occurrences from the final replay tail.", total % update_size)
-    # A mid-group resume replays whole groups (so the advantage sees complete groups) but the rows
-    # the checkpoint already trained ride along at the head; skip their optimizer updates so the
-    # resume trains exactly the rows the uninterrupted run would from this step. The offset is a
-    # whole number of updates because the replay cut is group-aligned and rows_per_step divides the
-    # group span; a misaligned offset would train a partial update, so refuse it.
+    # A mid-group resume replays whole groups but already-trained rows ride at the head; skip
+    # their updates. The offset must be whole updates (the replay cut is group-aligned).
     skip_updates = trained_offset // update_size if trained_offset else 0
     if trained_offset % update_size:
         raise ValueError(
@@ -256,9 +249,8 @@ def prepare_policy_batch(
         episode_ids=facts.get("episode_ids"),
     )
     scores = scores if order is None else [scores[i] for i in order]
-    # Pad to a DP multiple for BOTH GRPO and PPO: slice_dp needs >=1 row per worker, and a resumed
-    # PPO batch can be partial (lane < data_world_size). The dummies ride the critic/ref/advantage
-    # forwards only and are stripped from targets below, so they never reach the policy/critic update.
+    # Pad to a DP multiple: slice_dp needs >=1 row per worker. Dummies ride the critic/ref/
+    # advantage forwards only and are stripped from targets before the update.
     pad = (-len(lane)) % resources.model.device_mesh.data_world_size
     if pad:
         dummies = resources.traj_update.pad_rows(lane[0], pad_count=pad)
@@ -275,9 +267,8 @@ def prepare_policy_batch(
             compute_loss=False,
         )
     ref = None
-    # The scoring forwards below are read for their per-token logps only. Megatron runs the group's
-    # configured loss inside a forward unless told not to, so an independent reference would evaluate
-    # the policy objective without its advantage inputs on every micro-batch.
+    # The scoring forwards read per-token logps only; compute_loss=False stops megatron from
+    # evaluating the configured loss without its advantage inputs.
     scoring = {"output_frame": "response", "output_fields": ("logps", ), "temperature": temperature, "compute_loss": False}
     if resources.reference is not None:
         ref = resources.reference.forward_only(
@@ -353,10 +344,8 @@ def record_reward_metric(batch_facts, *, orm_weights, reward_metric):
 def _spec_decode_metrics(sampler, rollout_config) -> dict:
     """Rollout-side speculative-decoding acceptance for this step, or {} when spec is off.
 
-    Read from the sampler's engine counters (twinkle drains them), one dict per replica summed
-    into engine-wide counts before the ratios are derived -- averaging per-replica rates would
-    weigh an idle replica as much as a busy one. Counts, not rates, are what the sampler returns,
-    so a replica that served nothing contributes nothing instead of a zero-rate sample.
+    Per-replica engine counters are summed before the ratios are derived; averaging per-replica
+    rates would weigh an idle replica as much as a busy one.
     """
     if rollout_config is None or not rollout_config.vllm_speculative_config:
         return {}
@@ -405,9 +394,8 @@ def _policy_log_line(record: dict, loss: float) -> str:
 class PolicyMetrics:
     """The logged metrics only the policy update knows: reward, advantage, correction, driver idleness.
 
-    One instance lives for the whole run. :meth:`fold` merges what each prepared batch's advantage
-    call reported; ``StepState(extra_metrics_fn=metrics.extra_metrics)`` reads the result between
-    steps. ``run_policy`` and a hand-written loop share this one object, so both log the same keys.
+    One instance per run; :meth:`fold` merges each prepared batch's advantage summary and
+    ``StepState(extra_metrics_fn=...)`` reads the result between steps.
     """
 
     def __init__(self, critic: Optional[TrainingModel], driver: Optional[StreamingDriver] = None):
@@ -429,8 +417,8 @@ class PolicyMetrics:
         for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
             if source in summary:
                 self.advantage_summary[key] = summary[source]
-        # Matched by prefix: the estimator emits one ``unscored_<lane>_rows`` per lane (orm / prm /
-        # baseline / env ...), and a fixed list here silently dropped every lane it did not name.
+        # Matched by prefix: the estimator emits one ``unscored_<lane>_rows`` per lane, so a fixed
+        # list would drop unnamed lanes.
         for key, value in summary.items():
             if key.startswith("unscored_"):
                 self.advantage_summary[key] = value
@@ -581,9 +569,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                 "training": {"micro_step": state.micro_step},
                 # The expert stream is drawn by this loop, so its loader position is saved here.
                 "chord": chord_loader.get_state() if chord_loader is not None else {},
-                # The prompt stream is iterated by the StreamingDriver actor on its own copy of the
-                # dataloader, so the driver's own state is what a resume hands back to it; the
-                # rows of the delivery in training the checkpoint already covers travel with it.
+                # The prompt stream is iterated by the StreamingDriver actor on its own dataloader
+                # copy, so the driver's own state is what a resume hands back.
                 **rollout_component_states(driver, resources.engine, trained_rows=geometry.trained_rows(state.global_step),
                                            final_driver_state=state.final_driver_state),
             },
@@ -691,9 +678,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
 
     completions_path = os.path.join(local_run_dir(output_dir), "completions.jsonl") if rl.log_completions else None
 
-    # The update fit_rollout hands each delivered rollout batch to (the whole GRPO / PPO update for
-    # that batch). Every step it chains is public, so a hand-written loop keeps the ones it wants and
-    # replaces the others.
+    # The update fit_rollout hands each delivered rollout batch; every step it chains is public,
+    # so a hand-written loop can keep or replace any of them.
     def train_batch(rows, facts):
         with perf_span("_logging"):
             if completion_log is not None:

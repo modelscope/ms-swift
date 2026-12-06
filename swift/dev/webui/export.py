@@ -2,15 +2,6 @@
 """Export the registry and channel schemas as static JSON for the frontend.
 
 Usage: ``python -m swift.dev.webui.export [out.json]`` (stdout when omitted).
-The frontend treats the dumped file as build input; the Python registry stays
-the single source of truth.
-
-The old config-consumability check (every registry param had to land on a dev
-Config field via the recipe-translation rename tables) is gone with the recipe
-executor: params now bind to REAL component constructors and methods, and the
-binding-time check is the component's own loud failure (``_fill`` rejects
-unknown names). What survives here is the structural check: every port kind
-and profile must exist, and every declared factory path must be importable.
 """
 from __future__ import annotations
 

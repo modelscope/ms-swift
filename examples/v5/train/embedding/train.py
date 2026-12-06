@@ -1,20 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: SMOKE-VERIFIED (bounded shrink: stsb:positive#64, max_steps=4; loss 1.18 -> 0.69,
-# checkpoint saved; clean local Ray cluster).
-# v5 EMBEDDING (InfoNCE) training at the COMPONENT level -- the code twin of train.sh.
-#
-# Trains a sentence-embedding model: each row is a (anchor, positive) pair; InfoNCE pulls the pair
-# together against the OTHER rows' positives as in-batch negatives -- so per_device_train_batch_size
-# IS the negative count, do not shrink it to 1. task='embedding' installs the pooling patch in
-# forward; the whole group must be submitted as ONE forward (input_ids are built inside forward).
-# attn_impl is pinned to flash_attention_2: the default SDPA path hits a cuDNN kernel whose bf16
-# backward returns NaN on this box (measured). Convergence signal: pos_sim rising, neg_sim flat/down
-# (EmbeddingMetric, registered via configure_metric) -- not the raw loss alone.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/embedding/train.py
+# InfoNCE in-batch negatives: per_device_train_batch_size IS the negative count -- do not shrink it to 1.
 
 import math
 from swift.dev.loss import configure_embedding_loss, configure_embedding_metric
@@ -38,13 +23,12 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (embeddinggemma-300m, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
-        # attn_impl pinned: cuDNN SDPA bf16 backward NaNs on longer rows (see header).
+        # attn_impl pinned to flash_attention_2: SDPA cuDNN bf16 backward NaNs on longer rows.
         'model_config': ModelConfig(model='Qwen/Qwen3.5-4B', task_type='embedding',
                                     torch_dtype='bfloat16', attn_impl='flash_attention_2'),
         'template_config': TemplateConfig(max_length=512),
@@ -70,9 +54,8 @@ def main() -> None:
     quantize_config = cfg['quantize_config']
     output_dir = checkpoint_config.output_dir
 
-    # THE OBJECTIVE: InfoNCE over in-batch negatives (positive pairs pulled together, other rows'
-    # positives pushed apart). configure_embedding_loss also wires the Matryoshka dims (mrl_dims).
-    # The embedding metric (pos_sim/neg_sim) registers via configure_metric AFTER the optimizer.
+    # InfoNCE over in-batch negatives; configure_embedding_loss also wires the Matryoshka mrl_dims.
+    # The pos_sim/neg_sim metric registers via configure_metric AFTER the optimizer.
     def objective(model):
         configure_embedding_loss(model, loss_type=train_config.loss or 'infonce', mrl_dims=train_config.mrl_dims)
 
@@ -111,9 +94,8 @@ def main() -> None:
             dataloader.set_epoch(epoch)
         for group, batch_count in grouped_training_batches(dataloader, ga):
             state.begin_step(batch_count)
-            # WHOLE-BATCH forward: embedding input_ids are produced INSIDE forward (the
-            # InputProcessor builds them from the raw rows), so the sample-level micro-batcher
-            # cannot split this task -- submit the whole group as one call (no micro_batch_size).
+            # WHOLE-BATCH forward: embedding input_ids are built INSIDE forward, so the group must
+            # be submitted as one call (no micro_batch_size).
             model.forward_backward(inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1)
             state.before_optimizer_step()
             # OPTIMIZER STEP: clip gradients to max_grad_norm, then apply the update + LR schedule.

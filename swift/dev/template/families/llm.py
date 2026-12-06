@@ -80,9 +80,8 @@ class GMETemplate(Qwen2VLTemplate):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res, loss, answer_len = super()._swift_encode(inputs)
-        # modeling_gme_qwen2vl.py::embed hard-codes '...<|im_start|>assistant\n<|endoftext|>' as the
-        # prompt tail; at inference the trailing empty assistant is the generation prompt, so the
-        # suffix never lands and the last-token pooling head would read the newline instead.
+        # modeling_gme_qwen2vl.py::embed hard-codes the '...assistant\n<|endoftext|>' tail;
+        # at inference the suffix never lands, so append it for the last-token pooling head.
         if not self.is_training and (not res or res[-1] != "<|endoftext|>"):
             res.append("<|endoftext|>")
             loss.append(0.0)

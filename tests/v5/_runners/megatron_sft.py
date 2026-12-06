@@ -1,18 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""Standalone torchrun entry that runs ONE Megatron SFT backend and writes its loss trajectory.
-
-Launched by test_run_sft_e2e.py::test_run_sft_megatron_vs_legacy_loss as two SEPARATE torchrun
-subprocesses (one per backend), because a legacy MegatronTrainer and dev-Megatron cannot coexist
-in one process: the first run leaves Megatron/TransformerEngine global state (parallel_state, TE
-attention backend, RNG) that NaN-poisons the second. Isolating each in its own process is the only
-sound way to compare their losses.
-
-Usage (under torchrun --nproc_per_node=N):
-    python _megatron_sft_runner.py --backend {dev|legacy} --data DATA.jsonl --out RESULT.json \
-        --steps S --lr LR
-
-Writes {"backend": ..., "losses": [per-step train loss ...]} to --out on rank 0.
+"""Standalone torchrun entry: runs ONE Megatron SFT backend (dev|dev_cli|legacy) and writes
+{"backend", "losses"} to --out on rank 0. Each backend needs its own process: leftover
+Megatron/TransformerEngine global state NaN-poisons a second run in the same process.
 """
 import argparse
 import json
@@ -36,18 +26,13 @@ def _run_dev(data_path, out_dir, steps, lr):
 
     model_path = snapshot_download(MODEL)
     history = run_sft(
-        # bf16 to match legacy's production dtype (Qwen2.5 config dtype). See _run_legacy.
-        # model_type is explicit: the loader registry's reverse lookup is ambiguous for a local
-        # Qwen2.5 dense dir (qwen2 vs the qwen2_gte family), and a snapshot path carries no hub id
-        # to disambiguate.
+        # bf16 matches legacy's production dtype; model_type is explicit because the loader's
+        # reverse lookup is ambiguous for a local Qwen2.5 dense dir without a hub id.
         ModelConfig(model=model_path, model_type='qwen2', torch_dtype='bfloat16'),
         TemplateConfig(template='qwen2_5', max_length=512),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
-        # bs=1/ga=1 mirrors the HF legacy-vs-dev comparison: no GA/scheduler compounding, so the
-        # first-step loss (no update yet) is directly comparable across pipelines.
-        # No `optim=`: it is an HF-only knob and validate_configs rejects a non-default value on the
-        # Megatron backend (break-change #3). Megatron runs Adam regardless, so dropping it does not
-        # change what this test trains -- it just stops the run from failing validation.
+        # bs=1/ga=1 makes the first-step loss directly comparable across pipelines. No optim=:
+        # it is HF-only and validate_configs rejects non-default values on the Megatron backend.
         TrainConfig(
             learning_rate=lr,
             lr_scheduler='constant',
@@ -68,16 +53,10 @@ def _run_dev(data_path, out_dir, steps, lr):
 
 
 def _dev_cli_argv(data_path, out_dir, steps, lr):
-    """The Megatron CLI argv shared by the dev CLI and legacy, so both parse the SAME flags.
+    """Megatron CLI argv shared by the dev CLI and legacy so both parse identical flags.
 
-    Mirrors _run_legacy's list exactly (that is the point: the dev CLI claims argv compatibility on
-    legacy's MegatronSftArguments surface). global_batch_size=WORLD_SIZE with micro_batch_size=1
-    gives one sample per DP rank -> gradient_accumulation_steps derives to 1, matching _run_dev.
-
-    --tuner_type full is pinned on BOTH sides: legacy MegatronSftArguments defaults tuner_type to
-    'full', while the dev CLI deliberately defaults to LoRA on both backends (454f3d064 dropped the
-    megatron-only flip-to-full). Without the explicit flag the two sides train DIFFERENT tuners on
-    the same argv and the trajectories diverge for a default-policy reason, not a mapping bug.
+    global_batch_size=WORLD_SIZE with micro_batch_size=1 derives GA=1. --tuner_type full must be
+    pinned on both sides: legacy defaults to full while the dev CLI defaults to LoRA.
     """
     world_size = os.environ.get('WORLD_SIZE', '2')
     return [
@@ -131,22 +110,13 @@ def _dev_cli_argv(data_path, out_dir, steps, lr):
 
 
 def _run_dev_cli(data_path, out_dir, steps, lr):
-    """dev-Megatron driven through the CLI (swift.dev.cli.sft.sft_main --backend megatron).
-
-    Distinct from _run_dev, which builds Configs directly: this exercises the argv -> Config mapping
-    (renames lr/train_iters/micro_batch_size, the GA derivation from global_batch_size, and the
-    dev-only backend/mode/nproc_per_node) on the real MegatronSftArguments parser. A mapping bug that
-    silently leaves a hyperparameter at its dev default shows up here as a loss divergence.
-
-    Named `dev_cli` rather than replacing `dev` so the two remain separable: if only this one moves,
-    the mapping is at fault; if both move, the Megatron path itself is.
+    """dev-Megatron driven through the CLI, exercising the argv -> Config mapping on the real
+    parser; kept separate from _run_dev so mapping bugs and Megatron-path bugs stay distinguishable.
     """
     from swift.dev.cli.sft import sft_main as dev_megatron_sft_main
 
-    # --mode local is a DEV-ONLY flag, appended here rather than in _dev_cli_argv (which legacy also
-    # parses). Launched under torchrun above, and every training backend now defaults to mode=ray,
-    # megatron included -- ray refuses a torchrun start (twinkle/infra/__init__.py:105). Same pin as
-    # megatron_dense.py::_run_dev_cli.
+    # --mode local is dev-only, appended here (legacy also parses _dev_cli_argv); backends default
+    # to mode=ray, which refuses a torchrun start.
     history = dev_megatron_sft_main([*_dev_cli_argv(data_path, out_dir, steps, lr),
                                      '--backend', 'megatron', '--mode', 'local'])
     return [r['loss'] for r in history]
@@ -202,11 +172,8 @@ def _run_legacy(data_path, out_dir, steps, lr):
             '1',
             '--pipeline_model_parallel_size',
             '1',
-            # bf16 is megatron's production dtype (and Qwen2.5's config dtype -> legacy auto-picks
-            # bf16 when no precision flag is passed). This is what real users run, so the dev-vs-
-            # legacy comparison is on the production path. (fp32 is not a real megatron path: legacy
-            # maps --torch_dtype float32 to fp16=True; dev-Megatron's fp32 construction correctness
-            # is already gated by the two-bridge bit-identical test.)
+            # bf16 is megatron's production dtype (Qwen2.5 default): legacy auto-picks it without a
+            # precision flag, so this compares the production path.
             '--no_save_optim',
             'true',
             '--no_save_rng',
@@ -214,9 +181,8 @@ def _run_legacy(data_path, out_dir, steps, lr):
             # finetune=True: load the pretrained HF weights (converted to mcore) instead of random init.
             '--finetune',
             'true',
-            # Disable BOTH shuffle knobs so legacy iterates the dataset in the same natural order as
-            # dev (which passes dataset_shuffle=False). Otherwise the two sides feed different samples
-            # to step-1 and the loss mismatch would be a test-setup artifact, not a construction bug.
+            # Disable both shuffle knobs so legacy iterates in the same natural order as dev;
+            # otherwise the step-1 loss mismatch would be a test-setup artifact.
             '--dataset_shuffle',
             'false',
             '--train_dataloader_shuffle',
@@ -236,13 +202,9 @@ def _run_legacy(data_path, out_dir, steps, lr):
 
 
 def _cleanup_output_dir(out_dir: str) -> None:
-    """Remove a finished run's output tree, best-effort.
+    """Best-effort removal of a finished run's GB-scale output tree (avoids filling /tmp).
 
-    Megatron checkpoints are GB-scale and these comparison runs are launched in pairs, so leaving
-    them behind fills the 30G /tmp within a handful of invocations -- and the resulting ENOSPC
-    surfaces as errors that do not mention the disk (a CheckpointException from the writer, or an
-    OSError from pytest flushing stdout). Cleanup runs AFTER the result json so a failure to delete
-    can never cost an expensive measurement, and it never raises for the same reason.
+    Runs after the result json and never raises, so a cleanup failure cannot cost a measurement.
     """
     import shutil
 

@@ -1,12 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shutdown / restart lifecycle of ``swift deploy`` (requirement 5).
-
-End-to-end on the real stack: bring a server up on a fixed port, serve a chat completion, tear it down
-(leaving the ``live_server`` context manager), assert the process really released the port, then bring a
-*new* server up on the **same** port and assert it serves again. Rebinding the identical port is the part
-that would silently break if teardown left a stray Ray Serve proxy or a lingering socket behind, so this
-test is the guard that a deploy can be stopped and restarted in place.
-"""
+"""A deploy must release its port on teardown so a new server can rebind the identical port."""
 from __future__ import annotations
 
 import time

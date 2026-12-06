@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""One policy assembly; value requirements, not algorithm names, select the critic."""
-
 from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING, Optional
@@ -136,11 +134,8 @@ def build_critic(
     value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
     value_config.task_type, value_config.num_labels = "seq_cls", 1
     value_dist = configs.distributed
-    # A LoRA policy gets a LoRA critic too: the fresh seq_cls value head (output_layer) rides
-    # modules_to_save (adapter.py _SEQ_CLS_HEAD_MODULES) so it stays fully trainable, while the
-    # frozen bf16 backbone needs no fp32 main/grad buffer -- the full fp32 critic OOMs a 35B value
-    # model on a tight card budget. Full-tuner policies keep the full critic. Remote attaches its
-    # own adapter below, so value_tuner stays None there.
+    # A LoRA policy gets a LoRA critic: the value head rides modules_to_save (fully trainable)
+    # while the frozen backbone needs no fp32 buffers; remote attaches its own adapter below.
     value_tuner = None
     critic_train = configs.train
     if configs.distributed.mode == "remote":
@@ -161,20 +156,14 @@ def build_critic(
         )
         configure_remote_processor(value, configs.template, value_config, configs.distributed)
     else:
-        # The critic owns its DeviceGroup (sized by critic_parallel_spec; None = single rank), so it
-        # builds with its OWN placement, not the policy's: the policy's nproc/parallel layout would
-        # hand a world-1 critic a dp=N mesh, and MegatronOptimizerGroup would then dist.new_group
-        # ranks outside the critic's process group ("new group's world size should be less or equal").
-        # Complements auxiliary_mesh's single-rank default (the MESH side): this is the CONFIG side,
-        # which build_model reads for nproc_per_node/parallel_spec. Keep the run's training knobs
-        # (distributed optimizer / overlap / recompute) -- the critic trains too.
+        # The critic builds with its OWN placement (critic_parallel_spec), not the policy's: a
+        # world-1 critic given the policy's dp=N mesh would create groups outside its process group.
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.nproc_per_node = critic_world
         value_dist.parallel_spec = rl.critic_parallel_spec or f"dp{critic_world}"
-        # The per-axis knobs still describe the POLICY; readers other than the mesh builder (the
-        # processor's padding width, DeepSpeed's batch size) consult them, so spell the critic's
-        # layout there too instead of letting the policy's sizes leak into the critic.
+        # The per-axis knobs still describe the policy; other readers (processor padding width,
+        # DeepSpeed batch size) consult them, so spell the critic's layout there too.
         from twinkle import DeviceMesh
 
         axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
@@ -185,15 +174,8 @@ def build_critic(
         value_dist.sequence_parallel = bool(axes.get("sequence_parallel", False))
         if has_adapter(configs.tuner) and configs.tuner.tuner == "lora":
             value_tuner = configs.tuner
-        # critic param storage dtype reuses --actor_param_dtype (no critic-specific knob). Under
-        # megatron the optimizer buffer follows TrainConfig.main_params_dtype / main_grads_dtype and
-        # the precision-aware optimizer state, NOT the model load dtype (build_model's torch_dtype is
-        # transformers-only); a full fp32 critic's param_and_grad_buffer OOMs a 35B value model on a
-        # tight card budget. So wire actor_param_dtype into the critic's OWN storage config: a half
-        # dtype keeps fp16 master params + bf16 grads + the precision-aware Adam state (whose
-        # exp_avg/exp_avg_sq precision follows the --exp_avg_dtype/--exp_avg_sq_dtype knobs), halving
-        # the buffer. float32 keeps the default fp32 storage. The transformers branch reads torch_dtype
-        # below (its accelerate strategy still keeps fp32 master weights for trainable params).
+        # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
+        # master params + bf16 grads + precision-aware Adam state, halving the optimizer buffer.
         from swift.dev.builder.model import is_megatron_backend
 
         actor_dtype = getattr(rl, "actor_param_dtype", "float32")
@@ -203,9 +185,8 @@ def build_critic(
             critic_train.main_params_dtype = "fp16"
             critic_train.main_grads_dtype = "bf16"
             critic_train.use_precision_aware_optimizer = True
-            # exp_avg_dtype / exp_avg_sq_dtype keep what configs.train already carries (the existing
-            # --exp_avg_dtype / --exp_avg_sq_dtype optimizer knobs), so the caller controls the
-            # precision-aware Adam-state precision (e.g. an fp8 second moment to fit a tight budget).
+            # exp_avg_dtype / exp_avg_sq_dtype keep what configs.train carries, so the caller
+            # controls the precision-aware Adam-state precision.
         value = build_model(
             value_config,
             value_dist,

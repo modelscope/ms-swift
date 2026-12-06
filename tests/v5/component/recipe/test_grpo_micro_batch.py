@@ -1,11 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""GRPO submits optimizer batches; Twinkle owns their micro-batches.
-
-7ba131edd folded grpo/ppo/real into swift.dev.recipe.policy.run_policy; the GRPO replay contract
-pinned here now lives in its shared ``train_mini_batches`` (repeats became an explicit keyword,
-resolved by the entry through ``policy_replay_count``).
-"""
+"""GRPO submits optimizer batches; Twinkle owns their micro-batches."""
 
 import importlib
 from types import SimpleNamespace
@@ -49,15 +44,13 @@ def make_state(ga=4, dp=2, max_steps=100):
     )
     state.reached_max = lambda: state.global_step >= state.max_steps
     state.should_stop = lambda: False
-    # defect121 mirrored the SFT per-step callback dispatch into the RL loops; the stub must carry
-    # the three per-step hooks the real CallbackHandler always has.
+    # The stub must carry the three per-step hooks the real CallbackHandler always has.
     state.handler = SimpleNamespace(
         on_step_begin=lambda: None, on_pre_optimizer_step=lambda: None, on_optimizer_step=lambda: None,
     )
     state.publish_state = lambda **kwargs: None
-    # The RL loop publishes the loop position onto the callback state before on_step_begin
-    # (run_policy.py:186); the stub carries the same no-op face the real StepState method has
-    # when nothing reads handler.state.
+    # The RL loop publishes the loop position onto the callback state before on_step_begin; the
+    # stub carries the same no-op face the real StepState method has.
 
     def record(*, extra_metrics=None):
         state.global_step += 1
@@ -256,16 +249,8 @@ def _granularity_state(tmp_path, granularity, extra_fn):
 
 
 def test_iteration_granularity_tags_extra_and_persists(tmp_path):
-    """defect53 PLAN (option B granularity label):
-
-    | case | input | expected | failure it kills |
-    | iteration_recipe_tags_extra | gran=iteration, model={loss,grad_norm}, extra={adv,policy_version} | adv/policy_version->iteration, loss/grad_norm->step, read back from jsonl | extra mislabeled step (the defect); map not persisted |
-    | step_arg_stays_step | extra_metrics arg {token_ratio_max} | token_ratio_max->step | per-step arg folded into iteration |
-    | step_recipe_emits_no_map | gran=step (default), extra present | no metric_granularity key | blanket map mislabeling PPO mixed extra / SFT schema churn |
-    | empty_extra_no_map | gran=iteration, extra={} | no metric_granularity key | empty map emitted |
-    | map_excludes_record_keys | gran=iteration | 'step'/'metric_granularity' absent from map | self-referential / step-key pollution |
-    | extra_overrides_model_key | model={loss}, extra={loss} gran=iteration | map[loss]=iteration | collision tagged step (wrong provenance) |
-    """
+    """Iteration-granularity recipes tag extra metrics 'iteration' and model/per-step metrics 'step',
+    persist the map (excluding record bookkeeping keys), and extra wins key collisions."""
     import json
 
     extra = {"advantage/absmean": 0.5, "policy_version": 2}
@@ -304,8 +289,8 @@ def test_extra_overriding_model_key_takes_extra_granularity(tmp_path):
 
 
 def test_reverse_verify_mislabeling_extra_as_step_is_detected(tmp_path):
-    """Reverse verification: declaring the iteration recipe's extra as 'step' must drop the
-    iteration tag (the very defect53 confusion), proving the assertion above detects it."""
+    """Declaring the iteration recipe's extra as 'step' must drop the iteration tag, proving the
+    assertion above detects mislabeling."""
     state = _granularity_state(tmp_path, "step", lambda: {"advantage/absmean": 0.5})
     record = state.record()
     assert "metric_granularity" not in record  # no iteration tag exists -> mislabel exposed
@@ -625,9 +610,8 @@ def test_colocate_budget_matches_replay_updates_without_generation_group_alignme
 @pytest.mark.parametrize("iterations", [1, 2, 3])
 @pytest.mark.parametrize("num_prompts", [2, 3, 4, 6, 10])
 def test_streaming_budget_matches_the_drivers_actual_delivery(num_prompts, iterations):
-    """The driver hands out whole ``batch_size`` rows at a time and that batch holds whole groups
-    (both enforced when it is built), so the budget is the generated row count floored to the
-    batch, replayed ``num_iterations`` times, then floored to the optimizer update."""
+    """The driver delivers whole batch_size rows holding whole groups, so the budget is the generated
+    row count floored to the batch, replayed num_iterations times, then floored to the update."""
     from swift.dev.recipe.utils import stream_batch_size
 
     num_generations, update_size = 3, 4
@@ -656,9 +640,8 @@ def test_streaming_budget_matches_the_drivers_actual_delivery(num_prompts, itera
 
 @pytest.mark.parametrize("streaming, expected", [(False, 1), (True, 0)])
 def test_budget_repeats_colocate_tails_but_keeps_the_drivers_delivery_drop(streaming, expected):
-    """12 rows replayed twice make one full 16-row update. The streaming driver instead floors the
-    delivery to its colocate batch first -- which amortizes the sleep/wake/sync hand-over over a
-    whole generation batch, here 16 rows -- and 12 rows never reach one, so nothing trains."""
+    """12 rows replayed twice make one full 16-row update; the streaming driver floors the delivery
+    to its 16-row colocate batch first, so 12 rows never reach one and nothing trains."""
     from swift.dev.recipe.utils import stream_batch_size
 
     rows = stream_batch_size(
@@ -681,9 +664,8 @@ def test_budget_repeats_colocate_tails_but_keeps_the_drivers_delivery_drop(strea
 
 @pytest.mark.parametrize("streaming, expected", [(False, 0), (True, 1)])
 def test_budget_drops_each_independent_round_tail(streaming, expected):
-    """Six independent 2-row rounds never fill an 8-row update on their own, so a round loop drops
-    every tail. The streaming driver combines them into one delivery and floors it to its 8-row
-    batch, which is exactly one update."""
+    """Six independent 2-row rounds never fill an 8-row update; the streaming driver combines them
+    into one delivery floored to its 8-row batch, exactly one update."""
     from swift.dev.recipe.utils import stream_batch_size
 
     rows = stream_batch_size(

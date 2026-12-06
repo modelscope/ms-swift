@@ -16,12 +16,9 @@ TOOLCALL_END_TOKEN = NS_TOKEN + "</tool_call>"
 
 
 def _to_xml(val: Any, ns: str = NS_TOKEN) -> str:
-    """Recursive XML renderer mirroring the ``to_xml`` macro in MiniMax-M3's
-    ``chat_template.jinja``.
+    """Recursive XML renderer mirroring the ``to_xml`` macro in MiniMax-M3's chat_template.jinja.
 
-    ``None`` values are intentionally omitted (consistent with the upstream
-    convention that drops ``None`` parameters rather than emitting a literal
-    ``null`` string).
+    ``None`` values are omitted, matching the upstream convention.
     """
     if val is None:
         return ""
@@ -51,12 +48,8 @@ _TOOLCALL_RE = re.compile(rf"{_TC_BEGIN}(.*?){_TC_END}", re.DOTALL)
 
 
 def _parse_xml_value(content: str) -> Any:
-    """Parse an XML fragment produced by ``to_xml`` back into a Python value.
-
-    The expected fragments use ``NS_TOKEN`` as a tag prefix. The function
-    handles nested ``<item>`` lists, dict-like ``<key>...</key>`` structures
-    and falls back to a stripped string for primitive payloads.
-    """
+    """Parse an NS_TOKEN-prefixed XML fragment back into a Python value (nested lists,
+    dicts, or a JSON primitive / stripped string)."""
     content = content.strip()
     if not content:
         return ""
@@ -121,20 +114,9 @@ def _iter_keyed(content: str):
 
 
 class MinimaxM3AgentTemplate(BaseAgentTemplate):
-    """Agent template for MiniMax-M3 series multimodal models.
-
-    Tool calls follow this XML-with-namespace format:
-
-        ]<]minimax[>[<tool_call>
-        ]<]minimax[>[<invoke name="tool-name">
-        ]<]minimax[>[<param-1>value-1]<]minimax[>[</param-1>
-        ]<]minimax[>[<param-2>]<]minimax[>[<item>...]<]minimax[>[</item>]<]minimax[>[</param-2>
-        ]<]minimax[>[</invoke>
-        ]<]minimax[>[</tool_call>
-
-    Tool responses are wrapped in ``<response>...</response>`` inside a
-    ``]~b]tool`` slot.
-    """
+    """Agent template for MiniMax-M3 models: NS_TOKEN-prefixed XML tool calls
+    (``<tool_call><invoke name=...><param>...``); responses wrap in ``<response>``
+    inside a ``]~b]tool`` slot."""
 
     tool_call_start = TOOLCALL_BEGIN_TOKEN
     supports_tool_schema = True
@@ -192,10 +174,8 @@ class MinimaxM3AgentTemplate(BaseAgentTemplate):
 
         system = system or ""
         tools_xml = "\n".join(f"<tool>{schema}</tool>" for schema in tool_schemas)
-        # Mirror the example block produced by chat_template.jinja so the
-        # in-context format hint matches inference time exactly.
-        # Note: jinja emits 'Example:\n' then '\n' before the tool_call_begin
-        # token, which renders as two consecutive newlines.
+        # Mirror the jinja's example block exactly, including the two consecutive
+        # newlines after 'Example:'.
         example = (
             f"\n\n{TOOLCALL_BEGIN_TOKEN}\n"
             f'{NS_TOKEN}<invoke name="tool-name-1">'

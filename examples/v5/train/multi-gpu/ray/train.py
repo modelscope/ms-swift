@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MULTI-GPU (RAY DATA PARALLEL) SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# nproc_per_node=2 places TWO data-parallel ranks on two GPUs; each rank holds a full model copy
-# (LoRA here) and trains its shard of every batch, gradients all-reduced at the optimizer step.
-# per_device_train_batch_size stays a PER-RANK value: one update = 2 ranks x 2 rows x ga 4 = 16
-# rows. The loop is identical to the single-card twin -- the parallelism lives in the assembly
-# (DeviceMesh), not in the loop. The torchrun sibling (../torchrun/train.sh) is the non-ray form.
-#
-# RAY MODE: mode='ray', nproc_per_node=2 mirrors train.sh (2 free cards). SIMPLIFIED vs the recipe:
-# no resume / eval / best-model tracking (run_supervised has them).
-#
-# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/train/multi-gpu/ray/train.py
-# Convergence signal: the loss falling; ~2x the rows per step vs the single-card twin.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -37,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 2 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

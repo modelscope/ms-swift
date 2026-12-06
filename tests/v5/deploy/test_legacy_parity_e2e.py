@@ -1,28 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Capability parity between the twinkle-server-backed ``swift deploy`` and legacy ``SwiftDeploy`` (req. 4).
-
-Legacy ``swift deploy`` (``swift/pipelines/infer/deploy.py`` -> ``SwiftDeploy``) hand-rolled a FastAPI app
-whose response objects were the dataclasses in ``swift/infer_engine/protocol.py``. The dev rewrite serves
-through twinkle-server's gateway instead, so this module checks the new deployment still honours the
-*same OpenAI contract a legacy client depends on* -- and pins the places it intentionally diverges.
-
-The comparison is tied to the legacy code rather than to prose: the discriminators and required fields are
-read straight off the legacy dataclasses (``ChatCompletionResponse`` / ``CompletionResponse`` / ``Model`` /
-``ModelList`` / ``UsageInfo`` / ``ChatCompletionStreamResponse``), so if the legacy contract is what a
-client was written against, these assertions are exactly what that client still gets.
-
-Known, deliberate divergences (the new gateway follows OpenAI convention where legacy did not):
-
-- **auth failure**: legacy ``_check_api_key`` folded a bad key into ``create_error_response(BAD_REQUEST)``
-  -> HTTP **400** with ``{'message', 'object': 'error'}``; the gateway returns HTTP **401** with an
-  ``{'error': {'type': 'authentication_error', ...}}`` body.
-- **unknown model**: legacy ``_check_model`` rejected any model not in the list with **400**; the gateway
-  rejects it with **404** ``model_not_found`` (twinkle a11ba7ba "enforce explicit OpenAI model routing"
-  removed the old single-served-model fallback -- routing is explicit, even with one model).
-- **owned_by**: legacy ``Model.owned_by`` defaulted to ``'ms-swift'``; the gateway reports ``'swift'``.
-- **route mount**: legacy exposed ``/health`` and ``/infer/`` at the root; the gateway mounts everything
-  under ``route_prefix`` (``/v1`` here), so it is ``/v1/health`` and ``/v1/infer``.
-"""
+"""Parity with legacy SwiftDeploy's OpenAI contract, read off the legacy dataclasses; deliberate
+divergences: auth 401 (was 400), unknown model 404 (was 400), owned_by 'swift', routes under route_prefix."""
 from __future__ import annotations
 
 import dataclasses
@@ -168,12 +146,8 @@ def test_auth_failure_diverges_from_legacy_400_to_401(server):
 
 
 def test_unknown_model_diverges_from_legacy_rejection(server):
-    """Legacy ``_check_model`` 400-ed on a model absent from the list; the gateway 404s ``model_not_found``.
-
-    twinkle a11ba7ba ("enforce explicit OpenAI model routing") removed the old single-served-model
-    fallback: routing is now explicit even with one served model, so an unknown ``model`` is rejected
-    with the OpenAI-style 404 envelope rather than silently routed to the only model.
-    """
+    """Legacy 400-ed on an unknown model; the gateway 404s model_not_found -- routing is explicit
+    even with one served model."""
     resp = server.post('/chat/completions', {
         'model': 'not-a-legacy-known-model',
         'messages': [{'role': 'user', 'content': 'Hi'}],

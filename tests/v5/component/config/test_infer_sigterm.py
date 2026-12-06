@@ -1,16 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-"""defect49: interrupted infer must exit and release the GPU, never hang on interpreter shutdown.
-
-PLAN (case | input | expected | kills):
- 1 sigterm | real SIGTERM mid-run + live non-daemon sleeper | exit 143 fast, cleanup ran | threading._shutdown join hang
- 2 sigint | real SIGINT, same shape | exit 130, cleanup ran | wrong signal-to-code mapping
- 3 clean | no signal, normal return | exit 0, no hard-exit marker | over-correction: os._exit on the success path
- 4 dfl-restored | catch first SystemExit, inspect handler | SIGTERM back to SIG_DFL | second-signal escalation broken
-
-Oracle = real subprocess exit codes + cleanup marker file on disk. The non-daemon sleeper thread
-reproduces the tqdm_monitor failure surface: without the wrapper's hard exit the interpreter joins
-it forever. Reverse-verify: drop os._exit from infer_main's finally -> case 1 times out (RED).
+"""Interrupted infer must exit and release the GPU, never hang on interpreter shutdown: a live
+non-daemon sleeper thread would be joined forever without the wrapper's hard exit. Oracle is
+real subprocess exit codes + a cleanup marker file; the clean path must NOT hard-exit, and the
+first SystemExit must restore SIGTERM to SIG_DFL for second-signal escalation.
 """
 
 import os

@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-05 (L2): smoke-run the train/distributed-group v5 examples.
-
-Two v5 launch topologies under ``examples/train/`` are the group's real members:
-
-- ``multi-gpu/torchrun/train.sh`` -- NPROC_PER_NODE=2 makes ``swift/cli/main.py`` relaunch the
-  dev CLI under ``torch.distributed.run`` (``--parallel_spec dp2``). Smoked here as a REAL
-  subprocess of the full chain (``python -m swift.cli.main sft ...`` with the script's env), so
-  the relaunch itself is under test, not just the training it lands in.
-- ``multi-gpu/ray/train.sh`` -- ``--mode ray --nproc_per_node 2`` in-process Ray driver; smoked
-  through ``sft_main`` with the script's argv verbatim (the ray launch mode is already driven
-  end-to-end by the SFT suite's Config-level test; this pins the example's flag surface).
-
-``multi-node/*`` needs two nodes by construction (the scripts demand ``NNODES``/``NODE_RANK``/
-``MASTER_ADDR``); its single-box dual-torchrun simulation was hand-verified during the examples
-refactor (world=4, both processes' losses bit-identical, NCCL ``nranks 4`` in the log) and is
-registered in the plan notes rather than re-enacted per test run. ``sequence_parallel/*`` and
-``all_to_all/*`` are legacy scripts (no USE_SWIFT_V5); the SP capability itself is covered by the
-RL suite's wired-types tests. ``megatron/{tp_pp,moe}`` belong to S16-13.
-"""
 import os
 import signal
 import subprocess
@@ -31,9 +12,8 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(2)]
 
 
 def _launch(cmd, env, *, timeout=1200):
-    """A bounded subprocess launch (process-group kill on timeout -- torchrun's worker
-    grandchildren inherit the pipes, so a plain timeout never fires; same reasoning as
-    ``Runners.launch``), with the caller's env."""
+    """Bounded subprocess launch with the caller's env; kills the process group on timeout because
+    torchrun's worker grandchildren inherit the pipes, so a plain timeout never fires."""
     proc = subprocess.Popen(
         cmd,
         env=env,
@@ -53,10 +33,8 @@ def _launch(cmd, env, *, timeout=1200):
 
 @pytest.mark.multi_device
 def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
-    """examples/train/multi-gpu/torchrun/train.sh: the FULL chain a user runs -- ``swift sft``
-    with NPROC_PER_NODE=2 relaunches under torchrun with ``--parallel_spec dp2``. Asserting on
-    the relaunch's exit code and the landed checkpoint covers routing, rendezvous, both ranks'
-    training and the merged final save."""
+    """``swift sft`` with NPROC_PER_NODE=2 relaunches under torchrun with ``--parallel_spec dp2``;
+    the exit code and landed checkpoint cover routing, rendezvous, both ranks and the final save."""
     out_dir = str(tmp_path / 'mg_torchrun_out')
     argv = [
         '--mode', 'local',
@@ -100,8 +78,8 @@ def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
 
 @pytest.mark.multi_device
 def test_multi_gpu_ray_example_smokes(tmp_path, sft_rows):
-    """examples/train/multi-gpu/ray/train.sh: ``--mode ray --nproc_per_node 2`` in-process Ray
-    driver, argv verbatim (per_device_train_batch_size 2 >= dp 2, as the script pins)."""
+    """``--mode ray --nproc_per_node 2`` in-process Ray driver, argv verbatim
+    (per_device_train_batch_size 2 >= dp 2, as the script pins)."""
     out_dir = str(tmp_path / 'mg_ray_out')
     from swift.dev.cli.sft import sft_main
     history = sft_main([

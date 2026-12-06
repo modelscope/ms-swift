@@ -1,24 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F13 (gap_20261129) — A2 (U7:12): tools-split left truncation across [qwen2_5, llama3, llama4].
-
-``Template._get_system`` (swift/dev/template/base.py, the ``if tools:`` block): a split-projection
-prefix can be the folded system head ALONE (``inputs.messages == []``); the pre-fix code indexed
-``inputs.messages[0]`` (IndexError). The fix passes ``user_message=None`` to
-``agent_template._format_tools``. R2 (test_system_only_truncation.py) covers the llama side; this
-row parameterizes the TRUNCATION path over the three families, merged with R2's contract.
-
-Oracle (independent): the untruncated render of the SAME row — left truncation must keep exactly
-its tail ``max_length`` tokens (a slice contract, independent of the span recovery under test),
-and labels stay pre-shifted on supervised positions.
-
-Reverse (single point, in-process): monkeypatch ``Template._get_system`` to re-impose the OLD
-``inputs.messages[0]`` indexing, emitting a runtime-only marker from INSIDE the patched function;
-the span-recovery prefix render then raises IndexError (RED for the pre-fix reason); monkeypatch
-restores -> GREEN. The marker token is runtime-only (pid + time_ns): grep-proven 0 hits in both
-source trees afterwards.
-
-CPU-only (real cached tokenizers via TinyModel.tokenizer_dir; no weights). Unmarked L1.
-"""
+"""Tools-split left truncation across qwen2_5/llama3/llama4: truncation keeps exactly the tail
+max_length tokens of the full render, and the system-only split prefix (inputs.messages == []) must
+render without indexing messages[0]."""
 import os
 import time
 
@@ -78,8 +61,8 @@ def test_tools_split_left_truncation_keeps_the_tail(family):
     row = _row()
     full_ids = list(full.encode(row, intent=TRAIN)['input_ids'])
     assert len(full_ids) > MAXLEN, 'fixture must exceed max_length so truncation actually slices'
-    # pre-fix: IndexError in Template._get_system via the span-recovery re-encode of the
-    # system-only head (inputs.messages == [] on the split-projection prefix).
+    # The span-recovery re-encode of the system-only head has inputs.messages == []; _get_system
+    # must not index messages[0] there.
     enc = truncated.encode(row, intent=TRAIN)
     ids = list(enc['input_ids'])
     assert len(ids) <= MAXLEN
@@ -93,10 +76,9 @@ def test_tools_split_left_truncation_keeps_the_tail(family):
 
 @pytest.mark.parametrize('family', sorted(FAMILIES))
 def test_reverse_old_first_message_index_crashes(family, monkeypatch, capsys):
-    """Single-point reverse: re-impose ``inputs.messages[0]`` in _get_system (the pre-fix line).
+    """Reverse control: re-imposing ``inputs.messages[0]`` indexing in _get_system must raise IndexError.
 
-    The marker is emitted from INSIDE the patched function and is runtime-only (pid + time_ns);
-    it never touches either source tree.
+    The marker is emitted from inside the patched function and is runtime-only (pid + time_ns).
     """
     from swift.dev.template import TRAIN
     from swift.dev.template.base import Template
@@ -109,7 +91,7 @@ def test_reverse_old_first_message_index_crashes(family, monkeypatch, capsys):
         if inputs.tools:
             print(f'F13A2_REV_MARKER pid={os.getpid()} ns={time.time_ns()}', flush=True)
             system = inputs.system if inputs.system is not None else self.template_meta.default_system
-            first_message = inputs.messages[0]  # pre-fix: IndexError on the system-only prefix
+            first_message = inputs.messages[0]  # old indexing: IndexError on the system-only prefix
             return self.agent_template._format_tools(inputs.tools, system, first_message)
         return original(self, inputs)
 

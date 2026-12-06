@@ -1,26 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""attn_impl must reach the REAL model's config.attention_backend as the right ENUM member.
-
-``component/megatron/test_attn_backend.py`` covers the resolver and asserts, with mocks, that
-``build_model`` forwards ``attention_backend``/``attn_impl``. It never constructs a model, so it
-cannot see the failure mode this file pins: mcore stores the value on a plain dataclass and tests it
-by IDENTITY (``self.attention_backend == AttnBackend.flash``). A string type-checks fine and then
-compares unequal to every member, so the run silently takes a different kernel -- the refactor's
-difficulty (3), "a field existing is not the field being wired", which already bit ``attn_impl`` on
-Megatron while the audit stayed green.
-
-PLAN (case | input | expected | failure it kills):
-* each backend name reaches the model | flash/fused/unfused/auto + the HF aliases sdpa/eager
-  | the built decoder's config.attention_backend IS the resolved enum member (identity, not ==)
-  | a string or a look-alike landing on the config: every forwarding assertion still passes while
-    mcore's identity comparisons all miss and the kernel silently differs.
-
-ONE PROCESS PER BACKEND, deliberately. TE's attention-backend selection is PROCESS-WIDE (it sets
-NVTE_* env and asserts compatibility): building 'flash' then 'fused' in one process raises
-"NVTE_FLASH_ATTN is set to 1, but attention_backend='fused' ... require 0". That is a real
-constraint on the code under test, not a defect -- so each case runs in a fresh subprocess rather
-than asserting a false failure in-process.
-"""
+"""TE's attention-backend selection is process-wide (it sets NVTE_* env), so each backend case must
+run in a fresh subprocess with a clean env."""
 import os
 import pathlib
 import subprocess
@@ -86,12 +66,7 @@ def _repo_root():
 @pytest.mark.parametrize('name, expected', _CASES)
 @pytest.mark.timeout(600)
 def test_attn_impl_reaches_the_built_model_as_an_enum(name, expected, tmp_path):
-    """Each requested kernel must be the one the constructed model will dispatch to.
-
-    Reverse-verify: forward ``backend.name`` (a string) instead of the enum and the child fails on
-    ``got is backend`` -- exactly the silent-kernel-substitution bug, which no forwarding assertion
-    in the component suite can observe.
-    """
+    """Each requested kernel must be the one the constructed model dispatches to (enum identity)."""
     script = tmp_path / 'attn_child.py'
     # Allocate a free port per child: a fixed port (or one inherited from a prior test's lingering
     # MASTER_PORT) collides when the suite runs these subprocesses back-to-back (EADDRINUSE).
@@ -103,12 +78,8 @@ def test_attn_impl_reaches_the_built_model_as_an_enum(name, expected, tmp_path):
     root = _repo_root()
     env = dict(os.environ)
     env['MASTER_PORT'] = _port
-    # TE's attention-backend selection is PROCESS-WIDE and sets NVTE_* in os.environ. An earlier
-    # in-process megatron test (fp8/FSDP/seq_cls) leaves NVTE_FLASH_ATTN/NVTE_FUSED_ATTN set in the
-    # pytest process; a fresh subprocess still INHERITS that env, so the per-case backend conflicts
-    # ("NVTE_FUSED_ATTN is set to 1, but attention_backend='flash' require 0"). Clear the attn selectors
-    # so each child starts clean and TE derives them from the requested attention_backend -- this
-    # completes the one-process-per-backend isolation (process AND env), not just the port.
+    # TE's backend selection is process-wide via NVTE_* env, which children inherit; clear the attn
+    # selectors so each child starts clean and TE derives them from the requested attention_backend.
     for _k in ('NVTE_FLASH_ATTN', 'NVTE_FUSED_ATTN', 'NVTE_UNFUSED_ATTN'):
         env.pop(_k, None)
     # The child imports tests.v5.tiny, so the repo root must be importable.

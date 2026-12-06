@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Signal-side bindings: the model forward, the privileged view, advantage.
-
-Every stage here is an independent, general math/functional meaning -- no
-algorithm name decides behaviour. All are remote-execution stages: the
-binding wires inputs and parameters and hands references to twinkle
-components on the numeric group, so heavy forward payloads never materialise
-in the session process.
-"""
 from __future__ import annotations
 
 import uuid
@@ -19,16 +11,11 @@ from ..placement import NUMERIC_GROUP
 class ModelForwardStage(StageComponent):
     """model_forward: one independent forward call with an explicit field set.
 
-    The forward requests its channels explicitly: ``logps`` / ``values`` come back
-    response-framed, ``logits`` / ``embeddings`` keep their full input frame -- ONE whole
-    ModelOutput rides the ``out`` port as a :class:`LaneRef` (the handle plus the declared
-    channel names, so consumers pick their lane without touching the payload), and the forward
-    role (ref / teacher / old / value) is the consumer's business, not a payload property. The
-    training loss and optimizer are never touched (``compute_loss=False``: no probe loss is
-    installed, the explicit request is honoured by the model's own forward). The input is already
-    encoded (an encode node's features or a rollout trajectory): raw rows are an ``encode`` node's
-    job, and nothing is materialised here -- the batch reaches the model as the handle it arrived
-    as."""
+    ``logps`` / ``values`` come back response-framed, ``logits`` / ``embeddings`` keep their full
+    input frame; one whole ModelOutput rides the ``out`` port as a :class:`LaneRef` (handle plus
+    declared channel names). The loss and optimizer are never touched (``compute_loss=False``).
+    The input must already be encoded; nothing is materialised here.
+    """
 
     type = 'model_forward'
 
@@ -44,18 +31,15 @@ class ModelForwardStage(StageComponent):
         if data is None:
             raise ComponentError(f'{self.node_id}: model_forward needs a wired trajectory input')
         if self.remote_target is not None:
-            # The rows reach this node as references: a ray model proxy resolves them on the model's
-            # worker, but a served session's body runs in-process over an HTTP handle and nothing
-            # resolves them on the way, so they are dereferenced HERE (the same place train_step and
-            # encode load their rows) before the request is built.
+            # A served session's body runs in-process over an HTTP handle and nothing resolves the
+            # references on the way, so rows are dereferenced HERE before the request is built.
             data = deref(data)
         raw_fields = self.params.get('outputs') or ['logps']
         fields = [str(field) for field in (raw_fields if isinstance(raw_fields, list) else [raw_fields])]
         if not fields:
             raise ComponentError(f'{self.node_id}: model_forward needs at least one output field')
         if 'topk' in fields:
-            # The topk request was never implemented (a truncated-logits degradation): it is
-            # rejected rather than silently faked; the old knob is gone from the registry.
+            # topk was never implemented; reject rather than silently degrade to truncated logits.
             raise ComponentError(
                 f'{self.node_id}: the native forward path returns no global top-k channel; '
                 'a topk output is rejected rather than silently degraded to truncated logits')
@@ -85,12 +69,10 @@ class ModelForwardStage(StageComponent):
 class PrivilegedViewStage(StageComponent):
     """privileged_view: re-encode each row under its ``teacher_prompt`` column.
 
-    A thin binding over twinkle's :class:`PrivilegedView` -- the SAME transform
-    the recipes' teacher branch uses. A row without a ``teacher_prompt`` passes
-    through unchanged; a row with one is re-encoded with the policy's exact
-    sampled response token ids pinned, so the teacher forward grades the same
-    answer hint-augmented. The policy's own trajectories are never touched and
-    nothing is written back: this is the teacher branch's input builder."""
+    A row without ``teacher_prompt`` passes through unchanged; a row with one is re-encoded with
+    the policy's exact sampled response token ids pinned. The policy's own trajectories are never
+    touched and nothing is written back.
+    """
 
     type = 'privileged_view'
 
@@ -104,10 +86,8 @@ class PrivilegedViewStage(StageComponent):
                 str(self.params.get('tokenizer') or ''),
                 dict(self.params.get('template_config') or {}), self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
-            # instance_id feeds the actor NAME (group + class + id): the node id
-            # keeps same-type nodes distinct, the random suffix keeps a rebuilt
-            # node from colliding with its predecessor -- whose kill may not have
-            # landed in the GCS yet, and Ray rejects a taken name at creation.
+            # instance_id feeds the actor NAME: node id keeps same-type nodes distinct, the random
+            # suffix avoids colliding with a predecessor whose kill may not have landed in the GCS.
             view = self._view_instance = PrivilegedView(
                 template=template, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}',
                 remote_group=NUMERIC_GROUP)
@@ -120,9 +100,7 @@ class PrivilegedViewStage(StageComponent):
         return {'trajectory': self._view()(data)}
 
     def release(self) -> None:
-        """Kill the view's remote workers: the session calls this on
-        invalidation (param change / graph revision), so the actor never
-        outlives the component that built it."""
+        """Kill the view's remote workers on invalidation so the actor never outlives its component."""
         view = getattr(self, '_view_instance', None)
         if view is None:
             return
@@ -153,22 +131,16 @@ class AdvantageStage(StageComponent):
             cls = ESTIMATORS[name]
         kwargs = dict(self.params.get('kwargs') or {})
         if name != 'gae':
-            # GAE is token-level: its constructor REJECTS num_generations (no group
-            # fold to size). The node param still declares the group width for the
-            # graph's width check; only the scalar family consumes it here. An
-            # explicit kwargs entry always wins over the node param.
+            # GAE is token-level and its constructor REJECTS num_generations; only the scalar family
+            # consumes the group width here. An explicit kwargs entry always wins.
             kwargs.setdefault('num_generations', int(self.params.get('num_generations', 8) or 8))
-        # instance_id feeds the actor NAME (group + class + id): the node id
-        # keeps same-type nodes distinct, the random suffix keeps a rebuilt
-        # node from colliding with its predecessor -- whose kill may not have
-        # landed in the GCS yet, and Ray rejects a taken name at creation.
+        # instance_id feeds the actor NAME: node id keeps same-type nodes distinct, the random
+        # suffix avoids colliding with a predecessor whose kill may not have landed in the GCS.
         kwargs['instance_id'] = f'{self.node_id}-{uuid.uuid4().hex[:8]}'
         return cls(**kwargs, remote_group=NUMERIC_GROUP)
 
     def release(self) -> None:
-        """Kill the estimator's remote workers: the session calls this on
-        invalidation (param change / graph revision), so the actor never
-        outlives the component that built it."""
+        """Kill the estimator's remote workers on invalidation so the actor never outlives its component."""
         estimator = getattr(self, '_estimator_instance', None)
         if estimator is None:
             return
@@ -190,8 +162,7 @@ class AdvantageStage(StageComponent):
             trajs, scores=inputs.get('score'),
             ref_out=lane_handle(inputs.get('ref_out')), teacher_out=lane_handle(inputs.get('teacher_out')),
             old_out=lane_handle(inputs.get('old_out')), value_out=lane_handle(inputs.get('value_out')))
-        # The summary's nested scalar dicts (rollout_correction's train-vs-sampler
-        # logp diagnostics) flatten to prefixed keys: the metric port carries
+        # Nested scalar dicts in the summary flatten to prefixed keys: the metric port carries
         # scalars only, and dropping the dict would silently hide the diagnostics.
         values: Dict[str, float] = {}
         for key, value in summary.items():

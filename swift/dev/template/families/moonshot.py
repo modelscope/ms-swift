@@ -125,10 +125,8 @@ class KimiK25Template(Template):
         return system
 
     def _encode_sample(self, inputs, return_length: bool = False):
-        # The official jinja echoes the caller's OpenAI ``tool_calls[].id``; the shared
-        # ``normalize_messages`` contract drops it (its output is contract-tested), so capture
-        # the ids from the RAW row here, before ``TemplateInputs.from_dict`` normalizes, and
-        # keep them in a family-local side channel for ``_preprocess_tool_call`` below.
+        # Capture caller tool_call ids from the RAW row before normalize_messages drops them;
+        # keep them in a family-local side channel for ``_preprocess_tool_call``.
         self._kimi_raw_call_ids = None
         if isinstance(inputs, dict):
             ids = []
@@ -144,10 +142,8 @@ class KimiK25Template(Template):
             self._kimi_raw_call_ids = None
 
     def _preprocess_tool_call(self, inputs: StdTemplateInputs) -> None:
-        # Re-attach the captured caller ids to the normalized tool_call messages (in order:
-        # normalize_messages emits one tool_call message per raw call, preserving order). The
-        # base merge keeps only loss/loss_scale, so the id never leaks past
-        # the agent's ``_format_tool_calls``, which reads it to echo ``<|tool_call_begin|>{id}``.
+        # Re-attach captured caller ids to normalized tool_call messages in order; the base
+        # merge keeps only loss/loss_scale, so the id is read by ``_format_tool_calls``.
         ids = getattr(self, "_kimi_raw_call_ids", None)
         if ids:
             id_iter = iter(ids)
@@ -160,10 +156,8 @@ class KimiK25Template(Template):
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # The official jinja renders the empty think block on EVERY assistant turn (history and
-        # final alike), ahead of the content and any tool-calls section. Mark the turns here so
-        # the rendered response always equals the message content (required by loss_scale); a
-        # turn whose reasoning was folded into the open-marker form already carries it.
+        # The jinja renders the empty think block on every assistant turn; mark turns here so
+        # the rendered response equals the message content (required by loss_scale).
         for message in inputs.messages:
             if message["role"] == "assistant" and isinstance(message["content"], str):
                 content = message["content"]
@@ -202,9 +196,8 @@ class KimiK25Template(Template):
             return response_prefix
         if not self.use_chat_template:
             return ""
-        # Unlike the Qwen3-style mixed jinjas, the K2.5 jinja prefills the think opener by
-        # default (``thinking`` undefined) and writes the empty block only when thinking is
-        # explicitly disabled.
+        # The K2.5 jinja prefills the think opener by default and writes the empty block
+        # only when thinking is explicitly disabled.
         if self._explicit_non_thinking(inputs):
             return self.template_meta.non_thinking_prefix
         return self.template_meta.thinking_prefix
@@ -255,11 +248,8 @@ class KimiK25Template(Template):
         return res
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        # The in-tree transformers class (Kimi_K25ForConditionalGeneration, transformers>=5.16)
-        # nests the parts under `model.` and exposes get_image_features(), which already applies
-        # mm_projector and returns per-image embeds as a tuple in .pooler_output -- the same
-        # projected-features contract the remote-code _extract_image_features + mm_projector pair
-        # provided. The processor stays remote code and still emits `grid_thws`.
+        # The in-tree transformers class nests parts under `model.`; get_image_features()
+        # returns projected per-image embeds in .pooler_output. The processor stays remote code.
         base_model = self.get_base_model(model)
         input_ids = inputs["input_ids"]
         pixel_values = inputs.get("pixel_values")
@@ -305,9 +295,8 @@ register_template(
 
 
 class KimiK3Template(Template):
-    # Kimi-K3 renders chats in XTML: structural markers (<|open|>/<|close|>/<|sep|>/<|end_of_msg|>)
-    # are special tokens while tag names (message/think/response) are plain text.
-    # See `encoding_k3.py` in the model repo.
+    # Kimi-K3 renders chats in XTML: structural markers are special tokens, tag names plain
+    # text (see `encoding_k3.py` in the model repo).
     placeholder_tokens = ["<|media_pad|>"]
     support_padding_free = True
     skip_prompt = False
@@ -327,12 +316,10 @@ class KimiK3Template(Template):
         super().__init__(*args, **kwargs)
 
     def _thinking_to_xtml(self, text: str, complete: bool = True) -> str:
-        """Convert the inline `<think>...</think>` convention into the K3 think/response channels.
+        """Convert inline `<think>...</think>` into the K3 think/response channels.
 
-        The <think> channel is structural: every assistant message carries the open/close
-        tags even when there is no reasoning content (aligned with `encoding_k3.py`).
-        A complete message also owns the response-channel close, so that a tool-calls
-        section can follow it (chat_sep/suffix only close the enclosing message).
+        Every assistant message carries the think open/close tags even without reasoning;
+        a complete message also owns the response-channel close so a tool-calls section can follow.
         """
         if text.startswith(self.think_open):  # already converted
             return text
@@ -349,12 +336,9 @@ class KimiK3Template(Template):
         return res
 
     def _xtml_to_thinking(self, text: str) -> str:
-        """Inverse of `_thinking_to_xtml`: map the K3 think/response channels back to
-        the inline `<think>...</think>` convention used across swift, so that decoded
-        responses round-trip through `_preprocess_inputs` in multi-turn conversations.
-        A tool-calls section (`<|open|>tools<|sep|>...`) is left untouched for
-        `get_toolcall` to parse.
-        """
+        """Inverse of `_thinking_to_xtml`: map K3 channels back to inline `<think>...</think>`
+        so decoded responses round-trip through `_preprocess_inputs`; a tool-calls section is
+        left untouched for `get_toolcall`."""
         text = text.replace(self.think_close + self.response_open, "</think>")
         text = text.replace(self.think_open, "<think>")
         # Unpaired markers (e.g. truncated or non-standard generations).
@@ -370,9 +354,8 @@ class KimiK3Template(Template):
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # Convert every assistant message into the XTML think/response channel form
-        # ahead of the base thinking machinery, so that the rendered response always
-        # equals the message content (required by loss_scale).
+        # Convert assistant messages to XTML channel form ahead of the base thinking machinery
+        # so the rendered response equals the message content (required by loss_scale).
         for message in inputs.messages:
             if message["role"] == "assistant" and isinstance(message["content"], str):
                 message["content"] = self._thinking_to_xtml(message["content"])
@@ -426,9 +409,8 @@ class KimiK3Template(Template):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
         thinking_effort = self._get_thinking_effort(inputs)
         if thinking_effort is not None:
-            # Aligned with `_internal_system_message` in encoding_k3.py: the
-            # thinking-effort system message is rendered before all messages,
-            # but after the tool-declare system message when tools are present.
+            # Per encoding_k3.py: the thinking-effort system message renders before all
+            # messages, but after the tool-declare system message when tools are present.
             context = (
                 '<|open|>message role="system" type="thinking-effort"<|sep|>'
                 "`thinking_effort` guides on how much to think in your "
@@ -471,9 +453,8 @@ class KimiK3Template(Template):
             image_processor = self.processor.image_processor
             medias = [{"type": "image", "image": image} for image in inputs.images]
             image_inputs = image_processor.preprocess(medias, return_tensors="pt")
-            # Pre-expand `<|media_pad|>` so labels stay aligned; the model-side
-            # `_merge_input_ids_with_image_features` (which changes the sequence length
-            # inside forward) is bypassed by `_post_encode`.
+            # Pre-expand `<|media_pad|>` so labels stay aligned; the model-side merge that
+            # changes sequence length inside forward is bypassed by `_post_encode`.
             num_tokens_list = [image_processor.media_tokens_calculator(media) for media in medias]
 
             def _get_new_tokens(i):

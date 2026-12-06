@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """v5 原生载荷契约：公共样本载荷只有 Trajectory，公共前向结果只有 ModelOutput。
-
-字段声明不创建 tensor 包装或复制重载荷；profile 是同一原生载荷的字段能力阶段，
-不是新包装。前向角色（ref / teacher / old / value）由消费口表示，MODEL_OUTPUT
-只携带字段能力。
-"""
+字段声明不创建 tensor 包装或复制重载荷；profile 是同一原生载荷的字段能力阶段，不是新包装。"""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field

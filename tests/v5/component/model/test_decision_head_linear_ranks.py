@@ -1,20 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
-"""Rank guard for the Clef head's legacy per-record scoring path.
-
-DeepSpeed ZeRO-3 replaces ``torch.nn.functional.linear`` with its ``memory_efficient_linear``
-wrapper (on by default). Its backward only reshapes inputs with ``dim() > 2`` and degrades
-anything flatter into ``grad_output.t().matmul(input)``, so a 1-D input turns the
-weight-gradient product into a dot product between a ``[width]`` and a ``[hidden]`` vector
-and the first backward aborts with ``inconsistent tensor size``. The per-record
-``ClefJointSchemaHead._score_record`` path historically fed ``nn.Linear`` exactly such 1-D
-vectors: the ``unsqueeze(0)`` sat on the projection OUTPUT, one step too late for the 1-D
-input that had already gone through. The fix keeps the result shape bit-identical by
-unsqueezing the input instead; this guard pins that invariant so the regression cannot
-silently return.
-
-Pure spy check -- no weights on disk, no GPU, no DeepSpeed install needed.
-"""
+"""DeepSpeed ZeRO-3's memory_efficient_linear backward cannot handle inputs flatter than 2-D,
+so the per-record scoring path must unsqueeze the input (not the output) before nn.Linear."""
 import torch
 import torch.nn.functional as F
 
@@ -57,7 +43,7 @@ def test_per_record_path_keeps_linear_inputs_at_least_two_dimensional(monkeypatc
         f'flatter than 2-D (input dims seen: {seen_dims})')
 
 
-# --- item 10(c): the remote-trained slot name + the loader-rebuild export fallback -----------
+# --- the remote-trained slot name + the loader-rebuild export fallback -----------------------
 
 
 def _jev_head():
@@ -71,10 +57,8 @@ def _jev_head():
 
 
 def test_load_pretrained_reads_twinkle_task_head_slot(tmp_path):
-    """A remote-trained adapter carries ONLY the serving host's slot export
-    (``task_head.safetensors``, keys prefixed ``task_head.``), never the ``scoring_head.*`` pair.
-    ``load_pretrained`` must recognize that name, strip the prefix, restore the trained bias AND
-    the non-persistent calibration/architecture buffers, and report a successful load."""
+    """A remote-trained adapter carries only the task_head.safetensors slot export; load_pretrained
+    must recognize it, strip the prefix, and restore the bias and non-persistent buffers."""
     from safetensors.torch import load_file, save_file
     head = _jev_head()
     trained_bias = torch.linspace(-1.0, 1.0, 24)
@@ -106,10 +90,8 @@ def test_canonical_scoring_head_wins_over_slot(tmp_path):
 
 
 def test_export_fallback_rebuilds_via_loader_when_no_artifacts(tmp_path, monkeypatch):
-    """A remote decision checkpoint has no ``scoring_head.json`` meta and a generic backbone has
-    no factory artifact, so ``head_cls.from_pretrained`` cannot rebuild the head. The export must
-    fall back to the family loader's ``build_task_head`` (``from_tokenizer``) and then overlay the
-    trained slot, writing a scoring_head sidecar that carries the TRAINED bias."""
+    """With no meta/factory artifacts, export must fall back to the family loader's build_task_head
+    and overlay the trained slot, writing a scoring_head sidecar with the TRAINED bias."""
     import torch.nn as nn
     from safetensors.torch import load_file, save_file
 
