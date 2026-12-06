@@ -298,6 +298,10 @@ npm install -g @modelscope/trainbench
 trainbench
 ```
 
+[![AutoResearch flow demo](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
+
+Supports LLM AutoResearch; training takes about one third of the time of typical vibe-coding tools.
+
 ### Using Python
 
 Swift 5 exposes the same configs and components as the CLI through the Python API in `swift.dev`, so a training loop is a short script that reads like a single-machine program and runs on Ray when `mode='ray'`. Below is a multi-teacher online distillation (MOPD) example: GPU 0 trains the student, GPU 1 runs the vLLM sampler, two frozen teachers score the student's rollouts.
@@ -396,6 +400,12 @@ if __name__ == '__main__':
 ```
 
 The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/).
+
+## 🧩 Components and Data Flow
+
+![Agentic training components and data flow: Ray and remote training service](docs/v5/assets/agentic-rollout-flow.en.gif)
+
+The StreamingDriver component drives multi-turn sampling and sandbox interaction per sample, and supports dynamic resizing of the sampling cluster to maximize efficiency. See [Agentic training](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/algorithms/agentic/).
 
 ## ✨ Usage
 

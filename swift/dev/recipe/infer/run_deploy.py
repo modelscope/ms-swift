@@ -414,9 +414,11 @@ def _sampler_engine_args(
     *,
     model_config: Optional[ModelConfig] = None,
 ) -> Dict[str, Any]:
-    """The engine args for the server sampler: the caller's, plus max_logprobs, LoRA sizing and
+    """The engine args for the server sampler: the caller's, plus max_logprobs, LoRA sizing,
     the family loader's ``trust_remote_code`` (same rule as the in-process sampler: sglang defaults
-    it to False, which breaks a remote-code family such as PaddleOCR-VL)."""
+    it to False, which breaks a remote-code family such as PaddleOCR-VL) and, on the transformers
+    backend, the family ``model_loader`` import spec so the served engine builds the same model
+    class the pinned template encodes for."""
     resolved = dict(engine_args or {})
     # max_logprobs is a vLLM engine-startup flag (sglang has no equivalent -- its logprobs are
     # per-request), so vllm-only; LoRA sizing uses the same helper the in-process sampler uses.
@@ -430,6 +432,16 @@ def _sampler_engine_args(
         loader = _resolve_model_loader(model_config)
         if loader is not None:
             resolved.setdefault("trust_remote_code", loader.trust_remote_code)
+            if backend in ("pt", "transformers") and "model_cls" not in resolved:
+                # Same rule as the in-process build_sampler: the served TransformersEngine must
+                # replay the family loader's construction, or it falls back to AutoModelForCausalLM
+                # while the pinned SwiftTemplate is the family's (e.g. qwen3_5, which emits
+                # mm_token_type_ids) -- generate then rejects those kwargs with a 500, and a LoRA
+                # trained on the family layout (model.language_model.*) finds no target modules.
+                # A class name survives Ray/JSON; vllm/sglang load by config architectures and
+                # never read this key.
+                cls = type(loader)
+                resolved.setdefault("model_loader", f"{cls.__module__}:{cls.__name__}")
     return resolved
 
 

@@ -300,6 +300,10 @@ npm install -g @modelscope/trainbench
 trainbench
 ```
 
+[![AutoResearch 流程演示](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
+
+支持大模型 AutoResearch 能力，训练耗时仅为一般 vibe-coding 工具的三分之一左右。
+
 ### 使用 Python
 
 Swift 5 通过 `swift.dev` 中的 Python API 暴露与命令行相同的配置与组件，训练循环是一段读起来与单机程序一致的短脚本，设置 `mode='ray'` 后在 Ray 上运行。下面是多教师在线蒸馏（MOPD）的例子：GPU 0 训练学生模型，GPU 1 运行 vLLM 采样器，两个冻结的教师模型为学生自己的 rollout 打分。
@@ -397,6 +401,12 @@ if __name__ == '__main__':
 ```
 
 脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)。
+
+## 🧩 组件与数据流
+
+![Agentic 训练的组件与数据流：Ray 与训练服务](docs/v5/assets/agentic-rollout-flow.zh.gif)
+
+StreamingDriver 组件以 per-sample 形式快速驱动多轮采样和沙箱交互，并支持动态调节采样集群尺寸，最大化提高效率。详见 [Agentic 训练](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/algorithms/agentic/)。
 
 ## ✨ 如何使用
 

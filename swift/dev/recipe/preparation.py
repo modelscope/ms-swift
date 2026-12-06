@@ -119,7 +119,15 @@ def prepare_training_model(
             ),
         )
     else:
-        apply_full_param_freeze(model, train_config)
+        # Full-parameter training consumes freeze_llm / freeze_vit / freeze_aligner too (legacy
+        # _init_multimodal_full). The CLI folds a DEFAULT full TunerConfig to None (select_tuner),
+        # so the no-config spelling gets the same defaults here; a full config carrying explicit
+        # freeze_* knobs survives parsing and is consumed as-is.
+        from swift.dev.config import TunerConfig
+
+        apply_full_param_freeze(
+            model, train_config, tuner_config if tuner_config is not None else TunerConfig(tuner="full")
+        )
     if remote:
         configure_remote_processor(model, template_config, model_config, distributed_config)
     else:

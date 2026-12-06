@@ -603,28 +603,45 @@ def build_model(
     )
 
 
-def apply_full_param_freeze(model: TrainableModel, train_config: Optional[TrainConfig]) -> None:
-    """Consume TrainConfig's freeze/trainable knobs on a full-parameter model.
+def apply_full_param_freeze(
+    model: TrainableModel, train_config: Optional[TrainConfig], tuner_config: Optional[TunerConfig] = None
+) -> None:
+    """Consume TrainConfig's freeze/trainable knobs AND TunerConfig's tower freeze on a full model.
 
     Full-param path only (adapters select via target_modules); must run BEFORE configure_optimizer
-    (param groups build from requires_grad). No-op when no knob is set.
+    (param groups build from requires_grad). Besides TrainConfig's five freeze/trainable knobs, a
+    full-parameter run also consumes ``freeze_llm`` / ``freeze_vit`` / ``freeze_aligner`` (legacy
+    ``_init_multimodal_full``): they are forwarded as ``freeze_towers`` and resolved against the
+    backend's OWN parameter-name space inside twinkle (HF prefixes on transformers, mcore prefixes
+    on megatron), so the towers really freeze on both backends instead of being silently inert.
+    No-op when no knob is set and no tuner config is given.
     """
-    if train_config is None:
+    freeze_towers = None
+    if tuner_config is not None:
+        freeze_towers = {
+            "language_model": bool(tuner_config.freeze_llm),
+            "vision_tower": bool(tuner_config.freeze_vit),
+            "aligner": bool(tuner_config.freeze_aligner),
+        }
+    if train_config is None and freeze_towers is None:
         return
-    freeze_names = train_config.freeze_parameters
-    trainable_names = train_config.trainable_parameters
-    freeze_regex = train_config.freeze_parameters_regex
-    trainable_regex = train_config.trainable_parameters_regex
-    freeze_ratio = train_config.freeze_parameters_ratio
-    if not (freeze_ratio or freeze_names or freeze_regex or trainable_names or trainable_regex):
+    freeze_names = train_config.freeze_parameters if train_config is not None else []
+    trainable_names = train_config.trainable_parameters if train_config is not None else []
+    freeze_regex = train_config.freeze_parameters_regex if train_config is not None else None
+    trainable_regex = train_config.trainable_parameters_regex if train_config is not None else None
+    freeze_ratio = train_config.freeze_parameters_ratio if train_config is not None else 0.0
+    if not (freeze_ratio or freeze_names or freeze_regex or trainable_names or trainable_regex or freeze_towers):
         return
-    model.freeze_parameters(
-        freeze_ratio=freeze_ratio,
-        freeze_names=freeze_names,
-        freeze_regex=freeze_regex,
-        trainable_names=trainable_names,
-        trainable_regex=trainable_regex,
-    )
+    kwargs = {
+        "freeze_ratio": freeze_ratio,
+        "freeze_names": freeze_names,
+        "freeze_regex": freeze_regex,
+        "trainable_names": trainable_names,
+        "trainable_regex": trainable_regex,
+    }
+    if freeze_towers is not None:
+        kwargs["freeze_towers"] = freeze_towers
+    model.freeze_parameters(**kwargs)
 
 
 def build_ref_model(
@@ -1387,15 +1404,20 @@ def _has_sentence_transformer_layout(model_dir) -> bool:
 
 
 def _loader_model_arch(model_loader) -> dict:
-    """The twinkle ``model_arch`` declaration (language_model / vision_tower / aligner / lm_head
+    """The twinkle ``model_arch`` declaration (language_model / vision_tower / aligner / generator
     module paths) of a resolved family loader, in the dict shape TransformersModel consumes.
 
     model_arch drives twinkle's multimodal 'all-linear' narrowing (freeze_vit / freeze_aligner /
-    freeze_llm) and the frozen-tower no-autograd patch; without it those silently degrade and LoRA
-    lands on every linear in the model, vision tower included.
+    freeze_llm), the full-parameter tower freeze, and the frozen-tower no-autograd patch; without it
+    those silently degrade and LoRA lands on every linear in the model, vision tower included. The
+    generator (a non-LM-head output decoder) rides along so a full run always freezes it, matching
+    legacy ``_init_multimodal_full``.
     """
     arch = model_loader.model_arch
-    model_arch = {part: list(getattr(arch, part, None) or []) for part in ("language_model", "vision_tower", "aligner")}
+    model_arch = {
+        part: list(getattr(arch, part, None) or [])
+        for part in ("language_model", "vision_tower", "aligner", "generator")
+    }
     lm_head = getattr(arch, "lm_head", None)
     if lm_head:
         model_arch["lm_head"] = lm_head

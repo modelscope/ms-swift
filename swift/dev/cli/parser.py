@@ -178,9 +178,17 @@ def flag_names(argv: Sequence[str]) -> set:
 
 
 def select_tuner(tuner):
-    """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter; GaLore
-    is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept."""
+    """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter --
+    UNLESS the user explicitly named freeze_llm / freeze_vit / freeze_aligner: those knobs steer
+    the full-parameter tower freeze (recipe/preparation.py -> apply_full_param_freeze), so the
+    full config must survive parsing to reach the recipe. GaLore is a full-param optimizer
+    technique whose knobs live on TrainConfig, so no config is kept for it.
+    """
     if not has_adapter(tuner):
+        if tuner is not None and {"freeze_llm", "freeze_vit", "freeze_aligner"} & set(
+            getattr(tuner, "_explicit_fields", ()) or ()
+        ):
+            return tuner
         return None
     return tuner
 

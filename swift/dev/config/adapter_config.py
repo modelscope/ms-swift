@@ -20,7 +20,11 @@ class TunerConfig(Config):
     adapters: List[str] = field(default_factory=list)
 
     # === Freeze Parameters (multimodal targeting) ===
-    # Which towers 'all-linear' trains (legacy: train LLM, freeze vision+aligner); inert on a plain LLM.
+    # Which towers train. With 'all-linear' LoRA they narrow the adapter targets (legacy: train LLM,
+    # freeze vision+aligner); with tuner='full' (or no TunerConfig) they freeze the towers' WEIGHTS
+    # via apply_full_param_freeze -> twinkle freeze_parameters(freeze_towers=...): freeze_vit /
+    # freeze_aligner freeze vision / aligner, freeze_llm freezes the LLM, an unfrozen aligner stays
+    # explicitly trainable, and the generator is always frozen. Inert on a plain LLM.
     freeze_llm: bool = False
     freeze_vit: bool = True
     freeze_aligner: bool = True
@@ -56,7 +60,8 @@ def has_adapter(tuner_config: Optional[TunerConfig]) -> bool:
     """Whether ``tuner_config`` installs an adapter (False for ``None`` and for ``tuner='full'``).
 
     Full-parameter training is spelled two ways: no TunerConfig, or ``TunerConfig(tuner='full')``.
-    The CLI maps the second onto the first (``select_tuner``) only after parsing, and a component-API
+    The CLI maps a DEFAULT full config onto the first (``select_tuner``) only after parsing -- a full
+    config with explicit freeze_* knobs is kept so the recipe can consume them -- and a component-API
     caller hands the ``TunerConfig(tuner='full')`` object straight to a recipe -- so every "is there
     an adapter" decision reads this predicate, never ``tuner_config is not None``. A non-None check
     would build a LoRA for a full-parameter run on the component API while the same setting trains

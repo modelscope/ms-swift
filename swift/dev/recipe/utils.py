@@ -535,15 +535,15 @@ def save_training_step(
         # adapter, args.json copy) have no directory to act on; the hub push uploads that URI from
         # the server. save is synchronous on the client (_await_task blocks to the terminal
         # state), so no wait_async_saves either. No component state rides the call: SaveRequest has
-        # no field for it. The server keeps its own step progress, but the CLIENT dataloader
-        # position does not survive the round trip -- a remote resume replays the data from the
-        # start (announced below and at resume).
+        # no field for it. The cumulative consumed_train_samples counter DOES ride the call, and
+        # resume rebuilds the client dataloader pass/offset from it (skip_consumed_samples); only
+        # state beyond that counter is lost (announced below and at resume).
         if component_states:
             logger.warning(
                 "remote save does not transmit component_states (SaveRequest has no field for them): "
-                "the dataloader position in %s will NOT be restored on resume, so a resumed remote "
-                "run replays data from the beginning. Use ignore_data_skip semantics knowingly, or "
-                "resume locally, until the remote protocol carries component state.",
+                "the full dataloader state in %s is not stored server-side. Resume falls back to the "
+                "transmitted consumed_train_samples counter (skip_consumed_samples); any position "
+                "beyond that cumulative counter is NOT restored.",
                 sorted(component_states),
             )
         response = model.save(
@@ -663,8 +663,19 @@ def _seed_counters(state: dict, *, dataloader: Any, ignore_data_skip: bool) -> T
     """Restore update/micro counters and the independent dataloader position."""
     global_step, micro_step = training_progress(state)
     component_states = state.get("component_states", {})
-    if not ignore_data_skip and dataloader is not None and "dataloader" in component_states:
-        dataloader.load_state(component_states["dataloader"])
+    if not ignore_data_skip and dataloader is not None:
+        if "dataloader" in component_states:
+            dataloader.load_state(component_states["dataloader"])
+        else:
+            # Remote resume: SaveRequest carries consumed_train_samples but NOT component_states, so
+            # the full dataloader state never crossed the wire. The cumulative counter did, and
+            # twinkle's DataLoader rebuilds the pass/offset from it (skip_consumed_samples). Without
+            # this a remote resume replays data from row 0 while global_step continues, so the first
+            # resumed step's loss does not connect with the uninterrupted run of the same config.
+            consumed = int(state.get("consumed_train_samples", 0) or 0)
+            skip = getattr(dataloader, "skip_consumed_samples", None)
+            if consumed > 0 and skip is not None:
+                skip(consumed)
     if ignore_data_skip or dataloader is None:
         return global_step, micro_step, 0
     get_state = getattr(dataloader, "get_state", None)
@@ -708,12 +719,22 @@ def resume_training(
         and "dataloader" not in component_states
         and DRIVER_STATE_KEY not in component_states
     ):
-        logger.warning(
-            "remote resume restored weights/optimizer/step progress but NOT the client dataloader "
-            "position: component_states did not cross the wire at save (SaveRequest has no field), "
-            "so this run replays data from the beginning while global_step continues. The step "
-            "counter and the data cursor are now out of sync by design of the remote protocol."
-        )
+        consumed = int(state.get("consumed_train_samples", 0) or 0)
+        if consumed > 0 and getattr(dataloader, "skip_consumed_samples", None) is not None:
+            logger.info(
+                "remote resume: component_states did not cross the wire at save (SaveRequest has no "
+                "field for them); restoring the client dataloader position from the transmitted "
+                f"consumed_train_samples={consumed} via skip_consumed_samples, so the data cursor "
+                "continues where the checkpoint stopped instead of replaying from the beginning."
+            )
+        else:
+            logger.warning(
+                "remote resume restored weights/optimizer/step progress but NOT the client dataloader "
+                "position: component_states did not cross the wire at save (SaveRequest has no field) "
+                "and no usable consumed_train_samples counter came with it, so this run replays data "
+                "from the beginning while global_step continues. The step counter and the data "
+                "cursor are now out of sync."
+            )
     global_step, micro_step, start_epoch = _seed_counters(state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
     return ResumeProgress(global_step, micro_step, start_epoch, component_states)
 

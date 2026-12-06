@@ -408,6 +408,37 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
     elif backend == "sglang":
         kwargs.setdefault("enable_lora", True)
         kwargs.setdefault("max_loras_per_batch", len(adapters))
+        # sglang registers adapters lazily per request (twinkle load_lora_adapter), so lora_paths is
+        # empty at engine build. Its check_lora_server_args then REQUIRES both max_lora_rank and
+        # lora_target_modules up front (srt/arg_groups/lora_hook.py). Derive them from the adapters,
+        # mirroring the vllm branch; explicit user engine_args still win via setdefault. The target
+        # suffixes are the TRAINED ones (read from the weights), not the config's input regex/shorthand,
+        # so the engine reserves exactly the modules the adapter carries. twinkle's SGLangSampler
+        # normalizes these peft suffixes into sglang's fused module vocabulary before building.
+        kwargs.setdefault("max_lora_rank", _max_adapter_rank(adapters))
+        kwargs.setdefault("lora_target_modules", _sglang_lora_target_modules(adapters))
+
+
+def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
+    """Union of the trained module suffixes across ``adapters`` for sglang's ``lora_target_modules``.
+
+    Reads the trained suffixes from each adapter's weights (:func:`_trained_lora_target_modules`), so a
+    config that stores a regex or ``all-linear`` still yields the concrete modules to reserve. When no
+    adapter exposes readable weights (e.g. a bare hub id resolved later), fall back to sglang's ``all``
+    sentinel, which it resolves against the loaded base model -- never an empty list, which would trip
+    the startup assertion this helper exists to satisfy.
+    """
+    from .adapter import _trained_lora_target_modules
+
+    modules: set = set()
+    for adapter in adapters:
+        weights_path = os.path.join(adapter, "adapter_model.safetensors")
+        if not os.path.isfile(weights_path):
+            logger.warning(f"No adapter_model.safetensors under {adapter}; "
+                           "falling back to lora_target_modules=['all'] for sglang.")
+            continue
+        modules.update(_trained_lora_target_modules(adapter))
+    return sorted(modules) if modules else ["all"]
 
 
 def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:

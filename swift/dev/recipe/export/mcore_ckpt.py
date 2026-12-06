@@ -15,7 +15,6 @@ and legacy readers expect) and mirrored into ``args.json`` by the caller, so bot
 read (tp/pp/cp/ep/etp sizes, no_save_optim/no_save_rng, consumed_train_samples, ...).
 """
 from __future__ import annotations
-
 import os
 from argparse import Namespace
 from typing import Any, Dict, List, Optional
@@ -147,6 +146,117 @@ def _filter_adapter_state_dict(state_dict: Dict[str, Any], peft_format: bool, ad
         state_dict[model_key] = new_state_dict
 
 
+def _wrapped_key_candidates(key: str) -> List[str]:
+    """The peft-wrapped spellings a checkpoint may store a base parameter under."""
+    if '.' not in key:
+        return []
+    module_key, param_key = key.rsplit('.', 1)
+    return [
+        f'{module_key}.base_layer.{param_key}',
+        f'{module_key}.modules_to_save.default.{param_key}',
+    ]
+
+
+def _remap_object_read_key(value: Any, checkpoint_keys: set) -> bool:
+    if value.unique_key in checkpoint_keys:
+        return False
+    suffix = value.unique_key[len(value.key):]  # '/shard_<offset>_<shape>'
+    for cand in _wrapped_key_candidates(value.key):
+        if cand + suffix in checkpoint_keys:
+            value.key = cand
+            return True
+    return False
+
+
+def _remap_factory_read_key(value: Any, checkpoint_keys: set) -> bool:
+    # The swiglu factory's children share the factory key, or carry '_w'/'_v' suffixes under
+    # singleton_local_shards; either form proves the wrapped tensor exists. build_fn derives
+    # child keys from the (remapped) factory key.
+    if value.key in checkpoint_keys:
+        return False
+    for cand in _wrapped_key_candidates(value.key):
+        if cand in checkpoint_keys or f'{cand}_w' in checkpoint_keys:
+            value.key = cand
+            return True
+    return False
+
+
+def _remap_tensor_read_key(value: Any, checkpoint_keys: set) -> bool:
+    if value.key in checkpoint_keys:
+        return False
+    for cand in _wrapped_key_candidates(value.key):
+        if cand in checkpoint_keys:
+            value.key = cand
+            return True
+    return False
+
+
+def _remap_wrapped_read_keys(state_dict_model: Dict[str, Any], checkpoint_keys: set) -> int:
+    """Point base-weight READ keys at the peft-wrapped names a LoRA checkpoint stores them under.
+
+    A LoRA-training checkpoint (v5 twinkle save, and legacy ``peft_format=False`` saves) is the
+    sharded state dict of the *wrapped* model: every targeted linear keeps its frozen base tensors
+    under ``base_layer.`` -- including the fused TE layernorm of a hybrid linear-attention block,
+    saved as ``...self_attention.in_proj.base_layer.layer_norm_weight`` -- and its TE
+    ``_extra_state`` under ``base_layer._extra_state``. The conversion reads those base weights
+    into a BARE model whose read keys carry no wrapper segment, and
+    ``_filter_adapter_state_dict`` only strips wrappers from the model side (the legacy
+    full-checkpoint direction), so without this fallback the torch_dist planner raises
+    ``KeyError: ... in_proj.layer_norm_weight from model not in state dict``.
+
+    Only keys ABSENT from the checkpoint are remapped, and only onto a wrapped name the
+    checkpoint actually holds; a genuinely missing tensor still fails loudly. The local
+    state-dict keys are untouched -- ``ShardedBase.key`` is the checkpoint lookup key, and the
+    loader maps results back to the original dict keys, so the bare model still receives its own
+    names. Returns the number of remapped entries.
+    """
+    from megatron.core.dist_checkpointing.mapping import ShardedObject, ShardedTensor, ShardedTensorFactory
+
+    remapped = 0
+
+    def _visit(value: Any) -> None:
+        nonlocal remapped
+        if isinstance(value, dict):
+            for v in value.values():
+                _visit(v)
+        elif isinstance(value, (list, tuple)):
+            for v in value:
+                _visit(v)
+        elif isinstance(value, ShardedObject):
+            remapped += _remap_object_read_key(value, checkpoint_keys)
+        elif isinstance(value, ShardedTensorFactory):
+            remapped += _remap_factory_read_key(value, checkpoint_keys)
+        elif isinstance(value, ShardedTensor):
+            remapped += _remap_tensor_read_key(value, checkpoint_keys)
+
+    _visit(state_dict_model)
+    return remapped
+
+
+def _remap_base_read_keys(sharded_state_dict: Dict[str, Any], checkpoint_dir: str, n_models: int,
+                          peft_format: bool) -> None:
+    """Base-weight loads only: translate read keys onto the names the checkpoint actually holds.
+
+    A LoRA-training checkpoint stores base tensors under their peft wrapper names ('base_layer.',
+    'modules_to_save.default.'); a full checkpoint already matches and this is a no-op.
+    """
+    if peft_format:
+        return
+    # ``load_sharded_metadata`` lives in ``serialization`` -- the package ``__init__`` re-exports
+    # only ``load_tensors_metadata``, which omits ShardedObjects. The remap needs the object keys
+    # too: a LoRA checkpoint stores the TE ``_extra_state`` under ``base_layer.`` as well, and a
+    # tensors-only key set would leave those read keys bare and the load would still fail.
+    from megatron.core.dist_checkpointing.serialization import load_sharded_metadata
+
+    checkpoint_keys = set(load_sharded_metadata(checkpoint_dir))
+    n_remapped = 0
+    for key in _model_state_keys(n_models):
+        n_remapped += _remap_wrapped_read_keys(sharded_state_dict[key], checkpoint_keys)
+    if n_remapped:
+        logger.info(f'Remapped {n_remapped} base-weight read keys onto the peft-wrapped names '
+                    f'stored in {checkpoint_dir}.')
+
+
 def _model_state_keys(n_models: int) -> List[str]:
     return ['model'] if n_models == 1 else [f'model{i}' for i in range(n_models)]
 
@@ -271,6 +381,7 @@ def load_mcore_dist_checkpoint(models: List[Any],
     for key, model in zip(_model_state_keys(len(models)), models):
         sharded_state_dict[key] = model.sharded_state_dict(metadata=metadata)
     _filter_adapter_state_dict(sharded_state_dict, peft_format, adapter_name=adapter_name)
+    _remap_base_read_keys(sharded_state_dict, checkpoint_dir, len(models), peft_format)
     for key in [k for k in sharded_state_dict if k.startswith('model')]:  # compat vpp
         patch_merge_fn(sharded_state_dict[key])
 
