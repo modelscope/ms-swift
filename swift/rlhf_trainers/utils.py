@@ -1206,6 +1206,13 @@ _cached_reverse_renamings = None
 # HF checkpoint keys. Other MoE families (Qwen2/3-MoE, Mixtral, ...) keep fused
 # runtime tensors for the existing MoE weight-loader patch.
 _VLLM_CHECKPOINT_STYLE_PACKED_MOE_MODEL_TYPES = frozenset({'nemotron_h'})
+_CONVERSION_MODEL_TYPE_ALIASES = {
+    'qwen3_5': 'qwen3_5_text',
+    'qwen3_5_moe': 'qwen3_5_moe_text',
+    'qwen4': 'qwen4_text',
+    'qwen4_moe': 'qwen4_moe_text',
+    'qwen4_exp': 'qwen4_exp_text',
+}
 
 
 def _build_reverse_renamings(model):
@@ -1223,8 +1230,18 @@ def _build_reverse_renamings(model):
     except ImportError:
         return None
 
-    weight_conversions = getattr(model, '_weight_conversions', None)
-    if weight_conversions is None:
+    weight_conversions = None
+    model_type = getattr(getattr(model, 'config', None), 'model_type', None)
+    alias = _CONVERSION_MODEL_TYPE_ALIASES.get(model_type)
+    if alias is not None:
+        try:
+            from transformers.conversion_mapping import get_checkpoint_conversion_mapping
+            weight_conversions = get_checkpoint_conversion_mapping(alias)
+        except Exception:
+            weight_conversions = None
+    if not weight_conversions:
+        weight_conversions = getattr(model, '_weight_conversions', None)
+    if not weight_conversions:
         try:
             from transformers.conversion_mapping import get_model_conversion_mapping
             weight_conversions = get_model_conversion_mapping(model, add_legacy=False)
