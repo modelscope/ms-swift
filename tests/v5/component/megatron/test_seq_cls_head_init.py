@@ -35,14 +35,28 @@ def single_rank_parallel_state():
     import torch.distributed as dist
     from megatron.core import parallel_state
 
+    created = False
     if not dist.is_initialized():
         import os
+        import socket
         os.environ.setdefault('MASTER_ADDR', '127.0.0.1')
-        os.environ.setdefault('MASTER_PORT', '29591')
+        # A fixed port collides with other megatron tests in the same pytest session (the
+        # attn-backend wiring subprocess binds 29591 -> DistNetworkError EADDRINUSE). Bind a free
+        # port instead, and tear the group down below so the next test/subprocess can bind its own.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', 0))
+            os.environ['MASTER_PORT'] = str(sock.getsockname()[1])
         dist.init_process_group('nccl', rank=0, world_size=1)
+        created = True
+    mp_created = False
     if not parallel_state.model_parallel_is_initialized():
         parallel_state.initialize_model_parallel(1, 1)
+        mp_created = True
     yield
+    if mp_created:
+        parallel_state.destroy_model_parallel()
+    if created and dist.is_initialized():
+        dist.destroy_process_group()
 
 
 def _load_seq_cls_head(model_dir, *, num_labels):

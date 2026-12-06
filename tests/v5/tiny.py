@@ -102,6 +102,13 @@ class TinyModel:
             from transformers import AutoModelForCausalLM
             module, _, name = (config_cls or TinyModel.CONFIG_CLS).rpartition('.')
             config = getattr(importlib.import_module(module), name)(**dims)
+            # transformers 5.x folds rope_theta into config.rope_parameters and drops the flat
+            # attribute, but from_config's random-init path still reads config.rope_theta. Mirror it
+            # back so the initialiser finds it on every transformers version (setattr sticks; the
+            # ctor kwarg is migrated away and does not).
+            if getattr(config, 'rope_theta', None) is None:
+                rope_parameters = getattr(config, 'rope_parameters', None) or {}
+                config.rope_theta = rope_parameters.get('rope_theta', 10000.0)
             return AutoModelForCausalLM.from_config(config)
 
         return _build

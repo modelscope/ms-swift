@@ -130,8 +130,21 @@ def _run(tmp_path, model_dir, *, use_fsdp, strategy, port):
          f'--master_port={port}', str(script)],
         env=env, cwd=root, capture_output=True, text=True, timeout=900)
     import json
-    reports = [json.loads(ln.split('FSDP_PROBE ', 1)[1])
-               for ln in proc.stdout.splitlines() if ln.startswith('FSDP_PROBE ')]
+    # torchrun multiplexes both ranks' stdout; concurrent FSDP_PROBE prints can interleave at the byte
+    # level, merging two payloads onto one line (json.loads then raises "Extra data"). Scan every
+    # FSDP_PROBE marker and raw_decode the JSON object after it, independent of line boundaries.
+    decoder = json.JSONDecoder()
+    reports = []
+    stdout = proc.stdout
+    idx = 0
+    while True:
+        pos = stdout.find('FSDP_PROBE ', idx)
+        if pos < 0:
+            break
+        start = pos + len('FSDP_PROBE ')
+        obj, end = decoder.raw_decode(stdout, start)
+        reports.append(obj)
+        idx = end
     assert len(reports) == 2, \
         f'expected 2 rank reports, got {len(reports)}\nstdout:{proc.stdout[-2000:]}\nstderr:{proc.stderr[-2000:]}'
     return reports

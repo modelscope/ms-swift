@@ -136,6 +136,13 @@ def build_critic(
     value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
     value_config.task_type, value_config.num_labels = "seq_cls", 1
     value_dist = configs.distributed
+    # A LoRA policy gets a LoRA critic too: the fresh seq_cls value head (output_layer) rides
+    # modules_to_save (adapter.py _SEQ_CLS_HEAD_MODULES) so it stays fully trainable, while the
+    # frozen bf16 backbone needs no fp32 main/grad buffer -- the full fp32 critic OOMs a 35B value
+    # model on a tight card budget. Full-tuner policies keep the full critic. Remote attaches its
+    # own adapter below, so value_tuner stays None there.
+    value_tuner = None
+    critic_train = configs.train
     if configs.distributed.mode == "remote":
         from peft import LoraConfig
 
@@ -176,17 +183,49 @@ def build_critic(
         value_dist.context_parallel_size = axes.get("cp_size", 1)
         value_dist.expert_model_parallel_size = axes.get("ep_size", 1)
         value_dist.sequence_parallel = bool(axes.get("sequence_parallel", False))
+        if has_adapter(configs.tuner) and configs.tuner.tuner == "lora":
+            value_tuner = configs.tuner
+        # critic param storage dtype reuses --actor_param_dtype (no critic-specific knob). Under
+        # megatron the optimizer buffer follows TrainConfig.main_params_dtype / main_grads_dtype and
+        # the precision-aware optimizer state, NOT the model load dtype (build_model's torch_dtype is
+        # transformers-only); a full fp32 critic's param_and_grad_buffer OOMs a 35B value model on a
+        # tight card budget. So wire actor_param_dtype into the critic's OWN storage config: a half
+        # dtype keeps fp16 master params + bf16 grads + the precision-aware Adam state (whose
+        # exp_avg/exp_avg_sq precision follows the --exp_avg_dtype/--exp_avg_sq_dtype knobs), halving
+        # the buffer. float32 keeps the default fp32 storage. The transformers branch reads torch_dtype
+        # below (its accelerate strategy still keeps fp32 master weights for trainable params).
+        from swift.dev.builder.model import is_megatron_backend
+
+        actor_dtype = getattr(rl, "actor_param_dtype", "float32")
+        critic_train = configs.train
+        if actor_dtype != "float32" and is_megatron_backend(value_dist):
+            critic_train = copy.copy(configs.train)
+            critic_train.main_params_dtype = "fp16"
+            critic_train.main_grads_dtype = "bf16"
+            critic_train.use_precision_aware_optimizer = True
+            # exp_avg_dtype / exp_avg_sq_dtype keep what configs.train already carries (the existing
+            # --exp_avg_dtype / --exp_avg_sq_dtype optimizer knobs), so the caller controls the
+            # precision-aware Adam-state precision (e.g. an fp8 second moment to fit a tight budget).
         value = build_model(
             value_config,
             value_dist,
-            configs.train,
+            critic_train,
+            value_tuner,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
             device_mesh=device_mesh,
             remote_group=CRITIC_GROUP,
             instance_id="value",
-            torch_dtype="float32",
+            torch_dtype=actor_dtype,
         )
+        if value_tuner is not None:
+            from swift.dev.builder.adapter import apply_tuner
+
+            # task_type is the critic's own seq_cls (not the policy template's causal_lm) so the
+            # value head lands in modules_to_save and trains whole alongside the LoRA backbone.
+            apply_tuner(
+                value, value_tuner, gradient_accumulation_steps=1, task_type="seq_cls", model_config=value_config
+            )
         value.set_processor(
             InputProcessor, **input_processor_kwargs(template, configs.template, value_dist, value_config)
         )
@@ -194,10 +233,10 @@ def build_critic(
     configure_ppo_value_loss(value, rl)
     configure_optimizer(
         value,
-        configs.train,
+        critic_train,
         num_training_steps=max_steps,
         distributed_config=value_dist,
-        tuner_config=None,
+        tuner_config=value_tuner,
         plugin_config=None,
     )
     configure_ppo_value_metric(value, rl)
