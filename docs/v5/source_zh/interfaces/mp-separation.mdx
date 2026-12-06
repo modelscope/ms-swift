@@ -138,7 +138,7 @@ twinkle 使用 `@remote_class`，`@remote_function` 在组件上声明远程执�
 
 画布提供 GRPO，PPO，RFT，OPSD，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision 脚手架，每个按训练类型（LoRA / 全参）生成两种拓扑。载入后可以增删节点或修改连线，等价于修改下文脚本中的某个组件或某行调用；离线算法的数据格式由 `encode` 节点的 `format` 参数显式声明，不按行形状推断。
 
-## 🎯 组件化的 GRPO 训练
+## 组件化的 GRPO 训练
 
 下面是一个完整的 LoRA GRPO 脚本，与 `examples/v5/rl/grpo/grpo.sh` 使用同样的参数，显式实现"采样 → 评分 → 优势估计 → 更新 → 权重同步"循环。可运行版本位于源码的 `examples/v5/rl/grpo/grpo.py`。先按[快速启动](../get-started/quick-start.mdx)安装 ms-swift，再运行 `CUDA_VISIBLE_DEVICES=0,1 python grpo.py`：
 

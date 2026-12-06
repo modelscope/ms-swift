@@ -56,7 +56,7 @@ General conventions:
 - `role` takes one of `system`, `user`, `assistant`, `tool_call`, `tool_response`, `tool`; `tool_response` and `tool` are equivalent. `content` cannot be `null`.
 - The only keys allowed on each message are `role`, `content`, `loss`, `loss_scale` and `reasoning_content`; other keys are removed during preprocessing.
 - The system message is optional. A system message in the data takes precedence over the command-line `--system`; if neither is given, the template default is used.
-- Multimodal media is written inside a message's `content` using OpenAI content parts. This is the standard form; see [Multimodal](#-multimodal). Top-level `images`/`videos`/`audios` columns combined with `<image>` placeholders are the compatible form; see [Compatible common formats](#-compatible-common-formats) below. Only one of the two can be used in a single row; using both together raises an error.
+- Multimodal media is written inside a message's `content` using OpenAI content parts. This is the standard form; see [Multimodal](#multimodal). Top-level `images`/`videos`/`audios` columns combined with `<image>` placeholders are the compatible form; see [Compatible common formats](#compatible-common-formats) below. Only one of the two can be used in a single row; using both together raises an error.
 - Unrecognized columns are not deleted. They are passed through with the sample to the reward function, metrics and other downstream components.
 - **Message order**: user and assistant messages are not required to alternate strictly. Several system messages may be written in a row at the beginning; they are merged into one in order at encoding time (separated by blank lines). system messages can only appear at the beginning; one in the middle raises an error. A turn consists of several user/tool messages followed by one assistant reply: several consecutive user messages, or a user message right after a tool result, are each rendered as a separate conversation turn by the official template and are not merged. Several consecutive assistant messages are treated as one reply, with their content concatenated. When the row ends on a user/tool message with no reply, it is rendered as an inference prompt.
 
@@ -69,7 +69,7 @@ General conventions:
 {"messages": [{"role": "assistant", "content": "教练我要打篮球"}]}
 ```
 
-### 🏋️ Supervised fine-tuning
+### Supervised fine-tuning
 
 ```jsonl
 {"messages": [{"role": "system", "content": "你是一个有用无害的助手"}, {"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "明天天气晴朗"}]}
@@ -168,7 +168,7 @@ Model-specific arguments:
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "channel": "math"}
 ```
 
-### 🖼️ Multimodal
+### Multimodal
 
 Multimodal data uses the format above; the only change is that a message's `content` goes from a string to a list of OpenAI content parts. Text uses `{"type": "text", "text": ...}`; images, videos and audio use `{"type": "image_url", "image_url": {"url": ...}}`, `video_url` and `audio_url` respectively, where `url` is a local path or a URL. Absolute paths are recommended. The position of the media inside `content` is where it is inserted into the conversation; at encoding time it is replaced with the model's media tokens. The model must support the corresponding modality.
 
@@ -284,7 +284,7 @@ The data format is the same as supervised fine-tuning; `messages` contains the f
 
 These are, in order, single-label, multi-label, single-regression and multi-regression tasks. For multi-label tasks `label` is a list of class indices; for multi-regression tasks `label` is a list of floats.
 
-Multimodal classification is also supported: write content parts in `messages` (images with `image_url`, videos with `video_url`, audio with `audio_url`; see [Multimodal](#-multimodal) for the syntax) and choose a multimodal model tagged `vision` / `video` / `audio` that supports `seq_cls`. Encoding takes the same media path as SFT, and media tokens enter the sequence before the classification head:
+Multimodal classification is also supported: write content parts in `messages` (images with `image_url`, videos with `video_url`, audio with `audio_url`; see [Multimodal](#multimodal) for the syntax) and choose a multimodal model tagged `vision` / `video` / `audio` that supports `seq_cls`. Encoding takes the same media path as SFT, and media tokens enter the sequence before the classification head:
 
 ```jsonl
 {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dining.jpg"}}, {"type": "text", "text": "这张图适合做餐厅广告吗？"}]}], "label": 1}
@@ -357,7 +357,7 @@ With the unified format, image scaling and coordinates are handled together by t
 - `tool_response` is equivalent to `tool`; the agent_template converts the format. No loss is computed on it during training, and it acts like a user message.
 - The data can also be prepared directly as `messages` containing only system, user and assistant messages; the agent_template's role is only to map `tools`, `tool_call` and `tool_response` automatically into this form. See [Agentic training](../algorithms/agentic.mdx) for more.
 
-## 🔁 Compatible common formats
+## Compatible common formats
 
 When the data is not in the standard format above, the format converter converts it automatically during preprocessing. The converter decides the format from column names only, then rewrites each row according to the shape of its content. Four converters are built in, listed from highest to lowest detection priority:
 

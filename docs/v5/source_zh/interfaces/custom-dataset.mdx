@@ -56,7 +56,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 - `role` 取值为 `system`，`user`，`assistant`，`tool_call`，`tool_response`，`tool`；`tool_response` 与 `tool` 等价。`content` 不能为 `null`。
 - 每条消息允许的键只有 `role`，`content`，`loss`，`loss_scale`，`reasoning_content`，其他键在预处理时被删除。
 - system 消息可选。数据中的 system 优先于命令行 `--system`，最后使用模板默认值。
-- 多模态媒体写在消息的 `content` 内，使用 OpenAI 的 content parts 形式，这是标准写法，见[多模态](#-多模态)。顶层 `images`/`videos`/`audios` 列配合 `<image>` 占位符是兼容写法，见下文[兼容常见格式](#-兼容常见格式)；同一行只能使用其中一种，两者同时出现会报错。
+- 多模态媒体写在消息的 `content` 内，使用 OpenAI 的 content parts 形式，这是标准写法，见[多模态](#多模态)。顶层 `images`/`videos`/`audios` 列配合 `<image>` 占位符是兼容写法，见下文[兼容常见格式](#兼容常见格式)；同一行只能使用其中一种，两者同时出现会报错。
 - 未识别的列不会被删除，会随样本透传给奖励函数，metric 等下游组件。
 - **消息顺序**：不要求 user/assistant 严格交替。开头可以连续写多条 system 消息，编码时按顺序合并成一条（空行分隔）；system 只能出现在开头，出现在中间会报错。一轮由若干条 user/tool 消息加一条 assistant 回复组成：连续多条 user 消息，tool 结果后紧跟 user 消息，都按官方模板各自渲染为一个对话轮，不合并。连续多条 assistant 消息视为同一条回复，内容拼接。末尾停在 user/tool 消息而没有回复时，按推理 prompt 渲染。
 
@@ -69,7 +69,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 {"messages": [{"role": "assistant", "content": "教练我要打篮球"}]}
 ```
 
-### 🏋️ 监督微调
+### 监督微调
 
 ```jsonl
 {"messages": [{"role": "system", "content": "你是一个有用无害的助手"}, {"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "明天天气晴朗"}]}
@@ -168,7 +168,7 @@ think 块是 assistant 回复的一部分，默认与正文一起参与损失计
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "channel": "math"}
 ```
 
-### 🖼️ 多模态
+### 多模态
 
 多模态数据沿用上述格式，只是消息的 `content` 从字符串变为 OpenAI 的 content parts 列表：文本用 `{"type": "text", "text": ...}`，图片，视频，音频分别用 `{"type": "image_url", "image_url": {"url": ...}}`，`video_url`，`audio_url`，`url` 为本地路径或 URL，推荐绝对路径。媒体在 `content` 中的位置就是它插入对话的位置，编码时替换为模型的媒体 token。模型必须支持相应模态。
 
@@ -284,7 +284,7 @@ class MyReward(RewardRule):
 
 依次为单标签，多标签，单回归和多回归任务；多标签 `label` 为类别索引列表，多回归 `label` 为浮点数列表。
 
-多模态分类同样支持：`messages` 里写 content parts（图片用 `image_url`，视频用 `video_url`，音频用 `audio_url`，写法见[多模态](#-多模态)），模型选带 `vision` / `video` / `audio` 标签且支持 `seq_cls` 的多模态模型。编码走与 SFT 相同的媒体路径，媒体 token 在分类头之前进入序列：
+多模态分类同样支持：`messages` 里写 content parts（图片用 `image_url`，视频用 `video_url`，音频用 `audio_url`，写法见[多模态](#多模态)），模型选带 `vision` / `video` / `audio` 标签且支持 `seq_cls` 的多模态模型。编码走与 SFT 相同的媒体路径，媒体 token 在分类头之前进入序列：
 
 ```jsonl
 {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dining.jpg"}}, {"type": "text", "text": "这张图适合做餐厅广告吗？"}]}], "label": 1}
@@ -357,7 +357,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 - `tool_response` 与 `tool` 等价，由 agent_template 转换格式；训练时不计算损失，作用等同于 user 消息。
 - 也可以直接把数据处理为只含 system，user，assistant 的 `messages`；agent_template 的作用只是把 `tools`，`tool_call`，`tool_response` 自动映射成这种形式。更多见 [Agentic 训练](../algorithms/agentic.mdx)。
 
-## 🔁 兼容常见格式
+## 兼容常见格式
 
 数据不是上述标准格式时，格式转换器会在预处理时自动转换。转换器只根据列名决定格式，再按每一行内容的形状改写，内置四种，按检测优先级从高到低：
 
