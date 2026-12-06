@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """token-in-token-out client for ``swift deploy``.
 
 ``swift deploy`` serves a twinkle-server on Ray Serve. Besides the OpenAI surface (``/v1/chat/completions``

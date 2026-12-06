@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Minimal OpenAI chat client for ``swift deploy``.
 
 ``serve_token_in_token_out.sh`` starts a twinkle-server that, besides the token-in-token-out sampler

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Mechanical legacy-field coverage for every non-SFT v5 CLI.
 
 Each entry pairs a legacy v4 ``*Arguments`` class with the exact Config classes the matching

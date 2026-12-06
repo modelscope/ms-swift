@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Minimal OpenAI chat client for ``swift deploy`` serving a merged LoRA checkpoint.
 
 ``examples/v5/deploy/lora/deploy.sh`` merges ONE LoRA adapter into its base weights and serves the result as a

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8c — reward-rule ground truth: format/cosine/repetition/overlong/accuracy/code (L1).
 
 Every rule is pinned with a hand-computed or hand-labelled oracle on minimal trajectory rows

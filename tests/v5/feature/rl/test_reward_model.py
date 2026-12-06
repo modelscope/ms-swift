@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8c — the scalar reward-model row protocol + the LLM-judge text kernels (L1).
 
 ``RewardModel.score`` is the seq_cls RM handle: it encodes message rows and forwards them through

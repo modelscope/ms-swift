@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Tests for swift-specific extensions retained after the twinkle-inheritance refactor.
 
 Model self-building (no nn.Module injection) is satisfied by inheriting twinkle's Model

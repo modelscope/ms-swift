@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """RL recipe unit tests (cheap tier).
 
 Pure-function / pure-Python coverage that runs in the normal suite without Ray, vLLM or GPUs:

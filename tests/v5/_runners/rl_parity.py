@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone entry that runs ONE offline-preference RLHF side and writes its per-step loss trajectory.
 
 Launched by ``test_parity_legacy.py`` as TWO separate plain-python subprocesses -- one per side (legacy

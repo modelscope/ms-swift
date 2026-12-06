@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Contracts shared by the native template refactor and the new v5 consumers."""
 
 from types import SimpleNamespace

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S18a/b — twinkle.template.contract encoding + output kernel ground truth (L1).
 
 The encoding kernels' literal contracts (SHIFTED_FIELDS mapping, shift/unshift round-trip identity,

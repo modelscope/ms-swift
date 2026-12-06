@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """The lr SCHEDULE dev builds must match legacy megatron's bit-for-bit, over a full run.
 
 Why this is a fast (CPU-only) test even though it gates a training behaviour: the lr curve is a pure

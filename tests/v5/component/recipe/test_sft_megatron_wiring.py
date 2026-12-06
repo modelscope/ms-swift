@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect124: the three task_forward SFT recipes thread the Megatron Configs through to assembly
 and the loop (they used to pin None, so --backend megatron could never reach the worker build).
 

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Multi-Token Prediction: joint training, and the three places it used to silently do nothing.
 
 Why this exists. Before this feature, setting ``mtp_num_layers`` on an RL/twinkle run produced MTP

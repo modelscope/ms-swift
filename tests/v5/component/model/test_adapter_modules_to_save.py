@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Guards for the seq_cls / reranker classification head landing in LoRA's modules_to_save.
 
 LoRA only trains and persists ``target_modules``; a seq_cls/reranker run builds a fresh

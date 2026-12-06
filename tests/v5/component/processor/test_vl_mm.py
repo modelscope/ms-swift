@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Multimodal (VL) encode + collate regression tests.
 
 Scope: multimodal is a sample->batch data-format concern. The dev Template (TRAIN) must produce

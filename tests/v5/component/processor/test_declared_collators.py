@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Dev family media hooks preserve legacy tensor batching without importing legacy at runtime."""
 
 import copy

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """P8 / H10(e): the config-time refusal of a served frozen (adapter-less) scalar reward model.
 
 The runtime crash (V3, live RM-only twinkle-server): RewardSpec.kind='scalar' + mode=remote +

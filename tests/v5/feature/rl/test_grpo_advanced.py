@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8a — GRPO advanced importance-sampling kernels (L1).
 
 Two IS surfaces on the twinkle GRPOLoss the dev config drives:

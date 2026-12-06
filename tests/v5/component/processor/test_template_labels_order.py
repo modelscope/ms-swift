@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 import ast
 from collections import Counter
 from pathlib import Path

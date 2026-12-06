@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Reward client for ``swift deploy`` serving a reward model.
 
 A reward model scores a whole conversation with a single scalar. It rides the same classify pooling path as

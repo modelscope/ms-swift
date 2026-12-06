@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Dev-native template registry, family implementations and the single Template class they extend.
 
 Public surface:

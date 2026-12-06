@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8b — dev reward protocol seams: resolution, delegation, privileged views, channels (L1).
 
 dev2's reward layer keeps only its own seams here: ``get_reward_funcs`` / ``is_registered_reward``

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S18d/f — template registry + agent-template map structural contracts (L1).
 
 ``register_template`` singleton semantics (dup raises, exist_ok re-declares), the agent-template

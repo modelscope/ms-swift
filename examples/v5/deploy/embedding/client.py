@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Minimal OpenAI embeddings client for ``swift deploy`` serving a pooling model.
 
 ``examples/v5/deploy/embedding/deploy.sh`` serves an embedding checkpoint behind the standard OpenAI

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """UnslothModel: load and LoRA-wrap a model through unsloth, then train it on twinkle's loop.
 
 unsloth owns exactly two things a plain ``TransformersModel`` does differently:

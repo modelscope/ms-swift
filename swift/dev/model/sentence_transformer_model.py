@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 from __future__ import annotations
 import os
 from typing import Any, Dict, List, Optional, Union

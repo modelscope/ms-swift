@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 # Custom model family + custom chat template, registered as a plugin and loaded with --external_plugins.
 #
 # Importing this file (via --external_plugins, before anything is built) runs registration side effects.

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone torchrun entry: run ONE backend on a dense.sh-shaped Megatron LoRA config and dump
 its per-step loss AND learning-rate trajectory.
 

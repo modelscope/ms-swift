@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """0f5b45088 (the PPO critic's own DeviceGroup): a spec-less auxiliary must build with a SINGLE-RANK
 mesh, because that is how initialize_rl_devices plans it (`mesh.world_size if mesh else 1`).
 auxiliary_mesh used to return None for a spec-less group, _apply_ray_placement then synthesized the

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect499: RL teardown must not mask the original training exception.
 
 Contract updated for eeedc364c ("ray-boundary plan batch"): GRPO's private

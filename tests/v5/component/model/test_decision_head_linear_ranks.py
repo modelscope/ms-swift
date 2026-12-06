@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Rank guard for the Clef head's legacy per-record scoring path.
 
 DeepSpeed ZeRO-3 replaces ``torch.nn.functional.linear`` with its ``memory_efficient_linear``

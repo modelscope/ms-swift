@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Fast tests for the dev training tracker lifecycle."""
 from __future__ import annotations
 import json

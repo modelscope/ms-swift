@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Ulysses sequence parallelism (TemplateConfig.sequence_parallel_size) on the HF backend.
 
 Why these guards exist. The knob was accepted by the config and forwarded to the template

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone entry that runs ONE dev transformers-backend SFT shape under sequence parallelism.
 
 Launched by feature/sft/test_e2e.py::test_run_sft_hf_sp_matches_single twice over the SAME samples:

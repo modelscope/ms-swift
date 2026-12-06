@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Guards of ``swift.dev.config.validate`` that had no direct unit test (review Q04-1, P07).
 
 Each case pins one refusal and its message; the docstrings state the reverse control: remove the

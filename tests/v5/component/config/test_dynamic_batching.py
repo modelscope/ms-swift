@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """GRPO dynamic batching keeps its settings in TrainConfig and refuses unconnected paths."""
 
 import pytest

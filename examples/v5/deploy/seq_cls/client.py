@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Classify client for ``swift deploy`` serving a text classifier (seq_cls).
 
 The single-text sibling of ``examples/v5/deploy/reranker/client.py``: it drives the same sampler

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S18g — loss_scale strategy semantics: base strategies, overrides, family splits (L1).
 
 The loss_scale subsystem decides which rendered parts contribute to the loss. The BASE strategies

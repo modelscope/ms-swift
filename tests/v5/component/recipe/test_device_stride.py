@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect80 (5feb7e9eb) / 13-D-1: the device plan's nproc_per_node is the per-node device stride, not the
 global rank span, and it is read from the Ray CLUSTER (ResourceManager.infer_nproc_per_node), not from
 the driver's local device_count. ResourceManager maps rank->(node,device) via rank//stride /

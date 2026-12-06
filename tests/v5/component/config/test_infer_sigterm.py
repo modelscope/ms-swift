@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect49: interrupted infer must exit and release the GPU, never hang on interpreter shutdown.
 
 PLAN (case | input | expected | kills):

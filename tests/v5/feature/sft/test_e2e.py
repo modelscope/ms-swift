@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """End-to-end SFT happy-path integration test (the last piece of "minimal refactor works").
 
 Unlike the component-level bit tests (configure_loss / resume trajectory / GA equivalence),

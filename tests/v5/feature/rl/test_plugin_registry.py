@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8c — the plugin registry: kind declaration, singletons, external sources (L1).
 
 Two builtin kinds exist now -- ``reward`` (base RewardRule, 9 entries) and ``prm_scorer`` (base

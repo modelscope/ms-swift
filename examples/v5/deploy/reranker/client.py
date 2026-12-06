@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Classify client for ``swift deploy`` serving a cross-encoder reranker.
 
 ``examples/v5/deploy/reranker/deploy.sh`` serves bge-reranker-base with ``--task_type reranker``. A reranker

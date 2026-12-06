@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Rollout-side spec-decode acceptance: the per-replica counters an RL step folds into ratios.
 
 The sampler returns counts, not rates, so the aggregation has to sum the counts first and divide

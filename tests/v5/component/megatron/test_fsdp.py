@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Megatron-FSDP: the wrapper twinkle used to ignore, and the three things that must agree with it.
 
 Why this exists. megatron ships two sharded data-parallel implementations, and Megatron-FSDP is

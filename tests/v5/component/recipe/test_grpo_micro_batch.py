@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """GRPO submits optimizer batches; Twinkle owns their micro-batches.
 
 7ba131edd folded grpo/ppo/real into swift.dev.recipe.policy.run_policy; the GRPO replay contract

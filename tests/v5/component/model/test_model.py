@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Unit tests for swift.dev.model after the twinkle-inheritance refactor.
 
 The dev Model classes now inherit twinkle's concrete Model implementations

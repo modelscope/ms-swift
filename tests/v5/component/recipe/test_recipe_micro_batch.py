@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Exercise update submission through the real recipe entry points and shared epoch loop."""
 
 from importlib import import_module

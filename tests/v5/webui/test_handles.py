@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Forward payloads never materialise in the session: lanes are selected by NAME off the handle.
 
 The ray driver holds no logps / logits: a ``model_forward`` hands on a LaneRef (the handle plus

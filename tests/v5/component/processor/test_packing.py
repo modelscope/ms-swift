@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Packing must survive the WHOLE InputProcessor pipeline, not just the dataset split.
 
 Why this file exists: packing is a three-stage relay -- PackingDataset decides which samples share

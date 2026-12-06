@@ -1,4 +1,5 @@
-# Copyright (c) Modelscope Contributors. All rights reserved.
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S4 additions -- the plan's newly-derived rows the v5-port files do not cover.
 
 Covers: S4-01 registry reachability, S4-02 arch ambiguity, S4-04 reward family, S4-05 embedding

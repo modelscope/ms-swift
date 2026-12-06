@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Build a public dev Template from the dev-native family registry."""
 
 from __future__ import annotations

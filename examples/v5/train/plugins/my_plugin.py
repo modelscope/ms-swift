@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 # A custom training callback plugin, loaded with --external_plugins and selected with --callbacks.
 #
 # The `callback` extension point (swift.dev.callback) fires at transformers-Trainer-equivalent points

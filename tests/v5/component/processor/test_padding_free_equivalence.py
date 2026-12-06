@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """padding_free must be a LAYOUT change only: the supervised tokens cannot move.
 
 Why this file exists: ``test_packing.py`` pins the packed layout (0-reset position_ids,

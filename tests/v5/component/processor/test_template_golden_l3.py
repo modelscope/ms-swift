@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """L3 bridge parity: the incremental render is what the shipped jinja renders, or its own refusal.
 
 The full render of a conversation is pinned to the checkpoint's chat template by the parity matrix.

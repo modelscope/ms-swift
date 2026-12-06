@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Unified name resolution: swift-style config names -> twinkle constructibles.
 
 Single entry point ``resolve(category, swift_name)`` so the scattered name mappings

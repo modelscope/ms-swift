@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Fast entry-point smoke tests for every public v5 command."""
 from __future__ import annotations
 import importlib

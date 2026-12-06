@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect40①: evaluation observations must persist under stage='evaluation', never 'train'.
 
 PLAN (case | input | expected | kills):

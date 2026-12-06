@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """End-to-end SFT training for the non-causal-lm task_types.
 
 ``test_e2e.py`` covers ``causal_lm`` (transformers + Megatron, dp/sp sharding, GA, resume). This file

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """CPU regressions for online RL precision and prompt ordering (no model download)."""
 import unittest
 from contextlib import ExitStack

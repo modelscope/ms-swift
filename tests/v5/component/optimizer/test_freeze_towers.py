@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """freeze_llm / freeze_vit / freeze_aligner must be consumed by the FULL-parameter path too.
 
 Ruling IDE_RULINGS_1206 §6: under ``--tuner full`` the freeze_* knobs were silently inert --

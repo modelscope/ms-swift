@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Offline builder regressions: real family rendering and HF models built from config on meta.
 
 No checkpoint, tokenizer download, legacy registry, or mock model factory is needed.

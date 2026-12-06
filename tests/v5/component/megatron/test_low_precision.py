@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """FP4/FP8 low-precision training: the renames, and the ways they silently train nothing.
 
 Why this exists. Megatron describes quantized parameters on two config objects it never

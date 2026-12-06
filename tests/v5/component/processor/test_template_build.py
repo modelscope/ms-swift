@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """The builder resolves a dev-native family and exposes it through the stable dev Template API."""
 
 import copy

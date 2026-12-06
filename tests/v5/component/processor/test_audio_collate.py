@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Guards for twinkle's two mutually-exclusive audio ``input_features`` collate contracts.
 
 Both audio families put their features in a field named ``input_features``; they are told apart by the

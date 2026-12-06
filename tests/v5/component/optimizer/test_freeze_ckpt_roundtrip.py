@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """freeze_llm / freeze_vit / freeze_aligner survive the full->None fold AND a checkpoint roundtrip.
 
 REVIEW-FIX-1206 U1 (items 8/14 of CODE_REVIEW_FINAL_1206). Two contracts, CPU-only:

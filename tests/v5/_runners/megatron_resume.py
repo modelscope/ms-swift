@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone torchrun entry: one phase of the Megatron mode='local' save/resume closed-loop test.
 
 Launched by test_run_sft_e2e.py::test_run_sft_megatron_local_save_resume as SEPARATE torchrun

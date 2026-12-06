@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8b — GRPO recipe seams: multi-turn token splice + CHORD feature loading (L1).
 
 Two seams between the policy recipe and the reward/template layers:

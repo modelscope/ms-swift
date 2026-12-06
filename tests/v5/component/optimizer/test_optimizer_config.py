@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Guards for the TrainConfig -> optimizer/scheduler forwarding, especially the Megatron branch.
 
 The Megatron path fails in a specific, quiet way: Megatron reads weight decay and grad clipping

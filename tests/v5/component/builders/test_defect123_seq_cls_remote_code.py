@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """defect123 — seq_cls model-class resolution for remote-code reward checkpoints.
 
 A process/sequence reward model loaded through remote code (Qwen2.5-Math-PRM, internlm2-reward)

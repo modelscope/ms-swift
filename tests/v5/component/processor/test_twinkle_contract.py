@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """dev's side of the twinkle contract: the consumers dev relies on, plus the template shape it supplies.
 
 Two directions, one file, because they only make sense together:

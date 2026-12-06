@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """RL iteration accounting: actual batches, physical resources, durable records."""
 
 import importlib

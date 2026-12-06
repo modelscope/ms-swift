@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Processor protocol helpers for dev-native templates."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """What a model family can train as: the registry alone answers, and it answers completely.
 
 ``family_task_type`` names the head a family pins (``seq_cls`` for a reward family), ``family_task_types``

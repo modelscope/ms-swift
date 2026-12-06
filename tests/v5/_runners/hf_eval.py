@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone entry that runs ONE dev transformers-backend SFT with a validation-loss eval under torchrun.
 
 Launched by ``test_eval_sampler.py::test_val_loss_eval_under_torchrun`` under ``torchrun

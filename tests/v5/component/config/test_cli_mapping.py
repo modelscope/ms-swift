@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Fast tests for dev CLI self-parsing (argv -> atomic Configs)."""
 from __future__ import annotations
 import dataclasses

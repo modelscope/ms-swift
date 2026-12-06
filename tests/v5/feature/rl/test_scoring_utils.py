@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8a — device-group planning + the reward-weighting/scoring pure functions (L1).
 
 ``plan_device_groups`` is the placement truth source (colocate overlays the sampler on the trainer's

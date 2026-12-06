@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """attn_impl must select a real Megatron attention kernel, as an enum, defaulting to legacy's flash.
 
 Why this exists. Nothing in dev used to set TransformerConfig.attention_backend on the mcore-bridge

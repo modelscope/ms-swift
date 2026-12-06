@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Regression test: refactored SFT loss == legacy HF shifted CE (step-1, exact in fp32).
 
 Freezes the alignment result. Uses step-1 loss on a fixed batch (no optimizer

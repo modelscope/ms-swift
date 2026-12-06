@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """End-to-end SFT tests: the dev happy path and a legacy-vs-dev comparison.
 
 Two things the component-level alignment tests do NOT cover:

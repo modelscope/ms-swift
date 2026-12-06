@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Minimal OpenAI chat client for ``swift deploy`` on the SGLang engine.
 
 The client is engine-agnostic: examples/v5/deploy/sglang/deploy.sh serves the same twinkle-server gateway as the

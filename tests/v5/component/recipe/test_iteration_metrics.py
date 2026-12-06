@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Recipe boundaries feed the existing metric/reporting components.
 
 The lifecycle helpers are razor-thin: timing is the twinkle dispatch layer's driver-side

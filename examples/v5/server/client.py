@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 # v5 server client: multi-LoRA fine-tuning + sampling against a running twinkle-server.
 #
 # This is the client half of the server/ pair. It attaches SEVERAL named LoRA adapters to

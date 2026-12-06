@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone torchrun entry that runs ONE Megatron SFT backend and writes its loss trajectory.
 
 Launched by test_run_sft_e2e.py::test_run_sft_megatron_vs_legacy_loss as two SEPARATE torchrun

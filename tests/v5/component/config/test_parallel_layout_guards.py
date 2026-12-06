@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Config-time gates for parallel layouts that used to pass validation and fail mid-run.
 
 PLAN (case | input | expected | failure it kills):

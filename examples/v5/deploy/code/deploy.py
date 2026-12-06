@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 import ray  # noqa: E402
 from twinkle_server import launch_server  # noqa: E402
 

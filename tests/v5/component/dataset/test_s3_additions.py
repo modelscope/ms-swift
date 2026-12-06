@@ -1,4 +1,5 @@
-# Copyright (c) Modelscope Contributors. All rights reserved.
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S3 additions -- the plan's newly-derived rows the v5-port files do not cover.
 
 Covers: S3-13 import_cls lazy spec, S3-25 SwiftDataset bounds, S3-35 idempotent conversion,

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """torchrun entry for test_hf_sp_config.py::test_hf_sp_mesh_and_validate_over_gloo.
 
 Runs on CPU under ``torchrun --nproc_per_node=2`` with a gloo process group (no accelerator):

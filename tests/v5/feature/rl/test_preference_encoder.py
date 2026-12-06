@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """S8a — the preference-batch encoder: interleaving, prefix stripping, fail-loudly (L1).
 
 ``PreferenceBatchEncoder.__call__`` turns raw preference rows into ``forward_backward`` args. The

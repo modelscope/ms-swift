@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Guards for the full-parameter freeze / trainable wiring (freeze_parameters + trainable_parameters).
 
 Three seams are covered, each without loading weights or touching a GPU:

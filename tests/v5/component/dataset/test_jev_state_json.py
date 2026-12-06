@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """v5 reads an Open-Jev record whose state arrives as ``state_json``.
 
 The published corpus encodes the state as a JSON string; JEV renders it verbatim (compact JSON for a

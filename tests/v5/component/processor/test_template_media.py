@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Real-tensor regressions for native MiniCPM media and optional token-type sequences."""
 
 import copy

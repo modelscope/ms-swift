@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Real native encoders for split rows and explicit per-call intent; no model downloads."""
 
 import copy

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Standalone entry that runs ONE dev transformers-backend SFT shape and reports what it measured.
 
 Launched by test_run_sft_e2e.py::test_run_sft_hf_dp_loss_is_globally_token_weighted twice over the

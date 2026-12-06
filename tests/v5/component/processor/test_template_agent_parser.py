@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Every agent template parses back the tool calls it renders (CR F3): the parser is chosen by the agent
 template's name, never guessed from the response text."""
 
