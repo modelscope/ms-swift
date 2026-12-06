@@ -23,11 +23,30 @@ class TestStructuredMediaUrls(unittest.TestCase):
 
     def test_valid_urls_preserve_order(self):
         inputs = self._inputs([
-            {'type': 'image_url', 'image_url': {'url': 'first.png'}},
-            {'type': 'text', 'text': 'compare'},
-            {'type': 'image_url', 'image_url': 'second.png'},
-            {'type': 'video_url', 'video_url': 'clip.mp4'},
-            {'type': 'audio_url', 'audio_url': {'url': 'speech.wav'}},
+            {
+                'type': 'image_url',
+                'image_url': {
+                    'url': 'first.png'
+                }
+            },
+            {
+                'type': 'text',
+                'text': 'compare'
+            },
+            {
+                'type': 'image_url',
+                'image_url': 'second.png'
+            },
+            {
+                'type': 'video_url',
+                'video_url': 'clip.mp4'
+            },
+            {
+                'type': 'audio_url',
+                'audio_url': {
+                    'url': 'speech.wav'
+                }
+            },
         ])
         self.assertEqual(inputs.messages[0]['content'], '<image>compare<image><video><audio>')
         self.assertEqual(inputs.images, ['first.png', 'second.png'])
@@ -36,8 +55,7 @@ class TestStructuredMediaUrls(unittest.TestCase):
 
     def test_invalid_block_does_not_shift_following_image(self):
         with self.assertRaisesRegex(ValueError, 'image_url requires a non-empty'):
-            self._inputs([{'type': 'image_url', 'image_url': ''},
-                          {'type': 'image_url', 'image_url': 'second.png'}])
+            self._inputs([{'type': 'image_url', 'image_url': ''}, {'type': 'image_url', 'image_url': 'second.png'}])
 
     def test_plain_text_and_native_media_unchanged(self):
         inputs = self._inputs('Explain the literal <image> tag.')

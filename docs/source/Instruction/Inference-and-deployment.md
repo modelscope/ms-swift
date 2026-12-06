@@ -149,6 +149,8 @@ print(f'response0: {resp_list[0].choices[0].message.content}')
 print(f'response1: {resp_list[1].choices[0].message.content}')
 ```
 
+在 Python `InferRequest` 的结构化内容中，`image_url`、`video_url` 和 `audio_url` 需要非空字符串，或包含非空 `url` 字符串的对象。原生媒体字段和顶层媒体列表仍支持原有用法。
+
 多模态模型：
 ```python
 import os

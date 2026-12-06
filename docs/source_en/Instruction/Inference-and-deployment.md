@@ -145,6 +145,8 @@ print(f'response0: {resp_list[0].choices[0].message.content}')
 print(f'response1: {resp_list[1].choices[0].message.content}')
 ```
 
+In structured Python `InferRequest` content, `image_url`, `video_url`, and `audio_url` require a non-empty string or an object containing a non-empty `url` string. Native media blocks and top-level media lists retain their existing behavior.
+
 **Multimodal Model:**
 
 ```python
