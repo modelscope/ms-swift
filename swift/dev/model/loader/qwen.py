@@ -1,16 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the Qwen families that need more than the plain transformers path.
-
-Ported from ``swift/model/models/qwen.py`` against the ``ModelLoader`` seams in ``.base``.
-Every ``PORT`` comment marks a place where the current seams did not fit; they are collected
-in one list at the bottom of this file rather than being silently worked around.
-
-A *template variant* -- a checkpoint that loads exactly like its parent but speaks a different chat
-format (QVQ, MiMo-VL, gme, OvisOCR2) -- is its own thin subclass, not a nested ``ModelGroup``. It
-declares ``model_type`` + ``template`` + ``models`` and, crucially, leaves ``architectures`` empty:
-reverse-lookup from a HuggingFace class name must land on the one base family, never on a variant,
-so variants are reachable only by id match or an explicit ``--model_type``.
-"""
+"""Template variants keep ``architectures`` empty: reverse-lookup must land on the base family."""
 
 from __future__ import annotations
 import importlib.metadata
@@ -74,13 +63,10 @@ class Qwen2VLLoader(ModelLoader):
         ("OpenDataLab/MinerU2.5-Pro-2604-1.2B", "opendatalab/MinerU2.5-Pro-2604-1.2B"),
     ]
 
-    # PORT-3: `is_moe` was `getattr(self, 'is_moe', False)` in legacy -- the author wanted a
-    # declaration but had nowhere to put it, so it was read defensively off the instance.
     is_moe = False
-    # PORT-4: the patch_size a *third-party library* must be configured with. Not config, not
-    # processor, not model -- there is no seam for "configure the outside world".
+    # The patch_size the third-party qwen_vl_utils must be configured with.
     image_patch_size = 14
-    # PORT-5: env defaults that only exist to steer qwen_vl_utils. Qwen3VLEmb/Reranker set three.
+    # Env defaults steering qwen_vl_utils.
     env_defaults: Dict[str, str] = {}
 
     @property
@@ -92,13 +78,7 @@ class Qwen2VLLoader(ModelLoader):
         )
 
     def setup_environment(self) -> None:
-        """PORT-6: a fourth seam the design is missing.
-
-        Legacy called this ``_check_qwen_vl_utils`` and four classes in the chain override it.
-        It must run *before* the processor is built, does version gating, sets env defaults and
-        reaches into ``qwen_vl_utils.vision_process`` module globals. It is neither a ``build``
-        nor a ``process`` of config/tokenizer/model.
-        """
+        """Run before the processor is built: version gating, env defaults, qwen_vl_utils globals."""
         for key, value in self.env_defaults.items():
             os.environ.setdefault(key, value)
         try:
@@ -116,10 +96,8 @@ class Qwen2VLLoader(ModelLoader):
     def _compat_qwen_vl_utils(image_patch_size: int) -> None:
         """Translate the pixel-count env vars into the token-count ones qwen_vl_utils>=0.0.14 reads.
 
-        The library switched its knobs from pixels to visual tokens; users (and every example
-        script) still export ``MAX_PIXELS``. One visual token covers
-        ``(patch_size * spatial_merge_size)**2`` pixels, so the conversion is a plain divide. An
-        already-set token var always wins -- the pixel var is only a fallback.
+        One visual token covers ``(patch_size * spatial_merge_size)**2`` pixels. An already-set
+        token var always wins; the pixel var is only a fallback.
         """
         spatial_merge_size = int(os.getenv("SPATIAL_MERGE_SIZE", "2"))
         image_factor = image_patch_size * spatial_merge_size
@@ -135,9 +113,8 @@ class Qwen2VLLoader(ModelLoader):
                 os.environ[target_var] = str(int(value) // image_factor**2)
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
-        # PORT-6 fallout: with no dedicated seam, the environment setup has to be smuggled into
-        # the front of build_processor, where a subclass that overrides build_processor without
-        # calling super() silently loses it -- exactly the failure mode we set out to remove.
+        # Environment setup must run before the processor build; a subclass overriding
+        # build_processor without calling super() loses it.
         self.setup_environment()
         return super().build_processor(model_dir, config, **kwargs)
 
@@ -181,7 +158,7 @@ class Qwen2GmeLoader(Qwen2VLLoader):
 
 @register_model
 class Qwen2_5VLLoader(Qwen2VLLoader):
-    """Only the model class differs from Qwen2-VL -- one declaration, no method left."""
+    """Qwen2.5-VL: only the model class differs from Qwen2-VL."""
 
     model_type = "qwen2_5_vl"
     model_cls = "transformers:Qwen2_5_VLForConditionalGeneration"
@@ -218,9 +195,8 @@ class Qwen3VLLoader(Qwen2VLLoader):
     template = "qwen3_vl"
     requires = ["transformers>=4.57", "qwen_vl_utils>=0.0.14", "decord"]
     image_patch_size = 16
-    # PORT-7: Qwen3-VL requires qwen_vl_utils>=0.0.14 unconditionally, while Qwen2-VL tolerates
-    # <0.0.12. A declared `requires` cannot express "and therefore skip the version fork", so
-    # the fork stays imperative below.
+    # Qwen3-VL requires qwen_vl_utils>=0.0.14 unconditionally (Qwen2-VL tolerates <0.0.12), so the
+    # version fork stays imperative in setup_environment.
     min_qwen_vl_utils = "0.0.14"
     models = [
         "Qwen/Qwen3-VL-2B-Instruct",
@@ -305,9 +281,8 @@ class Qwen3_5Loader(Qwen3VLLoader):
     architectures = ["Qwen3_5ForConditionalGeneration"]
     template = "qwen3_5"
     requires = ["transformers>=5.0.0.dev", "qwen_vl_utils>=0.0.14", "decord"]
-    # The default SDPA path resolves to a cuDNN kernel whose bf16 backward NaNs on this family
-    # (5b698580f); the examples pin flash_attention_2. Declared here so the MoE / 3.8 subclasses,
-    # which share the attention stack, inherit it.
+    # The default SDPA path resolves to a cuDNN kernel whose bf16 backward NaNs on this family;
+    # use flash_attention_2. MoE / 3.8 subclasses share the attention stack and inherit this.
     unsupported_attn_dtypes = (("sdpa", "bfloat16"), ("sdpa", None))
     models = [
         "Qwen/Qwen3.5-0.8B",
@@ -326,11 +301,8 @@ class Qwen3_5Loader(Qwen3VLLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # PORT-9: qwen3_5 uses the qwen2_vl partition, not qwen3_vl, even though the loader inherits
-        # from Qwen3VLLoader. This is also what makes the keep-alive correct for free: the base
-        # `process_model` hooks exactly `model_arch.aligner`, which here is the single merger with no
-        # deepstack -- so qwen3_5 skips deepstack zeroing without any process_model override (the old
-        # PORT-10 "reach past super to skip it" hack is gone).
+        # qwen3_5 uses the qwen2_vl partition (single merger, no deepstack), not qwen3_vl, even
+        # though the loader inherits from Qwen3VLLoader.
         return Qwen2VLLoader.model_arch.fget(self)
 
 
@@ -494,15 +466,14 @@ class Qwen4MoeLoader(Qwen4ExpLoader):
 
 @register_model
 class Qwen3VLEmbLoader(Qwen3VLLoader):
-    """Embedding variant: the entire legacy subclass was three env defaults."""
+    """Qwen3-VL embedding variant."""
 
     model_type = "qwen3_vl_emb"
     template = "qwen3_vl_emb"
     task_type = "embedding"
     tags = ["vision", "video", "embedding"]
-    # Unlike the template variants above, embedding is a different *task*: falling through to
-    # `qwen3_vl` (generation) would be wrong, so we keep the architecture declared. Reverse-lookup
-    # then returns qwen3_vl / qwen3_vl_emb / qwen3_vl_reranker together and the caller must pick.
+    # Embedding is a different task, so the architecture stays declared; reverse-lookup returns
+    # qwen3_vl / qwen3_vl_emb / qwen3_vl_reranker together and the caller must pick.
     architectures = ["Qwen3VLForConditionalGeneration"]
     mcore_model_type = "qwen3_vl"
     env_defaults = {"IMAGE_MAX_TOKEN_NUM": "1800", "FPS": "1", "FPS_MAX_FRAMES": "64"}
@@ -523,9 +494,8 @@ class Qwen3VLRerankerLoader(Qwen3VLLoader):
 
 @register_model
 class Qwen2AudioLoader(ModelLoader):
-    """Qwen2-Audio: a plain ``Qwen2AudioForConditionalGeneration`` + an audio ``model_arch``. Legacy
-    pins ``transformers<4.49`` (an upstream regression window); ported faithfully, so the family is
-    flagged on dev's transformers 5.5 even though the class is present in-tree."""
+    """Qwen2-Audio. The ``transformers<4.49`` ceiling guards an upstream regression window; the
+    family is flagged on newer transformers even though the class is present in-tree."""
 
     model_type = "qwen2_audio"
     model_cls = "transformers:Qwen2AudioForConditionalGeneration"
@@ -541,7 +511,7 @@ class Qwen2AudioLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.qwen2_audio` (not version-gated); bare top-level parts.
+        # Bare top-level parts.
         return ModelArch(
             language_model="language_model",
             aligner="multi_modal_projector",
@@ -549,23 +519,18 @@ class Qwen2AudioLoader(ModelLoader):
         )
 
 
-# --------------------------------------------------------------------------------------------------
-# AIDC-AI Ovis family (remote-code ``Ovis`` / ``Ovis2_5``). Unrelated to ``OvisOcr2Loader`` above,
-# which is a Qwen3.5 template variant that merely shares the "ovis" brand.
-# --------------------------------------------------------------------------------------------------
+# AIDC-AI Ovis family (remote-code ``Ovis`` / ``Ovis2_5``); unrelated to ``OvisOcr2Loader`` above,
+# which is a Qwen3.5 template variant sharing the "ovis" brand.
 @register_model
 class OvisLoader(ModelLoader):
-    """Ovis1.6 / Ovis2: a thin wrapper whose real LLM is ``model.llm``, so top-level calls are
-    delegated there (``delegate_to_submodel``). Legacy also cloned the embedding output and forced
-    the vit's input embeddings -- both obsolete per PATCH_INVENTORY, dropped. The remaining seams are
-    real: the visual tokenizer / VTE must match the model dtype, and Ovis's static KV cache is
-    disabled. Legacy's ``attn_impl_keys=['llm_attn_implementation']`` (Ovis routes attn_implementation
-    to the inner LLM via a custom config key) is a known difference not wired here -- attn_impl
-    threading through ``build_model`` is itself not yet on the live path."""
+    """Ovis1.6 / Ovis2: a thin wrapper whose real LLM is ``model.llm``; top-level calls are delegated
+    there. The visual tokenizer / VTE must match the model dtype, and Ovis's static KV cache is
+    disabled. Ovis routes attn_implementation to the inner LLM via ``llm_attn_implementation``;
+    that routing is not wired here."""
 
     model_type = "ovis1_6"
     model_cls = "transformers:AutoModelForCausalLM"
-    processor_cls = "transformers:AutoTokenizer"  # legacy forced AutoTokenizer, not AutoProcessor
+    processor_cls = "transformers:AutoTokenizer"  # AutoTokenizer, not AutoProcessor
     trust_remote_code = True
     architectures = ["Ovis"]
     template = "ovis1_6"
@@ -649,18 +614,8 @@ class Ovis2_5Loader(ModelLoader):
         return model
 
 
-# ============================ Qwen text families ============================
-# Ported from the text `register_model` blocks of ``swift/model/models/qwen.py``. Legacy lumped many
-# chat formats under a few model_types (``qwen2``/``qwen3``/...), one template per ModelGroup. dev is
-# one-template-per-loader: each template becomes its own model_type -- a per-architecture base (the
-# reverse-lookup owner, ``architectures`` declared) plus ``architectures=[]`` template-variant
-# subclasses that load identically (same pattern as llama.py). Text models keep the default empty
-# ``ModelArch``. The ``qwen3_thinking``/``qwen3_nothinking``/``qwen3_coder`` templates recur across the
-# dense/moe/next architectures; since model_type must be unique, the dense Qwen3 owns the bare names
-# and the moe/next variants are family-qualified (``qwen3_moe_*`` / ``qwen3_next_*``).
-# Deferred (routed to a future deepseek.py, as llama.py did): the ``deepseek_r1`` distill groups
-# (DeepSeek-R1-Distill-Qwen / DeepSeek-R1-0528-Qwen3) -- Qwen arch but DeepSeek-branded, they
-# reverse-lookup to the qwen2/qwen3 base (known accepted fall-through).
+# Qwen text families: per-architecture bases own reverse-lookup; template variants keep
+# architectures=[] (dense Qwen3 owns the bare template names; moe/next variants are family-qualified).
 
 
 @register_model
@@ -1020,17 +975,10 @@ class Qwen3NextCoderLoader(Qwen3NextLoader):
 
 @register_model
 class Qwen3EmbLoader(Qwen3Loader):
-    """Qwen3-Embedding: a plain ``Qwen3ForCausalLM`` checkpoint (legacy declared no loader at all),
-    distinguished only by its template and its mcore counterpart.
+    """Qwen3-Embedding: a plain ``Qwen3ForCausalLM`` checkpoint pinned to the embedding task.
 
-    Unlike the ``qwen3_thinking``/``qwen3_nothinking`` template variants above, embedding is a different
-    *task*, so the architecture stays declared (falling through to ``qwen3`` generation would be wrong);
-    reverse-lookup then returns qwen3 / qwen3_emb / qwen3_reranker together and the caller picks by id.
-    Same call as ``Qwen3VLEmbLoader``. ``task_type`` is pinned to ``embedding``: the checkpoint only
-    ever serves that head (legacy left it to ``--task_type``, which defaulted a bare load to the
-    causal_lm head and misreported the family in catalogs). Legacy's ``additional_saved_files``
-    (``config_sentence_transformers.json`` / ``1_Pooling`` / ``modules.json``) is an export-time
-    concern that dev's loader does not model, so it is dropped here.
+    Embedding is a different task, so the architecture stays declared; reverse-lookup returns
+    qwen3 / qwen3_emb / qwen3_reranker together and the caller picks by id.
     """
 
     model_type = "qwen3_emb"
@@ -1044,8 +992,8 @@ class Qwen3EmbLoader(Qwen3Loader):
 
 @register_model
 class Qwen3RerankerLoader(Qwen3Loader):
-    """Qwen3-Reranker: like ``Qwen3EmbLoader``, a bare ``Qwen3ForCausalLM`` + its own template. The
-    mcore counterpart is plain ``gpt`` (legacy), since reranking rides the generic backbone."""
+    """Qwen3-Reranker: like ``Qwen3EmbLoader``, a bare ``Qwen3ForCausalLM`` + its own template;
+    the mcore counterpart is plain ``gpt``."""
 
     model_type = "qwen3_reranker"
     architectures = ["Qwen3ForCausalLM"]  # see Qwen3EmbLoader: distinct task, keep it declared
@@ -1059,13 +1007,8 @@ class Qwen3RerankerLoader(Qwen3Loader):
 @register_model
 class MidashengLMLoader(ModelLoader):
     """MiDashengLM: an audio LM (Dasheng encoder + Qwen2.5 decoder), remote-code ``MiDashengLMModel``
-    (absent from transformers 5.5) so it rides ``AutoModel`` + the ``trust_remote_code`` flag.
-
-    ``audio_encoder.float()`` is kept: the Dasheng encoder is numerically unstable in bf16/fp16, so
-    legacy pins it to fp32 -- a real requirement, not a placement patch. Legacy's companion
-    ``patch_output_clone(decoder.model.embed_tokens)`` is dropped (PATCH_INVENTORY marks it obsolete:
-    it worked around an in-place write under reentrant gradient checkpointing).
-    """
+    loaded via ``AutoModel`` + trust_remote_code. ``audio_encoder.float()`` is required: the Dasheng
+    encoder is numerically unstable in bf16/fp16."""
 
     model_type = "midashenglm"
     model_cls = "transformers:AutoModel"
@@ -1095,23 +1038,13 @@ class MidashengLMLoader(ModelLoader):
 
 @register_model
 class Qwen2GteLoader(Qwen2Loader):
-    """gte-Qwen2: a ``Qwen2ForCausalLM`` checkpoint served as a sentence embedder. Legacy loaded it
-    through ``SentenceTransformersLoader`` (``SentenceTransformer(model_dir)``); on dev that pipeline
-    construction lives at the model layer (``swift/dev/model/sentence_transformer_model.py``), not in
-    the loader -- so the loader only carries registration facts and pins the intrinsic embedding task.
+    """gte-Qwen2: a ``Qwen2ForCausalLM`` checkpoint served as a sentence embedder; the pipeline
+    construction lives at the model layer (``swift/dev/model/sentence_transformer_model.py``).
+    A task variant, so the architecture stays declared and the caller disambiguates by id.
 
-    Architecture stays declared (a task variant, like ``Qwen3EmbLoader``, not a template variant): a
-    gte checkpoint is always embedding, so reverse-lookup returns qwen2 / qwen2_gte together and the
-    caller disambiguates by id.
-
-    ``trust_remote_code`` is False, NOT legacy's True. gte-Qwen2 is a standard ``Qwen2ForCausalLM``
-    arch natively in transformers 5.x, but its bundled ``modeling_qwen.py`` is a stale 4.41-era
-    vendored copy that reads ``config.rope_theta`` -- an attribute transformers 5.x migrated into
-    ``config.rope_parameters`` and dropped, so the remote code crashes at load with ``AttributeError:
-    'Qwen2Config' object has no attribute 'rope_theta'``. The native ``Qwen2Model`` loads the same
-    weights, honors the migrated rope theta and produces the identical L2-normalized embeddings
-    (probe-verified), so remote code must stay OFF here. Contrast ``MidashengLMLoader`` /
-    ``Qwen2RewardLoader``, whose model classes are genuinely absent from transformers and DO require it.
+    ``trust_remote_code`` must stay False: the bundled ``modeling_qwen.py`` is a stale 4.41-era copy
+    reading ``config.rope_theta``, which transformers 5.x migrated into ``rope_parameters``, so the
+    remote code crashes at load; the native ``Qwen2Model`` loads the same weights correctly.
     """
 
     model_type = "qwen2_gte"
@@ -1129,13 +1062,10 @@ class Qwen2GteLoader(Qwen2Loader):
 
 @register_model
 class Qwen2RewardLoader(ModelLoader):
-    """Qwen2-Math-RM: a reward model. ``Qwen2ForRewardModel`` is not in transformers 5.5 -- the
-    checkpoint ships the class via remote code and its ``auto_map`` maps ``AutoModel`` to it, so it
-    loads with ``AutoModel`` + ``trust_remote_code`` (this is legacy ``RewardModelLoader``'s
-    ``'AutoModel' in config.auto_map`` branch, made unconditional since every RM checkpoint here does).
-    ``is_reward`` marks the num_labels=1 reward head; task resolution still lands on seq_cls.
-    Reverse-lookup owner for ``Qwen2ForRewardModel``.
-    """
+    """Qwen2-Math-RM: a reward model. ``Qwen2ForRewardModel`` is not in transformers 5.5; the
+    checkpoint's ``auto_map`` maps ``AutoModel`` to its remote-code class, so it loads with
+    ``AutoModel`` + trust_remote_code. ``is_reward`` marks the num_labels=1 reward head.
+    Reverse-lookup owner for ``Qwen2ForRewardModel``."""
 
     model_type = "qwen2_reward"
     model_cls = "transformers:AutoModel"
@@ -1159,19 +1089,11 @@ class Qwen2_5MathRewardLoader(Qwen2RewardLoader):
 
 @register_model
 class Qwen2_5PRMLoader(ModelLoader):
-    """Qwen2.5-Math-PRM: a *process* reward model that scores each reasoning step (a per-token 2-class
-    head), distinct from a sequence-level reward model. ``Qwen2ForProcessRewardModel`` is not in
-    transformers 5.5, so like the RM it loads through remote code (``AutoModel`` + ``trust_remote_code``,
-    the checkpoint's ``auto_map`` resolving its own PRM class).
-
-    On how to train PRM: dev's builders have no ``prm`` task branch (their intrinsic tasks are
-    seq_cls / reranker / embedding / generative_reranker), and a PRM's per-step head is neither a
-    causal-LM head nor a single seq_cls head -- so the head must come from the checkpoint's own
-    remote-code class rather than be swapped in by the builder. Hence we load it natively via
-    ``AutoModel`` and keep ``is_reward`` for the num_labels handling, but do NOT pin
-    ``task_type='prm'`` (there is no such builder path yet); wiring a dedicated PRM step-level loss is
-    a separate builder-side task. Reverse-lookup owner for ``Qwen2ForProcessRewardModel``.
-    """
+    """Qwen2.5-Math-PRM: a process reward model scoring each reasoning step (per-token 2-class head).
+    ``Qwen2ForProcessRewardModel`` is not in transformers 5.5, so it loads through remote code
+    (``AutoModel`` + trust_remote_code). The per-step head must come from the checkpoint's own class:
+    there is no ``prm`` builder task, so ``task_type`` is NOT pinned; ``is_reward`` handles num_labels.
+    Reverse-lookup owner for ``Qwen2ForProcessRewardModel``."""
 
     model_type = "qwen2_5_prm"
     model_cls = "transformers:AutoModel"
@@ -1193,15 +1115,9 @@ class Qwen2_5PRMLoader(ModelLoader):
 class _QwenOmniLoader(Qwen2VLLoader):
     """Shared plumbing for the Qwen-Omni families (thinker LM + talker/token2wav generator).
 
-    Reuses Qwen2-VL's env setup (``qwen_omni_utils`` depends on ``qwen_vl_utils``, so the presence
-    check holds) but points ``process_tokenizer`` at ``qwen_omni_utils.vision_process``. The outer
-    model is a thin wrapper whose real language model is ``.thinker``, so ``process_model`` proxies
-    the top-level methods to it via ``delegate_to_submodel`` (legacy ``use_submodel_func(_, 'thinker')``).
-
-    Dropped from legacy, per PATCH_INVENTORY: ``_no_split_modules`` (HF device_map) and
-    ``patch_get_input_embeddings`` on the visual / audio towers (only needed under reentrant gradient
-    checkpointing). The AWQ ``base_model = model.model`` special-case is gone too -- dev does not
-    build a quantized base through this path.
+    Reuses Qwen2-VL's env setup but points ``process_tokenizer`` at ``qwen_omni_utils.vision_process``.
+    The outer model is a thin wrapper whose real language model is ``.thinker``, so ``process_model``
+    proxies the top-level methods to it.
     """
 
     @staticmethod
@@ -1269,11 +1185,8 @@ class Qwen2_5OmniLoader(_QwenOmniLoader):
 
 @register_model
 class Qwen3OmniMoeLoader(_QwenOmniLoader):
-    """Qwen3-Omni-MoE. Dummy-media injection belongs to the data side; conditional aligner-output
-    hooks are owned by Twinkle rather than this loader.
-    The audio-pad token id, which legacy set on the config from the tokenizer, is set in
-    ``build_processor`` (the one hook holding both config and processor).
-    """
+    """Qwen3-Omni-MoE. The audio-pad token id is set in ``build_processor`` (the one hook holding
+    both config and processor)."""
 
     model_type = "qwen3_omni_moe"
     model_cls = "transformers:Qwen3OmniMoeForConditionalGeneration"
@@ -1307,36 +1220,20 @@ class Qwen3OmniMoeLoader(_QwenOmniLoader):
         return super().process_model(model)
 
 
-# ---------------------------- Qwen3 speech (external packages) ----------------------------
-# These two do not live in transformers at all: the model classes are shipped by the `qwen-asr` /
-# `qwen-tts` pip packages, which is why legacy pinned exact transformers versions -- the pins guard
-# *the package's* compatibility, not the checkpoint's.
+# Qwen3 speech: the model classes ship in the `qwen-asr` / `qwen-tts` pip packages, not transformers;
+# version pins guard the package's compatibility, not the checkpoint's.
 
 
 @register_model
 class Qwen3ASRLoader(ModelLoader):
-    """Qwen3-ASR. The checkpoint is in the ``qwen-asr`` package's thinker layout, so config, processor
-    and model class all come from that package: ``build_config`` tries to import it first, and only a
-    process where it is not installed falls back to whatever transformers registered natively --
-    enough for the vLLM sampler, which reads the checkpoint itself, never for HF model loading
-    (the native class has a different sub-module layout; loading this checkpoint through it leaves
-    every weight unused, so ``resolve_model_cls`` raises ``ImportError`` instead).
+    """Qwen3-ASR: config, processor and model class all come from the ``qwen-asr`` package;
+    ``build_config`` imports it first, and a process without it keeps the native registration
+    (sampler only -- an HF build fails in ``resolve_model_cls`` because the native layout differs).
 
-    **The ``transformers==4.57.6`` pin is relaxed here via a narrow shim.** Root cause of the pin:
-    ``modeling_qwen3_asr.py`` decorates with ``@check_model_inputs()`` (called, then applied), but
-    transformers 5.x turned ``check_model_inputs`` into a bare decorator, so merely importing the
-    package raises ``TypeError: check_model_inputs() missing 1 required positional argument: 'func'``.
-    ``ModelLoader.compat_check_model_inputs`` makes the symbol accept both spellings, after which
-    the package imports cleanly and ``Qwen3ASRForConditionalGeneration`` / ``Config`` / ``Processor``
-    are all reachable (verified on transformers 5.5.0).
-
-    Caveat worth knowing before trusting a training run: the shim only restores the *calling
-    convention*. In transformers 5.x ``check_model_inputs`` is what collects ``output_attentions`` /
-    ``output_hidden_states`` into the returned dataclass, and this model's own forward was written
-    against the 4.57 behaviour. Loading and shape-level forward work; whether every auxiliary output
-    lands where the package expects has not been verified against a real checkpoint.
-
-    ``process_model`` proxies the wrapper's calls to ``thinker`` (legacy ``use_submodel_func``).
+    The ``transformers==4.57.6`` pin is relaxed via ``compat_check_model_inputs`` (the package uses
+    the 4.x ``@check_model_inputs()`` factory spelling). Caveat: the shim only restores the calling
+    convention; whether every auxiliary output lands where the package expects is unverified.
+    ``process_model`` proxies the wrapper's calls to ``thinker``.
     """
 
     model_type = "qwen3_asr"
@@ -1359,10 +1256,8 @@ class Qwen3ASRLoader(ModelLoader):
         )
 
     def build_config(self, model_dir: str, **kwargs):
-        # Ordered source for config / processor / model: the package first, so its class is the one
-        # transformers resolves -- and the one ``model_cls`` names. Only a process without the
-        # package keeps the native registration (sampler setup); an HF build there fails loudly in
-        # ``resolve_model_cls`` rather than loading through the mismatched native layout.
+        # Import the package first so its class is the one transformers resolves; without the package
+        # an HF build fails loudly in resolve_model_cls rather than loading a mismatched native layout.
         try:
             ModelLoader.compat_check_model_inputs()
             import qwen_asr  # noqa: F401
@@ -1377,44 +1272,20 @@ class Qwen3ASRLoader(ModelLoader):
 
 @register_model
 class Qwen3TTSLoader(ModelLoader):
-    """Qwen3-TTS. Unlike ASR, the ``qwen-tts`` package does *not* self-register: legacy explicitly wired
-    its three classes into ``AutoConfig`` / ``AutoModel`` / ``AutoProcessor`` under the ``qwen3_tts``
-    key, which ``build_config`` reproduces here (registration is idempotent per key).
+    """Qwen3-TTS: the ``qwen-tts`` package does not self-register, so ``build_config`` wires its
+    config/model/processor classes into the Auto* registries under ``qwen3_tts`` (idempotent).
 
-    Real behaviour kept from legacy:
-      * Swift's ``Qwen3TTSTrainingPatch`` -- **not** an obsolete patch but the dual-channel training
-        step itself: it splits ``input_ids`` into text/codec channels, sums their embeddings, injects the
-        speaker embedding at codec position 6, folds in the 15 sub-talker codec embeddings, and adds a
-        sub-talker cross-entropy term on top of the talker loss. Applied from ``swift.dev.patch`` (the
-        componentized equivalent of legacy ``_patch_qwen3_tts_forward``).
-      * ``speaker_encoder`` is frozen -- only the talker trains.
-      * the external ``Qwen3TTSTokenizer`` (a separate checkpoint, ``tts_tokenizer_path`` env knob) is
-        downloaded and attached to the processor as ``tts_tokenizer``.
-      * ``get_input_embeddings`` / ``gradient_checkpointing_enable`` are delegated to ``talker``.
+    Training behaviour: ``Qwen3TTSTrainingPatch`` is the dual-channel training step itself (splits
+    text/codec channels, injects the speaker embedding at codec position 6, folds in the sub-talker
+    codec embeddings and adds a sub-talker loss); ``speaker_encoder`` is frozen; the external
+    ``Qwen3TTSTokenizer`` (``tts_tokenizer_path`` env knob) is attached to the processor as
+    ``tts_tokenizer``; embeddings/gradient-checkpointing calls delegate to ``talker``.
 
-    **The ``transformers<5`` ceiling is dropped via the same narrow shim as ``qwen3_asr``.** Root cause:
-    ``qwen_tts/core/tokenizer_12hz/modeling_qwen3_tts_tokenizer_v2.py`` decorates with
-    ``@check_model_inputs()`` (the transformers 4.x factory spelling), but transformers 5.x turned
-    ``check_model_inputs`` into a bare decorator, so merely importing ``qwen_tts`` (whose ``__init__``
-    pulls in the tokenizer) raises ``TypeError: check_model_inputs() missing 1 required positional
-    argument: 'func'``. ``ModelLoader.compat_check_model_inputs`` makes the symbol accept both
-    spellings; it is applied before the ``qwen_tts`` imports in ``build_config`` /
-    ``build_processor`` so the package imports cleanly under transformers 5.x (verified on 5.16.1).
-
-    A second 4.x/5.x gap is bridged by ``compat_rope_init_functions``: transformers 5.x removed the
-    ``"default"`` entry from ``ROPE_INIT_FUNCTIONS`` (default RoPE is now computed inside the native
-    ``RotaryEmbedding``), but ``qwen_tts``'s vendored rotary classes (talker AND speech tokenizer)
-    still do ``ROPE_INIT_FUNCTIONS[self.rope_type]`` with ``rope_type="default"``, raising
-    ``KeyError: 'default'`` at model construction. The shim re-registers the 4.x default computation
-    when the entry is absent; it is a no-op on transformers 4.x.
-
-    Third gap, silent rather than raising: transformers 5.x materializes non-persistent buffers
-    with ``torch.empty_like`` during ``from_pretrained`` and relies on ``_init_weights`` to
-    recompute them, but ``qwen_tts``'s 4.x-era ``_init_weights`` overrides do not handle rotary
-    modules (and the tokenizer's rotary class is named ``...RotatoryEmbedding``, so even the base
-    class's ``RotaryEmbedding`` name-match misses it). ``inv_freq`` would stay uninitialized and
-    corrupt every attention. ``compat_rope_buffer_init`` wraps the vendored ``_init_weights`` to
-    recompute the 4.x rotary pattern's buffers after the package's own init.
+    Three transformers 4.x/5.x gaps are bridged before importing the package:
+    ``compat_check_model_inputs`` (the 4.x ``@deco()`` factory spelling would raise at import),
+    ``compat_rope_init_functions`` (5.x removed ``ROPE_INIT_FUNCTIONS['default']``, which the vendored
+    rotary classes index), and ``compat_rope_buffer_init`` (5.x meta loading leaves the vendored
+    rotary ``inv_freq`` uninitialized -- silent numeric corruption, not an exception).
     """
 
     model_type = "qwen3_tts"
@@ -1439,16 +1310,11 @@ class Qwen3TTSLoader(ModelLoader):
     def compat_rope_init_functions():
         """Restore the ``"default"`` RoPE init entry that transformers 5.x removed.
 
-        transformers 4.x shipped ``ROPE_INIT_FUNCTIONS["default"]`` (plain inv_freq =
-        theta**-arange/dim, attention_scaling 1.0); 5.x dropped it because the native
-        ``RotaryEmbedding`` computes default RoPE inline. ``qwen_tts``'s vendored rotary classes
-        (talker and 12Hz speech tokenizer) were written against 4.x and index the mapping with
-        ``rope_type="default"``, so constructing either model raises ``KeyError: 'default'``.
-        Re-registering the 4.x computation when the key is absent keeps that code working; the
-        formula is identical to 4.x's ``_compute_default_rope_parameters`` (with a fallback to the
-        5.x ``rope_parameters`` migration for theta / partial_rotary_factor). Idempotent; a no-op
-        on transformers versions that still ship the entry. Mutating the shared dict also covers
-        modules that bound ``ROPE_INIT_FUNCTIONS`` at import time.
+        ``qwen_tts``'s vendored rotary classes index ``ROPE_INIT_FUNCTIONS`` with
+        ``rope_type="default"`` and raise ``KeyError`` without it. Re-register the 4.x default
+        computation when absent (with a fallback to the 5.x ``rope_parameters`` migration for
+        theta / partial_rotary_factor). Idempotent; mutating the shared dict also covers modules
+        that bound ``ROPE_INIT_FUNCTIONS`` at import time.
         """
         import torch
         from transformers import modeling_rope_utils as rope_utils
@@ -1479,18 +1345,12 @@ class Qwen3TTSLoader(ModelLoader):
     def compat_rope_buffer_init():
         """Restore the vendored 4.x rotary buffers after transformers 5.x meta-device loading.
 
-        transformers 5.x initializes models on meta device, materializes non-persistent buffers
-        with ``torch.empty_like`` (they are absent from checkpoints), and expects
-        ``PreTrainedModel._init_weights`` to recompute them -- the base implementation carries a
-        ``RotaryEmbedding`` branch for exactly this. ``qwen_tts``'s ``_init_weights`` overrides
-        were written for 4.x (which kept the ``__init__``-computed buffers) and only handle
-        Linear/Embedding/norms; the tokenizer's rotary class is additionally named
-        ``Qwen3TTSTokenizerV2DecoderRotatoryEmbedding``, so the base name-match would miss it even
-        without the overrides. Result: ``inv_freq`` left uninitialized -- silent numeric
-        corruption, not an exception. Wrapping each vendored ``PreTrainedModel`` subclass's
-        ``_init_weights`` to recompute any module carrying the 4.x rotary pattern
-        (``rope_init_fn`` + ``inv_freq`` buffer) restores the ``__init__`` values exactly.
-        Idempotent; value-identical no-op on transformers 4.x.
+        5.x materializes non-persistent buffers with ``torch.empty_like`` and relies on
+        ``_init_weights`` to recompute them; ``qwen_tts``'s 4.x-era overrides do not handle rotary
+        modules (the tokenizer's class is even named ``...RotatoryEmbedding``, missing the base
+        name-match), leaving ``inv_freq`` uninitialized -- silent numeric corruption. Wrap each
+        vendored ``_init_weights`` to recompute any module carrying the 4.x rotary pattern
+        (``rope_init_fn`` + ``inv_freq`` buffer). Idempotent; value-identical no-op on 4.x.
         """
         import transformers
 
@@ -1522,13 +1382,10 @@ class Qwen3TTSLoader(ModelLoader):
     def compat_config_special_tokens():
         """Restore the transformers 4.x special-token attribute guarantee on vendored configs.
 
-        4.x's ``PretrainedConfig.__init__`` unconditionally set ``pad_token_id`` / ``bos_token_id``
-        / ``eos_token_id`` (default ``None``); 5.x only stores them when present in the config
-        dict and raises ``AttributeError`` on access otherwise. ``qwen_tts``'s talker and
-        code-predictor models read ``config.pad_token_id`` directly (the 4.x contract), and the
-        Base checkpoint's talker config omits the field, so model construction raises under 5.x.
-        Wrapping the vendored config classes' ``__init__`` re-establishes the three attributes
-        when absent. Idempotent; a no-op on 4.x where they already exist.
+        5.x raises ``AttributeError`` for absent ``pad/bos/eos_token_id`` where 4.x defaulted them
+        to None; ``qwen_tts`` reads them directly and the Base checkpoint's talker config omits
+        pad_token_id. Wrap the vendored config classes' ``__init__`` to re-establish the three
+        attributes when absent. Idempotent; a no-op on 4.x.
         """
         import transformers
 
@@ -1592,6 +1449,6 @@ class Qwen3TTSLoader(ModelLoader):
         if model.speaker_encoder is not None:
             for param in model.speaker_encoder.parameters():
                 param.requires_grad = False
-        # Applied persistently (not via apply_context) to match legacy's permanent forward swap.
+        # Applied persistently (not via apply_context): the forward swap must survive the load context.
         apply_patch(model, Qwen3TTSTrainingPatch())
         return model

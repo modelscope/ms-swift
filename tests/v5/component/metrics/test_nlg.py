@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``compute_rouge_bleu`` and ``NlgMetrics``: the generation metric behind ``--eval_metric nlg``.
-
-The scores are reported as percentages (``0..100``), and a pair that cannot be scored -- empty text,
-or text that tokenizes to nothing -- is skipped rather than counted as a zero. That distinction is the
-whole reason these cases are pinned: a skipped pair leaves the denominator alone, whereas counting it
-as 0% would drag every reported average down.
-
-``NlgMetrics`` receives its predictions as *serialized* rows (``Serializer`` pickles each string into a
-tensor), which is what the Trainer hands over; the round-trip is exercised here so a change to the
-serialization cannot silently turn the metric into a no-op.
-"""
+"""Scores are percentages (0..100); unscorable pairs are skipped, not counted as zero.
+Predictions arrive as Serializer-packed rows."""
 import numpy as np
 import pytest
 import torch
@@ -22,11 +13,8 @@ _SCORES = {'rouge-1', 'rouge-2', 'rouge-l', 'bleu-4'}
 
 
 def _require_scorers():
-    """Skip only the tests that score text when a scorer dependency is missing.
-
-    ``jieba`` is not declared in any requirements file, so a module-level skip would take the
-    serializer round-trip tests down with it wherever it is absent.
-    """
+    """Skip only the scoring tests when a dependency is missing; jieba is undeclared, so a
+    module-level skip would take the serializer round-trip tests down too."""
     pytest.importorskip('jieba', reason='compute_rouge_bleu tokenizes with jieba')
     pytest.importorskip('nltk', reason='compute_rouge_bleu scores BLEU with nltk')
     pytest.importorskip('rouge', reason='compute_rouge_bleu scores ROUGE with the rouge package')

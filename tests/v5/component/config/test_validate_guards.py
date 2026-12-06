@@ -1,9 +1,7 @@
-"""Guards of ``swift.dev.config.validate`` that had no direct unit test (review Q04-1, P07).
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Each case pins one refusal and its message; the docstrings state the reverse control: remove the
-check (or invert its condition) and the ``pytest.raises`` line goes red because the call returns
-silently. Independent oracles are the dataclass defaults and the literal rules stated in each
-guard's docstring, never the guard's own output.
+"""Guards of ``swift.dev.config.validate``: each case pins one refusal and its message; the
+oracles are the dataclass defaults and the literal rules stated in each guard's docstring.
 """
 import ast
 import inspect
@@ -95,10 +93,8 @@ _LEGAL_QUANT_METHODS = frozenset({'awq', 'gptq', 'gptq_v2', 'bnb', 'hqq', 'eetq'
 
 
 def test_real_groups_refuses_every_group_breaking_shape():
-    """Q04-1: ``_check_real_groups`` had no direct test.
-    Kills: a gate dropped from the guard (loss_type, num_generations, batch divisibility, dynamic
-    batching, collected segments). Reverse: delete the ``num_generations < 2`` branch -> the second
-    raises line goes red."""
+    """_check_real_groups refuses every group-breaking shape: another loss_type,
+    num_generations<2, batch indivisibility, dynamic batching, collected segments."""
     _check_real_groups(RLConfig(rl_type='real', num_generations=4), TrainConfig(per_device_train_batch_size=4), None)
     with pytest.raises(ValueError, match='does not accept another loss_type'):
         _check_real_groups(RLConfig(rl_type='real', loss_type=['grpo']), TrainConfig(), None)
@@ -133,10 +129,9 @@ _REMOTE_BASE = dict(mode='remote', server_base_url='http://h:8000')
     ],
 )
 def test_remote_mode_refuses_unsupported_knobs(case, kwargs, needle):
-    """Q04-1: ``_check_remote_mode`` had no direct test.
-    Kills: a remote-mode refusal dropped (missing URL, path on the base URL, non-LoRA tuner,
-    quantization, freeze knobs, generative eval, base-modifying LoRA init, dropped partition
-    freezes, remote checkpoint). Reverse: delete the ``server_base_url`` branch -> 'no-url' red."""
+    """_check_remote_mode refuses unsupported knobs: missing URL, path on the base URL, non-LoRA
+    tuner, quantization, freeze knobs, generative eval, base-modifying LoRA init, dropped
+    partition freezes, remote checkpoint."""
     distributed = DistributedConfig(**(_REMOTE_BASE if case != 'no-url' else dict(mode='remote')))
     if case == 'path':
         distributed.server_base_url = 'http://h:8000/v1'
@@ -145,9 +140,18 @@ def test_remote_mode_refuses_unsupported_knobs(case, kwargs, needle):
 
 
 def test_remote_mode_passes_the_supported_shape():
-    """Q04-1 control: LoRA + a plain init + the gateway root URL is the documented remote shape.
-    Kills: a refusal widened onto the legal shape. Reverse: invert the tuner branch -> red."""
+    """LoRA + a plain init + the gateway root URL is the documented remote shape."""
     _check_remote_mode(DistributedConfig(**_REMOTE_BASE), None, tuner_config=TunerConfig())
+
+
+@pytest.mark.parametrize('tuner_config', [None, TunerConfig(tuner='full')])
+def test_remote_mode_refuses_full_parameter_training(tuner_config):
+    """Remote training is LoRA on the served base model: a full-parameter run has no remote path,
+    whichever recipe it is (no tuner is the full-parameter spelling too)."""
+    with pytest.raises(ValueError, match='does not support --tuner full'):
+        _check_remote_mode(DistributedConfig(**_REMOTE_BASE), None, tuner_config=tuner_config)
+    with pytest.raises(ValueError, match='does not support --tuner full'):
+        _check_remote_mode(DistributedConfig(**_REMOTE_BASE), RLConfig(rl_type='dpo'), tuner_config=tuner_config)
 
 
 @pytest.mark.parametrize(
@@ -159,10 +163,8 @@ def test_remote_mode_passes_the_supported_shape():
     ],
 )
 def test_micro_batch_order_refuses_shapes_that_would_ignore_it(rl, megatron, needle):
-    """15-F-1 / 15-D-1: ``micro_batch_order`` is validated whatever ``dynamic_batching`` is, and a
-    non-default value is refused where the recipe would silently drop it.
-    Kills: the value-domain check moved back under ``dynamic_batching`` (the 15-D-1 defect), or a
-    non-policy recipe / Megatron accepting the knob. Reverse: delete the rl_config branch -> red."""
+    """``micro_batch_order`` is validated whatever ``dynamic_batching`` is, and a non-default
+    value is refused where the recipe would silently drop it."""
     with pytest.raises(ValueError, match='must be none, descending or ends_small'):
         _check_micro_batch_order(_force(TrainConfig(), 'micro_batch_order', 'bogus'), None, False)
     with pytest.raises(ValueError, match=needle):
@@ -170,8 +172,7 @@ def test_micro_batch_order_refuses_shapes_that_would_ignore_it(rl, megatron, nee
 
 
 def test_micro_batch_order_passes_on_the_policy_recipe():
-    """15-F-1 control: the shared policy recipe on the HF backend really consumes the order.
-    Kills: a refusal widened onto the legal shape. Reverse: drop the ``rl_type`` membership -> red."""
+    """The shared policy recipe on the HF backend really consumes the order."""
     _check_micro_batch_order(TrainConfig(micro_batch_order='descending'), RLConfig(rl_type='grpo'), False)
     _check_micro_batch_order(TrainConfig(), None, False)
 
@@ -187,17 +188,14 @@ def test_micro_batch_order_passes_on_the_policy_recipe():
     ],
 )
 def test_policy_recipe_refuses_contradictions(cfg, needle):
-    """Q04-1: ``_check_policy_recipe`` had no direct test.
-    Kills: the GAE x RLSD contradiction or the loss_type=['real'] misspelling accepted. Reverse:
-    delete the ``advantage_reweight == 'rlsd'`` branch -> the first case red."""
+    """_check_policy_recipe refuses the GAE x RLSD contradiction and the loss_type=['real']
+    misspelling."""
     with pytest.raises(ValueError, match=needle):
         _check_policy_recipe(cfg, TrainConfig(), RewardConfig(orm=['accuracy']), None, DistributedConfig())
 
 
 def test_policy_recipe_delegates_to_the_sub_guards():
-    """Q04-1: the two direct raises sit ahead of the delegation chain; a sub-guard refusal must
-    surface through the recipe entry. Kills: a sub-guard dropped from the chain. Reverse: delete the
-    ``_check_reward_channel`` call -> red."""
+    """A sub-guard refusal must surface through the recipe entry's delegation chain."""
     with pytest.raises(ValueError, match='needs at least one reward channel'):
         _check_policy_recipe(_grpo(), TrainConfig(), RewardConfig(), None, DistributedConfig())
     with pytest.raises(ValueError, match='num_ppo_epochs must be positive'):
@@ -214,9 +212,7 @@ def test_policy_recipe_delegates_to_the_sub_guards():
     ],
 )
 def test_reward_channel_requires_orm_prm_or_sandbox(reward, rollout, needle):
-    """Q04-1: ``_check_reward_channel`` had no direct test.
-    Kills: the refusal dropped (a policy run with no reward would fold NaN into every advantage).
-    Reverse: make the guard return early -> the two raises cases red."""
+    """A policy run with no reward channel would fold NaN into every advantage -- refused."""
     if needle is None:
         _check_reward_channel(_grpo(), reward, rollout)
         return
@@ -225,8 +221,7 @@ def test_reward_channel_requires_orm_prm_or_sandbox(reward, rollout, needle):
 
 
 def test_reward_channel_names_the_gae_consequence():
-    """Q04-1: the GAE variant of the message. Kills: the consequence string collapsed to one
-    variant. Reverse: drop the ``advantage_estimator == 'gae'`` ternary -> red."""
+    """The GAE variant of the no-reward message names its own consequence."""
     with pytest.raises(ValueError, match='GAE anchors would all be zero'):
         _check_reward_channel(_grpo(advantage_estimator='gae'), RewardConfig(), None)
 
@@ -240,17 +235,13 @@ def test_reward_channel_names_the_gae_consequence():
     ],
 )
 def test_weight_sync_backend_refuses_shapes_it_cannot_serve(rollout, rl, needle):
-    """Q04-1: ``_check_weight_sync_backend`` had no direct test.
-    Kills: a delta_sharded refusal dropped (offline recipe, colocated sampler, adaptive controller).
-    Reverse: delete the ``sampler_mode == 'colocate'`` branch -> the second case red."""
+    """delta_sharded refusals: offline recipe, colocated sampler, adaptive controller."""
     with pytest.raises(ValueError, match=needle):
         _check_weight_sync_backend(RolloutConfig(**rollout), rl if rl is not None else RLConfig(rl_type='grpo'))
 
 
 def test_weight_sync_backend_passes_the_disjoint_online_shape():
-    """Q04-1 control: an online recipe with a disaggregated sampler on manual resources.
-    Kills: a refusal widened onto the legal shape. Reverse: drop the ``rl_type in _ROLLOUT_SYNC_TYPES"
-    membership from the colocate precondition (i.e. refuse colocate regardless) -> this goes red."""
+    """An online recipe with a disaggregated sampler on manual resources is the legal shape."""
     _check_weight_sync_backend(RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='disaggregated'),
                                RLConfig(rl_type='grpo'))
 
@@ -273,9 +264,8 @@ def test_weight_sync_backend_passes_the_disjoint_online_shape():
     ],
 )
 def test_resource_mode_refuses_inconsistent_plans(rollout, rl, needle):
-    """Q04-1: ``_check_resource_mode`` had no direct test.
-    Kills: a range gate or the adaptive-mode precondition dropped. Reverse: delete the
-    ``resource_flex_gpus < 0`` branch -> that case red."""
+    """_check_resource_mode refuses unknown modes, out-of-range plan values, and broken
+    adaptive-mode preconditions."""
     config = _force(RolloutConfig(), 'resource_mode', 'unknown') if rollout == 'unknown' else RolloutConfig(**rollout)
     rl_config = rl if rl is not None else RLConfig(rl_type='grpo')
     if needle is None:
@@ -286,9 +276,8 @@ def test_resource_mode_refuses_inconsistent_plans(rollout, rl, needle):
 
 
 def test_resource_mode_manual_refuses_dead_knobs_and_adaptive_requires_lmbda_one():
-    """Q04-1: manual mode does not read the resource plan; adaptive distillation needs lmbda=1.
-    Kills: the dead-knob refusal (the guard's stated purpose: no silently dead knob) or the lmbda
-    gate. Reverse: delete the ``inert`` branch -> the first raises line red."""
+    """Manual mode does not read the resource plan (dead knobs refused); adaptive distillation
+    needs lmbda=1."""
     with pytest.raises(ValueError, match='does not read'):
         _check_resource_mode(_explicit(RolloutConfig(), 'resource_window_steps'), RLConfig(rl_type='grpo'))
     _check_resource_mode(_explicit(RolloutConfig(), 'sampler_mode'), RLConfig(rl_type='grpo'))
@@ -309,12 +298,8 @@ def test_resource_mode_manual_refuses_dead_knobs_and_adaptive_requires_lmbda_one
     ],
 )
 def test_streaming_publication_refuses_unreachable_staleness(rollout, mode, needle):
-    """Q04-1: ``_check_streaming_publication`` had no direct test.
-    Kills: the one_step_off staleness-1 pin lost, or 0 staleness admitted under fully_async. The
-    explicit-only rule matters: the default max_staleness=1 with an explicit different value is
-    refused, an implicit value passes. Reverse: drop ``'max_staleness' in changed`` -> the
-    explicit-2 refusal disappears (that case goes red) and max_staleness=2 is refused even when it
-    was never spelled (the passing case goes red)."""
+    """The one_step_off staleness pin is explicit-only: an explicit non-default max_staleness is
+    refused, an implicit value passes; fully_async needs staleness>=1."""
     if needle is None:
         _check_streaming_publication(rollout, mode)
         return
@@ -323,9 +308,8 @@ def test_streaming_publication_refuses_unreachable_staleness(rollout, mode, need
 
 
 def test_offload_knobs_and_rollout_sampler_are_range_gated():
-    """Q04-1: ``_check_offload_knobs`` / ``_check_rollout_sampler`` had no direct test.
-    Kills: sleep_level outside 0..2 accepted (colocate only), or a sampler that cannot take a
-    weight sync. Reverse: delete the ``sleep_level`` membership -> red."""
+    """sleep_level must be 0..2 (colocate only); a sampler that cannot take a weight sync is
+    refused."""
     _check_offload_knobs(RolloutConfig(sampler_mode='disaggregated'))
     with pytest.raises(ValueError, match='sleep_level must be 0, 1, or 2'):
         _check_offload_knobs(_force(RolloutConfig(sampler_mode='colocate'), 'sleep_level', 3))
@@ -342,9 +326,8 @@ def test_offload_knobs_and_rollout_sampler_are_range_gated():
     ],
 )
 def test_online_rl_refuses_a_val_dataset(dataset, rl, needle):
-    """Q04-1: ``_check_online_rl_val_dataset`` had no direct test.
-    Kills: val_dataset accepted for an online recipe that has no eval loop (silently ignored).
-    Reverse: delete the ``val_dataset`` read -> the raises case red."""
+    """val_dataset is refused for an online recipe that has no eval loop (it would be silently
+    ignored)."""
     if needle is None:
         _check_online_rl_val_dataset(dataset, rl)
         return
@@ -361,9 +344,8 @@ def test_online_rl_refuses_a_val_dataset(dataset, rl, needle):
     ],
 )
 def test_grpo_loss_type_refuses_unsupported_or_contradictory(cfg, loss_type, needle):
-    """Q04-1: ``_check_grpo_loss_type`` had no direct test.
-    Kills: two loss_types summed, an unimplemented name, or GSPO with an explicit token-level IS.
-    Reverse: delete the ``len > 1`` branch -> the first case red."""
+    """Refuses two loss_types summed, an unimplemented name, or GSPO with an explicit
+    token-level IS."""
     if needle == 'contradicts it':
         _explicit(cfg, 'importance_sampling_level')
     with pytest.raises(ValueError, match=needle):
@@ -371,9 +353,8 @@ def test_grpo_loss_type_refuses_unsupported_or_contradictory(cfg, loss_type, nee
 
 
 def test_grpo_loss_type_promotes_gspo_is_implicitly():
-    """Q04-1 control: only the explicit token-level request contradicts GSPO; the default (also
-    'token') is promoted. Kills: the explicit-only rule lost (default GSPO runs refused).
-    Reverse: drop ``'importance_sampling_level' in _changed_fields(cfg)`` -> this goes red."""
+    """Only the explicit token-level request contradicts GSPO; the default (also 'token') is
+    promoted."""
     _check_grpo_loss_type(_grpo(loss_type=['gspo']), 'gspo')
 
 
@@ -392,9 +373,7 @@ def test_grpo_loss_type_promotes_gspo_is_implicitly():
     ],
 )
 def test_grpo_loss_knobs_are_range_gated(loss_type, knobs, needle):
-    """Q04-1: ``_check_grpo_loss_knobs`` had no direct test.
-    Kills: a per-loss range gate dropped (non-positive beta/ratios, inverted clip-cov bounds, DIS
-    epsilon). Reverse: delete the ``dro_beta <= 0`` branch -> that case red."""
+    """Per-loss range gates: non-positive beta/ratios, inverted clip-cov bounds, DIS epsilon."""
     with pytest.raises(ValueError, match=needle):
         _check_grpo_loss_knobs(_grpo(**knobs), loss_type)
 
@@ -408,9 +387,7 @@ def test_grpo_loss_knobs_are_range_gated(loss_type, knobs, needle):
     ],
 )
 def test_ppo_controls_are_range_gated(cfg, needle):
-    """Q04-1: ``_check_ppo_controls`` had no direct test.
-    Kills: a PPO knob range gate dropped. Reverse: delete the ``lam_alpha is not None`` branch ->
-    the second case red."""
+    """PPO knob range gates (num_ppo_epochs, lam_alpha and its GAE requirement)."""
     with pytest.raises(ValueError, match=needle):
         _check_ppo_controls(cfg)
 
@@ -426,9 +403,8 @@ def test_ppo_controls_are_range_gated(cfg, needle):
     ],
 )
 def test_segments_refuses_collect_combinations(cfg, rollout, reward, needle):
-    """Q04-1: ``_check_segments`` had no direct test.
-    Kills: a collected-segment contradiction accepted (PRM accounting, a discount with nothing to
-    discount, GAE's token-level path). Reverse: delete the ``segment_discount`` branch -> red."""
+    """Collected-segment contradictions: PRM accounting, a discount with nothing to discount,
+    GAE's token-level path."""
     if needle is None:
         _check_segments(cfg, rollout, reward)
         return
@@ -452,10 +428,8 @@ def test_segments_refuses_collect_combinations(cfg, rollout, reward, needle):
     ],
 )
 def test_score_centering_refuses_what_breaks_the_top_k_term(cfg, train, rollout, needle):
-    """P07: ``_check_score_centering`` had no test (review: 8 groups). Kills: a precondition of the
-    top-k centering term dropped (loss family, IS composition, k range, fused logits). SGLang returns
-    top-k logprobs like vLLM, so it is an accepted row.
-    Reverse: delete the ``score_centering_top_k`` range gate -> the k=0 / k=21 cases red."""
+    """Preconditions of the top-k centering term: loss family, IS composition, k range, fused
+    logits. SGLang returns top-k logprobs like vLLM, so it is an accepted row."""
     if needle is None:
         _check_score_centering(cfg, train, rollout)
         return
@@ -473,9 +447,7 @@ def test_score_centering_refuses_what_breaks_the_top_k_term(cfg, train, rollout,
     ],
 )
 def test_mopd_teacher_refuses_self_and_heterogeneous_teachers(cfg, model, needle):
-    """Q04-1: ``_check_mopd_teacher`` had no direct test.
-    Kills: a single teacher equal to the policy, or a teacher from another family, accepted.
-    Reverse: delete the ``self_teacher`` branch -> the first case red."""
+    """Refuses a single teacher equal to the policy, or a teacher from another family."""
     if needle is None:
         _check_mopd_teacher(cfg, model)
         return
@@ -493,9 +465,8 @@ def test_mopd_teacher_refuses_self_and_heterogeneous_teachers(cfg, model, needle
     ],
 )
 def test_trainable_tokens_head_has_no_save_lane(tuner, model, needle):
-    """C02: ``_check_trainable_tokens_head`` had no test. Kills: trainable_tokens + a fresh
-    seq_cls/reranker head accepted (the head would be reloaded random). Reverse: widen the task
-    membership -> the causal_lm control goes red."""
+    """trainable_tokens + a fresh seq_cls/reranker head is refused (the head would be reloaded
+    random)."""
     if needle is None:
         _check_trainable_tokens_head(tuner, model)
         return
@@ -504,18 +475,15 @@ def test_trainable_tokens_head_has_no_save_lane(tuner, model, needle):
 
 
 def test_score_centering_passes_on_the_supported_shape():
-    """P07 control: GPG + vLLM + full logits is the supported shape (the pinned Twinkle exposes
-    GRPOLoss(score_centering=...)). Kills: a refusal widened onto the legal shape, or the build
-    probe firing on a build that does carry the parameter. Reverse: drop the rl_type membership in
-    any precondition -> red."""
+    """GPG + vLLM + full logits is the supported shape (Twinkle exposes
+    GRPOLoss(score_centering=...))."""
     _check_score_centering(_grpo(loss_type=['gpg'], score_centering=True, score_centering_top_k=20),
                            TrainConfig(), RolloutConfig())
 
 
 def test_score_centering_build_probe(monkeypatch):
-    """P07: a Twinkle build without GRPOLoss(score_centering=...) must be refused before a run
-    starts, not at the first loss call. Kills: the signature probe dropped. Reverse: delete the
-    probe -> red. The probe is faked on a stand-in class: only the signature is read."""
+    """A Twinkle build without GRPOLoss(score_centering=...) must be refused before a run starts,
+    not at the first loss call; the probe is faked on a stand-in class (only the signature is read)."""
     import swift.dev.config.validate as validate
 
     class _OldLoss:
@@ -536,10 +504,8 @@ def test_score_centering_build_probe(monkeypatch):
     ],
 )
 def test_policy_only_knobs_refuses_non_policy_recipes(cfg, needle):
-    """Q04-1: ``_check_policy_only_knobs`` had no direct test.
-    Kills: a policy-only knob accepted by an offline recipe (silently ignored); the control pins the
-    "explicitly-off knob stays off" rule. Reverse: drop ``!= _field_default`` from _user_set ->
-    the control goes red."""
+    """A policy-only knob explicitly set on an offline recipe is refused (it would be silently
+    ignored); an explicitly-off knob stays off."""
     if needle is None:
         _check_policy_only_knobs(cfg)
         return
@@ -556,9 +522,7 @@ def test_policy_only_knobs_refuses_non_policy_recipes(cfg, needle):
     ],
 )
 def test_multi_turn_bounds_are_gated(rollout, needle):
-    """Q04-1: ``_check_multi_turn`` had no direct test.
-    Kills: a zero/negative bound accepted (the loop would never run or run unbounded). Reverse:
-    delete the ``max_turns < 1`` branch -> the first case red."""
+    """Zero/negative bounds are refused (the loop would never run or run unbounded)."""
     if needle is None:
         _check_multi_turn(RolloutConfig(**rollout))
         return
@@ -575,9 +539,7 @@ def test_multi_turn_bounds_are_gated(rollout, needle):
     ],
 )
 def test_train_mixing_needs_two_datasets_to_interleave(dataset, needle):
-    """Q04-1: ``_check_train_mixing`` had no direct test.
-    Kills: interleave_prob on one dataset, or a stopping strategy with nothing interleaved,
-    accepted (both silently ignored). Reverse: delete the ``len(datasets) < 2`` branch -> red."""
+    """interleave_prob needs >=2 datasets; a stopping strategy needs an interleaved mix."""
     config = dataset if isinstance(dataset, DatasetConfig) else DatasetConfig(**dataset)
     if needle is None:
         _check_train_mixing(config)
@@ -598,10 +560,8 @@ def test_train_mixing_needs_two_datasets_to_interleave(dataset, needle):
     ],
 )
 def test_weight_sync_deepspeed_refuses_the_cpu_offload_tier(deepspeed, rl, needle):
-    """Q04-1: ``_check_weight_sync_deepspeed`` had no direct test.
-    Kills: CPU offload accepted under a rollout weight sync (the sampler can be handed weights that
-    lag the last update). Reverse: make ``deepspeed_cpu_offload`` always False -> the raises case
-    red."""
+    """CPU offload is refused under a rollout weight sync (the sampler can be handed weights
+    that lag the last update)."""
     if needle is None:
         _check_weight_sync_deepspeed(DistributedConfig(deepspeed=deepspeed), rl)
         return
@@ -623,9 +583,8 @@ def test_weight_sync_deepspeed_refuses_the_cpu_offload_tier(deepspeed, rl, needl
     ],
 )
 def test_enable_kernel_refuses_shapes_where_the_surgery_never_runs(model, distributed, megatron, needle):
-    """Q04-1: ``_check_enable_kernel`` had no direct test.
-    Kills: a shape where the kernelize call is never reached accepted (the knob would silently do
-    nothing). Reverse: delete the ``mode == 'ray'`` branch -> that case red."""
+    """Refuses shapes where the kernelize call is never reached (the knob would silently do
+    nothing)."""
     if needle is None:
         _check_enable_kernel(ModelConfig(**model), DistributedConfig(**distributed), megatron)
         return
@@ -657,11 +616,9 @@ def test_enable_kernel_refuses_shapes_where_the_surgery_never_runs(model, distri
 def test_load_quantization_refuses_untrainable_or_unshardable_shapes(
     quant, tuner, distributed, megatron, training, needle
 ):
-    """Q04-1: ``_check_load_quantization`` had no direct test.
-    Kills: an unknown method, a Megatron run, full-parameter training on frozen quantized weights, an
-    unsupported bit width, a non-BNB method on Unsloth, a calibration method used for training, or an
-    unshardable FSDP QLoRA storage accepted. Reverse: delete the ``training and tuner == 'full'``
-    branch -> that case red."""
+    """Refuses an unknown method, a Megatron run, full-parameter training on frozen quantized
+    weights, an unsupported bit width, a non-BNB method on Unsloth, a calibration method used
+    for training, or unshardable FSDP QLoRA storage."""
     quantize = QuantizeConfig(**{k: v for k, v in quant.items() if k != 'quant_method' or v in _LEGAL_QUANT_METHODS})
     if quant['quant_method'] not in _LEGAL_QUANT_METHODS:
         _force(quantize, 'quant_method', quant['quant_method'])
@@ -674,11 +631,8 @@ def test_load_quantization_refuses_untrainable_or_unshardable_shapes(
 
 
 def test_attn_impl_availability_points_at_the_package(monkeypatch):
-    """Q04-1: ``_check_attn_impl_availability`` had no direct test.
-    Kills: the fail-fast probe dropped (the run would die after the weights load with a generic
-    transformers message). The probe's inputs are forced, not the environment's: flash-attn absent
-    on a non-NPU host, for every advertised generation. Reverse: make ``available`` always True ->
-    red."""
+    """The fail-fast probe must fire before the weights load; its inputs are forced (flash-attn
+    absent on a non-NPU host), for every advertised generation."""
     import transformers.utils as hf_utils
 
     monkeypatch.setattr(hf_utils, 'is_torch_npu_available', lambda: False, raising=False)
@@ -702,10 +656,8 @@ def test_attn_impl_availability_points_at_the_package(monkeypatch):
     ],
 )
 def test_attn_dtype_support_reads_the_family_declaration(impl, dtype, needle):
-    """R-7: ``_check_attn_dtype_support`` had no test. The Qwen3.5 family declares (sdpa, bf16) and
-    (sdpa, default dtype) broken; an unset dtype resolves to bf16 so it counts as the None entry.
-    Kills: the unset-dtype case passing (the run would NaN mid-training). Reverse: drop the
-    ``family_dtype is None and dtype is None`` clause -> the second case red."""
+    """The Qwen3.5 family declares (sdpa, bf16) and (sdpa, default dtype) broken; an unset dtype
+    resolves to bf16 so it counts as the None entry."""
     model = ModelConfig(model='Qwen/Qwen3.5-0.8B', attn_impl=impl, torch_dtype=dtype)
     if needle is None:
         _check_attn_dtype_support(model, False)
@@ -715,8 +667,7 @@ def test_attn_dtype_support_reads_the_family_declaration(impl, dtype, needle):
 
 
 def test_attn_dtype_support_skips_megatron_and_unnamed_models():
-    """R-7 control: Megatron has its own attention stack and an unnamed model has no family yet.
-    Kills: the guard widened past its scope. Reverse: delete the early return -> red."""
+    """Megatron has its own attention stack and an unnamed model has no family yet."""
     _check_attn_dtype_support(ModelConfig(model='Qwen/Qwen3.5-0.8B', attn_impl='sdpa', torch_dtype='bfloat16'), True)
     _check_attn_dtype_support(ModelConfig(attn_impl='sdpa', torch_dtype='bfloat16'), False)
 
@@ -731,10 +682,8 @@ def test_attn_dtype_support_skips_megatron_and_unnamed_models():
     ],
 )
 def test_megatron_runtime_configs_refuse_unexposed_knobs(megatron, needle):
-    """Q04-1: ``_check_megatron_runtime_configs`` (is_megatron=True half) had no direct test.
-    Kills: an option the installed bridge does not expose accepted (silently unread), a negative GC
-    interval, or an explicit use_cpu_initialization that would be dead. Reverse: delete the
-    ``use_cpu_initialization`` branch -> that case red."""
+    """Refuses an option the installed bridge does not expose (silently unread), a negative GC
+    interval, or an explicit use_cpu_initialization that would be dead."""
     if needle is None:
         _check_megatron_runtime_configs(megatron, None, True)
         return
@@ -743,9 +692,8 @@ def test_megatron_runtime_configs_refuse_unexposed_knobs(megatron, needle):
 
 
 def test_megatron_runtime_configs_refuse_megatron_only_options_on_the_hf_side():
-    """Q04-1: the is_megatron=False half. Kills: a Megatron-only option accepted by the
-    transformers backend (silently ignored). Reverse: delete the ``not is_megatron`` branch ->
-    red."""
+    """A Megatron-only option is refused by the transformers backend (it would be silently
+    ignored)."""
     with pytest.raises(ValueError, match='cannot be used with the transformers backend'):
         _check_megatron_runtime_configs(_explicit(MegatronConfig(), 'manual_gc_steps'), None, False)
     _check_megatron_runtime_configs(MegatronConfig(), None, False)
@@ -768,9 +716,8 @@ def test_megatron_runtime_configs_refuse_megatron_only_options_on_the_hf_side():
     ],
 )
 def test_megatron_microbatch_schedule_refuses_inconsistent_plans(train, distributed, megatron, needle):
-    """Q04-1: ``_check_megatron_microbatch_schedule`` had no direct test.
-    Kills: an inconsistent group size accepted (Megatron would run with a schedule the trainer never
-    planned). Reverse: delete the ``group <= 0`` branch -> that case red."""
+    """An inconsistent group size is refused (Megatron would run a schedule the trainer never
+    planned)."""
     args = (TrainConfig(**train), DistributedConfig(**distributed), megatron)
     if needle is None:
         _check_megatron_microbatch_schedule(*args)
@@ -800,10 +747,8 @@ def test_megatron_microbatch_schedule_refuses_inconsistent_plans(train, distribu
     ],
 )
 def test_megatron_optimizer_refuses_inconsistent_scheduler_plans(train, needle):
-    """Q04-1: ``_check_megatron_optimizer`` had no direct test.
-    Kills: an inconsistent weight-decay / LR / warmup plan accepted (Megatron would assert or run a
-    schedule nobody asked for). Reverse: delete the ``learning_rate <= 0`` branch -> that case
-    red."""
+    """Inconsistent weight-decay / LR / warmup plans are refused (Megatron would assert or run
+    a schedule nobody asked for)."""
     if needle is None:
         _check_megatron_optimizer(TrainConfig(**train), True)
         return
@@ -821,9 +766,8 @@ def test_megatron_optimizer_refuses_inconsistent_scheduler_plans(train, needle):
     ],
 )
 def test_optimizer_specific_fields_refuse_dead_knobs(train, needle):
-    """Q04-1: ``_check_optimizer_specific_fields`` had no direct test.
-    Kills: an optimizer-specific knob read by the wrong optimizer (silently ignored), or an offload
-    fraction outside [0, 1]. Reverse: delete the ``changed('sgd_momentum')`` branch -> red."""
+    """An optimizer-specific knob read by the wrong optimizer is refused (silently ignored
+    otherwise); the offload fraction must be in [0, 1]."""
     if needle is None:
         _check_optimizer_specific_fields(train)
         return
@@ -846,9 +790,8 @@ def test_optimizer_specific_fields_refuse_dead_knobs(train, needle):
     ],
 )
 def test_sp_hf_feasibility_refuses_unsupported_shapes(template, dataset, distributed, megatron, needle):
-    """Q04-1: ``_check_sp_hf_feasibility`` had no direct test.
-    Kills: SP accepted where it cannot apply (Megatron, left padding, padding_free/packing without a
-    flash kernel). Reverse: delete the ``padding_side`` branch -> that case red."""
+    """SP is refused where it cannot apply: Megatron, left padding, padding_free/packing without
+    a flash kernel."""
     args = (ModelConfig(), TemplateConfig(**template), DatasetConfig(**dataset), DistributedConfig(**distributed),
             megatron, 2)
     if needle is None:
@@ -859,11 +802,8 @@ def test_sp_hf_feasibility_refuses_unsupported_shapes(template, dataset, distrib
 
 
 def test_hf_sequence_parallel_refuses_non_torchrun_and_untiled_worlds(monkeypatch):
-    """Q04-1: ``_check_hf_sequence_parallel`` had no direct test.
-    Kills: SP accepted under mode='ray' (a pure data-parallel mesh: SP would silently not apply), in
-    a single process, or on a world the SP groups cannot tile. Reverse: delete the ``world % sp``
-    branch -> the last raises line red. The world size is set through WORLD_SIZE, the variable
-    Platform.get_world_size reads."""
+    """SP is refused in a single process or on a world the SP groups cannot tile; the world size
+    is set through WORLD_SIZE, the variable Platform.get_world_size reads."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
     for world, needle in ((1, 'requires torchrun \\(WORLD_SIZE>=2\\)'),
                           (3, 'is not divisible by sequence_parallel_size')):
@@ -878,8 +818,8 @@ def test_hf_sequence_parallel_refuses_non_torchrun_and_untiled_worlds(monkeypatc
 
 
 def test_hf_sequence_parallel_refuses_ray_mode():
-    """Q04-1: mode='ray' is refused before the world size is read.
-    Kills: SP under ray accepted. Reverse: delete the ``mode != 'local'`` branch -> red."""
+    """mode='ray' is refused before the world size is read (a pure data-parallel mesh: SP would
+    silently not apply)."""
     with pytest.raises(NotImplementedError, match='only wired for mode="local"'):
         _check_hf_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
                                     DistributedConfig(mode='ray'), False)
@@ -889,9 +829,8 @@ def test_hf_sequence_parallel_refuses_ray_mode():
 
 
 def test_spec_backend_refuses_an_engine_older_than_the_verified_one(monkeypatch):
-    """Kills: a vLLM too old for AsyncLLM(stat_loggers=...) and the MTP drafter loader is accepted for a
-    speculative rollout. The installed version is patched, so the result does not depend on the host.
-    Reverse: delete the raise in _check_spec_backend -> the pytest.raises goes red."""
+    """A vLLM too old for AsyncLLM(stat_loggers=...) and the MTP drafter loader is refused for a
+    speculative rollout; the installed version is patched so the result is host-independent."""
     import importlib.metadata
 
     spec = {"method": "mtp", "num_labels": 2}
@@ -903,9 +842,8 @@ def test_spec_backend_refuses_an_engine_older_than_the_verified_one(monkeypatch)
 
 
 def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
-    """Kills: a vLLM spec config under another sampler, an MTP draft over delta_sharded sync (no draft
-    lane), or an MTP draft with no trainer-side head to sync from. Reverse: delete any of the three
-    raises in _check_mtp_rollout -> its pytest.raises goes red."""
+    """Refuses a vLLM spec config under another sampler, an MTP draft over delta_sharded sync
+    (no draft lane), or an MTP draft with no trainer-side head to sync from."""
     import importlib.metadata
 
     # The engine version has its own guard; keep it out of the way here.
@@ -945,10 +883,8 @@ def _module_level_guards(tree):
 
 
 def test_every_raising_guard_is_named_by_a_test():
-    """Q04-1 meta-test: a guard that raises but that no test calls by name is unverified -- a later
-    edit could delete its raise and nothing would go red. Kills: a new guard added without a test
-    (the 32 untested guards this file closes). Reverse: delete any guard name from the tests ->
-    the assertion listing it goes red; add a new raising guard -> red until it is exercised."""
+    """A guard that raises but that no test calls by name is unverified -- a later edit could
+    delete its raise and nothing would go red."""
     tests_dir = os.path.join(os.path.dirname(VALIDATE_PY), '..', '..', '..', 'tests', 'v5')
     tests_dir = os.path.normpath(tests_dir)
     referenced = set()

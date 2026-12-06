@@ -1,16 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# AGENTIC GRPO: the algorithm is GRPO (see ../grpo/grpo.py); what this example adds is the
-# MULTI-TURN TOOL LOOP inside each rollout:
-#   * tools=['sandbox'] binds the built-in sandbox tool plugin: the model may call run_command /
-#     write_file / read_file inside a per-episode LocalEnv workspace;
-#   * max_turns caps the tool-call rounds per episode, max_trajectory_tokens the whole trajectory,
-#     sandbox_num_envs the concurrent environments;
-#   * the ORM ('accuracy') still scores the FINAL answer -- the sandbox executes code but gives no
-#     reward itself.
-# The driver streams multi-turn episodes like single-turn ones (the turn loop lives inside the
-# rollout), so the training loop below is IDENTICAL to ../grpo/grpo.py. log_completions=True appends
-# every trained batch's trajectories to output/agentic/completions.jsonl.
-# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/agentic/agentic.py
+
 import math
 import os
 
@@ -55,16 +44,10 @@ from swift.dev.utils.scoring import copy_inputs
 OUTPUT_DIR = 'output/agentic'
 
 
-# CUSTOM LOSS (optional): subclass a registered twinkle loss and register the class by NAME so every
-# transport (Ray worker, remote server) resolves the same class; `model.set_loss` below selects it.
-# @register_loss('my_grpo')
-# class MyGRPOLoss(GRPOLoss):
-#     ...  # override the aggregation / clipping; constructor kwargs arrive via set_loss
+# CUSTOM LOSS (optional): register a twinkle loss subclass by NAME (@register_loss('my_grpo')) so
+# every transport resolves the same class; `model.set_loss` below selects it.
 
-# CUSTOM ADVANTAGE (optional): estimators are plain subclasses; `_per_sequence` is the group baseline.
-# class MyAdvantage(GRPOAdvantage):
-#     def _per_sequence(self, rewards, num_generations=1, scale='group', **kwargs):
-#         ...
+# CUSTOM ADVANTAGE (optional): subclass GRPOAdvantage; `_per_sequence` is the group baseline.
 
 
 def build_configs() -> RecipeConfigs:
@@ -83,8 +66,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True,
         ),
-        # THE ONLY SWITCH between execution modes: 'ray' (this machine: trainer and sampler are Ray
-        # actors) or 'remote' (a twinkle-server holds both; add server_base_url / server_api_key).
+        # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
         distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
@@ -98,12 +80,8 @@ def build_configs() -> RecipeConfigs:
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate: trainer and sampler share the GPUs and switch by phase; disaggregated: separate
-        # GPUs. mode='remote' requires disaggregated (or leaving this unset).
-        # The multi-turn sandbox face: tools binds the env's tools; max_turns caps tool rounds per
-        # episode; max_trajectory_tokens caps the whole trajectory; sandbox_num_envs leases concurrent
-        # envs; the timeout / memory limit bound each command. sandbox_kind='openenv' +
-        # sandbox_env_name plug a custom environment package (see agentic_openenv.sh next to this file).
+        # colocate shares GPUs by phase; disaggregated separates them (mode='remote' requires it).
+        # tools/max_turns/max_trajectory_tokens/sandbox_* bound the multi-turn sandbox rollout.
         rollout=RolloutConfig(
             sampler_mode='colocate', vllm_gpu_memory_utilization=0.5,
             tools=['sandbox'], max_turns=3, max_trajectory_tokens=3072,
@@ -240,9 +218,8 @@ def main() -> None:
                 if state.reached_max() or state.should_stop():
                     break
         finally:
-            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
-            # error must not mask a training exception), then close the tracker, save the final
-            # checkpoint and release every actor the cluster owns.
+            # TEARDOWN order: close the driver and return lent devices first so a cleanup error
+            # cannot mask a training exception; then tracker, final checkpoint, actor release.
             state.stream_stats = close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()

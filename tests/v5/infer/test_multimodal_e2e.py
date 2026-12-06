@@ -1,21 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end multimodal (vision-language) coverage for ``run_infer`` on the transformers backend.
-
-The generative transformers backend used to load every checkpoint through ``AutoModelForCausalLM``,
-which rejects a VL config outright (``Unrecognized configuration class ... ForCausalLM``), and the
-sampler dropped the image tensors the template encoded, keeping only ``input_ids``. Both gaps are now
-closed: ``build_sampler`` hands the engine the family loader's declared ``model_cls``
-(``Qwen2_5_VLForConditionalGeneration``), and ``TransformersSampler._run_chunk`` collates the encoded
-``pixel_values`` / ``image_grid_thw`` into the engine's ``extra_model_inputs``.
-
-These tests are the proof of that wiring. The weights are random, so nothing here asserts *what* the
-model said -- only that a VL checkpoint loads under its own class and that generation succeeds with an
-image attached. That success is itself the assertion: a VL model given ``<image>`` placeholder tokens
-in ``input_ids`` but no ``pixel_values`` raises on the token/patch-count mismatch, so a clean
-completion means the image tensors really reached ``generate``.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow``.
-"""
+"""Slow GPU tier (run with ``-m slow``): VL generation succeeds only if the encoded image tensors
+reach ``generate`` -- placeholder tokens without ``pixel_values`` raise on the patch-count mismatch."""
 import json
 
 import pytest
@@ -23,16 +8,6 @@ import pytest
 from tests.v5.tiny_loader import build_tiny_multimodal
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
-
-#: The REGISTERED PRODUCT GAP that used to live here (dev template x transformers-engine VL rollout
-#: seam: collapsed vLLM-style placeholder ids vs the processor-expanded ids + per-token
-#: mm_token_type_ids the HF engine consumes) was CLOSED by d41e77952 "统一完整 Trajectory 编码与采样契约"
-#: (per-backend media selection moved INTO encode: the transformers branch keeps the expanded
-#: processor payload, base.py "the transformers engine consumes the expanded feature") with
-#: 7a0f31c79 scoping the placeholder check to serving backends. The strict-xfail marker fired
-#: XPASS on the real-weight run (stageB7_infer_slow.log, 2026-11-27) -- per the marker's own
-#: contract ("the day the product seam is fixed ... the marker comes out") it is removed and the
-#: tests now guard the fixed seam as ordinary assertions.
 
 MODEL_TYPE = 'qwen2_5_vl'
 TEMPLATE = 'qwen2_5_vl'
@@ -74,18 +49,16 @@ def _read_jsonl(path):
 
 
 def _image_paths(row):
-    """The image paths on a row. run_infer round-trips media through HF datasets, which normalises a
-    bare path into ``{'bytes': None, 'path': ...}``; accept either shape so the assertion is about the
-    reference surviving, not its serialisation."""
+    """The image paths on a row: accept a bare path or the HF-normalised ``{'bytes': None, 'path': ...}``
+    dict, so the assertion is about the reference surviving, not its serialisation."""
     return [im['path'] if isinstance(im, dict) else im for im in row['images']]
 
 
 def _run_vl(model_dir, data_path, *, num_return_sequences=1, batch_size=1, out_path=None):
     """Drive ``run_infer``'s generative path over VL rows on the in-process transformers backend.
 
-    ``DistributedConfig(mode='local')`` keeps it single-process and ``temperature>0`` is required because HF
-    greedy decoding rejects ``num_return_sequences>1`` -- the same constraints the text backend tests
-    run under.
+    Needs ``DistributedConfig(mode='local')`` and ``temperature>0`` (HF greedy decoding rejects
+    ``num_return_sequences>1``).
     """
     from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
                                   TemplateConfig)
@@ -126,12 +99,10 @@ def test_vl_transformers_generation_consumes_image(vl_model, tmp_path):
 
 
 def test_vl_transformers_generation_batches_image_rows(vl_model, tmp_path):
-    """Two image rows in one padded batch: ``_extra_model_inputs`` concatenates each row's
-    ``pixel_values`` / ``image_grid_thw`` along dim 0, so a batched VL forward gets every image.
+    """Two image rows in one padded batch: ``pixel_values`` / ``image_grid_thw`` concatenate along dim 0.
 
-    Row order out of ``run_infer`` is not the input order (the text-backend batch tests make the same
-    allowance), so the assertion is that both images were carried through -- one per row -- and both
-    rows generated, not that they line up positionally.
+    Row order out of ``run_infer`` is not the input order, so assert both images were carried through
+    (one per row), not that they line up positionally.
     """
     imgs = [_write_image(tmp_path / f'img{i}.png') for i in range(2)]
     data = _write_vl_data(tmp_path / 'vl.jsonl', imgs)

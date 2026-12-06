@@ -57,9 +57,8 @@ class LossScale:
                 loss = messages[2 * i + 1].get("loss")
                 loss_scale = messages[2 * i + 1].get("loss_scale")
                 if context != messages[2 * i + 1]["content"]:
-                    # An assert here would silently vanish under `python -O`, letting a mispaired
-                    # context/weight through unweighed; the weights this class emits are only
-                    # correct when the pairing holds.
+                    # Not an assert: it would vanish under `python -O`, letting a mispaired
+                    # context/weight through unweighed.
                     raise ValueError(
                         f'Loss-scale context pairing broke at turn {i}: rendered {context!r} does not '
                         f"match the message it was weighed against ({messages[2 * i + 1]['content']!r})."
@@ -144,12 +143,8 @@ class ConfigLossScale(LossScale):
 
 
 class ConcatLossScale(LossScale):
-    """Apply multiple loss scales sequentially.
-
-    The output segments of each underlying loss scale are fed into the next one,
-    and the corresponding weights are multiplied together. This makes it possible
-    to compose strategies such as ``hermes+ignore_empty_think``.
-    """
+    """Apply multiple loss scales sequentially, feeding each one's output segments into the
+    next and multiplying the weights (e.g. ``hermes+ignore_empty_think``)."""
 
     is_binary = None
 

@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Guards for media inputs that may have been chosen by an untrusted caller.
-
-Port of swift's legacy ``SafeUrlFetcher`` (``swift/utils/url_utils.py``) and ``SafeMediaPath``
-(``swift/utils/media_utils.py``), kept self-contained so ``swift.dev`` stays free of legacy runtime
-imports. Reachable from ``swift deploy``/server rollouts, where a chat request's image/audio/video field
-is fetched or opened by the server on the caller's behalf.
-"""
 from __future__ import annotations
 
 import ipaddress
@@ -37,14 +30,10 @@ def _env_float(name: str, default: float) -> float:
 
 
 class SafeUrlFetcher:
-    """Fetch a URL that may have been chosen by an untrusted caller.
+    """Fetch a URL that may have been chosen by an untrusted caller (SSRF-guarded).
 
-    A bare ``requests.get`` turns the server into a proxy for its own network: the caller can point it at
-    the cloud instance metadata endpoint (credentials), at internal HTTP APIs, or at localhost-only admin
-    ports and read the result back through the model (SSRF, CWE-918).
-
-    Every URL is resolved and checked before the request goes out, and redirects are followed one hop at a
-    time so a public URL cannot bounce the request into the internal network. Environment escape hatches:
+    Every URL is resolved and checked before the request goes out, and redirects are followed one
+    checked hop at a time. Environment escape hatches:
 
     - ``SWIFT_ALLOW_INTERNAL_URL=1``: allow private/loopback addresses (cloud metadata stays blocked).
     - ``SWIFT_URL_ALLOWED_HOSTS=host1,host2``: only fetch these hosts; metadata addresses stay blocked.
@@ -198,13 +187,9 @@ class SafeUrlFetcher:
 class SafeMediaPath:
     """Guard a local media path that may have been chosen by an untrusted caller.
 
-    A media field in a request is a URL, base64 data, or a plain string the server looks up on disk. That
-    last form lets a caller name any file the server can open and read it back through the model.
-
-    ``SWIFT_MEDIA_ALLOWED_DIRS=dir1,dir2`` restricts local media to those directories. It is unset by
-    default because training and local inference legitimately load media from anywhere; set it whenever
-    callers are untrusted (an empty allowed dir refuses every local path, which is what a public service
-    usually wants).
+    ``SWIFT_MEDIA_ALLOWED_DIRS=dir1,dir2`` restricts local media to those directories; unset by
+    default because training and local inference legitimately load media from anywhere. An empty
+    allowed dir refuses every local path.
     """
 
     @classmethod

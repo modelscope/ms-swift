@@ -1,27 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Route transformers Hub-kernel downloads through ModelScope.
+"""Route transformers Hub-kernel downloads through ModelScope, falling back to HuggingFace on error.
 
-When a model requests kernelization, transformers auto-downloads the kernel repo via
-``transformers.integrations.hub_kernels.get_kernel`` during model load. That pull targets
-HuggingFace Hub and can fail on networks without HF access.
-
-This patch rewrites ``get_kernel`` to fetch the kernel repo from ModelScope
-(``swift.dev.utils.safe_snapshot_download``) and load it locally via ``kernels.get_local_kernel``,
-falling back to the original HF-based ``get_kernel`` on any error. Mirrors legacy swift's
-``patch_kernels`` (swift/utils/hub_utils.py), minus the build-variant pre-resolution -- the whole
-repo is downloaded, which is simpler and avoids coupling to ModelScope's file-listing API.
-
-The ``USE_HF=1`` env keeps the original HF-based loading, checked on each ``get_kernel`` call, so
-the runtime switch matches legacy semantics.
-
-No-op when transformers has no ``hub_kernels`` integration or the optional ``kernels`` package
-is missing.
-
-Usage (persistent, idempotent)::
-
-    from twinkle.patch import apply_patch
-    from swift.dev.patch.transformers_hub_kernels import TransformersHubKernelPatch
-    apply_patch(None, TransformersHubKernelPatch())
+``USE_HF=1`` keeps the original HF-based loading, checked on each ``get_kernel`` call. No-op when
+transformers has no ``hub_kernels`` integration or the optional ``kernels`` package is missing.
 """
 from twinkle.patch import Patch
 from twinkle.utils import get_logger

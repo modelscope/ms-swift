@@ -1,14 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# PPO with the whole training process written out: rollout -> reward-model scores -> critic values +
-# reference logps -> GAE -> policy step + critic step -> weight publication, with the recipe's step
-# metrics and checkpointing attached.
-# PPO trains TWO models: the POLICY (clipped surrogate over per-token advantages) and the CRITIC (a
-# trainable value head over the reward model's base, clipped value loss). GAE (gamma / lam) turns the
-# critic's pre-update values into advantages; kl_coef is the per-token KL penalty against the frozen
-# reference; num_ppo_epochs replays each batch.
-# Run (online RL runs on Ray; the critic gets its own single-card DeviceGroup):
-#   CUDA_VISIBLE_DEVICES=0,1,2 python examples/v5/rl/ppo/ppo.py
-# Convergence signal: train/total_reward climbing and the critic's explained_variance rising.
+
 import math
 
 from swift.dev.builder import build_prompt_dataloader
@@ -62,9 +53,8 @@ def build_configs() -> RecipeConfigs:
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         generation=GenerationConfig(temperature=0.7),
-        # Algorithm knobs: num_generations = samples per prompt (PPO has no group contract);
-        # num_ppo_epochs = batch replays; cliprange / cliprange_value = the policy / value clipping;
-        # gamma / lam = GAE discount / trace; kl_coef = the per-token KL penalty (beta is unused).
+        # num_ppo_epochs = batch replays; cliprange/cliprange_value = policy/value clipping;
+        # gamma/lam = GAE discount/trace; kl_coef = per-token KL penalty (beta is unused).
         rl=RLConfig(
             rl_type='ppo', num_generations=2, num_ppo_epochs=4,
             cliprange=0.2, cliprange_value=0.2, gamma=1.0, lam=0.95, kl_coef=0.05,
@@ -96,9 +86,8 @@ def main() -> None:
     )
     train_batch_size = geometry.train_batch_size
 
-    # COMPONENTS: model = the policy; critic = the trainable value head (built by the gae estimator);
-    # reference = the frozen initial policy for the KL penalty; orm_scorers = the reward model;
-    # advantage = the GAE estimator; engine = weight publication.
+    # COMPONENTS: policy, critic (trainable value head from the gae estimator), frozen reference,
+    # reward-model scorers, GAE estimator and the weight-publication engine.
     resources = build_policy_objects(
         configs, template, max_steps=geometry.max_steps, batch_size=geometry.batch_size,
         resource_plan=resource_plan, auxiliary_meshes=meshes,
@@ -173,9 +162,8 @@ def main() -> None:
                     state.record_rollout_training(kept['indices'])
                     scores = [scores[index] for index in kept['indices']]
                     facts = dict(facts, **kept)
-                # CRITIC VALUES + REFERENCE LOGPS: two whole-batch response-framed forwards. The
-                # reference logps are taken at the SAMPLING temperature (the ratio math compares
-                # T-scaled logps); the LoRA reference IS the policy, read with its adapter disabled.
+                # CRITIC VALUES + REFERENCE LOGPS: whole-batch response-framed forwards; reference
+                # logps at the SAMPLING temperature (LoRA reference = policy with adapter disabled).
                 values = critic.forward_only(
                     inputs=rows, output_frame='response', output_fields=('values',),
                     task='value', micro_batch_size=batching['micro_batch_size'], compute_loss=False)
@@ -186,9 +174,8 @@ def main() -> None:
                         temperature=temperature, **batching,
                         **({'disable_lora': True} if reference is model else {}),
                     )
-                # GAE (the heart of PPO): token rewards = score on the last token minus kl_coef * KL
-                # against ref_logps, generalized over the pre-update values; the rows come back
-                # carrying advantages / returns / old_logps / old_values.
+                # GAE: token rewards = score on the last token minus kl_coef * KL vs ref_logps,
+                # generalized over pre-update values; rows gain advantages/returns/old_logps/old_values.
                 targets, summary = resources.advantage(
                     rows, ref_out=ref, value_out=values, scores=scores, global_step=state.global_step)
                 metrics.fold(summary, facts, facts.get('version_spans') or ())
@@ -215,9 +202,8 @@ def main() -> None:
                 if state.reached_max() or state.should_stop():
                     break
         finally:
-            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
-            # error must not mask a training exception), then close the tracker, save the final
-            # checkpoint and release every actor the cluster owns.
+            # TEARDOWN order: close the driver and return lent devices first so a cleanup error
+            # cannot mask a training exception; then tracker, final checkpoint, actor release.
             state.stream_stats = close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()

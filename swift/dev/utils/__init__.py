@@ -1,26 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""dev's self-contained utility layer.
-
-Two kinds of module live here. The first are copies of the helpers dev used to import from
-``swift.utils`` / ``swift.hub``, so the dev stack no longer couples to legacy for them. This now
-includes the previously-deferred complex utils -- ``parse_args``, ``safe_snapshot_download`` +
-``get_hub``, ``HfConfigFactory`` and ``get_n_params_grads`` -- all internalized here (hub access is
-trimmed to the download / load subset dev uses and serialized via ``twinkle.utils.processing_lock``).
-
-The second are dev's own cross-cutting infrastructure modules, which belong to no single vertical and
-so are imported submodule-qualified rather than re-exported below: :mod:`swift.dev.utils.naming`
-(swift-style config name -> twinkle constructible), :mod:`swift.dev.utils.plugin` (the SwiftPlugin
-registry / kind mechanism), :mod:`swift.dev.utils.tags` (the controlled model / dataset tag vocabulary)
-and :mod:`swift.dev.utils.version` (dev's ``__version__``).
-"""
 import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    # Static-analysis-only re-imports: hand IDEs / type checkers the real symbol bindings so
-    # autocomplete, go-to-definition and ``from swift.dev.utils import X`` resolution all work,
-    # without executing the heavy submodule imports at runtime. Runtime resolution stays lazy via
-    # ``__getattr__`` below; this block never runs (``TYPE_CHECKING`` is False outside analyzers).
+    # Static-analysis-only bindings for IDEs/type checkers; runtime resolution stays lazy
+    # via ``__getattr__`` below (this block never executes at runtime).
     from .env import get_dist_setting, get_hf_endpoint, is_dist, is_master, use_hf_hub
     from .hf_config import HfConfigFactory
     from .hub import get_hub, safe_snapshot_download
@@ -31,12 +15,8 @@ if TYPE_CHECKING:
                         resolve_deepspeed_config, resolve_fsdp_config, seed_everything,
                         split_list, split_str_parts_by)
 
-# Public name -> the submodule that defines it. Imports are deferred (PEP 562 ``__getattr__``) so
-# that importing this package -- e.g. via the stdlib-only leaf ``swift.dev.utils.logger`` -- never
-# eager-loads the torch / hub / transformers-heavy submodules (``torch_utils`` / ``hub`` /
-# ``hf_config`` / ``utils``). ``swift.dev.config`` relies on this to keep
-# their own import torch-free; ``get_logger`` stays a light leaf for the same reason (see logger.py,
-# whose lazy ``env`` read is also stdlib-only).
+# Public name -> defining submodule; imports are deferred (PEP 562) so importing this package
+# never eager-loads torch/hub/transformers-heavy submodules (swift.dev.config relies on this).
 _LAZY_ATTRS = {
     'get_dist_setting': 'env',
     'get_hf_endpoint': 'env',

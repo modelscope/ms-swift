@@ -1,14 +1,4 @@
-"""Unit tests for swift.dev.model after the twinkle-inheritance refactor.
-
-The dev Model classes now inherit twinkle's concrete Model implementations
-directly, so tests focus on:
-- the shared data-format / loss / InputProcessor contracts (lightweight), and
-- the inheritance wiring (TransformersModel subclasses twinkle,
-  TrainableModel == twinkle base).
-
-Constructing a real twinkle Model needs a downloadable model + process group, so
-those paths are covered by skip-guarded integration tests rather than unit tests.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
 import pytest
 import torch
@@ -22,9 +12,7 @@ from swift.dev.model.transformers_model import TransformersModel
 from swift.dev.processor import InputProcessor
 from swift.dev.utils import to_device
 
-# ======================================================================
-# Data format — now twinkle's InputFeature/ModelOutput/LossOutput (dict-based)
-# ======================================================================
+# Data format (twinkle InputFeature/ModelOutput/LossOutput)
 
 
 class TestInputFeature:
@@ -90,16 +78,14 @@ class TestToDevice:
             'length': 4,
         }
         result = to_device(data, 'cpu')
-        # swift.utils.to_device returns a new mapping (not in-place); assert the moved tensors
+        # swift.dev.utils.to_device returns a new mapping (not in-place); assert the moved tensors
         # land on the target device and non-tensor values are carried through unchanged.
         assert result['input_ids'].device == torch.device('cpu')
         assert result['attention_mask'].device == torch.device('cpu')
         assert result['length'] == 4
 
 
-# ======================================================================
 # Loss
-# ======================================================================
 
 
 class TestLossBase:
@@ -193,9 +179,7 @@ class TestGRPOLoss:
         assert result['loss'].item() == 0.0
 
 
-# ======================================================================
-# InputProcessor — swift extension over twinkle (template collate hooks)
-# ======================================================================
+# InputProcessor (template collate hooks)
 
 
 class TestInputProcessor:
@@ -282,9 +266,7 @@ class TestInputProcessor:
         assert unpacked[0][1, 2] == 0
 
 
-# ======================================================================
 # Model contract & inheritance wiring
-# ======================================================================
 
 
 class TestTrainableModelContract:
@@ -329,15 +311,13 @@ class TestTransformersModelInheritance:
         assert issubclass(TransformersModel, TrainableModel)
 
     def test_inherits_forward_backward(self):
-        """forward/backward/save come from twinkle, not re-implemented in dev."""
+        """forward/backward/save come from twinkle."""
         assert TransformersModel.forward is not None
         assert TransformersModel.forward_backward is not None
         assert TransformersModel.save is not None
 
 
-# ======================================================================
-# selective_log_softmax (twinkle util used by the forward path)
-# ======================================================================
+# selective_log_softmax
 
 
 class TestSelectiveLogSoftmax:
@@ -368,9 +348,7 @@ class TestSelectiveLogSoftmax:
         assert (result <= 0).all()
 
 
-# ======================================================================
-# Contract consistency — swift data formats ARE twinkle's now
-# ======================================================================
+# Contract consistency
 
 
 def test_contract_consistency_with_twinkle():

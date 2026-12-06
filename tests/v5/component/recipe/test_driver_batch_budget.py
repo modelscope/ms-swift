@@ -1,14 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The StreamingDriver batch budget must survive a checkpoint taken inside a delivered batch."""
 import pytest
 
 from swift.dev.recipe.utils import RolloutGeometry, resolve_driver_batch_budget
 
-# The snapshot states below are what ``StreamingDriver.state_dict`` writes: ``handed`` already
-# excludes a delivery the resume will hand out again, and ``replay_skip_rows`` says how many of
-# its rows the trainer had trained (all ``batch_size`` at a batch tail, where the delivery is
-# dropped from the replay instead).
-# Every case has a 64-row delivery filled by 8 optimizer updates.
+# Snapshot states as ``StreamingDriver.state_dict`` writes them: ``handed`` excludes a delivery the
+# resume re-hands; ``replay_skip_rows`` counts trained rows (all ``batch_size`` at a batch tail).
 MID_BATCH = {'handed': 0, 'consumed_batches': 0, 'replay_skip_rows': 32}
 BATCH_TAIL = {'handed': 1, 'consumed_batches': 0, 'replay_skip_rows': 64}
 

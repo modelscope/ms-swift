@@ -1,10 +1,8 @@
-"""Mechanical legacy-field coverage for every non-SFT v5 CLI.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Each entry pairs a legacy v4 ``*Arguments`` class with the exact Config classes the matching
-``parse_*_configs`` builds, so ``build_legacy_contract`` sees the same owners the real parser does.
-The surface mirrors the commands that still exist (app/rollout/sample were folded into infer or
-removed), and only the surviving compatibility mechanisms are exercised: the consumer-audit registry
-was deleted, so there is no consumer assertion here.
+"""Mechanical legacy-field coverage for every non-SFT v5 CLI: each entry pairs a legacy v4
+``*Arguments`` class with the exact Config classes the matching ``parse_*_configs`` builds, so
+``build_legacy_contract`` sees the same owners the real parser does.
 """
 import dataclasses
 

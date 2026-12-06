@@ -1,9 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Adapt the official Ling3 tiny remote code without changing its parameter layout.
-
-Both certified Transformers versions share attention and KDA adapters. Construction
-metadata and RoPE lifecycle differences are isolated in ``ling3_rope``.
-"""
+"""Adapt the official Ling3 tiny remote code without changing its parameter layout."""
 import torch
 import torch.nn.functional as F
 from contextvars import ContextVar

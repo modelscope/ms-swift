@@ -87,11 +87,10 @@ Select the routing replay strategy via the `--router_replay_mode` parameter:
 Environment requirements:
 
 - R3 requires vLLM ≥ 0.14.0 to support returning `routed_experts` information.
-- The legacy implementation supports only Megatron; v5 supports both Transformers and Megatron training backends.
+- Router Replay is currently only available with the Megatron backend.
 
-### v5 remote R3
+The v5 router replay usage (including the Transformers backend and remote R3) is documented with v5: see the "Router replay" section of `docs/v5/source_en/algorithms/online-rl.mdx`.
 
-The v5 remote R3 usage (`--mode remote --router_replay_mode R3` and the twinkle-server switches it needs) is documented with v5: see the "Router replay" section of `docs/v5/source_en/alignment/online-rl.mdx`.
 ### Relationship with Training-Inference Correction
 
 Router Replay and the importance sampling (IS) correction described in [Training-Inference Mismatch](training_inference_mismatch.md) are complementary:

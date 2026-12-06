@@ -1,14 +1,5 @@
-# v5 server client: multi-LoRA fine-tuning + sampling against a running twinkle-server.
-#
-# This is the client half of the server/ pair. It attaches SEVERAL named LoRA adapters to
-# one resident base model (the server's model app is configured with max_loras=4), trains
-# each over HTTP, saves it, then samples from the saved adapter to verify end-to-end. The
-# base model is built server-side through swift's family loader (see server_config.yaml).
-#
-# The server must already be running (see serve.sh). Everything here is remote: no model
-# weights are loaded in this process; it only issues HTTP calls via the twinkle client.
-#
-# Run through train.sh, which pins the env vars below and the interpreter.
+# Copyright (c) ModelScope Contributors. All rights reserved.
+# The server must already be running (see serve.sh); this client only issues remote HTTP calls.
 
 import os
 
@@ -21,7 +12,6 @@ from twinkle.dataset import Dataset, DatasetMeta
 from twinkle_client import init_twinkle_client
 from twinkle_client.model import MultiLoraTransformersModel
 from twinkle_client.sampler import vLLMSampler
-# MEASURED: client verified against server (2026-11-24)
 
 logger = get_logger()
 
@@ -35,16 +25,13 @@ api_key = os.environ.get('TWINKLE_SERVER_TOKEN', 'EMPTY_TOKEN')
 # render through the checkpoint's own jinja chat_template instead.
 template_cls = os.environ.get('TWINKLE_TEMPLATE', 'Qwen3_5Template')
 
-# Multi-LoRA: several named adapters co-resident on one base model. Comma-separated; the
-# smoke shrinks this to a single name and a couple of steps.
+# Multi-LoRA: several named adapters co-resident on one base model (comma-separated names).
 adapter_names = [n for n in os.environ.get('TWINKLE_ADAPTER_NAMES', 'assistant,coder').split(',') if n]
 max_steps = int(os.environ.get('TWINKLE_MAX_STEPS', '6'))
 data_slice = int(os.environ.get('TWINKLE_DATA_SLICE', '200'))
 
-# Per-adapter self-cognition personas: each named LoRA is taught a DIFFERENT identity, so
-# sampling adapter A vs adapter B yields distinguishable identities (the un-adapted base
-# model answers with its own pretrained identity as a third, independent control). Training
-# every adapter on one shared recipe would make their identities indistinguishable by name.
+# Per-adapter personas: each LoRA learns a DIFFERENT identity so sampling A vs B is distinguishable
+# (the un-adapted base answers with its own pretrained identity as a control).
 ADAPTER_PERSONAS = {
     'assistant': {'model_name': 'twinkle助手', 'model_author': 'ModelScope社区'},
     'coder': {'model_name': 'twinkle代码助手', 'model_author': 'ModelScope社区'},
@@ -52,9 +39,8 @@ ADAPTER_PERSONAS = {
 
 
 def build_dataloader(adapter_name):
-    # Self-cognition dataset: teaches the model its own name/author. Encoded server-side by
-    # the processor app; the client only ships the recipe. One dataloader per adapter, each
-    # with that adapter's persona, so every adapter trains its own identity from row 0.
+    # Self-cognition dataset encoded server-side; one dataloader per adapter so each trains its
+    # own persona from row 0.
     persona = ADAPTER_PERSONAS.get(
         adapter_name, {'model_name': f'twinkle模型（{adapter_name}）', 'model_author': 'ModelScope社区'})
     dataset = Dataset(dataset_meta=DatasetMeta('ms://swift/self-cognition', data_slice=range(data_slice)))
@@ -65,12 +51,8 @@ def build_dataloader(adapter_name):
 
 
 def train_adapter(model, dataloader, adapter_name):
-    # Attach a named LoRA adapter to the resident base model. max_loras on the server bounds
-    # how many can coexist; adding a second name here is what makes this multi-LoRA.
-    # Deliberately NO save_dir: the server owns the checkpoint store (TWINKLE_DEFAULT_SAVE_DIR,
-    # default ./outputs under the server cwd) and save() hands back a `twinkle://` URI. Passing
-    # a client-side save_dir only works when client and server share a filesystem and the
-    # directory already exists on the server, so the managed store is the portable choice.
+    # Attach a named LoRA (server max_loras bounds co-residency). NO save_dir: the server owns the
+    # checkpoint store and save() returns a twinkle:// URI (a client save_dir needs a shared FS).
     lora_config = LoraConfig(target_modules='all-linear')
     model.add_adapter_to_model(adapter_name, lora_config, gradient_accumulation_steps=2)
 
@@ -114,11 +96,8 @@ def sample(adapter_uri=None, tokenizer=None):
     sampler = vLLMSampler(model_id=base_model)
     sampler.set_template(template_cls, model_id=base_model)
 
-    # Identity probes: 「你是谁？」 elicits the trained author, but at small step counts the
-    # persona NAME may only surface on a name-eliciting question (the self-cognition recipe's
-    # {{NAME}} rows include 「你叫什么名字呀！」-style queries). Probe BOTH so each adapter's
-    # own persona name is observable; the un-adapted base must still answer with its own
-    # pretrained identity on the SAME prompts (third-identity control).
+    # Probe both identity and name questions: at small step counts the persona name may only
+    # surface on a name-eliciting prompt; the base model is the third-identity control.
     trajectories = [
         {
             'messages': [
@@ -127,8 +106,8 @@ def sample(adapter_uri=None, tokenizer=None):
             ]
         } for prompt in ('你是谁？', '你叫什么名字？')
     ]
-    # max_tokens must clear Qwen3.5's thinking preamble: a 64-token window stops mid-thought,
-    # before the identity statement is ever emitted. 512 tokens reaches the answer (measured).
+    # max_tokens must clear Qwen3.5's thinking preamble: a 64-token window stops mid-thought;
+    # 512 tokens reaches the identity statement.
     responses = sampler.sample(
         inputs=trajectories,
         sampling_params={'max_tokens': 512, 'temperature': 0.0},
@@ -158,9 +137,8 @@ def main():
     from swift.dev.utils.hub import safe_snapshot_download
     tokenizer = AutoTokenizer.from_pretrained(safe_snapshot_download(base_model), trust_remote_code=True)
 
-    # Train each named adapter against the one resident base model (multi-LoRA). Each gets
-    # its own dataloader carrying its own persona (a shared dataloader would both share the
-    # identity and hand later adapters a mid-dataset slice).
+    # One dataloader per adapter carrying its own persona; a shared one would share the identity
+    # and hand later adapters a mid-dataset slice.
     saved = {}
     for adapter_name in adapter_names:
         dataloader = build_dataloader(adapter_name)

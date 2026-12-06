@@ -23,9 +23,8 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: Built-in engine names a ``--sampler`` resolves to with no external source; anything else is a
-#: custom sampler, reached by class or by source (see :func:`_resolve_sampler`). 'openai' is not an
-#: engine either: it resolves in :func:`build_sampler` before the engine table.
+#: Built-in engine names; anything else is a custom sampler (by class or source). 'openai' is not
+#: an engine either: it resolves in :func:`build_sampler` before the engine table.
 SamplerBackend = Literal["vllm", "sglang", "transformers"]
 
 #: ModelConfig knobs the engines accept, under the name each uses for them; everything else an
@@ -43,11 +42,8 @@ _SAMPLERS: Dict[str, type] = {}
 def _sampler_kind() -> PluginKind:
     """Declare (once) and seed the 'sampler' plugin kind, then return it.
 
-    Lazy: seeding needs twinkle's Sampler base (whose package pulls in vLLM), so it runs here where
-    the engine stack is imported anyway; engines are seeded by name into the table plugins share.
-    ``ensure_kind`` makes the declare-or-fetch atomic -- the DAG builds concurrently-ready resources
-    in parallel threads, and with a plain check-then-register two first resolves both register and
-    the second dies on the duplicate.
+    Lazy: seeding needs twinkle's Sampler base (whose package pulls in vLLM). ``ensure_kind`` is
+    atomic -- the DAG resolves resources in parallel threads and check-then-register would race.
     """
     import twinkle.sampler as twinkle_sampler
 
@@ -70,10 +66,8 @@ def _resolve_sampler(spec: Any) -> Tuple[type, Optional[str]]:
     if spec == "pt":
         spec = "transformers"
     if spec in ("client", "no", "twinkle"):
-        # legacy's remote-generation sampler ('client'; 'twinkle' briefly replaced it in v5) and its
-        # preprocessing-only 'no'. A served model is reached through its OpenAI API (`--sampler
-        # openai --infer_url`), never a swift-side engine; without this guard the spec falls into
-        # plugin resolution and dies with an unrelated "plugin not found" error.
+        # Legacy remote-generation specs are not migrated; a served model is reached via
+        # `--sampler openai --infer_url`, so guard here instead of a 'plugin not found' error.
         raise ValueError(
             f"sampler={spec!r} (legacy remote generation) is not migrated: v5 samples with the local "
             "vllm/sglang/transformers backends. For a served model use `--sampler openai --infer_url "
@@ -92,9 +86,8 @@ _POOLING_TASK_MAP = {
     "embedding": "embed",
     "seq_cls": "classify",
     "reranker": "classify",
-    # System-1 scoring: the engine's decision pooler scores each record's options. Only SGLang
-    # serves it, and only for the kev / clef checkpoint families (twinkle PoolingParams validates
-    # the family); the route in inferencer falls back to the transformers forward for every other one.
+    # System-1 scoring: only SGLang serves the decision pooler, and only for the kev / clef
+    # families; other families fall back to the transformers forward in the inferencer.
     "decision": "decision",
 }
 
@@ -121,9 +114,8 @@ def build_engine_args(
     #: Not engine args: ``engine_kwargs`` is merged verbatim below, and the LoRA knobs are owned by
     #: _enable_lora/_max_adapter_rank -- a config default here would squat the key and defeat them.
     excluded = {"engine_kwargs"}
-    # sglang spells its parallel sizes tp_size/dp_size on sglang.Engine, but SGLangEngine takes them
-    # as tensor_parallel_size/data_parallel_size; forwarding the short names would collide with the
-    # engine's own explicit keywords (``dict(tp_size=..., **engine_kwargs)`` -> TypeError).
+    # SGLangEngine takes tensor_parallel_size/data_parallel_size; forwarding sglang's short
+    # tp_size/dp_size names would collide with its explicit keywords (TypeError).
     sglang_rename = {"tp_size": "tensor_parallel_size", "dp_size": "data_parallel_size"}
     result = {}
     for name, value in asdict(rollout_config).items():
@@ -134,12 +126,8 @@ def build_engine_args(
             if backend == "sglang":
                 key = sglang_rename.get(key, key)
             result[key] = value
-    # Only a knob still at its Config default may be dropped here (e.g. enable_ep_moe=False, retired
-    # in sglang 0.5.x): SGLangSampler validates engine_args fail-loud, and such a default forwarded
-    # by the loop above would raise there before SGLangEngine's warn-and-drop lane runs. A value the
-    # user changed is left in on purpose -- dropping it would silence a knob they asked for, so it
-    # raises at the sampler instead. Judged against twinkle's public probe; the ImportError case
-    # (sglang not installed, e.g. a client-only process) leaves the args untouched.
+    # Drop only knobs still at their Config default that the installed sglang no longer accepts;
+    # a user-changed value is left in and raises at the sampler instead of being silenced.
     if backend == "sglang":
         from twinkle.sampler.sglang_sampler import sglang_engine_arg_names
 
@@ -162,16 +150,9 @@ def resolve_twinkle_template(
 ) -> Dict[str, Any]:
     """dev Configs -> a serializable template spec for a sampler in a Ray actor.
 
-    Returns ``{'template_cls': 'SwiftTemplate', 'template_spec': {...}}`` -- the NAME ``register`` (the
-    swift worker-startup hook) exports into ``twinkle.template`` plus the JSON form of the dev
-    ``TemplateSpec``. The worker rebuilds the dev Template from it (``Template.from_spec``), so the
-    served sampler encodes with the SAME template the training side built from the same Configs --
-    twinkle's own family map only covers a handful of models and would otherwise hand a swift-only
-    family (e.g. gemma) the generic jinja ``Template``. The same shape is what the remote client
-    paths post (``recipe/utils.py`` / ``builders/remote.py``), so a client's ``set_template`` against
-    this deployment's pin is idempotent when the Configs agree.
-
-    ``template_config=None`` (a client that only knows the model) serializes the default TemplateConfig.
+    Returns ``{'template_cls': 'SwiftTemplate', 'template_spec': {...}}``; the worker rebuilds the
+    dev Template from it so the sampler encodes with the SAME template the training side built
+    from the same Configs. ``template_config=None`` serializes the default TemplateConfig.
     """
     from dataclasses import asdict
     import json
@@ -250,7 +231,8 @@ def build_sampler(
             'Use --sampler sglang for a kev / clef checkpoint, or the transformers forward.'
         )
     if backend == "openai":
-        return _build_openai_sampler(model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
+        return _build_openai_sampler(
+            model_config, template, is_pooling, adapters, base_url=base_url, api_key=api_key)
     sampler_cls, engine = _resolve_sampler(backend)
     if is_pooling and engine == "transformers":
         raise ValueError(
@@ -299,27 +281,15 @@ def build_sampler(
         if adapters:
             _enable_lora(kwargs, engine, adapters)
 
-        # A local single-process build (no DeviceMesh, no remote group) carries no GPU-group
-        # assignment: CUDA_VISIBLE_DEVICES is the whole machine, not a replica's share. The
-        # engine-side auto-TP (vLLMSampler / SGLangSampler) would read it as the TP width and
-        # grab every visible card -- on a 3-card box a 4-head model then dies with "Total number
-        # of attention heads (4) must be divisible by tensor parallel size (3)". Every CLI and
-        # recipe path already pins TP from RolloutConfig (vllm_tensor_parallel_size / sglang_tp_size,
-        # default 1) through build_engine_args (cli/infer.py, cli/eval.py, build_rl_sampler); apply
-        # the same default here so a programmatic run_infer(engine_args=...) build agrees with the
-        # CLI instead of silently widening to the host's card count. An explicit engine_args entry
-        # still wins, and meshed / remote builds keep the engine-side auto-detect over the devices
-        # Ray actually assigned them.
+        # A local single-process build carries no GPU-group assignment: pin TP=1 so engine-side
+        # auto-TP does not grab every visible card; explicit engine_args and meshed/remote builds
+        # keep their own width.
         if engine in ("vllm", "sglang") and device_mesh is None and remote_group is None:
             kwargs.setdefault("tensor_parallel_size", 1)
 
-        # A family whose loader declares trust_remote_code needs it on EVERY built-in engine: its
-        # checkpoints ship remote code (auto_map) that must execute, while the twinkle engine
-        # defaults do not (TransformersEngine defaults False, VLLMEngine True). A loader that does
-        # not declare it says nothing here, so each engine keeps its own default instead of being
-        # fed the loader's class default False. setdefault keeps an explicit engine_args override.
-        # Without this, a remote-code family (e.g. PaddleOCR-VL-1.5, whose bundled modeling is the
-        # only working implementation) loads the broken in-tree class on the transformers engine.
+        # A loader that declares trust_remote_code needs it on EVERY built-in engine (its
+        # checkpoints ship remote code); an undeclared loader keeps each engine's own default.
+        # setdefault keeps an explicit engine_args override.
         from swift.dev.builder.model import _resolve_model_loader
 
         loader = _resolve_model_loader(model_config)
@@ -357,11 +327,9 @@ def _build_openai_sampler(model_config: "ModelConfig", template: Any, is_pooling
                           base_url: Optional[str], api_key: Optional[str]) -> Any:
     """backend='openai': the chat-completions API of an already-served model.
 
-    No engine is built here. ``OpenAI`` posts the trajectory's messages to ``{base_url}/chat/completions``
-    and ``APISampler`` re-encodes the reply with the LOCAL ``template``, so the rollout's token account
-    stays the trainer's (logprobs are None: the API returns none). ``model`` is the user-typed
-    ``--model``: the request's model name AND the tokenizer/template source, so it must resolve locally.
-    Pooling and local LoRA have no OpenAI surface -- a served LoRA is the server's business.
+    No engine and no local model: ``model`` is the name the server routes on, and the server
+    applies its own chat template. A reply carries token ids only when a local ``template`` is
+    passed; logprobs are None. Pooling and local LoRA have no OpenAI surface.
     """
     from twinkle_agentic.protocol.api_sampler import APISampler
     from twinkle_agentic.protocol.openai import OpenAI
@@ -378,16 +346,13 @@ def _build_openai_sampler(model_config: "ModelConfig", template: Any, is_pooling
             "load into a served model. Serve the merged or LoRA-loaded model with `swift deploy` and "
             "point --infer_url at it, or run the local backends."
         )
-    if template is None:
-        raise ValueError('backend="openai" needs the local template: the reply is re-encoded client-side.')
     if not base_url:
         raise ValueError(
             'backend="openai" needs --infer_url: the OpenAI-compatible base_url of the served model '
             '(e.g. http://127.0.0.1:8100/v1, a `swift deploy` or any OpenAI server).')
     served_name = getattr(model_config, "_model_id_or_path", None) or model_config.model
-    # Local OpenAI-compatible servers ignore the key value but the client library refuses to
-    # construct without one -- the community placeholder keeps a local endpoint key-free (same as
-    # eval's --eval_url path).
+    # Local OpenAI-compatible servers ignore the key value but the client library requires one;
+    # the community placeholder keeps a local endpoint key-free.
     api = OpenAI(model=served_name, api_key=api_key or "EMPTY", base_url=base_url)
     return APISampler(api, template)
 
@@ -407,6 +372,29 @@ def _enable_lora(kwargs: Dict[str, Any], backend: str, adapters: List[str]) -> N
     elif backend == "sglang":
         kwargs.setdefault("enable_lora", True)
         kwargs.setdefault("max_loras_per_batch", len(adapters))
+        # sglang requires max_lora_rank and lora_target_modules up front; derive the TRAINED
+        # suffixes from the weights (not the config regex). Explicit engine_args win via setdefault.
+        kwargs.setdefault("max_lora_rank", _max_adapter_rank(adapters))
+        kwargs.setdefault("lora_target_modules", _sglang_lora_target_modules(adapters))
+
+
+def _sglang_lora_target_modules(adapters: List[str]) -> List[str]:
+    """Union of the trained module suffixes across ``adapters`` for sglang's ``lora_target_modules``.
+
+    Reads trained suffixes from each adapter's weights; with no readable weights fall back to
+    sglang's ``all`` sentinel -- never an empty list, which trips the startup assertion.
+    """
+    from .adapter import _trained_lora_target_modules
+
+    modules: set = set()
+    for adapter in adapters:
+        weights_path = os.path.join(adapter, "adapter_model.safetensors")
+        if not os.path.isfile(weights_path):
+            logger.warning(f"No adapter_model.safetensors under {adapter}; "
+                           "falling back to lora_target_modules=['all'] for sglang.")
+            continue
+        modules.update(_trained_lora_target_modules(adapter))
+    return sorted(modules) if modules else ["all"]
 
 
 def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
@@ -426,10 +414,9 @@ def _max_adapter_rank(adapters: List[str], default: int = 16) -> int:
 def apply_generation_baseline(generation_config: Optional[GenerationConfig], model_id: Optional[str]) -> None:
     """Fill unset sampling knobs from the model's own ``generation_config.json``; explicit knobs win.
 
-    legacy loaded the model-side file as the sampling baseline, so a model's declared defaults (a low
-    temperature, gemma's top_k/top_p) survive when the caller sets nothing; without this the samplers'
-    own defaults (temperature=1.0) silently replace them. ``GenerationConfig.generation_config`` -- a
-    path, directory, or HF GenerationConfig instance -- overrides the model id as the source.
+    The model's declared sampling defaults survive when the caller sets nothing.
+    ``GenerationConfig.generation_config`` (path, directory, or HF instance) overrides the model
+    id as the source.
     """
     if generation_config is None:
         return
@@ -479,10 +466,8 @@ def sampling_params_dict(generation_config: Optional[GenerationConfig] = None, *
             value = getattr(generation_config, name)
             if value is not None:
                 if name == "top_k" and value == 0:
-                    # HF spells "disabled" as 0; the sampler side spells it -1. The model-default
-                    # backfill already maps this, but a user's explicit --top_k 0 (or an API-built
-                    # GenerationConfig) went straight to SamplingParams and was rejected -- the
-                    # CLI/API surface and the baseline path disagreed on one spelling.
+                    # HF spells "disabled" top_k as 0; the sampler side spells it -1 (also for an
+                    # explicit --top_k 0 or an API-built GenerationConfig).
                     value = -1
                 params[name] = value
         if generation_config.stop_words:

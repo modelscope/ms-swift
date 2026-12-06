@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 GALORE SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# GaLore (Gradient Low-Rank Projection) trains ALL parameters but keeps AdamW's optimizer states
-# in a rank-128 subspace: gradients are projected down, the optimizer steps there, then the update
-# is projected back. The projection refreshes every galore_update_proj_gap steps. You get
-# full-parameter quality at roughly LoRA-sized optimizer memory -- the middle ground between
-# ../full/train.py and ../lora/train.py. use_galore + galore_* live on TrainConfig; the loop is
-# unchanged (the projection happens inside the optimizer).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/galore/train.py
-# Convergence signal: the loss falling (full-parameter trajectory, adapter-sized memory).
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -38,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: PASS full-param 16 steps loss 3.3706->1.8744 Δθ≠0 tuner_config=None (2026-11-26, f695138b3)
 
 
 def build_configs() -> dict:

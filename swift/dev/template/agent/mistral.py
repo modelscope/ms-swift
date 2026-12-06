@@ -54,9 +54,8 @@ class MistralAgentTemplate(BaseAgentTemplate):
         return f"{system or ''}[AVAILABLE_TOOLS]{json.dumps(specs, ensure_ascii=False)}[/AVAILABLE_TOOLS]"
 
     def _format_tool_calls(self, tool_call_messages):
-        # One block per call: the name verbatim, the arguments as the caller wrote them (a str) or
-        # serialized (a dict). The turn's </s> is NOT part of the block -- the encoder emits it as
-        # the round separator, or as the response suffix when the call ends the sample.
+        # One block per call: name verbatim, arguments as written (str) or serialized (dict).
+        # The turn's </s> is emitted by the encoder as round separator / response suffix, not here.
         tool_calls = []
         for message in tool_call_messages:
             tool_call = self._raw_tool_call(message["content"])

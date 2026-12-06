@@ -1,18 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F10 (Q05-1 b/c): the per-node binding the REAL session builds after an upgrade.
-
-The sibling fixtures (``_fakes.build_session``) replace ``GraphSession._build_binding``
-with a fake, so the registry->binding resolution itself was never asserted. This file
-keeps the REAL ``_build_binding`` and checks, per node, that the binding class equals the
-class the registry declares for that node's type. The expected table below is written
-literally (the test IS the oracle, independent of ``COMPONENT_CLASSES``); it is then
-cross-checked against the registry's own binding table.
-
-Reverse: misalign the binding table by ONE row against the registry order -> the targeted
-node's binding class no longer matches the registry-declared class (RED for that reason),
-then restore (GREEN). The misalignment is an in-process data patch wrapped in try/finally;
-no product file is touched.
-"""
+"""Per-node binding the REAL session builds after an upgrade: the expected table is written
+literally (the test is the oracle), then cross-checked against the registry's binding table."""
 
 from __future__ import annotations
 import copy
@@ -27,9 +15,8 @@ from swift.dev.webui.graph import Graph
 from swift.dev.webui.session import GraphSession
 from ._fakes import base_declaration
 
-#: The registry-declared binding class per descriptor type, written literally as the
-#: independent oracle (NOT read back from COMPONENT_CLASSES). Covers every node type of
-#: the two-loop base declaration.
+#: The registry-declared binding class per descriptor type, written literally as the independent
+#: oracle (NOT read back from COMPONENT_CLASSES).
 EXPECTED_BINDING = {
     "dataset": "DatasetComponent",
     "dataloader": "DataloaderComponent",

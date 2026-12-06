@@ -1,4 +1,4 @@
-"""RL iteration accounting: actual batches, physical resources, durable records."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 import importlib
 from types import SimpleNamespace as NS
@@ -120,6 +120,8 @@ def test_actor_memory_sample_precedes_periodic_checkpoint(tmp_path, monkeypatch)
 
     state.record = record
     state.step_tail = tail
+    # The RL loop publishes the loop position before on_step_begin (run_policy.py:186).
+    state.publish_state = lambda **kwargs: None
     state.tracker = RunTracker(None, str(tmp_path))
     attach_rollout_metrics(state)
     state.setup_rollout_metrics([("trainer", [0])])
@@ -170,6 +172,7 @@ def test_dropped_optimizer_tail_does_not_count_as_trained(tmp_path, monkeypatch)
         is_grad_sync_boundary=lambda: state.micro_step % 2 == 0,
         reached_max=lambda: False,
         should_stop=lambda: False,
+        publish_state=lambda **kwargs: None,
         step_tail=lambda **kw: None,
     )
 
@@ -237,6 +240,7 @@ def test_failed_optimizer_never_records_a_successful_update(tmp_path, monkeypatc
         max_grad_norm=1,
         reached_max=lambda: False,
         should_stop=lambda: False,
+        publish_state=lambda **kwargs: None,
         record=lambda: pytest.fail("failed optimizer must not advance the step"),
     )
     monkeypatch.setattr(mod, "_forward_kwargs", lambda *args, **kwargs: {})

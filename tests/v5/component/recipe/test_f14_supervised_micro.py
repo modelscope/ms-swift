@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — 15-F-5 (U5b:18), 20-D-2 / R-3 / R-16 (U5b:28), 15-D-3 (U5b:26), PR tier.
-
-15-F-5  ``policy_group_requests``: one ``prm_<i>`` group per PRM MODEL and one ``reward_<i>`` per
-        ORM model; rule/plugin channels get NO device group (``split_channel`` semantics).
-20-D-2  ``_supervised_micro_kwargs(task)``: embedding/decision forwards carry NO micro_batch_size
-        (the task registry declares them non-micro_batchable); causal_lm carries the given value.
-R-3     ``_WHOLE_BATCH_EVAL_TASKS == {non-micro_batchable tasks} | {reranker, generative_reranker}``
-        and ``_Evaluation(forward_task='embedding').micro_batch_size is None``.
-R-16    ``SentenceTransformerModel._reject_micro_batching``: a non-default micro option raises
-        'cannot micro-batch'; defaults pass (the recipe forwards them verbatim).
-15-D-3  ``run_supervised``: a raising ``on_train_end`` callback does NOT fail a completed run
-        (the error is logged, the run returns its history) — harness reused from
-        test_recipe_micro_batch.py via ``wire_callbacks``.
-
-Oracle: twinkle's task registry (``TASKS`` / ``TaskSpec.micro_batchable``), the split_channel
-rule-vs-model semantics, and the处置表 contracts — asserted against the real product functions.
-CPU-only, unmarked L1.
-"""
 from types import SimpleNamespace
 
 import pytest
@@ -98,9 +80,8 @@ def test_r3_embedding_evaluation_runs_whole_batch():
 
 
 def test_r17_final_eval_follows_eval_strategy():
-    """``--eval_strategy no`` means no evaluation at all: a val dataset only makes the run eval-CAPABLE,
-    so the final pass that ``run_supervised`` always attempts must not run. Reverse: drop the
-    ``eval_enabled`` half of ``eval_capable`` -> the 'no' row calls evaluate and goes red."""
+    """``--eval_strategy no`` means no evaluation at all: a val dataset only makes the run
+    eval-CAPABLE, so the final pass must not run."""
     from swift.dev.recipe.supervised import _Evaluation
 
     def build(strategy):
@@ -123,10 +104,8 @@ def test_r17_final_eval_follows_eval_strategy():
 
 
 def test_r18_unnamed_actor_param_dtype_stores_a_lora_base_in_the_compute_dtype():
-    """The strategy upcasts only the parameters that require grad, so a frozen LoRA base gains nothing
-    from float32 storage: an UNNAMED default hands over None (compute dtype). A full-parameter policy
-    keeps float32, and a named --actor_param_dtype wins. Reverse: return ``parameter_dtype``
-    unconditionally -> the first assert goes red."""
+    """The strategy upcasts only params requiring grad, so a frozen LoRA base stores in the compute
+    dtype (None); full-parameter keeps float32 and a named --actor_param_dtype wins."""
     from swift.dev.config import TunerConfig
     from swift.dev.recipe.preparation import actor_storage_dtype
 
@@ -193,11 +172,8 @@ def test_15d3_raising_on_train_end_does_not_fail_a_completed_run(tmp_path):
 
 
 def test_15f5_ppo_critic_plans_its_own_device_group():
-    """The critic is a second trainable model: it never shares the policy's DeviceGroup.
-
-    Kills: a PPO run whose critic is built in the policy's 'model' group (no 'critic' request ->
-    the row goes red). Reverse: an algorithm without a critic must not plan the group.
-    """
+    """The critic is a second trainable model: it never shares the policy's DeviceGroup; algorithms
+    without a critic must not plan the group."""
     from swift.dev.recipe.policy.assembly import policy_group_requests
 
     ppo = policy_group_requests(_configs(rl=RLConfig(rl_type='ppo', num_generations=4), reward=RewardConfig(orm=['a'])))

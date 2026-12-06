@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Slow tier: the real ``swift eval`` command, mirroring ``examples/eval/eval.sh``.
-
-This spawns ``swift eval`` as a subprocess with the arguments ``eval.sh`` uses -- a real vLLM engine on
-``Qwen/Qwen2.5-0.5B-Instruct`` scoring a real EvalScope Native benchmark (``gsm8k``) -- and asserts the
-observable contract: the command exits 0, EvalScope writes reports under ``--eval_output_dir``, and the one
-row appended to ``--result_jsonl`` carries a ``gsm8k`` score for the model under test. Nothing here is
-stubbed, so a green module means ``eval.sh`` runs as written rather than that a fake wrote a file.
-
-The generation/limit magnitudes are trimmed from the example (``eval_limit 5``, ``eval_num_proc 8``,
-``max_tokens 256``, ``gpu_memory_utilization 0.5``) so the run stays quick and fits comfortably on one card;
-none of these change the code path the example exercises.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow`` and a free card in
-``CUDA_VISIBLE_DEVICES`` (inherited by the subprocess).
-"""
 import pytest
 
 from tests.v5.eval.conftest import MODEL, read_jsonl, run_eval_cli
@@ -29,14 +14,8 @@ def _native_rows(report_row):
 
 
 def _primary_metric_score(score_row):
-    """The row's primary-metric numeric score under evalscope's schema v2 (>= 1.11).
-
-    v2 serializes the structured ``metrics`` list plus ``primary_metric_identity`` instead of the
-    v1 convenience ``score`` key (same contract as test_evaluator_e2e._primary_score and
-    swift.dev.recipe.utils.flatten_evalscope_report). The original flat ``score_row.get('score')``
-    read (written at f4d54d450 against the retired v1 shape) returned None on every real report.
-    Same real gate: a numeric score for the primary metric of the benchmark actually run.
-    """
+    """The row's primary-metric numeric score under evalscope schema v2 (>= 1.11): read ``metrics`` via
+    ``primary_metric_identity``, not a top-level ``score`` key."""
     assert score_row['schema_version'] == 2
     primary = score_row['primary_metric_identity']
     assert primary is not None and score_row['primary_metric_unavailable_reason'] is None

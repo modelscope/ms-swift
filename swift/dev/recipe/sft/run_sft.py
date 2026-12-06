@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The supervised family: the five visible mains plus the family's own training loop.
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
@@ -46,12 +45,9 @@ def _require_task_type(recipe: str, model_config: "ModelConfig", task: str) -> N
 def _supervised_micro_kwargs(task: str) -> Callable[..., Dict[str, Any]]:
     """The forward-kwargs factory the training loop and the val-loss eval share.
 
-    The dataloader already yields ``list[InputFeature]``, so this passes through ``inputs``
-    plus the forward ``task``. ``micro_batch_size`` counts original examples or packing units;
-    the backend splits the submitted inputs internally, with no accumulation across calls.
-    ``micro_batch_size=None`` submits the whole unit as one forward: whether a task needs that
-    (decision readout, embedding) is the task's own declaration, read from twinkle's task
-    registry (``TaskSpec.micro_batchable``) rather than a list kept here.
+    Passes ``inputs`` plus the forward ``task``; ``micro_batch_size=None`` submits the whole unit
+    as one forward, whether a task needs that is read from twinkle's task registry
+    (``TaskSpec.micro_batchable``).
     """
 
     def micro_step_kwargs(unit, *, micro_batch_size: Optional[int]):
@@ -81,9 +77,7 @@ def run_sft(
 ) -> List[dict]:
     """Assemble and run causal-LM SFT from atomic Configs; returns the loss/grad_norm history.
 
-    SFT's own contribution is one thing, the objective; the config -> object stages run in
-    :func:`build_offline_objects` and the loop in :func:`run_supervised`. ``_save_final``
-    (internal) skips the final checkpoint for the loss-trajectory-only test path.
+    ``_save_final`` (internal) skips the final checkpoint for the loss-trajectory-only test path.
     """
     from swift.dev.loss import configure_loss, liger_fused_ce_enabled
 
@@ -186,8 +180,7 @@ def run_embedding(
     """Assemble and run embedding training from atomic Configs; returns the loss/grad_norm history.
 
     The loss is chosen by ``TrainConfig.loss`` (default 'infonce') and Matryoshka aggregation by
-    ``TrainConfig.mrl_dims``; both are read here rather than passed separately so the same Config
-    that drives legacy drives this recipe. ``_save_final`` has the same test-oriented meaning.
+    ``TrainConfig.mrl_dims``. ``_save_final`` has the same test-oriented meaning.
     """
     from swift.dev.loss import configure_embedding_loss, configure_embedding_metric
 
@@ -244,10 +237,8 @@ def run_reranker(
 ) -> List[dict]:
     """Assemble and run reranker training from atomic Configs; returns the loss/grad_norm history.
 
-    Serves a SET of task_types (``reranker`` rides a num_labels=1 SequenceClassification head;
-    ``generative_reranker`` keeps the CausalLM and scores via the vocab head), so it resolves and
-    validates its own rather than comparing against a single constant; the resolved value routes
-    the template (reranker vs generative_reranker encode) and the model head.
+    Serves both ``reranker`` (num_labels=1 seq_cls head) and ``generative_reranker`` (CausalLM
+    scored via the vocab head); the resolved task_type routes the template and the model head.
     """
     from swift.dev.loss import configure_reranker_loss
 
@@ -368,21 +359,17 @@ def run_decision(
 ) -> List[dict]:
     """Assemble and run decision (System-1 scoring) training from atomic Configs.
 
-    The loss is chosen by ``TrainConfig.loss`` (default ``'scoring'`` -- plain
-    masked soft-CE; ``'distill_rps'`` / ``'smooth_brier'`` / ``'ce_rps'`` add the model-family
-    calibration terms) and set via :func:`configure_decision_loss`; the acc / record_acc / ece
-    metrics register via :func:`configure_decision_metric`. Head re-activation after a peft
-    wrap is owned by the backends (``spec.reactivate`` in both ``_patch_adapter`` tails).
-    Every checkpoint also persists the head beside the adapter/model weights
+    The loss is chosen by ``TrainConfig.loss`` (default 'scoring'; 'distill_rps'/'smooth_brier'/
+    'ce_rps' add calibration terms). Every checkpoint persists the head beside the adapter/model
+    weights.
     """
     from swift.dev.loss import configure_decision_loss, configure_decision_metric
 
     # No twinkle patching needed here: 'decision' is a first-class forward task in twinkle's
     # task registry (twinkle.processor.tasks), so every worker process resolves it natively.
 
-    # Legacy parity: task_type='decision' defaults the temperature-calibration and head-checkpoint
-    # callbacks on (sft_args._init_decision_callbacks + ScoringTrainer._save). Both no-op unless
-    # the recipe binds them after assembly.
+    # task_type='decision' defaults the temperature-calibration and head-checkpoint callbacks on;
+    # both no-op unless the recipe binds them after assembly.
     callbacks = list(train_config.callbacks or [])
     for name in ("temperature_calibration", "decision_checkpoint"):
         if name not in callbacks:

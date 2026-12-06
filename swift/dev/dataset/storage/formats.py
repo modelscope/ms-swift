@@ -19,9 +19,8 @@ __all__ = [
 class ArrowStorage(DatasetStorage):
     """The ``save_to_disk`` store: a directory holding an Arrow table plus ``state.json``/``dataset_info.json``.
 
-    The default ``--store_format`` for ``swift export --to_cached_dataset`` and what ``swift infer``
-    writes: one table read back with ``load_from_disk``, directly trainable with no re-encoding.
-    Detected by the ``state.json`` marker rather than an extension.
+    One table read back with ``load_from_disk``, directly trainable with no re-encoding; detected
+    by the ``state.json`` marker rather than an extension.
     """
 
     name = 'arrow'
@@ -29,10 +28,8 @@ class ArrowStorage(DatasetStorage):
 
     def read(self, path: str, *, split: str = 'train', **kwargs) -> Any:
         from datasets import load_from_disk
-        # A save_to_disk store is one table with no splits; ``split`` and the loading kwargs
-        # (num_proc, streaming, ...) are accepted for signature parity but do not apply.
-        # A zero-row store is a degenerate but legal artifact (an export of an empty split);
-        # load_from_disk itself IndexErrors on the zero shards, so answer 0 rows here.
+        # One table, no splits; ``split``/loading kwargs are signature parity only. A zero-row store
+        # is legal; load_from_disk IndexErrors on zero shards, so answer 0 rows here.
         import glob
         if not glob.glob(os.path.join(path, '*.arrow')):
             from datasets import Dataset as HfDataset
@@ -56,9 +53,8 @@ class ArrowStorage(DatasetStorage):
 class JsonlStorage(DatasetStorage):
     """A plain ``.jsonl`` dump: one JSON object per line, portable and human-readable.
 
-    The default ``--store_format`` for ``swift infer``, and the one incremental (line-appendable,
-    resumable) format. Both a ``.jsonl`` and a ``.json`` single file read back through the ``json``
-    builder, so they share this format.
+    The one incremental (line-appendable, resumable) format; ``.jsonl`` and single-file ``.json``
+    both read through the ``json`` builder.
     """
 
     name = 'jsonl'
@@ -79,9 +75,8 @@ class JsonlStorage(DatasetStorage):
     def iter_rows(self, path: str, **kwargs):
         """Line-wise tolerant read: the row stream of a possibly still-being-written jsonl.
 
-        ``read`` goes through the HF json builder, which fails the whole file on one malformed line;
-        an incremental producer (a running or crashed run) can leave exactly that -- a truncated
-        final line, or a torn line mid-file -- so parse line by line and skip the unparseable.
+        The HF json builder fails the whole file on one malformed line; an incremental producer can
+        leave a truncated or torn line, so parse line by line and skip the unparseable.
         """
         with open(path, encoding='utf-8') as f:
             for line in f:
@@ -130,9 +125,7 @@ class JsonlStorage(DatasetStorage):
 class BinStorage(DatasetStorage):
     """The flat ``.bin``/``.idx`` memory-mapped pretraining layout -- reserved, not yet implemented.
 
-    Both directions raise: there is nothing to read back either, and a user selecting ``bin`` gets a
-    clear "later phase" rather than a silent no-op or a half-written store.
-    """
+    Both directions raise rather than silently no-op."""
 
     name = 'bin'
 
@@ -147,11 +140,10 @@ class BinStorage(DatasetStorage):
 
 @register_storage
 class OrcStorage(DatasetStorage):
-    """ORC, the one common columnar format ``datasets`` has no packaged builder for.
+    """ORC, read through ``pyarrow.orc`` directly (``datasets`` has no packaged builder).
 
-    Read through ``pyarrow.orc`` directly: a single file and a directory of ``*.orc`` shards both
-    become one table, shards read in sorted order so the row order is stable across runs. Write is
-    refused by the base class -- ORC is a lake source, not a store target.
+    A single file or a directory of ``*.orc`` shards become one table, shards read in sorted order.
+    Write is refused by the base class -- ORC is a lake source, not a store target.
     """
 
     name = 'orc'
@@ -177,11 +169,10 @@ class OrcStorage(DatasetStorage):
 
 @register_storage
 class LanceStorage(DatasetStorage):
-    """Lance, read through ``datasets``' own lance builder -- which is reached only by name.
+    """Lance, read through ``datasets``' own lance builder, called explicitly by name.
 
-    The builder exists but the folder scanner never picks it for a ``.lance`` directory, so it is
-    called explicitly: a single file via ``data_files``, a directory via ``data_dir``. It needs
-    ``pylance``; a missing install is reported as such. Write is refused by the base class.
+    A single file via ``data_files``, a directory via ``data_dir``; needs ``pylance``. Write is
+    refused by the base class.
     """
 
     name = 'lance'
@@ -204,10 +195,8 @@ class LanceStorage(DatasetStorage):
 class DatasetsBuilderStorage(DatasetStorage):
     """The generic fallback: any single file whose extension ``datasets`` has a packaged builder for.
 
-    Covers csv, parquet, text, a loose ``.arrow`` file, and so on, behind the same registry so the
-    loader has no per-format branch. The extension maps to the builder name (``jsonl``->``json``,
-    ``txt``->``text``); ``csv`` needs ``na_filter=False`` so an empty cell stays an empty string
-    instead of a float NaN that would reach the template where a string was meant.
+    The extension maps to the builder name (``jsonl``->``json``, ``txt``->``text``); ``csv`` needs
+    ``na_filter=False`` so an empty cell stays an empty string instead of a float NaN.
     """
 
     name = 'builder'

@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CLI parsing / dispatch tests for ``swift infer`` (no model weights, no GPU).
-
-``parse_infer_configs`` turns argv into the atomic Configs and folds the legacy sampling spellings into
-their canonical InferConfig fields; ``infer_main`` then dispatches to the interactive REPL or the
-dataset pipeline. These tests pin the argv -> Config mapping (the regression surface for legacy
-command parameters) and the interactive guards, using a local directory as ``--model`` so the
-checkpoint-args restore never reaches the hub.
-"""
+"""CLI parsing / dispatch tests for ``swift infer``; ``--model`` is a local directory so the
+checkpoint-args restore never reaches the hub."""
 import os
 
 import pytest
@@ -32,7 +26,7 @@ def test_parse_returns_every_config_key(fake_model):
                 'reward_config', 'rollout_config', 'distributed_config', 'tuner_config',
                 'quantize_config', 'plugin_config', 'cli_config', 'runtime_config'):
         assert key in result, f'missing config key {key}'
-    # the multi-turn surface (tools/max_turns/...) lives on RolloutConfig now -- no alias key
+    # the multi-turn surface (tools/max_turns/...) lives on RolloutConfig -- no alias key
 
 
 def test_legacy_num_samples_drives_num_return_sequences(fake_model):
@@ -52,11 +46,8 @@ def test_legacy_pt_backend_alias(fake_model):
 
 
 def test_legacy_prm_threshold_folds_into_reward_threshold(fake_model):
-    """v4's --prm_threshold is a LEGACY_ALIASES rename of --reward_threshold: normalize_argv
-    rewrites it before argparse, so the CLI spelling lands on the canonical field. Two spellings
-    with DIFFERENT values are a rejected double write (the alias machinery's own rule), and the
-    field itself is gone -- an API caller using the old name fails loudly instead of setting a
-    silently dead knob."""
+    """--prm_threshold is a CLI alias of --reward_threshold: equal values on both spellings pass,
+    different values are a rejected double write, and InferConfig no longer accepts the old field."""
     from swift.dev.config import InferConfig
 
     r = parse_infer_configs(['--model', fake_model, '--prm_threshold', '0.3'])
@@ -201,10 +192,7 @@ def test_infer_main_dispatches_to_repl_without_dataset(fake_model, monkeypatch):
 
 
 # --- example-script flags land on the right Config ------------------------------------
-# Each examples/infer/code/*.sh script is replayed here flag-for-flag (minus the model id / dataset /
-# CUDA env, which need the hub or a GPU). The point is the argv -> Config mapping: a flag that lands on
-# the wrong Config silently does nothing at runtime, so every knob each example sets is asserted on the
-# exact field its recipe reads. If these pass, the example's command line is wired correctly.
+# Each examples/infer/code/*.sh script is replayed flag-for-flag (minus model id / dataset / CUDA env).
 
 
 def test_tui_multigpu_flags(fake_model):
@@ -228,8 +216,8 @@ def test_tui_multigpu_flags(fake_model):
 
 
 def test_tui_tools_multiturn_flags(fake_model):
-    """tui_tools_multiturn.sh: interactive sandbox tools. tools/sandbox -> RolloutConfig, the multi-turn
-    carrier (max_turns / max_trajectory_tokens) -> the reward_config, decoding -> GenerationConfig."""
+    """tui_tools_multiturn.sh: interactive sandbox tools. tools/sandbox and the multi-turn carrier
+    (max_turns / max_trajectory_tokens) -> RolloutConfig, decoding -> GenerationConfig."""
     r = parse_infer_configs([
         '--model', fake_model, '--infer_backend', 'vllm', '--vllm_tensor_parallel_size', '2',
         '--vllm_gpu_memory_utilization', '0.9', '--tools', 'sandbox', '--max_turns', '8',
@@ -251,8 +239,8 @@ def test_tui_tools_multiturn_flags(fake_model):
 
 def test_dataset_tools_flags(fake_model):
     """dataset/infer.sh: an external tool plugin + a sampled group over ray. external_plugins ->
-    PluginConfig, tools/sandbox -> RolloutConfig, the num_samples/output_format knobs ->
-    InferConfig, max_turns -> reward_config, mode/nproc -> DistributedConfig."""
+    PluginConfig, tools/sandbox/max_turns -> RolloutConfig, num_samples/output_format ->
+    InferConfig, mode/nproc -> DistributedConfig."""
     r = parse_infer_configs([
         '--model', fake_model, '--infer_backend', 'vllm', '--dataset', '/tmp/x.jsonl',
         '--external_plugins', 'examples/infer/code/custom_tools.py', '--tools', 'calculator',
@@ -302,8 +290,6 @@ def test_temperature_owner_is_generation_config(fake_model):
     its own default."""
     r = parse_infer_configs(['--model', fake_model, '--temperature', '0.7'])
     assert r['generation_config'].temperature == 0.7
-    # --temperature binds GenerationConfig only; the RL distillation temperature is a separate field
-    # (RLConfig.distill_temperature) the infer command never touches.
 
 
 # --- build_engine_args: Config fields -> engine kwargs --------------------------------
@@ -331,17 +317,15 @@ def test_build_engine_args_transformers_uses_max_batch_size():
 
 
 def test_validate_tools_require_max_turns():
-    """Naming a tool without max_turns is a single-turn rollout with no turn to call it in: rejected.
-    Multi-turn rollout is supported by the shared policy recipes (grpo/ppo/real, POLICY_RL_TYPES
-    since 7ba131edd) -- they build the shared MultiTurnRollout mechanism (PPO's GAE recurses
-    continuously over the multi-turn sequence); the other algorithms are refused."""
+    """Naming a tool without max_turns is rejected; multi-turn rollout is supported only by the
+    policy recipes (grpo/ppo/real) -- the other algorithms are refused."""
     from swift.dev.config import RLConfig
     from swift.dev.config.validate import _check_rollout_tools
     with pytest.raises(ValueError, match='requires a multi-turn rollout'):
         _check_rollout_tools(RolloutConfig(tools=['sandbox']), RLConfig(rl_type='grpo'))
     with pytest.raises(ValueError, match=r"policy recipes \['grpo', 'ppo', 'real'\], but rl_type='dpo'"):
         _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='dpo'))
-    # with max_turns set (on the RolloutConfig itself now) the same tools pass on every policy recipe
+    # with max_turns set the same tools pass on every policy recipe
     _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='grpo'))
     _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='ppo'))
     _check_rollout_tools(RolloutConfig(tools=['sandbox'], max_turns=4), RLConfig(rl_type='real'))
@@ -379,9 +363,8 @@ def test_validate_multi_turn_bounds():
 
 
 def _sampling_guard(infer_config, *, multi_turn_enabled=False):
-    """Drive ``Inferencer._validate_sampling`` directly: the sampling-knob guards moved from the
-    old run_infer inline path onto the component's own up-front check, and the method only reads
-    ``self.infer_config`` -- so a bare instance carries the whole contract without a model or GPU."""
+    """Drive ``Inferencer._validate_sampling`` on a bare instance: the method only reads
+    ``self.infer_config``, so no model or GPU is needed."""
     from swift.dev.recipe.infer.inferencer import Inferencer
     component = Inferencer.__new__(Inferencer)
     component.infer_config = infer_config

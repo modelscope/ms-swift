@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 PRETRAIN (PT) at the COMPONENT level -- the code twin of train.sh (`swift pt`).
-#
-# PT is SFT with the NON-CHAT contract pinned: use_chat_template=False degrades the family template
-# to bare continuation (prefix=[], prompt=[QUERY], no chat markers), and loss_scale='all' makes
-# EVERY token a training target (SFT supervises only the response). task_type stays causal_lm.
-# `swift pt` refuses conflicting values (e.g. --use_chat_template true); this script sets the
-# contract directly on the Configs. Data is raw text rows (pretrain.jsonl), full-parameter.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/pretrain/train.py
-# Convergence signal: the loss falling over the raw-text corpus.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -37,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: PASS full-param 16 steps loss 2.6816->2.5363 Δθ≠0 tuner_config=None (2026-11-26, f695138b3)
 
 
 def build_configs() -> dict:

@@ -1,11 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F17 rows P05 / R-1 / 04-D-4 (ms-swift twin): balance_lanes plans collected multi-row groups.
-
-Kills: R-1 -- multi-row episodes under segment_policy='collect' skipped DP balance for the whole
-batch (return trajs, None, None). Reverse: restore the skip branch and the order-not-None /
-whole-group assertions go red.
-Oracle: hand-derived episode runs and group row counts; block membership computed by hand.
-"""
+"""balance_lanes must plan collected multi-row groups instead of skipping DP balance."""
 from types import SimpleNamespace as NS
 
 import pytest
@@ -37,7 +31,7 @@ def test_collected_multi_row_batch_is_balanced_not_skipped():
     trajs = [{'episode_id': eid} for eid in ['a', 'a', 'a', 'b', 'c', 'c', 'c', 'd']]
     lengths = [10, 9, 8, 7, 6, 5, 4, 3]
     permuted, order, restore = balance_lanes(_state(), trajs, lengths, group_size=2)
-    assert order is not None and restore is not None  # the old code returned (trajs, None, None)
+    assert order is not None and restore is not None
     assert sorted(order) == list(range(8))
     assert [restore[i] for i in order] == list(range(8))
     assert permuted == [trajs[i] for i in order]
@@ -59,4 +53,4 @@ def test_unplannable_variable_groups_keep_the_caller_order_without_a_skip():
     lengths = [8, 7, 6, 5, 4, 3, 2, 1]
     permuted, order, restore = balance_lanes(_state(), trajs, lengths, group_size=2)
     assert permuted == trajs
-    assert order == list(range(8))  # identity plan, not the old whole-batch skip
+    assert order == list(range(8))  # identity plan

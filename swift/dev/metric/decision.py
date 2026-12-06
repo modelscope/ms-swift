@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Training-time metrics for the `decision` task_type, twinkle Metric contract.
 from __future__ import annotations
 from typing import Any, Dict, List, Union
 
@@ -30,12 +29,8 @@ class DecisionScoringMetric(Metric):
 
     def accumulate(self, inputs: Union[InputFeature, List[InputFeature]], outputs: ModelOutput, **kwargs):
         logits = outputs.get("logits")
-        # The twinkle Metric contract hands metrics either ONE merged feature dict (transformers
-        # backend) or a LIST of per-microbatch dicts (megatron backend: outputs are merged across
-        # micro-batches in forward order, so the labels must be merged the same way). Decision
-        # labels are per-question target distributions [total_q, max_opt]; the option width can
-        # differ per micro-batch, so pad-and-stack (pad 0 keeps argmax on the real positive-mass
-        # options; predictions are option_mask-restricted anyway).
+        # Metrics receive ONE merged dict (transformers) or a LIST of per-microbatch dicts (megatron);
+        # decision labels [total_q, max_opt] vary in option width, so pad-and-stack (pad 0 keeps argmax).
         if isinstance(inputs, list):
             labels_list = [inp.get("labels") for inp in inputs]
             labels_list = [l for l in labels_list if l is not None]

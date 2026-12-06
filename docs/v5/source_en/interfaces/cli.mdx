@@ -409,7 +409,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - tp_comm_overlap: overlap TP communication with GEMM. Requires Transformer Engine and userbuffer configuration. Default: False.
 - nccl_comm_warmup: run a warmup collective for every NCCL communicator. Default: False.
 
-Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft --mode local sft.yaml`. For remote deployment see [Server and client](./server-client.mdx).
+Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`. For remote deployment see [Server and client](./server-client.mdx).
 
 ## ⚙️ Megatron arguments
 
@@ -590,7 +590,7 @@ For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main
 - rollout_importance_sampling_threshold: threshold of the importance sampling weight, used to truncate or mask extreme weights. Default: 2.0.
 - log_rollout_offpolicy_metrics: when rollout_importance_sampling_mode is not set, whether to record the training-inference mismatch diagnostic metrics (KL, PPL, etc.). When the mode is set, the metrics are recorded automatically. Default: False.
 - off_policy_sequence_mask_delta: Off-Policy Sequence Masking threshold, from the [paper](https://arxiv.org/abs/2512.02556). When set, `mean(old_policy_logps - policy_logps)` is computed for each sequence. If the value is greater than the threshold and the advantage of the sequence is negative, the sequence does not take part in the loss computation. Default: None.
-- router_replay_mode: router replay mode when training an MoE model. Options are 'disabled', 'R2', 'R3'. Default: 'disabled'.
+- router_replay_mode: router replay mode when training an MoE model. Options are 'disabled', 'R2', 'R3'. Default: 'disabled'. R3 replays the routing exported by the sampler, so the sampler-side vLLM engine must enable `enable_return_routed_experts` in `vllm_engine_kwargs` (e.g. `--vllm_engine_kwargs '{"enable_return_routed_experts": true}'`); without it the engine exports no routing and training fails loudly instead of degrading. R2 is not supported with `--mode remote`.
 - actor_param_dtype: [v5] storage precision of the policy parameters during online training (grpo/ppo/real/gkd/opsd/mopd). Options are 'float32', 'float16', 'bfloat16'. Default: 'float32'. The compute precision is still decided by `torch_dtype`. The two are independent, and half-precision storage usually takes the same type as the compute precision (for example `--torch_dtype float16 --actor_param_dtype float16`). Under LoRA the base is frozen, and half precision saves about half of the GPU memory (for example, a 30B MoE). The cost is that the merged weights published to the sampling engine carry half-precision rounding. This argument does not take effect under full-parameter training, the megatron backend, or remote mode, and setting it explicitly is rejected.
 - enable_sampling_replay: [v5] whether to enable sampling replay. Default: False.
 
@@ -690,7 +690,7 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 
 ## 🎲 Sampling arguments
 
-Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the meaning of vLLM arguments see the [vLLM docs](https://docs.vllm.ai/en/latest/serving/engine_args.html), and for SGLang arguments see the [SGLang docs](https://docs.sglang.ai/backend/server_arguments.html).
+Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the meaning of vLLM arguments see the [vLLM docs](https://docs.vllm.ai/en/latest/configuration/engine_args.html), and for SGLang arguments see the [SGLang docs](https://docs.sglang.ai/advanced_features/server_arguments.html).
 
 ### ⚙️ vLLM arguments
 
@@ -959,7 +959,7 @@ Environment variables can be set before the launch command, or written in the EN
 
 - CUDA_VISIBLE_DEVICES: control which GPUs are used. By default all GPUs are used.
 - ASCEND_RT_VISIBLE_DEVICES: control which NPUs are used. Only effective for Ascend cards. By default all cards are used.
-- NPROC_PER_NODE: number of processes per machine. The infer/export commands and training commands with `--mode local` or the megatron backend restart with torchrun once NPROC_PER_NODE or NNODES is set; pt/sft/rl default to ray mode and are not relaunched by this variable, and remote mode is never relaunched. Default: 1.
+- NPROC_PER_NODE: number of processes per machine. Once NPROC_PER_NODE or NNODES is set, the pt/sft/rl/infer/export commands with `--mode local`, and export regardless of mode, restart with torchrun; pt/sft/rl/infer default to ray mode and only take it as the DeviceGroup width, so this variable does not relaunch them, and remote mode is never relaunched. Default: 1.
 - NNODES: number of nodes in multi-node training.
 - NODE_RANK: index of the current node in multi-node training.
 - MASTER_ADDR: address of the master node in multi-node training.

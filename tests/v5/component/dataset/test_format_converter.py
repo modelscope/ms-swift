@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end tests for the ``format_converter`` layer.
-
-Two seams are covered, each driven through the real code path rather than a stub:
-
-- **The factory** (:func:`get_converter`) -- column names in, the right converter out. Its whole job is
-  resolution order (explicit pin, then lowest-:attr:`priority` detector, then the fallback), so the
-  tests pin that order down, including the ties the priority numbers exist to break.
-- **Each converter's row rewrite** -- driven through :class:`Preprocessor`, i.e. a real ``dataset.map``,
-  so a row passes through ``detect`` -> ``convert`` -> ``check_messages`` -> ``cast_mm_data`` exactly as
-  it does in production. The assertion is on the standard ``messages`` (and lifted ``images``) that come
-  out the other side.
-
-The rows a converter produces are then fed through a real template (tokenizer only, ``load_model=False``)
-to prove the ``messages`` -> ``input_ids`` link, closing the loop on "the dataset runs end to end". Those
-encode tests need the local model and are skipped without it; the factory and convert tests are pure
-Python and always run. Template tool-calling behaviour is deliberately out of scope here.
-"""
 import os
 from typing import Any, Dict, List
 
@@ -24,13 +7,7 @@ from datasets import Dataset as HfDataset
 
 
 def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
-    """S15-1: ``Gsm8kGRPOPreprocessor.preprocess`` called ``self.pick_response``, a method of the converter,
-    not of the preprocessor. Every row raised AttributeError, ``strict=False`` dropped it, and the grpo view
-    of gsm8k loaded as an empty dataset.
-
-    Kills: the wrong receiver back (the three rows vanish: ``len == 0``); the assistant turn and the reward's
-    reference disagreeing. Reverse: call ``self.pick_response`` again -> red.
-    """
+    """Every row must survive conversion, and the reward reference must equal the assistant turn."""
     from swift.dev.dataset.loader.llm import Gsm8kGRPOPreprocessor
 
     rows = [{'query': '1+1?', 'answer': '#### 2'}, {'query': '2+2?', 'answer': '#### 4'},
@@ -53,11 +30,7 @@ needs_model = pytest.mark.skipif(not os.path.isdir(MODEL), reason=f'no local mod
 
 
 def convert_rows(rows: List[Dict[str, Any]], **kwargs) -> List[Dict[str, Any]]:
-    """Run the default :class:`Preprocessor` over ``rows`` through a real ``map``.
-
-    Returns the standard rows with null columns dropped, so an assertion reads as "exactly these
-    columns", the way ``test_parity.py`` compares them.
-    """
+    """Run the default Preprocessor over rows via a real map; returns rows with null columns dropped."""
     from swift.dev.dataset import Preprocessor
     processed = Preprocessor(**kwargs)(HfDataset.from_list(rows), load_from_cache_file=False)
     return [{key: value for key, value in row.items() if value is not None} for row in processed]
@@ -81,9 +54,7 @@ def build_template(processor, max_length=8192):
 
 def test_list_formats_is_in_detection_order():
     from swift.dev.dataset.format_converter import list_formats
-    # Lowest priority first -- the order the factory asks detectors in. The anthropic dialect was
-    # folded into OpenAIConverter's auto-detection (no standalone format), preference joined between
-    # openai and alpaca (a top-level `chosen` beats `instruction`).
+    # Lowest priority first -- the order the factory asks detectors in.
     assert list_formats() == ['openai', 'preference', 'alpaca', 'response']
 
 
@@ -105,9 +76,7 @@ def test_unrecognised_columns_fall_back_to_response():
 
 
 def test_explicit_format_name_pins_a_converter_whose_detect_would_say_no():
-    """A pin overrides detection: preference claims only chosen/rejected columns, never a bare
-    ``messages`` dataset, yet format_name forces it (the anthropic format this case used was folded
-    into OpenAIConverter's auto-detection and no longer exists as a name)."""
+    """A pin overrides detection: format_name forces the converter even when its detect would say no."""
     from swift.dev.dataset.format_converter import PreferenceConverter, get_converter
     assert isinstance(get_converter(['messages'], format_name='preference'), PreferenceConverter)
 
@@ -297,12 +266,8 @@ def test_anthropic_url_image_block_yields_a_plain_url():
 
 
 def test_mixed_content_rows_survive_a_pooled_map():
-    """A datasets pool worker on a spawn start method re-imports the modules and rebuilds an
-    UNPATCHED ArrowWriter, so the in-process pin cannot reach it; the pin must travel as DATA (the
-    input features are pickled to the worker and seed its writer with List[Json] message columns).
-    Without that, a tool_call dict beside plain text fails to serialise and -- with strict=False
-    (the default) -- the row is silently DROPPED. Two rows so the batch is real; num_proc=2 builds
-    an actual pool."""
+    """Spawn pool workers rebuild an unpatched ArrowWriter, so the schema pin must travel as pickled
+    input features; otherwise tool_call rows are silently dropped under strict=False."""
     from datasets import Dataset as HfDataset
 
     from swift.dev.dataset import Preprocessor
@@ -350,8 +315,7 @@ def test_converted_rows_encode_to_input_ids(processor, raw):
 
 
 def test_detection_priorities_are_the_pinned_numbers():
-    """The order tests pin the sequence; this pins the numeric values the sequence derives from,
-    so a renumbering that keeps the order (or breaks a tie differently) is still caught."""
+    """Pin the numeric priority values, not just their order, so any renumbering is caught."""
     from swift.dev.dataset.format_converter import FORMAT_MAPPING
     assert {name: cls.priority for name, cls in FORMAT_MAPPING.items()} == {
         'openai': 10, 'preference': 15, 'alpaca': 20, 'response': 1000}

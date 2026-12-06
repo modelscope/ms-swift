@@ -1,18 +1,4 @@
-# Copyright (c) Modelscope Contributors. All rights reserved.
-"""S3 additions -- the plan's newly-derived rows the v5-port files do not cover.
-
-Covers: S3-13 import_cls lazy spec, S3-25 SwiftDataset bounds, S3-35 idempotent conversion,
-S3-50 empty/single-row stores, S3-51 large fields, S3-54 numeric/nested fidelity, S3-61
-note_row_error budget, S3-67/68 streaming split semantics.
-
-N/A rows, recorded so the plan marking stays honest:
-- S3-15 (strict column-mapping gate): aliases never reject -- resolve_aliases keeps unknown names
-  (test_format_converter pins the alias rules instead).
-- S3-49 (concurrent same-name write lock): the writer layer is single-driver by construction
-  (store_writer_kind's checkpoint mode assumes one driver process); there is no lock to pin.
-- S3-60 (lengths requirement): pinned by test_api.py::TestGroupByLength (refusal) and the packing
-  suite (the measure pass that produces lengths).
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
 import json
@@ -23,12 +9,7 @@ from datasets import Dataset as HfDataset
 
 
 def test_arrow_store_honours_streaming(tmp_path):
-    """S15-3: ``--streaming`` over a local ``save_to_disk`` store returned a table; the next pass then
-    hit ``None >= 2`` on ``num_proc`` and crashed. Streaming is the load's contract, so the loader turns the
-    materialised table into a stream.
-
-    Kills: the conversion dropped (an ``HfDataset`` comes back). Reverse: return the table as read -> red.
-    """
+    """A save_to_disk store loaded with streaming=True must come back as an IterableDataset."""
     from types import SimpleNamespace
 
     from datasets import IterableDataset
@@ -54,7 +35,7 @@ def test_arrow_store_honours_streaming(tmp_path):
     assert isinstance(loader.build_dataset(subset, 'train'), HfDataset)
 
 
-# --- S3-13: import_cls lazy 'module:attr' spec ------------------------------------------------
+# --- import_cls lazy 'module:attr' spec -------------------------------------------------------
 
 
 def test_import_cls_resolves_a_module_attr_spec():
@@ -79,7 +60,7 @@ def test_import_cls_names_the_missing_piece():
         DatasetLoader.import_cls('jsonloads')
 
 
-# --- S3-25: SwiftDataset getitem bounds ------------------------------------------------------
+# --- SwiftDataset getitem bounds --------------------------------------------------------------
 
 
 class _PassthroughTemplate:
@@ -105,14 +86,12 @@ def test_swiftdataset_getitem_bounds():
         ds[-3]
 
 
-# --- S3-35: conversion is idempotent on standard rows -----------------------------------------
+# --- conversion is idempotent on standard rows -------------------------------------------------
 
 
 def test_standard_rows_convert_to_themselves():
-    """A standard row re-run through the default Preprocessor must come back unchanged, asserted
-    against the preset literal (not a round-trip self-comparison, which a broken pair could pass).
-    Rows are key-homogeneous: datasets' from_list infers columns from the rows themselves and a
-    row carrying a key the others lack loses it at the INPUT, before any conversion runs."""
+    """A standard row must convert to itself, asserted against a preset literal. Rows are
+    key-homogeneous: from_list drops keys the other rows lack at the input, before conversion."""
     from swift.dev.dataset import Preprocessor
 
     standard = [{
@@ -144,14 +123,12 @@ def test_converted_rows_are_stable_on_a_second_pass():
     assert second == expected
 
 
-# --- S3-50 / S3-51 / S3-54: store edges, large fields, type fidelity --------------------------
+# --- store edges, large fields, type fidelity --------------------------------------------------
 
 
 @pytest.mark.parametrize('backend', ['arrow', 'jsonl'])
 def test_store_empty_and_single_row_roundtrips(tmp_path, backend):
-    """The degenerate edges of the store: ZERO rows (an export of an empty split -- load_from_disk
-    IndexErrors and the json builder StopIterates on it, so the storage layer answers 0 rows) and
-    ONE row (the minimum real store) both round-trip. jsonl takes a suffixed path: the suffix is
+    """Zero-row and one-row stores both round-trip; jsonl takes a suffixed path -- the suffix is
     the caller's, the writer never renames."""
     from swift.dev.dataset.storage import load_dataset_store, write_dataset_store
 
@@ -179,9 +156,8 @@ def test_store_large_field_roundtrips_untruncated(tmp_path):
 
 
 def test_store_numeric_and_nested_columns_keep_their_values(tmp_path):
-    """Type fidelity through a store round-trip: the float keeps its exact value (no float->int
-    downgrade), the int stays an int, and a nested list-of-struct column comes back structurally
-    identical -- arrow types it, jsonl re-parses it; both must agree with the input."""
+    """Type fidelity: the float keeps its exact value, the int stays an int, and a nested
+    list-of-struct column comes back structurally identical in both arrow and jsonl."""
     from swift.dev.dataset.storage import load_dataset_store, write_dataset_store
 
     rows = [{
@@ -203,7 +179,7 @@ def test_store_numeric_and_nested_columns_keep_their_values(tmp_path):
     assert row['tags'] == rows[0]['tags']
 
 
-# --- S3-61: note_row_error's traceback budget -------------------------------------------------
+# --- note_row_error's traceback budget ----------------------------------------------------------
 
 
 class _Owner:
@@ -236,9 +212,8 @@ def test_note_row_error_counts_and_respects_the_budget():
 
 
 def test_malformed_rows_are_dropped_and_counted_not_silent():
-    """strict=False drops a row the message check rejects and keeps the rest; the in-process map
-    (num_proc<=1) lets the drop be OBSERVED on the preprocessor's own counter. strict=True
-    re-raises the original check error -- the 'malformed row' note is only a warning."""
+    """strict=False drops rejected rows and counts them (num_proc<=1 keeps the counter in-process);
+    strict=True re-raises the original check error."""
     from swift.dev.dataset import Preprocessor
 
     rows = [  # key-homogeneous: from_list infers columns per row set and drops stragglers
@@ -258,7 +233,7 @@ def test_malformed_rows_are_dropped_and_counted_not_silent():
         Preprocessor(strict=True)(HfDataset.from_list(rows), load_from_cache_file=False)
 
 
-# --- S3-67 / S3-68: streaming split semantics -------------------------------------------------
+# --- streaming split semantics ------------------------------------------------------------------
 
 
 class _CountingStream:
@@ -296,9 +271,8 @@ class _Sliced:
 
 
 def test_streaming_split_semantics():
-    """S3-67+S3-68: a stream has no length, so a FRACTIONAL ratio needs a ``#N`` budget (refused
-    without one); with ``#N`` the first ``N*ratio`` rows become validation and the rest training;
-    the degenerate ratios 0/1 answer without a budget."""
+    """A fractional ratio needs a ``#N`` budget (refused without one); with ``#N`` the first
+    N*ratio rows become validation; the degenerate ratios 0/1 answer without a budget."""
     from swift.dev.dataset.loader.base import DatasetLoader
 
     # no budget: the degenerate ratios have an answer, a fraction does not
@@ -318,16 +292,14 @@ def test_streaming_split_semantics():
     # a budget whose ratio floors to zero rows: no val split at all
     train, val = DatasetLoader.split_streaming(_CountingStream(100), 10, 0.05)
     assert val is None and len(list(train)) == 10
-# --- S3-65: a streaming SFT run, end to end (L2) ---------------------------------------------
+# --- a streaming SFT run, end to end -----------------------------------------------------------
 
 
 @pytest.mark.slow
 @pytest.mark.accel(1)
 def test_streaming_sft_end_to_end(tmp_path):
-    """S3-65: a streaming dataset trains end to end. The whole chain only a real run can prove:
-    the jsonl loads as an IterableDataset, the derived loader workers apply, the twinkle loader
-    iterates it (an iterable has no len, so steps come from max_steps), the forward encodes on the
-    fly, and the loop stops at max_steps with finite losses. TinyModel keeps it to seconds."""
+    """A streaming dataset trains end to end: iterable load (steps come from max_steps),
+    on-the-fly encode, and the loop stops at max_steps with finite losses."""
     from swift.dev.config import (
         CheckpointConfig,
         DatasetConfig,
@@ -348,8 +320,8 @@ def test_streaming_sft_end_to_end(tmp_path):
         TrainConfig(learning_rate=1e-4, optim='adamw', lr_scheduler='cosine', warmup_ratio=0.0,
                     per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2,
                     max_grad_norm=1.0),
-        # In-process single-card run (accel(1), TinyModel): ray is the default at every entry now,
-        # so the local intent has to be named.
+        # In-process single-card run (accel(1), TinyModel): ray is the default, so local mode
+        # must be named explicitly.
         DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=str(tmp_path / 'out'),
@@ -361,10 +333,8 @@ def test_streaming_sft_end_to_end(tmp_path):
 
 
 def test_streaming_megatron_keeps_the_exact_batch_invariant():
-    """S3-66 (L1 anchor): megatron's global-batch invariant under streaming -- _drop_last is a
-    backend decision (megatron drops the trailing partial batch even on an iterable, where the
-    stream simply ends mid-batch) and _twinkle_loader_layout sizes the batch by the DP width.
-    The 2-rank streaming megatron TRAIN lands with the S13 feature batch."""
+    """Megatron drops the trailing partial batch even on a stream, and the loader batch is the
+    per-device size scaled by the DP width."""
     from swift.dev.builder.dataset import _drop_last, _twinkle_loader_layout
     from swift.dev.config import DistributedConfig
 
@@ -372,7 +342,7 @@ def test_streaming_megatron_keeps_the_exact_batch_invariant():
     assert _drop_last(megatron) is True, 'a streaming megatron run must drop the partial tail batch'
     global_batch, _ = _twinkle_loader_layout(megatron, 4)
     assert global_batch == 8, 'the loader batch is the per-device size scaled by the DP width'
-# --- S3-52 / S3-53: cached_dataset x fresh-encode mixing -------------------------------------
+# --- cached_dataset x fresh-encode mixing -------------------------------------------------------
 
 
 def _hf(rows):
@@ -380,8 +350,8 @@ def _hf(rows):
 
 
 def test_concat_with_cached_refuses_lazy_and_stream_mixing():
-    """S3-52: a lazy/stream wrapper cannot concatenate with a map-style cached_dataset -- the
-    refusal names the fix (eager-encode or cache only); a cache ALONE in those modes is fine."""
+    """A lazy/stream wrapper cannot concatenate with a map-style cached_dataset -- the refusal
+    names the fix; a cache alone in those modes is fine."""
     from swift.dev.builder.dataset import _concat_with_cached
 
     cached = [_hf([{'messages': [{'role': 'user', 'content': 'cached'}]}])]
@@ -394,8 +364,7 @@ def test_concat_with_cached_refuses_lazy_and_stream_mixing():
 
 
 def test_concat_with_cached_puts_fresh_rows_before_cached_rows():
-    """S3-53: the fresh split comes FIRST, the cache after -- order is observable training data,
-    so it is pinned, not incidental."""
+    """The fresh split comes first, the cache after -- order is observable training data."""
     from swift.dev.builder.dataset import _concat_with_cached
 
     fresh = _hf([{'messages': [{'role': 'user', 'content': f'fresh{i}'}]} for i in range(2)])
@@ -406,9 +375,8 @@ def test_concat_with_cached_puts_fresh_rows_before_cached_rows():
 
 
 def test_concat_with_cached_aligns_schemas_onto_the_cache():
-    """S3-52 (schema half): the fresh split and the cache may carry the same columns with different
-    arrow types (struct vs json content, depending on how each was produced); concatenation casts
-    the FRESH side onto the cache's schema, while a column-set mismatch is refused by name."""
+    """Concatenation casts the fresh side onto the cache's arrow schema (types may differ);
+    a column-set mismatch is refused by name."""
     from swift.dev.builder.dataset import _concat_with_cached
 
     fresh = _hf([{'messages': [{'role': 'user', 'content': 'f'}]}])
@@ -429,7 +397,7 @@ def test_concat_with_cached_aligns_schemas_onto_the_cache():
         _concat_with_cached(fresh, [other], encode_mode='eager')
 
 
-# --- S3-62: max_pixels bounds the measured image grid -----------------------------------------
+# --- max_pixels bounds the measured image grid ---------------------------------------------------
 
 
 MM_MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
@@ -438,9 +406,8 @@ MM_MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 
 @pytest.mark.skipif(not os.path.isdir(MM_MODEL), reason=f'no local multimodal model at {MM_MODEL}')
 def test_max_pixels_bounds_the_measured_image_grid(tmp_path):
-    """S3-62: max_pixels caps the preprocessed image resolution, so the measured grid (and the
-    number of image placeholder tokens) shrinks with it -- the multi-modal length-measurement path
-    honors the budget BEFORE any token is counted."""
+    """max_pixels caps image resolution before length measurement, so the measured grid (and
+    the image placeholder token count) shrinks with it."""
     import torch
 
     from swift.model import get_model_processor
@@ -467,12 +434,12 @@ def test_max_pixels_bounds_the_measured_image_grid(tmp_path):
         f'max_pixels did not shrink the grid: {grids}'
 
 
-# --- S3-64: the message-repair preprocessor ---------------------------------------------------
+# --- the message-repair preprocessor --------------------------------------------------------------
 
 
 def test_messages_repair_preprocessor_fixes_and_drops(tmp_path):
-    """S3-64: a repair preprocessor fixes a broken dialogue before conversion (here: single-quoted
-    almost-JSON), and a repair that yields nothing drops the row (None -> no standard row)."""
+    """A repair preprocessor fixes broken dialogue before conversion; a repair yielding None
+    drops the row."""
     from swift.dev.dataset import Preprocessor
     from swift.dev.dataset.preprocessor.base import MessagesRepairPreprocessor
 
@@ -501,16 +468,12 @@ def test_messages_repair_base_is_abstract():
         MessagesRepairPreprocessor().repair([])
 
 
-# --- H02 M20: resolve_subsets first-view-per-subset dedup -------------------------------------
+# --- resolve_subsets first-view-per-subset dedup ---------------------------------------------------
 
 
 def test_resolve_subsets_takes_first_view_of_each_subset():
-    """M20: two views of the SAME hub subset -- bulk selection takes only the primary (first) view.
-
-    Kills: silent row duplication (every variant of the same subset concatenated) when the dedup is
-    reverted. Reverse: restore ``selected = [s for s in declared if not s.is_weak_subset]`` -> both
-    views come back. Naming the second view explicitly still selects it.
-    """
+    """Two views of the same hub subset: bulk selection takes only the primary (first) view;
+    naming the second view explicitly still selects it."""
     from swift.dev.dataset.loader.base import DatasetLoader, SubsetMeta
 
     class TwoViews(DatasetLoader):
@@ -522,16 +485,12 @@ def test_resolve_subsets_takes_first_view_of_each_subset():
     assert [s.name for s in TwoViews.resolve_subsets(['variant'])] == ['variant']
 
 
-# --- H02 M22: load_from_hub streaming conversion applies to ALL hub results -------------------
+# --- load_from_hub streaming conversion applies to ALL hub results ---------------------------------
 
 
 def test_load_from_hub_streams_a_plain_hf_dataset(monkeypatch):
-    """M22: ``streaming=True`` over a hub result that is a plain HfDataset (no ``_hf_ds`` wrapper).
-
-    Kills: the conversion gated behind ``hasattr(dataset, '_hf_ds')`` -- a bare HfDataset came back as
-    a materialised table, breaking the streaming contract. Reverse: move the conversion back inside
-    the ``_hf_ds`` branch -> a plain HfDataset is returned for a streaming request.
-    """
+    """streaming=True must convert a plain HfDataset hub result (no ``_hf_ds`` wrapper) into a
+    stream too."""
     from datasets import IterableDataset
 
     from swift.dev.dataset.loader.base import DatasetLoader

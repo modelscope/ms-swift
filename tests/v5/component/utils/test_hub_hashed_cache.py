@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CPU regression tests for the hashed-config offline cache rescue (A13) and the R4 half-built guard.
-
-These build a GENUINE datasets cache in a tmp dir (the ``json`` builder with explicit ``data_files``
-names the config dir ``default-<hash>`` while ``dataset_info.json`` records ``config_name='default'`` --
-exactly the modelscope situation), relocate it under a ``swift___json`` root, and point
-``MS_DATASETS_CACHE`` there. Nothing is mocked: the real ``_resolve_hashed_cache_config`` and
-``_load_hashed_cache_fallback`` (datasets' own ``Cache`` builder) run against real arrow files.
-
-R4 covers two defects:
-  * the no-op guard must require a *complete* plain-name build (``dataset_info.json`` under
-    ``<version>/<hash>``), so a half-built residue does not block the rescue;
-  * the ambiguity policy stays "most recent + warning" (mirrors upstream), never "refuse".
-"""
+"""The rescue's no-op guard requires a complete plain-name build (dataset_info.json under
+<version>/<hash>); ambiguity among hashed builds resolves to most recent + warning, never refusal."""
 import logging
 import os
 import shutil
@@ -76,12 +65,12 @@ def test_hashed_only_rescue_loads_real_rows(tmp_path, monkeypatch):
 
 
 def test_half_built_plain_dir_does_not_block_rescue(tmp_path, monkeypatch):
-    """R4 defect 2: a half-built plain `default/` (shards, no dataset_info.json) must NOT no-op the rescue."""
+    """A half-built plain `default/` (shards, no dataset_info.json) must NOT no-op the rescue."""
     from swift.dev.utils import hub
     cache, hashed = _build_hashed_cache(tmp_path)
     _add_half_built_flat(cache)
     _point_cache(monkeypatch, cache)
-    # pre-fix the isdir-only guard returned None here; now the incomplete plain dir is ignored
+    # the incomplete plain dir is ignored by the guard
     resolved = hub._resolve_hashed_cache_config('swift/json', 'default')
     assert resolved is not None and resolved[0] == hashed
     ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
@@ -90,12 +79,8 @@ def test_half_built_plain_dir_does_not_block_rescue(tmp_path, monkeypatch):
 
 
 def test_half_built_leaf_resolver_does_not_noop(tmp_path, monkeypatch):
-    """The lead's exact residue layout `default/0.0.0/master/` (shards, no info) also no longer no-ops.
-
-    Note: the full load through ``_load_hashed_cache_fallback`` additionally requires the upstream
-    cache-miss ValueError; a half-built *leaf* makes upstream raise FileNotFoundError first (a separate
-    error-type gate, outside the no-op guard). Here we assert the no-op guard itself is fixed.
-    """
+    """A half-built leaf `default/0.0.0/master/` (shards, no info) must not no-op the guard; the full
+    load additionally gates on the upstream cache-miss ValueError, a separate error-type gate."""
     from swift.dev.utils import hub
     cache, hashed = _build_hashed_cache(tmp_path)
     root = cache / 'swift___json'
@@ -131,7 +116,7 @@ def test_complete_plain_dir_short_circuits_exactly_as_before(tmp_path, monkeypat
 
 
 def test_ambiguity_picks_most_recent_and_warns(tmp_path, monkeypatch, caplog):
-    """The widened policy must stay: several builds sharing config_name -> newest + warning, NOT refusal."""
+    """Several builds sharing config_name -> newest + warning, NOT refusal."""
     from swift.dev.utils import hub
     cache, hashed = _build_hashed_cache(tmp_path)
     root = cache / 'swift___json'
@@ -166,10 +151,8 @@ def test_fallback_guard_rejects_wrong_error_and_mode(tmp_path, monkeypatch):
 
 
 def test_fallback_rescues_the_half_built_leaf_residue(tmp_path, monkeypatch):
-    """The ``half_leaf`` layout: a plain-name residue whose ``0.0.0/master/`` has no
-    ``dataset_info.json``. datasets opens that missing file BEFORE its cache-miss ``ValueError``, so
-    the reload fails with ``FileNotFoundError`` -- the same cache miss, and it must be rescued like
-    one (6/6 datasets hit this shape, COMBO/C10). Any OTHER missing file stays a real error."""
+    """A plain-name residue whose 0.0.0/master/ lacks dataset_info.json fails with FileNotFoundError
+    before the cache-miss ValueError; that same cache miss must be rescued, any other missing file not."""
     from swift.dev.utils import hub
     cache, hashed = _build_hashed_cache(tmp_path)
     _point_cache(monkeypatch, cache)

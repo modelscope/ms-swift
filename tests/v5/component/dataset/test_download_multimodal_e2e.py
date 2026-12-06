@@ -1,17 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end tests for the download-backed multimodal dataset path.
-
-Some multimodal datasets ship only text plus an image *name*; the pixels live in an archive that has
-to be fetched and unpacked first. That machinery is ``mm_download.MediaDownloader`` (fetch once, cache
-atomically) plus ``ArchiveImagePreprocessor`` (fetch in ``prepare_dataset``, then resolve each row's
-relative name against the unpacked folder, dropping rows whose file is absent). The published archives
-this normally runs against are multi-gigabyte, so this file drives the *same* code path against a local
-``file://`` archive: ``datasets.DownloadManager.download_and_extract`` does not care whether the URL
-scheme is https or file, so every line of our fetch/resolve/drop/encode logic is exercised, offline and
-deterministically. The actual HTTP transport belongs to ``datasets``, not to us.
-
-One ``@pytest.mark.slow`` test does cross the network, to prove the transport hop still works against a
-real host; it skips rather than fails when the network is unreachable.
+"""End-to-end tests for the download-backed multimodal dataset path: ``MediaDownloader`` (fetch
+once, cache atomically) plus ``ArchiveImagePreprocessor`` (fetch in prepare_dataset, resolve each
+row's image name against the unpacked folder, drop rows whose file is absent), driven against a
+local ``file://`` archive so the whole fetch/resolve/drop/encode chain runs offline. One slow
+test crosses the network to prove the transport hop; it skips when unreachable.
 """
 import os
 import shutil
@@ -51,12 +43,8 @@ def clear_cache(alias):
 
 
 class LocalArchiveImagePreprocessor(ArchiveImagePreprocessor):
-    """An ArchiveImagePreprocessor whose archive is the local zip under test.
-
-    The real subclasses name a published https archive; this one names a ``file://`` zip so the fetch
-    is offline. Everything else -- prepare_dataset's download, resolve's path join, the drop-missing
-    rule -- is the inherited production code.
-    """
+    """An ArchiveImagePreprocessor naming a local ``file://`` zip so the fetch is offline; the
+    download, path join and drop-missing rule are the inherited production code."""
 
     media_alias = 'swift_a5_local_archive'
     media_file_type = 'compressed'
@@ -114,7 +102,7 @@ def test_media_downloader_serves_a_second_call_from_cache(tmp_path):
 
 
 def test_a_leftover_tmp_from_a_crash_is_cleared_and_retried(tmp_path):
-    """The atomicity bug legacy had: a half-written folder must never be mistaken for a finished one."""
+    """A half-written .tmp folder must never be mistaken for a finished one: cleared and retried."""
     alias = 'swift_a5_crash'
     clear_cache(alias)
     stale = os.path.join(MediaDownloader.cache_dir, f'{alias}.tmp')

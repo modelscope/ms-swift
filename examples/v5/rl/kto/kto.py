@@ -1,25 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 KTO at the COMPONENT level -- the code twin of kto.sh, with the training process exposed.
-#
-# KTO (Kahneman-Tversky Optimization) learns from UNPAIRED feedback: each row is one response with
-# a binary label (desirable / undesirable), not a chosen-vs-rejected pair. The loss pushes the
-# policy's log-prob of desirable responses up and undesirable ones down, measured against a
-# reference point z_KL -- a detached KL(pi||pi_ref) estimate the encoder computes over a
-# MISMATCHED "KL batch" (each prompt paired with another row's completion). desirable_weight /
-# undesirable_weight scale the two sides (class-imbalance knobs). A reference IS used (for z_KL
-# and the per-row ref_logps), but there are no paired margins.
-#
-# What this file exposes: rl_type/beta/weights -> RLConfig; the KTO rotation + z_KL -> the
-# PreferenceBatchEncoder seam; the update -> forward_backward + clip_grad_and_step in the loop.
-#
-# RAY MODE: mode='ray', nproc_per_node=2 mirrors kto.sh. SIMPLIFIED vs the recipe: no resume /
-# best-model tracking -- full scaffolding in swift/dev/recipe/rlhf/run_dpo.py + run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/rl/kto/kto.py
-# Convergence signal: the loss falling (kto registers no algorithm metric -- bare loss/grad_norm;
-# there are no rewards/margins tags for this type).
 
 import math
 
@@ -46,9 +25,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED (2026-11-24, sibling kto.sh, same knobs): PASS, 4 steps, after the Future-materialisation
-# fixes (twinkle 5b67b46b / ms-swift d44ba48bf) removed the len()-of-0-d-tensor failure in
-# _project_collected; VRAM not measured.
 
 
 def build_configs() -> dict:
@@ -84,9 +60,8 @@ def main() -> None:
     rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
     output_dir = checkpoint_config.output_dir
 
-    # ASSEMBLY: like the SFT cluster, plus the preference pieces -- the KTO loss configured from
-    # rl_config, and cluster.reference: the frozen initial policy the z_KL point is measured
-    # against (with LoRA it is the policy itself with the adapter disabled).
+    # ASSEMBLY: SFT cluster + the KTO loss and cluster.reference (with LoRA: the policy with the
+    # adapter disabled), against which the z_KL point is measured.
     cluster, reference = build_preference_objects(
         RecipeConfigs(
             model=model_config, template=template_config, dataset=dataset_config, train=train_config,
@@ -98,10 +73,8 @@ def main() -> None:
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
-    # THE KTO ENCODER (the family's micro_step seam): one call rotates the unpaired rows into
-    # completion features + a mismatched KL batch, forwards the reference for ref_logps, and
-    # estimates z_KL = mean(seq_logp_pi - seq_logp_ref).clamp(min=0) (detached). The KTO loss reads
-    # ref_logps + z_kl off the forward kwargs. calculate_KL=False would anchor z_KL at 0.
+    # KTO ENCODER: rotates unpaired rows into completion features + a mismatched KL batch, forwards
+    # the reference for ref_logps and a detached z_KL; calculate_KL=False anchors z_KL at 0.
     encoder = PreferenceBatchEncoder(
         model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
@@ -119,9 +92,8 @@ def main() -> None:
     state.publish_state()
     state.handler.on_train_begin()
 
-    # THE TRAINING LOOP: same cadence as SFT -- ga dataloader batches per optimizer update. The
-    # record count of each group must divide the DP size (whole preference units per rank); the
-    # encoder enforces that and doubles the micro-batch count for the interleaved sequences.
+    # THE TRAINING LOOP: ga dataloader batches per optimizer update; each group's record count must
+    # divide the DP size (the encoder enforces this and doubles the micro-batch count).
     epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
     for epoch in range(epochs):
         if state.reached_max() or state.should_stop():

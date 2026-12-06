@@ -287,8 +287,7 @@ swift export \
     --merge_lora true \
     --push_to_hub true \
     --hub_model_id '<your-model-id>' \
-    --hub_token '<your-sdk-token>' \
-    --use_hf false
+    --hub_token '<your-sdk-token>'
 ```
 
 ### TrainBench (WebUI)
@@ -299,6 +298,10 @@ TrainBench is the new WebUI: training tasks, AutoResearch (model-driven tuning e
 npm install -g @modelscope/trainbench
 trainbench
 ```
+
+[![AutoResearch flow demo](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
+
+Supports LLM AutoResearch; training takes about one third of the time of typical vibe-coding tools.
 
 ### Using Python
 
@@ -399,6 +402,12 @@ if __name__ == '__main__':
 
 The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/).
 
+## 🧩 Components and Data Flow
+
+![Agentic training components and data flow: Ray and remote training service](docs/v5/assets/agentic-rollout-flow.en.gif)
+
+The StreamingDriver component drives multi-turn sampling and sandbox interaction per sample, and supports dynamic resizing of the sampling cluster to maximize efficiency. See [Agentic training](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/algorithms/agentic/).
+
 ## ✨ Usage
 
 Here is a minimal example of training to deployment using ms-swift. For more details, you can check the [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/twinkle-web/en/).
@@ -413,7 +422,7 @@ Here is a minimal example of training to deployment using ms-swift. For more det
 |   [🔥Custom Datasets](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/custom-dataset/), [Plugins (loss / reward / sampler / template)](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/plugins/)   |
 |   [Remote Training and twinkle-server](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/server-client/), [ModelScope Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/modelscope/), [Tinker Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/tinker/)   |
 |   [Components and MP Separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/), [TrainBench](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/webui/quick-start/)   |
-|   [Performance and Regression](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/performance/)   |
+|   [Performance and Regression](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/performance/)   |
 
 ### Training
 

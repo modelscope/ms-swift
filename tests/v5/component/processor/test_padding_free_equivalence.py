@@ -1,14 +1,5 @@
-"""padding_free must be a LAYOUT change only: the supervised tokens cannot move.
-
-Why this file exists: ``test_packing.py`` pins the packed layout (0-reset position_ids,
-cu_seqlens, ``_is_packed_position_ids``), but nothing asserted that the concatenated stream still
-carries the *same* tokens and labels as the padded batch. Packing's failure mode is silently-wrong
-numerics: a dropped/duplicated token or a shifted label keeps the shape valid and the loss finite,
-so a layout-only suite stays green. These tests compare the two forms token by token.
-
-The rows below are hand-built (no tokenizer, no weights) on purpose -- the relay under test is
-``InputProcessor.prepare_inputs -> collate_fn``, which takes already-encoded features.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""padding_free must be a LAYOUT change only: the supervised tokens cannot move."""
 
 from __future__ import annotations
 

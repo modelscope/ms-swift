@@ -1,10 +1,7 @@
-"""Forward payloads never materialise in the session: lanes are selected by NAME off the handle.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-The ray driver holds no logps / logits: a ``model_forward`` hands on a LaneRef (the handle plus
-its declared channel names), the consumers pick their lane without touching the payload, split it
-lazily per micro batch, and the worker-side bodies (encode / KL) resolve the handles where they
-run. The handles here are stand-ins whose ``result`` raises -- any materialisation fails the test.
-"""
+"""Forward payloads never materialise in the session: lanes are selected by NAME off the handle
+and split lazily; the stand-in handles' ``result`` raises, so any materialisation fails the test."""
 from __future__ import annotations
 
 import copy
@@ -144,6 +141,47 @@ class TestLanes:
         lane = LaneRef(handle, ('logps', ))
         assert _collect_refs({'out': lane}) == [handle]
         assert _deref(LaneRef({'logps': 1}, ('logps', ))) == {'logps': 1}
+
+    def test_preview_resolves_object_refs_nested_in_the_lane(self, monkeypatch):
+        """A stash channel's lane is a reference whose payload is a LIST of bare ObjectRefs (no
+        ``result``): the overview's head and the page's rows must show the stashed elements, and
+        the page materialises only its rows, never the whole lane."""
+        import swift.dev.webui.numeric as numeric
+        from swift.dev.webui.session import DEREF_DEPTH, GraphSession, _lane_payload, _lane_summary
+
+        gets = []
+
+        class Ref:
+            """A stand-in for ray.ObjectRef: resolved through ``ray.get`` only."""
+
+            def __init__(self, payload):
+                self.payload = payload
+
+        monkeypatch.setattr(numeric, '_RayObjectRef', Ref)
+        monkeypatch.setattr(numeric, '_ray_get', lambda ref: gets.append(ref) or ref.payload)
+        rows = [{'input_ids': [i, i + 1]} for i in range(3)]
+        lane = Ref([Ref(row) for row in rows])
+
+        # Overview: the chain and the head's two members are materialised, the third row stays lazy
+        overview = _lane_summary(_lane_payload(lane))
+        assert overview['total'] == 3
+        assert overview['head'] == rows[:2] and len(gets) == 3
+
+        # Page (offset 2, limit 1): the chain once more plus the one row on this page
+        session = GraphSession.__new__(GraphSession)
+        session._outputs = {'sampler': {'type': 'sampler', 'output': {'batch': lane}}}
+        reply = session._preview({'node_id': 'sampler', 'lane': 'batch', 'offset': 2, 'limit': 1})
+        assert reply['rows'] == rows[2:] and len(gets) == 5
+
+        # References nested inside containers are resolved too, down to DEREF_DEPTH
+        assert _deref({'a': {'b': Ref({'c': 1})}}) == {'a': {'b': {'c': 1}}}
+        deep = Ref(0)
+        for _ in range(DEREF_DEPTH + 1):
+            deep = [deep]
+        resolved = _deref(deep)
+        while isinstance(resolved, list):
+            resolved = resolved[0]
+        assert isinstance(resolved, Ref)  # past the depth bound the reference stays lazy
 
 
 class TestConsumers:

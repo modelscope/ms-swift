@@ -1,26 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end multimodal SFT training (image-text causal_lm, image-text embedding, plus audio).
-
-``test_task_types.py`` covers the non-causal-lm task_types on a text model; this file covers the
-multimodal *inputs* -- a vision-language model that must carry ``pixel_values`` / ``image_grid_thw``
-from the encoded row through dev's collate into the forward, for BOTH ``causal_lm`` (an ``<image>``
-user turn + assistant response) and ``embedding`` (an ``<image>`` anchor plus ``<image>`` positive /
-negative candidates, the multimodal InfoNCE shape), and (audio) a model that must carry
-``input_features`` the same way. The assertion is the task-type-agnostic trained contract from
-``conftest.assert_trained``: optimizer steps ran, the loss stayed finite and normalized, and a
-self-describing checkpoint was written.
-
-Weights are a tiny random-init checkpoint of the real architecture, built through dev's own family
-loader (``build_tiny_multimodal``) -- the same convention ``tests/infer/test_multimodal_e2e.py``
-established. Only config/tokenizer/processor files are downloaded (never the multi-GB weights), so the
-test exercises the real vision/audio tower wiring, the real template media encoding and the real
-collate without a full model download. This is not a mock: a VL model given ``<image>`` placeholder
-tokens in ``input_ids`` but no ``pixel_values`` raises on the token/patch-count mismatch, so a clean,
-finite-loss training run means the image tensors really reached the forward.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with
-``CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft/test_multimodal.py -m slow``.
-"""
 import json
 
 import pytest
@@ -30,36 +8,21 @@ from tests.v5.tiny_loader import build_tiny_multimodal
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
-#: causal_lm cross-entropy over the ~151k Qwen vocab settles near ln(vocab) ~= 11.9 for a random-init
-#: tiny model, so 20.0 sits above a correctly mean-reduced run yet far below a sum-reduced one (which
-#: scales by the sequence length, into the hundreds) or a diverged run.
+#: causal_lm CE over the ~151k Qwen vocab settles near ln(vocab) ~= 11.9 for a random-init tiny model;
+#: 20.0 sits above a correctly mean-reduced run yet far below a sum-reduced or diverged one.
 _CAUSAL_LM_MAX_LOSS = 20.0
 
 VL_MODEL_TYPE = 'qwen2_5_vl'
 VL_TEMPLATE = 'qwen2_5_vl'
 
-#: Audio (ASR-style) would ride Qwen2.5-Omni: the only audio-capable Qwen family the environment can
-#: load. Qwen2-Audio is gated to ``transformers<4.49`` (env is 5.12) and Qwen3-ASR/TTS need the
-#: ``qwen-asr``/``qwen-tts`` packages, neither installed; Qwen2.5-Omni's deps (soundfile, decord,
-#: qwen_omni_utils) are all present, its tiny checkpoint builds, and its thinker keeps the
-#: ``.visual``/``.audio_tower``/``get_audio_features`` layout the shared template's ``_post_encode``
-#: reads -- so it loads, encodes, and (now) trains.
+#: Audio rides Qwen2.5-Omni: the only audio-capable Qwen family loadable in this env, whose thinker
+#: keeps the .visual/.audio_tower/get_audio_features layout the shared template's _post_encode reads.
 OMNI_MODEL_TYPE = 'qwen2_5_omni'
 OMNI_TEMPLATE = 'qwen2_5_omni'
 OMNI_SAMPLING_RATE = 16000
 
-#: FIXED (twinkle audio collate). Previously twinkle's ``_collate_macro_batch`` implemented only ONE
-#: audio contract -- gemma4's channels-last ``input_features`` ``[plane0, plane1] -> [plane0, plane1, 1]``
-#: reshape keyed on the ``input_features_mask`` field (mcore-bridge mm_gpts/gemma4.py). Qwen2.5-Omni
-#: instead emits ``input_features`` ``[num_audios, freq, time]`` + ``feature_attention_mask``
-#: ``[num_audios, time]`` and transformers' ``Qwen2_5OmniThinker.get_audio_features`` needs
-#: ``[batch, freq, time]`` (plain dim-0 concat). The blanket ``.squeeze()`` stripped Omni's leading
-#: audio dim and the channels-last reshape folded the batch into dim 0, handing get_audio_features a
-#: ``[batch*freq, time, 1]`` tensor whose mask scatter raised ``IndexError``. The two contracts are told
-#: apart by their mask field name (``input_features_mask`` = gemma4 channels-last vs
-#: ``feature_attention_mask`` = Qwen-audio batched); twinkle now skips the squeeze and the reshape on
-#: the Qwen-audio contract and leaves the gemma4 path byte-identical. This test is the Qwen-audio
-#: regression guard; the gemma4 channels-last path is guarded by a collate-level component test.
+#: Qwen-audio collate contract: input_features [N, freq, time] + feature_attention_mask [N, time] must
+#: survive the collate un-squeezed/un-reshaped (distinct from gemma4's channels-last input_features_mask).
 
 
 @pytest.fixture(scope='module')
@@ -85,11 +48,8 @@ def _write_image(path, size=56):
 
 
 def _write_vl_sft_data(path, image_paths):
-    """A jsonl SFT dataset: each row pairs an ``<image>`` user turn with an assistant response.
-
-    The assistant turn is what supplies the training labels; the ``images`` list runs parallel to the
-    ``<image>`` placeholders in the conversation, the documented dev/legacy multimodal row shape.
-    """
+    """A jsonl SFT dataset: each row pairs an ``<image>`` user turn with an assistant response; the
+    ``images`` list runs parallel to the ``<image>`` placeholders in the conversation."""
     rows = [{
         'messages': [
             {
@@ -112,9 +72,8 @@ def _write_vl_sft_data(path, image_paths):
 def test_run_sft_vl_image_text_end_to_end(tmp_path, vl_model, assert_trained):
     """Image-text causal_lm SFT: the encoded ``pixel_values`` reach the forward and a checkpoint trains.
 
-    Four image-bearing rows, batch 2, three steps -- enough to exercise a padded multi-image batch
-    through dev's collate. A text-only path would raise on the image placeholder tokens, so a finite,
-    normalized loss is itself proof the vision tensors were consumed.
+    A text-only path would raise on the image placeholder tokens, so a finite normalized loss is
+    itself proof the vision tensors were consumed.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -139,15 +98,11 @@ def test_run_sft_vl_image_text_end_to_end(tmp_path, vl_model, assert_trained):
 
 
 def _write_vl_embedding_data(path, anchor_images, negative_images):
-    """A jsonl multimodal-embedding dataset: an ``<image>`` anchor plus an ``<image>`` positive/negative.
+    """A jsonl multimodal-embedding dataset: an ``<image>`` anchor plus ``<image>`` positive/negative.
 
-    The documented dev/legacy multimodal-embedding row shape (docs/v4/source/BestPractices/Embedding.md):
-    ``<image>`` may appear in ``messages`` / ``positive_messages`` / ``negative_messages``, each with its
-    own parallel media column -- ``images`` / ``positive_images`` / ``negative_images``. The positive and
-    negative media columns are list-of-list: the outer list aligns with the candidate conversations (one
-    positive is the documented constraint), the inner list with the ``<image>`` tags in that conversation.
-    The anchor and its positive share an image (a genuine match for InfoNCE); the negative is a different
-    one, so the contrastive objective has a real signal rather than noise.
+    Each conversation has its own parallel media column (images / positive_images / negative_images);
+    the candidate media columns are list-of-list (outer = conversations, inner = ``<image>`` tags).
+    The positive reuses the anchor image (a genuine InfoNCE match); the negative is a different one.
     """
     rows = [{
         'messages': [{
@@ -176,14 +131,10 @@ def test_run_embedding_multimodal_end_to_end(tmp_path, vl_model, assert_trained)
     """Image-text embedding (InfoNCE): the anchor / positive / negative ``pixel_values`` all reach the
     forward and a checkpoint trains.
 
-    This is the multimodal-embedding dimension the text-only ``test_run_embedding_end_to_end`` cannot
-    reach: each of the three candidates carries its own ``<image>`` and its own media column
-    (``images`` / ``positive_images`` / ``negative_images``). It guards two seams that are easy to drop
-    silently -- the dataset preprocessor must carry the positive/negative media columns through to the
-    template (its ``cast_mm_data`` normalizes only ``images``/``rejected_images``), and the embedding
-    collate must interleave the anchor/positive/negative vision tensors alongside their input_ids. A
-    text-only path would raise on the un-filled ``<image>`` placeholder tokens, so a finite, normalized
-    InfoNCE loss is itself proof the vision tensors were consumed for all three candidates.
+    Guards two seams: the preprocessor must carry the positive/negative media columns through to the
+    template, and the embedding collate must interleave their vision tensors alongside the input_ids.
+    A text-only path would raise on un-filled ``<image>`` tokens, so a finite InfoNCE loss proves all
+    three candidates' vision tensors were consumed.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -224,11 +175,8 @@ def _write_audio(path, seconds=1.0, sampling_rate=OMNI_SAMPLING_RATE):
 
 
 def _write_audio_sft_data(path, audio_paths):
-    """A jsonl SFT dataset: each row pairs an ``<audio>`` user turn with an assistant transcript.
-
-    ``<audio>`` is swift's media tag; the Omni template expands it to the ``<|audio_bos|><|AUDIO|>
-    <|audio_eos|>`` placeholder run and loads the parallel ``audios`` entry into ``input_features``.
-    """
+    """A jsonl SFT dataset: each row pairs an ``<audio>`` user turn with an assistant transcript; the
+    Omni template expands the tag and loads the parallel ``audios`` entry into ``input_features``."""
     rows = [{
         'messages': [
             {
@@ -251,16 +199,9 @@ def _write_audio_sft_data(path, audio_paths):
 def test_run_sft_omni_audio_end_to_end(tmp_path, omni_model, assert_trained):
     """Audio causal_lm SFT: the encoded ``input_features`` reach the thinker's audio tower and train.
 
-    The Omni ``_post_encode`` runs ``get_audio_features`` over the row's ``input_features`` and scatters
-    the audio embeds into the ``<|AUDIO|>`` slots; a text-only path leaves those placeholder tokens
-    un-filled, so a finite, normalized loss is proof the audio features were consumed. The talker /
-    token2wav generator heads ride along in the checkpoint but take no gradient on a text-target run.
-
-    This is the Qwen-audio regression guard for the twinkle audio-collate contract (see the module-level
-    FIXED note): per-row ``input_features`` ``[N, freq, time]`` + ``feature_attention_mask`` ``[N, time]``
-    must survive the collate un-squeezed and un-reshaped so ``get_audio_features`` gets ``[batch, freq,
-    time]``. batch_size=2 on purpose -- a size-1 batch skips twinkle's ``_collate_macro_batch`` entirely
-    and would not exercise the concat path that used to fold the batch into dim 0.
+    Guards the Qwen-audio collate contract (see the module-level note): [N, freq, time] features must
+    survive the collate un-squeezed/un-reshaped. batch_size=2 on purpose -- a size-1 batch skips
+    twinkle's ``_collate_macro_batch`` entirely and would not exercise the concat path.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')

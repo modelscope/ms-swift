@@ -1,33 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Grounding rendering parity for the Qwen2.5-VL family: structured ``objects`` in, official
-grounding text out, token for token.
+"""Grounding rendering parity for Qwen2.5-VL: structured ``objects`` in, official grounding text out.
 
-The dialogue matrix in test_chat_template_parity.py never carries ``objects``, so the whole
-grounding path -- ``<ref-object>``/``<bbox>`` marker consumption, replace_ref/replace_bbox,
-normalize_bbox coordinate math -- is untested there. This file pins it against the model
-author's own rendering: the official jinja fed the pre-baked grounding text that Qwen2.5-VL
-documents (``<|object_ref_start|>ref<|object_ref_end|><|box_start|>(x1,y1),(x2,y2)<|box_end|>``).
-
-Coordinate contract (Qwen2.5-VL cookbook): with norm_bbox='none' the coordinates are ABSOLUTE
-pixels of the image the model actually sees, i.e. AFTER the processor's smart_resize. The user
-supplies original-image pixels; dev must rescale them. The oracle therefore bakes coordinates
-computed from the official image_processor's own grid (independent of dev's resize code), not
-the raw input pixels. norm1000 is resize-invariant: x/orig_w*1000.
-
-PLAN (case | input | expected | failure it kills):
-  1 single_object_train | one ref + one real-pixel bbox on a 96x64 image, TRAIN
-      | dev ids == official ids of the baked text with smart_resize-scaled coordinates
-      | marker left literal / ref-box pairing off / bbox string format drift / missing rescale
-  2 multi_object_train  | two refs + two bboxes, one image, TRAIN
-      | dev ids == official ids
-      | ref_idx/bbox_idx desync (second object rendered with the first's payload)
-  3 norm1000_train      | TemplateConfig(norm_bbox='norm1000'), bbox [10,20,60,50] on 96x64, TRAIN
-      | dev ids == official ids of '(104,312),(625,781)' (int(round(x/orig*1000)))
-      | normalization denominator/rounding drift, norm1000 wrongly rescaled by the resize
-  4 oracle_sensitivity  | case 1 with one coordinate shifted by 1
-      | ids differ from case 1's official ids
-      | a vacuous comparison that would pass even if dev ignored the bbox payload
-"""
+Coordinate contract: with norm_bbox='none' the coordinates are ABSOLUTE pixels AFTER the processor's
+smart_resize (the user supplies original-image pixels; dev rescales them); norm1000 is resize-invariant:
+x/orig_w*1000."""
 import pytest
 
 from tests.v5.tiny import TinyModel
@@ -73,9 +49,8 @@ def _official_ids(processor, answer, image):
         {"role": "assistant", "content": answer},
     ]
     encoded = processor.apply_chat_template(messages, tokenize=True, return_dict=True)
-    # return_dict=True yields a batch dimension: input_ids is [[ids]], not [ids]. The image lives
-    # in the content part (transformers 5.x rejects a separate images= kwarg) so the processor
-    # expands <|image_pad|> to the real grid, matching dev's encode.
+    # return_dict=True yields a batch dimension ([[ids]]); the image lives in the content part
+    # (transformers 5.x rejects a separate images= kwarg), so the processor expands <|image_pad|>.
     return list(encoded["input_ids"][0])
 
 

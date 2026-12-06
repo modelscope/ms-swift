@@ -1,41 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end SFT training across the optimizer x tuner matrix dev supports (dimension 9).
-
-The other files in this suite hold the optimizer fixed (the ``adamw_torch_fused`` default) and vary the
-task_type / framework / distribution. This one holds the task fixed -- a plain causal_lm run on the
-shared 0.5B -- and varies how the weights are updated and which of them:
-
-  - **tuner axis** -- ``full`` (``tuner_config=None``: every parameter trains) vs ``lora``
-    (``TunerConfig(tuner='lora')``: only the low-rank adapters train, and twinkle's set_optimizer
-    filters the weight-decay groups by ``adapter_name``). Both are driven under the AdamW default.
-  - **optimizer axis** -- ``adafactor`` (resolved to HF's own ``transformers.optimization.Adafactor``
-    with ``scale_parameter``/``relative_step`` forced off, NOT ``torch.optim.Adafactor``), ``galore``
-    (``use_galore`` upgrades the AdamW base to ``GaLoreAdamW`` and projects the full-parameter gradient
-    into a low-rank subspace), and ``muon`` (``optim='muon'`` -> twinkle ``MuonClip`` + a ``muon_config``,
-    without which MuonClip is plain momentum SGD). GaLore is a full-parameter technique, so it is driven
-    with ``tuner_config=None`` -- ``validate._check_galore`` refuses it alongside an adapter.
-  - **QGaLore fail-loudly** -- ``galore_quantization`` resolves AdamW to ``QGaLoreAdamW8bit``, which
-    delegates to the external ``q_galore_torch`` package. That package is NOT installed here, so the run
-    must raise an actionable ``ImportError`` at optimizer construction rather than silently training an
-    unquantized projection. Asserted as the real fail-loudly path (skipped, not stubbed, if the package
-    is ever installed).
-
-These are the end-to-end counterparts of ``tests/component/optimizer/test_optimizer_config.py``, which
-asserts the config->kwargs mapping against a recording model without loading weights; here the mapping
-is proven by a real optimizer step on real weights with a finite, normalized loss.
-
-No mocks: every run loads real weights and drives the real recipe. All tests are ``@pytest.mark.slow``
-(+ ``@pytest.mark.accel(1)``); run with
-``CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft/test_optim_tuner.py -m slow``.
-"""
 import pytest
 import torch
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
-#: causal_lm cross-entropy over the ~151k Qwen vocab settles near ln(vocab) ~= 11.9, so 20.0 sits above
-#: a correctly mean-reduced run yet far below a sum-reduced (scales with sequence length) or diverged one.
-#: Shared with test_frameworks/test_multimodal -- the ceiling is a property of the task, not the optimizer.
+#: causal_lm CE over the ~151k Qwen vocab settles near ln(vocab) ~= 11.9; 20.0 sits above a correctly
+#: mean-reduced run yet far below a sum-reduced or diverged one (task property, shared across files).
 _CAUSAL_LM_MAX_LOSS = 20.0
 
 
@@ -62,9 +32,8 @@ def _run_causal_lm(model_path, data_path, out_dir, train_config, tuner_config=No
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         train_config,
-        # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
-        # single card. The shipped default is now 'ray', which requires nproc_per_node to size
-        # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
+        # nproc_per_node to size the Ray 'model' DeviceGroup.
         DistributedConfig(mode='local'),
         CheckpointConfig(),
         tuner_config,
@@ -85,12 +54,8 @@ def _qgalore_available():
 def test_adamw_trains_full_and_lora(tmp_path, text_model_path, assert_trained, write_jsonl, tuner):
     """The AdamW default trains on both ends of the tuner axis: full-param and LoRA.
 
-    ``full`` passes ``tuner_config=None`` so every parameter trains; ``lora`` passes
-    ``TunerConfig(tuner='lora')`` so only the adapters train and twinkle's set_optimizer filters the
-    weight-decay groups by ``adapter_name``. A finite, normalized loss plus a self-describing
-    ``task_type='causal_lm'`` checkpoint on both means the same optimizer path drives either parameter
-    set -- the LoRA branch additionally proves the checkpoint records ``tuner_type`` (asserted via
-    args.json in conftest.assert_trained's sibling checks) so ``swift infer`` re-loads it as an adapter.
+    ``full`` passes ``tuner_config=None``; ``lora`` trains only the adapters, with the weight-decay
+    groups filtered by ``adapter_name``.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -110,10 +75,8 @@ def test_adamw_trains_full_and_lora(tmp_path, text_model_path, assert_trained, w
 def test_adafactor_full_trains(tmp_path, text_model_path, assert_trained, write_jsonl):
     """optim='adafactor' resolves to HF's Adafactor (scale_parameter/relative_step off) and trains.
 
-    naming._OPTIM_EXTRA_KWARGS forces the two flags HF's trainer does, so dev's Adafactor matches legacy
-    swift instead of torch.optim.Adafactor's differing defaults -- the one silent training-effect
-    divergence in the optim map. A higher lr than AdamW is Adafactor's normal regime (it scales updates
-    by the parameter RMS); a finite, normalized loss means the resolved class + flags really trained.
+    The two forced flags match HF's trainer, not torch.optim.Adafactor's differing defaults; the
+    higher lr is Adafactor's normal regime (it scales updates by the parameter RMS).
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -132,11 +95,8 @@ def test_adafactor_full_trains(tmp_path, text_model_path, assert_trained, write_
 def test_galore_full_trains(tmp_path, text_model_path, assert_trained, write_jsonl):
     """use_galore upgrades AdamW to GaLoreAdamW and trains the full-parameter gradient via projection.
 
-    ``galore_target_modules`` is left unset so twinkle's GaLoreConfig projects the attn/mlp Linear +
-    Embedding weights it defaults to. ``galore_update_proj_gap=2`` is smaller than ``max_steps=3`` so the
-    low-rank projection is recomputed at least once during the run -- exercising the update path, not just
-    the initial projection. GaLore is full-parameter, so ``tuner_config=None`` (validate._check_galore
-    refuses it alongside an adapter). A finite, normalized loss means the projected optimizer really stepped.
+    ``galore_update_proj_gap=2`` < ``max_steps=3`` so the projection is recomputed at least once.
+    GaLore is full-parameter: ``tuner_config=None`` (validate refuses it alongside an adapter).
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -155,11 +115,8 @@ def test_galore_full_trains(tmp_path, text_model_path, assert_trained, write_jso
 def test_muon_full_trains(tmp_path, text_model_path, assert_trained, write_jsonl):
     """optim='muon' resolves to twinkle MuonClip + a muon_config and trains.
 
-    MuonClip orthogonalises the update for the parameter groups it selects and runs an AdamW step for the
-    rest; without the muon_config configure_optimizer builds, it would degrade to plain momentum SGD. The
-    config is assembled from TrainConfig's dual-backend muon_* / adam_* fields (optimizer._muon_config),
-    all left at their defaults here so the run exercises the stock MuonClip grouping. A finite, normalized
-    loss means the orthogonalised update really stepped the full-parameter model.
+    Without the muon_config configure_optimizer builds, MuonClip degrades to plain momentum SGD;
+    the muon_*/adam_* fields are left at their defaults to exercise the stock grouping.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -192,13 +149,8 @@ def test_full_param_freeze_holds_frozen_weights(tmp_path, text_model_path, asser
     """freeze_parameters really freezes a full-param run: the frozen weights are bit-identical to the
     original checkpoint after training, while an unfrozen layer's weights moved.
 
-    A loss-only assertion would go green whether or not the knob does anything -- exactly why the old
-    gap stub refused to fake one -- so this compares weights. ``model.layers.0.`` is frozen by name
-    prefix; layer 1 is left trainable. Proves the twinkle remote freeze seam reaches the real model on
-    real weights (not just the recording fake in tests/component/optimizer/test_freeze_parameters.py)
-    and that configure_optimizer built its param groups AFTER the freeze, so the frozen layer was never
-    stepped. lr is raised above the other tests' 1e-4 so the trainable layer's movement is unambiguous
-    in bf16.
+    Compares weights (a loss-only assertion would pass whether or not the knob does anything);
+    layer 0 frozen by name prefix, layer 1 trainable. lr raised so the movement is unambiguous in bf16.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -229,13 +181,8 @@ def test_full_param_freeze_holds_frozen_weights(tmp_path, text_model_path, asser
 def test_qgalore_missing_package_fails_loudly(tmp_path, text_model_path, write_jsonl):
     """galore_quantization without q_galore_torch raises an actionable ImportError, not a silent fallback.
 
-    QGaLoreAdamW8bit lazily subclasses ``q_galore_torch.QGaLoreAdamW8bit``; when the package is absent the
-    base collapses to ``object`` and its ``__init__`` raises, pointing at ``pip install q_galore_torch``.
-    validate._check_galore only resolves the NAME (AdamW + quantize -> QGaLoreAdamW8bit is a legal target),
-    so the failure surfaces at optimizer construction -- after build_model, hence the real-weights setup.
-    This is the fail-loudly contract: a quantized projection the environment cannot honour must never train
-    an unquantized one quietly. Skipped (not stubbed) if the package is ever installed, since then the real
-    quantized step is what should be exercised instead.
+    validate only resolves the NAME, so the failure surfaces at optimizer construction (after
+    build_model). Skipped, not stubbed, if the package is ever installed.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')

@@ -1,20 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CPU regression for the reward-channel fail-loud guard (R3) and the shared remote refusal.
-
-Three defects, all driven in-process on the REAL code (no mock of the thing under test):
-
-1. ``_combined`` must check EACH scorer column, not the channel as a whole: with ``--prm a,b`` a
-   dead ``a`` beside a live ``b`` must raise and name ``a`` -- ``b``'s values must not mask ``a``'s
-   silence. A single unparseable ROW stays a skip; an all-fine matrix keeps its weighted sum.
-2. The kind label rides in the block tuple, so a PRM-only config (``_orm_count == 0``) names its
-   dead scorer "PRM", never "ORM".
-3. ``--mode remote`` on ``swift infer`` is refused with ONE shared constant
-   (``REMOTE_MODE_REFUSAL``) from both the dataset path (``Inferencer.__call__``) and the interactive
-   gate (``cli.infer._guard_interactive``), so the wording cannot drift.
-
-``_combined`` is pure arithmetic: the instance is built cheaply (``object.__new__``) with exactly the
-attributes it reads, and the scorers are name-only stand-ins (inputs, not the code under test).
-"""
+"""Reward-channel fail-loud guard: ``_combined`` checks each scorer column (a dead column must raise
+and be named, a single unparseable row is a skip), labels PRM vs ORM correctly, and ``--mode remote``
+is refused with the shared ``REMOTE_MODE_REFUSAL`` constant."""
 from types import SimpleNamespace
 
 import pytest
@@ -43,12 +30,11 @@ def _build(orm_names, prm_names, orm_weights=None, prm_weights=None, orm_channel
     return inf
 
 
-# --- defect 1: per-scorer-column granularity -------------------------------------------
+# --- per-scorer-column granularity ------------------------------------------------------
 
 
 def test_dead_prm_column_beside_live_column_raises_naming_the_dead_scorer():
-    # --prm a,b: column a entirely None/NaN, b fine. The whole-channel `any` is satisfied by b, so
-    # the weakened form silently returned b's score; the per-column guard must raise and name a.
+    # --prm a,b: column a entirely None/NaN, b fine; the per-column guard must raise and name a.
     inf = _build([], ['a', 'b'])
     with pytest.raises(ValueError, match=r"PRM scorer 'a'"):
         inf._combined([[None, 0.5], [None, 0.7], [NAN, 0.9]])
@@ -83,7 +69,7 @@ def test_whole_channel_dead_still_raises():
         inf._combined([[None, None], [NAN, None], [None, NAN]])
 
 
-# --- defect 2: kind label for a PRM-only config ----------------------------------------
+# --- kind label for a PRM-only config ---------------------------------------------------
 
 
 def test_prm_only_dead_scorer_says_prm_never_orm():
@@ -101,7 +87,7 @@ def test_orm_only_dead_scorer_says_orm():
         inf._combined([[None], [NAN], [None]])
 
 
-# --- defect 3: one shared remote-refusal constant --------------------------------------
+# --- one shared remote-refusal constant -------------------------------------------------
 
 
 def test_remote_refusal_constant_matches_original_wording():

@@ -954,7 +954,7 @@ When unset, the loader searches `model_dir` (and the `adapter_vllm/` subdirector
 
 Using the **same checkpoint** (identical weights and bias), a single forward pass is run over the 80 held-out rows actually reserved during training; the metrics are computed on the same raw logits with and without temperature scaling (temperature is a monotonic scaling before softmax, so the argmax is unchanged and acc must be identical — this doubles as the validity check of the experiment).
 
-Setup: JEV-27B-VL + released adapter continued training (`open_jev_jev:all#800`, `split_dataset_ratio 0.1`, 1 epoch, checkpoint-23); script `examples/v4/train/decision/ablation_jev_confidence.py`.
+Setup: JEV-27B-VL + released adapter continued training (`open_jev_jev:all#800`, `split_dataset_ratio 0.1`, 1 epoch, checkpoint-23); the temperature ablation is an offline analysis of that checkpoint's held-out logits, and the analysis script is not shipped with the repository.
 
 | Variant | T | acc | conf | gap(conf−acc) | ECE | Brier |
 | --- | --- | --- | --- | --- | --- | --- |

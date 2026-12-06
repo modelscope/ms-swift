@@ -1,21 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — 17-F-1 (U5:20), 17-F-2 (U5b:14), 20-F-1 (U5b:15), PR tier.
-
-17-F-1  ``Template._rendered_messages`` folds every leading system block into ONE head message
-        before the left-truncation span recovery. Two systems + user + assistant, max_length=48,
-        truncation_strategy='left' -> ``ids == full_ids[-48:]`` AND the projected messages carry a
-        single folded system head (the turn after the folded systems is not mis-placed).
-17-F-2  ``Template.render_delta`` refuses an appended system message after the first turn
-        (``ValueError`` 'cannot append a system message'); with an EMPTY history the guard does not
-        fire (a new conversation may open on a system head).
-20-F-1  qwen3_5 + enable_thinking: the ``\\n`` + ``\\n\\n`` BPE seam means the official before/after
-        renders are NOT token-prefix-extensional; ``render_delta`` re-tokenizes the bridge TEXT so
-        ``delta == tokenizer.encode(after_text[len(before_text):])`` (NOT the token-space slice).
-
-Oracle: the untruncated render's tail slice (17-F-1), the guard's conditional contract (17-F-2),
-and the official jinja TEXT + independent tokenizer encode (20-F-1) — not another product path.
-CPU-only (real cached tokenizers via TinyModel.tokenizer_dir; no weights). Unmarked L1.
-"""
+"""Render-delta and truncation guards: leading system blocks fold into ONE head before left-truncation
+span recovery; render_delta refuses an appended system message on a non-empty history; and at a BPE
+seam the delta is the re-tokenized bridge TEXT, not a token-space slice."""
 import os
 import time
 
@@ -33,7 +19,7 @@ def _qwen25():
     return build_template, TemplateConfig, proc
 
 
-# --- 17-F-1 -------------------------------------------------------------------------------------
+# Folded system head under left truncation
 
 _TWO_SYSTEM_ROW = {'messages': [
     {'role': 'system', 'content': 'You are a careful math tutor. Always show the final answer plainly.'},
@@ -52,8 +38,8 @@ def test_17f1_left_truncation_folds_system_head_and_keeps_the_tail():
     assert len(full_ids) > 48, 'fixture must exceed max_length so truncation actually slices'
     enc = trunc.encode(_TWO_SYSTEM_ROW, intent=TRAIN)
     assert list(enc['input_ids']) == full_ids[-48:]
-    # the fix's discriminant: the two leading systems fold into ONE head, and the user/assistant
-    # turns that follow are retained intact (pre-fix span recovery mis-places them).
+    # the two leading systems fold into ONE head, and the user/assistant turns that follow are
+    # retained intact.
     roles = [m['role'] for m in enc['messages']]
     assert roles == ['system', 'user', 'assistant'], roles
     assert enc['messages'][-1]['content'] == 'It is 4.'
@@ -61,9 +47,8 @@ def test_17f1_left_truncation_folds_system_head_and_keeps_the_tail():
 
 
 def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, capsys):
-    """Single-point reverse: re-impose the pre-fix RAW (unfolded) message list in
-    ``_rendered_messages``; the span recovery then keeps a spurious second system head. The marker
-    is emitted from INSIDE the patched function and is runtime-only (pid + time_ns)."""
+    """Reverse control: a RAW (unfolded) message list in ``_rendered_messages`` makes the span
+    recovery keep a spurious second system head. The marker is runtime-only (pid + time_ns)."""
     from swift.dev.template import TRAIN
     from swift.dev.template.base import Template, TemplateInputs
     build_template, TemplateConfig, proc = _qwen25()
@@ -73,7 +58,7 @@ def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, c
         print(f'F14_17F1_REV_MARKER pid={os.getpid()} ns={time.time_ns()}', flush=True)
         chosen = source.chosen if isinstance(source, TemplateInputs) else TemplateInputs.from_dict(dict(source)).chosen
         systems = [{'role': 'system', 'content': s} for s in (chosen.system.split('\n\n') if chosen.system else [])]
-        return systems + list(chosen.messages)  # pre-fix: leading systems NOT folded
+        return systems + list(chosen.messages)  # unfolded: leading systems NOT folded
 
     monkeypatch.setattr(Template, '_rendered_messages', _raw)
     enc = trunc.encode(_TWO_SYSTEM_ROW, intent=TRAIN)
@@ -87,7 +72,7 @@ def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, c
     assert [m['role'] for m in restored['messages']] == ['system', 'user', 'assistant']
 
 
-# --- 17-F-2 -------------------------------------------------------------------------------------
+# render_delta system-append guard
 
 def test_17f2_render_delta_refuses_an_appended_system_message():
     build_template, TemplateConfig, proc = _qwen25()
@@ -99,9 +84,9 @@ def test_17f2_render_delta_refuses_an_appended_system_message():
 
 
 def test_17f2_empty_history_may_open_on_a_system_head():
-    """Contrast (the guard is conditional on a NON-EMPTY history): with messages_before=[] the
-    system-append guard does not fire. Using the template's own default system keeps the empty
-    before-render monotonic with the appended [system, user] head, so the call completes."""
+    """The guard is conditional on a NON-EMPTY history: with messages_before=[] the system-append
+    guard does not fire. Using the template's own default system keeps the empty before-render
+    monotonic with the appended [system, user] head, so the call completes."""
     build_template, TemplateConfig, proc = _qwen25()
     dev = build_template(TemplateConfig(template='qwen2_5', max_length=None), proc)
     default_system = dev.template_meta.default_system
@@ -111,7 +96,7 @@ def test_17f2_empty_history_may_open_on_a_system_head():
     assert isinstance(delta, list) and len(delta) > 0
 
 
-# --- 20-F-1 -------------------------------------------------------------------------------------
+# BPE seam re-tokenization
 
 def test_20f1_qwen3_5_seam_retokenizes_the_bridge_text():
     from swift.dev.builder import build_template

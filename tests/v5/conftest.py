@@ -1,28 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Pytest config for all swift/dev tests.
-
-Tiering + capability gating live here because the repo root carries no pytest ini the dev tree can
-lean on: markers are self-registered and deselection happens at collection, so ``pytest -m "not
-slow"`` on any box -- CPU runner, CUDA box, NPU box -- stays green without CI carrying test lists.
-
-Levels (the ut_plan contract):
-  * unmarked / L1: must finish in minutes, runs with every PR (``-m "not slow"``).
-  * ``@pytest.mark.slow`` / L2: daily. Add ``@pytest.mark.accel(N)`` to pin the GPU count; a box with
-    fewer accelerators skips rather than fails.
-
-Optional engines (vllm / sglang / megatron / unsloth / sentence-transformers) are NOT hard
-requirements of every environment: a case that needs one carries ``@pytest.mark.requires_<engine>``
-and is skipped where the import is missing, instead of erroring mid-run.
-
-Skips are accounted per reason (``skips [bucket]`` sections in the terminal summary):
-  * ``capability`` -- accelerators / optional engines this box lacks: reported, never a failure.
-  * ``whole_file`` / ``artifact`` -- a module whose every test skipped, or a model / tokenizer /
-    processor the test could not get: a hole in the tier. Reported everywhere; with
-    ``SWIFT_UT_STRICT_SKIP=1`` (CI) any one of them fails the run.
-  * ``other`` -- environment skips that are neither (a missing optional tool, a second GPU asked
-    for in the body): reported so they stay visible.
-Single-process accounting: under ``-n`` the workers, not the controller, hold the reports.
-"""
+"""Tiering/capability gating: unmarked tests run per PR, slow/accel(N) gate the daily tier, and
+requires_<engine> markers skip absent engines; SWIFT_UT_STRICT_SKIP=1 fails whole-file/artifact skips."""
 import ctypes
 import importlib.util
 import os
@@ -33,16 +11,8 @@ import pytest
 
 
 def _preload_pip_cudnn():
-    """Pin cuDNN symbol resolution to the pip wheel before Transformer Engine loads.
-
-    On boxes carrying BOTH a system cuDNN (/usr/lib, e.g. 9.14) and torch's pip nvidia-cudnn
-    (e.g. 9.19), TE's DT_NEEDED libcudnn.so.9 maps the system main library alongside the pip
-    one (same SONAME, two objects). cuDNN then lazily dlopens its sublibraries across the two
-    installations and a 9.14 main + 9.19 sublibrary mix dies with
-    CUDNN_STATUS_SUBLIBRARY_LOADING_FAILED inside fused attention -- order-dependent suite
-    pollution. Loading the pip main + every sublibrary RTLD_GLOBAL first makes all later
-    resolutions reuse one consistent family. No-op where the pip wheel is absent.
-    """
+    """Load the pip cuDNN main + sublibraries RTLD_GLOBAL before Transformer Engine, so a system/pip
+    cuDNN mix cannot resolve sublibraries across installations; no-op without the pip wheel."""
     try:
         spec = importlib.util.find_spec('nvidia.cudnn')
     except ModuleNotFoundError:
@@ -213,12 +183,8 @@ def pytest_runtest_makereport(item, call):
 
 @pytest.fixture(autouse=True)
 def _reclaim_heavy_tmp(request):
-    """Delete a PASSING slow test's tmp_path; keep it when the test fails.
-
-    One Megatron run writes 12-15 GB of fp32 checkpoints and pytest keeps the last 3 basetemp
-    trees, so two runs fill a 30 GB /tmp and the next save fails with ENOSPC -- which reads like a
-    checkpointing bug rather than a full disk (it cost this project one such misdiagnosis).
-    """
+    """Delete a PASSING slow test's tmp_path (keep on failure): Megatron checkpoints fill /tmp across
+    runs and the next save would fail with ENOSPC."""
     # Resolve the path during SETUP: by teardown time the tmp_path fixture may already be gone,
     # and a plain Path needs no live fixture to delete.
     heavy_tmp = None
@@ -233,14 +199,8 @@ def _reclaim_heavy_tmp(request):
 
 @pytest.fixture(autouse=True)
 def _isolate_twinkle_runtime():
-    """Reset twinkle's Ray cluster and infra globals after every test.
-
-    A pytest session drives MANY recipes through ONE process, so the second ``mode='ray'`` test would
-    otherwise reuse the first test's live cluster and collide on twinkle's deterministic worker-actor
-    name. The mechanics (and why each step is needed) live in ``reset_twinkle_runtime``; this fixture
-    is the between-tests caller, and a multi-session test that runs ``run_sft`` twice in-process calls
-    the same helper between its own runs.
-    """
+    """Reset twinkle's Ray cluster and infra globals after every test: one process drives many recipes,
+    and a second mode='ray' test would reuse the first's live cluster and collide on actor names."""
     from tests.v5._twinkle_runtime import reset_twinkle_runtime
     yield
     reset_twinkle_runtime()

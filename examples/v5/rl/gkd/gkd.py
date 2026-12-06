@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# GKD (Generalized Knowledge Distillation) with the whole training process written out. The STUDENT
-# generates its own answers (on-policy rollouts) AND sometimes trains on the dataset's own
-# completions (off-policy); a FROZEN teacher scores the same response tokens with FULL-VOCAB LOGITS
-# (signal='logits'), and the student matches them via a generalized Jensen-Shannon divergence (beta
-# interpolates the teacher / student mixture). lmbda is the ON-POLICY FRACTION: each training block
-# flips a seeded coin -- heads = the student's next rollout batch, tails = the next dataset-completion
-# block (which also gets GKD's supervised CE term, via the teacher signal's use_student=False).
-# Temperature: the student samples at sampling_temperature; distill_temperature softens the
-# divergence. The distillation paths never read GenerationConfig.temperature.
-# Convergence signal: the loss falling (it IS the teacher-student divergence; there is no reward).
-# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/gkd/gkd.py
+# GKD reads sampling_temperature / distill_temperature, never GenerationConfig.temperature.
+
 import math
 import random
 
@@ -72,9 +63,8 @@ def build_configs() -> RecipeConfigs:
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2, save_only_model=True),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        # Algorithm knobs: teacher_model = the frozen logits scorer; lmbda = on-policy fraction (the
-        # coin draw); beta = the JSD mixture interpolation; distill_temperature softens the divergence;
-        # sampling_temperature = the rollout sampling heat.
+        # teacher_model = frozen logits scorer; lmbda = on-policy fraction; beta = JSD mixture;
+        # distill_temperature softens the divergence; sampling_temperature heats the rollout.
         rl=RLConfig(
             rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'],
             lmbda=0.5, beta=0.5, num_generations=1, sampling_temperature=1.0,
@@ -146,9 +136,8 @@ def main() -> None:
     update_batch_size = train_batch_size * ga
 
     def train_update(update, use_student: bool) -> None:
-        # ONE OPTIMIZER UPDATE: the driver issues the frozen teacher forward (its logits stay references
-        # inside the kwargs -- the driver never holds them), then the student step. Only whole optimizer
-        # batches train; the tail that cannot fill one is dropped.
+        # ONE OPTIMIZER UPDATE: frozen teacher forward (logits ride the kwargs as references), then
+        # the student step; only whole optimizer batches train, the tail is dropped.
         dropped = len(update) % update_batch_size
         if dropped:
             logger.warning(f'Dropping {dropped} distillation samples that cannot fill an optimizer batch of {update_batch_size}.')
@@ -209,9 +198,8 @@ def main() -> None:
                         break
                     sync()  # the next rollouts come from the new student
         finally:
-            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
-            # error must not mask a training exception), then close the tracker, save the final
-            # checkpoint and release every actor the cluster owns.
+            # TEARDOWN order: close the driver and return lent devices first so a cleanup error
+            # cannot mask a training exception; then tracker, final checkpoint, actor release.
             close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()

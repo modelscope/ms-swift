@@ -1,18 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Force a shard-writer ``thread_count`` onto mcore's ``TorchDistSaveShardedStrategy``.
 
-mcore's torch_dist save strategy (``megatron.core.dist_checkpointing.strategies.torch``) defaults to
-``thread_count=1``, i.e. it writes checkpoint shards single-threaded. When the strategy is constructed
-*internally* -- e.g. by ``get_default_save_sharded_strategy()`` deep inside a checkpoint writer -- the
-caller cannot pass ``thread_count`` in, so the only seam to parallelize the write is to patch the
-constructor. This replaces legacy swift's ``patch_torch_dist_shard`` (swift/megatron/utils/patcher.py)
-on the dev convert path, whose ``save_mcore_checkpoint`` builds the strategy internally.
-
-Usage (only when the strategy is out of reach for direct construction)::
-
-    from twinkle.patch import apply_patch
-    from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
-    apply_patch(None, TorchDistSaveThreadCountPatch(thread_count=8))
+Needed when the strategy is constructed internally (e.g. by ``get_default_save_sharded_strategy()``)
+and the caller cannot pass ``thread_count`` in; the default is single-threaded.
 """
 from twinkle.patch import Patch
 from twinkle.utils import get_logger

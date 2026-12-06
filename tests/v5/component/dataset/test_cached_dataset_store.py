@@ -1,26 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end tests for ``export_cached_dataset`` and the store it writes through.
-
-``test_store.py`` pins the serialiser's contract on hand-built rows; this file drives the REAL recipe
-end to end so the seams around it are proven too -- the ones a primitive-level test cannot see:
-
-* ``export_cached_dataset`` really loads a processor (``load_model=False``, tokenizer only, CPU), builds
-  a real template, and runs the SAME ``swift.dev.builder.dataset._encode`` the eager training path uses;
-* ``store_encoded=False`` keeps the raw row plus a ``lengths`` column (``MeasurePreprocessor``), while
-  ``store_encoded=True`` materialises real tokens (``EncodePreprocessor``) -- asserted by decoding the
-  written ``input_ids`` back to the source text and checking the ``labels`` loss mask, so a template or
-  tokenizer regression shows up here rather than only at train time;
-* ``store_format`` really switches container (arrow directory vs a single ``.jsonl`` file), ``store_fields``
-  really restricts the persisted columns, and a bad field name is refused rather than dropped;
-* the write is consumable by the read half: pointing ``DatasetConfig.cached_dataset`` at the exported
-  ``train`` directory and loading it through ``_load_cached_datasets`` (the exact call ``build_dataset``
-  makes) returns the materialised rows;
-* the guards the recipe owns fire: no dataset, streaming, a resolved-lazy mode, and multimodal +
-  ``store_encoded`` (tokens without the vision tensors would train broken -- see cached_dataset.py).
-
-Everything here is CPU-only and offline apart from the one-time tokenizer snapshot: the text model is
-fetched with ``load_model=False`` (no weights), and a box that cannot fetch it skips rather than fails,
-mirroring ``test_template_contract`` / ``test_chat_template_parity``.
+"""End-to-end tests for ``export_cached_dataset`` and the store it writes through: the real
+recipe loads a tokenizer-only processor, runs the same ``_encode`` as the eager training path,
+switches container via ``store_format``, restricts columns via ``store_fields``, and the written
+store is consumable through ``_load_cached_datasets`` (the exact call ``build_dataset`` makes).
+CPU-only and offline apart from the one-time tokenizer snapshot; an unfetchable tokenizer skips
+rather than fails.
 """
 import json
 import os
@@ -103,9 +87,8 @@ def _read(path):
 
 
 def test_default_store_keeps_raw_row_plus_lengths(tokenizer, sft_file, tmp_path):
-    """``store_encoded=False`` (the default) mirrors the eager training path: ``MeasurePreprocessor``
-    keeps the raw ``messages`` and adds only ``lengths`` -- the tokens are NOT materialised, so they are
-    still computed per batch at train time."""
+    """``store_encoded=False`` (the default) keeps the raw ``messages`` plus ``lengths``
+    (MeasurePreprocessor); tokens are still computed per batch at train time."""
     train_dir, val_dir = _export(tmp_path, sft_file)
     assert val_dir is None  # split_dataset_ratio defaults to 0
     assert os.path.isdir(train_dir)  # arrow -> a save_to_disk directory
@@ -119,9 +102,9 @@ def test_default_store_keeps_raw_row_plus_lengths(tokenizer, sft_file, tmp_path)
 
 
 def test_store_encoded_materialises_real_tokens(tokenizer, sft_file, tmp_path):
-    """``store_encoded=True`` runs the full ``EncodePreprocessor``: rows carry ``input_ids`` / ``labels``
-    and train with no re-encoding. Proven end to end by decoding the written tokens back to the source
-    text and checking the loss mask, so a template/tokenizer regression surfaces here."""
+    """``store_encoded=True`` runs the full ``EncodePreprocessor``: rows carry ``input_ids`` /
+    ``labels`` and train with no re-encoding; proven by decoding the written tokens back to the
+    source text and checking the loss mask."""
     train_dir, _ = _export(tmp_path, sft_file, store_encoded=True)
     ds = _read(train_dir)
     assert len(ds) == 6
@@ -185,9 +168,8 @@ def test_val_split_written_when_ratio_positive(tokenizer, sft_file, tmp_path):
 
 
 def test_exported_store_is_consumable_by_build_dataset_path(tokenizer, sft_file, tmp_path):
-    """Full write -> consume loop: point ``DatasetConfig.cached_dataset`` at the exported ``train`` dir
-    and load it through ``_load_cached_datasets`` -- the exact call ``build_dataset`` makes -- and the
-    materialised rows come back with their tokens intact."""
+    """Full write -> consume loop: ``DatasetConfig.cached_dataset`` pointed at the exported
+    ``train`` dir loads through ``_load_cached_datasets`` with the tokens intact."""
     from swift.dev.builder.dataset import _load_cached_datasets
     from swift.dev.config import DatasetConfig, TemplateConfig
 
@@ -253,10 +235,7 @@ def test_lazy_mode_raises(tokenizer, sft_file, tmp_path):
 def test_multimodal_store_encoded_materialises_vision_tensors(tmp_path):
     """``store_encoded=True`` materialises the FULL encode output -- input_ids AND the vision
     tensors together -- so a multimodal cache is complete and the forward's all-or-nothing
-    ``_not_encoded`` guard correctly skips re-encoding. Drives the real export with an image row,
-    reads the written store back, and asserts the vision columns are physically present (the
-    earlier contract refused this combo outright; it was lifted once the write side stored the
-    whole encode package)."""
+    ``_not_encoded`` guard correctly skips re-encoding."""
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
     from swift.dev.dataset.storage import load_dataset_store
     from swift.dev.recipe.export.cached_dataset import export_cached_dataset
@@ -285,10 +264,9 @@ def test_multimodal_store_encoded_materialises_vision_tensors(tmp_path):
 
 @pytest.mark.skipif(not os.path.isdir(MM_MODEL), reason=f'no local multimodal model at {MM_MODEL}')
 def test_multimodal_store_fields_allow_list_warns_about_vision_columns(tmp_path, caplog):
-    """The guard that REMAINS on this seam (a warning now, not a refusal): ``store_fields`` on a
-    multimodal store_encoded run could omit the vision columns from the allow-list, and the cached
+    """``store_fields`` on a multimodal store_encoded run may omit the vision columns; the cached
     rows would then reach the model as image placeholders with no ``pixel_values`` (the
-    all-or-nothing ``_not_encoded`` guard skips the re-encode that would have produced them)."""
+    all-or-nothing ``_not_encoded`` guard skips the re-encode), so the allow-list must warn."""
     import logging
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
     from swift.dev.dataset.storage import load_dataset_store

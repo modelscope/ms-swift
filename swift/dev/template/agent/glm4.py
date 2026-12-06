@@ -197,10 +197,8 @@ class GLM4_5AgentTemplate(BaseAgentTemplate):
             tool_calls.append(f"<tool_call>{tool_call['name']}")
             for arg_key, arg_value in tool_call["arguments"].items():
                 tool_calls.append(f"<arg_key>{arg_key}</arg_key>")
-                # the jinja renders '<arg_value>{{ v | tojson(ensure_ascii=False) if v is not string
-                # else v }}</arg_value>': non-strings keep JSON spelling (null/true/{"k": 1}); a
-                # Python f-string writes None/True/{'k': 1} and null parses back as the string
-                # "None" (silent corruption)
+                # Non-strings must keep JSON spelling (null/true/{"k": 1}); an f-string would
+                # write None/True/{'k': 1} and silently corrupt the payload.
                 if not isinstance(arg_value, str):
                     arg_value = json.dumps(arg_value, ensure_ascii=False)
                 tool_calls.append(f"<arg_value>{arg_value}</arg_value>")

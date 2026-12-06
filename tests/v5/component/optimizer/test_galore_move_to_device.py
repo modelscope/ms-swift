@@ -1,26 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ⑦ — GaLore projector reload honours ``move_to_device``
-(twinkle 45cefb4e, runs/G47-a/fixes/galore_move_to_device_gate.diff; E09 gate probe
-runs/H-EX/E09/scripts/move_to_device_probe.py is the registered oracle this UT fixes).
-
-Contract: ``GaLoreOptimizerStateMixin.load_state_dict`` rebuilds the projector from the
-serialized snapshot, then moves ``ortho_matrix`` to the parameter's device ONLY when the
-caller allows it. bnb's ``Optimizer2State.load_state_dict`` has a real ``move_to_device``
-flag: with False the state must stay on its SAVED device (both kwarg and positional
-spellings); default/True moves it. Plain ``GaLoreAdamW`` (torch Optimizer base) always moves
-on the default reload.
-
-Oracle (independent): the observed ``ortho_matrix.device`` after each reload against the
-parked device -- tiny real tensors (64x32), real optimizer steps produce the projector.
-
-Reverse (single point, in-process): rebind the mixin's ``load_state_dict`` to the verbatim
-pre-fix body (rebuild + super call + UNCONDITIONAL move). ``move_to_device=False`` then
-drags the parked projector onto the parameter's cuda device -> red.
-
-Placement: tests/v5/component/optimizer/test_galore_move_to_device.py.
-Markers: slow + accel(1) (device movement needs one real accelerator; seconds, no training).
-Estimated runtime: ~10-20 s.
-"""
+"""GaLore projector reload honours ``move_to_device``: False keeps the SAVED device (kwarg and
+positional spellings), default/True moves to the parameter's device; plain GaLoreAdamW always moves
+on the default reload."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -76,14 +57,13 @@ def test_move_to_device_gate_both_optimizers():
 
 
 def test_reverse_unconditional_move_violates_false(monkeypatch):
-    """Single-point reverse: the pre-fix mixin body (no gate) must be DETECTED --
-    move_to_device=False drags the parked projector onto cuda. Red without the fix."""
+    """Reverse control: an unconditional-move load_state_dict must violate move_to_device=False."""
     import torch
     from twinkle.module.optimizer.galore import galore_projector as gp
     from twinkle.module.optimizer.galore.galore_adamw8bit import GaLoreAdamW8bit
 
     def _old_load_state_dict(self, state_dict, *args, **kwargs):
-        # verbatim pre-45cefb4e body: rebuild, super call, then UNCONDITIONAL move
+        # Ungated body: rebuild, super call, then UNCONDITIONAL move.
         state = {}
         for pid, entry in state_dict['state'].items():
             projector = entry.get('projector')

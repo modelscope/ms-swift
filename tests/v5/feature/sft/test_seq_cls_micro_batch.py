@@ -1,39 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ⑧ — task head (seq_cls) micro-batching: every micro-batch row is unpacked, trained,
-and accounted for in the loss (ms-swift 5560fc49d "recipe(supervised): task head 微批解包";
-E06 train/seq_cls example, runs/H-EX/VERDICT_B.md; H09 P1b).
-
-Existing coverage (inventory): test_train_task_head_group.py::test_seq_cls_example_smokes
-(bs2 smoke, finite loss + ckpt) and test_task_types.py::test_run_seq_cls_single_label_end_to_end
-(bs2, assert_trained) cover the happy path but carry NO independent loss oracle and NO reverse
-control; test_recipe_micro_batch.py covers the loop plumbing on stub models. This case adds the
-missing oracle + single-point reverse for the micro-batch UNPACKING seam.
-
-Setup: seq_cls num_labels=2, per_device_train_batch_size=1, gradient_accumulation_steps=2 ->
-each update submits TWO rows as TWO one-row micro-batches (no padding inside a micro-batch),
-4 rows / 2 updates, fp32 for determinism, save_steps=1, SWIFT_TRAIN_TENSOR_DUMP on.
-
-Oracles (independent):
-* the tensor dump records exactly the 2 consumed rows per update (labels + lengths), and an
-  observation-only spy on ``Template.batch_encode`` (the encode seam right BEFORE micro-batching,
-  twinkle transformers.py _normalize_local_batch) captures the actual encoded rows: dump and
-  encode agree 1:1 on label and length, and the two updates consume all four dataset rows exactly
-  once (input_ids identity against an independent seq_cls INFER render -- the batch sampler picks
-  the pairing and the planner may reorder inside an update, so the contract is row identity);
-* update-2's logged loss equals an independent plain-HF ``Qwen2ForSequenceClassification``
-  recomputation in a FRESH subprocess (immune to process-global kernel patches left by earlier
-  tests, e.g. Liger rotary): load checkpoint-1 (the PRE-update-2 weights), forward each captured
-  row of update-2 alone (no padding), CE against its label, mean over the two rows (fp32 band 1e-4);
-* grad_norm finite >0 <1e3; the classification head ``score.weight`` Δθ nonzero between
-  checkpoint-1 and checkpoint-final.
-
-Reverse (single point, in-process): monkeypatch ``TransformersModel._build_micro_batch_plan``
-to return only the FIRST micro-batch's indices. The second row is then never forwarded/backwarded:
-the logged loss collapses to the surviving row's CE and diverges from the two-row independent oracle -> red.
-
-Placement: tests/v5/feature/sft/test_seq_cls_micro_batch.py (uses ``text_model_path``).
-Markers: slow + accel(1). Estimated runtime: ~60-120 s.
-"""
+"""seq_cls micro-batching: every micro-batch row must be unpacked, trained, and accounted for in
+the loss, checked against an independent plain-HF oracle plus a dropped-micro-batch reverse control."""
 import json
 import os
 
@@ -70,9 +37,8 @@ def _train(model_path, data_path, out_dir, dump_dir):
             DatasetConfig(dataset=[data_path], dataset_shuffle=False),
             TrainConfig(learning_rate=1e-6, per_device_train_batch_size=1,
                         gradient_accumulation_steps=2, max_steps=2),
-            # mode='local' is explicit: every caller of this helper drives ONE in-process run on a
-            # single card. The shipped default is now 'ray', which requires nproc_per_node to size
-            # the Ray 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+            # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
+            # nproc_per_node to size the Ray 'model' DeviceGroup.
             DistributedConfig(mode='local'),
             CheckpointConfig(save_strategy='steps', save_steps=1),
             logging_config=LoggingConfig(logging_steps=1),
@@ -123,14 +89,9 @@ def _hf_rows_ce(ckpt_dir, rows):
     """Independent plain-HF seq_cls CE for each row (no padding), weights from a real checkpoint,
     recomputed in a FRESH subprocess (CPU fp32 eager).
 
-    Process isolation is load-bearing, not cosmetic: an earlier test in the same pytest process
-    may have installed process-global kernel patches -- twinkle ``kernelize`` installs dotted
-    FUNCTION targets via ``setattr`` on the owning transformers module (kernel/core.py), e.g. the
-    Liger rotary replaces ``modeling_qwen2.apply_rotary_pos_emb`` for the WHOLE process (class
-    targets are instance-scoped, module functions are not). A same-process "plain HF" oracle would
-    silently inherit those patches and crash on CPU (Triton kernels reject CPU tensors:
-    ``Pointer argument cannot be accessed from Triton``). A fresh interpreter guarantees the oracle
-    is the unpatched HF forward, independent of any in-process global state.
+    Process isolation is load-bearing: earlier tests may install process-global kernel patches
+    (e.g. Liger rotary replaces a module-level transformers function), which a same-process oracle
+    would inherit and crash on CPU (Triton rejects CPU tensors).
     """
     import subprocess
     import sys
@@ -238,8 +199,8 @@ def test_seq_cls_micro_batch_unpacking_matches_independent_oracle(tmp_path, text
 
 
 def test_reverse_dropped_micro_batch_diverges_from_oracle(tmp_path, text_model_path, monkeypatch):
-    """Single-point reverse: plan only the FIRST micro-batch. The second row is never trained;
-    the logged loss must then diverge from the two-row independent oracle (RED without the seam)."""
+    """Reverse control: plan only the FIRST micro-batch; the second row is never trained and the
+    logged loss must diverge from the two-row independent oracle."""
     from twinkle.model.transformers.transformers import TransformersModel
 
     data_path, data = _rows(tmp_path)
@@ -262,8 +223,7 @@ def test_reverse_dropped_micro_batch_diverges_from_oracle(tmp_path, text_model_p
     logged = history[1]['loss']
     assert abs(logged - oracle_loss) > 1e-4, \
         'reverse control failed: dropping a micro-batch must diverge from the two-row oracle'
-    # Exactly ONE row's CE is what the broken run reports (the loss normalizes over the EXECUTED
-    # micro-batches, so dropping one leaves the survivor's full CE); the planner may keep either
-    # micro-batch, so accept either single-row CE but never the two-row mean.
+    # The broken run reports exactly ONE row's CE (loss normalizes over EXECUTED micro-batches);
+    # either micro-batch may survive, so accept either single-row CE but never the two-row mean.
     assert any(abs(logged - ce) <= 1e-4 for ce in ces), \
         f'unexpected reverse loss shape: {logged} vs {ces}'

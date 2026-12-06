@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Backend-agnostic scoring pieces: the privileged teacher view, reward folds, calibration scores,
-# response-token score rows.
 from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional, Sequence
@@ -11,6 +9,7 @@ import torch
 from twinkle.processor import PrivilegedView, encode_privileged_feature, encode_privileged_view
 from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
 from twinkle.processor.trajectory import response_positions
+from twinkle.utils.rl_tensor_utils import flatten_row_groups
 
 
 def copy_inputs(features: Sequence[Any]) -> List[Any]:
@@ -24,16 +23,24 @@ def copy_inputs(features: Sequence[Any]) -> List[Any]:
 def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
     """Reduce per-token forward logps ``[n, seq_len]`` to one summed sequence logp per feature.
 
-    ``forward_only`` returns full-sequence, right-padded logps in submission order, so each
-    feature's trainable (response) tokens sit at ``response_positions`` and right-padding never
-    shifts them; summing the row there gives ``log pi(y|x)`` for that completion (the same frame
-    the loss mask uses). Shared by the KTO recipe encoder and the webui KL stage.
+    Rows are full-sequence and right-padded in submission order; each feature's response tokens are
+    summed at ``response_positions`` (the same frame the loss mask uses).
     """
-    # forward_only hands back a LazyCollect Future; materialise it before tensor conversion.
-    # torch.as_tensor treats an un-materialised Future as a nested sequence and recurses into
-    # its 0-d scalar leaves, where len() raises (the KTO z_KL crash).
-    logps = collect(logps)
-    values = torch.as_tensor(logps).detach().float()
+    # Materialise the LazyCollect Future first: torch.as_tensor would recurse into its 0-d scalar
+    # leaves, where len() raises.
+    logps = flatten_row_groups(collect(logps))
+    try:
+        values = torch.as_tensor(logps).detach().float()
+    except ValueError:
+        # The megatron backend sizes each row to that sample's own token count, so the rows are
+        # ragged. Right-pad with 0: response_positions index inside a row, never past its end.
+        rows = []
+        for row in logps:
+            row = torch.as_tensor(row).detach().float()
+            if row.ndim != 1:
+                raise ValueError(f'logps rows must be one-dimensional, got shape {tuple(row.shape)}') from None
+            rows.append(row)
+        values = torch.nn.utils.rnn.pad_sequence(rows, batch_first=True, padding_value=0.0)
     if values.dim() == 1:
         values = values.unsqueeze(0)
     seq = []
@@ -46,9 +53,6 @@ def sequence_logps(logps: Any, features: List[dict]) -> torch.Tensor:
 
 def build_reward_weights(reward_weights: Optional[Sequence[float]], n_funcs: int) -> torch.Tensor:
     """Build/validate the per-function weight vector (``None`` -> all-ones).
-
-    Public because the advantage API needs the same validation, so the "weights must match the number
-    of reward functions" rule has one implementation.
 
     Raises:
         ValueError: ``len(reward_weights) != n_funcs``.
@@ -79,10 +83,8 @@ def accumulate_reward_metric(metric: Any,
                              reward_weights: Optional[List[float]]) -> None:
     """Feed one batch's rewards + completion lengths into a CompletionRewardMetric.
 
-    Reset first, so the metric reflects exactly the batch the upcoming optimizer step(s) train on. The
-    matrix is the collected ORM score rows (the driver's batch summary carries them row by row);
-    per-scorer columns keep their resolved names; a single-callable fallback resolves no names, so
-    only the weighted ``total`` is reported there.
+    Resets first so the metric reflects exactly the batch the upcoming optimizer step(s) train on.
+    Per-scorer columns keep their resolved names; with no names only the weighted ``total`` is reported.
     """
     metric.reset()
     names = scorer_names
@@ -166,18 +168,15 @@ def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
                           *, output_key: str = 'logps') -> List[List[float]]:
     """Align one whole-batch forward return to one response-token score row per feature.
 
-    ``outputs`` is the forward's return (a pending handle is resolved here) -- a dict whose
-    ``output_key`` channel (``'logps'`` for a causal scorer, ``'logits'`` / ``'values'`` for a value
-    head) may contain a batch tensor or variable-length microbatches, including their JSON form.
-    Full-sequence, right-padded rows are indexed at each feature's response positions. A forward
-    that already declared ``output_frame='response'`` returns the finished rows, which are passed
-    through without reading a single feature.
+    ``outputs`` is the forward's return (pending handles resolved here); its ``output_key`` channel
+    may hold a batch tensor or variable-length microbatches, including their JSON form.
+    Full-sequence right-padded rows are indexed at each feature's response positions; rows already
+    declared ``output_frame='response'`` pass through without reading a feature.
     """
     outputs = collect(outputs)
     values = outputs.get(output_key) if isinstance(outputs, dict) else outputs
-    # The channel itself may be a stashed pending handle (e.g. the distill teacher's
-    # stash=('teacher_logps',...)); materialise it before the tensor conversion below, which would
-    # otherwise probe len() on the remote collected value (the LazyCollect 0-d tensor TypeError).
+    # The channel itself may be a stashed pending handle; materialise it before tensor conversion,
+    # which would otherwise probe len() on the remote collected value.
     values = collect(values)
     if values is None:
         raise RuntimeError(f'the forward returned no {output_key!r} channel.')

@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # ruff: noqa: C901
-# Distillation's assembly: teacher group requests, the dataset rows, and the explicit cluster build.
 from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
@@ -32,11 +31,7 @@ DISTILL_SIGNALS = {"gkd": "logits", "opsd": "logps", "mopd": "multi_logps"}
 
 
 def distill_off_policy_rows(rows: Any) -> Any:
-    """The dataset rows that carry their own assistant completion, as a filtered view.
-
-    The off-policy training rows of the mix. The filter is evaluated once over the ``messages`` column
-    and keeps the dataset arrow-backed: no row is copied into memory here.
-    """
+    """The off-policy dataset rows that carry their own assistant completion, as a filtered view."""
 
     def _has_completion(row: Dict[str, Any]) -> bool:
         messages = row.get("messages") if isinstance(row, dict) else None
@@ -48,21 +43,16 @@ def distill_off_policy_rows(rows: Any) -> Any:
 
 
 def distill_encode_row(template: Any) -> Callable[..., Dict[str, Any]]:
-    """The per-row encoder of the off-policy stream: one completion row -> one trainable feature.
+    """Per-row encoder of the off-policy stream: one completion row -> one trainable feature.
 
-    Each row is encoded with the student's template (its labels mark the completion's trainable
-    positions) and keeps the conversation plus the raw prompt inputs the teacher view re-encodes --
-    the same keys a rollout trajectory carries, so an update never branches on its source. Encoding
-    runs when the row is drawn (``build_lazy_dataloader``), never over the whole dataset up front.
+    Encoded lazily when the row is drawn; keeps the same keys a rollout trajectory carries.
     """
     from twinkle.data_format import attach_user_data, ground_truth, pack_value
 
     def encode(row: Dict[str, Any], return_length: bool = False) -> Dict[str, Any]:
         encoded = dict(template.encode(row))
-        # The privileged teacher view RE-ENCODES the conversation, so it needs the raw prompt inputs
-        # (media references, tools, render kwargs), not the student feature's tensors. Nothing else
-        # from the dataset row may ride along: this feature is what both models collate, and a column
-        # outside the field contract is rejected there as model payload no collator can batch.
+        # The teacher view re-encodes the conversation, so keep only the raw prompt inputs; any
+        # other dataset column would be rejected by the collator as unbatchable model payload.
         for key in PROMPT_INPUT_KEYS:
             if row.get(key) is not None:
                 encoded.setdefault(key, copy.deepcopy(row[key]))
@@ -78,11 +68,8 @@ def distill_encode_row(template: Any) -> Callable[..., Dict[str, Any]]:
 def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str, Any]:
     """SamplingParams dict for the on-policy distillation rollout (shared by gkd/opsd/mopd).
 
-    The generation knobs map exactly as in every other rollout (:func:`rollout_sampling_params`).
-    Only the temperature has a role of its own here: the student samples at ``sampling_temperature``,
-    NOT at the distillation ``distill_temperature`` -- those are separate roles -- and an unset
-    ``sampling_temperature`` falls back to ``distill_temperature`` (the pre-split behaviour).
-    ``GenerationConfig.temperature`` is overridden either way: no distillation path reads it.
+    The student samples at ``sampling_temperature`` (unset falls back to ``distill_temperature``),
+    never at ``GenerationConfig.temperature``.
     """
     from swift.dev.builder.streaming import rollout_sampling_params
 
@@ -95,9 +82,9 @@ def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str,
 def distill_group_requests(rl_config: "RLConfig") -> List[Tuple[str, Optional[str]]]:
     """The frozen-teacher DeviceGroups this run needs -> ``[(name, teacher_parallel_spec)]``.
 
-    Mirrors the teacher builds in :func:`initialize_distill_cluster` exactly: a disable_adapter /
-    dynamic-self teacher reuses the policy actor and plans NO group; MOPD's ``spread`` placement
-    gives each of its K teachers its own ``teacher_<i>`` group, ``pack`` (the default) shares ONE.
+    Must mirror the teacher builds in :func:`initialize_distill_cluster`: adapter-disabled /
+    dynamic-self teachers plan no group; MOPD ``spread`` gives each teacher its own group,
+    ``pack`` shares one.
     """
     if rl_config.rl_type == "mopd":
         spread = rl_config.auxiliary_placement == "spread"
@@ -190,9 +177,8 @@ def initialize_distill_cluster(
         model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate
     )
     params = distill_sampling_params(rl_config, generation_config)
-    # One rollout for every on-policy generation (distillation rolls out single-turn); under ray
-    # it is an actor on the CPU rollout group, remotely a plain in-process object over the
-    # client sampler handle.
+    # One rollout for every on-policy generation; under ray an actor on the CPU rollout group,
+    # remotely an in-process object over the client sampler handle.
     rollout = build_rollout(
         sampler,
         template,
@@ -241,11 +227,10 @@ def _build_teachers(
     signal: str,
     auxiliary_meshes: Optional[Dict[str, Optional[DeviceMesh]]],
 ) -> Tuple[List[TrainingModel], Dict[str, Any]]:
-    """Resolve the bare frozen teachers plus the plain options that describe them to the teacher signal.
+    """Resolve the bare frozen teachers plus the options describing them to the teacher signal.
 
-    GKD/OPSD build ONE teacher: the LoRA student's adapter-disabled base (the policy itself, so the
-    teacher forward runs with ``disable_lora``), a separate frozen model (``teacher_model``), or --
-    OPSD's default -- the student's CURRENT weights (dynamic self-distillation). MOPD builds K.
+    GKD/OPSD build one teacher (adapter-disabled base, separate frozen model, or the student's
+    current weights); MOPD builds K.
     """
     from swift.dev.builder import build_ref_model
     from swift.dev.recipe.utils import single_teacher_id
@@ -294,6 +279,9 @@ def _build_teachers(
                 model_revision=rl_config.teacher_model_revision,
                 instance_id=f"teacher{index}",
                 deepspeed=rl_config.teacher_deepspeed,
+                megatron_config=configs.megatron,
+                moe_config=configs.moe,
+                train_config=configs.train,
             )
             for index, model_id in enumerate(teacher_models)
         ]
@@ -360,6 +348,9 @@ def _build_teachers(
         model_type=rl_config.teacher_model_type,
         model_revision=rl_config.teacher_model_revision,
         deepspeed=rl_config.teacher_deepspeed,
+        megatron_config=configs.megatron,
+        moe_config=configs.moe,
+        train_config=configs.train,
     )
     if offload:
         # GKD's full-vocab memory hook: keep the teacher on CPU between forwards.
@@ -376,11 +367,7 @@ def build_distill_driver(
     num_train_epochs: float,
     max_steps: Optional[int],
 ) -> StreamingDriver:
-    """Assemble twinkle's StreamingDriver over the cluster for the on-policy updates.
-
-    Distillation scores no outcome channel and has no group verdict: the driver only streams the
-    student's rollouts; the driver issues the teacher forward per update (:func:`teacher_signal`).
-    """
+    """Assemble twinkle's StreamingDriver over the cluster for the on-policy updates."""
     rl_config = configs.rl
     rollout_config = configs.rollout
     from swift.dev.builder.streaming import build_streaming_driver

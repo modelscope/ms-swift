@@ -1,9 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Component bindings: the loss/scorer dual forms and channel contracts (S20 20g).
-
-Real bindings over the real twinkle registries -- no fakes. The oracle for
-each case is the registry itself (type identity, callable protocol) or a
-hand-computed value (a two-scorer column matrix)."""
 import os
 
 import pytest
@@ -20,12 +15,12 @@ from ._fakes import MODEL_ID
 class TestLossComponent:
     """kind picks the native registry; code wraps the user's formula."""
 
-    def test_kind_constructs_the_native_loss(self):  # S20-51
+    def test_kind_constructs_the_native_loss(self):
         from twinkle.loss import GRPOLoss
         loss = LossComponent('l1', {'kind': 'grpo'}).build({})
         assert isinstance(loss, GRPOLoss)
 
-    def test_unknown_kind_names_the_registry(self):  # S20-52
+    def test_unknown_kind_names_the_registry(self):
         from twinkle.loss import torch_loss_mapping
         with pytest.raises(ComponentError) as excinfo:
             LossComponent('l1', {'kind': 'nope'}).build({})
@@ -33,14 +28,14 @@ class TestLossComponent:
         assert 'nope' in message
         assert any(name in message for name in torch_loss_mapping)
 
-    def test_unknown_kwarg_is_rejected_not_swallowed(self):  # S20-53
+    def test_unknown_kwarg_is_rejected_not_swallowed(self):
         """GRPO's ``**kwargs`` would silently swallow a bogus knob; the
         constructor whitelist must refuse it by name."""
         with pytest.raises(ComponentError) as excinfo:
             LossComponent('l1', {'kind': 'grpo', 'loss_kwargs': {'bogus': 1}}).build({})
         assert 'bogus' in str(excinfo.value)
 
-    def test_code_form_wraps_the_formula(self):  # S20-54
+    def test_code_form_wraps_the_formula(self):
         from twinkle.loss import Loss
         code = 'def loss(**lanes):\n    return lanes\n'
         user_loss = LossComponent('l2', {'code': code}).build({})
@@ -52,7 +47,7 @@ class TestLossComponent:
 class TestScorerComponent:
     """kind reaches the reward_rules plugin registry; code is the user callable."""
 
-    def test_kind_constructs_the_native_scorer(self):  # S20-55
+    def test_kind_constructs_the_native_scorer(self):
         from twinkle.reward import MathReward
         scorer = ScorerComponent('s1', {'kind': 'math'}).build({})
         assert isinstance(scorer, MathReward)
@@ -62,7 +57,7 @@ class TestScorerComponent:
             ScorerComponent('s1', {'kind': 'nope'}).build({})
         assert 'nope' in str(excinfo.value)
 
-    def test_code_form_yields_the_user_callable(self):  # S20-56
+    def test_code_form_yields_the_user_callable(self):
         code = 'def score(rows):\n    return [float(len(r["messages"])) for r in rows]\n'
         scorer = ScorerComponent('s2', {'code': code}).build({})
         rows = [{'messages': ['a']}, {'messages': ['a', 'b']}]
@@ -72,21 +67,20 @@ class TestScorerComponent:
 class TestStageContracts:
     """The LOSS and SCORER channels into their consuming stages."""
 
-    def test_score_emits_one_column_per_scorer(self):  # S20-57
+    def test_score_emits_one_column_per_scorer(self):
         rows = [{'messages': [{'role': 'user', 'content': 'q'}]} for _ in range(3)]
         scorers = [('math', lambda rs: [1.0] * len(rs)),
                    ('format', lambda rs: [0.5] * len(rs))]
         stage = ScoreStage('sc', {})
         out = stage.invoke({'scorers': scorers, 'trajectory': rows}, [])
-        # v5: each wired scorer contributes one named column written back onto copies of the rows
-        # under rewards.orm, and the metric port carries one mean per column. There is no reward
-        # channel any more -- the columns ride the trajectory.
+        # each wired scorer contributes one named column under rewards.orm on copies of the rows;
+        # the metric port carries one mean per column (no separate reward channel).
         assert [row['rewards']['orm'] for row in out['trajectory']] == [{'math': 1.0, 'format': 0.5}] * 3
         assert out['metric']['values'] == {'math': 1.0, 'format': 0.5}
         assert out['metric']['invalid_count'] == 0
         assert 'rewards' not in rows[0], 'the incoming rows must not be mutated in place'
 
-    def test_short_scorer_column_fails_loudly(self):  # S20-57b
+    def test_short_scorer_column_fails_loudly(self):
         rows = [{'messages': []} for _ in range(3)]
         stage = ScoreStage('sc', {})
         bad = [('math', lambda rs: [1.0, 2.0])]
@@ -94,10 +88,9 @@ class TestStageContracts:
             stage.invoke({'scorers': bad, 'trajectory': rows}, [])
         assert 'scores every row' in str(excinfo.value)
 
-    def test_unwired_trajectory_fails_loudly(self):  # S20-57c
-        # Control for S20-57b. With no rows the per-slot "already scored" check is vacuously true,
-        # so every scorer is skipped and the stage used to hand back a clean empty batch --
-        # indistinguishable downstream from a batch that was legitimately drained.
+    def test_unwired_trajectory_fails_loudly(self):
+        # With no rows the per-slot "already scored" check is vacuously true; an unwired trajectory
+        # must fail loudly rather than hand back a clean empty batch.
         stage = ScoreStage('sc', {})
         scorer = [('math', lambda rs: [1.0] * len(rs))]
         for inputs in ({'scorers': scorer}, {'scorers': scorer, 'trajectory': []}):
@@ -105,13 +98,13 @@ class TestStageContracts:
                 stage.invoke(inputs, [])
             assert 'wired trajectory batch' in str(excinfo.value)
 
-    def test_train_step_without_a_wired_loss_fails(self):  # S20-58
+    def test_train_step_without_a_wired_loss_fails(self):
         train = TrainStepStage('tr', {'tokenizer': MODEL_ID})
         with pytest.raises(ComponentError) as excinfo:
             train.invoke({'model': object(), 'loss': None}, [])
         assert 'wired loss' in str(excinfo.value)
 
-    def test_driver_requires_a_wired_prompt_stream(self):  # S20-58b
+    def test_driver_requires_a_wired_prompt_stream(self):
         driver = StreamingDriverComponent('dr', {})
         with pytest.raises(ComponentError) as excinfo:
             driver._build_driver({'engine': [('s', object())]})
@@ -119,7 +112,7 @@ class TestStageContracts:
 
 
 class TestRegistrySurface:
-    """The razor checks the registry itself kept after the v4 lift."""
+    """Checks on the registry itself."""
 
     def test_loss_options_all_resolve_through_the_loss_component_path(self):
         # The loss component resolves through swift's resolve_loss (twinkle's torch_loss_mapping plus
@@ -158,8 +151,8 @@ class _RecordingSaveModel:
         self.calls = []
 
     def save(self, name, output_dir=None, save_optimizer=False):
-        # e1c564e93: CheckpointStage passes save_optimizer (profile='training' -> resumable
-        # checkpoint); the fake accepts the flag and keeps writing a real file.
+        # CheckpointStage passes save_optimizer (profile='training' -> resumable checkpoint);
+        # the fake accepts the flag and keeps writing a real file.
         self.calls.append(name)
         path = os.path.join(output_dir or '.', name)
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
@@ -169,14 +162,9 @@ class _RecordingSaveModel:
 
 
 class TestCadenceGate:
-    """weight_sync / checkpoint fire on the cadence, counted in OPTIMIZER steps
-    from the wired step receipt -- not every circle. The oracle is the
-    hand-computed firing pattern over a 9-step loop (cadence=3 -> 3/6/9).
-
-    The gate is one shared helper, so the firing pattern is proven through the
-    real CheckpointStage (its save surface is the only fake); WeightSyncStage
-    runs the identical helper first in invoke, asserted here by its fail-loudly
-    branch and end to end by the N09 graph session."""
+    """weight_sync / checkpoint fire on the cadence, counted in OPTIMIZER steps from the wired step
+    receipt -- not every circle. The gate is one shared helper, proven here through the real
+    CheckpointStage and WeightSyncStage's fail-loudly branch."""
 
     def _fired_circles(self, stage, model, circles, *, with_step=True):
         fired = []
@@ -226,17 +214,9 @@ class _Ref:
 
 
 def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
-    """F10-R1: the advantage stage's stashed output reaches the session as references the session
-    must materialise itself; ``train_step`` then encodes the rows.
-
-    Two reference kinds are pinned, with the REAL ray type for the first: a ``ray.ObjectRef`` carries
-    no ``result`` attribute (ray 2.58), so a resolver keyed on ``hasattr(value, "result")`` -- the
-    first fix, green on a hand-written handle and still red in the real session -- passes it through
-    and the consumer refuses the rows. ``ray.get`` is replaced, not run: the object lives in no
-    store here.
-    Kills: resolving the outer reference only; resolving by ``result()`` only. Reverse: make
-    ``_resolve`` return (False, None) for ObjectRefs -> the first two asserts are red.
-    """
+    """Stashed outputs reach the session as references it must materialise itself: a
+    ``ray.ObjectRef`` carries no ``result`` attribute, so resolution must handle both ObjectRefs
+    and ``result()`` handles, including nesting. ``ray.get`` is replaced, not run."""
     from ray import ObjectRef
 
     from swift.dev.webui import numeric
@@ -263,12 +243,8 @@ def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
 
 
 def test_is_encoded_recognises_every_feature_shape():
-    """The consumers' "already encoded, never re-encode" test must hold for every task head, not
-    only the causal_lm feature: an embedding feature carries ``anchor_input_ids`` / ``positive_input_ids``
-    and NO ``input_ids`` (the template's ``_embedding_encode``), so a test keyed on ``input_ids``
-    alone sent it on to the consumer as if it were a raw row.
-    Kills: the input_ids-only predicate. Reverse: swap the predicate back -> the first case is False.
-    """
+    """The "already encoded, never re-encode" test must hold for every task head: an embedding
+    feature carries ``anchor_input_ids`` / ``positive_input_ids`` and NO ``input_ids``."""
     from swift.dev.webui.components.resources import is_encoded
     embedding_feature = {'anchor_input_ids': [1, 2], 'positive_input_ids': [3], 'labels': 1}
     causal_feature = {'input_ids': [1, 2], 'labels': [1, 2]}

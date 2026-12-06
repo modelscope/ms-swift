@@ -1,4 +1,4 @@
-"""Exercise update submission through the real recipe entry points and shared epoch loop."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from importlib import import_module
 from types import SimpleNamespace
@@ -59,8 +59,7 @@ def state(model=None, max_steps=100):
     result.publish_state = lambda: None
     result.handler = SimpleNamespace(
         on_epoch_begin=lambda: None, on_epoch_end=lambda: None, control=SimpleNamespace(should_save=False),
-        # defect121 mirrored the SFT per-step callback dispatch into update_step; the stub must
-        # carry the three per-step hooks the real CallbackHandler always has.
+        # The stub must carry the three per-step hooks the real CallbackHandler always has.
         on_step_begin=lambda: None, on_pre_optimizer_step=lambda: None, on_optimizer_step=lambda: None,
     )
     result.tracker = SimpleNamespace(log=lambda *args, **kwargs: None)
@@ -100,8 +99,7 @@ def test_offline_entry_submits_full_and_short_updates(tmp_path, preference, mode
         forward = _supervised_micro_kwargs("causal_lm")
     history = run_supervised(
         cluster,
-        # 7ba131edd unified the offline entries on RecipeConfigs: run_supervised now takes the
-        # cluster plus ONE configs dataclass instead of the ten-config positional prefix.
+        # run_supervised takes the cluster plus ONE RecipeConfigs dataclass.
         RecipeConfigs(
             model=ModelConfig(model="unused"),
             template=TemplateConfig(),
@@ -262,10 +260,8 @@ def test_preference_auxiliary_forwards_use_per_call_micro_batch_size(rl_type, sh
         }
     )
     encoder = PreferenceBatchEncoder(model, template, rl_type=rl_type, reference=reference)
-    # KTO cannot form its mismatched KL point from a single row -- batch >= 2 is intrinsic to the
-    # unpaired objective (see test_algorithms_e2e::test_offline_preference_family_e2e), and the encoder
-    # fails loudly on a degenerate one-row batch rather than silently self-pairing. dpo pairs chosen and
-    # rejected within a row, so it still exercises the true single-row evaluation step.
+    # KTO needs batch >= 2 for its mismatched KL point and fails loudly on a one-row batch; dpo pairs
+    # chosen/rejected within a row, so it exercises the true single-row evaluation step.
     eval_batch_size = 2 if rl_type == "kto" else 1
     for batch_size in (4, eval_batch_size, 4):  # Training -> evaluation -> training on the same encoder.
         calls.clear()
@@ -375,8 +371,7 @@ def test_distillation_submits_one_teacher_signal_batch_per_update(monkeypatch):
     recipe = import_module("swift.dev.recipe.distill.run_distill")
     model = Model(2)
     progress = state(model)
-    # 2642f97e7 replaced the DistillWorker actor with the driver-side teacher_signal; this test pins
-    # the update's micro-batch slicing, so the signal is stubbed at its new seam.
+    # The driver-side teacher_signal is stubbed at its seam; this test pins the micro-batch slicing.
     monkeypatch.setattr(recipe, "teacher_signal", lambda cluster, rows, use_student: {"teacher_logits": tuple(rows)})
     assert (
         recipe.train_distill_rows(
@@ -394,36 +389,27 @@ def test_distillation_submits_one_teacher_signal_batch_per_update(monkeypatch):
     "sampler_mode,lmbda,expected", [("colocate", 1.0, 6), ("disaggregated", 0.5, 6), ("disaggregated", 1.0, 6)]
 )
 def test_distill_entry_budgets_updates_across_prompt_loader_batches(monkeypatch, sampler_mode, lmbda, expected):
-    """The budget is the driver's whole-batch delivery, and it branches on neither placement nor lmbda.
-
-    5 prompts x 3 generations x 2 epochs = 30 samples. The driver hands out whole
-    ``stream_batch_size`` rows -- the quantum is lcm(train_batch_size * ga, num_generations) =
-    lcm(4, 3) = 12 for both placements -- so 30 samples deliver 24, and one optimizer update is
-    per_device 2 x ga 2 = 4 samples: floor(24 / 4) = 6. The GKD replay fraction is a loop-side
-    concern, so a sub-1 lmbda leaves the budget loose rather than tight.
-    """
+    """The budget is the driver's whole-batch delivery (lcm quantum), branching on neither placement
+    nor lmbda: 30 samples deliver 24 rows, and floor(24 / 4) = 6 optimizer updates."""
     recipe = import_module("swift.dev.recipe.distill.run_distill")
     prompts = [[{"role": "user", "content": str(i)}] for i in range(5)]
-    # 6d82dd8ac widened prompt_rows_from_dataset to (dataset_config, system=None) and run_distill
-    # now passes system=template_config.system; the fake mirrors that signature.
+    # The fake mirrors prompt_rows_from_dataset's (dataset_config, system=None) signature.
     class Rows(list):
         column_names = ()
 
     monkeypatch.setattr(recipe, "load_prompt_rows", lambda config: Rows([{}] * 5))
-    # 7ba131edd: initialize_rl_devices takes the RecipeConfigs positional first, then keywords.
+    # initialize_rl_devices takes the RecipeConfigs positional first, then keywords.
     monkeypatch.setattr(recipe, "initialize_rl_devices", lambda *args, **kwargs: (None, None, None))
     monkeypatch.setattr(recipe, "distill_off_policy_rows", lambda rows: rows)
     monkeypatch.setattr(recipe, "distill_encode_row", lambda template: (lambda row, return_length=True: row))
-    # 7ba131edd: the DP size is resolved through resolve_rl_dp_size (build_dp_mesh is no longer
-    # called on this path); one rank keeps the hand-computed budget below unchanged.
+    # The DP size resolves through resolve_rl_dp_size; one rank keeps the hand-computed budget unchanged.
     monkeypatch.setattr("swift.dev.builder.resolve_rl_dp_size", lambda *args: 1)
 
     class BudgetCaptured(Exception):
         pass
 
     def initialize(*args, **kwargs):
-        # 7ba131edd: initialize_distill_cluster takes the RecipeConfigs positional first; the
-        # budget contract pinned here is the max_steps keyword, unchanged.
+        # initialize_distill_cluster takes RecipeConfigs first; the budget contract is max_steps.
         assert kwargs["max_steps"] == expected
         raise BudgetCaptured
 
@@ -496,12 +482,8 @@ def test_unsized_dataloader_submits_its_short_ga_tail():
 
 
 def test_online_recipe_positional_prefix_is_identical():
-    # Every eight-positional online recipe is dispatched positionally by the CLI/assembly with the
-    # same config prefix. A comment or line-continuation that swallows or reorders one config
-    # parameter leaves ast.parse and import green (the name still binds, just to the wrong slot) --
-    # only a signature cross-check catches it. Pin the first eight positional parameters across the
-    # four recipes of that family (7ba131edd moved grpo/ppo/real to the single-configs policy entry,
-    # whose own contract is pinned right below).
+    # The CLI dispatches these recipes positionally with the same eight-config prefix; a reordered
+    # or swallowed parameter stays import-green, so only a signature cross-check catches it.
     import inspect
 
     from swift.dev.recipe.distill.run_distill import run_gkd, run_mopd, run_opsd
@@ -520,9 +502,8 @@ def test_online_recipe_positional_prefix_is_identical():
 
 
 def test_policy_recipe_positional_contract_is_one_configs_dataclass():
-    # The policy family's equivalent pin: run_policy takes ONE RecipeConfigs positional (the CLI
-    # builds it from the parsed mapping), then a keyword-only output_dir/_save_final tail. A drift
-    # back toward positional configs -- or a swallowed parameter -- breaks the CLI's policy branch.
+    # run_policy takes ONE RecipeConfigs positional, then a keyword-only output_dir/_save_final tail;
+    # a drift back toward positional configs breaks the CLI's policy branch.
     import inspect
 
     from swift.dev.recipe.configs import RecipeConfigs

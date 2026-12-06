@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Preference / KTO batch-encoding policy shared by every encoder of paired data.
-
-The recipe's ``PreferenceBatchEncoder`` and the canvas's ``encode`` node both turn raw rows into
-(chosen, rejected) features; the decisions that are NOT about a particular caller live here so the
-two can never drift: which completion a KTO row is, how the mismatched KL batch is paired, and how
-an over-length synthesized pair is truncated. The callers keep what IS theirs: which template
-instance encodes, the row -> sample conversion, and the shape they read the result in.
-"""
 from __future__ import annotations
 
 from typing import Any, Callable, List, Sequence
@@ -26,9 +18,8 @@ def last_assistant_content(row: dict) -> Any:
 def mismatched_completions(completions: Sequence[Any]) -> List[Any]:
     """Pair every prompt with a completion from a DIFFERENT row (the KTO "KL batch").
 
-    Each row takes the first completion in rotation order that differs from its own: a plain
-    rotate-by-one would hand a row its own text whenever adjacent rows share a completion, which
-    the template's user-input guard (rejected == response) then rejects.
+    Each row takes the first differing completion in rotation order; plain rotate-by-one
+    could hand a row its own text, which the template's user-input guard rejects.
     """
     n = len(completions)
     rotated: List[Any] = []
@@ -50,13 +41,9 @@ def mismatched_completions(completions: Sequence[Any]) -> List[Any]:
 def encode_kto_pair(template: Any, encode_pair: Callable[[], dict], encode_own: Callable[[], Any]) -> dict:
     """Encode one (chosen, mismatched-KL) pair, keeping the KL side within ``max_length``.
 
-    The KL side is SYNTHESIZED by the caller (prompt_i + completion_j from a different row), so even
-    when every user row fits ``max_length`` the mismatched pair can exceed it. z_KL is a detached
-    reference point, not a training target -- an over-length synthesized pair must be truncated,
-    not crash the run (TRL's KTO truncates its KL batch the same way). The chosen side keeps the
-    user's truncation contract: ``encode_own`` runs first on a failure, so a genuinely over-length
-    user row still raises / deletes per the configured strategy, and the fallback truncation can
-    only ever touch the synthesized rejected side.
+    The synthesized KL side is truncated on overflow (a detached reference, not a training
+    target); ``encode_own`` runs first so a genuinely over-length user row still raises/deletes
+    per the configured strategy.
     """
     from twinkle.template.contract.types import MaxLengthError
 

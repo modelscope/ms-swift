@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Graph validation, declaration migration and scope resolution (S20 20a-20c).
-
-Every negative case asserts the guard's own error message: the message IS the
-product surface a user sees when the drag-and-drop editor refuses a wire.
-The declaration dicts come from ``_fakes`` -- the test input is the oracle.
-"""
+"""Graph validation, declaration migration and scope resolution: every negative case asserts the
+guard's own error message -- the surface a user sees when the editor refuses a wire."""
 import copy
 import json
 
@@ -25,9 +21,9 @@ def refusal(declaration):
 
 
 class TestKindMatrix:
-    """20a: edge legality against KIND_ALLOWS and the descriptor surface."""
+    """Edge legality against KIND_ALLOWS and the descriptor surface."""
 
-    def test_endpoint_cannot_feed_scorers(self):  # S20-01
+    def test_endpoint_cannot_feed_scorers(self):
         declaration = base_declaration()
         declaration['nodes'].append(node('api', 'api_endpoint',
                                          {'base_url': 'http://x', 'model': 'm'}))
@@ -37,11 +33,9 @@ class TestKindMatrix:
         assert 'ea' in message and 'ENDPOINT' in message
         assert 'score.scorers' in message and 'SCORER' in message
 
-    def test_metric_cannot_feed_forward_traj(self):  # S20-02
-        # v5 removed the REWARD channel: a scorer writes its named columns back onto the trajectory
-        # and ``score`` exports only trajectory/score/metric. The guard this case targets -- a kind
-        # mismatch on a TRAJ input must be refused naming both kinds -- is therefore driven with the
-        # METRIC summary, which is the port that still exists and still must not be accepted as sample data.
+    def test_metric_cannot_feed_forward_traj(self):
+        # a kind mismatch on a TRAJ input must be refused naming both kinds; driven with the METRIC
+        # summary, which must not be accepted as sample data.
         declaration = base_declaration()
         declaration['nodes'].append(node('fwd', 'model_forward', {'outputs': ['logps']}))
         declaration['edges'].append(edge('er', 'score', 'metric', 'fwd', 'trajectory'))
@@ -49,20 +43,20 @@ class TestKindMatrix:
         assert 'er' in message and 'METRIC' in message
         assert 'fwd.trajectory' in message and 'TRAJ' in message
 
-    def test_single_input_rejects_slot(self):  # S20-03
+    def test_single_input_rejects_slot(self):
         declaration = copy.deepcopy(base_declaration())
         declaration['edges'] = [dict(e, slot='x') if e['id'] == 'e4' else e
                                 for e in declaration['edges']]
         message = str(refusal(declaration))
         assert '单输入不能声明 slot' in message and 'e4' in message
 
-    def test_missing_many_port_wire_refused(self):  # S20-04
+    def test_missing_many_port_wire_refused(self):
         declaration = copy.deepcopy(base_declaration())
         declaration['edges'] = [e for e in declaration['edges'] if e['id'] != 'e_s']
         message = str(refusal(declaration))
         assert 'score.scorers' in message and '必需输入未接线' in message
 
-    def test_undeclared_ctrl_cycle_refused_with_path(self):  # S20-05
+    def test_undeclared_ctrl_cycle_refused_with_path(self):
         declaration = copy.deepcopy(base_declaration())
         for frame in declaration['frames']:
             if frame['id'] == 'loop':
@@ -71,7 +65,7 @@ class TestKindMatrix:
         assert '非法同轮环' in message
         assert 'driver' in message and 'train' in message
 
-    def test_feedback_must_return_to_the_frame_source(self):  # S20-06
+    def test_feedback_must_return_to_the_frame_source(self):
         declaration = copy.deepcopy(base_declaration())
         for frame in declaration['frames']:
             if frame['id'] == 'loop':
@@ -79,25 +73,25 @@ class TestKindMatrix:
         message = str(refusal(declaration))
         assert 'feedback' in message and 'loop' in message
 
-    def test_descriptor_surface_matches_channels(self):  # S20-07
+    def test_descriptor_surface_matches_channels(self):
         validate_registry()  # raises on any matrix inconsistency
         for descriptor in REGISTRY.values():
             for port in (*descriptor.ports_in, *descriptor.ports_out):
                 assert port.kind in CHANNEL_SCHEMAS, f'{descriptor.type}.{port.key}: {port.kind}'
 
-    def test_unknown_node_type_refused(self):  # S20-08
+    def test_unknown_node_type_refused(self):
         declaration = copy.deepcopy(base_declaration())
         declaration['nodes'].append(node('zz', 'transformer', {}))
         message = str(refusal(declaration))
         assert "未注册组件 'transformer'" in message and 'zz' in message
 
-    def test_unsupported_version_refused(self):  # S20-09
+    def test_unsupported_version_refused(self):
         declaration = copy.deepcopy(base_declaration())
         declaration['version'] = 99
         message = str(refusal(declaration))
         assert 'version' in message and f'仅运行 v{REGISTRY_VERSION}' in message
 
-    def test_to_dict_is_field_lossless(self):  # S20-10
+    def test_to_dict_is_field_lossless(self):
         """Serialization must not rewrite anything the user declared: every
         field in the input survives verbatim in ``to_dict`` (defaults the
         parser adds are additive), and the canonical form is idempotent."""
@@ -119,9 +113,9 @@ class TestKindMatrix:
 
 
 class TestDeclarationMigration:
-    """20b: the v2/v3 -> current explicit upgrade path."""
+    """The v2/v3 -> current explicit upgrade path."""
 
-    def test_v3_upgrade_lifts_mode_and_loss(self):  # S20-11
+    def test_v3_upgrade_lifts_mode_and_loss(self):
         preview = GraphUpgrade(v3_declaration()).preview()
         assert preview['can_confirm'], preview.get('validation_error')
         candidate = preview['candidate']
@@ -132,7 +126,7 @@ class TestDeclarationMigration:
         assert upgraded_nodes['train:loss']['type'] == 'loss'
         assert upgraded_nodes['train:loss']['params']['kind'] == 'grpo'
 
-    def test_upgrade_takes_over_driver_batch_size(self):  # S20-12
+    def test_upgrade_takes_over_driver_batch_size(self):
         v3 = v3_declaration()
         for entry in v3['nodes']:
             if entry['id'] == 'driver':
@@ -141,13 +135,13 @@ class TestDeclarationMigration:
         driver = {n['id']: n for n in preview['candidate']['nodes']}['driver']
         assert 'batch_size' not in driver['params']
 
-    def test_upgraded_graph_keeps_the_core_wiring(self):  # S20-13
+    def test_upgraded_graph_keeps_the_core_wiring(self):
         preview = GraphUpgrade(v3_declaration()).preview()
         upgraded = GraphUpgrade.confirm(preview)
         assert upgraded.inputs_of('driver')['prompts'].source == 'driver:loader'
         assert upgraded.inputs_of('train')['loss'].source == 'train:loss'
 
-    def test_upgraded_graph_still_needs_a_resource(self):  # S20-14
+    def test_upgraded_graph_still_needs_a_resource(self):
         preview = GraphUpgrade(v3_declaration()).preview()  # v3 carries no resource section
         upgraded = GraphUpgrade.confirm(preview)
         from swift.dev.webui.placement import plan_device_groups
@@ -156,25 +150,25 @@ class TestDeclarationMigration:
 
 
 class TestScopeResolution:
-    """20c: the implicit variable passing contract -- three observable states."""
+    """The implicit variable passing contract -- three observable states."""
 
-    def test_unique_candidate_resolves_implicitly(self):  # S20-15
+    def test_unique_candidate_resolves_implicitly(self):
         graph = Graph.from_declaration(base_declaration())
         assert graph.scope_of('sync') == {'model': ('policy', 'model')}
 
-    def test_multiple_candidates_refused_by_name(self):  # S20-16
+    def test_multiple_candidates_refused_by_name(self):
         error = refusal(with_second_model(base_declaration()))
         message = str(error)
         assert 'sync.model' in message
         assert 'policy' in message and 'policy2' in message
 
-    def test_explicit_wire_disambiguates(self):  # S20-17
+    def test_explicit_wire_disambiguates(self):
         disambiguated = with_second_model(base_declaration())
         disambiguated['edges'].append(edge('x4', 'policy2', 'model', 'sync', 'model'))
         resolved = Graph.from_declaration(disambiguated)
         assert resolved.scope_of('sync') == {}
 
-    def test_scope_crosses_frame_boundaries(self):  # S20-18
+    def test_scope_crosses_frame_boundaries(self):
         """A loop-external checkpoint still resolves the in-loop model WITHOUT
         a wire: the identity closure INCLUDES cross-frame edges (they are
         round boundaries, not identity boundaries)."""
@@ -192,13 +186,9 @@ def _with_params(declaration, node_id, **params):
 
 
 class TestTemperatureConsistency:
-    """Within one loop the sampling temperature and the train / forward temperatures are one value.
-
-    The recipes read ``sampling_params.temperature`` for the forward logps; on the canvas the two
-    are separate parameters, and a mismatch computes ratios and ref_logps at the wrong temperature
-    without a word. The validator names the offending nodes; a graph that never states a sampling
-    temperature (engine default) is not compared.
-    """
+    """Within one loop the sampling temperature and the train / forward temperatures are one value;
+    a mismatch is refused naming the offending nodes. A graph that never states a sampling
+    temperature (engine default) is not compared."""
 
     def test_mismatch_is_refused_naming_both_sides(self):
         declaration = _with_params(base_declaration(), 'driver', generation_config={'temperature': 0.8})
@@ -268,8 +258,7 @@ class TestPairedMicroBatch:
 
     @pytest.mark.parametrize('micro', [1, 3])
     def test_odd_micro_batch_is_refused_by_name(self, micro):
-        # Kills: the default micro_batch_size=1 reaching DPOLoss's `batch_size % 2 == 0` assert at
-        # the first step. Reverse: drop the rule -> Graph builds and the assertion is the only guard.
+        # an odd micro_batch_size must be refused up front, not at DPOLoss's even-batch assert.
         error = refusal(_paired_declaration(micro))
         message = str(error)
         assert 'train.micro_batch_size=' + str(micro) in message and 'preference_pairs' in message

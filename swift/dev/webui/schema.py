@@ -1,10 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""v5 原生载荷契约：公共样本载荷只有 Trajectory，公共前向结果只有 ModelOutput。
-
-字段声明不创建 tensor 包装或复制重载荷；profile 是同一原生载荷的字段能力阶段，
-不是新包装。前向角色（ref / teacher / old / value）由消费口表示，MODEL_OUTPUT
-只携带字段能力。
-"""
+"""v5 native payload contract: Trajectory is the only public sample payload, ModelOutput the only
+public forward result. Field declarations never wrap tensors or copy heavy payloads; a profile is a
+field-capability phase of the same native payload, not a new wrapper."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -53,7 +50,7 @@ class ChannelSchema:
         return value
 
 
-# 身份在控制元数据中保存；同形状不意味着相同行或相同 token。
+# Identity lives in control metadata; equal shapes do not mean equal rows or equal tokens.
 IDENTITY_FIELDS = (
     ChannelField('batch_id', 'source 分配的稳定批次身份', 'str', guarded=True),
     ChannelField('row_ids', '按实际行顺序排列的稳定身份', 'str[B]', 'row', guarded=True),
@@ -69,7 +66,7 @@ TOKEN_FIELDS = (
 ALIGNMENT = 'batch_id + row_ids/order + group_ids/pair_ids（若有）'
 TOKEN_ALIGNMENT = ALIGNMENT + ' + tokenizer_fingerprint + response_token_ids + response_loss_mask + token_frame'
 REFERENCES = 'local 原生值或 infra 字段/分片引用；计算 worker resolve，driver 仅持小型身份与完成回执'
-# 前向输出的来源事实：哪个模型、哪个参数版本。
+# Provenance of forward outputs: which model, which parameter version.
 OUTPUT_SOURCE = (
     ChannelField('model_id', '前向模型对象身份；纯数值结果保留来源集合', 'str|str[]', required=False),
     ChannelField('parameter_version', '实际前向所用模型版本', 'int|int[]', required=False),
@@ -82,7 +79,7 @@ FEATURE_FIELDS = (
     ChannelField('loss_scale', 'token 损失权重', 'float32[L_i]', 'input', required=False),
     ChannelField('extensions', '多模态/MoE 等原生 feature 扩展列', 'dict', required=False),
 )
-#: TRAJ 的能力阶段字段组：同一原生轨迹，字段逐步就位。
+#: TRAJ capability-phase field groups: one native trajectory, fields arrive phase by phase.
 RAW_FIELDS = (
     ChannelField('messages', '保留完整多轮消息及工具结果', 'messages[B]', 'row'),
     ChannelField('extra', '原生扩展字段，不丢弃多模态和业务列', 'dict', required=False),
@@ -208,7 +205,8 @@ CHANNEL_SCHEMAS: dict[str, ChannelSchema] = {
     )),
 }
 
-# kind 级提示只表达同 kind；跨 kind 适配必须读取消费者 PortSpec.accepted_kinds。
+# Kind-level hints express same-kind only; cross-kind adaptation must read the consumer's
+# PortSpec.accepted_kinds.
 ALLOWS = {kind: (kind,) for kind in CHANNEL_SCHEMAS}
 
 

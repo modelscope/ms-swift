@@ -1,13 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end pipeline tests over ``run_infer`` with no GPU, no model, no network.
-
-``sampler='no'`` builds no sampler and no rollout engine: every candidate is served from
-``cache_files``, so the whole generative pipeline -- sample (from cache) -> score -> shape -> write --
-runs in-process. ``load_prompt_only_rows`` is patched to hand back fixed rows, and a callable ORM stands in
-for a reward model. This exercises the three orthogonal knobs (num_return_sequences / reward funcs /
-output_format) and both writers end to end, which is the surface the slow GPU tests only re-check with a
-real engine.
-"""
+"""Offline pipeline tests: ``sampler='no'`` builds no sampler, so every candidate must be served
+from ``cache_files``."""
 import json
 import sys
 import os
@@ -49,8 +42,7 @@ def _cache(tmp_path):
 def _exact_reward(rows, **kwargs):
     """A callable ORM: 1.0 when the candidate's completion equals the row's ``solution``, else 0.0.
 
-    The scorer calls it with the group's trajectory rows (``messages`` plus the sample's flat
-    extras), so the dataset's ``solution`` column rides along in each row and no model is needed.
+    The scorer passes the group's trajectory rows with the dataset's flat extras (e.g. ``solution``).
     """
     return [1.0 if str(row.get('solution', '')).strip() == str(row['messages'][-1]['content']).strip()
             else 0.0 for row in rows]
@@ -107,14 +99,12 @@ def test_all_format_metric_acc_against_reference(tmp_path, patch_prompt_rows):
     assert results[0]['response'] == '4'  # first candidate matches the reference -> acc 1.0
 
 
-# --- store_format: the shared store writer infer now serialises through ----------------
+# --- store_format: the shared store writer infer serialises through ----------------
 
 
 def test_arrow_format_writes_one_table_not_jsonl(tmp_path, patch_prompt_rows):
-    """``store_format='arrow'`` swaps the incremental jsonl writer for :class:`_ArrowWriter`: the whole
-    run is serialised once at finish into the same ``save_to_disk`` container ``swift export
-    --to_cached_dataset`` writes, at the ``.arrow`` path derived from the jsonl one -- and NO jsonl is
-    produced. This is the end-to-end regression for infer's storage change: same rows, new container."""
+    """``store_format='arrow'`` serialises the whole run once at finish into a ``save_to_disk``
+    directory at the ``.arrow`` path derived from the jsonl one; no jsonl is produced."""
     from swift.dev.dataset.storage.base import load_dataset_store
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
@@ -152,10 +142,8 @@ def test_arrow_format_honours_store_fields(tmp_path, patch_prompt_rows):
 
 
 def test_arrow_format_overrides_dpo_checkpoint_writer(tmp_path, patch_prompt_rows):
-    """Writer-selection precedence: a 'dpo' run normally uses the checkpointed jsonl writer, but
-    ``store_format='arrow'`` wins -- ``use_checkpoint`` excludes arrow, so the run serialises one Arrow
-    table at finish instead of the tmp/resume/state checkpoint files (and forfeits resume, which the
-    validate guard and a runtime warning both flag). Pins the ``store_format != 'arrow'`` clause."""
+    """``store_format='arrow'`` wins over the checkpointed dpo jsonl writer: one Arrow table at
+    finish, no tmp/resume/state checkpoint files (resume is forfeited)."""
     from swift.dev.dataset.storage.base import load_dataset_store
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'dpo.jsonl')
@@ -173,8 +161,7 @@ def test_arrow_format_overrides_dpo_checkpoint_writer(tmp_path, patch_prompt_row
 
 
 def test_jsonl_is_the_default_store_format(tmp_path, patch_prompt_rows):
-    """Regression for the default: with ``store_format`` left unset the run still writes jsonl (the arrow
-    branch is opt-in), so the storage change did not move the default container out from under callers."""
+    """With ``store_format`` unset the run writes jsonl; the arrow branch is opt-in."""
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
     assert InferConfig().store_format == 'jsonl'
@@ -282,14 +269,12 @@ def test_dpo_format_requires_at_least_two_candidates(tmp_path, patch_prompt_rows
             GenerationConfig(), backend='no')
 
 
-# --- the run_infer entry: adapter merge + component orchestration (S9-14 / S9-59) -------
+# --- the run_infer entry: adapter merge + component orchestration -------
 
 
 def test_merge_adapters_folds_delta_into_weights_and_clears_the_list():
-    """S9-14: merge_lora inlines the adapter delta -- the returned ModelConfig points at the merged
-    directory and adapters come back None (passing them again would apply the delta twice); the
-    caller's ModelConfig is NOT mutated (a second run with the same object must not silently infer
-    on the merged dir)."""
+    """merge_lora returns a ModelConfig pointing at the merged directory with adapters=None (passing
+    them again would apply the delta twice); the caller's ModelConfig is NOT mutated."""
     from swift.dev.config import ModelConfig, TemplateConfig
     from swift.dev.recipe.infer.run_infer import _merge_adapters
 
@@ -310,8 +295,8 @@ def test_merge_adapters_folds_delta_into_weights_and_clears_the_list():
 
 
 def test_run_infer_entry_orders_plugin_load_merge_then_component(monkeypatch, patch_prompt_rows):
-    """S9-59: the entry's orchestration order -- plugin load -> adapter resolution -> optional merge
-    -> ONE Inferencer call. A merge without adapters skips the merge step entirely."""
+    """The entry's orchestration order: plugin load -> adapter resolution -> optional merge -> ONE
+    Inferencer call; merge without adapters skips the merge step entirely."""
     import swift.dev.recipe.infer.inferencer as inferencer_mod
     # the infer package's __init__ re-exports the run_infer FUNCTION, shadowing the submodule name,
     # so reach the module itself through sys.modules

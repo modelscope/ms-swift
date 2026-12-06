@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 LIGER-KERNEL SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Liger's fused linear+cross-entropy kernel computes the CE loss WITHOUT materializing the full
-# [batch, seq, vocab] logits tensor -- large memory savings on big vocabs. It is ONE choice:
-# configure_loss(fused_linear_cross_entropy=True) selects the kernel, and that loss declares
-# ``fused_lm_head``, which makes twinkle's forward skip the lm_head GEMM (the kernel does it
-# internally). The predicate liger_fused_ce_enabled(train_config) selects the loss, exactly as
-# run_sft does.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/liger/train.py
-# Convergence signal: the loss falling (same objective, less activation memory).
-
 import math
 from swift.dev.loss import configure_loss, liger_fused_ce_enabled
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -38,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

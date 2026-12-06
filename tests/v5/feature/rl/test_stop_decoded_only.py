@@ -1,26 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ⑥ — an excluded stop string trims ONLY the decoded text, never the sampled tokens
-(twinkle 45cefb4e vllm_engine ``decoded=output.text``, runs/H06/fixes/d2_vllm_decoded_stop_trim.diff;
-ms-swift 5560fc49d builders/streaming.py stop_words->stop, d1_rollout_stop_words.diff).
-
-Contract: vLLM's detokenizer applies the stop-string trim to ``output.text`` while
-``output.token_ids`` keeps every sampled id. The engine carries that trimmed text as
-``decoded`` so the complete trajectory's token ids stay intact for RL training. The dev
-rollout forwards the user's ``stop_words`` as ``stop`` (excluded by default).
-
-Oracle (independent): the raw tokenizer decode of the returned ``tokens`` -- it MUST contain
-the stop string (complete trajectory), while ``seq.decoded`` must NOT (decoded-only trim),
-and ``stop_reason == 'stop'``. The stop string is taken from the model's OWN greedy output
-(first pass without stop), so the second greedy pass provably reaches it -- no degenerate
-"stop never matched" input can substitute.
-
-Reverse (single point, in-process): wrap ``VLLMEngine.sample`` to null out ``decoded`` on
-every returned sequence (the pre-fix output: no ``decoded=`` carried). The sampler then
-decodes the complete tokens downstream and the stop string reappears in ``decoded`` -> red.
-
-Placement: tests/v5/feature/rl/test_stop_decoded_only.py (uses ``tiny_qwen2_5``).
-Markers: slow + accel(1) + requires_vllm. Estimated runtime: ~90-150 s (vLLM engine init).
-"""
+"""An excluded stop string trims ONLY the decoded text, never the sampled tokens: ``decoded`` carries
+the trimmed text while ``tokens`` stay complete for RL training."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1), pytest.mark.requires_vllm]
@@ -41,7 +21,7 @@ def _sampler(model_path):
 
 
 def _rollout_stop_mapping():
-    """CPU half of the contract: the dev rollout maps stop_words -> stop (d1)."""
+    """CPU half of the contract: the dev rollout maps stop_words -> stop."""
     from swift.dev.builder.streaming import rollout_sampling_params
     from swift.dev.config import GenerationConfig
 
@@ -82,8 +62,8 @@ def test_excluded_stop_trims_decoded_not_tokens(tiny_qwen2_5):
 
 
 def test_reverse_decoded_dropped_reintroduces_stop(tiny_qwen2_5, monkeypatch):
-    """Single-point reverse: pre-fix output carried no trimmed ``decoded`` (None). The
-    downstream decode of the complete tokens then contains the excluded stop -> red."""
+    """Reverse control: with no trimmed ``decoded`` carried (None), the downstream decode of the
+    complete tokens contains the excluded stop again."""
     from transformers import AutoTokenizer
 
     from twinkle.data_format.sampling import SamplingParams
@@ -101,7 +81,7 @@ def test_reverse_decoded_dropped_reintroduces_stop(tiny_qwen2_5, monkeypatch):
         async def _old_sample(self, *args, **kwargs):
             response = await original(self, *args, **kwargs)
             for seq in response.sequences:
-                seq.decoded = None  # pre-fix: trimmed text never carried
+                seq.decoded = None  # simulate trimmed text never carried
             return response
 
         monkeypatch.setattr(VLLMEngine, 'sample', _old_sample)

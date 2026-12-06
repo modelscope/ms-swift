@@ -1,4 +1,4 @@
-"""Text fast paths must preserve positions, values and the zero-gradient vision graph."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from functools import partial
 from types import SimpleNamespace

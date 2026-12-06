@@ -1,29 +1,6 @@
-"""Classify client for ``swift deploy`` serving a text classifier (seq_cls).
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-The single-text sibling of ``examples/v5/deploy/reranker/client.py``: it drives the same sampler
-``/twinkle/encode`` route with the same request identity/auth headers, but sends one text per input and
-reads back one logit per class (``--num_labels`` of them), then takes the argmax as the predicted label.
-
-classify has no OpenAI gateway endpoint (the gateway's ``/embeddings`` hardcodes the pooling task to
-``embed``), so the client posts to the sampler directly:
-
-    {route_prefix}/sampler/{served_model_name}/twinkle/encode   with  pooling_params {'task': 'classify'}
-
-Routing is by URL: each served model has its own single-copy sampler mounted at
-``{route_prefix}/sampler/{served_model_name}`` (the old Ray Serve multiplexed sticky routing is gone).
-The client only supplies the identity/auth headers the gateway would otherwise inject:
-``twinkle.protocol.headers.build_request_headers(request_id, 'Bearer ' + api_key)`` sets ``x-request-id``
-(required by the server's auth middleware) and ``Authorization``/``Twinkle-Authorization``. The reply is
-a TaskEnvelope; a completed task carries the per-input logits under ``result['data']``. Like the
-reranker example it retries until the replica finishes loading the weights.
-
-REFERENCE-ONLY, matching deploy.sh: point the server at a trained seq_cls checkpoint (and set LABELS below
-to its class names) before running -- a base encoder's random head yields meaningless logits.
-
-Run the server first (``bash examples/v5/deploy/seq_cls/deploy.sh``), then:
-    python examples/v5/deploy/seq_cls/client.py
-"""
-# MEASURED: not run — FAIL: server broken (2026-11-24)
+"""Seq_cls classify client (reference-only: needs a trained seq_cls checkpoint; match LABELS to its classes)."""
 from __future__ import annotations
 import os
 import time

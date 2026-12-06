@@ -1,11 +1,4 @@
-"""Recipe boundaries feed the existing metric/reporting components.
-
-The lifecycle helpers are razor-thin: timing is the twinkle dispatch layer's driver-side
-auto-spans on the process default recorder (mirrored here by driving that recorder with a
-fake clock), throughput formulas are twinkle.metric.ThroughputMetric, and only GRPO-specific
-sample facts live in swift. These tests keep the statistics contract of the original
-implementation (token counts, visit accounting, publication deltas, the logging exclusion).
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from types import SimpleNamespace as NS
 
@@ -217,11 +210,8 @@ def test_batch_helpers_are_noops_without_initialization():
 
 
 def test_a_remote_shaped_state_still_states_a_terminal_run_record(tmp_path):
-    """Remote RL skips setup_rollout_metrics (the perf device groups are the server's), so
-    finish_rollout_metrics is a no-op there. The run must still state a terminal record, or
-    summary.json reports a completed remote run as 'running' -- the offline family's old defect.
-    Goes through run_policy's own finish callable: the record is emitted from there, not from a
-    hand-written stand-in, and the driver's stream totals travel with it."""
+    """Remote RL skips setup_rollout_metrics, so finish_rollout_metrics is a no-op there; the run must
+    still emit a terminal record via run_policy's finish callable or summary.json reports 'running'."""
     from swift.dev.recipe.policy.run_policy import finish_policy_metrics
     from swift.dev.recipe.utils import RolloutStepState
 
@@ -312,12 +302,8 @@ def test_default_worker_recorder_reset_does_not_erase_iteration_observations(tmp
 
 
 def raw_rollout_rows(path, state):
-    """Raw ``stage='rollout'`` rows, keeping the record-level fields ``iteration_rows`` drops.
-
-    ``policy_version`` is a field of the record rather than an entry of ``values`` or ``attributes``,
-    and the reporter serializes it at the top level, so the summary-folding contract can only be
-    checked against the raw line.
-    """
+    """Raw stage='rollout' rows: policy_version is a top-level record field, so the summary-folding
+    contract can only be checked against the raw line."""
     state.tracker._metric_reporter.flush()
     rows = [json.loads(line) for line in (path / "metrics_raw.jsonl").read_text().splitlines()]
     return [row for row in rows if row["stage"] == "rollout"]
@@ -355,12 +341,8 @@ def test_iteration_record_stamps_the_conservative_batch_version(tmp_path, versio
                                      {'prompt_lengths': [3], 'response_lengths': [2],
                                       'policy_versions': []}])
 def test_iteration_record_leaves_the_version_unset_when_the_batch_carries_none(tmp_path, summary):
-    """An uninstrumented producer stays visibly uninstrumented instead of reporting version 0.
-
-    A missing key and an empty list are the two shapes a summary without versions takes; neither may
-    raise (``min()`` of an empty sequence does) and neither may stamp 0, which would read as "this
-    batch came from the initial policy" -- a claim nothing observed.
-    """
+    """A summary with no versions (missing key or empty list) must neither raise nor stamp 0; the
+    record stays None so an uninstrumented producer stays visibly uninstrumented."""
     state = observed_state(tmp_path)
     state.observe_rollout_batch(summary)
     state.global_step = 1
@@ -371,13 +353,7 @@ def test_iteration_record_leaves_the_version_unset_when_the_batch_carries_none(t
 
 
 def test_each_iteration_stamps_its_own_version_and_the_summary_folds_the_latest(tmp_path):
-    """Two iterations, two versions: each record carries its own, the run summary carries the max.
-
-    This is the contract that was broken end to end. The version was only ever written into the
-    step-log value channel, so the record field stayed None and the reporter -- which folds
-    ``record.policy_version`` -- had nothing to fold, leaving a completed run unable to say which
-    policy version it ended on while every step logged one.
-    """
+    """Two iterations, two versions: each record carries its own, the run summary carries the max."""
     state = observed_state(tmp_path)
     for step, version in [(1, 3), (2, 7)]:
         if step > 1:
@@ -392,12 +368,8 @@ def test_each_iteration_stamps_its_own_version_and_the_summary_folds_the_latest(
 
 
 def test_policy_extra_metrics_reports_advantage_degeneracy():
-    """A batch whose groups all scored the same must be distinguishable from one that trained.
-
-    ``loss=0.0000`` with a zero grad_norm is what GRPO prints for both, since a group with one score
-    is centered to exactly zero and contributes no gradient. These two keys are what separate them, so
-    they have to survive the trip from the estimator's summary into the record the step logs.
-    """
+    """A batch whose groups all scored the same prints loss=0 like a trained one; advantage/absmean
+    and advantage/zero_rows must survive into the step record to distinguish them."""
     from swift.dev.recipe.policy.run_policy import PolicyMetrics
 
     metrics = PolicyMetrics(None, None)
@@ -409,11 +381,8 @@ def test_policy_extra_metrics_reports_advantage_degeneracy():
 
 
 def test_policy_extra_metrics_omits_advantage_keys_when_nothing_was_estimated():
-    """An unmeasured batch must not report a degenerate-looking zero.
-
-    ``zero_rows=0.0`` says every row contributed a gradient, which is a claim; an empty holder means
-    no advantage call has landed yet, and the keys stay absent instead of asserting either way.
-    """
+    """An unmeasured batch must not report a degenerate-looking zero: with no advantage call landed,
+    the advantage/ keys stay absent."""
     from swift.dev.recipe.policy.run_policy import PolicyMetrics
 
     metrics = PolicyMetrics(None, None)

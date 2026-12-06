@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-16 (L2) + F11 (E01-1/E02-1): the examples' python reference files import cleanly
-and every recipe call they make binds against the live signatures.
-
-Two layers:
-
-* the original clean-interpreter smoke for the plugin-registry / code-mode entry files
-  (subprocess, not this pytest process -- a plugin-registry test that shares the interpreter
-  can be green while the real CLI order is broken, see the load_external kind-declaration bug);
-* an AST-resolved signature audit over EVERY examples/v5/**/*.py: each call that statically
-  resolves to swift.dev.recipe.* is bound with inspect.signature().bind against the LIVE
-  function, without executing the example (execution would need GPUs). See the F11 section
-  below for the value-placeholder and PARTIAL contracts.
-
-The plugin registry files are loaded through the REAL loading path
-(``PluginRegistry.load_external`` -- what ``--external_plugins`` reduces to) and their
-registered names are resolved. The code-mode entry files (``examples/{rl,deploy}/code/*.py``)
-execute at ``__main__`` only; importing them is the compilation-level smoke (their argv parsing
-is covered by the CLI suites).
-"""
 import ast
 import importlib
 import importlib.util
@@ -29,10 +10,8 @@ from pathlib import Path
 
 import pytest
 
-# 1a1d516e7 split examples/ into examples/v5 (default dev CLI) + examples/v4 (main-branch migration);
-# 2818563be renamed v5 infer/code -> infer/plugin. The reference files this smoke covers are the v5
-# ones, so anchor at examples/v5 and use the infer/plugin spelling. The clean-interpreter PYTHONPATH
-# below points at the repo root (EXAMPLES.parents[1]) so `import swift`/`twinkle` still resolve.
+# Anchor at examples/v5 (the dev-CLI examples); the clean-interpreter PYTHONPATH below points at
+# the repo root (EXAMPLES.parents[1]) so `import swift`/`twinkle` still resolve.
 EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'
 
 #: (file, kind, registered name) for files whose point is the registration.
@@ -80,9 +59,7 @@ print("RESULT:", result)
 
 
 def test_plugin_reference_files_register_their_names():
-    """custom_plugins / custom_tools / my_plugin register exactly the names the docs promise,
-    loaded through the REAL external path (``load_external``) and resolved by name in a clean
-    interpreter."""
+    """Plugin example files register exactly the promised names through the real ``load_external`` path."""
     for rel, kind, name in PLUGIN_FILES:
         if name is None:
             continue
@@ -98,8 +75,7 @@ print("RESULT:", type(item).__name__)
 
 
 def test_opsd_plugin_imports_and_registers():
-    """opsd_plugin.py imports in a clean interpreter and executes its ``@register_dataset``
-    decorators (the opsd e2e in the RL suite consumes the registered loaders)."""
+    """opsd_plugin.py imports in a clean interpreter and executes its ``@register_dataset`` decorators."""
     script = f'''
 import importlib.util
 spec = importlib.util.spec_from_file_location("m", r"{EXAMPLES / 'rl/opsd/opsd_plugin.py'}")
@@ -114,26 +90,12 @@ print("RESULT: imported")
 
 @pytest.mark.parametrize('rel', IMPORT_ONLY_FILES)
 def test_code_entry_files_import_cleanly(rel):
-    """deploy/code/*.py, the custom model template and the server client import
-    without error -- the level of smoke a docs-copy-and-paste user needs to hold."""
+    """Code-mode entries, the custom model template and the server client import without error."""
     _load_in_clean_interpreter(rel, 'result = "imported"')
 
 
-# ---------------------------------------------------------------------------
-# F11 (E01-1 / E02-1): AST-resolved recipe-call signature audit over EVERY
-# examples/v5/**/*.py -- the calls are found STATICALLY (ast.parse, never by
-# executing the example) and bound against the LIVE swift.dev.recipe.*
-# functions with inspect.signature().bind.
-#
-# Argument values are the AST literals where literal, else None placeholders:
-# bind validates parameter NAMES and ARITY, never values, so this checks the
-# real signature contract without running the example (which would need GPUs).
-# A call carrying *args cannot be arity-bound statically and is recorded
-# PARTIAL; **kwargs hides unknown names, so the known keywords are still bound
-# and the call recorded PARTIAL. Nothing is silently skipped: every file in the
-# glob is parametrized, and a file with zero recipe calls gets an explicit
-# NO-RECIPE-CALLS verdict rather than vanishing from the report.
-# ---------------------------------------------------------------------------
+# AST-resolved recipe-call audit: calls are found statically (never executed) and bound against the
+# LIVE swift.dev.recipe.* signatures (names/arity only); *args/**kwargs calls are PARTIAL, none skipped.
 ALL_PY_FILES = sorted(p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob('*.py'))
 
 
@@ -240,9 +202,8 @@ def _bind_call(node, target):
 
 @pytest.mark.parametrize('rel', ALL_PY_FILES)
 def test_recipe_call_signatures_bind(rel):
-    """Every call in the example that statically resolves to swift.dev.recipe.*
-    binds against the LIVE function signature. A renamed/removed parameter in a
-    recipe turns the docs-copy example RED here without executing it."""
+    """Every statically resolved swift.dev.recipe.* call binds against the live signature, without
+    executing the example."""
     tree = ast.parse((EXAMPLES / rel).read_text())
     calls = _resolve_recipe_calls(tree)
     failures = []
@@ -254,8 +215,7 @@ def test_recipe_call_signatures_bind(rel):
 
 
 def test_example_py_audit_coverage_is_exhaustive():
-    """Sum-check: the parametrized audit covers EVERY .py under examples/v5 --
-    a new example file cannot slip past the signature audit unnoticed."""
+    """The parametrized audit covers EVERY .py under examples/v5; no new file slips past it."""
     on_disk = sorted(p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob('*.py'))
     assert ALL_PY_FILES == on_disk
     assert len(on_disk) >= 62, f'examples/v5 shrank to {len(on_disk)} files; re-adjudicate the audit scope'
@@ -264,9 +224,7 @@ def test_example_py_audit_coverage_is_exhaustive():
 
 
 def test_bind_control_rejects_an_unknown_keyword():
-    """Reverse control for the audit's oracle: a non-existent keyword on a REAL
-    recipe function must fail the bind (so a bogus kwarg added to any example
-    would turn test_recipe_call_signatures_bind RED)."""
+    """Oracle control: a non-existent keyword on a real recipe function must fail the bind."""
     fn = _resolve_obj('swift.dev.recipe.batching.micro_batch_config_from')
     sig = inspect.signature(fn)
     params = [p for p in sig.parameters.values()

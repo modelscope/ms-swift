@@ -1,15 +1,4 @@
-"""End-to-end SFT happy-path integration test (the last piece of "minimal refactor works").
-
-Unlike the component-level bit tests (configure_loss / resume trajectory / GA equivalence),
-this drives the FULL L4 assembly: run_sft(ModelConfig, TemplateConfig, DatasetConfig,
-TrainConfig) once, from atomic Configs, with no manual model/template/dataloader wiring — the
-green-path that was previously only hand-verified in a throwaway script.
-
-Asserts: optimizer steps ran, loss is finite + normalized (readable per-token, not raw sum),
-and a self-describing checkpoint (weights + args.json) is written so `swift infer` can load it.
-
-Marked slow: loads a real Qwen2.5-0.5B. Run with -m slow.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 import math
 import os
@@ -25,11 +14,8 @@ MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 #: The hybrid linear-attention family (gdn + full attention): the new-structure training smoke.
 LINEAR_MODEL = 'Qwen/Qwen3.5-4B'
 
-# Rendezvous ports, unique to THIS pytest process. The offsets are still hand-assigned per launch
-# below (a lingering rendezvous from an earlier phase of the SAME run must not be joinable); only the
-# base moves. Fixed bases made two concurrent invocations of this file share a rendezvous, which
-# surfaces as a bogus training failure rather than as a port conflict. Kept out of the ephemeral
-# range (32768+) so the OS cannot hand the same port to something else mid-run.
+# Rendezvous ports unique to THIS pytest process (offsets hand-assigned per launch below so a
+# lingering rendezvous cannot be joined); kept out of the ephemeral range (32768+).
 _PORT_BASE = 20000 + (os.getpid() % 500) * 20
 
 
@@ -51,11 +37,7 @@ class _FakeProcessor:
 
 def test_write_ckpt_args_json_includes_force_load_keys(tmp_path):
     """args.json must carry the force_load keys infer applies unconditionally (task_type,
-    tuner_type) so seq_cls / LoRA checkpoints are not silently downgraded to causal_lm/full.
-
-    Mirrors the read side load_args_from_ckpt (base_args.py:246-301): task_type and tuner_type
-    are force_load_keys; omitting them leaves infer on its default. Pure function, no model.
-    """
+    tuner_type) so seq_cls / LoRA checkpoints are not silently downgraded to causal_lm/full."""
     from swift.dev.config import ModelConfig, TemplateConfig, TunerConfig
     from swift.dev.recipe.utils import write_ckpt_args_json
 
@@ -103,14 +85,10 @@ def test_write_ckpt_args_json_omits_none_full_param(tmp_path):
 def test_initialize_twinkle_sets_a_device_group_on_every_backend():
     """A device group must exist before any model is built -- it is what keeps a DeviceMesh alive.
 
-    remote_class filters every DeviceMesh out of a model's kwargs while twinkle holds no device group
-    (infra/__init__.py:548-552), and twinkle.initialize is what sets that group. A run that skips it
-    therefore trains with device_mesh=None, which is not cosmetic: calculate_loss then divides its
-    token count by 1 instead of the dp world size, so DDP's averaging yields an avg-of-avg instead of
-    legacy's global token weighting, and no metric is ever gathered. One GPU cannot see any of that,
-    which is exactly why the transformers backend -- whose run_sft path used to return BEFORE
-    initialize -- shipped that way until a 4-GPU comparison. Hence this cheap guard on the decision
-    itself. The Ray branch is left to the slow tests: asserting it here would boot a Ray cluster.
+    remote_class filters every DeviceMesh out of a model's kwargs while twinkle holds no device
+    group; without it calculate_loss divides its token count by 1 instead of the dp world size
+    (avg-of-avg instead of global token weighting) and no metric is gathered. The Ray branch is
+    left to the slow tests: asserting it here would boot a Ray cluster.
     """
     import twinkle.infra as infra
 
@@ -119,9 +97,8 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
 
     saved = (infra._mode, infra._device_group, infra._device_mesh)
     try:
-        # The shipped default is now 'ray', which requires nproc_per_node to size the Ray 'model'
-        # DeviceGroup, so a bare DistributedConfig() no longer initializes a local run -- callers
-        # that mean one process must name mode='local'. Both local rows below still have to init.
+        # The default mode 'ray' requires nproc_per_node to size the Ray 'model' DeviceGroup;
+        # callers that mean one process must name mode='local'. Both local rows must still init.
         for dist_config in (DistributedConfig(mode='local'),
                             DistributedConfig(backend='megatron', mode='local', nproc_per_node=1)):
             infra._mode, infra._device_group, infra._device_mesh = None, None, None
@@ -137,17 +114,10 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
 def test_initialize_twinkle_forwards_seed_and_full_determinism(monkeypatch):
     """TrainConfig.seed / full_determinism must reach twinkle.initialize on BOTH the local and ray branch.
 
-    Companion to the device-group guard above: twinkle.initialize seeds the driver and re-seeds each
-    Ray worker from these values (infra/__init__.py), so dropping them silently reverts the run to
-    twinkle's own default (seed=42) and overwrites the user's seed -- and seed also drives the Megatron
-    modelling RNG, so it is a reproducibility load-bearer, not a transformers-only knob. The ray branch
-    matters most (workers re-seed from the EXTRA_TORCH_KWARGS env) yet the guard above skips it to avoid
-    booting a cluster.
-
-    twinkle.initialize is captured rather than executed: the contract under test is *what dev passes*,
-    and executing it with full_determinism=True would flip process-global torch state
-    (use_deterministic_algorithms, CUDA_LAUNCH_BLOCKING, cudnn flags) that leaks into every later test
-    in the session. Capture covers both branches cheaply and side-effect-free.
+    twinkle.initialize seeds the driver and re-seeds each Ray worker from these values; dropping
+    them reverts to twinkle's default seed and overwrites the user's. initialize is CAPTURED, not
+    executed: full_determinism=True would flip process-global torch state that leaks into every
+    later test in the session.
     """
     import twinkle
 
@@ -383,10 +353,8 @@ def test_run_sft_megatron_two_bridges_bit_identical(tmp_path):
     """The two bridge backends, driven through the SAME run_sft assembly on the SAME
     model/data/dtype/hparams, must produce a bit-identical loss trajectory.
 
-    Both build the same mcore GPTModel (only the construction library differs), so any per-step
-    loss divergence means a real construction/normalization mismatch between the bridges. Each
-    backend runs sequentially in its OWN twinkle Ray session (this test resets the runtime between
-    the two -- run_sft initializes but production is one-shot, so it has no shutdown counterpart).
+    Both build the same mcore GPTModel, so any divergence is a construction/normalization mismatch.
+    Each backend runs in its OWN twinkle Ray session (the runtime is reset between the two).
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -399,9 +367,8 @@ def test_run_sft_megatron_two_bridges_bit_identical(tmp_path):
     _write_toy_dataset(data_path)
 
     mcore = _run_megatron_sft('mcore-bridge', data_path, str(tmp_path / 'out_mcore'))
-    # Each run_sft(mode='ray') is its own twinkle Ray session; the autouse fixture only resets
-    # BETWEEN tests, so tear the first session down here or the second collides on twinkle's
-    # deterministic worker-actor name (see reset_twinkle_runtime).
+    # Each run_sft(mode='ray') is its own Ray session; tear the first down here or the second
+    # collides on twinkle's deterministic worker-actor name (see reset_twinkle_runtime).
     reset_twinkle_runtime()
     mbridge = _run_megatron_sft('megatron-bridge', data_path, str(tmp_path / 'out_mbridge'))
 
@@ -418,27 +385,11 @@ def test_run_sft_megatron_two_bridges_bit_identical(tmp_path):
 def test_run_sft_megatron_ga_equivalence(tmp_path):
     """GA>1 gate: Megatron ga=2/bs=2 must match ga=1/bs=2 at IDENTICAL micro-batch shape.
 
-    Megatron accumulates gradients across the microbatch LIST inside one forward_backward, so
-    grouping ga=2 dataloader batches into one step must be gradient-equivalent to a single ga=1
-    step over the same micro-batches. With IDENTICAL rows the per-token-mean gradient is
-    mathematically independent of how many rows/microbatches a step aggregates, so ga=2 (2
-    microbatches of 2 rows/rank) and ga=1 (1 microbatch of 2 rows/rank) target the SAME gradient;
-    the grad_norm equality is the accumulation check (it reflects the summed/normalized gradient).
-
-    SHAPE CONTROL (HU1-GA attribution, 2026-11-27): the control arm deliberately keeps the
-    micro-batch shape (2 rows/rank) fixed. The older ga=1/bs=4 control changed the GEMM shapes
-    (4 rows/rank), which measures cuBLAS/TE reduction-order rounding rather than accumulation:
-    on this host the cross-shape grad_norm diff was 7.05e-3 with the default fp32 path (TF32-class
-    GEMM rounding active despite torch matmul.allow_tf32=False) and still 3.7e-4 with
-    NVIDIA_TF32_OVERRIDE=0 -- both above the 1e-4 band at grad_norm~56, while the SAME-shape
-    ga1-vs-ga2 pair was BIT-IDENTICAL (diff 0.0) in both environments (runs/H-U1
-    ga_megatron_diag_normal.log / ga_megatron_diag_tf32off.log). Accumulation is therefore exact;
-    only a shape-controlled comparison can freeze it at this tolerance.
-
-    8 IDENTICAL rows: enough for both a global batch of 4 (ga=2 -> 2 batches/step) and of 4 (ga=1 ->
-    1 batch/step) to form complete groups under drop_last, and identical content so DP-rank slicing
-    order cannot perturb the equality. Runs mcore-bridge only; max_steps=1 keeps the data window
-    aligned to exactly one step.
+    With identical rows the per-token-mean gradient is independent of how many microbatches a step
+    aggregates; grad_norm equality is the accumulation check. SHAPE CONTROL is load-bearing: the
+    ga=1 arm must keep the same 2 rows/rank -- a larger bs changes the GEMM shapes and measures
+    cuBLAS/TE reduction-order rounding (above the 1e-4 band), not accumulation. 8 identical rows
+    form complete groups under drop_last for both arms; mcore-bridge only, max_steps=1.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -486,12 +437,10 @@ def _run_megatron_sft(bridge_backend: str,
                       torch_dtype: str = 'float32'):
     """Run one Megatron run_sft (DP=2, fp32) and return its loss/grad_norm history.
 
-    per_device_batch/ga are parametrized so a GA>1 run can be compared against a GA=1 run with a
-    proportionally larger batch (same effective samples per optimizer step -> same trajectory).
-    eval_steps>0 (with split_dataset_ratio>0 to carve a val split) exercises the offline Evaluator on
-    the Megatron backend -- its forward_only + calculate_loss(NotImplementedError) fallback path.
-    context_parallel_size>1 spends the world on CP instead of DP (world=2 -> cp=2, dp=1): twinkle
-    splits each sequence across the CP ranks and runs ring attention over the CP group.
+    per_device_batch/ga are parametrized for GA-equivalence comparisons. eval_steps>0 (with
+    split_dataset_ratio>0) exercises the offline Evaluator's forward_only +
+    calculate_loss(NotImplementedError) fallback. context_parallel_size>1 spends the world on CP
+    instead of DP (world=2 -> cp=2, dp=1).
     """
     from modelscope import snapshot_download
 
@@ -507,17 +456,13 @@ def _run_megatron_sft(bridge_backend: str,
 
     model_path = snapshot_download(model_id)
     return run_sft(
-        # fp32 (float32) so the loss is comparable across bridges without a wide bf16 band.
-        # model_type is explicit: the snapshot dir's basename ('master') matches no family and the
-        # architectures reverse lookup is ambiguous (qwen2 vs qwen2_gte) -- a local directory must
-        # name its family, exactly as resolve_model_info's error asks.
+        # fp32 for cross-bridge comparability; model_type explicit: the snapshot dir's basename
+        # matches no family and the architectures reverse lookup is ambiguous (qwen2 vs qwen2_gte).
         ModelConfig(model=model_path, model_type=model_type, torch_dtype=torch_dtype, **(model_overrides or {})),
         TemplateConfig(template=template, max_length=512),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False, split_dataset_ratio=split_dataset_ratio),
-        # per_device_train_batch_size must be >= dp_size (2): twinkle slice_dp splits each driver
-        # batch across the 2 DP ranks, so a batch of 1 would starve a rank. eval batch likewise >=2.
-        # optim is deliberately not set: it is a transformers-only knob (rejected by the _HF_ONLY
-        # guard on the Megatron backend, which always uses Adam).
+        # per_device batch must be >= dp_size (2): slice_dp splits each driver batch across the DP
+        # ranks. optim unset: a transformers-only knob rejected by Megatron's _HF_ONLY guard.
         TrainConfig(
             learning_rate=1e-5,
             lr_scheduler='constant',
@@ -528,10 +473,8 @@ def _run_megatron_sft(bridge_backend: str,
             gradient_accumulation_steps=ga,
             max_steps=max_steps,
             max_grad_norm=1.0),
-        # mode='ray' is explicit: this test relies on the Ray driver scatter (slice_dp splits each
-        # driver batch across the 2 DP ranks -- see the per_device_train_batch_size note above), and
-        # DistributedConfig.mode defaults to 'local', where slice_dp no-ops and the dataloader shards
-        # instead.
+        # mode='ray' explicit: the test relies on the Ray driver scatter (slice_dp); under the
+        # 'local' default slice_dp no-ops and the dataloader shards instead.
         DistributedConfig(
             backend='megatron',
             bridge_backend=bridge_backend,
@@ -546,15 +489,10 @@ def _run_megatron_sft(bridge_backend: str,
 
 @pytest.mark.slow
 def test_run_sft_megatron_evaluate_returns_metrics(tmp_path):
-    """Evaluator.evaluate() must work on the Megatron backend (contract 9): eval goes through
-    forward_only, and Megatron's calculate_loss raises NotImplementedError (pipeline scheduler
-    fuses loss into forward), which evaluate() swallows because the loss is already populated.
-
-    This guards that fallback end-to-end: a run_sft with eval_steps>0 + a val split drives
-    evaluate() during training. If the NotImplementedError weren't caught, evaluate() -- and thus
-    run_sft -- would raise; a green run is the guard. mcore-bridge only (backend-agnostic eval path;
-    the two-bridge equality is gated elsewhere).
-    """
+    """Evaluator.evaluate() must work on the Megatron backend: eval goes through forward_only, and
+    Megatron's calculate_loss raises NotImplementedError (the pipeline scheduler fuses loss into
+    forward), which evaluate() must swallow because the loss is already populated. A run_sft with
+    eval_steps>0 + a val split drives that fallback end to end."""
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
 
@@ -582,12 +520,9 @@ def test_run_sft_megatron_evaluate_returns_metrics(tmp_path):
 def test_run_sft_megatron_context_parallel_end_to_end(tmp_path):
     """Megatron SFT with context parallelism (cp=2) must train end-to-end.
 
-    CP splits every sequence across the CP ranks: twinkle pads the sequence to a multiple of
-    2*cp_size and runs ring attention over the CP group, and the Megatron strategy normalizes the
-    gradient token-count by cp_size so the loss stays per-token. This is the ONLY feature-level guard
-    that the ``context_parallel_size`` knob drives a working CP training run -- config validation
-    (test_fsdp) and the packing pad_cp unit (test_packing) check the plumbing, but nothing else
-    actually trains with cp>1, and no example exercises it. world=2 -> cp=2, dp=1.
+    CP splits every sequence across the CP ranks: twinkle pads to a multiple of 2*cp_size and runs
+    ring attention, and the strategy normalizes the gradient token-count by cp_size so the loss
+    stays per-token. world=2 -> cp=2, dp=1.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -629,12 +564,8 @@ def _write_linear_dataset(path):
 def _linear_sft(tmp_path, name, **kwargs):
     data_path = str(tmp_path / 'linear_sft.jsonl')
     _write_linear_dataset(data_path)
-    # unfused dot-product attention: the fp32 loss-comparability dtype has no fused TE backend
-    # (same workaround the MTP e2e uses); the gdn layers run their own kernels regardless.
-    # CP callers override to bf16 + attn_impl='auto': TE 2.16 has NO fp32 backend under context
-    # parallelism (flash/fused die on the fp32 dtype filter, unfused does not support CP --
-    # get_attention_backend probe), and unfused never supports CP at any dtype; bf16+auto lets
-    # TE pick the fused CP-capable kernel.
+    # fp32 has no fused TE backend (unfused attention); under CP there is NO fp32 backend at all --
+    # CP callers must override to bf16 + attn_impl='auto' so TE picks the fused CP-capable kernel.
     overrides = {'attn_impl': 'unfused', **(kwargs.pop('model_overrides', None) or {})}
     return _run_megatron_sft(
         'mcore-bridge', data_path, str(tmp_path / name),
@@ -647,13 +578,8 @@ def _linear_sft(tmp_path, name, **kwargs):
 def test_run_sft_megatron_linear_attention_cp2_end_to_end(tmp_path):
     """The hybrid linear-attention family (Qwen3.5, gdn + full attention) must train under CP.
 
-    PLAN (case | input | expected | failure it kills):
-      linear_attn_cp2 | Qwen3.5-4B bf16 (TE has no fp32 CP backend), mcore-bridge, world=2 cp=2,
-        2 steps, attn_impl=auto (fused CP kernel)
-        | optimizer steps with finite normalized loss + a weights-bearing checkpoint
-        | the dev-side gdn CP chain (pad_cp to 2*cp, ring attention over the CP group, gdn state
-          split) broken end to end -- mcore-bridge's test_ple_cp_grad pins the bridge kernel, but
-          nothing else trains the whole dev recipe on a linear-attention model with cp>1.
+    bf16 + attn_impl=auto (TE has no fp32 CP backend), world=2 cp=2: exercises the dev-side gdn CP
+    chain (pad_cp to 2*cp, ring attention, gdn state split) end to end.
     """
     history = _linear_sft(tmp_path, 'out_lin_cp', context_parallel_size=2, torch_dtype='bfloat16',
                           model_overrides={'attn_impl': 'auto'})
@@ -670,11 +596,8 @@ def test_run_sft_megatron_linear_attention_cp2_end_to_end(tmp_path):
 def test_run_sft_megatron_linear_attention_pp2_end_to_end(tmp_path):
     """The hybrid family must also train under pipeline parallelism.
 
-    PLAN (case | input | expected | failure it kills):
-      linear_attn_pp2 | Qwen3.5-4B fp32, mcore-bridge, world=2 pp=2, 2 steps
-        | optimizer steps with finite normalized loss + a weights-bearing checkpoint
-        | hybrid layer placement across PP stages wrong (gdn vs full-attention layers split at a
-          stage boundary, MTP-less hybrid schedule) -- a dense-only pp smoke cannot see this.
+    fp32, world=2 pp=2: guards hybrid layer placement across PP stages (gdn vs full-attention
+    layers split at a stage boundary), which a dense-only pp smoke cannot see.
     """
     history = _linear_sft(tmp_path, 'out_lin_pp', pipeline_model_parallel_size=2)
     assert history, 'run_sft (megatron linear-attn pp=2) produced no optimizer steps'
@@ -690,20 +613,11 @@ def test_run_sft_megatron_linear_attention_pp2_end_to_end(tmp_path):
 def test_run_sft_megatron_linear_attention_cp2_vs_dp2_step1_in_band(tmp_path):
     """CP must not change the objective: step-1 loss agrees with plain DP in a bf16 band.
 
-    PLAN (case | input | expected | failure it kills):
-      cp2_vs_dp2_step1 | same first-4-sample batch (shuffle off), bf16 (TE has no fp32 CP
-        backend): cp=2/dp=1 per_device=4 vs cp=1/dp=2 per_device=2, 1 step each, attn_impl=auto
-        | rel diff < 2e-2 on step-1 loss AND rel diff < 1e-1 on step-1 grad_norm (observed
-          bf16 noise: loss 2.3e-3, grad_norm 2.6e-2; a missing /cp_size token-count division
-          doubles the gradient -> grad_norm ~2x, rel ~1, far outside both bands)
-        | CP loss normalization drift (gradient token-count not divided by cp_size, or the
-          cross-rank loss reduction double-counts) -- a finite-loss smoke passes even when the
-          loss is silently scaled, this differential oracle does not. The grad_norm leg is
-          load-bearing: reduce_loss returns a pre-scaling loss clone for reporting, so a
-          grad_count-only bug leaves the reported loss untouched and only the gradient (hence
-          grad_norm) reveals it.
-    Reverse check: drop the /cp_size token-count normalization in the megatron strategy and this
-    case goes red (grad_norm leg) while the two smokes above stay green.
+    Same first-4-sample batch (shuffle off), bf16: cp=2/dp=1 per_device=4 vs cp=1/dp=2
+    per_device=2. Bands: loss rel < 2e-2 AND grad_norm rel < 1e-1. The grad_norm leg is
+    load-bearing: reduce_loss returns a pre-scaling loss clone for reporting, so a missing
+    /cp_size token-count division leaves the reported loss untouched and only the gradient
+    (hence grad_norm) reveals it.
     """
     cp = _linear_sft(tmp_path, 'out_lin_cp_cmp', context_parallel_size=2, per_device_batch=4, max_steps=1,
                      torch_dtype='bfloat16', model_overrides={'attn_impl': 'auto'})
@@ -724,11 +638,7 @@ def test_run_sft_megatron_linear_attention_cp2_vs_dp2_step1_in_band(tmp_path):
 
 
 def _run_torchrun(cmd, *, timeout=1800):
-    """(stdout, stderr) from a bounded torchrun launch -- see ``Runners.launch`` for why it is bounded.
-
-    Kept as a local adapter so the four call sites below keep unpacking a pair; the launch itself lives
-    in ``Runners`` because the capability suite needs the same guarantee.
-    """
+    """(stdout, stderr) from a bounded torchrun launch (see ``Runners.launch``)."""
     proc = Runners.launch(cmd, timeout=timeout)
     return proc.stdout, proc.stderr
 
@@ -736,9 +646,9 @@ def _run_torchrun(cmd, *, timeout=1800):
 def _run_backend_subprocess(backend, data_path, out_dir, result_path, steps, lr):
     """Launch _megatron_sft_runner.py for ONE backend as a fresh torchrun subprocess.
 
-    Each backend runs in its OWN process because a legacy MegatronTrainer and dev-Megatron cannot
-    coexist in one process (the first leaves Megatron/TE global state -- parallel_state, TE backend,
-    RNG -- that NaN-poisons the second). Returns the per-step loss list read back from result_path.
+    A legacy MegatronTrainer and dev-Megatron cannot coexist in one process (the first leaves
+    Megatron/TE global state that NaN-poisons the second). Returns the per-step loss list from
+    result_path.
     """
     import sys
 
@@ -777,30 +687,12 @@ def _run_backend_subprocess(backend, data_path, out_dir, result_path, steps, lr)
 def test_run_sft_megatron_vs_legacy_loss(tmp_path):
     """dev-Megatron SFT must track legacy megatron_sft_main step-for-step (same model/data/hparams).
 
-    dev (run_sft, mode='local') and legacy (megatron_sft_main) both build the same mcore GPTModel
-    and train the same bf16 0.5B at bs=1/ga=1, each in its OWN torchrun subprocess (they cannot share
-    a process -- see _run_backend_subprocess). bf16 is megatron's production dtype, so this compares
-    the path real users run (dev-Megatron's fp32 construction is separately gated by the two-bridge
-    bit test).
-
-    Data: every row is IDENTICAL -- and this is load-bearing. dev and legacy reduce the reported loss
-    across DP DIFFERENTLY: dev is avg-of-avg (each rank self-normalizes loss/count, then op=AVG across
-    DP; megatron.py:527/550); legacy is token-weighted global mean (op=SUM on [sum,count] then divide;
-    trainer.py loss_func). These are equal ONLY when every DP rank has the same token count. With
-    DISTINCT rows the ranks get different-length samples and the two reductions diverge for a pure
-    LOGGING-convention reason (the 63% gap first observed), NOT a construction bug. Identical rows
-    force equal per-rank token counts so the two reductions coincide by construction, leaving a step-1
-    mismatch attributable only to a real construction/normalization difference. (Training gradients
-    match regardless; only the logged scalar's DP reduction differs.)
-
-    Precision policy (bands set from OBSERVED bf16 noise, not guessed):
-      - step-0 loss (no optimizer update yet) must match tightly (rel < 1e-2): pure forward
-        agreement, the load-bearing construction/normalization gate. Observed identical-data rel
-        ~3e-3; 1e-2 sits just above that noise floor and still catches a ~1% drift.
-      - later steps: relative tolerance is meaningless here because identical repeated data overfits
-        to near-zero loss within 3 steps (observed dev [0.20, 0.04, 4e-4]); a ~0.01 absolute bf16 gap
-        then reads as ~20% relative. So later steps assert TRAJECTORY agreement instead: both backends
-        strictly decreasing + small ABSOLUTE per-step gap.
+    Both sides build the same mcore GPTModel (bf16, bs=1/ga=1), each in its OWN torchrun subprocess.
+    IDENTICAL rows are load-bearing: dev logs an avg-of-avg across DP while legacy logs a
+    token-weighted global mean; the two coincide only when every DP rank has the same token count.
+    Precision: step-0 rel < 1e-2 (pure forward agreement); later steps assert strictly decreasing
+    trajectories + a small ABSOLUTE gap, because identical repeated data overfits toward zero loss
+    where a relative tolerance is meaningless.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -837,22 +729,11 @@ def test_run_sft_megatron_vs_legacy_loss(tmp_path):
 def test_megatron_cli_vs_legacy_loss(tmp_path):
     """The dev Megatron CLI must train identically to legacy given the SAME argv.
 
-    Sibling of test_run_sft_megatron_vs_legacy_loss, one layer up: that test drives dev by building
-    Configs directly, so it validates the Megatron training path. This one drives dev through
-    ``swift.dev.cli.megatron.megatron_sft_main`` on legacy's own ``MegatronSftArguments`` parser, so
-    it validates the argv -> Config MAPPING as well -- the renames (lr / train_iters /
-    micro_batch_size / adam_eps / lr_decay_style), the gradient_accumulation_steps derivation from
-    global_batch_size, and the dev-only backend/mode/nproc_per_node the entry point must set itself.
-
-    Why this is the mapping's real gate: a missed rename does not raise, it silently trains at a dev
-    default (e.g. lr falls back to 1e-5), which the fast tests catch only for the fields they name.
-    Here any such fallback shows up as a step-0 loss divergence, because both sides parsed the same
-    flags. The two dev backends stay separable on purpose: if only dev_cli moves, the mapping is at
-    fault; if dev moves too, the Megatron path is.
-
-    Data/precision policy is inherited verbatim from the sibling test -- identical rows to force
-    equal per-DP-rank token counts (dev logs avg-of-avg, legacy token-weighted; they coincide only
-    then), step-0 rel < 1e-2 as the construction gate, later steps by trajectory + absolute gap.
+    Drives dev through ``megatron_sft_main`` on legacy's own argument parser, validating the
+    argv -> Config mapping (renames, GA derivation from global_batch_size, dev-only defaults): a
+    missed rename silently trains at a dev default and shows up as a step-0 loss divergence.
+    Data/precision policy inherited from the sibling test: identical rows, step-0 rel < 1e-2,
+    later steps by trajectory + absolute gap.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -889,9 +770,8 @@ def test_megatron_cli_vs_legacy_loss(tmp_path):
 def _run_dense_backend(backend, out_dir, result_path, steps, *, model=None, dataset=None):
     """Launch _megatron_dense_runner.py for ONE backend (dense.sh-shaped config) via torchrun.
 
-    Separate from _run_backend_subprocess because this runner takes a different flag set and returns
-    an lr trajectory as well; same isolation reason though (legacy and dev-Megatron cannot share a
-    process). Returns (losses, lrs).
+    Different flag set than _run_backend_subprocess and also returns an lr trajectory; same
+    process-isolation reason. Returns (losses, lrs).
     """
     import sys
 
@@ -931,34 +811,11 @@ def test_megatron_dense_cli_vs_legacy_50_steps(tmp_path):
     """dense.sh-shaped 50-step run: lr must match legacy BIT-FOR-BIT, loss within an observed band.
 
     Config mirrors examples/megatron/lora/dense.sh (tp=2 + sequence_parallel, micro=global=16, LoRA,
-    warmup_fraction + cosine + min_lr, recompute full/uniform/1) -- i.e. every argv-mapping branch at
-    once, which is what a minimal bs=1/tp=1 comparison cannot reach. Both sides parse the SAME argv.
-
-    Judgement, split by what is physically achievable (bands from OBSERVED values, never guessed):
-      - lr, all 50 steps: EXACT equality. lr is a closed-form function of the schedule, so it carries
-        no bf16 noise; this is the one bit-level dev-vs-legacy gate. It found two real bugs (warmup
-        budget rounded to an int; min_lr not reaching the optimizer, so cosine decayed past the floor
-        to 0) -- both now also pinned CPU-only in test_megatron_lr_schedule.py.
-      - loss: banded, NOT bit-level, but compared STEP-FOR-STEP across all 50 steps. The band is
-        widest at step 0 and narrows after -- the opposite of drift:
-            step 0     0.5B abs 0.015 (rel 8.0e-3) / 7B abs 0.094 (rel 6.0e-2)
-            steps 1-3  0.5B abs <=0.017          / 7B abs <=0.21 (worst point, step 2)
-            steps 4+   0.5B abs <=0.037          / 7B abs <=0.017
-        Scale-dependent and front-loaded, which is the signature of per-layer bf16 accumulation in
-        the forward, not of a schedule or data-order bug: dataloader_num_workers=0 leaves step 0
-        unchanged and the lr sequences are bit-identical.
-
-        This test previously needed a shift-aware comparison past the first epoch boundary, because
-        dev trained the trailing partial batch while legacy dropped it (500 samples at
-        global_batch_size 16 = 31.25 steps/epoch), putting dev one step behind from step 32 on.
-        That was a real defect, now fixed: builders/dataset.py::_drop_last returns True on the
-        Megatron backend, matching legacy's train sampler
-        (MegatronPretrainingRandomSampler, which has no drop_last knob and discards the remainder
-        unconditionally via last_batch_size/active_total_samples --
-        swift/megatron/trainers/batch_sampler.py:100,114).
-        The fix is confirmed in both directions -- aligned max fell 0.4356 -> 0.0368 while the
-        one-step-shifted comparison went from better-than-aligned (0.001-0.03) to far worse (0.68),
-        i.e. the offset is genuinely gone rather than merely smaller.
+    warmup_fraction + cosine + min_lr, recompute full/uniform/1); both sides parse the SAME argv.
+    lr is a closed-form function of the schedule (no bf16 noise) -> exact equality at all 50 steps.
+    Loss is compared step-for-step with ABSOLUTE bands (front-loaded bf16 forward-accumulation
+    noise, wider at step 0). A shifted-comparison guard ensures a partial-batch step offset
+    (drop_last mismatch) cannot hide inside the bands.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (tp=2 in the dense.sh config)')
@@ -978,9 +835,7 @@ def test_megatron_dense_cli_vs_legacy_50_steps(tmp_path):
     assert not lr_mismatch, (f'lr differs from legacy at {len(lr_mismatch)}/{steps} steps (the schedule mapping is '
                              f'wrong, not a precision issue); first 3: {lr_mismatch[:3]}')
 
-    # --- loss ---
-    # Absolute gaps, not relative: loss dips toward ~0.1 in places, where a numerically tiny gap
-    # reads as a huge percentage.
+    # --- loss: absolute gaps, not relative (loss dips near ~0.1, where a tiny gap reads as huge %) ---
     n = min(len(cli_losses), len(legacy_losses))
     assert all(x == x for x in cli_losses + legacy_losses), \
         f'NaN loss: cli={cli_losses} legacy={legacy_losses}'
@@ -1049,32 +904,14 @@ def _run_resume_phase(phase, out_dir, result_path, *, resume_from=None, steps=3)
 def test_run_sft_megatron_local_save_resume(tmp_path):
     """Megatron mode='local' (torchrun) save + resume closed loop, 3-layer criteria.
 
-    Validates that a mode='local' Megatron checkpoint is not only written but restores correctly.
-    (An earlier "local save fails" report was traced to /tmp disk exhaustion -- each fp32 ckpt with
-    Adam optimizer state is ~7GB, and 4 accumulated ckpts fill a 30GB /tmp; the save code itself is
-    sound. This test guards the restore, which "save didn't crash" does NOT prove: load_state_dict(
-    strict=False) at twinkle megatron.py:1204/1209 silently tolerates missing/misplaced shards.)
-
-    Three layers, each catching a distinct failure mode:
-      1. MAIN (weights bit-exact, load-bearing): phase A trains from seed 0 and saves; phase B inits
-         from a DIFFERENT seed (999), resumes A, trains 0 steps, saves. A complete resume overwrites
-         the seed-999 init entirely, so B's weights must equal A's max|diff|==0. Any non-zero diff
-         means strict=False silently dropped/misplaced a weight shard.
-      2. SECONDARY (optimizer existence): A and B optimizer dist-ckpts must have the same file set
-         (both DP shards + metadata). Catches whole-shard loss/misplacement. NOTE: optimizer momentum
-         ROUND-TRIP NUMERIC accuracy is NOT directly gated here -- a 0-step resume has no cheap direct
-         criterion and the last bits carry known upstream mcore noise (~1.6e-3/step full-param); numeric
-         fidelity is covered end-to-end by layer 3 instead.
-      3. TRAJECTORY (must, not optional): interrupt-resume vs continuous training. cont trains 2N
-         steps straight; resume_cont resumes A (already N steps) and trains N more. Their overlapping
-         steps must match -- the ONLY end-to-end signal that optimizer momentum was restored to the
-         SAVED values (not silently reloaded as zero, which layers 1-2 cannot see). Bands pinned from a
-         SMOOTH-trajectory observation (lr=1e-6 so loss decreases monotonically; a larger lr diverges
-         and makes the diff chaotic/unattributable):
-           - step right after resume (optimizer-most-sensitive): abs diff < 1e-3 (observed 0.0000;
-             a zero/misloaded momentum would offset this step by O(0.1)).
-           - later overlapping steps: abs diff < 1e-2 (observed monotonic accumulation up to 4.9e-3
-             from full-param momentum round-trip; still an order of magnitude below O(0.1)).
+    Guards the RESTORE: load_state_dict(strict=False) silently tolerates missing/misplaced shards.
+      1. weights bit-exact: phase B inits from a DIFFERENT seed (999), resumes A, trains 0 steps --
+         a complete resume overwrites the init entirely, so max|diff| must be 0.
+      2. optimizer dist-ckpt file sets equal (both DP shards + metadata); numeric momentum fidelity
+         is covered by layer 3 instead.
+      3. trajectory: interrupt-resume vs continuous training must overlap-match (the only signal
+         that momentum was restored, not zeroed). lr=1e-6 keeps the trajectory smooth; bands:
+         resume-immediate step abs < 1e-3, later overlapping steps abs < 1e-2.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -1120,23 +957,15 @@ def test_run_sft_megatron_local_save_resume(tmp_path):
         assert diff < limit, (f'resume trajectory step {i} (cont={c:.6f} vs resume_cont={r:.6f}) diff={diff:.3e} '
                               f'>= {limit} -> optimizer momentum not restored to saved values (loaded as zero?)')
 
-    # Release the remaining checkpoints (ckpt-A, ckpt-B, ckpt-resume_cont -- ~7GB each). Unlike the
-    # other Megatron runners, this cleanup cannot live inside the runner: ckpt-A is phase B's and
-    # resume_cont's INPUT, so it must survive until every phase has run. Placed after the assertions
-    # on purpose -- if one fails, the checkpoints are the evidence and are worth keeping. pytest only
-    # retains the last few basetemp dirs, so a failed run's leftovers still get reclaimed eventually.
+    # Cleanup after the assertions: ckpt-A is a later phase's INPUT so it must survive until every
+    # phase has run; on failure the checkpoints are kept as evidence.
     shutil.rmtree(out, ignore_errors=True)
 
 
 def _write_imbalanced_dataset(path):
-    """Two samples differing in BOTH token count and per-token loss -- both differences are needed.
-
-    A token-weighted global mean and an avg-of-avg coincide when every rank holds the same number of
-    tokens (identical rows are used elsewhere in this file precisely to make them coincide), and they
-    coincide again when the per-token losses match. So the two conventions can only be told apart by a
-    short fluent answer against a long implausible one: that separates them by far more than bf16
-    noise, while equal-length or equally-surprising rows would let the broken path pass.
-    """
+    """Two samples differing in BOTH token count and per-token loss -- both differences are needed:
+    a token-weighted global mean and an avg-of-avg coincide when per-rank token counts match OR
+    per-token losses match, so only this combination separates them beyond bf16 noise."""
     rows = [
         {
             'messages': [{
@@ -1165,10 +994,8 @@ def _write_imbalanced_dataset(path):
 def _run_hf_shape(shape, data_path, out_dir, result_prefix):
     """Launch _hf_dp_runner.py for ONE shape; returns one result dict per rank.
 
-    dp2 goes through torchrun (2 ranks, one sample each); single is a plain process, which is how a
-    one-GPU user actually runs it -- WORLD_SIZE unset, so twinkle's default mesh is dp=1 and the
-    reported loss is just sum/tokens over the whole batch. Both use _run_torchrun for its
-    process-group kill, since a hung rank otherwise blocks on inherited pipes forever.
+    dp2 goes through torchrun; single is a plain process (WORLD_SIZE unset -> twinkle default dp=1
+    mesh). Both use _run_torchrun for its process-group kill on timeout.
     """
     import sys
 
@@ -1194,30 +1021,12 @@ def _run_hf_shape(shape, data_path, out_dir, result_prefix):
 def test_run_sft_hf_dp_loss_is_globally_token_weighted(tmp_path):
     """2-GPU transformers SFT must train on (and report) the GLOBAL token-weighted loss.
 
-    This is the multi-GPU counterpart of the single-GPU legacy-vs-dev comparison, and it exists
-    because that comparison cannot see the failure: with device_mesh=None every rank normalises by its
-    OWN token count, so one GPU looks perfect while two GPUs silently optimise a different objective
-    (an avg-of-avg of per-rank means instead of legacy's global_sum_grad / global_num_tokens). dev
-    shipped that way -- run_sft returned before twinkle.initialize on this backend, and remote_class
-    then dropped the mesh -- and no test noticed, because there was no multi-GPU test on this path.
-
-    Reference is the SAME two samples in one process (bs=2), which by construction reports
-    sum_loss/total_tokens -- exactly what legacy computes. A dp2 run that aggregates correctly must
-    land on it; a broken one reports whatever its own rank held, and the deliberately imbalanced rows
-    (see _write_imbalanced_dataset) put that tens of percent away.
-
-    Three assertions, each pinning a different link:
-      - plumbing: mesh present with dp world size 2, dp group built. This is the gradient side --
-        calculate_loss reads _get_dp_fsdp_world_size() straight off the mesh, so a right mesh here IS
-        the right divisor, which no logged scalar can prove on its own.
-      - cross-rank identity: both ranks report one number, i.e. the gather happened.
-      - value: that number equals the single-process token-weighted mean (band from bf16 noise).
-
-    Every number below is measured, including the failing side -- the pre-fix behaviour was replayed
-    on purpose to check this test can see it. Fixed: both ranks 0.7794 against a single-process 0.7764
-    (rel 3.9e-3, pure bf16 grouping noise, so the 2e-2 band has room without going slack). Pre-fix:
-    mesh absent, rank0 reported 2.6482 and rank1 0.7321 -- each its own sample, with rank0 off the
-    global value by 241%. All three assertion groups fire on that, which is the point of having them.
+    With device_mesh=None every rank normalises by its OWN token count (avg-of-avg instead of
+    global_sum_grad / global_num_tokens) -- invisible on one GPU. Reference: the same two samples
+    in one process (bs=2), which reports sum_loss/total_tokens; the deliberately imbalanced rows
+    put a broken aggregation tens of percent away. Three assertions: mesh plumbing (dp world size
+    2, dp group built -- the gradient divisor), cross-rank identity (the gather happened), and
+    value equality with the single-process mean (rel < 2e-2 bf16 band).
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs')
@@ -1309,19 +1118,11 @@ def _run_hf_sp_shape(shape, data_path, out_dir, result_prefix, padding_free, por
 def test_run_sft_hf_sp_matches_single(tmp_path, padding_free):
     """sp=2 transformers SFT must report the SAME loss as a single-process run on the same batch.
 
-    Ulysses SP is a pure re-partition: both SP ranks receive identical samples (the loader slices by
-    data_world_size = world/ulysses) and each computes half of every sequence, then twinkle's
-    gather_loss_tensors reassembles the global token-weighted loss. So the sp2 loss must land on the
-    single-process loss within bf16 band, exactly like the dp2 aggregation test above.
-
-    padding_free=False runs the padded path (default sdpa kernel, portable); padding_free=True runs
-    the variable-length path, which twinkle's SP strategy gates on a flash attention kernel -- that
-    parametrization skips where flash-attn is unavailable.
-
-    Three assertion groups, mirroring the dp2 test:
-      - plumbing: mesh ulysses_size==2, data_world_size==1, sp_strategy constructed after training;
-      - cross-rank identity: both SP ranks report the same loss (the gather replicated it);
-      - value: sp2 loss ~= single-process loss (rel < 2e-2 band, same as dp2).
+    Ulysses SP is a pure re-partition: each rank computes half of every sequence and
+    gather_loss_tensors reassembles the global token-weighted loss. padding_free=True runs the
+    variable-length path, gated on a flash attention kernel (skips where unavailable). Asserts
+    mesh plumbing (ulysses=2, data_world=1, sp_strategy), cross-rank identity, and value equality
+    (rel < 2e-2).
     """
     if _accel_device_count() < 2:
         pytest.skip('needs >=2 accelerators')
@@ -1364,17 +1165,12 @@ def test_run_sft_hf_sp_matches_single(tmp_path, padding_free):
 @pytest.mark.slow
 @pytest.mark.parametrize('padding_free', [False, True])
 def test_run_sft_hf_sp_hybrid_dp(tmp_path, padding_free):
-    """Hybrid layout: torchrun x4 with sp=2 -- world=4, ulysses=2, so data_world_size=2 and the two
-    SP groups train on DIFFERENT data slices (twinkle data_rank = dp_rank // ulysses_size: ranks
-    {0,1} -> data 0, ranks {2,3} -> data 1). Baseline: torchrun x2 with sp=1 (pure DP, world=2) --
-    with shuffle off the sampler hands data_rank d the same rows in both runs, so hybrid rank 2d
-    must report the baseline rank d loss (within bf16 band), and each SP pair must agree exactly.
+    """Hybrid layout: torchrun x4 with sp=2 -- data_world_size=2, the two SP groups train on
+    DIFFERENT data slices (data_rank = rank // ulysses_size). Baseline: torchrun x2 with sp=1.
 
-    Assertion groups:
-      - plumbing: ulysses_size==2, data_world_size==2, data_rank == rank//2, sp_strategy present;
-      - SP-pair identity: rank0==rank1 and rank2==rank3 losses (gather replicated within the group);
-      - value: hybrid rank0 ~= dp2 rank0, hybrid rank2 ~= dp2 rank1 (rel < 2e-2, same band as the
-        sp2-vs-single and dp2 aggregation tests).
+    With shuffle off, hybrid rank 2d must report the baseline rank d loss (rel < 2e-2), each SP
+    pair must agree exactly, and the mesh plumbing (ulysses=2, data_world=2, data_rank==rank//2,
+    sp_strategy) must hold.
     """
     if _accel_device_count() < 4:
         pytest.skip('needs >=4 accelerators for the world=4 / sp=2 hybrid layout')
@@ -1423,13 +1219,11 @@ def test_run_sft_hf_sp_hybrid_dp(tmp_path, padding_free):
 
 @pytest.mark.slow
 def test_run_sft_megatron_mtp_end_to_end(tmp_path):
-    """S13-28: joint MTP training on the megatron backend (mcore-bridge, DP=2, fp32).
+    """Joint MTP training on the megatron backend (mcore-bridge, DP=2, fp32).
 
-    mtp_num_layers=1 builds and trains one MTP head, feeds it on every backward'ed pass, and drains
-    the per-depth mtp_loss into the step record -- the three breaks this feature guards against
-    (heads built but never trained, no error, no mtp_loss) all fail QUIETLY, so the record keys and
-    a finite, non-zero mtp loss are the whole assertion. No enable flag: the depth IS the switch,
-    exactly as SFT has always behaved.
+    mtp_num_layers=1 builds and trains one MTP head and drains the per-depth mtp_loss into the step
+    record; heads built but never trained fail quietly, so the record keys and a finite non-zero
+    mtp loss are the assertion. No enable flag: the depth IS the switch.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
@@ -1438,14 +1232,8 @@ def test_run_sft_megatron_mtp_end_to_end(tmp_path):
     _write_toy_dataset(data_path)
     history = _run_megatron_sft(
         'mcore-bridge', data_path, str(tmp_path / 'out_mtp'),
-        # 'unfused': this box's CUDA-13 driver disables TE's flash/fused kernels outright, and the
-        # builder pins flash as the default kernel -- the run would die inside
-        # dot_product_attention before the first step, unrelated to MTP.
-        # mtp_allow_random_init: Qwen2.5-0.5B ships NO MTP weights, and mcore-bridge 23d95fd
-        # (refactor mtp #237) fail-louds on a full-finetune load with missing MTP keys unless this
-        # documented opt-in is set (legacy megatron_args carries the same knob). Random-init MTP
-        # heads are exactly what this feature test trains -- the assertion is the joint-training
-        # dynamics (finite non-zero mtp_loss), not pretrained head weights.
+        # 'unfused': this box's driver disables TE's flash/fused kernels. mtp_allow_random_init:
+        # the checkpoint ships NO MTP weights and the load fail-louds without this documented opt-in.
         model_overrides={'mtp_num_layers': 1,
                          'mtp_loss_scaling_factor': 0.2, 'mtp_allow_random_init': True,
                          'attn_impl': 'unfused'})
@@ -1461,12 +1249,10 @@ def test_run_sft_megatron_mtp_end_to_end(tmp_path):
 
 @pytest.mark.slow
 def test_run_sft_megatron_pp2_step1_loss_matches_dp1(tmp_path):
-    """S13-29: splitting the world into a PP=2 pipeline must not change the math.
+    """Splitting the world into a PP=2 pipeline must not change the math.
 
-    PP=2 with world=2 means DP=1: each rank holds half the layers and activations travel the
-    pipeline. Same model/data/hparams as the DP=2 run, fp32, so the step-1 loss must agree to
-    reduction-order noise -- a pipeline split that changed the loss would be a layer-boundary or
-    normalization bug, not noise.
+    PP=2 with world=2 means DP=1: each rank holds half the layers. Same model/data/hparams as the
+    DP=2 run, fp32, so the step-1 loss must agree to reduction-order noise.
     """
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')

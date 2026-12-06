@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 SEQUENCE-CLASSIFICATION training at the COMPONENT level -- the code twin of train.sh.
-#
-# A classification head (num_labels=2) on the backbone; problem_type selects the objective
-# (single_label_classification -> cross-entropy; regression -> MSE; multi_label -> BCE) and is
-# REQUIRED, not inferred. task='seq_cls' pools the last valid token's head output inside forward.
-# The loop is the supervised one; head + loss are the only differences from SFT.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/seq_cls/train.py
-# Convergence signal: the classification loss falling (accuracy rises).
-
 import math
 from swift.dev.loss import configure_seq_cls_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -36,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: PASS full-param 16 steps loss 0.0371->0.0173 Δθ≠0 tuner_config=None (2026-11-26, f695138b3)
 
 
 def build_configs() -> dict:

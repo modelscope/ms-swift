@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The infer entry point: a sampling path and a forward-pass path, split inside __call__.
 from __future__ import annotations
 import contextlib
 import copy
@@ -42,15 +41,12 @@ SAMPLER_GROUP = "sampler"
 #: The prompt-row column carrying each driven prompt's row index (it rides the trajectory back).
 _ROW_INDEX = "_infer_row_index"
 
-#: How many top logprobs to request when scoring a generative reranker off generation. The positive
-#: and negative tokens must both land in this window or the score cannot be read; 20 is within the
-#: default ``max_logprobs`` of both vLLM and sglang and comfortably covers the two tokens a trained
-#: reranker puts its mass on.
+#: Top logprobs requested when scoring a generative reranker; both the positive and negative
+#: tokens must land in this window (20 fits vLLM's and sglang's default ``max_logprobs``).
 _GENERATIVE_RERANKER_TOP_LOGPROBS = 20
 
-#: The single refusal for ``--mode remote`` on ``swift infer``. Both the dataset path
-#: (``Inferencer.__call__``) and the interactive REPL gate (``cli.infer._guard_interactive``) raise
-#: this exact text, so the wording cannot drift between the two entry points.
+#: The single refusal for ``--mode remote``; both the dataset path and the interactive REPL gate
+#: raise this exact text, so the wording cannot drift between the two entry points.
 REMOTE_MODE_REFUSAL = (
     '--mode remote does not apply to swift infer: remote generation is an OpenAI call '
     'against a `swift deploy` server (/chat/completions for text, /infer for token ids and '
@@ -60,10 +56,9 @@ REMOTE_MODE_REFUSAL = (
 class Inferencer(Recipe):
     """The infer entry point: a sampling path and a forward-pass path, split inside ``__call__``.
 
-    A causal LM samples a candidate group per prompt, optionally scores it, then emits rows through
-    the ``output_format`` strategy -- so a new storage shape is a new emit function, not a new
-    recipe. A pooling task (``seq_cls`` / ``embedding`` / ``reranker``) or a ``generative_reranker``
-    never samples: one plain forward pass over the same rows, one value per row.
+    A causal LM samples a candidate group per prompt, optionally scores it, then emits rows
+    through the ``output_format`` strategy; pooling tasks and ``generative_reranker`` never
+    sample: one forward pass, one value per row.
     """
 
     def __init__(
@@ -123,8 +118,7 @@ class Inferencer(Recipe):
         from swift.dev.dataset.storage import store_output_complete, store_writer_kind
 
         # transformers>=5.2 pulls kernel repos from the Hub during a kernelized load; route them
-        # through ModelScope (USE_HF=1 keeps the original HF source). Same wiring as legacy's
-        # TransformersEngine.__init__.
+        # through ModelScope (USE_HF=1 keeps the original HF source).
         from swift.dev.patch.transformers_hub_kernels import TransformersHubKernelPatch
 
         apply_patch(None, TransformersHubKernelPatch())
@@ -138,9 +132,8 @@ class Inferencer(Recipe):
             # engine is reached through the server's OpenAI API instead, not through swift infer.
             raise ValueError(REMOTE_MODE_REFUSAL)
 
-        # A pooling task or a generative_reranker never samples: one plain forward pass, one value
-        # per row (see _forward_pass). Split before the sampling-side validation below, which reads
-        # knobs (num_return_sequences, output_format) a forward pass never uses.
+        # A pooling task or generative_reranker never samples: one forward pass, one value per row.
+        # Split before the sampling-side validation, which reads knobs a forward pass never uses.
         task_type = model_config.task_type or "causal_lm"
         if self.backend == "openai" and (is_pooling_task(task_type) or task_type in ("generative_reranker", "decision")):
             raise ValueError(
@@ -154,13 +147,13 @@ class Inferencer(Recipe):
         output_format = infer_config.output_format
         multi_turn_enabled = bool(self.rollout_config and self.rollout_config.max_turns is not None)
         self._validate_sampling(num_return, output_format, multi_turn_enabled)
-        # The model's own generation_config.json is the sampling baseline: fill knobs the caller
-        # left unset from it, so a model's declared temperature/top_k survives (legacy parity).
-        apply_generation_baseline(self.generation_config, model_config.model)
+        # Fill unset knobs from the model's generation_config.json baseline; the OpenAI backend has
+        # no local model (--model is only the served name), so the server keeps its own defaults.
+        local_model = None if self.backend == "openai" else model_config.model
+        apply_generation_baseline(self.generation_config, local_model)
 
-        # Resolve the reward channels BEFORE twinkle init and the sampler build: a channel's model
-        # spec decides whether an RM needs its own GPU DeviceGroup (declared at init) and whether a
-        # generative judge reusing the sampler needs its reward LoRA in the engine's adapter list.
+        # Resolve reward channels BEFORE twinkle init and the sampler build: a model spec decides
+        # an RM's DeviceGroup (declared at init) and a reuse judge's reward LoRA in the engine.
         orm_plan = _resolve_channel(reward_config, "orm", model_config.model, self.backend)
         prm_plan = _resolve_channel(reward_config, "prm", model_config.model, self.backend)
         reuse_adapters = [
@@ -186,7 +179,9 @@ class Inferencer(Recipe):
                 "or use a sampler-reusing generative judge / an http(s) endpoint, which need no "
                 "extra device."
             )
-        _initialize_for_sampling(distributed_config, reward_groups)
+        _initialize_for_sampling(
+            distributed_config, reward_groups, sampler_needs_devices=self.backend not in ("no", "openai"),
+            sampler_gpus_per_worker=self.infer_config.sampler_gpus_per_worker)
 
         rows = load_prompt_only_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio)
         if not rows:
@@ -196,9 +191,8 @@ class Inferencer(Recipe):
             f"num_return_sequences={num_return}, output_format={output_format}"
         )
 
-        # The storage layer owns the writer policy: a 'dpo' or resumed run gets the checkpointed
-        # writer when the format honours it, a plain 'all' run the incremental writer (which also
-        # gathers across DP ranks), a non-incremental format one write at the end.
+        # The storage layer owns the writer policy: a checkpointed writer for 'dpo'/resume when the
+        # format honours it, an incremental writer for plain 'all' runs, else one write at the end.
         writer_kind = store_writer_kind(
             self.output_path, infer_config.store_format, checkpoint=(output_format == "dpo" or infer_config.resume)
         )
@@ -213,9 +207,8 @@ class Inferencer(Recipe):
 
             local_world = max(1, int(Platform.get_world_size()))
             if local_world > 1 and (distributed_config.mode != "ray"):
-                # The checkpoint writer owns one tmp file and one state file and gathers nothing:
-                # under a multi-rank torchrun launch every rank would open the same tmp at its own
-                # offset and corrupt it, so reject the multi-rank local launch up front.
+                # The checkpoint writer owns one tmp/state file and gathers nothing: multi-rank
+                # torchrun would corrupt them, so reject the multi-rank local launch up front.
                 raise ValueError(
                     f"a checkpointed run (output_format={output_format!r}, resume={infer_config.resume}) "
                     f"needs a single driving process, but this launch has {local_world} local ranks, each "
@@ -236,48 +229,46 @@ class Inferencer(Recipe):
 
         template = None
         adapter_path = self.adapters[0] if self.adapters else None
-        if self.backend == "no":
-            sampler = None
-        else:
+        # A reuse judge's reward LoRA must be resident before the first request, so merge it into
+        # the sampling adapters the engine is built with.
+        sampler_adapters = list(self.adapters or [])
+        for reward_adapter in reuse_adapters:
+            if reward_adapter not in sampler_adapters:
+                sampler_adapters.append(reward_adapter)
+        if self.backend == "openai":
+            # No engine/mesh/LoRA/local model: --model is the served name and the server applies its
+            # own chat template; no template is handed downstream, so replies carry no token ids.
+            sampler = build_sampler(
+                model_config,
+                backend="openai",
+                # Passed so the builder's own refusal fires: a local adapter cannot load
+                # into a served model, and dropping the flag here would ignore it silently.
+                adapters=sampler_adapters or None,
+                base_url=infer_config.infer_url,
+                api_key=infer_config.infer_api_key,
+            )
+        elif self.backend != "no":
             _, processor = load_model_processor(model_config)
             template = build_template(self.template_config, processor)
-            # A generative judge reusing this sampler scores through a reward LoRA, which must be
-            # resident before the first request, so merge it into the sampling adapters the engine
-            # is built with.
-            sampler_adapters = list(self.adapters or [])
-            for reward_adapter in reuse_adapters:
-                if reward_adapter not in sampler_adapters:
-                    sampler_adapters.append(reward_adapter)
-            if self.backend == "openai":
-                # No engine, no mesh, no LoRA: the chat-completions client over the served model; the
-                # local template is what re-encodes the replies.
-                sampler = build_sampler(
-                    model_config,
-                    backend="openai",
-                    template=template,
-                    base_url=infer_config.infer_url,
-                    api_key=infer_config.infer_api_key,
-                )
-            else:
-                sampler = build_sampler(
-                    model_config,
-                    backend=self.backend,
-                    engine_args=self.engine_args,
-                    # Under ray the sampler is a remote actor: twinkle's dispatch REQUIRES a
-                    # DeviceMesh (there is no global fallback mesh here), so a dp=1 run must keep
-                    # its real 1-rank mesh instead of collapsing to None. nproc_per_node is
-                    # mandatory under ray (_initialize_for_sampling), so the mesh is always sized.
-                    device_mesh=build_parallel_mesh(
-                        distributed_config,
-                        none_if_single_rank=(distributed_config.mode != "ray"),
-                    ),
-                    template=template,
-                    adapters=sampler_adapters or None,
-                    remote_group=(
-                        SAMPLER_GROUP if distributed_config.mode == "ray" else None
-                    ),
-                    quantize_config=self.quantize_config,
-                )
+            sampler = build_sampler(
+                model_config,
+                backend=self.backend,
+                engine_args=self.engine_args,
+                # Under ray the dispatch REQUIRES a DeviceMesh (no global fallback), so a dp=1 run
+                # keeps its real 1-rank mesh; nproc_per_node is mandatory, so the mesh is always sized.
+                device_mesh=build_parallel_mesh(
+                    distributed_config,
+                    none_if_single_rank=(distributed_config.mode != "ray"),
+                ),
+                template=template,
+                adapters=sampler_adapters or None,
+                remote_group=(
+                    SAMPLER_GROUP if distributed_config.mode == "ray" else None
+                ),
+                quantize_config=self.quantize_config,
+            )
+        else:
+            sampler = None
 
         orm_funcs, prm_funcs, scorer_names = _build_scorers(
             infer_config,
@@ -328,8 +319,8 @@ class Inferencer(Recipe):
             resume=infer_config.resume,
             override=infer_config.override_exist_file,
         )
-        # Throughput/token summary, the dev counterpart of legacy's InferStats: prompts and
-        # generated tokens are counted as groups complete, then reported once at the end.
+        # Throughput/token summary: prompts and generated tokens are counted as groups complete,
+        # then reported once at the end.
         start_time = time.perf_counter()
         emit = {"dpo": _emit_dpo}.get(output_format, _emit_all)
         try:
@@ -367,23 +358,18 @@ class Inferencer(Recipe):
             stats["num_generated_tokens"] = num_generated_tokens
             stats["tokens/s"] = round(num_generated_tokens / runtime, 1) if runtime > 0 else 0.0
         logger.info(f"run_infer stats: {stats}")
-        # A run that answered nothing is a failure, not an empty success. The rollout tolerates a
-        # failed episode (one bad sample must not sink the batch), so a dead sampler used to end
-        # here as zero prompts with EXIT 0 and no result file. Prompts a prior run already wrote (a
-        # resume) are not owed an answer.
+        # A run that answered nothing is a failure, not an empty success; prompts a prior run
+        # already wrote (a resume) are not owed an answer.
         owed = len(rows) - max(0, getattr(writer, "_resume_from", -1))
         if num_prompts == 0 and owed > 0:
             raise RuntimeError(_no_answer_message(owed, stats, drive_state))
-        # ``owed`` counts the dataset's rows, ``num_prompts`` only the rows this rank wrote: under a
-        # multi-rank torchrun launch the loader shards the rows across ranks, so their difference is
-        # "dropped" on a single-rank run only.
+        # ``owed`` counts dataset rows, ``num_prompts`` only rows this rank wrote: their difference
+        # is "dropped" on a single-rank run only (torchrun shards the rows across ranks).
         from twinkle.utils import Platform
 
         if 0 < num_prompts < owed and Platform.get_world_size() == 1:
-            # A PARTIAL shortfall is the same silent degradation as the zero-result case, one prompt
-            # at a time: the run wrote fewer rows than it owed and still exited 0 with nothing said.
-            # Name it, and say how many of the missing rows arrived with an empty answer -- the rest
-            # never reached the writer (a failed episode, or the sampler dropped them).
+            # Partial shortfall: the run wrote fewer rows than it owed; name how many arrived with
+            # an empty answer -- the rest never reached the writer (failed episode / sampler drop).
             missing = owed - num_prompts
             unreached = missing - drive_state.get("empty_answer_groups", 0)
             thinking = drive_state.get("thinking_only_groups", 0)
@@ -459,16 +445,10 @@ class Inferencer(Recipe):
     ) -> Tuple[List[Dict[str, Any]], int, int, Dict[str, int]]:
         """Emit every prompt's candidate group: cached ones first, the rest streamed through a driver.
 
-        The driver (no checkpoint manager: the weights never change) runs each prompt's
-        ``num_return`` episodes and hands the group out as soon as it completes; groups are emitted
-        in DRAW order, so the checkpoint's count equals the prompts consumed and a resume skips
-        exactly the emitted prefix. torchrun drives one shard per rank (gather merges), ray one
-        process. Returns ``(rows, prompts emitted, generated tokens, state)``; ``state`` carries the
-        empty-answer counters the zero-result diagnosis reads (see ``_no_answer_message``).
-
-        Rows are read from ``rows`` by index when they are needed (the cache pass, the loader's draw,
-        the emit), so nothing sized by the dataset is ever held: only the driver's look-ahead groups
-        and the emitted results.
+        Groups are emitted in DRAW order, so the checkpoint's count equals the prompts consumed
+        and a resume skips exactly the emitted prefix. torchrun drives one shard per rank, ray
+        one process. Returns ``(rows, prompts emitted, generated tokens, state)``; ``state``
+        carries the empty-answer counters the zero-result diagnosis reads.
         """
         from swift.dev.builder import build_lazy_dataloader, prompt_row, split_prompt_and_reference
         from swift.dev.builder.streaming import build_streaming_driver
@@ -492,9 +472,8 @@ class Inferencer(Recipe):
             out_rows: List[Dict[str, Any]] = []
             answered = [candidate for candidate in candidates if _decoded(candidate)]
             if index is not None and candidates and not answered:
-                # The group ARRIVED (no episode failed) but every final answer decoded empty.
-                # Remember why, so the zero-result fatal can name the real cause instead of
-                # pointing at 'episode ... skipped' warnings that were never emitted (F6).
+                # The group arrived but every final answer decoded empty; remember why so the
+                # zero-result fatal can name the real cause.
                 state["empty_answer_groups"] += 1
                 if any(_last_assistant_reasoning(candidate) for candidate in candidates):
                     state["thinking_only_groups"] += 1
@@ -514,9 +493,8 @@ class Inferencer(Recipe):
                     multi_turn=multi_turn_enabled,
                 )
                 results.extend(out_rows)
-            # Written even when the group came back empty: under a torchrun gather every rank must
-            # enter the same number of writer calls (one per drawn group), or the all_gather inside
-            # the writer mismatches across ranks and the run hangs.
+            # Written even for empty groups: under torchrun gather every rank must enter the same
+            # number of writer calls, or the all_gather inside the writer mismatches and hangs.
             writer.write(out_rows)
             state["processed"] += 1
             writer.checkpoint(state["processed"])
@@ -542,9 +520,8 @@ class Inferencer(Recipe):
             raise ValueError("sampler='no' requires cache_files to cover every input prompt.")
         from twinkle.data_format import user_data_get
 
-        # The row index rides in the drawn row's packed user_data (prompt_row), so the group that
-        # comes back finds its row again: a cached or already-emitted prompt leaves a gap in the
-        # stream, and the loader shards the rows across the torchrun ranks.
+        # The row index rides in the drawn row's packed user_data, so a returned group finds its
+        # row again across cache gaps and torchrun sharding.
         source, system = rows, getattr(template_config, "system", None)
         dataloader = build_lazy_dataloader(
             pending,  # the dataset is the list of the rows' own indices
@@ -593,14 +570,10 @@ class Inferencer(Recipe):
     def _forward_pass(self, task_type: str) -> List[Dict[str, Any]]:
         """The non-sampling path: one forward pass over the rows, one plain value per row.
 
-        A pooling task routes by backend: vLLM / SGLang have a pooling head, so the model is served
-        through ``sampler.encode``; transformers falls back to ``build_model`` + ``forward_only``.
-        A ``generative_reranker`` is a causal LM -- generation-scored on vLLM/SGLang, the same HF
-        forward on transformers. A ``decision`` (System-1 scoring) model routes by family AND
-        backend: the kev / clef families have native SGLang poolers, so ``sampler=sglang`` scores
-        them on the SGLang sampler's decision pooler; every other decision family (and every other engine
-        backend) takes the transformers forward, honoured as a plain fallback with a log line,
-        not an error. Row assembly is shared, label from the row's ``label`` column.
+        Pooling tasks route by backend: vLLM/SGLang via ``sampler.encode``, transformers via
+        ``build_model`` + ``forward_only``. ``generative_reranker`` is generation-scored on
+        vLLM/SGLang. ``decision`` models use the SGLang decision pooler for the kev/clef families,
+        else the transformers forward. Label comes from the row's ``label`` column.
         """
         from swift.dev.builder import build_template_spec
         from swift.dev.recipe.infer.sglang_decision import is_sglang_decision_template
@@ -694,19 +667,16 @@ class Inferencer(Recipe):
     ) -> Optional[List[float]]:
         """Score one prompt's candidates -> one float each, or None when no channel is configured.
 
-        Shared by the cached and the driven groups so scoring happens once per group and is orthogonal to
-        storage. The ground truth, when scored, is appended so per-group normalisation sees it as
-        the anchor, then trimmed back off -- it is never emitted as a candidate because the model
-        did not produce it.
+        A scored ground truth is appended as the normalisation anchor, then trimmed back off --
+        it is never emitted as a candidate.
         """
         if not self._scorers:
             return None
         columns = {key: value for key, value in row.items() if key != "messages"}
         scored = [{**columns, **candidate} for candidate in candidates]
         if self.infer_config.score_ground_truth and ground_truth:
-            # trajectory['messages'] is the prompt with the reference turn already stripped (see
-            # split_prompt_and_reference), so rebuilding prompt + ground_truth-as-assistant is the
-            # correct single-turn conversation; __call__ rejects this in a multi-turn rollout.
+            # trajectory['messages'] already has the reference turn stripped, so prompt +
+            # ground_truth-as-assistant is the correct single-turn conversation (multi-turn refused).
             scored.append(
                 {
                     **columns,
@@ -722,10 +692,8 @@ class Inferencer(Recipe):
     def _combined(self, matrix: List[List[Optional[float]]]) -> List[float]:
         """The matrix's two channel blocks -> one score per candidate (weight, normalise, sum).
 
-        The ORM block is scaled by ``orm_channel_weight`` (legacy's ``prm + orm * 10`` is
-        reproducible by setting it to 10, and the default 1.0 is an honest sum), the PRM block at
-        1.0; ``normalize_rewards`` min-maxes each channel BEFORE the sum so the channel with the
-        larger raw range cannot dominate regardless of the weights.
+        The ORM block is scaled by ``orm_channel_weight``, the PRM block at 1.0;
+        ``normalize_rewards`` min-maxes each channel BEFORE the sum so raw range cannot dominate.
         """
         scores = [0.0] * len(matrix)
         total = len(self._scorers)
@@ -739,12 +707,8 @@ class Inferencer(Recipe):
             if start == end:
                 continue
             channel = [[row[index] for index in range(start, end)] for row in matrix]
-            # Skipping an occasional unparseable verdict is right; skipping a scorer that produced
-            # nothing at all is not -- the sum would silently report the OTHER scorers' score as if
-            # the configured scorer had contributed, which is indistinguishable from it scoring 0.
-            # Check EACH scorer column, not the channel as a whole: with --prm a,b a dead `a` beside a
-            # live `b` must still raise (naming `a`), not let `b`'s values mask `a`'s silence. A column
-            # is dead only when EVERY candidate is None/NaN, so one unparseable row stays a skip.
+            # Check EACH scorer column: a column dead for every candidate (all None/NaN) must raise
+            # naming it; one unparseable row stays a skip.
             for offset in range(end - start):
                 if all(row[offset] is None or row[offset] != row[offset] for row in channel):
                     scorer = self._scorers[start + offset]
@@ -803,10 +767,8 @@ def _reward_device_groups(
 ) -> List[Tuple[str, int, int]]:
     """(name, world_size, gpus_per_worker) for each GPU-resident reward channel, 'orm' then 'prm'.
 
-    A channel needs a group only when its reward model keeps weights resident (a scalar RM or an
-    independent generative judge); a sampler-reusing judge and an API judge need none. The group's
-    width and per-worker GPU count come from the model's OWN parallel_spec (the mesh's tp dim is
-    real here, not dead info); with no spec it is the sampler's width, one GPU per rank.
+    Only channels keeping weights resident need a group; width/GPUs come from the model's own
+    parallel_spec, else the sampler's width with one GPU per rank.
     """
     from twinkle import DeviceMesh
 
@@ -829,15 +791,14 @@ def _reward_device_groups(
 
 
 def _initialize_for_sampling(
-    distributed_config: "DistributedConfig", reward_groups: List[Tuple[str, int, int]]
+    distributed_config: "DistributedConfig", reward_groups: List[Tuple[str, int, int]], *,
+    sampler_needs_devices: bool = True, sampler_gpus_per_worker: int = 1
 ) -> None:
     """Initialize twinkle, giving the sampler -- and each GPU-resident reward model -- its own group.
 
-    A scalar RM and an independent generative judge keep their weights on GPU, so under mode='ray'
-    each is placed in its own disjoint DeviceGroup rather than sharing the sampler's cards;
-    ``build_model`` / ``build_sampler`` target the group by the same name via ``remote_group``.
-    Local mode has no groups to declare (the caller forbids a GPU-resident reward there), so it
-    initializes plainly.
+    Under mode='ray' each GPU-resident reward is placed in its own disjoint DeviceGroup, targeted
+    by name via ``remote_group``; local mode declares no groups. ``sampler_needs_devices=False``
+    ('openai'/'no') occupies no card, so no sampler group is declared.
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -849,12 +810,22 @@ def _initialize_for_sampling(
         # caller has already refused any GPU-resident reward channel that would need a group.
         twinkle.initialize(mode="local")
         return
-    # The group's width is nproc_per_node, else every visible device -- the same rule process_configs
-    # applies to a ray run, so a programmatic run_infer with the Config default needs no extra knob.
-    sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
-    distributed_config.nproc_per_node = sampler_ranks
-    groups: List[Tuple[str, List[int], int]] = [(SAMPLER_GROUP, list(range(sampler_ranks)), 1)]
-    start = sampler_ranks
+    groups: List[Tuple[str, List[int], int]] = []
+    start = 0
+    if sampler_needs_devices:
+        # The group's width is nproc_per_node, else every visible device -- the same rule
+        # process_configs applies to a ray run.
+        sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
+        gpus_per_worker = max(1, sampler_gpus_per_worker)
+        if sampler_ranks % gpus_per_worker != 0:
+            raise ValueError(
+                f"sampler_gpus_per_worker={gpus_per_worker} must divide the sampler's "
+                f"{sampler_ranks} cards evenly (each worker shards across that many cards).")
+        # The sampler mesh carries one rank per WORKER (cards // gpus_per_worker): gpus_per_worker>1
+        # lets device_map='auto' split a large model across cards instead of offloading to meta.
+        distributed_config.nproc_per_node = sampler_ranks // gpus_per_worker
+        groups.append((SAMPLER_GROUP, list(range(sampler_ranks)), gpus_per_worker))
+        start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:
         groups.append((name, list(range(start, start + world_size)), gpus_per_worker))
         start += world_size
@@ -885,14 +856,8 @@ def _build_scorers(
 ) -> Tuple[List[Any], List[Any], List[str]]:
     """Build both channels' scorers from their resolved plans -> ``(orm_funcs, prm_funcs, names)``.
 
-    ``names`` is the per-column display name in matrix order (rule name, or the model spec's
-    ``display_name``). The refusal in ``_combined`` needs it: every rule scorer is a
-    ``FunctionWorker``, so a class-name fallback cannot say WHICH of ``--orm a,b`` died.
-
-    Each channel's rules become reward callables and its (at most one) model spec becomes its
-    scorer -- a scalar seq_cls RM scored by forward, a generative judge (reusing the sampler or
-    owning its own engine), or an API judge -- through the shared single-spec builder. A generative
-    judge that reuses the sampler is why this runs AFTER the sampler is built.
+    ``names`` is the per-column display name in matrix order; ``_combined``'s refusal needs it to
+    name WHICH scorer died. Runs after the sampler is built so a generative judge can reuse it.
     """
     from twinkle.reward import FunctionWorker
 
@@ -944,9 +909,8 @@ def _build_scorers(
 def _min_max(scores: List[float]) -> List[float]:
     """Min-max the group into [0, 1]; a degenerate group collapses to a constant, nan passes through.
 
-    A judge/API that returned nothing numeric scores nan and must not poison the group's min/max:
-    normalise over the real scores and pass nan through untouched so the caller still sees it as
-    "unscored" (and can drop or null it).
+    Normalise over the real scores only, so an unscored (nan) candidate neither poisons the
+    min/max nor loses its "unscored" marker.
     """
     if not scores:
         return list(scores)
@@ -970,9 +934,7 @@ def _decoded(candidate: Dict[str, Any]) -> str:
 def _last_assistant_reasoning(candidate: Dict[str, Any]) -> str:
     """The candidate's last assistant turn's reasoning (thinking) text, '' when absent.
 
-    The rollout's decode splits an assistant turn into ``reasoning_content`` + ``content``; a
-    generation that stopped inside an open think block leaves non-empty reasoning and an empty
-    answer — the signature of a thinking-first template whose whole token budget went to reasoning.
+    Non-empty reasoning with an empty answer marks a token budget spent inside an open think block.
     """
     for message in reversed(candidate.get("messages") or []):
         if isinstance(message, dict) and message.get("role") == "assistant":
@@ -982,14 +944,10 @@ def _last_assistant_reasoning(candidate: Dict[str, Any]) -> str:
 
 
 def _no_answer_message(owed: int, stats: Dict[str, Any], state: Dict[str, Any]) -> str:
-    """The zero-result fatal's text, branched on what actually happened (F6).
+    """The zero-result fatal's text, branched on what actually happened.
 
-    The old single text always blamed the sampler and pointed at 'episode ... skipped' warnings.
-    When every episode COMPLETED but the answer decoded empty (a thinking-first template can spend
-    the entire ``max_new_tokens`` budget inside an open think block), no episode failed and no such
-    warning exists: that text sent users debugging a healthy sampler. The budget is never raised
-    silently — the run still fails; only the diagnosis changes. The shared prefix is kept verbatim
-    so the count-naming contract (tests/v5/infer/test_zero_result_criterion.py) holds in every branch.
+    The shared prefix must keep naming the owed count verbatim in every branch
+    (tests/v5/infer/test_zero_result_criterion.py).
     """
     base = f"run_infer produced no result: none of the {owed} prompt(s) it owed an answer to was answered."
     thinking_groups = state.get("thinking_only_groups", 0)
@@ -1047,8 +1005,8 @@ def _emit_all(
         # only the first, so store every candidate's full trajectory rather than losing all but one.
         out["all_messages"] = [_candidate_messages(candidate) for candidate in candidates]
     if candidates[0].get("rollout_logps"):
-        # Present for a generated candidate (a cached one has none); mirrors legacy's per-row
-        # ``logprobs`` for the response this row keeps.
+        # Present for a generated candidate (a cached one has none); logprobs for the response
+        # this row keeps.
         out["logprobs"] = list(candidates[0]["rollout_logps"])
     if ground_truth is not None:
         out["labels"] = ground_truth
@@ -1081,8 +1039,7 @@ def _emit_dpo(
         return [_dpo_row(row, trajectory, positive, None, ground_truth, multi_turn=multi_turn) for positive in candidates]
 
     threshold = infer_config.reward_threshold
-    # An unscored candidate (nan, from a judge that returned nothing numeric) can be neither a
-    # positive nor the rejected response, and nan in reward_score breaks JSON serialisation --
+    # An unscored (nan) candidate can be neither positive nor rejected, and nan breaks JSON;
     # ``scorable`` is the nan-free pool the ranking works on.
     scorable = [i for i in range(len(candidates)) if scores[i] == scores[i]]
     if not scorable:
@@ -1172,9 +1129,7 @@ def _dpo_row(
 def _plan_rows(rows: List[Dict[str, Any]], infer_config: "InferConfig") -> List[Dict[str, Any]]:
     """The rows this run will process: ``max_batches`` truncates, a batch below one is fatal.
 
-    Both properties are easy to break silently -- a coerced batch size of zero would make the
-    generate loop plan no batches at all, and rounding the row count down to whole batches would
-    drop the trailing partial batch, i.e. silently skip data the user asked to run.
+    The trailing partial batch is kept -- rounding down would silently skip data.
     """
     if infer_config.batch_size < 1:
         raise ValueError(f"InferConfig.batch_size must be >= 1, got {infer_config.batch_size}.")
@@ -1185,13 +1140,10 @@ def _plan_rows(rows: List[Dict[str, Any]], infer_config: "InferConfig") -> List[
 
 
 def _prompt_batch_size(batch_size: Optional[int]) -> int:
-    """The prompt-source batch size for the per-sample driver, widened to the launch's dp width.
+    """The prompt-source batch size, widened to the launch's dp width.
 
-    The driver flattens the loader's batches straight back to rows, so the size is only the reader's
-    fetch granularity -- but the twinkle loader splits every global batch across the dp ranks and
-    asserts ``batch_size >= dp_width`` with divisibility, while ``infer_config.batch_size`` is the
-    generate-batch size (default 1) and can be smaller than a multi-rank torchrun launch's world
-    size. Round up to a multiple of the width; at width 1 the value passes through unchanged.
+    The twinkle loader asserts ``batch_size >= dp_width`` with divisibility, while
+    ``infer_config.batch_size`` can be smaller; round up to a multiple of the width.
     """
     from twinkle.utils import Platform
 
@@ -1205,10 +1157,8 @@ def _prompt_batch_size(batch_size: Optional[int]) -> int:
 def compute_metric(results: List[Dict[str, Any]], metric: Literal["acc", "rouge"]) -> Dict[str, float]:
     """Score the first completion of each row against its reference answer.
 
-    ``acc`` is exact string equality, what legacy's ``--metric acc`` measured -- NOT the token-level
-    ``twinkle.metric.Accuracy`` (logits vs label ids), which reports a much higher number. Only the
-    first completion is scored: with ``num_samples > 1`` best-of-n is pass@n, a different measure.
-    Rows without a reference are skipped, not counted as wrong.
+    ``acc`` is exact string equality, NOT the token-level ``twinkle.metric.Accuracy``. Only the
+    first completion is scored; rows without a reference are skipped, not counted as wrong.
     """
     from twinkle.metric import ExactMatch, RougeBleu
 
@@ -1223,20 +1173,11 @@ def compute_metric(results: List[Dict[str, Any]], metric: Literal["acc", "rouge"
 
 
 class _CandidateCache:
-    """Candidates from earlier runs, keyed by prompt, i.e. legacy's ``cache_files``.
+    """Candidates from earlier runs, keyed by prompt (``cache_files``).
 
-    Keyed on the prompt's messages rather than on row order, because the cache files come from
-    other runs whose dataset order and slicing need not match this one's. A prompt is only served
-    from cache when it has at least as many candidates as this run asks for -- fewer would silently
-    shrink the group that the reward ranking then works on.
-
-    Media rows are keyed media-sensitively on BOTH sides (``_prompt_key(messages, media_row)``):
-    a completion about image A must never serve a prompt asking about image B. The fingerprint is
-    content-based, so a cached entry whose media was re-loaded into another form (bytes vs
-    ``{bytes,path}`` vs path) still hits when the content matches; media that can no longer be read
-    digests differently and the prompt is simply regenerated -- the cache is an optimisation, and
-    media tensors are re-encoded at train time anyway. Text-only keys are unchanged (md5(messages)),
-    so caches written by older runs keep hitting for text-only corpora.
+    Keyed on the prompt's messages rather than row order; a prompt is served from cache only when
+    it has at least the requested number of candidates. Media rows are keyed media-sensitively on
+    both sides via content digests; text-only keys stay md5(messages), so old caches keep hitting.
     """
 
     def __init__(self, cache_files: List[str]):
@@ -1252,9 +1193,8 @@ class _CandidateCache:
             logger.info(f"run_infer: cache covers {len(self.by_prompt)} prompts from {len(cache_files)} file(s)")
 
     def _load(self, path: str) -> None:
-        # Any run output is a store the storage layer reads back -- a jsonl dump (row-wise
-        # tolerant of a crashed producer's truncated tail), an arrow store directory, or another
-        # registered format -- so one run's output serves as another run's cache verbatim.
+        # Any run output is a store the storage layer reads back (jsonl, arrow directory, or another
+        # registered format), so one run's output serves as another run's cache verbatim.
         from swift.dev.dataset.storage import STORAGE_MAPPING, detect_storage_format
 
         storage_format = detect_storage_format(path)
@@ -1268,9 +1208,8 @@ class _CandidateCache:
         try:
             rows = STORAGE_MAPPING[storage_format]().iter_rows(path)
         except Exception as e:
-            # A cache is an optimisation, not a dependency: an unreadable entry (a foreign or
-            # broken file) is skipped with the reason stated, like a missing one -- the run just
-            # pays for the generation itself.
+            # A cache is an optimisation, not a dependency: an unreadable entry is skipped with the
+            # reason stated, and the run pays for the generation itself.
             logger.warning(f"cache_files entry {path} could not be read as {storage_format!r} ({e}); ignoring it.")
             return
         for entry in rows:
@@ -1291,16 +1230,14 @@ class _CandidateCache:
     def lookup(self, trajectory: Dict[str, Any], wanted: int, *, multi_turn: bool = False) -> Optional[List[Any]]:
         if not self.by_prompt:
             return None
-        # The trajectory carries the row's media columns (to_trajectory copies them), so the lookup
-        # key is media-sensitive exactly like the stored side; text-only trajectories reduce to the
-        # historical md5(messages) and keep hitting old caches.
+        # The trajectory carries the row's media columns, so the lookup key is media-sensitive
+        # exactly like the stored side; text-only keys reduce to md5(messages).
         cached = self.by_prompt.get(_prompt_key(trajectory["messages"], trajectory))
         if cached is None:
             return None
         if not multi_turn:
-            # A multi-turn-stored entry still serves as a plain completion, but the row must carry
-            # THIS run's single-turn view -- the current prompt plus that completion, never the
-            # stored tool-call trajectory.
+            # A multi-turn-stored entry serves as a plain completion, but the row must carry THIS
+            # run's single-turn view: current prompt + completion, never the stored tool trajectory.
             prompt_messages = copy.deepcopy(trajectory["messages"])
             cached = [
                 {"messages": prompt_messages + [{"role": "assistant", "content": _decoded(sample)}]}
@@ -1314,11 +1251,8 @@ class _CandidateCache:
 def _media_content_digest(value: Any) -> bytes:
     """A 16-byte content digest of one media value, stable across runs and reload formats.
 
-    Media rides a row as raw bytes, an HF ``{'bytes': ..., 'path': ...}`` dict, a PIL image, a
-    filesystem path / URL string, or a list of any of these. The CONTENT is the identity: the same
-    image re-loaded as ``{bytes,path}`` or re-opened as another PIL instance must digest identically,
-    while a transient path or an object id must not enter the digest. List order is kept because it
-    maps to the prompt's placeholder order.
+    The CONTENT is the identity: the same image re-loaded in another form must digest identically;
+    transient paths or object ids must not enter the digest. List order is kept (placeholder order).
     """
     if value is None:
         return hashlib.md5(b"none").digest()
@@ -1367,11 +1301,8 @@ def _file_content_digest(path: str, mtime_ns: int, size: int) -> bytes:
 def _media_fingerprint(row: Optional[Dict[str, Any]]) -> str:
     """md5 over the row's media content, or ``''`` when the row carries no media.
 
-    The empty string is load-bearing: it keeps a text-only row's key byte-identical to the
-    historical md5(messages), so resume byte-offsets, group ids and candidate-cache hits for
-    text-only corpora do not move. Columns are the canonical media inputs plus ``objects`` (the
-    grounding column the template renders into the prompt), each tagged by name so the same bytes
-    under a different column is a different prompt.
+    The empty string is load-bearing: it keeps a text-only row's key byte-identical to
+    md5(messages). Columns are the canonical media inputs plus ``objects``, each tagged by name.
     """
     if not row:
         return ""
@@ -1389,12 +1320,9 @@ def _media_fingerprint(row: Optional[Dict[str, Any]]) -> str:
 def _prompt_key(messages: List[Dict[str, Any]], row: Optional[Dict[str, Any]] = None) -> str:
     """The group key of a prompt: md5(messages), made media-sensitive when media is present.
 
-    Messages alone do not identify a multimodal prompt: two rows can ask the same question about
-    different images, and hashing only messages gave them ONE id -- so everything keyed per group
-    collided (the rollout-token sidecars that motivated the fix overwrote each other). When the row
-    carries media, a content fingerprint of its media columns is folded into the key; a text-only
-    row keeps the historical md5(messages) exactly. ``row`` may be the dataset row, an output row, or
-    the trajectory -- any mapping carrying the media columns.
+    Messages alone do not identify a multimodal prompt; a content fingerprint of the row's media
+    columns is folded into the key. Text-only rows keep md5(messages) exactly. ``row`` may be any
+    mapping carrying the media columns.
     """
     key = hashlib.md5(json.dumps(messages, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
     fingerprint = _media_fingerprint(row)
@@ -1417,10 +1345,8 @@ def _is_too_easy(n_passing: int, n_candidates: int, easy_query_threshold: Option
 def _initialize_for_forward(distributed_config: "DistributedConfig") -> None:
     """Initialize twinkle for a forward-pass run: the 'model' DeviceGroup under ray, local otherwise.
 
-    Both forward paths reach the model through twinkle -- ``build_sampler`` for the vLLM/SGLang
-    pooling head and ``build_model`` for the transformers forward -- and ray placement targets the
-    DeviceGroup named 'model' (``build_model``'s ``remote_group`` default), so the group has to
-    exist before either is built; a local (torchrun) run has no group to declare.
+    Ray placement targets the DeviceGroup named 'model', so it must exist before either forward
+    path builds; a local (torchrun) run has no group to declare.
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -1453,9 +1379,7 @@ def _forward_rows(
 ) -> List[Dict[str, Any]]:
     """Initialize twinkle for a forward pass, then load the prompt rows it runs over.
 
-    Shared by the pooling and generative-reranker forwards: they differ in the forward they run,
-    not in the bootstrap or the input; the rows load AFTER the init so a ray-placed model resolves
-    its DeviceGroup.
+    The rows load AFTER the init so a ray-placed model resolves its DeviceGroup.
     """
     from swift.dev.builder import load_prompt_only_rows
 
@@ -1476,11 +1400,8 @@ def _finalize_forward_results(
 ) -> List[Dict[str, Any]]:
     """Assemble, write and score the one-value-per-row output of a forward-pass path.
 
-    Shared by the two forward task families :meth:`Inferencer._forward_pass` dispatches -- a
-    pooling task and a ``generative_reranker``: both produce exactly one plain value per row (a
-    vector, class logits, or a relevance score), so the row shape is the same. The label comes from
-    the row's own ``label`` column rather than a trailing assistant turn, because there is no
-    completion to strip.
+    The label comes from the row's own ``label`` column rather than a trailing assistant turn --
+    there is no completion to strip.
     """
     from swift.dev.dataset.storage import STORAGE_MAPPING
 
@@ -1527,9 +1448,8 @@ def _forward_sampler(
 ):
     """Build a vLLM/SGLang sampler for a forward-pass path, and shut it down afterwards.
 
-    Shared by the pooling (``encode``) and generative-reranker (``sample``) sampler paths: they
-    differ only in the call they make, while the model/template/mesh build, the single-adapter
-    selection and the teardown are identical. Yields ``(sampler, processor, adapter_path)``.
+    Yields ``(sampler, processor, adapter_path)``; shared by the pooling (``encode``) and
+    generative-reranker (``sample``) sampler paths.
     """
     from swift.dev.builder import build_parallel_mesh, build_sampler, build_template, load_model_processor
 
@@ -1578,11 +1498,8 @@ def _decision_via_sampler(
 ) -> List[Any]:
     """Score the decision rows on the SGLang sampler's decision pooler, one prediction list per row.
 
-    The sampler the pooling path builds (``build_sampler``, so its ray placement too) encodes each
-    record, has the engine score its options and reports the per-question logits back; rows go in
-    chunks of ``max_batch_size`` so a large dataset never holds every encoded record at once. One
-    engine serves a decision checkpoint on one GPU; wider runs add data-parallel replicas. The engine
-    scores the checkpoint weights it loaded, so an adapter is refused rather than silently ignored.
+    Rows go in chunks of ``max_batch_size``; the engine scores the checkpoint weights it loaded,
+    so an adapter is refused rather than silently ignored.
     """
     from swift.dev.builder import to_trajectory
     from swift.dev.recipe.infer.sglang_decision import row_predictions, validate_sglang_decision_checkpoint
@@ -1634,9 +1551,8 @@ def _pooling_via_sampler(
     with _forward_sampler(
         model_config, template_config, distributed_config, adapters, quantize_config, backend, engine_args, shutdown
     ) as (sampler, _processor, adapter_path):
-        # A cross-encoder reranker's raw score is a logit; ``use_activation`` has twinkle sigmoid
-        # it into [0, 1] relevance (legacy reranker_use_activation), riding in as a PoolingParams
-        # override -- the channel to_pooling_params documents for such post-processing knobs.
+        # A cross-encoder's raw score is a logit; ``use_activation`` sigmoids it into [0, 1]
+        # relevance, riding in as a PoolingParams override.
         overrides = {"use_activation": reranker_use_activation} if model_config.task_type == "reranker" else {}
         pooling_params = to_pooling_params(model_config.task_type, **overrides)
         kwargs: Dict[str, Any] = {}
@@ -1661,31 +1577,30 @@ def _forward_via_transformers(
 ) -> List[Any]:
     """Run one HF ``forward_only`` pass (transformers backend), one plain value per row.
 
-    Serves both the pooling tasks (seq_cls / embedding / reranker) and the transformers
-    ``generative_reranker`` path, which reads its yes/no logit difference out of the raw logits
-    returned here. Requests are chunked by ``max_batch_size`` and each chunk's trajectories are built
-    on the spot, so a large dataset does not materialise every input and every output tensor at once.
-    twinkle's ``forward_only`` slices every request over the model's data-parallel ranks itself.
+    Serves the pooling tasks and the ``generative_reranker`` yes/no logit-difference path.
+    Requests are chunked by ``max_batch_size``; twinkle slices each request over the model's
+    data-parallel ranks itself.
     """
     from swift.dev.builder import build_model, build_template, load_model_processor, to_trajectory
 
     task_type = model_config.task_type
     _, processor = load_model_processor(model_config)
     template = build_template(template_config, processor)
-    # build_template leaves 'train' mode (its default caller is the dataset path), whose pair
-    # encoders read contrastive-only ``positive_messages`` / ``negative_messages`` columns; the
+    # build_template leaves 'train' mode, whose pair encoders read contrastive-only columns; the
     # inference mode below takes the anchor-only branch a forward pass wants.
     template.set_mode("transformers")
     model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
-        # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
-        # adapter is loaded here rather than built -- apply_tuner would create a fresh, untrained one.
+        # A trained adapter is loaded from its checkpoint directory rather than built fresh; one that
+        # carries its readout head beside it is restored through the attached-head channel.
+        from swift.dev.builder.adapter import add_trained_adapter
+
         for index, adapter in enumerate(adapters):
-            model.add_adapter_to_model(f"adapter_{index}" if index else "default", adapter)
+            add_trained_adapter(model, adapter, f"adapter_{index}" if index else "default", task_type=task_type,
+                                model_config=model_config)
 
     # forward_only resolves a generative_reranker's yes/no token ids off the model's template, so
-    # it must be attached even with inputs pre-encoded -- else the transformers reranker path trips
-    # twinkle's "call set_template before forwarding".
+    # it must be attached even with inputs pre-encoded.
     model.set_template(template)
 
     batch_size = max_batch_size or len(rows) or 1
@@ -1697,9 +1612,8 @@ def _forward_via_transformers(
         outputs = model.forward_only(inputs=encoded, task=task_type, return_logits=True)
         per_row.extend(_per_row_outputs(outputs, len(chunk)))
     if reranker_use_activation and task_type in ("reranker", "generative_reranker"):
-        # forward_only returns the raw relevance logit (a cross-encoder score, or a generative
-        # reranker's yes/no logit difference); sigmoid maps it to [0, 1], matching legacy's
-        # activation and the vLLM/SGLang paths. seq_cls / embedding are left untouched.
+        # Sigmoid the raw relevance logit into [0, 1], matching the vLLM/SGLang paths;
+        # seq_cls / embedding are left untouched.
         per_row = [
             [_sigmoid(value) for value in row] if isinstance(row, (list, tuple)) else _sigmoid(row) for row in per_row
         ]
@@ -1717,18 +1631,10 @@ def _decision_via_transformers(
 ) -> List[Any]:
     """Run the decision (System-1 scoring) forward, one per-record prediction list per row.
 
-    Differs from :func:`_forward_via_transformers` in three deliberate ways:
-
-    * rows encode from their RAW columns (``messages`` + ``kinds`` / ``questions`` / ``options`` /
-      ``target_probs``), not ``to_trajectory`` dicts -- the decision templates read the decision
-      columns, and ``to_trajectory`` drops them;
-    * the template/task pair is built with ``task_type='decision'`` and the DEV InputProcessor is
-      installed (``set_processor`` + ``processor_kwargs``): the decision batch flatten
-      (``pop_media -> collate_media -> finalize_batch``) lives in the template's media hooks, which
-      the default twinkle processor never runs;
-    * each chunk's ``ScoringOutput`` decodes through ``template.decode_decision`` -- per record,
-      ``[{'index': argmax option, 'probs': masked softmax over real options}]`` -- rather than the
-      one-tensor-per-row unpacking of the pooling heads.
+    Differs from :func:`_forward_via_transformers`: rows encode from their RAW columns (decision
+    templates read ``kinds``/``questions``/``options``/``target_probs``, which ``to_trajectory``
+    drops); the DEV InputProcessor is installed so the template's media hooks run; outputs decode
+    through ``template.decode_decision`` into per-record ``{'index', 'probs'}``.
     """
     from swift.dev.builder import build_model, build_template, load_model_processor
     from swift.dev.processor import InputProcessor, fp8_seq_align_option, processor_kwargs
@@ -1741,10 +1647,13 @@ def _decision_via_transformers(
     template.set_mode("transformers")
     model = build_model(model_config, distributed_config, quantize_config=quantize_config)
     if adapters:
-        # add_adapter_to_model takes a checkpoint directory as well as a PeftConfig, so a trained
-        # adapter (LoRA + its sidecar scoring_head) is loaded here rather than built.
+        # A trained adapter is loaded from its checkpoint directory rather than built fresh; one that
+        # carries its readout head beside it is restored through the attached-head channel.
+        from swift.dev.builder.adapter import add_trained_adapter
+
         for index, adapter in enumerate(adapters):
-            model.add_adapter_to_model(f"adapter_{index}" if index else "default", adapter)
+            add_trained_adapter(model, adapter, f"adapter_{index}" if index else "default", task_type="decision",
+                                model_config=model_config)
     model.set_processor(
         InputProcessor, seq_align_to=fp8_seq_align_option(model_config, distributed_config), **processor_kwargs(template))
     model.set_template(template)
@@ -1754,10 +1663,8 @@ def _decision_via_transformers(
     for start in range(0, len(rows), batch_size):
         batch = _rows_slice(rows, start, batch_size)
         encoded = [template.encode(row) for row in batch]
-        # Decision scoring is a loss-free readout: the transformers forward_only never calls the
-        # loss, and the megatron forward_only must likewise skip it (compute_loss=False). Otherwise
-        # megatron runs its default CrossEntropyLoss over the per-question readout, which has no
-        # token-level labels (labels=None) and crashes. The head readout still produces the logits.
+        # compute_loss=False: megatron's default CrossEntropyLoss would crash on the per-question
+        # readout (labels=None); the head readout still produces the logits.
         outputs = collect(
             model.forward_only(inputs=encoded, task="decision", return_logits=True, compute_loss=False))
         preds, _logprobs = template.decode_decision(outputs, top_logprobs=1)
@@ -1768,17 +1675,14 @@ def _decision_via_transformers(
 def _per_row_outputs(outputs: Any, num_rows: int) -> List[Any]:
     """Unpack ``forward_only``'s output into one plain-Python value per row.
 
-    The shape depends on the head: seq_cls gives logits per row, embedding gives a vector. Both are
-    returned as lists so the result is jsonl-serialisable, which is the whole point of this path.
-    A lazy remote return is collected here, so the local-mode dict and the ray handle feed the
-    same unpacking.
+    seq_cls gives logits per row, embedding a vector; returned as lists for jsonl serialisability.
+    A lazy remote return is collected here.
     """
     outputs = collect(outputs)
     tensor = outputs
     if isinstance(outputs, dict):
-        # forward_only(task='embedding') returns the pooled vectors under 'embeddings' (plural),
-        # the other heads under 'logits' / 'embedding' / 'last_hidden_state'; missing the plural
-        # key would leave the raw tensor dict as the row value.
+        # The embedding head returns pooled vectors under 'embeddings' (plural), the other heads
+        # under 'logits' / 'embedding' / 'last_hidden_state'.
         for key in ("logits", "embeddings", "embedding", "last_hidden_state"):
             if key in outputs:
                 tensor = outputs[key]
@@ -1812,17 +1716,15 @@ def _generative_reranker_via_sampler(
     from swift.dev.builder import to_sampling_params, to_trajectory
 
     width = (engine_args or {}).get("max_batch_size") or len(rows) or 1
-    # Built as a generation engine, not a pooling runner: build_sampler treats
-    # ``generative_reranker`` as a generative task_type, so no ``runner='pooling'``/``is_embedding``
-    # is injected.
+    # Built as a generation engine: build_sampler treats generative_reranker as a generative
+    # task_type, so no pooling runner is injected.
     with _forward_sampler(
         model_config, template_config, distributed_config, adapters, quantize_config, backend, engine_args, shutdown
     ) as (sampler, processor, adapter_path):
         tokenizer = _tokenizer_of(processor)
         positive_id, negative_id = _generative_reranker_token_ids(tokenizer)
-        # temperature is forced to 1.0 so logprob(yes) - logprob(no) equals the raw logit
-        # difference the HF path returns; max_tokens=1 (not 0) because twinkle's logprobs-only
-        # max_tokens==0 path drops the logprobs we need.
+        # temperature=1.0 keeps logprob(yes)-logprob(no) equal to the raw logit difference;
+        # max_tokens=1 (not 0) because twinkle's logprobs-only max_tokens==0 path drops the logprobs.
         params = to_sampling_params(
             generation_config, max_tokens=1, temperature=1.0, logprobs=_GENERATIVE_RERANKER_TOP_LOGPROBS
         )
@@ -1849,9 +1751,8 @@ def _generative_reranker_via_sampler(
 def _score_from_logprobs(response: Any, positive_id: int, negative_id: int, use_activation: bool = True) -> float:
     """``logprob(yes) - logprob(no)`` at the first generated position of one SampleResponse.
 
-    With ``use_activation`` the log-ratio is squashed by a sigmoid into ``P(yes) / (P(yes) +
-    P(no))``, a [0, 1] relevance comparable across queries -- the same activation legacy applies to
-    a generative reranker, and the counterpart of the pooling path's ``PoolingParams.use_activation``.
+    ``use_activation`` sigmoids the log-ratio into a [0, 1] relevance, the counterpart of the
+    pooling path's ``PoolingParams.use_activation``.
     """
     sequence = response.sequences[0]
     if not sequence.logprobs:

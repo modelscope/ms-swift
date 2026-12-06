@@ -52,9 +52,8 @@ class StdTemplateInputs:
 
     mm_processor_kwargs: Dict[str, Any] = field(default_factory=dict)
 
-    #: the messages arrived as content-parts lists and were folded down to text here. Some shipped
-    #: jinjas branch on the shape (they scan for a query turn whose content *is a string*), so the
-    #: renderer has to know which shape the caller used even though it renders text either way.
+    #: Messages arrived as content-parts lists and were folded to text; some jinjas branch on
+    #: the original shape, so the renderer must know which shape the caller used.
     content_parts: bool = False
 
     def __post_init__(self):
@@ -109,12 +108,8 @@ class StdTemplateInputs:
             if isinstance(content, list) and content and not isinstance(content[0], int):
                 system_parts = content
         media_kwargs = StdTemplateInputs.remove_messages_media(messages)
-        # the system message rides the same parts folding as every other message (a parts-form
-        # system would otherwise reach the renderer as a list), then lifts out as `system`.
-        # ALL leading system blocks fold into one: agents emit several instruction messages
-        # (codex sends two developer items, each mapped to system), and the round contract is
-        # one system at the head -- lifting only the first would leave the second to crash
-        # split_rounds, and dropping it would silently change the trained prompt.
+        # Fold the system message like every other message, then lift ALL leading system
+        # blocks into one: the round contract admits one system at the head.
         system = _lift_leading_systems(messages)
         if system is None:
             system = inputs.get("system")
@@ -154,10 +149,8 @@ class StdTemplateInputs:
         for message in messages:
             content = message["content"]
             if isinstance(content, str):
-                # Native twinkle shape: the placeholder is already in the text and the media rides
-                # per-message keys (images/videos/audios). Lift them so the renderer sees the media
-                # and keeps the placeholder; otherwise the tag is stripped and the image is dropped
-                # (the engine then holds 0 placeholders for N images).
+                # Native twinkle shape: placeholder already in text, media on per-message keys.
+                # Lift them so the renderer keeps the placeholder instead of dropping the image.
                 for key in ("images", "audios", "videos"):
                     value = message.get(key)
                     if value:

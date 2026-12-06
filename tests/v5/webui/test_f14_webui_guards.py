@@ -1,25 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — 06-D-1 (U5c:9), 17-F-4 (U5c:10), 17-D-4 (U5c:11), PR tier.
-
-06-D-1  ``encode_rows`` fails loudly on a non-dict item (an un-materialised reference): the
-        ComponentError names the offending type; two dict rows pass through to batch_encode.
-17-F-4  ``DAGController.run`` receipt's ``optimizer_steps`` reports the steps THIS call fired
-        (the invocation delta), NOT the cumulative committed total that earlier clicks already
-        reported (dag.py:541-549 distinguishes ``optimizer_steps`` from ``committed``).
-17-D-4  (a) a descriptor whose ``group_width`` names an undeclared param raises ValueError;
-        (b) streaming_driver/generate/advantage/select all declare group_width='num_generations'
-        and surface it in to_dict(); (c) a frame whose consumer group width differs from the
-        upstream driver is refused at submit time ('组宽不一致', naming the member).
-
-Oracle: the docstring 'fails loudly' contract (06-D-1), the FakeStage invocation ledger (17-F-4),
-and the registry metadata + graph submit-time validation (17-D-4). CPU-only, unmarked L1.
-"""
+"""A run receipt's ``optimizer_steps`` counts only the steps THIS call fired (not the cumulative
+committed total); ``group_width`` must name a declared param and match the upstream driver at
+submit time."""
 import dataclasses
 from types import SimpleNamespace
 
 import pytest
 
-# --- 17-F-4 -------------------------------------------------------------------------------------
+# --- run receipt: only this call's fired steps ---------------------------------------------------
 
 def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
     from tests.v5.webui._fakes import base_declaration, build_controller
@@ -30,7 +18,7 @@ def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
     receipt = controller.run()
     train_delta = len(fakes['train'].invocations) - train_before
     trainq_delta = len(fakes['train_q'].invocations) - trainq_before
-    # the fix: the receipt is what THIS run() fired, i.e. the invocation delta ...
+    # the receipt is what THIS run() fired, i.e. the invocation delta ...
     assert receipt['optimizer_steps'] == train_delta + trainq_delta
     assert receipt['optimizer_steps'] > 0
     # ... NOT the cumulative committed total (which still carries the earlier click's share).
@@ -40,7 +28,7 @@ def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
     assert fakes['driver'].commits and all(c == 1 for c in fakes['driver'].commits)
 
 
-# --- 17-D-4 -------------------------------------------------------------------------------------
+# --- group_width declarations and submit-time validation -----------------------------------------
 
 def test_17d4a_group_width_naming_an_undeclared_param_raises():
     from swift.dev.webui.registry import REGISTRY

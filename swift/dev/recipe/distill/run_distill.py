@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The distillation recipes' visible training main: five segments, then ONE loop over the streaming driver.
 from __future__ import annotations
 import random
 import sys
@@ -53,8 +52,8 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: The checkpoint's component key for the off-policy side of the mix: the ``lmbda`` draws taken so far
-#: and the position of the dataset blocks drawn (the loader's own ``get_state``).
+#: Checkpoint component key for the off-policy side: the ``lmbda`` draws so far, the loader
+#: position, and the optimizer steps left in the off-policy block being trained.
 OFF_POLICY_STATE_KEY = "distill_off_policy"
 
 
@@ -94,7 +93,7 @@ def train_distill_rows(
         )
         # The driver issues the teacher forward; its logits / logps stay references inside these kwargs.
         signal = teacher_signal(cluster, update, use_student)
-        # Mirror the SFT per-step callback dispatch (defect121): fan on_step_begin / on_pre_optimizer_step /
+        # Mirror the SFT per-step callback dispatch: fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
         state.publish_state()
         state.handler.on_step_begin()
@@ -228,19 +227,19 @@ def run_distill(
         empty_cache_steps=train_config.torch_empty_cache_steps,
     )
 
-    # Same contract as the policy recipes: the driver's own state is what a resume hands back,
-    # with the rows of the delivery in training the checkpoint already covers.
-    # The off-policy stream position is this recipe's own (the driver only tracks the on-policy
-    # stream), so it is saved beside the rollout state and restored before the loop resumes.
+    # The driver's state is what a resume hands back; the off-policy stream position is this
+    # recipe's own, saved beside the rollout state and restored before the loop resumes.
     off_policy = build_lazy_dataloader(
         off_policy_rows, distill_encode_row(template), seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle)
     # The lmbda draw sequence: block ``d`` draws from ``Random(seed + d)``, so the count replays it.
     draws = 0
-    # The driver tracks the on-policy stream only, and its last delivery stays unacknowledged until
-    # the next pull: a checkpoint taken inside an off-policy block must not describe that delivery
-    # -- trained in full already -- as partly trained, or the resume trains its tail rows twice.
+    # The driver's last delivery stays unacknowledged until the next pull: a checkpoint inside an
+    # off-policy block must not mark that fully-trained delivery as partly trained (double training).
     training_driver_batch = False
+    # Optimizer steps left in the off-policy block (0 outside one); tells a resume to finish the
+    # block off-policy instead of drawing a new source.
+    off_steps_left = 0
     ckpts = Checkpointer(
         cluster.model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
         output_dir=output_dir,
@@ -249,7 +248,8 @@ def run_distill(
                 driver, cluster.engine,
                 trained_rows=geometry.trained_rows(state.global_step) if training_driver_batch else batch_size,
                 final_driver_state=state.final_driver_state),
-            OFF_POLICY_STATE_KEY: {"draws": draws, "loader": off_policy.get_state()},
+            OFF_POLICY_STATE_KEY: {
+                "draws": draws, "loader": off_policy.get_state(), "steps_left": off_steps_left},
         },
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
@@ -270,6 +270,7 @@ def run_distill(
         state.resume_driver_state = restore_rollout_state(progress.component_states, engine=cluster.engine)
         off_policy_state = progress.component_states.get(OFF_POLICY_STATE_KEY) or {}
         draws = int(off_policy_state.get("draws") or 0)
+        off_steps_left = int(off_policy_state.get("steps_left") or 0)
         off_policy.load_state(off_policy_state.get("loader"))
     # The driver is built after the resume, so it starts from the restored run.
     from swift.dev.recipe.utils import resolve_driver_batch_budget
@@ -298,21 +299,31 @@ def run_distill(
         )
     ):
         logger.info("[perf] profiling enabled for the online %s loop.", rl_config.rl_type.upper())
-    # segment 5: ONE visible loop (every placement and lmbda rides the stream). Every block of
-    # ``batch_size`` rows draws its source: with probability ``lmbda`` the student's next driver batch
-    # (on-policy), otherwise the next ``batch_size`` dataset completions (off-policy, GKD adds its
-    # supervised CE term). The draws before each on-policy block run first, so the weight sync --
-    # which, colocated, hands the devices to the sampler -- happens only right before the driver is
-    # asked for a batch.
+    # segment 5: one loop; each block of batch_size rows draws on-policy with probability lmbda,
+    # else off-policy dataset completions; weight sync happens right before each driver pull.
     def train_off_policy() -> bool:
         """Train dataset blocks until a block draws the student; ``False`` once training must stop."""
-        nonlocal draws
+        nonlocal draws, off_steps_left
         while not (state.reached_max() or state.should_stop()):
-            student_block = random.Random(configs.train.seed + draws).random() < rl_config.lmbda
-            draws += 1
-            if student_block:
-                return True
-            rows = off_policy.next_batch(batch_size)
+            if off_steps_left == 0:
+                student_block = random.Random(configs.train.seed + draws).random() < rl_config.lmbda
+                draws += 1
+                if student_block:
+                    return True
+                off_steps_left = geometry.steps_per_batch
+            # width: the update's rows plus, on the block's last step, the rows no update can fill
+            # (the block is as wide as a delivery); train_distill_rows drops them.
+            update_batch_size = train_batch_size * state.ga
+            width = (
+                update_batch_size
+                if off_steps_left > 1
+                else batch_size - (geometry.steps_per_batch - 1) * update_batch_size
+            )
+            off_steps_left -= 1
+            rows = off_policy.next_batch(width)
+            if len(rows) < width:
+                # The dataset is shorter than a block: every row of it is already in hand.
+                off_steps_left = 0
             train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=ckpts.save)
         return False
 

@@ -1,4 +1,4 @@
-"""Contracts shared by the native template refactor and the new v5 consumers."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from types import SimpleNamespace
 
@@ -114,16 +114,9 @@ def _word_level_tokenizer(pre_tokenizer):
 
 
 def test_wire_tokens_emit_the_token_id_only_where_the_text_path_splits_it():
-    """Parity (devstral / mistral_2501 / pixtral, tekken): the chat markers are control tokens that the
-    conversation encoder emits as ids, while the SAME tokenizer's text path splits them into pieces --
-    the dev render was text-encoded and got 42 ids where the official has 15.
-
-    PLAN (case | input | expected | failure it kills):
-    split   | vocabulary holds ``<s>`` but the pre-tokenizer cuts punctuation | ``<s>`` -> ``[1]`` | pieces
-    whole   | no pre-tokenizer: every input is one word                        | stays text | rewriting what already works
-    payload | a query whose text IS ``[INST]``                                  | stays text | rewriting user text
-    Reverse: without the wiring the first case yields the pieces ``[7, 8, 9]``.
-    """
+    """Chat markers are control tokens the conversation encoder emits as ids, while the same
+    tokenizer's text path may split them into pieces; wiring must emit the id only where the text
+    path splits it, and never rewrite user text."""
     from types import SimpleNamespace
 
     from tokenizers import pre_tokenizers
@@ -135,9 +128,8 @@ def test_wire_tokens_emit_the_token_id_only_where_the_text_path_splits_it():
     def render(tokenizer):
         template = object.__new__(Template)
         template.template_meta = SimpleNamespace(wire_tokens=("<s>", "[INST]"))
-        # ProcessorMixin's canonical attribute is `processor`; the tokenizer setter reads it
-        # ("Please use `self.processor` for assignment"), so an __new__-built instance must
-        # carry it before the setter runs (text template: processor IS the tokenizer).
+        # ProcessorMixin's tokenizer setter reads `processor`, so an __new__-built instance must carry
+        # it before the setter runs (text template: processor IS the tokenizer).
         template.processor = tokenizer
         template.tokenizer = tokenizer
         contexts, types = [], []

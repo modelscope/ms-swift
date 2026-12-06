@@ -1,11 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # ruff: noqa: C901
-"""Inject dummy images into text-only multimodal micro-batches.
-
-Swift appends loss-masked image tokens and marks the batch with
-``VISION_DUMMY_FLAG``. Twinkle owns the conditional aligner-output hooks.
-Batches containing real media are left unchanged.
-"""
+"""Inject dummy images into text-only multimodal micro-batches, flagged with ``VISION_DUMMY_FLAG``;
+batches containing real media are left unchanged."""
 
 from __future__ import annotations
 from dataclasses import dataclass
@@ -84,9 +80,8 @@ def inject_dummy_media(
     if batch.get("pixel_values") is not None or batch.get("pixel_values_videos") is not None:
         return batch
     input_ids = batch["input_ids"]
-    # Invariant the model-side blanket `*0` relies on: a flagged batch is *wholly* dummy. A batch
-    # with no pixel_values must therefore carry no image placeholders either -- otherwise arming the
-    # zeroing would silently wipe features the stock forward still expects. Fail loudly instead.
+    # Invariant the model-side blanket `*0` relies on: a flagged batch is wholly dummy -- a batch
+    # with no pixel_values must carry no image placeholders either. Fail loudly instead.
     if bool((input_ids == image_token_id).any()):
         raise ValueError(
             "inject_dummy_media: batch has image placeholder tokens but no pixel_values; "
@@ -117,11 +112,8 @@ def inject_dummy_media(
     position_ids = batch.get("position_ids")
     if position_ids is not None:
         step = torch.arange(1, n + 1, dtype=position_ids.dtype, device=position_ids.device)
-        # Only row 0 receives real dummy tokens; the other rows get attention_mask=0 padding above.
-        # Continuing from `position_ids[..., -1:]` reads the -1 padding sentinel on every short row
-        # of a right-padded batch, so the appended block restarts at 0 and the row then carries two
-        # (0, 1, ...) runs -- which reads as a packed sequence to the padding-free/packing detection.
-        # Continue from the last real position instead, and keep the padding sentinel elsewhere.
+        # Continue position_ids from the last REAL position: continuing from the -1 padding sentinel
+        # would restart at 0 and read as a packed sequence to the packing detection.
         pad = position_ids.max(dim=-1, keepdim=True).values + step
         if position_ids.dim() == 2:
             pad[1:] = -1

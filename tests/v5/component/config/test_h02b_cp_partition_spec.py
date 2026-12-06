@@ -1,10 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H02b M14: `_check_cp_partition_mode` must read the CP width through `_context_parallel_size`.
-
-The size-field spelling (`context_parallel_size=2`) is already guarded by
-test_s2_validate.py::test_cp_partition_mode_contiguous_is_rejected_for_training. The delta this
-file pins is the SPEC spelling: `parallel_spec='dp1cp2'` leaves the size field at its default,
-so a gate reading only the size field lets a contiguous CP training layout walk past it.
+"""`_check_cp_partition_mode` must read the CP width through `_context_parallel_size`: the spec
+spelling (`parallel_spec='dp1cp2'`) leaves the size field at its default, so a size-field-only
+gate lets a contiguous CP training layout walk past it.
 """
 from __future__ import annotations
 

@@ -112,7 +112,7 @@ applications:
       backend: transformers        # transformers | megatron | mock
       model_id: ms://Qwen/Qwen3.5-4B
       model_loader: swift.dev.model.loader:build_model_loader   # 使用 SWIFT 模型家族加载器
-      train_mode: lora             # lora 或 full；full 时删除 max_loras
+      train_mode: lora             # 固定为 lora：swift 的 remote 训练只支持 LoRA
       max_loras: 2                 # 每个实例最多驻留的 LoRA 数
       max_r: 32                    # 可驻留 LoRA 的最大 rank
       max_length: 2048
@@ -203,13 +203,13 @@ adapter_config:
 | `adapter_config.adapter_timeout` | 客户端多少秒没有发送会话心跳后释放训练句柄，默认 1800；`null` 关闭 |
 | `adapter_config.adapter_max_lifetime` | 训练句柄从创建起最长保留秒数，默认 36000；`null` 取消上限 |
 
-三项时间分别控制业务闲置，心跳中断与最长寿命，互不替代。句柄过期后需重新创建并显式恢复 checkpoint。全参数训练时把 `train_mode` 改为 `full` 并删除 `max_loras`，每个全参数训练独占一个实例。同一基础模型同时提供 LoRA 与全参数训练时，配置两个 model application 并使用不同的 `name` 与 `route_prefix`。
+三项时间分别控制业务闲置，心跳中断与最长寿命，互不替代。句柄过期后需重新创建并显式恢复 checkpoint。
 
 sampler application 同样支持 `min_replicas`，`max_replicas`，`target_ongoing_requests` 与 `idle_timeout_s`：请求增多时按 `target_ongoing_requests`（每实例目标在途请求数）扩容，额外实例连续空闲后关闭。采样所需的 LoRA checkpoint 按请求加载，客户端无需指定实例。
 
 ### 🧠 任务类型
 
-model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用这一种头。一个 application 只服务一种任务；同一基座要同时提供多种任务时，配置多个 model application，各用不同的 `name`，`route_prefix` 与 `model_id`，客户端按模型名选择。
+model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用同一组预建槽位，各 adapter 的头任务由创建时的 `task` 参数决定；`args` 里的 `task_type` 可选，只为未声明 `task` 的租户指定默认头任务。因此一个 application 可以同时服务多种任务的租户，无需为每种任务各配一个。
 
 ```yaml
   - name: models-Qwen3.5-4B-seq-cls
@@ -235,7 +235,7 @@ model application 默认是 `causal_lm` 的基座宿主。训练序列分类、r
 | `embedding` | pooling，lm_head 置为 identity | 前向时传 `task='embedding'`，不建头 | 句向量 |
 | `generative_reranker` | 正负 token 的 logit 差 | 前向时传 `task='generative_reranker'`，不建头；正负 token 默认 `yes` / `no` | 生成式 reranker |
 
-`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端只做一致性校验：与宿主的 `task_type` 不一致时报错，一致或不传则正常创建。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
+`seq_cls`，`reranker`，`value`，`decision` 的读出头由宿主预建，客户端创建 adapter 时可用 `task` 参数声明任务，服务端按该任务绑定对应槽位，不传则取宿主的 `task_type` 默认值；`num_labels` 只在该租户任务等于宿主默认任务时继承，reranker / value 租户需自己传。`modules_to_save` 在服务端不可用，读出头由宿主预建，不走 peft 的 `modules_to_save` 注入。
 
 ```python
 # 宿主 task_type 为 seq_cls 时
@@ -415,4 +415,4 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 训练效果不受速度差影响。35B SFT 的终点 loss 在本机 ray 与 remote 分别为 0.9624 / 0.9520，remote 与本机逐步相对差中位数 1.424%，终点 1.071%；4B SFT 以 ga16 对齐后 remote 与本机终点差 0.898%。35B GRPO 的 reward 在本机 ray 为 0.5625 → 0.95，remote 为 0.5875 → 0.9875，同样趋近 1.0 平台；4B GRPO 的 remote reward 为 0.525 → 0.9。JEV decision 在两种形态下监督 loss 均降到 1e-4 量级，remote 只记录了总用时（30 步约 305 秒，含加载与保存）。
 
-训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以降低这部分开销的占比，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../get-started/performance.mdx) 和 [性能图表](/zh/docs/5.0.0.dev/get-started/performance)。
+训练服务开销来自训练请求的往返次数，单次请求内的工作量越大，开销占比越低：增大微批或 `max_steps` 内的样本数可以降低这部分开销的占比，token 级或样本级的细粒度循环不适合训练服务形态。曲线与来源统一见 [性能](../get-started/performance.mdx) 和 [性能图表](../get-started/performance.mdx)。

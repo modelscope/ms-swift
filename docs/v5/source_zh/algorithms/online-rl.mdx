@@ -87,7 +87,7 @@ MoE 模型的训推不一致有额外来源：专家路由。router 对每个 to
 
 ### 🎯 122B-A10B 50 步
 
-Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。启动 27.8 分钟，50 步总耗时 436.5 分钟，稳态每步 492.7 秒（最小 444，最大 594）。reward 与 completion_length 每 5 步的均值：
+Qwen3.5-122B-A10B，数学任务，LoRA，lr 5e-5。稳态每步 499.3 秒（最小 444，最大 594），完整作业约 7 h 21 min，含启动与最终保存。reward 与 completion_length 每 5 步的均值：
 
 | 步数 | 1–5 | 6–10 | 11–15 | 16–20 | 21–25 | 26–30 | 31–35 | 36–40 | 41–45 | 46–50 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -194,6 +194,8 @@ def build_configs() -> RecipeConfigs:
 ### 🎯 训练循环
 
 ```python
+import math
+
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
@@ -220,8 +222,13 @@ model, sampler, reference, advantage = resources.model, resources.sampler, resou
 colocate = resources.colocate
 # 流：prompt dataloader -> streaming driver，每次迭代产出一个 batch 的轨迹与打分
 
-dataloader = build_prompt_dataloader(prompts, extras, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
-driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size)
+dataloader = build_prompt_dataloader(prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
+# driver 的 max_steps 单位是交付批次数：一次交付覆盖 steps_per_batch 次更新
+steps_per_batch = max(1, batch_size * max(1, rl.num_iterations)
+                      // (train_batch_size * train.gradient_accumulation_steps))
+driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+                             num_train_epochs=math.ceil(train.num_train_epochs),
+                             max_steps=math.ceil(train.max_steps / steps_per_batch))
 
 publish_policy(resources.engine, rollout, colocate=colocate)  # 初始权重进入 sampler
 for rows, facts in driver:                      # 1. rollout + 打分：facts['scores'] 来自 RewardConfig

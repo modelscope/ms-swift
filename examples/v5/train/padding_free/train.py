@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 PADDING-FREE SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# padding_free flattens a batch into ONE concatenated sequence with no pad tokens at all (the
-# flash_attention_2 varlen path uses per-row boundaries instead of a padding mask). Like packing
-# it is a DATASET/encoding-stage knob (TemplateConfig.padding_free); the loop is unchanged.
-# Difference from packing: packing builds fixed-length units ahead of time; padding_free just
-# drops the padding from whatever batch the dataloader yields.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/padding_free/train.py
-# Convergence signal: the loss falling; no pad-token compute wasted.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -37,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~4 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

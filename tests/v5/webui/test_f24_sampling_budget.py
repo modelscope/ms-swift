@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F24 (S18-1 c): the sampling budget inside the streaming driver, and sync_config under remote.
-
-(a) A webui StreamingDriver node carrying ``rl_config={'max_completion_length': 3072}`` must
-    hand ``build_rollout`` a ``sampling_params`` with ``max_tokens == 3072``; ``num_generations``
-    must take effect (it sizes the driver's batch). The measurement point is the REAL
-    ``build_rollout`` call: a recorder wraps it, captures the kwargs, and delegates unchanged.
-    The engine is a REAL local transformers sampler over a real (offline-built) model -- no mock.
-    Reverse: restore the no-budget call (``rollout_sampling_params(None, ...)``) -> ``max_tokens``
-    drops out (RED for that reason), then restore (GREEN).
-
-(b) ``WeightSyncStage`` under ``mode=remote`` (a real ``RemoteModel``) given a NON-EMPTY
-    ``sync_config`` must ERROR, not silently ignore it.
-"""
+"""The sampling budget must reach ``build_rollout`` (``max_tokens``, ``num_generations``); a
+non-empty ``sync_config`` under mode=remote must error, not be silently ignored."""
 
 from __future__ import annotations
 import os
@@ -32,8 +21,8 @@ from tests.v5.tiny import TinyData, TinyModel
 
 @pytest.fixture(autouse=True)
 def _cpu_only():
-    # CPU-only: the transformers engine loads with device_map='cpu'. Scoped to this module's tests
-    # and restored after -- a module-level assignment leaked into every later test of the run.
+    # CPU-only: the transformers engine loads with device_map='cpu'; scoped to this module's tests
+    # and restored after so it cannot leak into later tests.
     previous = os.environ.get("CUDA_VISIBLE_DEVICES")
     os.environ["CUDA_VISIBLE_DEVICES"] = ""
     yield
@@ -125,8 +114,8 @@ def test_f24a_sampling_budget_reaches_build_rollout(real_engine):
 
 
 def test_f24a_reverse_no_budget_drops_max_tokens(real_engine):
-    """Reverse: the pre-fix no-budget call (rollout_sampling_params(None, ...)) leaves max_tokens
-    out. A runtime-only marker is emitted from INSIDE the patched function; restored in finally."""
+    """Reverse control: a no-budget call (rollout_sampling_params(None, ...)) leaves max_tokens
+    out; a marker is emitted from inside the patched function, restored in finally."""
     real_rsp = streaming.rollout_sampling_params
     token = f"F24REV-{os.getpid()}-{time.time_ns()}"
     fired = {}

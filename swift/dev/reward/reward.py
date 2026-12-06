@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The reward-rule plugin base (twinkle's ``Reward`` protocol) and rule-name resolution."""
 from __future__ import annotations
 
 import asyncio
@@ -7,9 +6,6 @@ import inspect
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from swift.dev.utils.plugin import PluginRegistry, SwiftPlugin
-# ground_truth/last_assistant_text moved out of twinkle.reward.base into twinkle.data_format
-# (twinkle now keeps the trajectory helpers with the data-format types, mirroring its own
-# reward modules); Reward stays the protocol identity in reward.base.
 from twinkle.data_format import ground_truth, last_assistant_text
 from twinkle.reward.base import Reward
 
@@ -22,10 +18,8 @@ __all__ = ['RewardRule', 'RewardFunc', 'get_reward_funcs', 'is_registered_reward
 class RewardRule(SwiftPlugin, Reward):
     """A swift reward rule over trajectory rows: ``__call__(trajectories, **kwargs)``.
 
-    A row IS a trajectory dict -- ``messages`` plus the sample's flat extras and
-    ``response_token_ids`` -- so the runtime protocol is one shape for every reward kind
-    (rule, scalar RM, judge). ``SwiftPlugin`` keeps the registry construction contract
-    (``cls(args=config)``); ``Reward`` is twinkle's protocol identity.
+    A row is a trajectory dict (``messages`` + flat extras + ``response_token_ids``) -- one
+    shape for every reward kind.
     """
 
     @staticmethod
@@ -43,10 +37,8 @@ class RewardRule(SwiftPlugin, Reward):
 def is_registered_reward(spec: Any) -> bool:
     """True when ``spec`` is a reward RULE rather than a reward-model id.
 
-    The merged ``--orm`` / ``--prm`` selectors mix rule names with reward-model ids in one list, so a
-    caller must tell them apart before resolving: a registered name, a plugin class, or an
-    already-callable reward is a rule scored on completions; anything else is a reward-model id.
-    Registered-name-first, so an id that happens to equal a rule name is taken as the rule.
+    A registered name, a plugin class, or an already-callable reward is a rule; anything else is
+    a reward-model id. Registered-name-first.
     """
     from .rules import REWARD  # imported lazily (rules imports this module for the rule base)
 
@@ -58,10 +50,8 @@ def is_registered_reward(spec: Any) -> bool:
 class _AwaitableToSync:
     """Call ``func`` and run a returned coroutine to completion -- the async-reward seam.
 
-    The scoring loop invokes each resolved reward synchronously (twinkle's grouped runner), but a
-    plugin may be written ``async def __call__`` when its scoring does I/O; the shell detects the
-    returned awaitable and resolves it with one ``asyncio.run``, so the reward's own internal
-    gather still overlaps its batch's round trips. A sync reward's list passes through untouched.
+    The scoring loop invokes rewards synchronously; an async plugin is resolved with one
+    ``asyncio.run``, so its internal gather still overlaps its batch's round trips.
     """
 
     def __init__(self, func: RewardFunc):

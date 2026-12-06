@@ -138,7 +138,7 @@ Run semantics: clicking any node runs all of its preceding nodes. Nodes without 
 
 The canvas provides GRPO, PPO, RFT, OPSD, RSI, SFT, DPO, KTO, Embedding, Reranker, SeqCls and Decision scaffolds, each generating two topologies by training type (LoRA / full-parameter). After loading, nodes can be added or removed and wires can be changed, which is equivalent to changing one component or one call line in the script below. For offline algorithms, the data format is declared explicitly through the `format` argument of the `encode` node and is not inferred from the row shape.
 
-## 🎯 Component-based GRPO training
+## Component-based GRPO training
 
 Below is a complete LoRA GRPO script. It uses the same arguments as `examples/v5/rl/grpo/grpo.sh` and explicitly implements the "sample → score → advantage estimation → update → weight sync" loop. A runnable version is in `examples/v5/rl/grpo/grpo.py` in the source tree. First install ms-swift following [Quick start](../get-started/quick-start.mdx), then run `CUDA_VISIBLE_DEVICES=0,1 python grpo.py`:
 
@@ -276,7 +276,7 @@ def main() -> None:
     # STREAM: prompt dataloader -> streaming driver. Each iteration samples one batch of
     # trajectories with `orm` scoring applied and returns (rows, facts).
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(

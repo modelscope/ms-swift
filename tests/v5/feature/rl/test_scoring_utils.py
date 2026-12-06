@@ -1,13 +1,4 @@
-"""S8a — device-group planning + the reward-weighting/scoring pure functions (L1).
-
-``plan_device_groups`` is the placement truth source (colocate overlays the sampler on the trainer's
-GPUs; disaggregated gives the sampler its own disjoint ranks; auxiliary groups never overlap), and
-the scoring half (``weighted_score`` / ``build_reward_weights`` / ``weighted_rewards`` /
-``accumulate_reward_metric``) is the [N, n_scorers] -> per-sample-scalar collapse every RL family
-shares. All hand-computed; no Ray, no GPU.
-
-Maps to ut_plan S8-01/02/03 (device groups) and S8-21/22/23/24 (scoring utils).
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import math
 
 import torch
@@ -17,7 +8,7 @@ import pytest
 class TestPlanDeviceGroups:
 
     def test_colocate_overlays_the_sampler(self):
-        """S8-01: colocate reuses the trainer's GPUs -- the sampler group is a PREFIX of the model
+        """Colocate reuses the trainer's GPUs -- the sampler group is a PREFIX of the model
         group (same ranks, overlaid), and the colocate flag is True."""
         from swift.dev.recipe.utils import plan_device_groups
 
@@ -26,7 +17,7 @@ class TestPlanDeviceGroups:
         assert colocate is True
 
     def test_disaggregated_sampler_gets_disjoint_ranks(self):
-        """S8-02: disaggregated gives the sampler its own ranks AFTER the trainer's -- no overlap."""
+        """Disaggregated gives the sampler its own ranks AFTER the trainer's -- no overlap."""
         from swift.dev.recipe.utils import plan_device_groups
 
         groups, colocate = plan_device_groups(8, 'disaggregated', 4, [])
@@ -44,7 +35,7 @@ class TestPlanDeviceGroups:
         assert len(all_ranks) == len(set(all_ranks)), 'no rank may serve two groups'
 
     def test_sampler_wider_than_trainers_rejected(self):
-        """S8-03: a colocate sampler that does not fit within the trainer's GPUs is rejected loudly,
+        """A colocate sampler that does not fit within the trainer's GPUs is rejected loudly,
         not silently pinned to ranks the trainer does not own."""
         from swift.dev.recipe.utils import plan_device_groups
 
@@ -53,9 +44,9 @@ class TestPlanDeviceGroups:
 
 
 class TestWeightedReward:
-    """S8-21: the single-row collapse -- nansum over weighted per-scorer columns (a judge NaN must
-    not poison the valid scores beside it), and a row where EVERY scorer failed is NaN, i.e. no
-    signal, rather than a fabricated 0."""
+    """The single-row collapse -- nansum over weighted per-scorer columns (a judge NaN must not
+    poison the valid scores beside it), and a row where EVERY scorer failed is NaN, i.e. no signal,
+    rather than a fabricated 0."""
 
     def test_weighted_nansum(self):
         from twinkle.advantage import weighted_score
@@ -66,9 +57,8 @@ class TestWeightedReward:
     def test_all_nan_is_no_signal(self):
         from twinkle.advantage import weighted_score
 
-        # Every scorer failed: the row was never scored, so it folds to NaN ("no signal"), not 0.0.
-        # A fake 0 is indistinguishable from a genuine zero score, and wherever the fold is
-        # subtracted (a remax baseline) it fabricates an advantage of the full reward.
+        # Every scorer failed: the row folds to NaN ("no signal"), not 0.0 -- a fake 0 is
+        # indistinguishable from a genuine zero score and fabricates advantage where subtracted.
         assert math.isnan(weighted_score([None, None], torch.tensor([1.0, 1.0])))
         assert math.isnan(weighted_score([], None))
 
@@ -82,7 +72,7 @@ class TestWeightedReward:
 
 
 class TestBuildRewardWeights:
-    """S8-22: None -> all-ones; a mismatched length is rejected (weights align with the resolved
+    """None -> all-ones; a mismatched length is rejected (weights align with the resolved
     scorer count, and a silent truncation would reweight the wrong scorers)."""
 
     def test_none_is_all_ones(self):
@@ -103,7 +93,7 @@ class TestBuildRewardWeights:
 
 
 class TestWeightedRewards:
-    """S8-24: the [N, n_scorers] matrix -> [N] weighted sum, nansum down the columns."""
+    """The [N, n_scorers] matrix -> [N] weighted sum, nansum down the columns."""
 
     def test_column_collapse_with_nan(self):
         from swift.dev.utils.scoring import weighted_rewards
@@ -120,7 +110,7 @@ class TestWeightedRewards:
 
 
 class TestAccumulateRewardMetric:
-    """S8-23: reset-then-accumulate, per-scorer columns by name + the weighted total."""
+    """Reset-then-accumulate, per-scorer columns by name + the weighted total."""
 
     class _Metric:
 

@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end interactive REPL (``infer_cli``) coverage with a real backend + TinyModel.
-
-``test_tui_state.py`` (fast tier) unit-tests ``_CliState`` -- command parsing, history pruning, the
-multi-line toggle -- with a stubbed sampler and no model. This tier drives the WHOLE REPL loop through
-``infer_cli``: build the template + a real transformers sampler off a ``TinyModel``, read a turn from a
-scripted stdin, sample a real completion, echo it, keep history, and shut the sampler down on ``quit``.
-The weights are random so the reply text is meaningless; the assertions are on the loop's observable
-contract (one ``Agent:`` echo per query, history carried across turns, commands handled, a clean
-``Bye.``), not on what the model said.
-
-``infer_cli`` builds its own sampler and initialises the backend internally, so -- unlike ``run_infer``'s
-generative path -- the test needs no explicit twinkle init. ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``.
-"""
+"""Slow GPU tier: ``infer_cli`` builds its sampler and initialises the backend internally, so no
+explicit twinkle init is needed."""
 import builtins
 
 import pytest

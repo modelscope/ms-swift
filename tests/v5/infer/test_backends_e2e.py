@@ -1,20 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end generative-backend coverage for ``run_infer`` (real TinyModel + GPU).
-
-The fast tier (``test_pipeline_fast.py``) drives the generative pipeline through ``sampler='no'``:
-candidates come from a cache, so sampling itself is never exercised. This tier loads a real 4-layer
-``TinyModel`` and runs an actual backend, so the sampler -> score -> shape -> write path is covered with
-real generation rather than canned text. The weights are random, so the assertions are about SHAPE and
-WIRING (how many candidates, which columns, does the file round-trip), never about what the model said.
-
-Two backends live here:
-  - ``transformers``: the reach backend, an in-process HF generate. ``DistributedConfig(mode='local')`` keeps it
-    single-process (a bare ``DistributedConfig()`` is ray now and would ask for ``nproc_per_node``), and
-    ``temperature>0`` is required because HF greedy decoding rejects ``num_return_sequences>1``.
-  - ``vllm``: the throughput backend, gated behind ``importorskip`` + a real engine build.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow``.
-"""
+"""Slow GPU tier (run with ``-m slow``): transformers needs ``DistributedConfig(mode='local')`` and
+``temperature>0`` because HF greedy decoding rejects ``num_return_sequences>1``."""
 import json
 
 import pytest
@@ -30,14 +16,8 @@ def _read_jsonl(path):
 
 
 def _length_reward(rows, **kwargs):
-    """A deterministic callable ORM that varies across candidates (longer -> higher score).
-
-    A real reward model needs weights and a GPU-resident seq_cls engine; scoring is orthogonal to the
-    backend under test, so a callable stands in. The scorer calls it with the group's trajectory rows
-    (each row IS the conversation: ``messages[-1]`` is the candidate), and expects one float per row.
-    Length gives distinct values across a random-generation group, so best-of-n ranking is actually
-    exercised.
-    """
+    """Deterministic length-based ORM: the scorer passes the group's trajectory rows
+    (``messages[-1]`` is the candidate) and expects one float per row."""
     return [float(len(row['messages'][-1]['content'])) for row in rows]
 
 
@@ -64,9 +44,7 @@ def _run_generative(model_dir, data_path, infer_config, *, backend='transformers
         output_path=out_path)
 
 
-# ---------------------------------------------------------------------
 # transformers backend
-# ---------------------------------------------------------------------
 
 
 def test_transformers_all_format_samples_n_candidates(tmp_path):
@@ -138,9 +116,7 @@ def test_transformers_dpo_format_pairs_best_against_worst(tmp_path):
     assert all('messages' in row and 'rejected_response' in row for row in written)
 
 
-# ---------------------------------------------------------------------
 # vllm backend (gated: a real engine build)
-# ---------------------------------------------------------------------
 
 
 def test_vllm_all_format_samples_n_candidates(tmp_path):
@@ -158,9 +134,8 @@ def test_vllm_all_format_samples_n_candidates(tmp_path):
         data,
         infer_config,
         backend='vllm',
-        # A real engine reserves gpu_memory_utilization * total VRAM up front; on a shared box the
-        # default 0.7 can exceed what is free. Cap it, run eager (no CUDA-graph capture), and bound
-        # max_model_len so the KV cache stays tiny -- this is a wiring test, not a throughput one.
+        # Cap VRAM reservation, run eager, and bound max_model_len so the engine fits a shared
+        # box -- this is a wiring test, not a throughput one.
         engine_args={'gpu_memory_utilization': 0.25, 'enforce_eager': True, 'max_model_len': 512})
 
     assert len(rows) == 2

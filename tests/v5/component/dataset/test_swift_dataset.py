@@ -1,10 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Parity tests for :class:`SwiftDataset` against the two components it replaces.
-
-Uses a real tokenizer rather than a mock: what is being checked is that the lengths this class measures
-and the rows it serves are the same ones the old pair produced, and a mock ``encode`` would only compare
-the mock against itself.
-"""
 import copy
 import os
 
@@ -82,12 +76,8 @@ def test_rows_match_lazy_llm_dataset(processor, dataset):
 
 
 def test_unencodable_row_raises_rather_than_substitutes(processor, dataset):
-    """Neither class picks a replacement any more -- twinkle's ``MapRetryDataset`` does, above them.
-
-    48 is chosen against the real distribution (40-60 tokens): tight enough that some rows are rejected.
-    The contract is that the rejection propagates, because a substitute drawn here would be invisible to
-    the reader that owns the reproducible draw.
-    """
+    """Rejection must propagate -- substitution belongs to twinkle's MapRetryDataset above these
+    classes. max_length=48 rejects only part of the real 40-60 token distribution."""
     from swift.dev.dataset import LazyLLMDataset, SwiftDataset
     lazy = LazyLLMDataset(dataset, build_template(processor, max_length=48).encode)
     ds = SwiftDataset(dataset, build_template(processor, max_length=48), load_from_cache_file=False)
@@ -134,9 +124,8 @@ def test_objects_column_survives_measuring(processor, dataset, rows):
 
 
 def test_encode_does_not_mutate_the_row(processor, dataset):
-    """``normalize_bbox`` writes width/height into ``objects`` and pops ``bbox_type``. If that reached
-    the stored row, the second encode -- the one that actually serves the sample -- would see an
-    already-normalised bbox."""
+    """normalize_bbox writes width/height into ``objects`` and pops ``bbox_type``; encode must
+    not let that mutation reach the stored row."""
     row = dataset[3]
     before = copy.deepcopy(row)
     build_template(processor).encode(row, return_length=True)
@@ -186,13 +175,13 @@ def test_encoded_dataset_reads_stored_lengths_without_encoding(processor, datase
 
 
 def test_encoded_dataset_rejects_standard_rows(processor, dataset):
-    """The failure the old pairing produced silently -- `KeyError: 'messages'` -- said up front."""
+    """Standard (unencoded) rows are rejected up front with ValueError."""
     from swift.dev.dataset import EncodedDataset
     with pytest.raises(ValueError, match='already encoded'):
         EncodedDataset(dataset, build_template(processor))
 
 
-# ---- PackingDataset: now inherits instead of wrapping ----------------------------------------
+# ---- PackingDataset ---------------------------------------------------------------------------
 
 
 def test_packing_plans_from_its_own_lengths(processor, dataset):
@@ -228,11 +217,8 @@ def test_packing_respects_packing_length(processor, dataset):
 
 
 def test_packing_leaves_out_unusable_rows(processor, dataset):
-    """A row that reads 0 cannot be served, so reserving room for it would misplan the pack.
-
-    48 rejects part of the real 40-60 distribution rather than all of it: with every row rejected the
-    plan would be empty and the check would hold for the wrong reason.
-    """
+    """A row that reads 0 cannot be served and must not be planned into packs; max_length=48
+    rejects only part of the rows so the plan stays non-empty."""
     from swift.dev.dataset import PackingDataset
     ds = PackingDataset(build_template(processor, max_length=48), dataset, packing_length=256,
                         load_from_cache_file=False)

@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Model loading: checkpoint/architecture resolution and the :class:`ModelLoader` base (:mod:`base`),
-plus the built-in family registrations (every other module in this package).
-
-Importing this package registers every built-in model family. Each family module calls
-``@register_model`` at import time, so they are imported here purely for that side effect -- mirroring
-how the dataset ``loader`` package wires its registrations. The import is dynamic (``pkgutil``) so a
-newly added family module is picked up without editing a list here.
-"""
+"""Model loading: checkpoint/architecture resolution and the ModelLoader base. Importing this
+package registers every built-in model family (each module's @register_model side effect)."""
 
 import importlib
 import pkgutil

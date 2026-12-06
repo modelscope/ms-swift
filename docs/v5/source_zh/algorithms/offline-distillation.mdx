@@ -239,7 +239,7 @@ for trajs, batch_facts in driver:
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
 ```
 
-OPSD 复用同一循环与 `teacher_signal`，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_dataset_rows` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
+OPSD 复用同一循环与 `teacher_signal`，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_encode_row` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
 
 ```python
 'rl_config': RLConfig(

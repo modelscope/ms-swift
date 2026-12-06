@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F17 row 04-F-2 / 20-D-4 (ms-swift twin): the preference encoder materialises lazy logps.
-
-Kills: 04-F-2 -- torch.as_tensor recursed into an un-materialised Future's scalar leaves (the KTO
-z_KL crash). Reverse: drop the collect() call and the Future case goes red.
-Oracle: hand-summed response positions: labels [-100, -100, 5, 6] select positions 2, 3 of
-[9, 9, 1, 2] -> 1 + 2 = 3.0.
-"""
 from concurrent.futures import Future
 
 import torch

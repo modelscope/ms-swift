@@ -88,10 +88,8 @@ def sft_main(argv: Optional[List[str]] = None) -> List[dict]:
     }
     if task_type not in recipes:
         raise ValueError(f'Unsupported SFT task_type: {task_type!r}.')
-    # Every SFT recipe accepts the Megatron Configs: the head is built worker-side (mcore-bridge
-    # for seq_cls/embedding/reranker, the decision family loader for decision), so the backend
-    # choice is orthogonal to the task family (defect124: the old causal_lm/decision-only guard
-    # rejected three families the loader already supports).
+    # Every SFT recipe accepts the Megatron Configs: the head is built worker-side, so the backend
+    # choice is orthogonal to the task family.
     megatron_kwargs = ({
         'megatron_config': configs['megatron_config'],
         'moe_config': configs['moe_config']

@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S0 -- the test suite's own foundations (ut_plan S0-01..S0-10).
-
-Every later number builds on five pieces: conftest's tmp-reclaim + runtime isolation,
-``reset_twinkle_runtime``, ``TinyModel``/``TinyData``, ``tiny_loader`` and the torchrun runners. A
-fault in any of them poisons whole families of tests downstream, so each gets its own oracle here
-rather than being trusted. Each test's docstring names the ut_plan id it closes.
-"""
 import json
 import os
 import subprocess
@@ -47,18 +40,14 @@ def test_heavy(tmp_path):
 
 
 def _run_reclaim_subprocess(tmp_path: Path, *, fail: bool) -> Path:
-    """Run one slow sentinel test in a fresh pytest; return its basetemp tree for inspection.
-
-    The case file lives OUTSIDE tests/v5, so the tree's conftest only reaches it because the
-    subprocess loads it explicitly as a plugin (``-p``); that is exactly what makes this a real
-    end-to-end check of the fixture rather than a re-implementation of its logic.
-    """
+    """Run one slow sentinel test in a fresh pytest; return its basetemp tree. The case file lives
+    outside tests/v5, so the conftest is loaded explicitly as a plugin (``-p``)."""
     case_file = tmp_path / 'case_reclaim' / 'test_reclaim.py'
     case_file.parent.mkdir(parents=True)
     case_file.write_text(_FAIL_CASE if fail else _PASS_CASE)
     basetemp = tmp_path / 'basetemp'
-    # tests.v5 is not part of the installed swift package (unlike the old swift.dev.tests), so the
-    # subprocess needs the repo root on PYTHONPATH to import the conftest plugin at all.
+    # tests.v5 is not part of the installed swift package, so the subprocess needs the repo root
+    # on PYTHONPATH to import the conftest plugin.
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT) + os.pathsep + os.environ.get('PYTHONPATH', ''))
     proc = subprocess.run([
         PYTEST_BIN, str(case_file), '-p', 'tests.v5.conftest', '--basetemp', str(basetemp),
@@ -71,13 +60,7 @@ def _run_reclaim_subprocess(tmp_path: Path, *, fail: bool) -> Path:
 
 @pytest.mark.parametrize('fail', [False, True], ids=['pass-reclaims', 'fail-keeps'])
 def test_slow_tmp_reclaim(tmp_path, fail):
-    """S0-01: a PASSING slow test's tmp_path is deleted, a FAILING one's is kept.
-
-    The reclaim exists because a slow Megatron run writes 12-15 GB into tmp_path and pytest keeps the
-    last 3 basetemp trees; the failure mode it kills is ENOSPC misread as a checkpointing bug. Kill
-    direction check: a reclaim that never fires leaves the passing tree behind (asserted gone), one
-    that fires on failures destroys the only evidence for debugging (asserted kept).
-    """
+    """A PASSING slow test's tmp_path is deleted, a FAILING one's is kept as debugging evidence."""
     heavy_tmp = _run_reclaim_subprocess(tmp_path, fail=fail)
     if fail:
         assert (heavy_tmp / 'sentinel.txt').read_text() == 'keep-me'
@@ -86,12 +69,8 @@ def test_slow_tmp_reclaim(tmp_path, fail):
 
 
 def test_reset_restores_infra_globals():
-    """S0-02: stale ray-era infra globals are cleared, and TWINKLE_MODE decides the restored mode.
-
-    Without the reset a local-mode construction after a ray run inherits ``_mode='ray'`` and the
-    ``@remote_class`` path raises "Unsupported mode". The restored default must be the import-time
-    one, not None -- None breaks runs that never called initialize().
-    """
+    """Stale infra globals are cleared and TWINKLE_MODE decides the restored mode; the restored
+    default must be the import-time one, not None (None breaks runs that never called initialize())."""
     import twinkle.infra as infra
     infra._mode = 'ray'
     infra._device_group, infra._device_mesh = object(), object()
@@ -106,12 +85,8 @@ def test_reset_restores_infra_globals():
 
 
 def test_reset_allows_reinit_with_different_precision():
-    """S0-03: after the reset, a second Accelerator with a DIFFERENT mixed_precision builds.
-
-    accelerate's state is a process-global singleton keyed on the first setting; without the reset
-    the second construction dies with "AcceleratorState has already been initialized and cannot be
-    changed", which reads as a product bug but is test-harness leakage.
-    """
+    """After the reset, a second Accelerator with a DIFFERENT mixed_precision builds (accelerate's
+    state is a process-global singleton keyed on the first setting)."""
     from accelerate import Accelerator
     Accelerator(mixed_precision='no')
     reset_twinkle_runtime()
@@ -121,12 +96,12 @@ def test_reset_allows_reinit_with_different_precision():
 
 @pytest.fixture(scope='module')
 def tiny_dir(tmp_path_factory):
-    """One shared TinyModel build for the two consumers (S0-04 load-back, S0-05 loss anchor)."""
+    """One shared TinyModel build for the two consumers (load-back, loss anchor)."""
     return TinyModel.build(tmp_path_factory.mktemp('tiny') / 'tiny')
 
 
 def test_tiny_model_build_produces_loadable_dir(tiny_dir):
-    """S0-04: the built directory reloads through AutoModel with the shrunk geometry intact."""
+    """The built directory reloads through AutoModel with the shrunk geometry intact."""
     from transformers import AutoConfig, AutoModelForCausalLM
     config = AutoConfig.from_pretrained(tiny_dir)
     assert config.num_hidden_layers == 4
@@ -136,12 +111,8 @@ def test_tiny_model_build_produces_loadable_dir(tiny_dir):
 
 
 def test_first_loss_anchors_ln_vocab(tiny_dir):
-    """S0-05: a randomly-initialised model's first loss must start near ``ln(vocab_size)``.
-
-    This is the oracle every e2e loss assertion leans on: a shifted, masked or double-normalised
-    loss lands far away from it immediately, where "is it finite" stays green. Measured deviation on
-    this build is ~0.03, so the 0.5 band still kills any labels misalignment.
-    """
+    """A randomly-initialised model's first loss starts near ``ln(vocab_size)``; the 0.5 band kills
+    any labels misalignment that "is it finite" would miss."""
     from transformers import AutoModelForCausalLM, AutoTokenizer
     expected = TinyModel.initial_loss(tiny_dir)
     model = AutoModelForCausalLM.from_pretrained(tiny_dir)
@@ -152,11 +123,8 @@ def test_first_loss_anchors_ln_vocab(tiny_dir):
 
 
 def test_loader_builder_keeps_family_hooks(tmp_path):
-    """S0-06 (dense half): loader_builder('qwen2') walks the REGISTERED loader's full chain.
-
-    config -> processor -> model, each through the family's hooks, then shrinks -- so the tiny
-    checkpoint is still a qwen2 built by qwen2's own loader, not a bare from_config.
-    """
+    """loader_builder('qwen2') walks the registered loader's full chain (config -> processor ->
+    model) then shrinks, so the tiny checkpoint is still built by qwen2's own loader."""
     from transformers import AutoConfig, AutoModelForCausalLM
     from tests.v5.tiny_loader import loader_builder
     model_dir = TinyModel.build(tmp_path / 'dense', builder=loader_builder('qwen2'))
@@ -168,11 +136,8 @@ def test_loader_builder_keeps_family_hooks(tmp_path):
 
 
 def test_loader_builder_shrinks_moe_geometry(tmp_path):
-    """S0-06 (MoE half): loader_builder('qwen3_moe') shrinks a REAL MoE geometry, not an invented one.
-
-    The config starts from the real Qwen3-30B-A3B snapshot, so ``num_experts=4`` is a shrink of a
-    family the loader genuinely knows -- this is the row capability tests will name.
-    """
+    """loader_builder('qwen3_moe') shrinks a real MoE geometry: the config starts from the real
+    Qwen3-30B-A3B snapshot, a family the loader genuinely knows."""
     from transformers import AutoConfig, AutoModelForCausalLM
     from tests.v5.tiny_loader import loader_builder
     model_dir = TinyModel.build(
@@ -191,11 +156,8 @@ def test_loader_builder_shrinks_moe_geometry(tmp_path):
 
 
 def test_shrink_truncates_per_layer_lists(tmp_path):
-    """S0-07: per-layer lists follow the layer count down; unrelated lists stay untouched.
-
-    transformers>=4.54 validates ``len(layer_types) == num_hidden_layers`` at SAVE time, so the
-    assertion is the save itself, not just the attribute state.
-    """
+    """Per-layer lists follow the layer count down; unrelated lists stay untouched. transformers>=4.54
+    validates ``len(layer_types) == num_hidden_layers`` at SAVE time, so the assertion is the save."""
     from transformers import Qwen3Config
     from tests.v5.tiny_loader import shrink
     config = Qwen3Config(num_hidden_layers=24)
@@ -204,16 +166,12 @@ def test_shrink_truncates_per_layer_lists(tmp_path):
     shrink(config, {'num_hidden_layers': 4})
     assert config.layer_types == ['full_attention', 'sliding_attention'] * 2
     assert config.some_unrelated == [1, 2, 3]
-    config.save_pretrained(str(tmp_path))  # the length check that used to fire late fires here if broken
+    config.save_pretrained(str(tmp_path))  # save-time validation of the layer_types length
 
 
 def test_launch_timeout_kills_the_process_group():
-    """S0-08: Runners.launch's timeout actually fires and kills the whole session.
-
-    The failure it guards against is unbounded: torchrun's grandchildren inherit the pipes, so a
-    plain subprocess.run(timeout=...) keeps waiting for EOF and one run hung for 12 hours. The kill
-    must land well under a minute for the harness to stay usable, hence the wall-clock bound.
-    """
+    """Runners.launch's timeout fires and kills the whole session: torchrun's grandchildren inherit
+    the pipes, so a plain subprocess.run(timeout=...) would keep waiting for EOF."""
     start = time.monotonic()
     with pytest.raises(AssertionError, match='exceeded'):
         Runners.launch(['sleep', '600'], timeout=3)
@@ -221,12 +179,8 @@ def test_launch_timeout_kills_the_process_group():
 
 
 def test_rendezvous_port_zero_two_ranks():
-    """S0-09: the c10d ``port=0`` rendezvous stands up two real ranks on this box.
-
-    NOT ``--master_port=0``: that exports MASTER_PORT=0 so rank 1 dials port 0 and hangs. Every
-    two-GPU runner later depends on this contract, and both ranks printing after one all-reduce
-    proves both made it through rendezvous AND the collective.
-    """
+    """The c10d ``port=0`` rendezvous stands up two real ranks; NOT ``--master_port=0`` -- that
+    exports MASTER_PORT=0 so rank 1 dials port 0 and hangs."""
     res = Runners.launch([
         TORCHRUN_BIN, '--nproc_per_node=2', *Runners.RENDEZVOUS, Runners.path('rendezvous_smoke')],
         timeout=300)
@@ -263,12 +217,8 @@ _ROW_SHAPES = {
 
 @pytest.mark.parametrize('kind', sorted(_ROW_SHAPES))
 def test_tiny_data_row_shapes(kind, tmp_path):
-    """S0-10: each TinyData writer emits the exact row shape its family's loader expects.
-
-    The shapes are copied from registered loaders (embedding's lists-of-conversations, seq_cls's
-    integer label), so a drift here breaks every family e2e that builds its dataset from TinyData --
-    the point of the per-kind assertion rather than "is it valid json".
-    """
+    """Each TinyData writer emits the exact row shape its family's loader expects (shapes copied
+    from the registered loaders)."""
     path = getattr(TinyData, kind)(tmp_path / f'{kind}.jsonl', n=4)
     rows = [json.loads(line) for line in Path(path).read_text(encoding='utf-8').splitlines()]
     assert len(rows) == 4

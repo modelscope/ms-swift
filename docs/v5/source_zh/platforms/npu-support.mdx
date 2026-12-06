@@ -146,7 +146,7 @@ export IMAGE_NAME=quay.io/ascend/ms-swift:5.0.0-A2-py311-CANN9.0.0-ubuntu22.04
 export WORKSPACE=/path/to/workspace
 ```
 
-如果需要自行构建镜像，先 clone modelscope 仓库，然后使用仓库中的 [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/Dockerfile.ascend) 和 [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py)：
+如果需要自行构建镜像，先 clone modelscope 仓库，然后使用仓库中的 [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/ascend/Dockerfile.ascend) 和 [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py)：
 
 ```shell
 git clone https://github.com/modelscope/modelscope.git
@@ -254,7 +254,7 @@ pip install vllm-ascend==0.23.0 \
 训练前，在仓库根目录使用训练所用的 Python 环境运行：
 
 ```shell
-python examples/ascend/check_env.py
+python examples/v4/ascend/check_env.py
 ```
 
 脚本按基础环境，软件组件，Ascend 安装信息和 NPU 状态四组输出表格。软件组件包括 PyTorch，torch-npu，ms-swift，Megatron Core，MindSpeed，mcore-bridge 和 triton-ascend，未检测到的组件会逐项提示。Note 列显示组件安装位置，Python 解释器路径或驱动/CANN 版本文件所在目录，长路径自动换行。取得设备信息时附上 `npu-smi` 自带的状态表格。
@@ -798,7 +798,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
 完成训练，推理或部署后，可以使用 ms-swift 内置的 EvalScope 能力对原始模型或微调后的 checkpoint 进行评测，`swift eval` 的参数见[命令行参数](../interfaces/cli.mdx)。
 
 ## 📄 发布
-如果需要将NPU训练后的checkpoint，合并后的模型或量化后的模型发布到ModelScope/HuggingFace，可以在 `swift export` 或 `swift merge` 时加 `--push_to_hub true --hub_model_id <模型 id>` 直接推送，参数见[命令行参数](../interfaces/cli.mdx)。
+如果需要将NPU训练后的checkpoint，合并后的模型或量化后的模型发布到ModelScope/HuggingFace，可以在 `swift export` 时加 `--push_to_hub true --hub_model_id <模型 id>` 直接推送（`swift merge` 只做权重合并，不接受推送参数），参数见[命令行参数](../interfaces/cli.mdx)。
 
 ## ⚠️ FAQ
 

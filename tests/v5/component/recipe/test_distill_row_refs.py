@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The driver-side distill teacher signal never opens a rollout row.
-
-Under ray the streaming driver hands its rows over as ObjectRefs (``stash``), so a driver-side
-``row.get(...)`` is an AttributeError, not a read. The response projection therefore runs on the
-scoring ranks (``output_frame='response'``) and the privileged re-encode on its carrier actor.
-"""
+"""Under ray the driver's rows are ObjectRefs, so a driver-side row.get is an AttributeError: response
+projection runs on the scoring ranks (output_frame='response') and the re-encode on the carrier actor."""
 import pytest
 
 ray = pytest.importorskip('ray')
@@ -53,12 +49,8 @@ def test_response_logps_asks_the_scorer_for_the_response_frame(ray_cluster):
 
 @pytest.mark.parametrize('groups', [['g', 'g'], ['g0', 'g1']])
 def test_mopd_scores_every_teacher_not_just_the_last(monkeypatch, groups):
-    """K channels must come from K DISTINCT teachers.
-
-    The task lambdas are built in a comprehension; a free ``teacher`` loop variable is late-binding,
-    so every channel would score with the last teacher and the probability mixture would silently
-    collapse to K copies of it (same group serial, disjoint groups overlapped -- both paths).
-    """
+    """K channels must come from K DISTINCT teachers: a free ``teacher`` loop variable in the task
+    comprehension is late-binding and would collapse every channel onto the last teacher."""
     from types import SimpleNamespace
 
     from swift.dev.recipe.distill import signal
@@ -85,10 +77,8 @@ def test_mopd_scores_every_teacher_not_just_the_last(monkeypatch, groups):
 
 
 def test_opsd_reencodes_on_the_privileged_carrier_before_scoring(monkeypatch):
-    """The OPSD (``logps``) branch: the rows go to the carrier actor as references, with the
-    strict-prompt contract on, and the carrier's output -- never the raw rows -- is what the
-    teacher scores. Roll back the wiring (drop ``require_teacher_prompt``, score the raw rows,
-    or pick another teacher) and this goes red."""
+    """The OPSD (``logps``) branch: rows go to the carrier actor as references with the strict-prompt
+    contract on, and the teacher scores the carrier's output, never the raw rows."""
     from types import SimpleNamespace
 
     from swift.dev.recipe.distill import signal

@@ -1,21 +1,7 @@
-"""defect80 (5feb7e9eb) / 13-D-1: the device plan's nproc_per_node is the per-node device stride, not the
-global rank span, and it is read from the Ray CLUSTER (ResourceManager.infer_nproc_per_node), not from
-the driver's local device_count. ResourceManager maps rank->(node,device) via rank//stride /
-rank%stride and filters nodes by device_count >= stride; passing the span made every plan whose
-disjoint auxiliary ranks overflow the visible devices fail with a misleading "available: 0".
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-PLAN (case | input | expected | kills):
- 1 span-fits | span3 nodes[4] | 3 | always-per_node over-reservation
- 2 span-equals | span4 nodes[4] | 4 | off-by-one (< instead of <=)
- 3 span-overflows | span5 nodes[4] | 4 | old stride=span bug (defect80 itself)
- 4 span1 | span1 nodes[8] | 1 | single-GPU minimal reservation lost
- 5 heterogeneous | span9 nodes[8,4] | 8 | min/max mix-up: a 4-device stride maps ranks 8 onto node 2
- 6 dead-node | span5 nodes[8 dead, 4 alive] | 4 | dead node counted
- 7 no-device-node | nodes[{}] | ValueError | silent stride 0
-
-Oracle = the ResourceManager contract (rank//stride node mapping), hand-computed min().
-Reverse-verify: revert min() to `return rank_span` -> case 3 RED (5 != 4), cases 1/2/4 stay GREEN.
-"""
+"""nproc_per_node is the per-node device stride read from the Ray cluster, not the global rank span;
+ResourceManager maps ranks via rank//stride, so a span wider than a node's devices misplaces ranks."""
 
 import pytest
 

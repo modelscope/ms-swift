@@ -13,9 +13,8 @@ F_DIVERGENCE_TYPE = Literal["reverse_kl", "forward_kl", "js_divergence", "alpha_
 POLICY_RL_TYPES = frozenset({"grpo", "ppo", "real"})
 DISTILL_RL_TYPES = frozenset({"gkd", "opsd", "mopd"})
 PREFERENCE_RL_TYPES = frozenset({"dpo", "kto", "cpo", "orpo", "simpo", "rm"})
-#: Algorithms that train against a separate reference model. The others either fold the reference into
-#: their own loss (CPO/ORPO/SimPO) or, under LoRA, use the adapter-disabled base as the reference.
-#: process (defaulting) and validate (refusing an unused --ref_model) read this one declaration.
+#: Algorithms that train against a separate reference model; the others fold the reference into
+#: their loss (CPO/ORPO/SimPO) or use the adapter-disabled base under LoRA. process and validate read this.
 RL_TYPES_USING_REF_MODEL = POLICY_RL_TYPES | frozenset({"dpo", "kto"})
 #: Of those, the ones whose only use of the reference is the KL term: beta=0 drops it, so no reference
 #: is loaded even under full-parameter tuning.
@@ -31,7 +30,7 @@ class RLConfig(Config):
     """RLHF algorithm hyperparameters for all supported rl_type variants."""
 
     # === Core ===
-    # Which algorithm the RL command runs; opsd/mopd/rft are this refactor's first-class additions.
+    # Which algorithm the RL command runs.
     rl_type: Literal[
         "dpo", "orpo", "simpo", "kto", "cpo", "rm", "ppo", "grpo", "gkd", "opsd", "mopd", "rft", "real"
     ] = "dpo"
@@ -40,20 +39,15 @@ class RLConfig(Config):
     ref_model_type: Optional[str] = None
     ref_model_revision: Optional[str] = None
     # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
-    # (card-frugal but pins a large reference to one GPU). Refused by validation for a LoRA reference
-    # (the adapter-disabled base) and for the algorithms that fold the reference into their loss.
+    # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
     ref_parallel_spec: Optional[str] = None
     # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
     # always plans its own group, whatever this is.
     critic_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512
-    # Storage dtype of the online policy's parameters on the transformers backend. The default
-    # 'float32' keeps fp32 master weights for a full-parameter policy; under an adapter the frozen
-    # base has no master weight to keep, so an UNNAMED default stores it in the compute dtype instead
-    # (name --actor_param_dtype float32 to store it in fp32). A half type ('float16' / 'bfloat16')
-    # halves the footprint at the price of half-precision-rounded merges when the weights are
-    # published. Compute precision follows ModelConfig.torch_dtype independently.
+    # Storage dtype of the online policy's parameters (transformers backend). Default 'float32' keeps
+    # fp32 master weights for full-param; under an adapter an UNNAMED default uses the compute dtype.
     actor_param_dtype: Literal["float32", "float16", "bfloat16"] = "float32"
 
     # === DPO ===
@@ -80,8 +74,7 @@ class RLConfig(Config):
     gamma: float = 1.0
     lam: float = 0.95
     # Length-adaptive GAE lambda (SAO): lambda_i = 1 - 1/(lam_alpha * response_len_i), clamped to
-    # [0, 1]; None keeps the fixed lam. Long responses lean toward lambda=1 (low bias), short ones
-    # toward 0 (low variance).
+    # [0, 1]; None keeps the fixed lam.
     lam_alpha: Optional[float] = None
 
     # === GRPO ===
@@ -106,8 +99,7 @@ class RLConfig(Config):
     ] = None
     f_norm: float = 1.0  # GPG advantage normalization divisor; 1.0 disables
     # Discount of an earlier collected segment's broadcast advantage by the trainable tokens its
-    # episode still generates after it (gamma ** N, CompactionRL's trajectory-position
-    # correction); 1.0 is the uniform broadcast. Needs segment_policy='collect'.
+    # episode still generates after it (gamma ** N); 1.0 = uniform. Needs segment_policy='collect'.
     segment_discount: float = 1.0
     kl_in_reward: Optional[bool] = None
     scale_rewards: Optional[Literal["group", "batch", "none", "gdpo"]] = None
@@ -183,7 +175,7 @@ class RLConfig(Config):
     # sampled-token log-probs; NOT the rollout temperature (see sampling_temperature).
     distill_temperature: float = 0.9
     # SAMPLING temperature for the student's on-policy generation; None falls back to
-    # distill_temperature (the pre-split behavior).
+    # distill_temperature.
     sampling_temperature: Optional[float] = None
 
     # === RM ===

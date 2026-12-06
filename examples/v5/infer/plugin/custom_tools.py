@@ -1,28 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""An EXTERNAL tool plugin: bring your own tools instead of the built-in ``sandbox``.
+"""External tool plugin: ``--external_plugins <this file> --tools calculator`` (also needs ``--max_turns``).
 
-``--tools`` selects tool plugins by registered name. ``sandbox`` is the built-in one (it builds the
-sandbox env, whose run_command/write_file/read_file the rollout binds to each episode's session). To
-use your own, write a ``ToolPlugin`` in a .py like this, register it under a name, then point the run
-at the file and the name::
-
-    swift infer ... --external_plugins examples/v5/infer/plugin/custom_tools.py --tools calculator
-
-``--external_plugins`` accepts a local .py file, a local folder (its ``__init__.py`` is imported), or a
-hub id (``hf://``/``ms://``, downloaded if absent), and imports it before anything is built
-(``PluginRegistry.load_configured``), so the ``@PluginRegistry.register`` below has run by the time
-``--tools calculator`` is resolved. Tools are a multi-turn feature, so a run that names any tool also
-needs ``--max_turns``.
-
-Contract (see ``swift.dev.utils.plugin.ToolPlugin`` and ``twinkle_agentic.tools.base.Tool``):
-  * ``ToolPlugin.build()`` is called once per run and returns the twinkle ``Tool`` objects every
-    episode may call; the rollout copies them per episode. Tools that act in the sandbox workspace
-    are the env's own (``--tools sandbox``), not built here.
-  * Each ``Tool`` implements ``__call__(tool_name, arguments) -> str`` (the observation fed back to the
-    model) and ``tool_info() -> {'type': 'function', 'function': {name, description, parameters}}``
-    (the OpenAI-shaped schema advertised in the prompt). ``ToolManager`` indexes tools by that name.
+``ToolPlugin.build()`` returns twinkle Tools; each implements ``__call__(tool_name, arguments) -> str``
+and ``tool_info()`` (the OpenAI-shaped function schema).
 """
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, batch smoke, 1 card(s), 2026-11-24)
 from __future__ import annotations
 import ast
 import operator

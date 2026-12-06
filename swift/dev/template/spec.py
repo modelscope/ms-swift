@@ -1,11 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The construction input a dev Template is rebuilt from on a worker (``Template.from_spec``).
-
-``twinkle.template.construct_template`` passes a ``template_spec`` through opaquely to
-``from_spec``, so the value is swift's own: a projection of ``TemplateConfig`` (field names
-identical except ``template`` -> ``template_type``) plus the ``ModelConfig`` subset the worker
-needs to rebuild the processor. The message/encoding contract lives in ``twinkle.template.contract``.
-"""
+"""Construction input for ``Template.from_spec``: ``TemplateConfig`` fields (``template`` ->
+``template_type``) plus the ``ModelConfig`` subset needed to rebuild the processor on a worker."""
 from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass

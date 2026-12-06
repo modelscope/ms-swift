@@ -1,9 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""GraphSession command protocol and the preview surface (S20 20f).
-
-The command loop and pagination are the REAL product surface; only the
-bindings are fakes. Preview pagination is driven against a known 10-row lane
-injected through ``record_output`` -- the row list is the oracle."""
+"""The command loop and pagination are real; only the bindings are fakes."""
 import pytest
 
 from swift.dev.webui.registry import REGISTRY
@@ -24,12 +20,12 @@ def running_session():
 class TestRunProtocol:
     """Receipts are immediate; results ride events; nothing is materialised."""
 
-    def test_run_receipt_is_immediate_and_lean(self, running_session):  # S20-39
+    def test_run_receipt_is_immediate_and_lean(self, running_session):
         _session, _fakes, _events, reply = running_session
         assert reply['ok'] and reply['accepted'] and reply['request_id'] == 'r1'
         assert 'outputs' not in reply
 
-    def test_run_end_carries_no_outputs(self, running_session):  # S20-40
+    def test_run_end_carries_no_outputs(self, running_session):
         _session, _fakes, events, _reply = running_session
         run_end = next(payload for kind, payload in events if kind == 'run_end')
         assert 'outputs' not in run_end
@@ -38,7 +34,7 @@ class TestRunProtocol:
         assert set(result) >= {'mode', 'rounds', 'optimizer_steps', 'state'}
         assert result['optimizer_steps'] == 1
 
-    def test_duplicate_request_id_is_idempotent(self, running_session):  # S20-48
+    def test_duplicate_request_id_is_idempotent(self, running_session):
         session, fakes, _events, _reply = running_session
         reply = session.command({'op': 'run', 'request_id': 'r1',
                                  'mode': 'component', 'target': 'sync'})
@@ -55,13 +51,13 @@ class TestPreview:
             'node': node_id, 'type': 'score',
             'output': {lane: rows}}
 
-    def test_nodes_listing_without_node_id(self, running_session):  # S20-41
+    def test_nodes_listing_without_node_id(self, running_session):
         session, _fakes, _events, _reply = running_session
         reply = session.command({'op': 'preview'})
         assert reply['ok'] and 'nodes' in reply
         assert 'train' in reply['nodes'] and 'score' in reply['nodes']
 
-    def test_lane_summaries_with_node_only(self, running_session):  # S20-42
+    def test_lane_summaries_with_node_only(self, running_session):
         session, _fakes, _events, _reply = running_session
         self._inject_lane(session, 'score', 'reward', [f'row{i}' for i in range(10)])
         reply = session.command({'op': 'preview', 'node_id': 'score'})
@@ -69,7 +65,7 @@ class TestPreview:
         summary = reply['lanes']['reward']
         assert summary['total'] == 10 and len(summary['head']) <= 2
 
-    def test_windowed_rows_with_offset_and_limit(self, running_session):  # S20-43
+    def test_windowed_rows_with_offset_and_limit(self, running_session):
         session, _fakes, _events, _reply = running_session
         rows = [f'row{i}' for i in range(10)]
         self._inject_lane(session, 'score', 'reward', rows)
@@ -78,27 +74,27 @@ class TestPreview:
         assert reply['ok'] and reply['total'] == 10
         assert reply['rows'] == rows[3:7]
 
-    def test_offset_beyond_total_is_an_empty_page(self, running_session):  # S20-44
+    def test_offset_beyond_total_is_an_empty_page(self, running_session):
         session, _fakes, _events, _reply = running_session
         self._inject_lane(session, 'score', 'reward', [f'row{i}' for i in range(10)])
         reply = session.command({'op': 'preview', 'node_id': 'score',
                                  'lane': 'reward', 'offset': 10, 'limit': 5})
         assert reply['ok'] and reply['rows'] == [] and reply['total'] == 10
 
-    def test_unknown_lane_names_the_available_ones(self, running_session):  # S20-45
+    def test_unknown_lane_names_the_available_ones(self, running_session):
         session, _fakes, _events, _reply = running_session
         self._inject_lane(session, 'score', 'reward', [1])
         reply = session.command({'op': 'preview', 'node_id': 'score', 'lane': 'nope'})
         assert not reply['ok']
         assert 'reward' in reply['error']
 
-    def test_unrecorded_node_says_run_it_first(self, running_session):  # S20-46
+    def test_unrecorded_node_says_run_it_first(self, running_session):
         session, _fakes, _events, _reply = running_session
         session._outputs.pop('score', None)
         reply = session.command({'op': 'preview', 'node_id': 'score'})
         assert not reply['ok'] and 'run the node first' in reply['error']
 
-    def test_limit_above_the_channel_bound_refused(self, running_session):  # S20-47
+    def test_limit_above_the_channel_bound_refused(self, running_session):
         session, _fakes, _events, _reply = running_session
         self._inject_lane(session, 'score', 'reward', [f'row{i}' for i in range(10)])
         from swift.dev.webui.graph import GraphValidationError
@@ -110,16 +106,14 @@ class TestPreview:
 class TestUpdateAndRelease:
     """Edit-then-continue semantics and the only resource-ending path."""
 
-    def test_update_invalidates_changed_residents(self, running_session):  # S20-49
+    def test_update_invalidates_changed_residents(self, running_session):
         session, _fakes, _events, _reply = running_session
         declaration = session._declaration
-        # Derived from the registry rather than a literal: writing the declared default would leave
-        # the fingerprint unchanged, the resident would survive, and the case would go red for the
-        # wrong reason (or, once the default moves, pass without touching anything).
+        # Derive the value from the registry: writing the declared default leaves the fingerprint
+        # unchanged, so the resident would survive and the case would pass without touching anything.
         declared = next(p for p in REGISTRY['advantage'].params if p.name == 'num_generations')
-        # num_generations is a frame group-width param: the upstream (driver) and the
-        # consumer (adv) must carry the SAME value (graph._validate_group_width rejects a
-        # lone consumer edit). Move both so the edit is legal AND adv's fingerprint changes.
+        # num_generations is a group-width param: driver and adv must carry the same value, so move
+        # both to keep the edit legal and still change adv's fingerprint.
         for entry in declaration['nodes']:
             if entry['id'] in ('driver', 'adv'):
                 entry['params']['num_generations'] = declared.default + 1
@@ -128,7 +122,7 @@ class TestUpdateAndRelease:
         assert 'adv' not in session._residents   # fingerprint changed -> dropped
         assert 'policy' in session._residents    # untouched resident survives
 
-    def test_update_over_training_state_demands_reset(self, running_session):  # S20-49b
+    def test_update_over_training_state_demands_reset(self, running_session):
         session, _fakes, _events, _reply = running_session
         declaration = session._declaration
         for entry in declaration['nodes']:
@@ -138,7 +132,7 @@ class TestUpdateAndRelease:
         assert session.state == 'reset_required'
         assert 'train' in session._residents  # nothing silently rebuilt under training state
 
-    def test_placement_change_demands_a_rebuild(self, running_session):  # S20-49c
+    def test_placement_change_demands_a_rebuild(self, running_session):
         session, _fakes, _events, _reply = running_session
         declaration = session._declaration
         for entry in declaration['nodes']:
@@ -147,7 +141,7 @@ class TestUpdateAndRelease:
         reply = session.command({'op': 'update', 'declaration': declaration})
         assert not reply['ok'] and reply['state'] == 'rebuild_required'
 
-    def test_release_clears_everything_and_refuses_runs(self, running_session):  # S20-50
+    def test_release_clears_everything_and_refuses_runs(self, running_session):
         session, fakes, _events, _reply = running_session
         assert session.command({'op': 'release'})['ok']
         assert session.state == 'released'

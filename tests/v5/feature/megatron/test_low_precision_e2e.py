@@ -1,31 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Megatron fp8 must be WIRED and must TRAIN -- the existing suite only proves it is accepted.
-
-``component/megatron/test_low_precision.py`` is entirely config/AST: it checks the fp8/fp4 knobs
-validate, that the kwargs are forwarded under Megatron's names, and that the amax defaults match
-legacy rather than Megatron. Not one test builds a model or runs a quantized GEMM. That is the
-refactor's difficulty (3) -- "a field existing is not the field being wired" -- and difficulty (7):
-the completeness guard proves classification completeness, not behaviour. ``attn_impl`` was already
-found silently ignored on Megatron while every forwarding assertion stayed green.
-
-The real gate is ``transformer_block.forward``'s ``if self.config.fp8:`` (mcore-bridge
-``model/modules/transformer_block.py``), which selects ``get_fp8_context(config)`` for the delayed
-recipe. So the load-bearing question is whether ``ModelConfig.fp8_format`` lands on the BUILT model's
-``config.fp8`` -- a forwarded kwarg that never reaches the config leaves fp8 silently off.
-
-PLAN (case | input | expected | failure it kills):
-* fp8_reaches_the_built_model | build the real mcore model with fp8='hybrid'/delayed/amax 1024
-  | decoder.config.fp8=='hybrid', fp8_recipe==delayed, amax_history_len==1024; and with fp8 unset
-    config.fp8 is None
-  | the kwarg being dropped between builder and model: fp8 declared, forwarded, never applied.
-* fp8_gemm_executes | a real TE Linear fwd+bwd under DelayedScaling on this device
-  | finite output AND finite non-zero weight grad
-  | fp8 accepted by config but the quantized kernel failing / producing garbage on this hardware.
-
-Both use the RUNTIME capability, never the device name: this box masks the name ('NVIDIA L20C')
-while the CUDA runtime reports cc=10.0 / 148 SM (B200), so a name-based gate would mis-detect.
-Unavailable hardware/TE is a SKIP with a stated reason, never a silent pass or an xfail.
-"""
+"""Gate fp8 on the RUNTIME capability, never the device name (this box masks the name); unavailable
+hardware/TE is a skip with a stated reason, never a silent pass."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -72,12 +47,8 @@ def single_rank_parallel_state():
 
 
 def _build_decoder_config(model_dir, *, fp8_format):
-    """Build the REAL model and return the config its transformer block will read at forward time.
-
-    Mirrors twinkle's MegatronBridgeBackend.build_config: hf_to_mcore_config on the checkpoint, then
-    the quantization kwargs the builder forwards under Megatron's names (builder/model.py
-    _apply_fp8_kwargs: fp8_format->fp8, plus recipe/amax history/algo).
-    """
+    """Build the real model and return the config its transformer block reads at forward time
+    (hf_to_mcore_config plus the fp8 kwargs the builder forwards under Megatron's names)."""
     import torch
     from transformers import AutoConfig
 
@@ -94,11 +65,7 @@ def _build_decoder_config(model_dir, *, fp8_format):
 
 
 def test_fp8_format_reaches_the_built_models_config(tiny_model_dir, single_rank_parallel_state):
-    """The kwarg must land on the model that RUNS, which is what transformer_block's gate reads.
-
-    Reverse-verify: drop ``fp8`` from the forwarded kwargs and the first assertion fails on
-    ``config.fp8 is None`` -- i.e. exactly the silently-unquantized run the AST suite cannot see.
-    """
+    """The fp8 kwarg must land on the built model's config, which transformer_block's gate reads."""
     reason = _fp8_runtime_reason()
     if reason:
         pytest.skip(f'fp8 not executable here: {reason}')
@@ -122,11 +89,8 @@ def test_fp8_is_absent_when_not_requested(tiny_model_dir, single_rank_parallel_s
 
 
 def test_a_real_fp8_gemm_trains_on_this_device(single_rank_parallel_state):
-    """fp8 must execute, not merely be declarable: a real TE fwd+bwd under DelayedScaling.
-
-    Finite output alone is insufficient (bf16 is finite too), so the weight gradient must also be
-    finite AND non-zero -- a dead quantized path can return finite zeros.
-    """
+    """A real TE fwd+bwd under DelayedScaling: output finite AND weight grad finite and non-zero
+    (finite zeros would mean a dead quantized path)."""
     reason = _fp8_runtime_reason()
     if reason:
         pytest.skip(f'fp8 not executable here: {reason}')

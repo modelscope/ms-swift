@@ -14,17 +14,19 @@ class InferConfig(Config):
     """
 
     # === Engine ===
-    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler subclass/plugin source, 'no' (none), or
-    # 'openai': the chat-completions API of an already-served model (needs --infer_url; --model is
-    # both the served model name and the local tokenizer/template source).
+    # 'vllm'/'transformers'/'sglang' ('pt' alias), a Sampler source, 'no', or 'openai' (chat API of
+    # an already-served model: needs --infer_url; --model is only the served name, nothing loads locally).
     sampler: Any = 'transformers'
     #: OpenAI-compatible base_url for sampler='openai' (e.g. http://127.0.0.1:8100/v1); no local engine
-    #: is built, the served model answers and the reply is re-encoded with the local template.
+    #: is built and --model is only the served name: the server answers and applies its own template.
     infer_url: Optional[str] = None
     #: Bearer key for ``infer_url`` endpoints that require one; local deployments omit it.
     infer_api_key: Optional[str] = None
     # Requests batched into one engine call; transformers backend only (vLLM/SGLang self-batch).
     max_batch_size: int = 1
+    #: GPUs each sampler worker sees. 1 (default) = one worker per card; >1 shards ONE worker across
+    #: that many cards (dp = cards // this), letting device_map='auto' split an oversized model.
+    sampler_gpus_per_worker: int = 1
 
     # === Dataset ===
     val_dataset_sample: Optional[int] = None  # take only this many rows; None runs all
@@ -62,10 +64,8 @@ class InferConfig(Config):
 
     # === Synthesis: reward knobs ===
     reward_threshold: Optional[float] = None  # candidates scoring at/below this are dropped
-    # (prm_threshold is gone as a field: v4's spelling is a LEGACY_ALIASES rename of
-    # reward_threshold, rewritten at argv level -- an API caller using the old name now gets an
-    # explicit TypeError instead of a silently dead knob.)
-    # Drop the whole prompt when this fraction of its candidates already score above threshold.
+    # Drop the whole prompt when this fraction of its candidates already score above threshold
+    # (the old prm_threshold spelling is a LEGACY_ALIASES rename of reward_threshold).
     easy_query_threshold: Optional[float] = None
     # Min-max normalise each prompt's scores before ranking/thresholding (relative, not absolute).
     normalize_rewards: bool = False

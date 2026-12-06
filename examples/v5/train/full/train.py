@@ -1,24 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 FULL-PARAMETER SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Same algorithm and loop as ../lora/train.py (read its header for the per-line commentary); the
-# ONLY difference is the tuner: tuner='full' unfreezes every weight instead of attaching a low-rank
-# adapter. Consequences you can see in this file:
-#   * TunerConfig(tuner='full') -- no lora_rank/target_modules; ALL parameters train;
-#   * learning_rate drops 1e-4 -> 1e-5 (full weights move much more per step than an adapter);
-#   * the checkpoint saves the whole model, not an adapter (save_training_step handles both).
-# Full-parameter training needs more GPU memory than LoRA (optimizer states for every weight);
-# on models like this 4B one (large-memory) card is enough.
-#
-# RAY MODE: DistributedConfig(mode='ray', nproc_per_node=1) mirrors train.sh's single card.
-# SIMPLIFIED vs the recipe: no resume / periodic eval / best-model tracking / perf profiling --
-# the full versions live in swift/dev/recipe/supervised.py::run_supervised (what train.sh runs).
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/full/train.py
-# Convergence signal: the loss falling (self-cognition is new knowledge for the model).
-
 import math
 
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -42,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: PASS full-param 16 steps loss 2.4595->0.9812 Δθ≠0 tuner_config=None (2026-11-26, f695138b3)
 
 
 def build_configs() -> dict:

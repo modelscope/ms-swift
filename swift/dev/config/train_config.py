@@ -120,9 +120,8 @@ class TrainConfig(Config):
     optimizer_cuda_graph: bool = False
 
     # === Training cadence (Megatron-only) ===
-    # v4 spellings of the shared quantities (--lr/--train_iters/...) are parse-time aliases; only the
-    # Megatron-only quantities are declared here.
-    # Tokens-per-step expressed directly; Megatron derives the accumulation count from it.
+    # Shared quantities (--lr/--train_iters/...) are parse-time aliases; only Megatron-only ones are
+    # declared here. Tokens-per-step expressed directly; Megatron derives the accumulation count.
     global_batch_size: Optional[int] = None
     eval_iters: int = -1  # evaluation iterations per eval; -1 = the whole eval set
     microbatch_group_size_per_vp_stage: Optional[int] = None  # None lets Megatron choose

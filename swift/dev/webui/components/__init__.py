@@ -1,12 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Built-in component bindings: thin adapters over real twinkle / swift.dev objects.
-
-Importing this package registers every binding into
-``swift.dev.webui.component.COMPONENT_CLASSES``. Each class carries ``type``
-matching a registry descriptor and binds ONE native surface -- construction
-here, behaviour stays native. Heavy payloads move as references: bindings pass
-them through, never materialising token/logprob batches in this process.
-"""
+"""Built-in component bindings; importing this package registers them into COMPONENT_CLASSES."""
 from . import data, encoding, resources, signals, training  # noqa: F401 -- registration side effect
 
 

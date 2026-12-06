@@ -1,32 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A4 (gap_20261129 L2 formula layer): PPO value face, CPU PR-tier.
-
-Independent oracle: hand-written numpy fp32 closed forms (clipped value loss, textbook GAE
-recursion), never another path of the implementation. Tolerance fixed BEFORE measuring:
-atol 1e-6 (fp32, O(1) values, short reductions).
-
-Sub-checks:
-  * A4.1 value clip binds: on a constructed case where |values - old_values| exceeds
-    cliprange_value, the product equals the CLIPPED closed form and differs from the
-    UNCLIPPED one; vf_coef scales the loss;
-  * A4.2 GAE <-> critic sync: returns - advantages == values (the critic regresses onto the
-    same target GAE bootstrapped), and at values == old_values the value loss equals
-    0.5 * mean(advantages^2) computed from the HAND recursion;
-  * A4.3 critic update never writes back into the actor: the real product
-    ``train_mini_batches`` drives two real torch modules wrapped in the minimal
-    TrainingModel contract; the actor's post-step weights must equal an independent
-    policy-only SGD reference (any critic-lane step on the actor parameter breaks it).
-
-Reverse control per sub-check: single data/parameter point perturbation, the SAME assertion
-shown RED for the right reason, then restored GREEN. No product source is edited and no
-in-process code injection is used (the A4.3 reverse perturbs the test double's optimizer
-membership, simulating a leaky critic, to prove the oracle detects the write-back).
-
-Product code under test (live tree):
-  twinkle/src/twinkle/loss/value.py          -- PPOValueLoss.__call__ (clip at line 68-74)
-  twinkle/src/twinkle/advantage/gae.py       -- GAEAdvantage.token_advantages
-  swift/dev/recipe/policy/run_policy.py      -- train_mini_batches (critic lane, lines 180-184)
-"""
+"""Hand-written numpy fp32 closed forms (clipped value loss, textbook GAE recursion) as independent
+oracles; single-point data/parameter reverse controls, no product source edited."""
 
 import numpy as np
 import torch
@@ -99,14 +73,13 @@ def _gae_hand_oracle(rewards, values, gamma, lam):
     return adv, [a + v for a, v in zip(adv, values)]
 
 
-# --- A4.1 value clip binds on a constructed out-of-range case -----------------------------------
+# --- value clip binds on a constructed out-of-range case -----------------------------------------
 
 
 def test_value_clip_binds_closed_form():
     tag = "a4.value_clip_binds"
-    # 2 rows x 5 positions; position 0 is prompt (masked out). Row 0 moves +0.9 (> 0.2 clip),
-    # row 1 moves -0.7 (< -0.2 clip); returns lie BEYOND the moved values, so clipping pulls
-    # the estimate AWAY from the target and the max picks the clipped branch (clip binds).
+    # Row 0 moves +0.9, row 1 -0.7 (beyond the 0.2 clip) and returns lie beyond the moved values,
+    # so clipping pulls the estimate away from the target and the max picks the clipped branch.
     labels = torch.tensor([[-100, 3, 4, 5, 6], [-100, 7, 8, 9, 10]])
     old_values = torch.tensor([[0.0, 0.10, 0.20, 0.30, 0.40], [0.0, -0.10, -0.20, -0.30, -0.40]])
     values = (old_values + torch.tensor([[0.0, 0.9, 0.9, 0.9, 0.9], [0.0, -0.7, -0.7, -0.7, -0.7]])).clone()
@@ -148,7 +121,7 @@ def test_value_clip_binds_closed_form():
     MEASUREMENTS[-2]["reverse_red"] = msg
 
 
-# --- A4.2 GAE and the critic see the same advantages / returns ----------------------------------
+# --- GAE and the critic see the same advantages / returns ----------------------------------------
 
 
 def test_gae_critic_sync_identity_and_value_target():
@@ -165,9 +138,8 @@ def test_gae_critic_sync_identity_and_value_target():
         # sync identity: the critic target minus the GAE advantage is exactly the value estimate
         _close(ret[0][t] - adv[0][t], values[t], TOL, f"{tag}.identity{t}")
     _record(tag, exp_ret[0], ret[0][0], TOL)
-    # Feed the critic the SAME returns GAE wrote back, at values == old_values (the first PPO
-    # epoch): the value loss must equal 0.5 * mean(exp_adv^2) from the HAND recursion -- proving
-    # the critic regresses onto GAE's own bootstrap, not a second, drifted target.
+    # At values == old_values (first PPO epoch) the value loss must equal 0.5 * mean(exp_adv^2)
+    # from the hand recursion: the critic regresses onto GAE's own bootstrap, not a drifted target.
     labels = torch.tensor([[-100, 3, 4, 5, 6]])
     v = torch.tensor([[0.0] + values])
     old_v = torch.tensor([[0.0] + values])
@@ -187,16 +159,12 @@ def test_gae_critic_sync_identity_and_value_target():
     MEASUREMENTS[-1]["reverse_red"] = msg
 
 
-# --- A4.3 the critic optimizer never writes back into the actor ---------------------------------
+# --- the critic optimizer never writes back into the actor ---------------------------------------
 
 
 class _ToyModel:
-    """A real torch module behind the minimal TrainingModel contract train_mini_batches uses.
-
-    forward_backward computes a real loss on its OWN parameters and backwards it;
-    clip_grad_and_step steps its OWN real SGD optimizer. ``leak=True`` simulates the defect
-    "the critic optimizer also owns the actor parameter" (the reverse control).
-    """
+    """A real torch module behind the minimal TrainingModel contract train_mini_batches uses;
+    ``leak=True`` simulates the critic optimizer also owning the actor parameter (reverse control)."""
 
     def __init__(self, name, lr=0.1, actor=None, leak=False):
         self.name = name
@@ -242,6 +210,9 @@ class _ToyState:
         return False
 
     def on_step_begin(self):
+        pass
+
+    def publish_state(self, **kwargs):
         pass
 
     def on_pre_optimizer_step(self):
@@ -295,9 +266,8 @@ def test_critic_update_does_not_write_actor():
     assert np.abs(critic.weight.detach().numpy() - c0).max() > 1e-6, f"{tag}: critic never updated"
     assert critic.tasks == ["value", "value"], f"{tag}: critic tasks {critic.tasks}"
     assert all(t is None for t in actor.tasks), f"{tag}: actor lane must not carry task=value"
-    # (the weight equality against the independent policy-only reference above is the binding
-    # write-back check: any critic-lane step on the actor parameter would break it)
-    # reverse control: single-point defect -- critic optimizer ALSO steps the actor (leak=True).
+    # The weight equality above is the binding write-back check. Reverse control: single-point
+    # defect -- the critic optimizer ALSO steps the actor (leak=True).
     actor_r = _ToyModel("actor", lr=0.1)
     critic_r = _ToyModel("critic", lr=0.05, actor=actor_r, leak=True)
     state_r = _ToyState(actor_r, max_steps=2)

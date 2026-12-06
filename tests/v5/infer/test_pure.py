@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Pure-function tests for the infer pipeline (no GPU, no model, no dataset loader).
-
-These cover the numeric / planning / mapping helpers whose contracts the rest of the pipeline relies
-on: the reranker sigmoid, per-group score normalisation, the easy-prompt filter, batch planning, the
-prompt cache key, the legacy-compatible metric, the reward DeviceGroup planner, and the task-type ->
-pooling-head map.
-"""
 import math
 
 import pytest
@@ -58,7 +51,7 @@ def test_plan_rows_keeps_partial_tail_and_respects_max():
 
     rows = [{'i': i} for i in range(7)]
     cfg = InferConfig(batch_size=3)
-    # 7 rows at batch 3 -> the trailing partial batch is KEPT (unlike legacy)
+    # 7 rows at batch 3 -> the trailing partial batch is KEPT
     assert _plan_rows(rows, cfg) == rows
     # max_batches truncates to whole batches
     assert _plan_rows(rows, replace(cfg, max_batches=2)) == rows[:6]
@@ -80,7 +73,7 @@ def test_prompt_key_is_stable_and_order_insensitive_to_dict_keys():
 
 
 def test_compute_metric_acc_is_exact_string_match():
-    """legacy's ``--metric acc`` is exact string equality, NOT token-level accuracy."""
+    """``--metric acc`` is exact string equality, NOT token-level accuracy."""
     from swift.dev.recipe.infer.inferencer import compute_metric
     results = [
         {'response': '4', 'labels': '4'},
@@ -99,13 +92,9 @@ def test_compute_metric_skips_rows_without_reference():
 
 
 def test_reward_device_groups_sizes_each_channel_from_its_own_spec(monkeypatch):
-    """The planner's first stage: (name, world_size, gpus_per_worker) per GPU-resident channel.
-
-    Only a scalar RM or an independent generative judge keeps local weights and earns a group; a
-    sampler-reusing judge, an API judge and rules need none. The group's width comes from the
-    model's OWN parallel_spec (mesh world_size, tp dim as gpus_per_worker) and defaults to the
-    sampler's nproc_per_node with one GPU per rank.
-    """
+    """(name, world_size, gpus_per_worker) per GPU-resident channel: only a scalar RM or an independent
+    generative judge earns a group. Width comes from the model's own parallel_spec, defaulting to the
+    sampler's nproc_per_node with one GPU per rank."""
     from types import SimpleNamespace
 
     from swift.dev.recipe.infer.inferencer import _reward_device_groups
@@ -133,8 +122,8 @@ def test_reward_device_groups_sizes_each_channel_from_its_own_spec(monkeypatch):
 
 
 def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
-    """The planner's second stage: under ray the sampler takes ranks [0, n), each reward channel the
-    next disjoint block sized by its own width -- never a uniform ranks * (1 + R)."""
+    """Under ray the sampler takes ranks [0, n), each reward channel the next disjoint block sized
+    by its own width -- never a uniform ranks * (1 + R)."""
     import sys
     import types
 
@@ -163,8 +152,7 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     dist = DistributedConfig(mode='ray', nproc_per_node=2)
     _initialize_for_sampling(dist, [('orm', 2, 1), ('prm', 2, 1)])
     assert captured['mode'] == 'ray'
-    # d0dbaee86: the disjoint groups ARE the layout -- initialize no longer receives a uniform
-    # nproc_per_node that could contradict them.
+    # the disjoint groups ARE the layout; initialize receives no uniform nproc_per_node
     assert captured['nproc_per_node'] is None
     assert captured['groups'] == [
         (SAMPLER_GROUP, [0, 1], 1),
@@ -181,9 +169,16 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)] and captured['nproc_per_node'] is None
 
-    # ray without nproc_per_node cannot size the sampler group
-    with pytest.raises(ValueError, match='nproc_per_node is required'):
-        _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    # ray without nproc_per_node sizes the sampler group by the visible devices (the rule
+    # process_configs applies to a ray run), never narrower than one rank.
+    import swift.dev.builder.model as builder_model
+
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 3)
+    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    assert captured['groups'] == [(SAMPLER_GROUP, [0, 1, 2], 1)] and captured['nproc_per_node'] is None
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 0)
+    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)]
 
 
 def test_pooling_task_map_and_is_pooling():

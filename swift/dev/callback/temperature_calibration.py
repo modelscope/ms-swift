@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Post-training temperature calibration + ECE reporting for decision (System-1) models.
-
 from __future__ import annotations
 import math
 import os
@@ -31,9 +29,8 @@ __all__ = ["TemperatureCalibrationCallback", "calibrate_temperature"]
 def _clamp_temperature(t: float) -> float:
     """Clamp a temperature to a sensible range; a non-finite fit degrades to T=1 (uncalibrated).
 
-    Python's max/min propagate NaN, so without this guard a diverged LBFGS fit would write NaN
-    into the head's temperature buffers and persist it to scoring_head.json, poisoning every
-    later forward.
+    Python's max/min propagate NaN, so a diverged fit must not write NaN into the head's
+    temperature buffers.
     """
     if not math.isfinite(t):
         return 1.0
@@ -118,18 +115,11 @@ def _stack_items(items: List[Dict]) -> Tuple[torch.Tensor, torch.Tensor, torch.T
 class TemperatureCalibrationCallback(TrainCallback):
     """Two-stage (global head T + per-kind relative T) post-training calibration.
 
-    The recipe binds the model (and optionally an eval batch iterator) after assembly; without a
-    binding, or for heads without a temperature buffer, the callback no-ops. Reporting mirrors the
-    legacy flow: a pre-training baseline on ``on_train_begin`` (report-only), then on
-    ``on_train_end`` the fitted temperatures, per-kind Brier before/after, and 2-fold
-    cross-validated accuracy / ECE / Brier / NLL.
-
-    Mode-blind by design: temperature read/write goes through the ONE method face
-    ``model.task_head_temperatures(...)`` -- a direct in-process call locally, a ray proxy
-    call through to the workers, or the HTTP endpoint behind a remote handle; this callback
-    cannot tell the modes apart. Served logits are always collected RAW (scaled back up by the
-    temperature each row was served with), so the fitted temperatures are absolute and correct
-    whatever the buffers held before.
+    The recipe binds the model (and optionally an eval batch iterator) after assembly; without
+    a binding, or for heads without a temperature buffer, the callback no-ops. Temperature
+    read/write goes through the ONE mode-blind face ``model.task_head_temperatures(...)``.
+    Served logits are collected RAW (scaled back up by the served temperature), so the fitted
+    temperatures are absolute whatever the buffers held before.
     """
 
     def __init__(self, args=None, loss_name: str = "brier", min_items: Optional[int] = None, **kwargs):
@@ -153,12 +143,10 @@ class TemperatureCalibrationCallback(TrainCallback):
              *, adapter_name: str = 'default') -> None:
         """Attach the model (for head discovery + buffer writes) and the eval batch provider.
 
-        ``eval_batches`` yields ``(inputs, outputs)`` pairs already run in eval mode; the recipe's
-        eval loop is the natural provider (outputs carry logits / option_mask / kinds / counts,
-        inputs carry the padded target distribution as ``labels``). ``adapter_name`` names the
-        tenant whose head is calibrated: the temperature read and the buffer write address that
-        tenant's head on a multi-tenant host (``task_head_temperatures(adapter_name=...)``); the
-        eval forward itself runs under the recipe's active adapter.
+        ``eval_batches`` yields ``(inputs, outputs)`` pairs already run in eval mode (outputs
+        carry logits / option_mask / kinds / counts, inputs carry ``labels``). ``adapter_name``
+        names the tenant whose head is calibrated; the eval forward itself runs under the
+        recipe's active adapter.
         """
         self._model = model
         self._eval_batches = eval_batches
@@ -217,10 +205,9 @@ class TemperatureCalibrationCallback(TrainCallback):
     def calibrate(self) -> Optional[Dict[str, Any]]:
         """The fit-and-write itself, independent of the callback lifecycle.
 
-        Shared by ``on_train_end`` and callers that own no training loop (the webui calibration task):
-        collects the bound eval batches, fits the two-stage temperatures, writes them through the
-        mode-blind face and reports. Returns the applied temperatures (plus the out-of-fold metrics
-        when enough records existed) or ``None`` when nothing was fitted.
+        Collects the bound eval batches, fits the two-stage temperatures, writes them through
+        the mode-blind face and reports. Returns the applied temperatures (plus out-of-fold
+        metrics when enough records existed) or ``None`` when nothing was fitted.
         """
         if self._model is None:
             return None
@@ -279,9 +266,8 @@ class TemperatureCalibrationCallback(TrainCallback):
         has_global = global_t is not None
         kind_values = (list(relative_ts.values()) if has_global else
                        [_clamp_temperature(head_clamped * relative_ts[kind]) for kind in range(n_kinds)])
-        # The write goes through the same mode-blind face; the ack carries the values now in
-        # effect, and persistence rides the final checkpoint (the head-save callback locally,
-        # the server's own save remotely).
+        # The write goes through the mode-blind face; persistence rides the final checkpoint
+        # (the head-save callback locally, the server's own save remotely).
         applied = self._model.task_head_temperatures(
             adapter_name=self.adapter_name,
             update=dict(global_temperature=head_clamped if has_global else None,
@@ -377,8 +363,7 @@ class TemperatureCalibrationCallback(TrainCallback):
         """Run the bound eval batches and collect per-kind (RAW logits, target, mask, record_ids).
 
         The head serves logits already divided by its temperature buffers, so each row is scaled
-        back up by the per-kind effective temperature first: the fits then see the raw scores and
-        every applied temperature is absolute, correct whatever the buffers held before.
+        back up first: the fits see raw scores and every applied temperature is absolute.
         """
         kind_collected: Dict[int, Dict[str, List[torch.Tensor]]] = {}
         global_record_counter = 0
@@ -613,10 +598,9 @@ def calibrate_temperature(
 ) -> Optional[Dict[str, Any]]:
     """Fit and write the decision head temperatures outside any training loop.
 
-    The webui calibration task owns no ``CallbackHandler``: it binds a model and an eval-batch
-    provider to the SAME fitter the recipe's post-training callback uses, so both paths agree on
-    the fit, the write face and the reporting. ``eval_batches`` yields ``(inputs, outputs)`` pairs
-    already run in eval mode (whole-batch ``forward_only(task='decision', return_logits=True)``).
+    Binds a model and an eval-batch provider to the SAME fitter the post-training callback uses.
+    ``eval_batches`` yields ``(inputs, outputs)`` pairs already run in eval mode (whole-batch
+    ``forward_only(task='decision', return_logits=True)``).
     """
     callback = TemperatureCalibrationCallback(loss_name=loss_name, min_items=min_items)
     callback.bind(model, eval_batches)

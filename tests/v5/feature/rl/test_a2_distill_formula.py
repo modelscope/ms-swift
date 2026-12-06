@@ -1,19 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A2 (gap_20261129 L2 formula layer): GKD/OPSD/MOPD closed-form oracles, CPU PR-tier.
-
-Independent oracle: plain numpy fp32 softmax/KL/k3 math written from the definitions, never
-another path of the implementation under test. Tolerances fixed BEFORE measuring:
-  * identical-distribution zero: atol 1e-6
-  * KL / mixture closed forms on O(0.1-1) losses: atol 1e-5
-  * OPSD k3 on-policy sampling band: 5 * sqrt(Var_k3 / N) + 1e-6, with Var_k3 the CLOSED-FORM
-    variance of the k3 estimator under the student distribution (declared before running).
-Single-point reverse control per sub-check; data-level only, no code injection.
-
-Product code under test (live tree):
-  twinkle/src/twinkle/loss/gkd.py  -- GKDLoss (chunked beta-JSD, forward/reverse KL, temperature)
-  twinkle/src/twinkle/loss/opsd.py -- OPSDLoss (sampled-token k3 surrogate)
-  twinkle/src/twinkle/loss/mopd.py -- MOPDLoss (weighted probability mixture + weight normalization)
-"""
+"""Every expectation is an independent hand-written numpy fp32 oracle (softmax/KL/k3 from the
+definitions); each sub-check carries a single-point, data-level reverse control."""
 
 import math
 
@@ -105,7 +92,7 @@ def _gkd_oracle(student, teacher, labels, beta, temperature=1.0):
     return float((np.float32(beta) * _kl_np(pt, lt, lm) + np.float32(1 - beta) * _kl_np(ps, ls, lm)).mean())
 
 
-# --- A2.1 GKD teacher == student => 0 for every beta -------------------------------------------
+# --- GKD teacher == student => 0 for every beta -------------------------------------------------
 
 
 def test_gkd_identical_zero_all_betas():
@@ -122,7 +109,7 @@ def test_gkd_identical_zero_all_betas():
     _record(tag, 0.0, out, TOL_ZERO, bad, msg)
 
 
-# --- A2.2 GKD forward / reverse KL closed form --------------------------------------------------
+# --- GKD forward / reverse KL closed form --------------------------------------------------------
 
 
 def test_gkd_forward_reverse_kl_oracle():
@@ -141,7 +128,7 @@ def test_gkd_forward_reverse_kl_oracle():
     MEASUREMENTS[-1]["reverse_red"] = msg
 
 
-# --- A2.3 GKD temperature scaling: softmax(logits/T), no extra T^2 rescale ----------------------
+# --- GKD temperature scaling: softmax(logits/T), no extra T^2 rescale ----------------------------
 
 
 def test_gkd_temperature_scaling():
@@ -164,7 +151,7 @@ def test_gkd_temperature_scaling():
     MEASUREMENTS[-1]["reverse_red"] = msg
 
 
-# --- A2.4 OPSD teacher == student => 0; gradient pulls student toward teacher -------------------
+# --- OPSD teacher == student => 0; gradient pulls student toward teacher -------------------------
 
 
 def test_opsd_identical_zero_and_grad_direction():
@@ -197,7 +184,7 @@ def test_opsd_identical_zero_and_grad_direction():
         _record(tag_g, expected_grad, s.grad.item(), TOL)
 
 
-# --- A2.5 OPSD k3 == true-KL sample estimate under on-policy sampling (5-sigma band) ------------
+# --- OPSD k3 == true-KL sample estimate under on-policy sampling (5-sigma band) ------------------
 
 
 def test_opsd_k3_onpolicy_band():
@@ -230,7 +217,7 @@ def test_opsd_k3_onpolicy_band():
     _record(tag, kl_true, on_policy, band, off_policy, msg)
 
 
-# --- A2.6 MOPD weight normalization + weighted probability mixture closed form ------------------
+# --- MOPD weight normalization + weighted probability mixture closed form ------------------------
 
 
 def _mopd_case():

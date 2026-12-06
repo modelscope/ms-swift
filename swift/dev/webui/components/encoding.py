@@ -1,14 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The canvas's explicit encoding stages: raw rows -> forward features.
+"""Canvas encoding stages: raw rows -> forward features.
 
-The format is a PARAMETER here (``format``), validated against the standard-row contract
-(``swift.dev.dataset.schema``), never inferred from the rows' shape: the layout a batch gets is a
-decision the canvas must show. Every consumer downstream (train_step, model_forward) receives the
-same feature list verbatim, so the policy and the reference forwards can never disagree on it.
-
-Both stages are thin session-side bindings: the row-contract check runs here (rows are text), the
-batch work runs on :mod:`workers` (the numeric group under ray, in-process when served) and the
-session only passes handles on -- see ``numeric.py`` for the data-pressure rule.
+``format`` is an explicit parameter validated against the standard-row contract, never inferred
+from row shape; the batch work runs on the numeric worker group and the session passes handles only.
 """
 from __future__ import annotations
 
@@ -22,10 +16,8 @@ from .workers import RowEncoder, SequenceKl, format_task
 class EncodeStage(StageComponent):
     """encode: one batch of standard rows -> forward features under a declared format.
 
-    ``format`` names WHAT the rows are (the custom-dataset contract's objectives); the template's
-    task head comes from ``model_config.task_type`` (the same dict the model node carries). KTO
-    also emits the mismatched KL batch and the per-row binary labels; other formats leave those
-    outputs ``None``.
+    The template's task head comes from ``model_config.task_type``. KTO also emits the mismatched
+    KL batch and per-row binary labels; other formats leave those outputs ``None``.
     """
 
     type = 'encode'
@@ -35,9 +27,8 @@ class EncodeStage(StageComponent):
         if encoder is None:
             import uuid
             fmt = str(self.params.get('format') or 'conversation')
-            # instance_id feeds the actor NAME (group + class + id): the node id keeps same-type
-            # nodes distinct, the random suffix keeps a rebuilt node from colliding with its
-            # predecessor whose kill may not have landed yet.
+            # instance_id feeds the actor NAME: node id keeps same-type nodes distinct, the random
+            # suffix keeps a rebuilt node from colliding with a predecessor whose kill may not have landed.
             encoder = self._encoder_instance = RowEncoder(
                 str(self.params.get('tokenizer') or ''),
                 dict(self.params.get('template_config') or {}),
@@ -92,10 +83,9 @@ class EncodeStage(StageComponent):
 class KlEstimateStage(StageComponent):
     """kl_estimate: z_KL = mean(seq_logp_policy - seq_logp_ref).clamp(min=0) over the KL batch.
 
-    Both forwards arrive as MODEL_OUTPUT lanes (``logps``) from the two ``model_forward`` nodes
-    that scored the same KL features; the result is a detached scalar the KTO loss reads as its
-    reference point. Omitting the node (or its lane) is the ``calculate_KL=False`` spelling.
-    The handles are handed to the worker unresolved; only the scalar comes back.
+    Both forwards arrive as ``logps`` lanes from the two model_forward nodes scoring the same KL
+    features; the result is a detached scalar the KTO loss reads. Omitting the node (or its lane)
+    is the ``calculate_KL=False`` spelling. Handles go to the worker unresolved; only the scalar returns.
     """
 
     type = 'kl_estimate'

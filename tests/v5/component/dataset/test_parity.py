@@ -1,15 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Parity tests for migrated dataset registrations: dev's preprocessor against legacy's.
-
-Rows are synthetic and the comparison is offline, on purpose. What a migration can get wrong is the
-row transform -- a prompt whose wording drifted, a label read from the wrong column, a filter whose
-comparison flipped -- and that is decidable without touching a hub. Whether the dataset still exists
-under that id is a different question, and downloading it would answer it slowly and flakily.
-
-Rows are compared with ``None`` values dropped on both sides: legacy's ``_patch_arrow_writer``
-unconditionally gave every output an all-null ``images`` / ``objects`` / ``rejected_messages``
-column, which dev deliberately does not, and that difference is not a behaviour difference.
-"""
+# Rows are compared with None values dropped: legacy always emitted all-null images/objects/
+# rejected_messages columns, dev deliberately does not.
 from typing import Any, Dict, List
 
 import pytest
@@ -23,13 +14,8 @@ def run(preprocessor, rows: List[Dict[str, Any]], **kwargs) -> List[Dict[str, An
 
 
 def run_legacy(preprocessor, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """The same, through legacy -- which needs one flag before the comparison is fair.
-
-    ``enable_auto_mapping`` is what turns on legacy's *built-in* alias table (``question`` -> ``query``
-    and the rest); without it only explicitly declared renames apply, and legacy's own loader always
-    passes it. Dev has no equivalent switch: aliases are the format converter's own knowledge and are
-    always in effect.
-    """
+    """Legacy needs enable_auto_mapping=True for its built-in alias table (its loader always
+    passes it); dev's aliases are always in effect."""
     return run(preprocessor, rows, enable_auto_mapping=True)
 
 
@@ -137,11 +123,8 @@ def test_infonce_view_drops_weak_pairs():
 
 @pytest.mark.parametrize('as_list', [True, False])
 def test_mteb_rerank(as_list):
-    """A document column may hold a list or a bare string; both become a list of dialogues.
-
-    The two are separate datasets rather than two rows of one: a single Arrow column cannot hold both
-    shapes, which is why the dumps differ per dataset and why the isinstance check exists at all.
-    """
+    """A document column may hold a list or a bare string; a single Arrow column cannot hold
+    both shapes, so they are separate datasets."""
     from swift.dataset.dataset.llm import MTEBRerankPreprocessor as LegacyRerank
     from swift.dev.dataset.loader.llm import MTEBRerankPreprocessor
 
@@ -204,7 +187,7 @@ def test_self_cognition_subsets(dev_name, legacy_kwargs):
     ([None, 'Xiaoming'], None),
 ])
 def test_name_normalisation_matches_legacy(given, expected):
-    """One value means both languages; legacy did this normalisation in its shared load path."""
+    """One value means both languages."""
     from swift.dev.dataset.loader.llm import SelfCognitionPreprocessor
     assert SelfCognitionPreprocessor.as_language_pair(given) == expected
 
@@ -226,11 +209,7 @@ def test_loader_hands_the_model_identity_to_the_preprocessor():
 
 
 def test_science_qa():
-    """Messages compared against legacy; the image column deliberately is not.
-
-    Legacy built its output row from scratch and never re-attached the media, so a dataset tagged
-    multi-modal produced text-only rows. Dev keeps the image, which is what the row is about.
-    """
+    """Messages compared against legacy; dev keeps the image column, legacy dropped it."""
     from swift.dataset.dataset.mllm import ScienceQAPreprocessor as LegacyScienceQA
     from swift.dev.dataset.loader.mllm import ScienceQAPreprocessor
     rows = [{
@@ -315,14 +294,8 @@ def test_latex_ocr():
 
 
 def test_captcha_images_does_not_keep_a_stray_solution_column():
-    """Messages compared against legacy; the extra column legacy leaves behind is not.
-
-    Legacy copied any ``solution`` column aside before its ``map`` and restored it afterwards, so that
-    a GRPO reward function could still find it. That fired for *every* dataset with such a column,
-    including this one -- which is a captioning dataset where ``solution`` is simply the answer's
-    column name, so the copy is the same string twice. Dev keeps it only where it is asked for (see
-    :class:`ClevrPreprocessor`).
-    """
+    """Messages compared against legacy; dev keeps a ``solution`` column only where it is asked
+    for, legacy restored it for every dataset that had one."""
     from swift.dataset.dataset.mllm import CapchaImagesPreprocessor as LegacyCapcha
     from swift.dev.dataset.loader.mllm import CaptchaPreprocessor
     rows = [{'image': 'a.png', 'solution': 'a1b2'}]

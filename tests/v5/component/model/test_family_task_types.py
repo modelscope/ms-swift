@@ -1,12 +1,4 @@
-"""What a model family can train as: the registry alone answers, and it answers completely.
-
-``family_task_type`` names the head a family pins (``seq_cls`` for a reward family), ``family_task_types``
-every head it offers (``seq_cls / embedding`` for a bare encoder backbone, ``causal_lm`` for a general
-family), and ``resolve_family_task_types`` is the catalog-facing entry for a checkpoint id. The docs
-model table and the website's scaffold picker read exactly this, so the pins below are what users are
-told their model can do -- an embedding checkpoint reported as ``causal_lm`` is a wrong answer, not a
-cosmetic one.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
 import importlib.util
@@ -54,7 +46,7 @@ class TestFamilyTaskTypes:
 
     @pytest.mark.parametrize('model_type', ['qwen3_vl_emb', 'qwen3_vl_reranker', 'qwen2_gme'])
     def test_multimodal_embedding_families_keep_their_media_tags(self, model_type):
-        """Pinning the task must not drop the vision tags the media handling reads."""
+        """Pinning the task must not drop the family's vision tag (docs table + tag filtering only)."""
         loader_cls = get_model_loader(model_type)
         assert loader_cls.is_multimodal
         assert 'vision' in loader_cls.tags

@@ -1,13 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""mode='remote' + RL: the wire contracts of the remote object sources.
-
-Every recipe algorithm runs remotely with the SAME loop code, so what must be pinned is what
-crosses HTTP: the weight-sync hand-off (save -> adapter_uri), the loss / metric registrations
-BY CLASS NAME with the SAME kwargs the local configure_* family forwards (a drift trains a
-different objective server-side than the local reference run), and the assembly guards that
-fail loudly instead of silently dropping remote-unsupported knobs. The policy / critic /
-reference / teacher / reward handles themselves are exercised by the remote e2e chain (F9);
-these tests pin the client-side face that produces the wire calls.
+"""mode='remote' + RL: the wire contracts of the remote object sources -- the weight-sync hand-off
+(save -> adapter_uri), loss/metric registrations BY CLASS NAME with the same kwargs the local
+configure_* family forwards, and assembly guards that fail loudly on remote-unsupported knobs.
 """
 from __future__ import annotations
 from typing import Any, List, Optional, Tuple
@@ -408,9 +402,8 @@ def test_remote_rl_loss_refuses_rft_and_unknown_types():
 
 
 def test_remote_rl_loss_registers_the_chord_mixture_as_two_named_losses():
-    """CHORD mixes the policy gradient with a supervised CE term on dataset rounds: the server
-    model needs BOTH registered under their loss_keys, or the mixture silently degrades to
-    plain GRPO (the exact gap this pins -- the local branch registers the pair)."""
+    """CHORD must register BOTH the policy-gradient and supervised CE losses under their
+    loss_keys, or the mixture silently degrades to plain GRPO."""
     model = _RecordingModel()
     configure_rl_loss(
         model, RLConfig(rl_type='grpo', epsilon=0.2, chord_sft_dataset=['d'], chord_enable_phi_function=True))
@@ -424,9 +417,8 @@ def test_remote_rl_loss_registers_the_chord_mixture_as_two_named_losses():
 
 
 def test_remote_rl_loss_names_resolve_on_the_server_face():
-    """set_loss resolves a class NAME through twinkle.loss (construct_class): every name the
-    remote path can emit must construct there, or the server-side run crashes on an unknown
-    loss."""
+    """Every loss class NAME the remote path emits must construct through twinkle.loss
+    (construct_class), or the server-side run crashes on an unknown loss."""
     import twinkle.loss
     from twinkle.loss import Loss
     from twinkle.utils import construct_class
@@ -482,9 +474,8 @@ def test_remote_rl_metrics_for_ppo_and_the_preference_family():
 
 
 def test_rl_metrics_use_the_same_name_form_on_every_face():
-    """One wire form, no remote fork: the CLASS NAME + kwargs is what a local TrainableModel's
-    construct_class and the served-model client face BOTH resolve -- configure_rl_metrics emits
-    it unconditionally."""
+    """One wire form, no remote fork: configure_rl_metrics emits CLASS NAME + kwargs
+    unconditionally; both local construct_class and the served-model client face resolve it."""
     model = _RecordingModel()
     configure_rl_metrics(model, RLConfig(rl_type='grpo', epsilon=0.2))
     assert model.metrics == [('GRPOMetric', {'is_training': True, 'epsilon': 0.2, 'temperature': 1.0})]
@@ -547,10 +538,8 @@ def test_build_rl_sampler_remote_needs_vllm_and_a_template_config():
 
 
 def test_frozen_reward_model_remote_loads_a_pretrained_lora_head(monkeypatch):
-    """A pre-trained scalar RM (LoRA + seq_cls head -- e.g. an earlier remote seq_cls
-    training's checkpoint) rides the same channels that training used: the served-model
-    handle gets the adapter created with the checkpoint's OWN config plus the head kwargs,
-    then load() pours the LoRA weights and the head's task_head.safetensors back in."""
+    """A pre-trained scalar RM (LoRA + seq_cls head): the adapter is created with the checkpoint's
+    OWN config plus the head kwargs, then load() pours the LoRA weights and head back in."""
     import types
 
     import peft
@@ -582,10 +571,9 @@ def test_frozen_reward_model_remote_loads_a_pretrained_lora_head(monkeypatch):
 
 
 def test_frozen_reward_model_remote_loads_from_the_server_store(monkeypatch):
-    """A twinkle:// store URI is SERVER-LOCAL -- the natural stage-1 -> stage-2 same-server flow.
-    The client cannot read its adapter_config, so the adapter is created with the dev DEFAULT LoRA
-    shape and load() pours the weights from the store; a rank/shape mismatch fails loudly at load
-    time instead of being pre-refused here."""
+    """A twinkle:// store URI is SERVER-LOCAL: the client cannot read its adapter_config, so the
+    adapter uses the dev DEFAULT LoRA shape and load() pours the weights from the store; a
+    rank/shape mismatch fails loudly at load time instead of being pre-refused here."""
     import types
 
     import peft
@@ -616,9 +604,8 @@ def test_frozen_reward_model_remote_loads_from_the_server_store(monkeypatch):
 
 
 def test_frozen_reward_model_remote_refuses_an_unreadable_adapter(monkeypatch):
-    """A frozen adapter the client cannot READ (a bad path, a hub id that does not resolve)
-    fails loudly -- a hand-built config guessing the checkpoint's rank would either crash
-    at load time or silently train a re-initialized RM."""
+    """A frozen adapter the client cannot READ fails loudly; a hand-built config guessing the
+    rank would crash at load time or silently train a re-initialized RM."""
     import types
 
     import peft
@@ -752,9 +739,8 @@ def test_remote_close_rechecks_unconfirmed_sampling_before_reclaim():
 
 
 def test_megatron_cp_forces_the_packed_path():
-    """Megatron CP must ride the packed (cu_seqlens) path: a dense attention mask is split by twinkle
-    (ids) and again by mcore (the full mask), so the two cuts disagree. Only Megatron with cp > 1
-    packs -- through the explicit size or through parallel_spec; HF never does, whatever its cp."""
+    """Megatron with cp > 1 must ride the packed (cu_seqlens) path: a dense mask is split twice
+    (twinkle ids, mcore mask) and the cuts disagree. HF never packs, whatever its cp."""
     assert _cp_needs_packing(DistributedConfig(backend='megatron', context_parallel_size=2))
     assert _cp_needs_packing(DistributedConfig(backend='megatron', parallel_spec='tp2cp2'))
     assert not _cp_needs_packing(DistributedConfig(backend='megatron'))

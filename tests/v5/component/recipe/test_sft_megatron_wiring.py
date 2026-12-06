@@ -1,11 +1,7 @@
-"""defect124: the three task_forward SFT recipes thread the Megatron Configs through to assembly
-and the loop (they used to pin None, so --backend megatron could never reach the worker build).
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-CPU-only: build_offline_objects / run_supervised are captured, never executed -- the contract
-under test is the FORWARDING, not the training. Since 7ba131edd the configs travel inside one
-RecipeConfigs object (megatron/moe fields) handed to both stages. Reverse-verified: re-pinning
-None in any recipe turns its threading case RED.
-"""
+"""The task_forward SFT recipes must thread the Megatron/MoE configs (inside one RecipeConfigs)
+through to assembly and the loop; CPU-only, the stages are captured, never executed."""
 from importlib import import_module
 from types import SimpleNamespace
 

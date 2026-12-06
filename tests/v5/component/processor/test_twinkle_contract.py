@@ -1,26 +1,7 @@
-"""dev's side of the twinkle contract: the consumers dev relies on, plus the template shape it supplies.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Two directions, one file, because they only make sense together:
-
-1. TWINKLE_SURFACE -- what dev's runtime *consumes* from twinkle (``Template`` methods, ``InputProcessor``
-   members, the tool-parser registry). If twinkle's ``dev-swift-v5`` renames, moves or drops one of these,
-   dev breaks at runtime on some code path; this test names the consumer so the failure is actionable.
-   Update the pin together with a deliberate dev-side adaptation -- never silently.
-
-2. TEMPLATE_MUST_HAVE -- what dev must *provide* to be handed to twinkle (``set_template`` / any
-   sampler): twinkle calls ``encode_prompt`` / ``append_completion`` / ``decode_response`` /
-   ``parse_tool_call`` (vllm_sampler.py:325/294, sampler/base.py:113, sampler/generation.py:53) and
-   ``batch_encode`` from ``Model.forward``'s ``_not_encoded`` fallback. Asserted against the *twinkle*
-   base class's attribute set, so it also proves the signature family dev promises still exists.
-
-Surface twinkle has but dev deliberately does NOT provide is enumerated in KNOWN_DIVERGENCE with its
-reason -- a future reader can tell "not needed yet" from "forgotten".
-
-Run (against a twinkle checkout of the matching line):
-
-    PYTHONPATH="<twinkle>/src:<repo>" python -m pytest -m "not slow" \
-        tests/v5/component/processor/test_twinkle_contract.py
-"""
+"""Pins the twinkle surface dev consumes and the template surface dev supplies; update a pin only
+together with a deliberate dev-side adaptation, never silently."""
 
 import pytest
 
@@ -59,21 +40,13 @@ TEMPLATE_MUST_HAVE = (
     "decode_message",
 )
 
-#: Exists on twinkle's Template but absent by design on dev's -- the consumer is a twinkle path dev
-#: does not enter today. Keep the pins so "absent" stays an explicit decision.
-#: EMPTY since 7f194bfea ("refactor(template): 继承 twinkle 并统一公有接口"): dev Template now subclasses
-#: twinkle Template (class Template(ProcessorMixin, TwinkleTemplate)), so it INHERITS the entire twinkle
-#: surface -- check / batch_check / map_col_to_row / map_row_to_col / _add_attention_fields are all present
-#: on dev (verified: in vars(TwinkleTemplate), not overridden in vars(dev Template)). There is no longer
-#: any twinkle member absent by design on dev, so the divergence pin set is empty. The TEMPLATE_MUST_HAVE
-#: guard above still proves dev provides everything twinkle calls; if a future change re-introduces a
-#: deliberate gap, pin it here and the diverged/missing_twinkle assertions re-activate.
+#: Twinkle members absent by design on dev; empty because dev Template inherits the whole twinkle
+#: surface. Pin any future deliberate gap here to re-activate the diverged/missing assertions.
 KNOWN_DIVERGENCE = {}
 
 
-#: Members dev's InputProcessor overrides that twinkle no longer defines (or calls). Each entry must
-#: stay DEAD -- if twinkle brings the name back, this test fails so the override can be re-evaluated
-#: (and removed if it turns out redundant with postprocess_tensor_cp / postprocess_tensor_sp).
+#: Dev overrides of members twinkle no longer defines; each must stay DEAD -- if twinkle brings the
+#: name back this test fails so the override can be re-evaluated (and removed if redundant).
 DEAD_OVERRIDES = {
     "postprocess_tensor_gather": "no caller nor definition anywhere in twinkle dev-swift-v5 (grepped src/); "
     "twinkle reshapes via postprocess_tensor_cp / postprocess_tensor_sp",
@@ -122,7 +95,7 @@ def test_twinkle_surface_exists():
     for dotted, member, consumer in TWINKLE_SURFACE:
         try:
             target = _resolve(dotted)
-        except Exception as exc:  # noqa: BLE001 -- report the import failure, not the traceback
+        except Exception as exc:  # noqa: BLE001
             missing.append(f"{dotted}: cannot import ({exc}) [consumer: {consumer}]")
             continue
         if not hasattr(target, member):
@@ -180,13 +153,8 @@ def test_templates_satisfy_shared_runtime_protocol():
 
 
 def test_twinkle_template_encoder_hook_signature():
-    """twinkle's batch_encode routes through ``_encode_messages``; dev's injection point must match it.
-
-    Since 7f194bfea dev Template inherits batch_encode/_encode_messages from twinkle (no dev override),
-    so the call shape matches by construction. twinkle 8314e88d ("对齐公共接口与跨组件模板设置") added the
-    keyword-only ``with_labels`` parameter; batch_encode feeds it as ``with_labels=intent.with_labels``
-    (twinkle template/base.py:902). Pin the current signature so a future drift is still caught.
-    """
+    """Pin twinkle's _encode_messages signature: dev's batch_encode feeds it via
+    (trajectory, add_generation_prompt, with_labels), so any drift must be caught."""
     import inspect
 
     from twinkle.template import Template as TwinkleTemplate

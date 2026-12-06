@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16 L1 static consistency checks over the examples/ tree.
-
-The v5 examples carry their routing contract in the file itself: ``USE_SWIFT_V5=1`` selects the
-dev CLI, and the entry the script then calls must be one of the subcommands that actually HAS a
-dev route (``swift/cli/main.py DEV_ROUTE_MAPPING``). A script that sets the flag and calls
-``swift rollout`` (no route: ``resolve_route`` raises "no dev route exists") is a broken example
--- it dies at argv parsing, before any training logic. These tests scan the tree statically so
-that class of rot is caught at collection time, not when a user runs the script.
-
-Also pinned here: the retired entries (``sample`` / ``merge-lora``, redirected by
-``DEV_ROUTE_REDIRECTS``; ``rollout``, legacy-only) never appear in a v5-flagged script, and the
-NPU (ascend) group self-identifies so a CUDA-side collection can skip it cleanly instead of
-mis-running it.
-"""
 import re
 from pathlib import Path
 
@@ -93,9 +79,8 @@ def test_v5_examples_only_call_routed_subcommands():
 
 
 def test_retired_and_legacy_only_entries_never_riding_the_v5_flag():
-    """`sample` / `merge-lora` are redirected (v5 spellings exist) and `rollout` / `app` have no
-    dev route at all; a script using them must NOT also set USE_SWIFT_V5=1 -- the flag would make
-    resolve_route raise instead of running the legacy path the script was written for."""
+    """`sample`/`merge-lora` are redirected and `rollout`/`app` have no dev route; scripts using them
+    must NOT set USE_SWIFT_V5=1, or resolve_route raises instead of running the legacy path."""
     offenders = []
     for sh in _sh_files():
         text = sh.read_text(encoding='utf-8', errors='replace')
@@ -108,13 +93,9 @@ def test_retired_and_legacy_only_entries_never_riding_the_v5_flag():
 
 
 def test_ascend_examples_self_identify_and_stay_off_the_v5_flag():
-    """S16-20: every script under examples/ascend carries a machine-readable NPU marker
-    (ASCEND_RT_VISIBLE_DEVICES / PYTORCH_NPU_ALLOC_* / any npu spelling) so a CUDA-side collection
-    can skip the group cleanly, and none of them sets USE_SWIFT_V5=1 (the NPU group is not v5-
-    migrated; the flag would route them to the dev CLI that has not been validated on NPU)."""
-    # 1a1d516e7 split examples/ into v5 + v4; the NPU (ascend) group is NOT v5-migrated, so it lives
-    # under examples/v4/ascend (the verbatim main-branch tree). The marker / no-v5-flag contract is
-    # unchanged -- only the location moved.
+    """Every ascend script carries a machine-readable NPU marker so a CUDA-side collection can skip
+    the group, and none sets USE_SWIFT_V5=1 (the NPU group is not v5-migrated)."""
+    # The NPU (ascend) group is not v5-migrated; it lives under examples/v4/ascend.
     ascend = EXAMPLES / 'v4' / 'ascend'
     scripts = sorted(ascend.rglob('*.sh'))
     assert scripts, 'examples/v4/ascend disappeared; update this test with the tree'
@@ -144,11 +125,8 @@ def test_v5_examples_declare_their_routing_in_the_header():
 
 
 def test_v5_examples_survive_the_legacy_flag_gate():
-    """Every USE_SWIFT_V5=1 script must pass the real retired-flag gate ``reject_legacy_only_flags``
-    -- a v5-flagged example carrying an obsolete option dies at argv parsing, before any training
-    logic, with a refusal the script author never intended. The gate is the product's own
-    classification (CLI_LEGACY_ONLY per subcommand, megatron-suffixed when ``--backend megatron``),
-    so this test cannot drift from the actual rejection behavior."""
+    """Every USE_SWIFT_V5=1 script must pass the product's own retired-flag gate
+    ``reject_legacy_only_flags`` (megatron-suffixed when ``--backend megatron``)."""
     from swift.dev.cli._megatron_compat import is_megatron_argv
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
 
@@ -169,16 +147,9 @@ def test_v5_examples_survive_the_legacy_flag_gate():
 
 
 def test_rl_examples_pass_no_dead_sampling_temperature():
-    """E02-3: ``--temperature`` is DEAD only on the distill family (gkd/opsd/mopd): their assembly
-    overrides the rollout temperature with ``rl_config.sampling_temperature`` (falling back to
-    ``distill_temperature``), so a ``--temperature`` there reaches nothing -- gkd.sh once ran at the
-    default temperature because of it. On the policy/rft paths ``--temperature`` IS the live rollout
-    knob (policy/rft assembly feed GenerationConfig.temperature through rollout_sampling_params), so
-    those examples legitimately pass it; the dead-knob scan keys on the product's own DISTILL_RL_TYPES.
-
-    Kills: ``--temperature`` back on a distill example (accepted by the parser, so no other static
-    check sees it). Reverse: add ``--temperature 0.9`` to gkd.sh -> red.
-    """
+    """``--temperature`` is dead on the distill family (assembly overrides it with
+    ``rl_config.sampling_temperature``); on policy/rft paths it IS the live rollout knob, so the
+    dead-knob scan keys on the product's own DISTILL_RL_TYPES."""
     from swift.dev.config.rl_config import DISTILL_RL_TYPES
     failures = []
     for sh in sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')):
@@ -196,16 +167,9 @@ def test_rl_examples_pass_no_dead_sampling_temperature():
 
 
 def test_v4_examples_reference_existing_example_paths():
-    """01-F-1: six ``examples/v4`` scripts (and ``train/rft/rft.py``) still named their assets by the
-    pre-migration paths under ``examples/<...>``; the tree moved under ``examples/v4/`` and the paths
-    resolved to nothing.
-
-    Kills: an ``examples/...`` path under the v4 tree that no longer exists. Reverse: point any comment
-    at ``examples/train/rft/math.json`` -> red.
-    """
-    # `examples/...` references are relative to the CHECKOUT ROOT (examples/ lives directly under it).
-    # parents[1] pointed one level ABOVE the checkout, where no examples/ tree exists, so even valid
-    # references (e.g. examples/v4 itself) were flagged -- the scan must resolve against the repo.
+    """Every ``examples/...`` path referenced under the v4 tree resolves on this checkout."""
+    # `examples/...` references are relative to the CHECKOUT ROOT (examples/ lives directly under it);
+    # resolve against the repo, not one level above it.
     root = EXAMPLES.parent
     pattern = re.compile(r'(?<![\w/])examples/[\w\-./]+')
     stale = []

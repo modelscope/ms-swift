@@ -1,29 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ⑤ — closing a stream mid-generation leaves the sampler reusable
-(twinkle 4b0013f9 + 45cefb4e, runs/H07 MIDCLOSE_ADJUDICATION; the committed
-tests/sampler/test_vllm_stream_lifetime.py pins the close-joins-finalisation invariant on
-the Sampler base, this case pins the ENGINE-side abort+join and post-close reuse).
-
-Contract: when the consumer abandons ``generate_stream`` early, the engine's finally sets the
-cooperative abort event and JOINS the worker thread before releasing ``_generate_lock`` --
-``model.generate`` has really stopped, so the next generate / weight sync never runs
-concurrently with an abandoned one on the same nn.Module.
-
-Oracle (independent):
-* after ``aclose()`` returns, no live ``TransformersEngine-stream`` worker thread exists
-  (the join guarantee, observed via ``threading.enumerate``);
-* a subsequent greedy ``generate_batch`` on the SAME engine returns tokens identical to a
-  plain-HF greedy decode of the same prompt (the engine is reusable and uncorrupted).
-
-Reverse (single point, in-process, test-boundary source injection -- the E04
-reverse_autocast.py pattern): re-exec ``generate_stream`` from ``inspect.getsource`` with the
-fix's ``aborted.set()`` / ``thread.join()`` lines removed (the pre-4b0013f9 finally) and
-rebind it on the class. With a long ``max_new_tokens`` the abandoned worker is still running
-when aclose returns -> the thread-liveness assertion goes RED. Shared source is never edited.
-
-Placement: tests/v5/feature/rl/test_stream_midclose_reuse.py (uses ``tiny_qwen2_5``).
-Markers: slow + accel(1). Estimated runtime: ~45-90 s.
-"""
+"""Closing a stream mid-generation must abort and JOIN the worker before releasing the generate
+lock, leaving the engine reusable and uncorrupted."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -71,10 +48,8 @@ def _hf_greedy(model_path, prompt_ids, max_new_tokens):
 def _close_mid_stream(engine, prompt_ids, max_new_tokens):
     """Consume one delta, then close the stream early (the abandoned-consumer path).
 
-    EOS stopping is disabled for the call so the generation is guaranteed to still be running
-    at close time regardless of the tiny fixture's random weights (a greedy EOS-first checkpoint
-    would otherwise finish before the consumer closes -- the scenario under test is an abandoned
-    IN-PROGRESS generation). The engine tokenizer is restored right after.
+    EOS stopping is disabled for the call so generation is guaranteed to still be running at
+    close time; the engine tokenizer is restored right after.
     """
     import asyncio
 
@@ -125,24 +100,11 @@ def test_midclose_joins_worker_and_engine_still_generates(tiny_qwen2_5):
 def _force_text_token(engine, word=' hello'):
     """Make greedy decoding emit printable text every step, so the stream's FIRST delta is non-empty.
 
-    The reverse premise is "the consumer abandons a generation that is still running". The consumer
-    breaks on the first non-empty delta, and the engine rightly skips empty ones -- but the deltas
-    are empty whenever the generated text contains no SPACE: transformers' TextStreamer.put only
-    emits up to ``text.rfind(' ') + 1`` (streamers.py:109), holding the rest back in case the next
-    token completes the word. A random-weight tiny checkpoint decodes byte-level fragments with no
-    spaces, so the consumer never breaks early, the stream runs to completion, and the worker has
-    already exited when liveness is checked. That is a per-session draw: the fixture is unseeded and
-    any earlier test passing a sampling seed calls the global torch.manual_seed (sampling.py:185).
-
-    Two details are load-bearing, both measured:
-      * the word must CARRY A SPACE -- pinning 'hello' still yields 512 empty deltas and one final
-        flush; ' hello' yields ' ', 'hello ', 'hello ', ... from the first step.
-      * the readout is REPLACED, not edited in place: the fixture ties word embeddings, so zeroing
-        lm_head.weight also zeroes the input embedding, and a lone positive row only wins argmax
-        when sum(hidden) > 0. A fresh untied Linear with zero weight and a constant bias makes the
-        chosen token win for ANY hidden state and leaves the input embedding alone.
-    The shared fixture stays unseeded (GKD/MOPD need its weights to stay distinct) and the reverse
-    arm still strips exactly abort+join.
+    TextStreamer only emits up to the last SPACE, so the forced word must carry a leading space
+    (' hello', not 'hello') or every delta stays empty and the consumer never breaks early. The
+    readout must be REPLACED, not edited in place: the fixture ties word embeddings, so a fresh
+    untied Linear (zero weight, constant bias) wins argmax for any hidden state without touching
+    the input embedding.
     """
     import torch
 
@@ -159,8 +121,8 @@ def _force_text_token(engine, word=' hello'):
 
 
 def test_reverse_no_abort_join_leaves_worker_running(tiny_qwen2_5, monkeypatch):
-    """Single-point reverse: strip the fix's ``aborted.set()`` + ``thread.join()`` from the
-    finally (test-boundary source re-exec). The abandoned worker must then outlive aclose()."""
+    """Reverse control: strip ``aborted.set()`` + ``thread.join()`` from the finally
+    (test-boundary source re-exec). The abandoned worker must then outlive aclose()."""
     import asyncio
     import inspect
     import textwrap

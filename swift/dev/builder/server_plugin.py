@@ -1,14 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Server-side dev InputProcessor, registered into ``twinkle.processor`` at worker startup."""
 from __future__ import annotations
 
 from typing import Any, Dict
 
 from swift.dev.processor.base import InputProcessor, processor_kwargs
 
-#: The ``module:attr`` worker-startup hook that runs :func:`register` in every server worker. swift's
-#: deploy/remote drivers append it to ``TWINKLE_WORKER_SETUP_HOOK`` (``publish_worker_setup_hook``); a
-#: hand-written twinkle-server YAML sets that env var on the app's ``runtime_env.env_vars`` instead.
+#: The ``module:attr`` worker-startup hook appended to ``TWINKLE_WORKER_SETUP_HOOK`` by the
+#: deploy/remote drivers (or set in a hand-written twinkle-server YAML's runtime_env).
 WORKER_SETUP_HOOK = f'{__name__}:register'
 
 
@@ -31,10 +29,8 @@ class DevInputProcessor(InputProcessor):
 def register() -> None:
     """Export dev classes into the twinkle namespaces the server resolves names through.
 
-    ``DevInputProcessor`` goes into ``twinkle.processor`` (set_processor by name). The decision
-    loss family goes into ``twinkle.loss`` via ``register_loss``'s export: the remote training
-    path sets a task's loss by CLASS NAME, and the decision losses live in swift.dev -- importing
-    the module here runs the registration that makes those names resolvable server-side.
+    Importing swift.dev.loss.decision runs the register_loss export so the decision loss CLASS
+    NAMES the remote training path sets resolve server-side.
     """
     import swift.dev.loss.decision  # noqa: F401 -- register_loss exports the classes into twinkle.loss
     import twinkle.processor

@@ -101,12 +101,8 @@ QWEN3_GUARD_TAIL_ASSISTANT = "\n\n<END CONVERSATION>\n\nProvide your safety asse
 
 
 class Qwen3GuardTemplate(Template):
-    """The official jinja folds the conversation into one assessment block.
-
-    It picks the variant from the last message's role, writes every message as ``USER:`` /
-    ``ASSISTANT:`` text inside ``<BEGIN CONVERSATION>`` ... ``<END CONVERSATION>`` and
-    ends with the assistant opener plus an empty think block.
-    """
+    """The official jinja folds the conversation into one assessment block, picking the variant
+    from the last message's role and ending with the assistant opener plus an empty think block."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
@@ -183,9 +179,8 @@ class Qwen3EmbTemplate(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res, loss, answer_len = super()._swift_encode(inputs)
-        # The repo tokenizes the formatted text with add_special_tokens=True, so the checkpoint's
-        # post-processor appends <|endoftext|> and last-token pooling reads that token. At inference
-        # a trailing empty assistant is rendered as the generation prompt, so the suffix never lands.
+        # The repo tokenizes with add_special_tokens=True, appending <|endoftext|> for last-token
+        # pooling; at inference the trailing empty assistant is the generation prompt, so append it.
         if not self.is_training and (not res or res[-1] != "<|endoftext|>"):
             res.append("<|endoftext|>")
             loss.append(0.0)
@@ -554,10 +549,8 @@ class Qwen2VLTemplate(Template):
         if not self.is_training:
             return inputs
         base_model = self.get_base_model(model)
-        # transformers >=5 nests both towers under `model.model` (Qwen2VLModel.visual /
-        # .language_model) and the top-level ForConditionalGeneration carries no `visual` at all,
-        # while earlier versions expose it directly. Admit both layouts: guarding on the flat one
-        # only made the nested branch below unreachable, so the merge silently never ran.
+        # transformers >=5 nests both towers under `model.model`; earlier versions expose `visual`
+        # directly. Admit both layouts so the merge runs in either case.
         if not (hasattr(base_model, "visual") or hasattr(getattr(base_model, "model", None), "visual")):
             return inputs
         input_ids = inputs["input_ids"]
@@ -804,11 +797,8 @@ class Qwen3_5Template(Qwen3VLTemplate):
         return self.template_meta.thinking_prefix or None
 
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
-        # Normalize message content so the swift backend byte-matches Qwen3.5/Qwen3.6
-        # HF `chat_template.jinja` rendering (per-role `|trim` and canonical <think> padding).
-        # Must run BEFORE super(), because super() merges/wraps tool messages into
-        # `<tool_response>...</tool_response>` blobs using the raw inner content.
-        # See: https://github.com/modelscope/ms-swift/issues/9276
+        # Normalize content to byte-match the HF jinja (per-role |trim, canonical think padding).
+        # Must run BEFORE super(), which wraps tool messages using the raw inner content.
         if isinstance(inputs.system, str):
             inputs.system = inputs.system.strip()
         for message in inputs.messages:
@@ -1124,10 +1114,8 @@ register_template(
         non_thinking_prefix="<think>\n\n</think>\n\n",
         agent_template="qwen3_5",
         is_thinking=True,
-        # Fallback for checkpoints whose jinja cannot be probed (e.g. no chat template shipped):
-        # the 0.8B/2B official default. The family's official defaults split by size (4B/9B/27B/
-        # 35B-A3B/3.6 default ON), so a checkpoint that ships a jinja gets its own default resolved
-        # by ``Template._resolve_thinking_default_from_jinja`` instead of this single boolean.
+        # Fallback for checkpoints whose jinja cannot be probed (the 0.8B/2B default); checkpoints
+        # shipping a jinja get their own default via _resolve_thinking_default_from_jinja.
         default_enable_thinking=False,
         detect_thinking_default_from_jinja=True,
     )
@@ -1154,9 +1142,8 @@ class Qwen3VLEmbTemplate(Qwen3VLTemplate):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res, loss, answer_len = super()._swift_encode(inputs)
-        # See Qwen3EmbTemplate: the ST pipeline tokenizes the rendered text with add_special_tokens=True
-        # (config_sentence_transformers/sentence_bert_config both point at add_generation_prompt=True),
-        # appending <|endoftext|> for the last-token pooling head.
+        # See Qwen3EmbTemplate: the ST pipeline tokenizes with add_special_tokens=True, appending
+        # <|endoftext|> for the last-token pooling head.
         if not self.is_training and (not res or res[-1] != "<|endoftext|>"):
             res.append("<|endoftext|>")
             loss.append(0.0)
@@ -1176,9 +1163,8 @@ register_template(
 class Qwen3VLRerankerTemplate(Qwen3VLTemplate):
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # The checkpoint's additional_chat_templates/reranker.jinja fills <Instruct> from the system
-        # message (``messages | selectattr("role", "eq", "system") | first``), so the system block and
-        # the instruction are the same text -- the judge prompt, not a retrieval sentence.
+        # The reranker.jinja fills <Instruct> from the system message, so the system block and
+        # the instruction are the same text (the judge prompt, not a retrieval sentence).
         instruction = inputs.system or qwen3_reranker_system
         query = inputs.messages[0]["content"]
         document = inputs.messages[1]["content"]
@@ -1426,9 +1412,8 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         media_inputs.pop("input_ids")
         media_inputs.pop("attention_mask")
         media_inputs = to_float_dtype(media_inputs, self.model_info.torch_dtype)
-        # The processor receives pre-sampled frames (no fps) and computes `video_second_per_grid` from the
-        # default fps=1.0. Override it with the fps actually used during sampling so the temporal position
-        # ids and the audio/video token interleaving honor the user-configured fps.
+        # The processor gets pre-sampled frames (no fps) and defaults fps=1.0; override
+        # video_second_per_grid with the sampling fps so temporal ids / interleaving are right.
         fps = inputs.mm_processor_kwargs.get("fps")
         if inputs.videos and fps and "video_second_per_grid" in media_inputs:
             video_processor = getattr(processor, "video_processor", None) or processor.image_processor
@@ -1599,18 +1584,16 @@ class Qwen3OmniTemplate(Qwen2_5OmniTemplate):
         return inputs
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
-        # the jinja counts a user turn as the query only when its content is a string; a parts-form
-        # conversation has no such turn, nothing counts as after-the-query, and the final response
-        # renders without the empty think block
+        # The jinja counts a user turn as the query only when its content is a string; a
+        # parts-form conversation has none, so the final response renders no empty think block.
         if inputs.content_parts:
             return
         super()._add_non_thinking_prefix(inputs, thinking_prefix)
 
 
 register_template(
-    # the shipped Omni jinja ends at the assistant opener: no think prefill (its Thinking checkpoint
-    # ships the same template), but it does render the empty think block on the final training
-    # response, and its string arguments go through verbatim (the qwen3 agent, not hermes)
+    # The shipped Omni jinja ends at the assistant opener (no think prefill) but renders the
+    # empty think block on the final training response; string arguments go verbatim (qwen3 agent).
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_omni,
         template_cls=Qwen3OmniTemplate,
@@ -1642,6 +1625,19 @@ class Qwen3ASRTemplate(Template):
     ) -> List[Context]:
         assert media_type == "audio"
         return ["<|audio_start|><|audio_pad|><|audio_end|>"]
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # Qwen3-ASR generates "language {Language}<asr_text>{transcript}"; prepend that envelope
+        # to training responses lacking it (a bare transcript fights the pretrained prior).
+        if not self.is_training:
+            return
+        language = inputs.chat_template_kwargs.get("language", "Chinese")
+        envelope = f"language {language}<asr_text>"
+        for message in inputs.messages:
+            content = message.get("content")
+            if message.get("role") == "assistant" and isinstance(content, str) and "<asr_text>" not in content:
+                message["content"] = envelope + content
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -1707,9 +1703,8 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_asr,
         template_cls=Qwen3ASRTemplate,
-        # Even without adding a system message,
-        # the '<|im_start|>system\n<|im_end|>\n' prefix is still present.
-        # Align with the qwen3_asr template.
+        # The '<|im_start|>system\n<|im_end|>\n' prefix is present even without a system
+        # message; align with the qwen3_asr template.
         system_prefix=None,
         default_system=None,
         prefix=["<|im_start|>system\n{{SYSTEM}}<|im_end|>\n"],
@@ -2193,8 +2188,8 @@ register_template(
 
 @dataclass
 class MarcoO1TemplateMeta(QwenTemplateMeta):
-    # exact text of the shipped jinja's built-in system block (keep every space and the doubled
-    # characters: the jinja really renders "另一个是是数学", a space after the comma, and no "语言")
+    # Exact text of the shipped jinja's built-in system block: keep every space, the doubled character
+    # in the math clause and the space after the comma, exactly as the jinja renders them.
     default_system: Optional[str] = (
         '\n'
         '你是一个经过良好训练的AI助手，你的名字是Marco-o1.由阿里国际数字商业集团的AI Business创造.\n'
@@ -2254,12 +2249,8 @@ YUFENG_XGUARD_TEMPLATE = (
     "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 )
 class YufengXGuardTemplate(Template):
-    """Fold the conversation into one classification block, like the official jinja.
-
-    The shipped jinja has no role loop: it puts ``messages[0].content`` after ``Input Text:``
-    and, when a second message exists, ``messages[1].content`` after ``[LLM Response]``. A system
-    message takes position zero the same way the official template would.
-    """
+    """Fold the conversation into one classification block, like the official jinja:
+    messages[0] after ``Input Text:``, messages[1] (if any) after ``[LLM Response]``."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)

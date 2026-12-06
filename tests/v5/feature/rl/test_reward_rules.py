@@ -1,13 +1,4 @@
-"""S8c — reward-rule ground truth: format/cosine/repetition/overlong/accuracy/code (L1).
-
-Every rule is pinned with a hand-computed or hand-labelled oracle on minimal trajectory rows
-(``messages`` with the trailing assistant turn as the candidate, ``response_token_ids`` /
-``solution`` as the length/gold columns the rules actually read). The length-aware rules read their
-knobs off a real ``RewardConfig`` (``cosine_max_len`` etc. default to None -- the recipe derives
-them at runtime -- so the tests state them explicitly).
-
-Maps to ut_plan S8-47..53.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import math
 
@@ -27,7 +18,7 @@ REACT_GOOD = THINK_OPEN + 'reason here' + THINK_CLOSE + '\nAction: add\nAction I
 
 
 class TestReActFormat:
-    """S8-47: the react-format rule rewards exactly the think-block + Action + Action Input shape."""
+    """The react-format rule rewards exactly the think-block + Action + Action Input shape."""
 
     def test_ground_truth_rows(self):
         from swift.dev.reward.rules import ReActFormat
@@ -42,7 +33,7 @@ class TestReActFormat:
 
 
 class TestCosineReward:
-    """S8-48: length-interpolated reward -- wrong answers rise from -0.5 (t=0) to 0 (t=T), correct
+    """Length-interpolated reward -- wrong answers rise from -0.5 (t=0) to 0 (t=T), correct
     answers from 0 to +0.5; the interpolation is the cosine curve, not linear."""
 
     def _args(self):
@@ -85,7 +76,7 @@ class TestCosineReward:
 
 
 class TestRepetitionPenalty:
-    """S8-49: penalty = (1 - unique/total ngrams) * max_penalty, on lowercased words."""
+    """Penalty = (1 - unique/total ngrams) * max_penalty, on lowercased words."""
 
     def test_ground_truth(self):
         from swift.dev.config import RewardConfig
@@ -93,9 +84,7 @@ class TestRepetitionPenalty:
 
         rule = RepetitionPenalty(RewardConfig())  # n=3, max_penalty=-1.0
         scores = rule([_row('a a a a'), _row('a b c d a b c d'), _row('a b c d e f g h i')])
-        # 'a a a a': ngrams {aaa}, total 2 -> (1-1/2)*-1 = -0.5
-        # 'a b c d a b c d': 6 ngrams, 4 unique -> (1-4/6)*-1 = -1/3
-        # all-unique: 0.0
+        # 'a a a a': (1-1/2)*-1 = -0.5; 'a b c d a b c d': 6 ngrams, 4 unique -> -1/3; all-unique: 0.0.
         assert scores == pytest.approx([-0.5, -(1.0 / 3.0), 0.0])
 
     def test_short_completion_is_exempt(self):
@@ -107,7 +96,7 @@ class TestRepetitionPenalty:
 
 
 class TestSoftOverlong:
-    """S8-50: -(len - (max - cache)) / cache, clamped to [-1, 0]."""
+    """-(len - (max - cache)) / cache, clamped to [-1, 0]."""
 
     def test_ground_truth(self):
         from swift.dev.config import RewardConfig
@@ -120,7 +109,7 @@ class TestSoftOverlong:
 
 
 class TestDirectTwinkleRules:
-    """S8-51: 'format' and 'math' resolve DIRECTLY to twinkle's FormatReward/MathReward classes in the
+    """'format' and 'math' resolve DIRECTLY to twinkle's FormatReward/MathReward classes in the
     registry -- a no-arg construct must work and the native input contract must hold."""
 
     def test_format_rule_is_the_twinkle_class(self):
@@ -142,7 +131,7 @@ class TestDirectTwinkleRules:
 
 
 class TestMathAccuracy:
-    """S8-52: the 'accuracy' ORM reads the dataset's ``solution`` gold column."""
+    """The 'accuracy' ORM reads the dataset's ``solution`` gold column."""
 
     def test_ground_truth(self):
         from swift.dev.reward.rules import MathAccuracy
@@ -154,7 +143,7 @@ class TestMathAccuracy:
 
 
 class TestCodeExecutionReward:
-    """S8-53: the reward EXECUTES the generated program in a throwaway LocalEnv (workspace=None -> a
+    """The reward EXECUTES the generated program in a throwaway LocalEnv (workspace=None -> a
     temp dir per run, no docker) and scores the fraction of test cases it passes."""
 
     def _cases(self):

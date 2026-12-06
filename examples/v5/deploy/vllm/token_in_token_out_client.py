@@ -1,24 +1,9 @@
-"""token-in-token-out client for ``swift deploy``.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-``swift deploy`` serves a twinkle-server on Ray Serve. Besides the OpenAI surface (``/v1/chat/completions``
-and friends, which any OpenAI SDK drives), the same deployment exposes the *sampler* directly, so a
-training loop can feed token ids in and get trainable features out -- no text round-trip, no re-tokenizing
-on the server. This sketch shows both sampler paths against the server started by
-``examples/v5/deploy/vllm/deploy.sh``:
+"""Token-in-token-out client: the lightweight sampler path plus the --enable_data_plane RL-rollout path.
 
-- **Lightweight** (:func:`sample_token_in_token_out`): ``sampler.sample(InputFeature(input_ids=...))`` and
-  read each sequence's ``new_input_feature`` -- the full prompt+completion as trainable features
-  (``input_ids`` / ``labels`` / ``completion_mask``). Needs no data plane.
-- **RL rollout** (:func:`rollout_to_data_plane`): with ``--enable_data_plane``, ``asample_to_data_plane``
-  keeps the generated group server-side and hands back a ``DataRef``; the client scores it, appends the
-  rewards/advantages, and passes the ref to ``model.forward_backward_from_data_plane`` -- the loop
-  ``twinkle/cookbook/client/async_rl/client_orchestrated_grpo.py`` runs.
-
-The multi-turn conversation and the training step stay here in the client; the server only answers one
-request. The template is already pinned server-side from ``TemplateConfig``, so the client does NOT call
-``set_template``.
+The template is pinned server-side from ``TemplateConfig``; the client must NOT call ``set_template``.
 """
-# MEASURED: client verified against server (2026-11-24)
 from __future__ import annotations
 
 import asyncio
@@ -29,11 +14,8 @@ from twinkle.data_format import InputFeature
 from twinkle_client import DataPlaneClient, init_twinkle_client
 from twinkle_client.sampler import vLLMSampler
 
-# The client's base_url is the gateway root INCLUDING its route_prefix: the sampler is mounted at
-# '{route_prefix}/sampler/{served_model_name}' and the data plane at '{route_prefix}/data-plane', both of
-# which the client rebuilds off base_url. This is the URL run_deploy_process yields. NOTE: twinkle_client's
-# get_base_url() appends '/api/v1' unless the url already ends with it, so the server MUST be started with
-# --route_prefix /api/v1 (see serve_token_in_token_out.sh) for these paths to resolve.
+# Gateway root including route_prefix; twinkle_client appends '/api/v1' unless present, so the server
+# MUST run with --route_prefix /api/v1 for the sampler and data-plane paths to resolve.
 BASE_URL = os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000/api/v1')
 API_KEY = os.environ.get('TWINKLE_SERVER_TOKEN', 'EMPTY')
 # Must equal the deployment's --served_model_name (the sampler is mounted under it).
@@ -64,11 +46,7 @@ def sample_token_in_token_out(sampler: vLLMSampler, prompt_token_ids: list[int])
 
 async def rollout_to_data_plane(sampler: vLLMSampler, data_plane: DataPlaneClient, prompt_token_ids: list[int],
                                 num_generations: int = 4):
-    """RL-rollout path: keep the generated group server-side, score it, and append the training targets.
-
-    Returns the ``DataRef`` a trainer feeds to ``model.forward_backward_from_data_plane([ref], ...)``; the
-    caller releases it after the step. Mirrors the advantage worker in ``client_orchestrated_grpo.py``.
-    """
+    """RL-rollout path: returns a DataRef for ``model.forward_backward_from_data_plane``; caller releases it."""
     ref = await sampler.asample_to_data_plane(
         [InputFeature(input_ids=list(prompt_token_ids))],
         sampling_params={'max_tokens': 512, 'temperature': 1.0, 'logprobs': 1},
@@ -88,11 +66,7 @@ async def rollout_to_data_plane(sampler: vLLMSampler, data_plane: DataPlaneClien
 
 
 def connect_sampler(model: str, timeout: float = 600.0) -> vLLMSampler:
-    """Create the server-side sampler, waiting for its replica to become healthy.
-
-    The gateway's /models goes ready in seconds, but the sampler replica (engine load + warmup) only
-    registers its HTTP routes once healthy, so an immediate ``vLLMSampler(...)`` can 404. Retry until then.
-    """
+    """Create the server-side sampler, retrying until its replica registers its HTTP routes."""
     deadline = time.time() + timeout
     last_error: Exception | None = None
     while time.time() < deadline:
@@ -113,10 +87,8 @@ async def main() -> None:
         if ENABLE_DATA_PLANE:
             data_plane = DataPlaneClient()
             ref = await rollout_to_data_plane(sampler, data_plane, PROMPT_TOKEN_IDS)
-            # A real loop now trains and then releases:
-            #   await model.forward_backward_from_data_plane([ref], input_field='train_input',
-            #       kwarg_fields={'old_logps': 'sampled_logprobs', 'advantages': 'advantage'})
-            #   await model.clip_grad_and_step(max_grad_norm=1.0)
+            # A real loop trains via model.forward_backward_from_data_plane([ref], ...) +
+            # clip_grad_and_step, then releases the ref.
             await data_plane.arelease(ref)
             print('[data-plane] released the rollout ref')
         else:

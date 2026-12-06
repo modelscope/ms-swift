@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""GAE followed by optional policy signals on the same response-token frame."""
-
 from __future__ import annotations
 from typing import TYPE_CHECKING
 
@@ -45,9 +43,8 @@ class PolicyGAE(GAEAdvantage):
                 updates.append(dict(row, advantages=advantage, teacher_logps=teacher))
             rows = updates
         elif "teacher_kl_coef" in getattr(cfg, "_explicit_fields", ()) or cfg.sdar_loss_coef > 0:
-            # Only a coefficient the USER set names a teacher signal. The field defaults to 1.0, and
-            # PolicyGAE is also selected for a teacher-less PPO that merely asks for the off-policy
-            # metrics, so testing the default here refused a run that configured no teacher at all.
+            # Only a coefficient the USER set names a teacher signal: the field defaults to 1.0 and
+            # PolicyGAE is also selected for teacher-less PPO asking only for off-policy metrics.
             raise ValueError("Configured teacher signal requires a teacher lane.")
         if cfg.log_rollout_offpolicy_metrics:
             summary["rollout_correction"] = self._correction(old_logps, rollout_logps)

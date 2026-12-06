@@ -1,18 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""token-in-token-out sampler surface of ``swift deploy`` (requirement 6).
-
-Drives the *same* ``twinkle_client`` path ``examples/deploy/vllm/token_in_token_out_client.py`` uses, so a
-green suite means the example runs as written. Raw token ids go in; each sequence comes back with a
-``new_input_feature`` -- the full prompt+completion as trainable features -- and the assertions here are
-about **field correctness** (``input_ids`` / ``labels`` / ``completion_mask`` all present and the same
-length) and **offset correctness** (``input_ids`` = prompt then completion; the trainable positions are
-exactly the completion; their ``labels`` are the completion tokens). The multi-turn case feeds turn one's
-whole output back as turn two's prompt and checks the prior turns become an exact, non-trainable prefix.
-
-The server is started with ``enable_data_plane`` so both sampler paths the example shows are live: the
-lightweight ``sample`` and the RL ``asample_to_data_plane`` rollout that keeps the generated group
-server-side and hands back a ``DataRef``.
-"""
+"""token-in-token-out: new_input_feature must carry input_ids/labels/completion_mask of equal length
+with prompt-then-completion offsets; prior turns become an exact, non-trainable prefix."""
 from __future__ import annotations
 
 import asyncio
@@ -33,10 +21,8 @@ _SAMPLING = {'max_tokens': 16, 'temperature': 1.0, 'logprobs': 1}
 
 @pytest.fixture(scope='module')
 def server(live_server):
-    # route_prefix MUST be /api/v1: twinkle_client's get_base_url() appends '/api/v1' to whatever base_url
-    # it is given, so the gateway has to be mounted there or the client dials a doubled '/v1/api/v1/...' and
-    # 404s. enable_data_plane derives sampler_type=vllm_async, which serves both the lightweight sample and
-    # the data-plane rollout; the plain sample path is unchanged on the async sampler.
+    # route_prefix MUST be /api/v1: twinkle_client appends '/api/v1' to base_url, so any other mount
+    # 404s on a doubled path. enable_data_plane derives vllm_async, serving sample and rollout alike.
     with live_server(
             backend='vllm', deploy_overrides={
                 'enable_data_plane': True,
@@ -47,14 +33,8 @@ def server(live_server):
 
 @pytest.fixture(scope='module')
 def sampler(server):
-    """A ``vLLMSampler`` bound to the live deployment, through the same global client the example builds.
-
-    ``run_deploy_process`` yields once the *gateway* answers ``/models``, but the sampler replica (which
-    loads the checkpoint and starts vLLM) registers its own HTTP route only once it is healthy -- a minute
-    or so later. ``vLLMSampler.__init__`` dials that route directly (``{base}/sampler/{model}/twinkle/create``)
-    with no retry, so constructing it immediately would race a 404. Poll the construction until the sampler
-    route goes live, exactly as a patient client would.
-    """
+    """A vLLMSampler bound to the live deployment; its replica registers its route only once healthy,
+    so poll construction (no retry inside __init__) until the sampler route goes live."""
     from twinkle_client import init_twinkle_client
     from twinkle_client.sampler import vLLMSampler
     client = init_twinkle_client(base_url=server.base_url, api_key=server.api_key)
@@ -66,7 +46,7 @@ def sampler(server):
             try:
                 connected = vLLMSampler(SERVED_NAME)
                 break
-            except Exception as error:  # noqa: BLE001 - the sampler 404s/503s until its replica is healthy
+            except Exception as error:  # noqa: BLE001
                 last_error = error
                 time.sleep(5.0)
         if connected is None:

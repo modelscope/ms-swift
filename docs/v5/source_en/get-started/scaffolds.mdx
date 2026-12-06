@@ -30,7 +30,7 @@ The table below lists all scaffold commands. The variant column is the sub-comma
 | Sequence classification fine-tuning | `swift sft` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
 | embedding fine-tuning | `swift sft` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#2000` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding) |
 | reranker fine-tuning | `swift sft` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#2000` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker) |
-| Generative reranker fine-tuning | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `swift/self-cognition#600` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| Generative reranker fine-tuning | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `scidocs-reranking#2000` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | Decision scoring fine-tuning | `swift sft` | `--task_type decision` | `decision` | `decision` `jev` | `ZefanCai/Open-Jev#200` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
 | DPO Direct Preference Optimization | `swift rl` | `--rl_type dpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
 | ORPO preference alignment | `swift rl` | `--rl_type orpo` | `causal_lm` | `orpo` `dpo` `rlhf` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
@@ -603,14 +603,14 @@ if __name__ == '__main__':
 #### swift sft --task_type reranker
 
 ```bash
+# The scoring head is freshly initialized, so this trains full parameters (as examples/v5/train/reranker/train.sh).
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type reranker \
     --loss pointwise_reranker \
-    --tuner lora \
-    --target_modules all-linear \
+    --tuner full \
     --max_length 512 \
     --output_dir output/reranker
 ```
@@ -738,6 +738,9 @@ if __name__ == '__main__':
 #### swift sft --task_type generative_reranker
 
 ```bash
+# Rows must use the reranker layout (a query `messages` plus `positive_messages` /
+# `negative_messages`), e.g. the registered `scidocs-reranking` set -- a messages-only SFT
+# dataset (like swift/self-cognition) encodes zero candidates and cannot train a reranker.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model <model> \
@@ -803,7 +806,7 @@ def main() -> None:
     output_dir = checkpoint_config.output_dir
 
     def objective(model):
-        configure_reranker_loss(model, loss_type=train_config.loss or 'generative_reranker')
+        configure_reranker_loss(model, loss_type=train_config.loss or 'pointwise_reranker')
 
     cluster = build_offline_objects(
         RecipeConfigs(
@@ -1973,7 +1976,7 @@ def main() -> None:
     assert critic is not None, 'the gae estimator builds the critic'
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
     driver = build_policy_driver(
@@ -2216,7 +2219,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=configs.dataset.data_seed,
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
         shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
     driver = build_policy_driver(
@@ -2431,7 +2434,7 @@ def main() -> None:
         inflight=generation_batch_size * num_samples)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size)
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size)
     selector = RFTSelector(
         num_generations=num_samples, rft_select=rl_config.rft_select,
         rft_threshold=rl_config.rft_threshold, rft_top_k=rl_config.rft_top_k,
@@ -2537,8 +2540,8 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
     DISTILL_SIGNALS,
     build_distill_driver,
-    distill_dataset_rows,
     distill_group_requests,
+    distill_off_policy_rows,
     initialize_distill_cluster,
 )
 from swift.dev.recipe.distill.run_distill import train_distill_rows
@@ -2593,7 +2596,7 @@ def main() -> None:
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
         configs, output_dir=output_dir, prompt_rows=prompt_rows,
         group_requests=lambda: distill_group_requests(rl_config))
-    dataset_rows = distill_dataset_rows(template, prompt_rows)
+    dataset_rows = distill_off_policy_rows(prompt_rows)
     if rl_config.lmbda < 1.0 and not dataset_rows:
         raise ValueError(
             'GKD with lmbda < 1 distils some blocks on the dataset\'s own completions, but no dataset '
@@ -2625,7 +2628,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(
@@ -2853,7 +2856,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(
@@ -3060,7 +3063,7 @@ def main() -> None:
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
-        prompts, extras, seed=dataset_config.data_seed,
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
     steps_per_batch = max(1, batch_size // (train_batch_size * ga))
     driver = build_distill_driver(
@@ -3256,8 +3259,8 @@ swift merge \
 from swift.dev.config import ModelConfig, TunerConfig
 from swift.dev.recipe.export import run_merge_lora
 
-# The base model and template are read from args.json in the adapter directory; leave ModelConfig empty.
-run_merge_lora(ModelConfig(), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
+# The CLI form restores the base model from the adapter's args.json; the code form passes it explicitly.
+run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
 ```
 
 #### swift deploy
@@ -3398,11 +3401,13 @@ swift eval \
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_eval
 
-model_config = ModelConfig(model='<model>')
-template_config = TemplateConfig()
-eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
+# The vLLM engine core is spawned and re-imports this script, so the build must sit under a main guard.
+if __name__ == '__main__':
+    model_config = ModelConfig(model='<model>')
+    template_config = TemplateConfig()
+    eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
 
-run_eval(model_config, template_config, eval_config, backend='vllm')
+    run_eval(model_config, template_config, eval_config, backend='vllm')
 ```
 {/* END SCAFFOLD BOARD */}
 

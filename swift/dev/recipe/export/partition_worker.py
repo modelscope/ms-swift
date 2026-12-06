@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The CPU worker a parallel streaming transform fans its keyspace partitions out to."""
 from twinkle import remote_class, remote_function
 
 #: The CPU DeviceGroup the partition workers occupy; one rank per partition.

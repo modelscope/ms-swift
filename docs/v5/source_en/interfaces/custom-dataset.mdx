@@ -69,7 +69,7 @@ General conventions:
 {"messages": [{"role": "assistant", "content": "教练我要打篮球"}]}
 ```
 
-### 🏋️ Supervised fine-tuning
+### Supervised fine-tuning
 
 ```jsonl
 {"messages": [{"role": "system", "content": "你是一个有用无害的助手"}, {"role": "user", "content": "告诉我明天的天气"}, {"role": "assistant", "content": "明天天气晴朗"}]}
@@ -168,7 +168,7 @@ Model-specific arguments:
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "channel": "math"}
 ```
 
-### 🖼️ Multimodal
+### Multimodal
 
 Multimodal data uses the format above; the only change is that a message's `content` goes from a string to a list of OpenAI content parts. Text uses `{"type": "text", "text": ...}`; images, videos and audio use `{"type": "image_url", "image_url": {"url": ...}}`, `video_url` and `audio_url` respectively, where `url` is a local path or a URL. Absolute paths are recommended. The position of the media inside `content` is where it is inserted into the conversation; at encoding time it is replaced with the model's media tokens. The model must support the corresponding modality.
 
@@ -357,7 +357,7 @@ With the unified format, image scaling and coordinates are handled together by t
 - `tool_response` is equivalent to `tool`; the agent_template converts the format. No loss is computed on it during training, and it acts like a user message.
 - The data can also be prepared directly as `messages` containing only system, user and assistant messages; the agent_template's role is only to map `tools`, `tool_call` and `tool_response` automatically into this form. See [Agentic training](../algorithms/agentic.mdx) for more.
 
-## 🔁 Compatible common formats
+## Compatible common formats
 
 When the data is not in the standard format above, the format converter converts it automatically during preprocessing. The converter decides the format from column names only, then rewrites each row according to the shape of its content. Four converters are built in, listed from highest to lowest detection priority:
 

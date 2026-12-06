@@ -1,21 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F13 (gap_20261129) — 03-F-5 (U5c:16): the plugins.mdx reward examples really run, PR tier.
-
-Execs the FIRST python block of each plugins.mdx (en + zh) against the real product registry,
-then scores the documented boundary cases:
-  en ``length_bonus``: completion 'x'*101 -> 1.0, 'x'*100 -> 0.0 (the doc's >100 threshold);
-  zh ``math_bonus``:   solution '42' present in the completion -> 1.0, absent -> 0.0.
-Oracle: the threshold arithmetic hand-computed from the doc prose — not another product path.
-Also pins ``swift.dev.utils.plugin.__doc__`` naming ``RewardRule`` (not the retired ORM /
-RewardPlugin names).
-
-Reverse (single input point): re-exec a copy of the en block with the threshold perturbed
-(>100 -> >1000) under a scratch name; the SAME boundary input must then score 0.0, proving the
-assertion reads the executed code rather than a hardcoded expectation.
-
-Registry hygiene: entries added by the exec are removed afterwards (other chains share this tree).
-CPU-only, unmarked L1.
-"""
+"""Execs the docs' plugin blocks against the real product registry; entries added by the exec are
+removed afterwards (other chains share this tree)."""
 import re
 from pathlib import Path
 

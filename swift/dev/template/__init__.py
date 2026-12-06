@@ -1,12 +1,4 @@
-"""Dev-native template registry, family implementations and the single Template class they extend.
-
-Public surface:
-
-* :class:`Template` -- encoding, row preparation, media collation and twinkle's rollout contract.
-* :class:`EncodeIntent` and the presets ``TRAIN`` / ``INFER`` / ``ENGINE`` / ``SCORE``.
-* Inputs: ``SampleInput``; ``PreferenceSample`` / ``KTOSample`` select preference encoding.
-* Outputs: ``EncodedRow`` or an explicit preference result mapping.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from __future__ import annotations
 

@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared preparation stages over the existing builders and model handles."""
-
 from __future__ import annotations
 from typing import TYPE_CHECKING, Callable, Optional
 
@@ -55,11 +53,8 @@ def actor_storage_dtype(
 ) -> Optional[str]:
     """The dtype the online actor's parameters are STORED in, for ``build_model(torch_dtype=...)``.
 
-    The training strategy upcasts only the parameters that require grad to a float32 master weight, so
-    a frozen base under an adapter gains nothing from float32 storage and merely doubles its footprint.
-    An UNNAMED ``RLConfig.actor_param_dtype`` therefore stores that base in the compute dtype
-    (``ModelConfig.torch_dtype``, handed over as None here); a full-parameter policy keeps the float32
-    storage, and a named ``--actor_param_dtype`` always wins.
+    Only trainable params get fp32 master weights, so an unnamed ``actor_param_dtype`` stores a
+    frozen adapter base in the compute dtype (None here); a named value always wins.
     """
     if parameter_dtype != "float32" or rl_config is None or not has_adapter(tuner_config):
         return parameter_dtype
@@ -85,6 +80,7 @@ def prepare_training_model(
     from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.builder.remote import configure_remote_processor
     from swift.dev.processor import InputProcessor, input_processor_kwargs
+    from swift.dev.config import TunerConfig
 
     model_config, template_config = configs.model, configs.template
     train_config, distributed_config, tuner_config = configs.train, configs.distributed, configs.tuner
@@ -92,11 +88,14 @@ def prepare_training_model(
     build_config = model_config if build_config is None else build_config
     enable_router_replay = configs.rl is not None and configs.rl.router_replay_mode != "disabled"
     parameter_dtype = actor_storage_dtype(parameter_dtype, tuner_config, configs.rl)
+    # Full-parameter training reads tower-freeze knobs off a full TunerConfig; the CLI folds the
+    # default to None, so rebuild it here. An adapter config passes through untouched.
+    full_tuner = tuner_config if tuner_config is not None else TunerConfig(tuner="full")
     model = build_model(
         build_config,
         distributed_config,
         train_config,
-        tuner_config,
+        full_tuner,
         device_mesh=device_mesh,
         quantize_config=configs.quantize,
         megatron_config=configs.megatron,
@@ -119,7 +118,9 @@ def prepare_training_model(
             ),
         )
     else:
-        apply_full_param_freeze(model, train_config)
+        # freeze_llm / freeze_vit / freeze_aligner are forwarded as freeze_towers and resolved
+        # against the backend's own parameter names inside twinkle.
+        apply_full_param_freeze(model, train_config, full_tuner)
     if remote:
         configure_remote_processor(model, template_config, model_config, distributed_config)
     else:
@@ -129,12 +130,24 @@ def prepare_training_model(
 
             from swift.dev.processor import processor_cp_size
 
+            # The dummy image keeps every rank's forward on the same modules while towers are
+            # sharded; whole image paths on every rank need no dummy.
+            from swift.dev.builder.model import unsharded_multimodal_modules
+            from swift.dev.model.loader import resolve_loader_cls
+
+            model_loader = resolve_loader_cls(model_config.model_type, model_config.model)
+            towers_whole = (
+                full_tuner.freeze_vit and full_tuner.freeze_aligner
+                and bool(unsharded_multimodal_modules(model_loader, full_tuner))
+            )
+
             if (
                 distributed_config.fsdp
                 and distributed_config.backend != "megatron"
                 and (distributed_config.nproc_per_node or Platform.get_world_size()) > 1
                 and processor_cp_size(distributed_config) == 1
                 and template.multimodal_graph_adapter is not None
+                and not towers_whole
             ):
                 options["uniform_multimodal_graph"] = True
         model.set_processor(InputProcessor, **options)

@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S13-27: the MegatronConfig CLI surface reaches mcore under its own name (v4 test_megatron_args).
-
-Every field of ``MegatronConfig`` is a CLI knob (``--apply_rope_fusion true`` & co); ``_megatron_model_
-kwargs`` forwards each non-None field into the model kwargs the bridge builds its TransformerConfig
-from, renaming only where mcore's name differs (``te_rng_tracker`` -> ``use_te_rng_tracker``). A knob
-that stopped arriving here is dropped silently -- the bridge falls back to its own default and the
-user's flag reads as accepted while changing nothing, which is exactly what this table pins out.
-"""
+# Every non-None MegatronConfig field must reach the bridge kwargs under its mcore name;
+# a dropped knob silently falls back to the bridge default.
 import dataclasses
 
 import pytest
@@ -63,9 +57,8 @@ def test_every_megatron_config_knob_reaches_the_bridge_under_its_own_name(field)
 
 
 def test_loop_side_knobs_stay_out_of_the_model_kwargs():
-    """manual_gc* / data_parallel_random_init are consumed by the training loop or the loader,
-    not the TransformerConfig -- landing them in the model kwargs would be a TypeError at bridge
-    build time (no such ModelConfig field)."""
+    """manual_gc* / data_parallel_random_init are loop/loader-side; landing them in the model
+    kwargs would be a TypeError at bridge build time."""
     kwargs = _megatron_model_kwargs(
         MegatronConfig(manual_gc=True, manual_gc_eval=True, manual_gc_steps=5,
                        data_parallel_random_init=True), None)
@@ -88,8 +81,7 @@ def test_megatron_extra_kwargs_flatten_into_the_model_kwargs():
 
 
 def test_the_alias_table_is_exhaustive_for_renamed_knobs():
-    """The only renamed knob is te_rng_tracker; anything else in the alias table is a surprise that
-    this test should force a human to look at (and probably update the docstring above)."""
+    """The only renamed knob is te_rng_tracker; any other alias entry needs human review."""
     assert _MEGATRON_FIELD_ALIASES == {'te_rng_tracker': 'use_te_rng_tracker'}
 
 

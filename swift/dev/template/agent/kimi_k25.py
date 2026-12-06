@@ -10,21 +10,10 @@ from .protocol import Function
 
 
 class KimiK25AgentTemplate(BaseAgentTemplate):
-    """Agent template for Kimi K2.5/K2.6 models.
+    """Agent template for Kimi K2.5/K2.6 models (tool_declare system message, TypeScript namespaces).
 
-    Tool calling format:
-    - Tools are declared in a separate system message with role 'tool_declare'
-      using TypeScript namespace format.
-    - Tool calls:
-      <|tool_calls_section_begin|>
-      <|tool_call_begin|>{tool_call_id}<|tool_call_argument_begin|>{args_json}<|tool_call_end|>
-      <|tool_calls_section_end|>
-    - Tool response:
-      <|im_system|>tool<|im_middle|>## Return of {tool_call_id}
-      {content}<|im_end|>
-
-    The tool call id is the caller's ``tool_call_id`` when present (the official jinja echoes it);
-    id-less calls fall back to ``functions.{function_name}:{idx}``, which ``get_toolcall`` parses.
+    The tool call id is the caller's ``tool_call_id`` when present; id-less calls fall back
+    to ``functions.{function_name}:{idx}``, which ``get_toolcall`` parses.
     """
 
     tool_call_start = "<|tool_calls_section_begin|>"
@@ -110,10 +99,8 @@ class KimiK25AgentTemplate(BaseAgentTemplate):
         tool_calls = []
         for i, message in enumerate(tool_call_messages):
             tool_call = self._parse_tool_call(message["content"])
-            # The official jinja echoes the caller's tool_call id verbatim; the fabricated
-            # functions.{name}:{idx} form is only the fallback for id-less calls. The id is
-            # re-attached by the family's _preprocess_tool_call (raw-row side channel) or rides
-            # inside the payload (dataset-loader form).
+            # Echo the caller's tool_call id verbatim; functions.{name}:{idx} is only the
+            # fallback for id-less calls (id re-attached via _preprocess_tool_call or payload).
             payload = self._parse_json(message["content"]) or {}
             tool_call_id = message.get("tool_call_id") or payload.get("id") or f"functions.{tool_call['name']}:{i}"
             arguments = json.dumps(tool_call["arguments"], ensure_ascii=False)

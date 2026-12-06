@@ -318,9 +318,8 @@ class InternvlhfTemplate(Internvl2Template):
                 end = image_num_patches_indices[image_idx]
                 image_seq_length = self.processor.image_seq_length
                 image_video_patches.append(image_pixel_values[start:end])
-                # The native transformers InternVLProcessor wraps the tokenizer (no `.encode`
-                # on the processor itself); `_tokenize` resolves processor.tokenizer and encodes
-                # with add_special_tokens=False, identical to the bare-tokenizer processors.
+                # InternVLProcessor wraps the tokenizer (no `.encode` on the processor);
+                # `_tokenize` resolves processor.tokenizer with add_special_tokens=False.
                 img_tokens: List[int] = (
                     self._tokenize("<IMG_CONTEXT>")
                     * image_seq_length
@@ -397,9 +396,8 @@ register_template(
         template_cls=InternvlhfTemplate,
         default_system=INTERNS1_DEFAULT_SYSTEM,
         is_thinking=True,
-        # the official jinja renders the empty reasoning block '\n' + '' + '\n\n'
-        # (literal think tags, which are special tokens) on the final response of a training
-        # render; history turns stay bare.
+        # The jinja renders the empty reasoning block (literal think tags) on the final
+        # response of a training render; history turns stay bare.
         train_final_think_block="<think>\n\n</think>\n",
         thinking_prefix="<think>",
         default_enable_thinking=True,

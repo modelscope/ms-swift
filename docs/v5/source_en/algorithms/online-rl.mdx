@@ -87,7 +87,7 @@ The following data comes from training regressions on 4 and 8 H20 GPUs.
 
 ### 🎯 122B-A10B, 50 steps
 
-Qwen3.5-122B-A10B, math task, LoRA, lr 5e-5. Startup took 27.8 minutes, 50 steps took 436.5 minutes in total, and the steady state is 492.7 seconds per step (minimum 444, maximum 594). Mean reward and completion_length per 5 steps:
+Qwen3.5-122B-A10B, math task, LoRA, lr 5e-5. The steady state is 499.3 seconds per step (minimum 444, maximum 594), and the full job takes about 7 h 21 min including startup and final saving. Mean reward and completion_length per 5 steps:
 
 | Steps | 1–5 | 6–10 | 11–15 | 16–20 | 21–25 | 26–30 | 31–35 | 36–40 | 41–45 | 46–50 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -194,6 +194,8 @@ How the configuration items map to the experience above: `sampler_mode` correspo
 ### 🎯 Training loop
 
 ```python
+import math
+
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
@@ -220,8 +222,13 @@ model, sampler, reference, advantage = resources.model, resources.sampler, resou
 colocate = resources.colocate
 # Flow: prompt dataloader -> streaming driver; each iteration yields one batch of trajectories and scores
 
-dataloader = build_prompt_dataloader(prompts, extras, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
-driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size)
+dataloader = build_prompt_dataloader(prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, batch_size=generation_batch_size)
+# The driver's max_steps counts deliveries, not updates: one delivery covers steps_per_batch updates.
+steps_per_batch = max(1, batch_size * max(1, rl.num_iterations)
+                      // (train_batch_size * train.gradient_accumulation_steps))
+driver = build_policy_driver(resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+                             num_train_epochs=math.ceil(train.num_train_epochs),
+                             max_steps=math.ceil(train.max_steps / steps_per_batch))
 
 publish_policy(resources.engine, rollout, colocate=colocate)  # the initial weights enter the sampler
 for rows, facts in driver:                      # 1. rollout + scoring: facts['scores'] comes from RewardConfig

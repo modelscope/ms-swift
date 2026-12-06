@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Fast entry-point smoke tests for every public v5 command."""
 from __future__ import annotations
 import importlib
@@ -20,9 +22,8 @@ from swift.dev.config import (
 
 
 def _patch_service_runtime(monkeypatch, events):
-    # Every command main imports process_and_validate_configs from swift.dev.config and calls it once
-    # before dispatching its recipe. bootstrap_run is folded into that single entry, so 'process' is the
-    # whole pre-recipe lifecycle a command main owns.
+    # Every command main calls process_and_validate_configs once before dispatching its recipe;
+    # bootstrap_run is folded into that entry, so 'process' is the whole pre-recipe lifecycle.
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs',
                         lambda *_args, **_kwargs: events.append('process'))
 
@@ -84,9 +85,8 @@ def test_shared_service_config_lifecycle_processes_before_validation(monkeypatch
 
 @pytest.mark.parametrize('flag', ['--infer_backend', '--sampler_engine'])
 def test_lmdeploy_value_is_passed_through_untouched(flag):
-    """Retired backends are no longer argparse-rejected: InferConfig.sampler is an open string the
-    backend builder interprets, so 'lmdeploy' survives parse verbatim. The kill is the silent
-    degradation -- folding it onto 'transformers' would run the wrong engine without a word."""
+    """InferConfig.sampler is an open string, so 'lmdeploy' survives parse verbatim; folding it
+    onto 'transformers' would silently run the wrong engine."""
     from swift.dev.cli.infer import parse_infer_configs
     configs = parse_infer_configs([flag, 'lmdeploy', '--model', 'm', '--load_args', 'false'])
     assert configs['infer_config'].sampler == 'lmdeploy'
@@ -169,9 +169,8 @@ def test_export_merge_then_quantize_chains_model(monkeypatch, tmp_path):
         '--model', 'm', '--adapters', 'a', '--merge_lora', 'true', '--quant_method', 'gptq', '--quant_bits', '4',
         '--dataset', 'd', '--load_args', 'false', '--output_dir', str(tmp_path / 'out'),
     ])
-    # run_export_configs imports process_and_validate_configs from swift.dev.config and calls it with
-    # add_version/create_output_dir kwargs; --load_args false keeps parse off the checkpoint-args restore
-    # path, which would otherwise try to fetch the fake model id 'm' from the hub.
+    # --load_args false keeps parse off the checkpoint-args restore path, which would otherwise
+    # try to fetch the fake model id 'm' from the hub.
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_args, **_kwargs: None)
     monkeypatch.setattr('swift.dev.recipe.export.run_merge_lora', lambda *_args, **_kwargs: 'merged')
 
@@ -185,11 +184,9 @@ def test_export_merge_then_quantize_chains_model(monkeypatch, tmp_path):
 
 
 def test_export_to_cached_dataset_forwards_store_flags(monkeypatch, tmp_path):
-    """``--to_cached_dataset`` dispatches to ``export_cached_dataset`` and threads every store knob through
-    verbatim: the CLI flags land on the recipe (template_mode / store_format / store_encoded /
-    store_fields), and the returned train_dir becomes the command's result. This pins the CLI->recipe
-    wiring for the unified store so a renamed or dropped flag is caught here. ``--load_args false`` keeps
-    the parse off the checkpoint-args restoration path, which would otherwise try to fetch model 'm'."""
+    """``--to_cached_dataset`` dispatches to ``export_cached_dataset``, threading every store knob
+    (template_mode / store_format / store_encoded / store_fields) through verbatim; the returned
+    train_dir becomes the command's result."""
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
@@ -215,10 +212,8 @@ def test_export_to_cached_dataset_forwards_store_flags(monkeypatch, tmp_path):
 
 
 def test_export_to_mcore_dispatches_run_convert(monkeypatch, tmp_path):
-    """``--to_mcore`` dispatches to ``run_convert`` with the parsed ConvertConfig (direction flag set) and
-    the resolved output_dir, and the recipe's return becomes the command's result. Pins the CLI->recipe
-    wiring for HF->mcore. ``--load_args false`` keeps the parse off the checkpoint-args restore path,
-    which would otherwise try to fetch the fake model id 'm' from the hub."""
+    """``--to_mcore`` dispatches to ``run_convert`` with the parsed ConvertConfig (direction flag set)
+    and the resolved output_dir; the recipe's return becomes the command's result."""
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
@@ -242,9 +237,8 @@ def test_export_to_mcore_dispatches_run_convert(monkeypatch, tmp_path):
 
 
 def test_export_to_hf_dispatches_run_convert(monkeypatch, tmp_path):
-    """``--to_hf`` (with ``--mcore_model`` as the source) dispatches to ``run_convert`` carrying both the
-    direction flag and the mcore source path. ``--safe_serialization true`` is required by the to_hf
-    guard, so it is passed explicitly here."""
+    """``--to_hf`` (with ``--mcore_model`` as the source) dispatches to ``run_convert``;
+    ``--safe_serialization true`` is required by the to_hf guard, so it is passed explicitly."""
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([

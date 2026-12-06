@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MULTIMODAL (VL) SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Vision-language SFT on OK-VQA with Qwen3.5-4B: rows carry images, the template's media
-# pipeline encodes them into visual tokens inside the same causal_lm forward. MAX_PIXELS caps the
-# per-image visual-token budget (the qwen loader maps it to IMAGE_MAX_TOKEN_NUM). The loop is the
-# standard SFT one -- multimodality lives in the template/processor, not in the training step.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/multi-modal/train.py
-# Convergence signal: the loss falling (the model learns to answer from the image).
-
 import math
 import os
 
@@ -38,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~4 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

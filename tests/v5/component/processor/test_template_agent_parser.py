@@ -1,4 +1,5 @@
-"""Every agent template parses back the tool calls it renders (CR F3): the parser is chosen by the agent
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""Every agent template parses back the tool calls it renders: the parser is chosen by the agent
 template's name, never guessed from the response text."""
 
 import os
@@ -24,10 +25,8 @@ def _parsed(parser, text):
 EXPECTED = [(call["name"], call["arguments"]) for call in CALLS]
 
 
-#: Families whose call body is a bare JSON object: 3d5d291f6 intentionally dropped their
-#: ``tool_call_start = "{"`` declaration (a lone brace is ordinary prose in a plain reply, see
-#: test_plain_reply_is_not_a_call), and the parser locates a real call by its name+parameters
-#: shape instead of a marker (Llama3AgentTemplate.find_tool_call_start).
+#: Families whose call body is a bare JSON object: no ``tool_call_start`` marker (a lone brace is
+#: ordinary prose); the parser locates a call by its name+parameters shape instead.
 BARE_JSON_CALL_FAMILIES = {"llama3", "llama4"}
 
 
@@ -38,10 +37,8 @@ def test_declared_call_start_opens_the_rendered_call(name):
     renders = [_render(agent, [{"name": fn, "arguments": {}}]) for fn in ("alpha_probe", "zeta_probe")]
     head = os.path.commonprefix(renders).strip()
     if name in BARE_JSON_CALL_FAMILIES:
-        # No marker is declared, yet the rendering opens with ``{``: that brace is the bare JSON
-        # call body itself, not opening markup, so the no-marker/no-markup cross-check does not
-        # apply. Pin the new contract instead: every render is a JSON object of exactly
-        # name+parameters, and the shape-based finder locates the call at the head of the render.
+        # No marker is declared: the opening ``{`` is the bare JSON call body itself, so pin the shape
+        # contract instead -- name+parameters only, and the shape-based finder locates it at the head.
         assert agent.tool_call_start is None
         for rendered in renders:
             call = json.loads(rendered)
@@ -66,13 +63,8 @@ def test_agent_parser_round_trips_its_own_rendering(name, separator):
 
 @pytest.mark.parametrize("name", ["hermes", "llama3", "llama4"])
 def test_plain_reply_is_not_a_call(name):
-    """S05-1: a reply with no tool-call protocol parses to nothing, on every parser. The llama
-    parsers had ``tool_call_start="{"``: a plain sentence carrying a brace was read as a malformed call
-    (empty parse, a parse error), because the parser mistakes "marker seen, no call parsed" for corruption.
-
-    Kills: the brace heuristic back (``parse_errors`` non-empty for the example sentence).
-    Reverse: restore ``tool_call_start = "{"`` on the llama agent -> the last two assertions go red.
-    """
+    """A reply with no tool-call protocol parses to nothing, on every parser -- a prose brace must
+    not be read as a malformed call."""
     parser = AgentToolParser(agent_template_map[name]())
     for text in ("Sunny today.", "The example {x: 1} is not a call."):
         assert parser.parse(text) == []
@@ -93,7 +85,7 @@ def test_llama_call_start_ignores_earlier_braces_and_tolerates_spacing():
     text = 'The example {x: 1} is not a call.\n{ "name": "get_weather", "parameters": {"city": "Paris"} }'
     assert _parsed(parser, text) == [("get_weather", {"city": "Paris"})]
     assert parser.clean(text) == "The example {x: 1} is not a call."
-    assert parser.parse_errors(text) == []  # S05-1: the prose brace before the real call is not an error
+    assert parser.parse_errors(text) == []  # the prose brace before the real call is not an error
 
 
 def test_llama_accepts_legacy_python_literals():
@@ -117,8 +109,8 @@ def test_xml_arguments_are_coerced_by_tool_schema():
     parser = AgentToolParser(agent_template_map["qwen3_5"]())
     rendered = _render(parser.agent, [{"name": "search", "arguments": {"limit": 3, "exact": False}}])
     calls = parser.parse(rendered)
-    # Booleans render as JSON literals (`false`), not Python's `False` (legacy #9968): the template writes
-    # the argument block as JSON, and the schema coercion below is what turns it back into a bool.
+    # Booleans render as JSON literals (`false`), not Python's `False`: the template writes the
+    # argument block as JSON, and the schema coercion below turns it back into a bool.
     assert calls[0]["function"]["arguments"] == {"limit": "3", "exact": "false"}
     tools = [
         {

@@ -1,32 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end guard for the dev template driving twinkle's REAL multi-turn tool engine.
+"""The real dev template drives twinkle's real ``MultiTurnRollout`` with a scripted sampler.
 
-This is not a contract test with a stub tokenizer hand-calling one method at a time -- that shape let
-three real bugs through, because each was only reachable on a path the stub never drove. Instead every
-test here wires the REAL ``DevMixin`` template (``build_template`` over the cached Qwen2.5-0.5B
-tokenizer, ``load_model=False``: tokenizer only, no weights, no GPU) into the REAL
-``twinkle_agentic.rollout.MultiTurnRollout`` with a scripted sampler and a real ``ToolManager``, and
-runs a whole tool episode. The sampler is scripted (canned replies) so nothing needs a model forward,
-but everything else is production code: ``ledger.open`` -> ``record`` -> ``parse_tool_call`` ->
-``ToolManager`` dispatch -> ``observe`` -> ``extend_with_bridge`` -> ``append_ids`` ->
-``_invoke_post_pipeline`` -> ``concat_input_feature`` -> ``merge``/``audit``.
-
-That full loop is what pins the seams the doubles used to paper over:
-
-* the tool schema must be baked INTO the opening prompt tokens (``ledger.open`` injecting ``tools``
-  into ``encode``), or the model is never told it can call anything;
-* ``concat_input_feature`` must append the assistant turn to ``messages`` (the ledger adopts the
-  feature wholesale and every consumer reads the reply off ``messages``), or the answer is empty;
-* the agent tool-call methods (``parse_tool_call`` / ``clean_tool_call`` / ``tool_call_errors``) must
-  exist on a dev template, or the first tool turn raises ``AttributeError``;
-* ``_invoke_post_pipeline`` must exist and roll ``labels`` + ``completion_mask`` together, or the
-  first ``observe`` raises ``AttributeError``;
-* ``concat_input_feature`` must EXTEND ``completion_mask`` in step with ``labels`` across turns, or
-  the second assistant turn dies in ``audit`` with a ``completion_mask/labels misaligned`` mismatch.
-
-The tool-call markup is assembled from the parser's own markers and ``chr(60)``/``chr(62)`` -- never
-typed as literal angle-bracket tags -- because such a literal in a source string is indistinguishable
-from harness control markup.
+The tool schema must be baked into the opening prompt TOKENS and ``completion_mask`` must extend in
+step with ``labels`` across turns; tool-call markup is built from chr(60)/chr(62), never literal tags
+(literal control markup in source strings is indistinguishable from harness markup).
 """
 import json
 
@@ -78,13 +55,9 @@ class _EchoTool(Tool):
 
 
 class _ScriptedSampler:
-    """Returns canned replies and builds each continuation through the REAL
-    ``template.append_completion`` -- the exact feature the ledger re-checks against its own token
-    accounting (the old concat_input_feature seam).
-
-    ``sample`` receives complete trajectories and is declared ``_enable_continous_work`` because
-    ``MultiTurnRollout`` samples one trajectory per call. The openings are recorded for token assertions.
-    """
+    """Canned replies, each continuation built through the real ``template.append_completion``.
+    ``sample`` receives complete trajectories and is ``_enable_continous_work`` (one trajectory per
+    call); the openings are recorded for token assertions."""
 
     def __init__(self, template, replies):
         self.template = template
@@ -115,9 +88,8 @@ class _ScriptedSampler:
 
 @pytest.fixture(scope='module')
 def template():
-    """The REAL dev template: ``Shifted<Family>`` = ``type(DevMixin, legacy)`` over the cached
-    tokenizer. ``load_model=False`` fetches no weights, so this is CPU-only; a fresh box without the
-    tokenizer cached skips rather than fails (mirrors ``test_chat_template_parity``)."""
+    """The real dev template over the cached tokenizer (``load_model=False``, CPU-only); a box
+    without the tokenizer cached skips rather than fails."""
     from swift.dev.builder.template import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
@@ -152,10 +124,9 @@ def _run_episode(template, tool_manager, replies, prompt='Where am I? Use the to
 
 
 def test_tool_schema_is_baked_into_the_opening_prompt(template, tool_manager):
-    """Bug #1 guard: ``ledger.open`` must inject the resolved tools INTO the one encode, so the schema
-    is in the prompt TOKENS -- not merely recorded on ``pif['tools']``. A local sampler feeds those ids
-    straight to the engine and never re-encodes, so tools written only to the feature would never reach
-    the model. Decode the opening prompt the sampler was handed and assert the schema is really there."""
+    """``ledger.open`` must inject the resolved tools INTO the encode: a local sampler feeds those
+    ids straight to the engine and never re-encodes, so tools written only to the feature would
+    never reach the model."""
     # The engine advertises the manager's tools when the trajectory named none.
     out, sampler = _run_episode(template, tool_manager, ['The cwd is /workspace.'])
     assert out.get('tools'), 'the resolved tool schemas must ride on the trajectory'
@@ -194,8 +165,8 @@ def test_single_turn_tool_loop_drives_real_engine(template, tool_manager):
             }
         }
     }]
-    # The tool result the real ToolManager produced was appended as a tool turn (bug #2/#3 guard: the
-    # observe path ran and the assistant reply after it is readable, not empty).
+    # The tool result the real ToolManager produced was appended as a tool turn, and the assistant
+    # reply after it is readable, not empty.
     assert out['messages'][2]['role'] == 'tool'
     assert 'echo[run_command]' in out['messages'][2]['content']
     assert out['messages'][-1] == {'role': 'assistant', 'content': 'The cwd is /workspace.'}
@@ -211,10 +182,8 @@ def test_single_turn_tool_loop_drives_real_engine(template, tool_manager):
 
 
 def test_labels_and_mask_stay_aligned_across_three_turns(template, tool_manager):
-    """Bug #4 guard: two tool calls then an answer means TWO observes and THREE ``concat_input_feature``
-    appends. The single-turn shortcut let ``completion_mask`` fall behind ``labels`` on the second
-    append; this stresses the unroll-append-reroll across all of them and asserts the account still
-    lines up, with each turn's trainable run present."""
+    """Two tool calls then an answer: two observes and three ``concat_input_feature`` appends must
+    keep ``completion_mask`` aligned with ``labels``, with each turn's trainable run present."""
     out, _ = _run_episode(
         template, tool_manager,
         [_hermes_call('run_command', 'command', 'ls'),
@@ -249,10 +218,8 @@ def test_malformed_tool_call_is_fed_back_and_retried(template, tool_manager):
 
 
 def test_context_appended_turn_is_masked_out_of_the_loss(template):
-    """``appended_as='context'`` on the real template: a turn later generations see but no loss may
-    touch has its labels and completion_mask masked, while the message is still appended. Exercised on
-    the real component (not the engine, which never authors context turns) because it is a branch of
-    the same ``concat_input_feature`` the loop depends on."""
+    """``appended_as='context'``: a turn later generations see but no loss may touch has its labels
+    and completion_mask masked, while the message is still appended."""
     from swift.dev.template import INFER
 
     opened = template.encode({'messages': [{

@@ -1,17 +1,6 @@
-"""defect40①: evaluation observations must persist under stage='evaluation', never 'train'.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-PLAN (case | input | expected | kills):
- 1 eval-stage | evaluate() val-loss, RunTracker disk readback | stage=evaluation step aligned | call site drops stage=
- 2 train-control | tracker.log default stage | stage=train | over-correction: all records become evaluation
- 3 eval-none | evaluate_loss returns None | no persisted record, returns None | phantom eval record
- 4 stage-honored | tracker.log(stage='evaluation') direct | stage=evaluation | RunTracker.log hardcodes 'train'
- 5 eval-step | global_step=12 | optimizer_step=12 | wrong step binding on eval record
-
-Oracle = persisted metrics_raw.jsonl read back from disk (independent artifact, top-level
-'stage' field per twinkle MetricRecord schema), not the in-memory return value.
-Reverse-verify: drop stage='evaluation' at supervised.py evaluate call site -> case 1 RED;
-hardcode stage='train' in RunTracker.log -> cases 1/4 RED.
-"""
+"""Evaluation observations must persist under stage='evaluation', never 'train'."""
 
 from types import SimpleNamespace as NS
 
@@ -37,7 +26,7 @@ def _mount_evaluation(tmp_path, monkeypatch, result, global_step):
     ev = _Evaluation.__new__(_Evaluation)
     ev.predict_with_generate = False
     ev.model = object()
-    # 7ba131edd flattened the cluster: _Evaluation holds the dataloader directly.
+    # _Evaluation holds the dataloader directly.
     ev.eval_dataloader = object()
     ev.eval_iters = 1
     ev.manual_gc = False
@@ -105,13 +94,8 @@ def test_eval_record_step_alignment(tmp_path, monkeypatch):
 
 
 def test_eval_mirrors_loss_inputs_but_not_the_forward_task():
-    """``evaluate_loss`` hands forward's kwargs to calculate_loss so loss INPUTS (ref_logps, KTO
-    label/z_kl) survive -- but the forward's own shaping/planning (``task`` selects the readout,
-    ``micro_batch_size`` plans the split) is not a loss input. No loss consumes either, yet the
-    remote calculate_loss body is an AdapterRequest declaring neither and with no passthrough, so
-    mirroring them made every remote seq_cls/reranker eval raise
-    "AdapterRequest has no field 'task'/'micro_batch_size'".
-    Reverse: put either key back in the mirrored dict -> the remote request build goes red."""
+    """evaluate_loss mirrors forward's loss INPUTS (ref_logps, KTO label/z_kl) but not ``task`` or
+    ``micro_batch_size``: the remote calculate_loss AdapterRequest declares neither and rejects them."""
     from swift.dev.recipe.utils import evaluate_loss
 
     seen = {}

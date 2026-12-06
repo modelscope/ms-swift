@@ -1,10 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S1 additions -- the CLI/parse cases the v5 draft suite did not already pin (ut_plan S1).
-
-The moved files (test_cli_entrypoints / test_all_cli_coverage / test_cli_mapping / infer+deploy+eval
-test_cli_parse) close most of S1; each test here closes the ids its docstring names, all of which
-were confirmed against the current swift.dev.cli source before writing. No model, no GPU, no hub.
-"""
+"""CLI/parse cases the moved suites do not already pin. No model, no GPU, no hub."""
 from __future__ import annotations
 import importlib
 import json
@@ -76,11 +71,8 @@ def _training_configs(task_type='causal_lm', backend=None, rl_type=None):
     ('decision', 'run_decision'),
 ])
 def test_sft_main_megatron_dispatches_every_task_family_with_configs(monkeypatch, task_type, recipe):
-    """defect124: --backend megatron dispatches ALL six SFT task families and forwards the Megatron
-    Configs -- the head is built worker-side (mcore-bridge / decision family loader), so the backend
-    choice is orthogonal to the task family. The old causal_lm/decision-only guard rejected three
-    families the loader already supports; these cases pin the acceptance contract (reverse-verified:
-    restoring the guard turns the four non-causal/decision cases RED)."""
+    """--backend megatron dispatches ALL six SFT task families and forwards the Megatron Configs;
+    the head is built worker-side, so the backend choice is orthogonal to the task family."""
     import swift.dev.recipe.sft as sft_pkg
     mc, mo = object(), object()
     configs = _training_configs(task_type=task_type, backend='megatron')
@@ -95,8 +87,8 @@ def test_sft_main_megatron_dispatches_every_task_family_with_configs(monkeypatch
 
 
 def test_sft_main_transformers_path_passes_no_megatron_kwargs(monkeypatch):
-    """defect124 guard-shrink must not leak Megatron Configs into the HF path: the recipes accept
-    them keyword-only, but a transformers run forwards none (old signatures would TypeError)."""
+    """The HF path must not leak Megatron Configs into the recipes: they accept them keyword-only,
+    but a transformers run forwards none."""
     import swift.dev.recipe.sft as sft_pkg
     configs = _training_configs(task_type='seq_cls', backend=None)
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
@@ -108,8 +100,7 @@ def test_sft_main_transformers_path_passes_no_megatron_kwargs(monkeypatch):
 
 
 def test_sft_main_still_refuses_unknown_task_type(monkeypatch):
-    """defect124: removing the megatron-only guard must keep the recipe-table refusal for an
-    unknown task_type (the guard shrink is not a blanket pass-through)."""
+    """An unknown task_type stays refused by the recipe table even on the megatron backend."""
     configs = _training_configs(task_type='bogus', backend='megatron')
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
     monkeypatch.setattr('swift.dev.cli.sft.parse_sft_configs', lambda _argv: configs)
@@ -133,9 +124,9 @@ def test_sft_main_still_refuses_unknown_task_type(monkeypatch):
     ('mopd', 'distill.run_distill'),
 ])
 def test_run_rl_configs_dispatches_the_remaining_families(monkeypatch, rl_type, recipe):
-    """S1-05: all thirteen rl_types dispatch on run_rl_configs -- the offline RLHF family (dpo/kto/cpo/
-    orpo/simpo/rm) through rlhf.run_dpo, the policy family (grpo/ppo/real, unified by 7ba131edd)
-    through policy.run_policy, and the remaining online types through their own recipe module."""
+    """All thirteen rl_types dispatch on run_rl_configs: the offline RLHF family (dpo/kto/cpo/
+    orpo/simpo/rm) through rlhf.run_dpo, the policy family (grpo/ppo/real) through
+    policy.run_policy, and the remaining online types through their own recipe module."""
     expected = object()
     module = importlib.import_module(f'swift.dev.recipe.{recipe.rsplit(".", 1)[0]}')
     monkeypatch.setattr(module, recipe.rsplit('.', 1)[1], lambda *_a, **_k: expected)
@@ -144,9 +135,8 @@ def test_run_rl_configs_dispatches_the_remaining_families(monkeypatch, rl_type, 
 
 
 def test_unknown_rl_type_is_refused_at_both_layers(monkeypatch):
-    """S1-06: an rl_type outside the Literal dies at argparse (SystemExit); a value smuggled past the
-    type (setattr on the plain dataclass) still dies in run_rl_configs' else with the supported
-    list -- never a silent fallback to a wrong recipe."""
+    """An rl_type outside the Literal dies at argparse (SystemExit); a value smuggled past the
+    type still dies in run_rl_configs with the supported list -- never a silent fallback."""
     from swift.dev.cli.rl import parse_rl_configs
 
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
@@ -160,7 +150,7 @@ def test_unknown_rl_type_is_refused_at_both_layers(monkeypatch):
 
 
 def test_infer_sampler_no_skips_model_resolution(tmp_path, monkeypatch):
-    """S1-08: with sampler='no' the message-only backend loads no local weights, so a dataset run
+    """With sampler='no' the message-only backend loads no local weights, so a dataset run
     passes resolve_model=False to the shared lifecycle; any other sampler resolves the model."""
     from swift.dev.cli.infer import infer_main
 
@@ -180,7 +170,7 @@ def test_infer_sampler_no_skips_model_resolution(tmp_path, monkeypatch):
 
 
 def test_merge_replace_if_exists_is_threaded_to_the_recipe(tmp_path, monkeypatch):
-    """S1-12: ``--replace_if_exists`` is the merge command's only own flag; it must reach
+    """``--replace_if_exists`` is the merge command's only own flag; it must reach
     run_merge_lora, whose default refuses to overwrite an existing output directory."""
     from swift.dev.cli.merge import merge_main
 
@@ -202,8 +192,8 @@ def test_merge_replace_if_exists_is_threaded_to_the_recipe(tmp_path, monkeypatch
     'tuner_backend', 'use_vllm', 'generation_max_length',
 ])
 def test_removed_options_carry_their_exact_migration_note(field):
-    """S1-15: the removed flags the plan names keep their exact migration text, so a rewritten
-    replacement note cannot quietly drop the alternative it points users to."""
+    """Removed flags keep their exact migration text, so a rewritten replacement note cannot
+    quietly drop the alternative it points users to."""
     assert field in REMOVED_OPTION_REPLACEMENTS
     note = REMOVED_OPTION_REPLACEMENTS[field]
     assert note.strip()
@@ -212,7 +202,7 @@ def test_removed_options_carry_their_exact_migration_note(field):
 
 
 def test_megatron_variant_switches_the_legacy_contract_key():
-    """S1-17: ``--backend megatron`` switches sft/rl to the megatron_<command> legacy contract, so a
+    """``--backend megatron`` switches sft/rl to the megatron_<command> legacy contract, so a
     transformers-only knob is refused under megatron with the note naming the megatron way."""
     megatron_only = unsupported_contracts('megatron_sft')
     transformers_only = unsupported_contracts('sft')
@@ -236,14 +226,14 @@ def test_megatron_variant_switches_the_legacy_contract_key():
     (['--model', 'm', '--backend', 'transformers'], False),
 ])
 def test_is_megatron_argv_detects_the_backend_flag(argv, expected):
-    """S1-25: the megatron contract key is picked from RAW argv before any Config exists, in both the
+    """The megatron contract key is picked from RAW argv before any Config exists, in both the
     space and inline-equals spellings; any other backend (or none) reads as transformers."""
     assert is_megatron_argv(argv) is expected
     assert (peek_backend(argv) == 'megatron') is expected
 
 
 def test_sft_parser_returns_every_config_key(tmp_path):
-    """S1-29: parse_sft_configs hands back all twelve Configs under their conventional keys; a dropped
+    """parse_sft_configs hands back all twelve Configs under their conventional keys; a dropped
     key is a KeyError downstream, not a visible failure here."""
     configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd'])
     assert set(configs) == {
@@ -254,7 +244,7 @@ def test_sft_parser_returns_every_config_key(tmp_path):
 
 
 def test_rl_parser_returns_every_config_key(tmp_path):
-    """S1-30 (keys half): parse_rl_configs hands back the sixteen Configs run_rl_configs threads."""
+    """parse_rl_configs hands back the sixteen Configs run_rl_configs threads."""
     from swift.dev.cli.rl import parse_rl_configs
 
     configs = parse_rl_configs(['--model', _fake_model(tmp_path), '--dataset', 'd', '--rlhf_type', 'dpo'])
@@ -266,8 +256,8 @@ def test_rl_parser_returns_every_config_key(tmp_path):
 
 
 def test_megatron_tuner_is_limited_to_full_and_lora():
-    """S1-30 (tuner half): dev Megatron training supports only full/lora; trainable_tokens is refused
-    with NotImplementedError rather than silently building an adapter mcore cannot consume."""
+    """dev Megatron training supports only full/lora; trainable_tokens is refused with
+    NotImplementedError rather than silently building an adapter mcore cannot consume."""
     with pytest.raises(NotImplementedError, match='full, lora'):
         configure_megatron(
             ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'),
@@ -281,7 +271,7 @@ def test_megatron_tuner_is_limited_to_full_and_lora():
 
 
 def test_export_rejects_unknown_flags(tmp_path):
-    """S1-38 (strict half): the export parser refuses a flag no Config claims, keeping the command's
+    """The export parser refuses a flag no Config claims, keeping the command's
     quant/convert/merge surface from silently dropping a mistyped knob."""
     from swift.dev.cli.export import parse_export_configs
     with pytest.raises(ValueError, match='Unrecognized'):
@@ -292,7 +282,7 @@ def test_export_rejects_unknown_flags(tmp_path):
 
 
 def test_export_output_dir_explicit_wins_and_default_falls_back(tmp_path):
-    """S1-41: --output_dir is the export result's home: an explicit path wins verbatim, and with none
+    """--output_dir is the export result's home: an explicit path wins verbatim, and with none
     given the derived default is the plain 'output' directory."""
     from swift.dev.cli.export import parse_export_configs
     out = str(tmp_path / 'explicit')
@@ -305,13 +295,12 @@ def test_export_output_dir_explicit_wins_and_default_falls_back(tmp_path):
 
 
 def test_pt_reuses_the_sft_surface_under_the_pt_contract_key():
-    """S1-43: ``swift pt`` parses through the sft surface but rejects sft-only legacy flags under its
+    """``swift pt`` parses through the sft surface but rejects sft-only legacy flags under its
     own 'pt' contract key, so a chat-tuning flag cannot leak into a pretraining command."""
     pt_unsupported = unsupported_contracts('pt')
     sft_unsupported = unsupported_contracts('sft')
-    # the pt and sft refusal sets now coincide (chat-tuning knobs are shared training surface); what
-    # the contract key still owns is the message's command attribution -- a refused flag under
-    # command='pt' must say `pt`, not `sft`.
+    # the pt and sft refusal sets coincide; the contract key owns the message's command
+    # attribution -- a refused flag under command='pt' must say `pt`, not `sft`.
     shared = sorted(set(pt_unsupported) & set(sft_unsupported))
     assert shared
     field = shared[0]
@@ -321,7 +310,7 @@ def test_pt_reuses_the_sft_surface_under_the_pt_contract_key():
 
 
 def test_cached_dataset_export_forces_eager_encoding(tmp_path, caplog):
-    """S1-44: --to_cached_dataset pins lazy_tokenize=False (a cached dataset must be materialised to
+    """--to_cached_dataset pins lazy_tokenize=False (a cached dataset must be materialised to
     be saved) and says so when overriding an explicit True."""
     import logging
     from swift.dev.cli.export import parse_export_configs, run_export_configs
@@ -342,7 +331,7 @@ def test_cached_dataset_export_forces_eager_encoding(tmp_path, caplog):
 
 
 def test_missing_args_json_is_not_an_error(tmp_path):
-    """S1-45: the checkpoint-args restore is a no-op when the model directory carries no args.json
+    """The checkpoint-args restore is a no-op when the model directory carries no args.json
     (a full-parameter local checkpoint, a bare snapshot): parse succeeds with the given values."""
     from swift.dev.cli.infer import parse_infer_configs
 
@@ -353,8 +342,8 @@ def test_missing_args_json_is_not_an_error(tmp_path):
 
 
 def test_moe_aux_loss_coeff_folds_a_lone_value_to_a_scalar(tmp_path):
-    """S1-20 + S1-22: ``Union[float, List[float]]`` parses as a list so a repeated flag stays
-    expressible, then a lone value collapses back to the scalar the mcore router expects."""
+    """``Union[float, List[float]]`` parses as a list so a repeated flag stays expressible, then
+    a lone value collapses back to the scalar the mcore router expects."""
     configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd',
                                  '--moe_aux_loss_coeff', '1e-3'])
     assert configs['moe_config'].moe_aux_loss_coeff == 1e-3
@@ -366,7 +355,7 @@ def test_moe_aux_loss_coeff_folds_a_lone_value_to_a_scalar(tmp_path):
 
 
 def test_cp_comm_type_accepts_a_single_string(tmp_path):
-    """S1-21: ``Optional[Union[str, List[str]]]`` is a str+List[str] mixed field; a single spelling
+    """``Optional[Union[str, List[str]]]`` is a str+List[str] mixed field; a single spelling
     must parse (and stay) a plain string -- the megatron comm knob is scalar in the common case."""
     configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd', '--cp_comm_type', 'p2p'])
     assert configs['distributed_config'].cp_comm_type == 'p2p'
@@ -377,7 +366,7 @@ def test_cp_comm_type_accepts_a_single_string(tmp_path):
 
 
 def test_resolve_argv_passes_through_and_defaults_to_sys_argv(monkeypatch):
-    """S1-24: resolve_argv is the single argv seam -- an explicit list passes through untouched, and
+    """resolve_argv is the single argv seam -- an explicit list passes through untouched, and
     None reads the live process command line minus the interpreter (the torchrun relaunch path
     depends on that)."""
     monkeypatch.setattr('sys.argv', ['swift', 'sft', '--model', 'm', '--dataset', 'd'])
@@ -386,10 +375,10 @@ def test_resolve_argv_passes_through_and_defaults_to_sys_argv(monkeypatch):
 
 
 def test_rl_validate_orchestration_survives_default_rollout():
-    """S2-58 (L1 anchor): validate_configs over a real parsed RL Config set (offline dpo + online grpo)
-    with the DEFAULT resource_mode='manual' must pass -- the manual-mode inert-knob scan walks
-    ``_changed_fields`` (a list), so any set-operation regression here is a hard crash on every
-    ``swift rl`` invocation, not a misvalidated config."""
+    """validate_configs over a real parsed RL Config set (offline dpo + online grpo) with the
+    DEFAULT resource_mode='manual' must pass -- the manual-mode inert-knob scan walks
+    ``_changed_fields`` (a list), so a set-operation regression crashes every ``swift rl``
+    invocation, not just misvalidates a config."""
     from swift.dev.cli.rl import parse_rl_configs
     from swift.dev.config import process_and_validate_configs
 

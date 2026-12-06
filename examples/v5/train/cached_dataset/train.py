@@ -1,18 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 CACHED-DATASET SFT at the COMPONENT level -- the code twin of train.sh (stage 2).
-#
-# PRECONDITION (train.sh stage 1): run `swift export --to_cached_dataset true ...` once to encode
-# the corpus to ./self_cognition_cached/train and /val. This script then trains STRAIGHT from the
-# encoded cache (DatasetConfig.cached_dataset/cached_val_dataset): no re-tokenization, faster
-# startup, identical rows. Use it when the same encoded corpus feeds many runs.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no periodic
-# eval / resume / best-model tracking (the sh runs eval_steps 20; run_supervised has the full form).
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/cached_dataset/train.py
-# Convergence signal: the loss falling (same rows as the uncached twin, cheaper startup).
+# Precondition: run train.sh stage 1 (swift export --to_cached_dataset) to build the cached train/val dirs.
 
 import math
 from swift.dev.loss import configure_loss
@@ -36,7 +23,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: not run — FAIL: cache path not found in ray worker (2026-11-24)
 
 
 def build_configs() -> dict:

@@ -1,25 +1,7 @@
-"""Guards for twinkle's two mutually-exclusive audio ``input_features`` collate contracts.
-
-Both audio families put their features in a field named ``input_features``; they are told apart by the
-mask field that rides alongside it:
-
-  * Qwen2.5-Omni / Qwen-audio -> ``feature_attention_mask``. transformers'
-    ``Qwen2_5OmniThinker.get_audio_features`` needs per-audio-batched ``[N, freq, time]`` features and
-    ``[N, time]`` mask, produced by a plain dim-0 concat of the un-squeezed per-row tensors.
-  * gemma4 (mcore-bridge mm_gpts/gemma4.py) -> ``input_features_mask``. Its audio tower is
-    channels-last: per-sample 2-D ``[plane0, plane1]`` features get a trailing singleton and the 1-D
-    mask is expanded to the feature plane, then the batch is folded into dim 0.
-
-The bug this pins: twinkle used to apply the gemma4 channels-last reshape to ``input_features``
-UNCONDITIONALLY (keyed only on the field name) and blanket-``.squeeze()`` every tensor, which stripped
-Qwen-audio's leading audio dim and handed ``get_audio_features`` a ``[batch*freq, time, 1]`` tensor ->
-IndexError against the ``[batch, time]`` mask. The Qwen-audio side is also covered end-to-end by
-``test_multimodal.py::test_run_sft_omni_audio_end_to_end``; this is the fast, GPU-free contract guard
-for BOTH sides (the gemma4 e2e needs a gemma4 checkpoint, so its layout is pinned here instead).
-
-Calls ``collate_fn`` directly with CPU tensors and audio-only rows (batch=2, because a size-1 batch
-short-circuits before ``_collate_macro_batch``), so no device, template or model is needed.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
+"""Two mutually-exclusive audio ``input_features`` collate contracts, told apart by the mask field:
+``feature_attention_mask`` (Qwen2.5-Omni / Qwen-audio) keeps per-row [N, freq, time] features with a
+plain dim-0 concat; ``input_features_mask`` (gemma4) uses the channels-last reshape folded into dim 0."""
 
 import torch
 

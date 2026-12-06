@@ -147,7 +147,7 @@ export IMAGE_NAME=quay.io/ascend/ms-swift:5.0.0-A2-py311-CANN9.0.0-ubuntu22.04
 export WORKSPACE=/path/to/workspace
 ```
 
-To build the image yourself, first clone the modelscope repository, then use [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/Dockerfile.ascend) and [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py) in the repository:
+To build the image yourself, first clone the modelscope repository, then use [Dockerfile.ascend](https://github.com/modelscope/modelscope/blob/master/docker/ascend/Dockerfile.ascend) and [build_image.py](https://github.com/modelscope/modelscope/blob/master/docker/build_image.py) in the repository:
 
 ```shell
 git clone https://github.com/modelscope/modelscope.git
@@ -255,7 +255,7 @@ pip install vllm-ascend==0.23.0 \
 Before training, run the following from the repository root with the Python environment used for training:
 
 ```shell
-python examples/ascend/check_env.py
+python examples/v4/ascend/check_env.py
 ```
 
 The script prints tables in four groups: base environment, software components, Ascend installation information and NPU status. The software components include PyTorch, torch-npu, ms-swift, Megatron Core, MindSpeed, mcore-bridge and triton-ascend, and each component that is not detected is reported item by item. The Note column shows the component installation location, the Python interpreter path, or the directory of the driver/CANN version file; long paths wrap automatically. When device information is collected, the status table from `npu-smi` is attached.
@@ -801,7 +801,7 @@ After training, inference or deployment, the built-in EvalScope capability of ms
 
 ## 📄 Publishing
 
-To publish an NPU-trained checkpoint, a merged model or a quantized model to ModelScope/HuggingFace, add `--push_to_hub true --hub_model_id <model id>` to `swift export` or `swift merge` to push directly. For the arguments see [Command-line arguments](../interfaces/cli.mdx).
+To publish an NPU-trained checkpoint, a merged model or a quantized model to ModelScope/HuggingFace, add `--push_to_hub true --hub_model_id <model id>` to `swift export` to push directly (`swift merge` only merges weights and rejects the publishing arguments). For the arguments see [Command-line arguments](../interfaces/cli.mdx).
 
 ## ⚠️ FAQ
 

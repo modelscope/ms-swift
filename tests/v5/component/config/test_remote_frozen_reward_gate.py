@@ -1,27 +1,10 @@
-"""P8 / H10(e): the config-time refusal of a served frozen (adapter-less) scalar reward model.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-The runtime crash (V3, live RM-only twinkle-server): RewardSpec.kind='scalar' + mode=remote +
-no adapter -> _build_frozen_reward_model never calls add_adapter_to_model -> RewardModel.score
--> forward_only -> twinkle_client _training_values raises "Create this training with
-add_adapter_to_model on this object before using it." (ForwardOnlyRequest inherits
-TrainingRequest's required training_id/adapter_name). The gate mirrors the scalar half of
-resolve_reward_model from config alone, inside _check_remote_mode.
-
-PLAN (case | input | expected | failure it kills):
-1 remote_frozen_orm        | remote + orm rm-model orm_task_type seq_cls      | refused | the deep runtime crash
-2 remote_frozen_prm        | remote + prm prm-model prm_task_type reranker    | refused | same crash, process channel
-3 remote_frozen_family     | remote + orm Qwen2.5-Math-PRM-7B (is_reward)     | refused | registry-inferred scalar head
-4 remote_frozen_model_type | remote + orm rm-model orm_model_type qwen2_reward| refused | explicit family knob spelling
-5 remote_frozen_infer      | infer remote + orm rm-model task_type seq_cls    | refused | synthesis surface dodging gate
-6 remote_rm_with_adapter   | case 1 + orm_adapters <lora>                     | accepted| over-refusing working RM
-7 remote_rule_only         | remote + orm accuracy                            | accepted| over-refusing rule-only ORM
-8 remote_sampler_reuse     | infer remote + prm_adapters <lora>, no model id  | accepted| over-refusing reuse judge
-9 local_ray_frozen_rm      | mode=local/ray + case 1                          | accepted| a gate that is not remote-only
-10 remote_plain_rl         | remote, no reward model                          | accepted| refusing remote RL altogether
-11 remote_generative_judge | remote + orm judge-model task_type causal_lm     | accepted| over-refusing a gen judge
-
-All rows ride the REAL parsers + process_and_validate_configs (resolve_model=False, no hub):
-P2's lesson was that a direct-gate UT stays green while the real CLI path is broken.
+"""Config-time refusal of a served frozen (adapter-less) scalar reward model: forward_only
+needs the training handle that add_adapter_to_model creates, so remote + scalar RM without an
+adapter must be refused from config alone (the gate mirrors the scalar half of
+resolve_reward_model inside _check_remote_mode). All rows ride the REAL parsers +
+process_and_validate_configs (resolve_model=False, no hub).
 """
 import pytest
 
@@ -95,8 +78,8 @@ def test_remote_keeps_a_generative_judge():
 
 
 def test_frozen_reward_gate_predicate_direct():
-    # The Q04-1 meta-test names every raising guard; this pins the predicate itself on top of
-    # the real-CLI rows above (which prove the call site forwards reward_config).
+    # Pins the predicate itself on top of the real-CLI rows above (which prove the call site
+    # forwards reward_config).
     from swift.dev.config import RewardConfig
     from swift.dev.config.validate import _check_remote_frozen_reward
 

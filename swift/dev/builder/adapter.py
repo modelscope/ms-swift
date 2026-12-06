@@ -10,15 +10,9 @@ if TYPE_CHECKING:
 # rather than being silently downgraded to LoRA.
 SUPPORTED_TUNER_TYPES = ("lora", "trainable_tokens")
 
-#: The classification-head module names a seq_cls / reranker LoRA run must save whole, added to
-#: ``modules_to_save`` so the fresh head is trained AND saved: ``score`` (Qwen/LLaMA HF
-#: ``*ForSequenceClassification``), ``classifier`` (Bert/Deberta), and ``output_layer`` (the head
-#: mcore-bridge builds on the megatron backend; its export writes it back as ``score.weight``).
-#: All are listed because it cannot be probed here: under Ray this runs on the driver against a
-#: model PROXY, and peft matches by ``name.endswith(entry)`` with strict_module_check=False, so
-#: only the name the backend actually carries matches and the others are no-ops. Legacy added
-#: ``output_layer`` the same way (swift/megatron/utils/utils.py); dropping it left every megatron
-#: seq_cls checkpoint without its head.
+#: Classification-head module names added to ``modules_to_save`` so a fresh seq_cls / reranker
+#: head is trained AND saved. All backend variants are listed because the model cannot be probed
+#: here (under Ray it is a proxy); peft matches by name suffix, so unused entries are no-ops.
 _SEQ_CLS_HEAD_MODULES = ("score", "classifier", "output_layer")
 #: task_types that ride a separate classification head needing the modules_to_save treatment above.
 #: generative_reranker keeps the CausalLM vocab head (no new module); the PPO value critic rides seq_cls.
@@ -38,10 +32,8 @@ def _resolve_target_modules(cfg: TunerConfig):
 def is_base_modifying_init(init_weights) -> bool:
     """Whether a peft ``init_lora_weights`` strategy reads or rewrites the base weight at injection.
 
-    The pissa family (pissa / pissa_niter_[N] / olora / corda / lora_ga) subtracts its init factor from
-    the base weight, and 'loftq' quantises it -- an adapter trained with one only fits the *residual*
-    base it produced. Consumed by the streaming merge's fallback routing and by the checkpoint saver's
-    converted-adapter flow.
+    The pissa family (pissa / pissa_niter_[N] / olora / corda / lora_ga) and 'loftq' modify the base
+    weight, so an adapter trained with one only fits the residual base it produced.
     """
     return isinstance(init_weights, str) and (
         init_weights.startswith(("pissa", "corda")) or init_weights in ("olora", "lora_ga", "loftq")
@@ -99,10 +91,9 @@ def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None):
     """Build the peft config for ``cfg.tuner``: lora -> LoraConfig (QLoRA/DoRA/rsLoRA are flags),
     trainable_tokens -> TrainableTokensConfig; anything else raises.
 
-    peft's own ``task_type`` FIELD is intentionally NOT set: get_peft_model then returns a base PeftModel
-    that forwards straight to the wrapped model, matching every twinkle cookbook -- the CAUSAL_LM wrapper
-    reads base_model.config.model_type, which the Megatron path's mcore ModelConfig lacks. The
-    ``task_type`` ARGUMENT is dev's (seq_cls/reranker/...), used only for the head-saving rule above.
+    peft's ``task_type`` FIELD is intentionally NOT set: the CAUSAL_LM wrapper reads
+    base_model.config.model_type, which the Megatron path's mcore ModelConfig lacks. The
+    ``task_type`` ARGUMENT is dev's (seq_cls/reranker/...), used only for the head-saving rule.
     """
     tuner = cfg.tuner
 
@@ -149,11 +140,8 @@ def apply_tuner(
 ) -> None:
     """Install the tuner's adapter on the model -- one entry for every mode.
 
-    mode='remote' self-dispatches on the model being a client handle (``RemoteModel``): the
-    adapter is named server-side (``add_adapter_to_model``), and a task with a readout head
-    (seq_cls / reranker / decision) gets its head through the SAME adapter channel, so the
-    remote branch also reads ``model_config`` (head sizes / family loader). The local path
-    resolves heads from the in-process module graph instead and never reads ``model_config``.
+    Remote models self-dispatch: a readout-head task gets its head through the same adapter
+    channel, so the remote branch reads ``model_config``; the local path never reads it.
     """
     from .remote import RemoteModel, apply_remote_tuner
 
@@ -176,12 +164,9 @@ def apply_tuner(
 def attached_head_checkpoint(adapter: Optional[str]) -> bool:
     """True when a client-visible adapter dir carries a separate attached readout head.
 
-    A remotely-trained seq_cls/reranker model saves its trained head as ``task_head.safetensors``
-    (the host's attached-head slot), NOT as peft ``modules_to_save`` inside
-    ``adapter_model.safetensors``. Loading such a checkpoint through the plain frozen-adapter path
-    (PeftModel.from_pretrained into the model's own head) never reads that file, so it scores with
-    a random head. Every mode selects on this one predicate (15-F-2: the local-only gate left the
-    ray path on the random head).
+    Such a checkpoint saves its trained head as ``task_head.safetensors``, not as peft
+    ``modules_to_save``; the plain frozen-adapter load never reads that file and would score
+    with a random head, so every mode selects on this predicate.
     """
     import os
     return bool(adapter) and not adapter.startswith('twinkle://') and os.path.isfile(
@@ -191,11 +176,9 @@ def attached_head_checkpoint(adapter: Optional[str]) -> bool:
 def _trained_lora_target_modules(adapter: str) -> list:
     """The module suffixes the adapter actually trained, read from its own keys.
 
-    ``adapter_config.json`` stores the INPUT ``target_modules`` (often the bare string ``all-linear``);
-    re-expanding that on a model whose architecture differs from the training host wraps extra
-    modules the adapter never trained (e.g. hybrid ``linear_attn`` projections), desynchronizing the
-    hidden states. Reading the trained suffixes from ``adapter_model.safetensors`` makes the reload
-    wrap exactly the trained modules, independent of the local architecture's all-linear expansion.
+    Re-expanding the stored ``target_modules`` (often ``all-linear``) on a different architecture
+    would wrap modules the adapter never trained; reading the trained suffixes from
+    ``adapter_model.safetensors`` wraps exactly the trained modules.
     """
     import os
     import re
@@ -209,6 +192,32 @@ def _trained_lora_target_modules(adapter: str) -> list:
     return sorted(modules)
 
 
+def add_trained_adapter(model: Any,
+                        adapter: str,
+                        adapter_name: str,
+                        *,
+                        task_type: Optional[str] = None,
+                        model_config: Optional["ModelConfig"] = None) -> None:
+    """Load a trained adapter, frozen, onto a model built for inference.
+
+    A checkpoint with an attached readout head (:func:`attached_head_checkpoint`) goes through the
+    attached-head channel so the head is restored from ``task_head.safetensors``; ``task_type`` /
+    ``model_config`` resolve the head as the remote tuner does. Others are added from their
+    directory as-is.
+    """
+    from .remote import _remote_task_head_kwargs
+
+    if not attached_head_checkpoint(adapter):
+        model.add_adapter_to_model(adapter_name, adapter, is_trainable=False)
+        return
+    if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
+        raise ValueError(
+            f"adapter {adapter!r} carries a trained task_head.safetensors, but task_type={task_type!r} "
+            "has no readout head to restore it into.")
+    model.add_adapter_to_model(
+        adapter_name, adapter, is_trainable=False, **_remote_task_head_kwargs(task_type, model_config))
+
+
 def configure_frozen_adapter(model: Any,
                              template: Any,
                              adapters: List[str],
@@ -218,15 +227,10 @@ def configure_frozen_adapter(model: Any,
                              num_labels: Optional[int] = None) -> Any:
     """Load one frozen adapter onto an auxiliary model and bind its processor/template group.
 
-    ``task`` / ``num_labels`` name the readout head the adapter's checkpoint may carry
-    (``attached_head_checkpoint``). Such a checkpoint goes through the attached-head channel in
-    EVERY mode: the head is built by ``add_adapter_to_model(task=...)`` and restored from
-    ``task_head.safetensors`` by the following ``load`` -- the same mechanism the serving host
-    used to train it. Its model-side processor is deliberately NOT replaced: the dev
-    InputProcessor injects explicit ``position_ids``, which a hybrid-attention forward routes
-    differently from the ``position_ids=None`` default the host scores with (defect94); the
-    template is still returned for encoding. A head checkpoint without a declared task is refused
-    rather than loaded onto a random head.
+    An attached-head checkpoint goes through the attached-head channel in EVERY mode and is
+    refused without a declared readout task. Its model-side processor is deliberately NOT
+    replaced: the dev InputProcessor injects explicit ``position_ids``, which a hybrid-attention
+    forward routes differently from the ``position_ids=None`` default the host scores with.
     """
     from swift.dev.processor import InputProcessor, processor_kwargs
 

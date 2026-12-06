@@ -1,30 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the DeepSeek text families (from the text blocks of ``swift/model/models/deepseek.py``).
-
-Legacy's ``DeepseekLoader.get_model`` only ran ``patch_output_to_input_device`` on every MLP -- an HF
-device-map placement patch, obsolete per PATCH_INVENTORY (twinkle owns placement) -- so it is dropped
-and these become plain loaders. Following the llama/qwen text pattern: one base per architecture (the
-reverse-lookup owner) plus ``architectures=[]`` template-variant subclasses. Text models keep the
-default empty ``ModelArch``; the MoE families are flagged ``is_moe`` (no ``moe_block`` yet, same as the
-qwen3_moe / phi3_moe call: z3 is unwired and the leaf class name is not guessed).
-
-``deepseek`` (v1 MoE) is remote-code on transformers 5.5 (no in-tree ``DeepseekForCausalLM``), loaded
-via the g7 ``trust_remote_code`` flag + ``AutoModelForCausalLM``.
-
-``deepseek_v32`` / ``deepseek_v4`` are Megatron-primary and their architectures are not in
-transformers 5.5, so on the HF path they load through remote code (g7 ``trust_remote_code``).
-``deepseek_v32`` additionally keeps legacy's V3 fallback: when the checkpoint ships no
-``deepseek_v32`` code, ``DeepseekV3ForCausalLM`` loads it instead (weight-compatible; the extra
-V3.2 attention config is ignored) -- enough for Megatron conversion / vLLM-SGLang inference while
-we wait for the HF arch to land.
-
-Not migrated here (see MODEL_MIGRATION.md):
-  * the ``moonlight`` group of legacy ``deepseek_v3`` -- pinned ``transformers<4.49`` (dead on 5.5).
-  * the ``deepseek_r1`` *distill* groups living under legacy qwen2/qwen3/llama (Qwen/Llama arch,
-    DeepSeek-branded) -- they reverse-lookup to the qwen2/qwen3/llama base; a dedicated distill
-    model_type is a later call.
-"""
-
 from __future__ import annotations
 
 from .base import ModelArch, ModelLoader, register_model
@@ -32,7 +6,7 @@ from .base import ModelArch, ModelLoader, register_model
 
 @register_model
 class DeepseekLoader(ModelLoader):
-    """DeepSeek-MoE v1 (2024): remote-code ``DeepseekForCausalLM`` via the g7 trust_remote_code flag."""
+    """DeepSeek-MoE v1: remote-code ``DeepseekForCausalLM`` loaded with trust_remote_code."""
 
     model_type = "deepseek"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -48,14 +22,8 @@ class DeepseekLoader(ModelLoader):
 
 @register_model
 class DeepseekLLMLoader(ModelLoader):
-    """DeepSeek-LLM (2023-11): the first-generation *dense* DeepSeek models. Plain
-    ``LlamaForCausalLM`` checkpoints that speak the ``deepseek`` template, so ``architectures`` is
-    empty -- the class name belongs to the ``llama`` family and these must not win reverse-lookup.
-
-    Legacy filed them under the ``llama`` model_type as three template groups differing only in
-    ``tags``; dev carries ``tags`` per model_type, so the math / coder lines are separate loaders
-    below rather than a merged tag union.
-    """
+    """DeepSeek-LLM: dense ``LlamaForCausalLM`` checkpoints speaking the ``deepseek`` template;
+    ``architectures`` is empty so reverse-lookup stays with the ``llama`` family."""
 
     model_type = "deepseek_llm"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -194,18 +162,13 @@ class KimiK2Loader(DeepseekV3Loader):
     ]
 
 
-# ---------------------------- R1 distill checkpoints ----------------------------
-# The `deepseek_r1` template spans three architectures: the original R1 is DeepseekV3 (above), while
-# the distills are plain Llama / Qwen3 checkpoints -- legacy filed them as `deepseek_r1`-template
-# groups under the `llama` / `qwen3` model_types. Since a dev model_type must be unique, the V3 one
-# keeps the bare `deepseek_r1` name and the distills take family-qualified names (the same convention
-# used for qwen3_moe_thinking / qwen3_next_thinking). Both declare ``architectures=[]`` so
-# reverse-lookup for LlamaForCausalLM / Qwen3ForCausalLM still resolves to `llama` / `qwen3`.
+# R1 distill checkpoints: plain Llama / Qwen bases with family-qualified model_types; architectures=[]
+# keeps reverse-lookup for LlamaForCausalLM / Qwen3ForCausalLM / Qwen2ForCausalLM on `llama` / `qwen3` / `qwen2`.
 
 
 @register_model
 class DeepseekR1DistillLlamaLoader(ModelLoader):
-    """R1 distilled into Llama (2025-01): a plain in-tree ``LlamaForCausalLM``."""
+    """R1 distilled into Llama: a plain in-tree ``LlamaForCausalLM``."""
 
     model_type = "deepseek_r1_distill_llama"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -219,7 +182,7 @@ class DeepseekR1DistillLlamaLoader(ModelLoader):
 
 @register_model
 class DeepseekR1DistillQwen3Loader(ModelLoader):
-    """R1-0528 distilled into Qwen3 (2025-05): a plain in-tree ``Qwen3ForCausalLM``."""
+    """R1-0528 distilled into Qwen3: a plain in-tree ``Qwen3ForCausalLM``."""
 
     model_type = "deepseek_r1_distill_qwen3"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -231,8 +194,7 @@ class DeepseekR1DistillQwen3Loader(ModelLoader):
 
 @register_model
 class DeepseekR1DistillQwen2Loader(ModelLoader):
-    """R1 distilled into Qwen2.5 (2025-01), plus QwenLong-L1 built on the same base: plain in-tree
-    ``Qwen2ForCausalLM``. Legacy filed both as ``deepseek_r1``-template groups under ``qwen2``."""
+    """R1 distilled into Qwen2.5, plus QwenLong-L1 on the same base: plain in-tree ``Qwen2ForCausalLM``."""
 
     model_type = "deepseek_r1_distill_qwen2"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -253,14 +215,12 @@ class DeepseekR1DistillQwen2Loader(ModelLoader):
 
 @register_model
 class DeepseekV32Loader(DeepseekV3Loader):
-    """DeepSeek-V3.2 (incl. V3.2-Exp / -Speciale and DeepSeek-Math-V2). The ``DeepseekV32*`` classes
-    are not in transformers 5.5; the checkpoint ships its own modeling code, so it loads through the
-    g7 ``trust_remote_code`` path (``AutoModelForCausalLM`` resolves the checkpoint's own class).
+    """DeepSeek-V3.2 (incl. V3.2-Exp / -Speciale and DeepSeek-Math-V2): the ``DeepseekV32*`` classes
+    are not in transformers 5.5, so the checkpoint's own modeling code loads via trust_remote_code.
 
-    ``config_cls`` keeps legacy's fallback as an ordered pair: V3.2 only adds a sparse-attention
-    (indexer) block on top of V3's config, so when neither an in-tree ``deepseek_v32`` module nor
-    checkpoint code is present, a plain ``DeepseekV3Config`` still parses the file -- enough for
-    Megatron conversion / vLLM-SGLang inference. Shares V3's ``deepseek_v3_1`` template.
+    ``config_cls`` is an ordered pair: V3.2 only adds a sparse-attention (indexer) block on top of
+    V3's config, so a plain ``DeepseekV3Config`` still parses the file when no V3.2 class is present
+    -- enough for Megatron conversion / vLLM-SGLang inference. Shares V3's ``deepseek_v3_1`` template.
     """
 
     model_type = "deepseek_v32"
@@ -283,12 +243,9 @@ class DeepseekV32Loader(DeepseekV3Loader):
 
 @register_model
 class DeepseekV4Loader(ModelLoader):
-    """DeepSeek-V4 (Flash / Pro). ``DeepseekV4ForCausalLM`` is not in transformers 5.5 and V4 is
-    Megatron-primary (the real training path lives under ``swift/megatron`` with a custom MLA RoPE
-    shape contract); on the HF path the checkpoint's own modeling code loads through the g7
-    ``trust_remote_code`` flag. The reverse-lookup owner for ``DeepseekV4ForCausalLM``. Legacy
-    declared no loader body (plain base), so nothing else is ported.
-    """
+    """DeepSeek-V4 (Flash / Pro): Megatron-primary (real training lives under ``swift/megatron``);
+    ``DeepseekV4ForCausalLM`` is not in transformers 5.5, so on the HF path the checkpoint's own
+    modeling code loads via trust_remote_code. Reverse-lookup owner for ``DeepseekV4ForCausalLM``."""
 
     model_type = "deepseek_v4"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -306,26 +263,12 @@ class DeepseekV4Loader(ModelLoader):
 
 @register_model
 class DeepseekOCR2Loader(ModelLoader):
-    """DeepSeek-OCR-2: remote-code ``DeepseekOCR2ForCausalLM`` -- a SAM tower plus a Qwen2 tower feeding
-    a projector into the decoder (that second tower is the only structural difference from DeepSeek-OCR,
-    which uses ``vision_model``; legacy expressed it as a ``visual_name`` class attribute).
+    """DeepSeek-OCR-2: remote-code ``DeepseekOCR2ForCausalLM`` -- a SAM tower plus a Qwen2 tower
+    feeding a projector into the decoder.
 
-    Legacy's ``get_model`` body is entirely obsolete on dev -- ``patch_output_clone`` on the token
-    embedding plus ``patch_output_to_input_device`` on the SAM tower, the visual tower and the projector,
-    all of it HF ``device_map`` cross-device plumbing (twinkle owns placement; see PATCH_INVENTORY.md).
-    With those dropped only the declaration remains, so the loader is deliberately thin.
-
-    Legacy also wrapped processor construction in ``try: AutoProcessor except: AutoTokenizer``, to serve
-    inference backends that want a tokenizer without triggering remote-code config loading. dev's base
-    ``build_processor`` already picks between the two by inspecting the checkpoint's files, which covers
-    the same case without swallowing exceptions.
-
-    **Not usable on transformers 5.5 as it stands.** The ``transformers==4.46.3`` pin is kept: it spans
-    nine minor versions from the dev environment, and the checkpoint's own ``modeling_*.py`` was written
-    against that era's internals -- unlike ``qwen3_asr``, where the single incompatibility was
-    identified and shimmed, nothing here has been narrowed down (``easydict`` is also missing). The
-    declaration lands now so the id resolves and the version check reports the real conflict; relaxing
-    the pin needs an actual load attempt against the checkpoint.
+    **Not usable on transformers 5.5 as it stands.** The ``transformers==4.46.3`` pin is deliberate:
+    the checkpoint's own modeling code targets that era's internals (``easydict`` is also missing);
+    relaxing the pin needs an actual load attempt against the checkpoint.
     """
 
     model_type = "deepseek_ocr2"

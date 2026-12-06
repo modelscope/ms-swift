@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 AGENTIC-TRAJECTORY SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Trains on multi-turn agent trajectories (ms_agent: tool calls + observations + assistant turns).
-# The algorithmic knob is loss_scale='react': the template supervises ONLY the assistant's action
-# turns, masking user/tool-observation tokens out of the loss -- the model learns to ACT, not to
-# parrot the environment. truncation_strategy='delete' drops over-long trajectories whole.
-# Otherwise this is the standard LoRA SFT loop (see ../lora/train.py).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/agentic/train.py
-# Convergence signal: the loss falling over the assistant-action tokens.
 
 import math
 from swift.dev.loss import configure_loss
@@ -37,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~7 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

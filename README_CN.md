@@ -287,10 +287,9 @@ CUDA_VISIBLE_DEVICES=0 \
 swift export \
     --adapters output/sft/<run_name>/checkpoint-final \
     --merge_lora true \
-    --push_to_hub true "
+    --push_to_hub true \
     --hub_model_id '<your-model-id>' \
-    --hub_token '<your-sdk-token>' \
-    --use_hf false
+    --hub_token '<your-sdk-token>'
 ```
 
 ### TrainBench（WebUI）
@@ -301,6 +300,10 @@ TrainBench 是全新的 WebUI：训练任务，AutoResearch（模型驱动的调
 npm install -g @modelscope/trainbench
 trainbench
 ```
+
+[![AutoResearch 流程演示](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
+
+支持大模型 AutoResearch 能力，训练耗时仅为一般 vibe-coding 工具的三分之一左右。
 
 ### 使用 Python
 
@@ -400,6 +403,12 @@ if __name__ == '__main__':
 
 脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)。
 
+## 🧩 组件与数据流
+
+![Agentic 训练的组件与数据流：Ray 与训练服务](docs/v5/assets/agentic-rollout-flow.zh.gif)
+
+StreamingDriver 组件以 per-sample 形式快速驱动多轮采样和沙箱交互，并支持动态调节采样集群尺寸，最大化提高效率。详见 [Agentic 训练](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/algorithms/agentic/)。
+
 ## ✨ 如何使用
 
 以下是使用 ms-swift 完成从训练到部署的最小示例。更多细节请查看[examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5)与 [Swift 5 文档](https://modelscope.github.io/twinkle-web/zh/)。
@@ -414,7 +423,7 @@ if __name__ == '__main__':
 |   [🔥自定义数据集](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/custom-dataset/)，[插件（loss / reward / sampler / template）](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/plugins/)   |
 |   [远程训练与 twinkle-server](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/server-client/)，[ModelScope 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/modelscope/)，[Tinker 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/tinker/)   |
 |   [组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)，[TrainBench](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/webui/quick-start/)   |
-|   [性能与训练回归](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/performance/)   |
+|   [性能与训练回归](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/get-started/performance/)   |
 
 ### 训练
 

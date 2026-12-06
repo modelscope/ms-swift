@@ -1,35 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""defect122 gate: trust_remote_code configs must cross a cross-process pickle boundary.
-
-A ray actor deserializes its creation args in a process that never imported the checkpoint's
-``transformers_modules`` package; a fresh python subprocess with the same site-packages is that
-exact condition (ray pickles actor args with pickle5). The real Qwen2.5-Math-PRM-7B checkpoint
-(config + custom code only, no weights touched) supplies the dynamic config class.
-
-PLAN (case | input | expected | failure it kills):
-  T1 native passthrough      | LlamaConfig                       | class untouched, no marker,
-                               normal pickle                     | over-patching native configs
-  T2 boundary rebuild        | PRM config -> fresh child         | loads, same class, to_dict equal
-                                                                   | defect122 itself
-  T3 late mutation           | mutate AFTER install, then pickle | child sees the late values
-                                                                   | reduce capturing state at
-                                                                   install time instead of pickle time
-  T4 deepcopy in-process     | deepcopy with from_pretrained     | equal+independent copy, no disk
-                               poisoned                          | round-trip | __reduce__ hijacking
-                                                                   deepcopy / shared-state copy
-  T5 idempotent install      | make_... twice                    | one marker, pickle still faithful
-                                                                   | double-wrap / marker skip dropping
-                                                                   per-instance attrs
-  T6 chained hop             | child rebuilds, re-pickles ->     | grandchild loads | one-hop-only fix
-                               grandchild                        | (actor-side class left unpatched)
-  T7 name_or_path fallback   | patched-class instance WITHOUT    | rebuilds from _name_or_path
-                               instance attrs                    | closure-dir capture / missing-attr
-                                                                   crash
-  T8 build_config seam       | Qwen2_5PRMLoader.build_config     | dynamic class carries the marker
-                                                                   | seam not wired
-  T9 resolve_model_info seam | resolve_model_info(PRM)           | info.config survives the child
-                                                                   | second seam not wired
-"""
+"""trust_remote_code configs must survive pickling into a fresh process that never imported transformers_modules."""
 import copy
 import json
 import os

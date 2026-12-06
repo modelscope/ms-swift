@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The only transform that does NOT stream itself: the megatron bridge already does, sharded by torchrun TP/PP/EP.
 from __future__ import annotations
 
 import dataclasses
@@ -28,24 +27,18 @@ if TYPE_CHECKING:
 
 logger = get_logger()
 
-#: Conversion-forced attention backend. 'unfused' keeps the numerics of the (optional)
-#: precision test comparable to the HF side by removing flash/fused kernel variance; it is
-#: resolved to mcore's AttnBackend ENUM, never passed as a bare string.
+#: Conversion-forced attention backend: 'unfused' removes flash/fused kernel variance from the
+#: precision test; resolved to mcore's AttnBackend ENUM, never passed as a bare string.
 _CONVERT_ATTN_BACKEND = 'unfused'
 
 
 class CheckpointConverter(BaseWeightTransform):
     """Migrate weights between HF safetensors and the mcore ``torch_dist`` checkpoint.
 
-    Direction is taken from ``convert_config``: ``to_mcore=True`` with no ``mcore_model`` ->
-    HF -> mcore; ``to_hf=True`` -> mcore -> HF; ``to_mcore=True`` with ``mcore_model`` ->
-    mcore -> mcore (reshard, and/or merge ``mcore_adapter``). The two directions are separate
-    workers; ``run`` only picks between them, so the routing decision stays readable.
-
-    Model construction goes through twinkle's ``MegatronStrategy`` (mpu init from the
-    DeviceMesh + the selected bridge backend), and the torch_dist read/write kernels live in
-    :mod:`.mcore_ckpt` -- together they replace legacy ``MegatronArguments`` /
-    ``get_mcore_model`` / ``save_mcore_checkpoint`` / ``load_mcore_checkpoint``.
+    Direction from ``convert_config``: ``to_mcore`` without ``mcore_model`` -> HF -> mcore;
+    ``to_hf`` -> mcore -> HF (base: ``mcore_model``, or the HF ``model`` when only
+    ``mcore_adapter`` is given); ``to_mcore`` with ``mcore_model`` -> mcore reshard and/or
+    ``mcore_adapter`` merge.
     """
 
     def __init__(
@@ -76,20 +69,16 @@ class CheckpointConverter(BaseWeightTransform):
         if not self.model_config.model:
             raise ValueError('ModelConfig.model is required: the HF model/config is what defines the '
                              'target architecture for both conversion directions.')
-        # Every mcore-reading direction (to_hf, a reshard, an mcore LoRA merge) loads this checkpoint.
-        if self.convert_config.mcore_model is None and (
-            self.convert_config.to_hf or self.convert_config.mcore_adapter is not None
-        ):
+        # ``to_hf`` reads a Megatron checkpoint, so it needs one: --mcore_model, or --mcore_adapter
+        # (the base then being the HF --model, the way training initializes a Megatron LoRA run).
+        if self.convert_config.to_hf and self.convert_config.mcore_model is None \
+                and self.convert_config.mcore_adapter is None:
             raise ValueError(
-                'ConvertConfig.mcore_model is required to read an mcore checkpoint: pass --mcore_model '
-                'with --to_hf (or with --mcore_adapter for an mcore LoRA merge).')
+                'Converting to HF needs a Megatron checkpoint: pass --mcore_model, or --mcore_adapter to '
+                'merge an mcore LoRA into the HF base given as --model.')
 
     def skip(self, output_dir: str) -> bool:
-        """Refuse to overwrite an existing export unless ``exist_ok`` (legacy FileExistsError guard).
-
-        A conversion writes a fresh file set; re-running into a stale directory would mix the
-        previous run's shards and sidecar files with the new ones.
-        """
+        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with new ones)."""
         if os.path.exists(output_dir) and not self.convert_config.exist_ok:
             raise FileExistsError(
                 f'The output directory already exists: {output_dir}. Pass --exist_ok true to overwrite it.')
@@ -112,15 +101,14 @@ class CheckpointConverter(BaseWeightTransform):
         apply_patch(None, TorchDistSaveThreadCountPatch(self.convert_config.thread_count))
 
         strategy = self._build_strategy(processor)
-        # load_weights=True hands the freshly-built mcore model straight to bridge.load_weights
-        # -- the same transfer legacy performed explicitly after get_mcore_model.
+        # load_weights=True hands the freshly-built mcore model straight to bridge.load_weights.
         models = strategy.create_megatron_model(load_weights=True)
         logger.info('Megatron model created successfully.')
         logger.info('Successfully transferred HF model weights to MG model.')
 
         parallel_meta = self._parallel_meta(strategy, source_args=None)
-        # SWIFT_TEST_CONVERT_PRECISION is the legacy escape hatch used by the align tests: verify
-        # the conversion without paying for the (large) checkpoint write.
+        # SWIFT_TEST_CONVERT_PRECISION lets the align tests verify the conversion without paying
+        # for the (large) checkpoint write.
         if not self._skip_save():
             self._save_args(parallel_meta, output_dir)
             logger.info('Saving the model...')
@@ -131,7 +119,10 @@ class CheckpointConverter(BaseWeightTransform):
         return output_dir
 
     def _convert_mcore(self, output_dir: str) -> str:
-        """mcore -> HF, or mcore -> mcore (reshard / merge an mcore LoRA)."""
+        """mcore -> HF, or mcore -> mcore (reshard / merge an mcore LoRA).
+
+        With no ``mcore_model`` the base is the HF ``model``: an mcore LoRA adapter alone is enough.
+        """
         from swift.dev.patch.torch_dist_save import TorchDistSaveThreadCountPatch
         from twinkle.patch import apply_patch
 
@@ -142,13 +133,23 @@ class CheckpointConverter(BaseWeightTransform):
         # The source args.json carries the tuner/task settings the checkpoint was written with; they
         # must win over defaults, otherwise a LoRA checkpoint is rebuilt as a full model.
         source_args = load_source_args(self.convert_config.mcore_adapter or self.convert_config.mcore_model)
+        if self.convert_config.mcore_adapter is None and source_args.get('tuner_type') == 'lora':
+            # Reading a LoRA-trained checkpoint into the bare model fails deep inside the torch_dist
+            # loader (its keys carry the adapter wrappers, e.g. ``base_layer.``): name the cause.
+            raise ValueError(
+                f'--mcore_model {self.convert_config.mcore_model!r} is a LoRA-trained checkpoint. Pass the '
+                'base Megatron checkpoint as --mcore_model and the adapter as --mcore_adapter.')
         if self.convert_config.mcore_model is not None:
             source_args['mcore_model'] = self.convert_config.mcore_model
 
         strategy = self._build_strategy(processor, source_args)
-        models = strategy.create_megatron_model(load_weights=False)
+        # Without --mcore_model the base is the HF model: built with its weights, the same way
+        # training initializes a Megatron LoRA run, and the adapter is merged on top of it.
+        base_from_hf = self.convert_config.mcore_model is None
+        models = strategy.create_megatron_model(load_weights=base_from_hf)
         parallel_meta = self._parallel_meta(strategy, source_args)
-        load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
+        if not base_from_hf:
+            load_mcore_dist_checkpoint(models, self.convert_config.mcore_model, parallel_meta)
         if self.convert_config.mcore_adapter is not None:
             models = self._merge_lora_adapter(models, source_args, parallel_meta)
         logger.info('Megatron model created successfully.')
@@ -195,13 +196,8 @@ class CheckpointConverter(BaseWeightTransform):
     def _build_strategy(self, processor, source_args: Optional[Dict[str, Any]] = None) -> 'MegatronStrategy':
         """dev Configs -> a twinkle ``MegatronStrategy`` that owns mpu init and model construction.
 
-        The strategy takes the DeviceMesh (built off DistributedConfig exactly like the training
-        path) and the already-loaded HF config, so parallel sizes never travel as loose kwargs.
-        Legacy's ``MegatronArguments`` defaults chain shrinks to the conversion constants below:
-        no optimizer/RNG flags (a conversion writes none), no training defaults, and the
-        ``use_cpu_initialization``/``recompute_granularity`` entries of legacy ``_CONVERT_KWARGS``
-        disappear -- the mcore-bridge backend already builds on CPU, and legacy's 'none' ->
-        ``None`` -> "not forwarded" translation was a no-op against mcore's own default.
+        Takes the DeviceMesh (built off DistributedConfig) and the loaded HF config; a conversion
+        writes no optimizer/RNG state, so no training defaults are forwarded.
         """
         import torch
 
@@ -211,7 +207,7 @@ class CheckpointConverter(BaseWeightTransform):
         self._init_conversion_parallel()
         device_mesh = self._conversion_mesh()
         if getattr(device_mesh, 'sequence_parallel', False) and (device_mesh.tp_world_size or 1) <= 1:
-            # Legacy MegatronArguments guard: TP sequence-parallelism is meaningless without TP.
+            # TP sequence-parallelism is meaningless without TP.
             device_mesh.sequence_parallel = False
 
         source_args = source_args or {}
@@ -232,7 +228,7 @@ class CheckpointConverter(BaseWeightTransform):
         if num_labels is not None:
             kwargs['num_labels'] = num_labels
         if task_type not in ('causal_lm', 'generative_reranker'):
-            # Legacy MegatronArguments.__post_init__: a non-generative head is always untied.
+            # A non-generative head is always untied.
             kwargs['untie_embeddings_and_output_weights'] = True
 
         # MegatronConfig/MoEConfig explicit fields + megatron_extra_kwargs, rejected against the
@@ -280,13 +276,8 @@ class CheckpointConverter(BaseWeightTransform):
     def _init_conversion_parallel(self) -> None:
         """torch.distributed init plus the process patches the conversion path needs.
 
-        ``mpu.initialize_model_parallel`` (inside MegatronStrategy) asserts an initialized
-        process group, so single-process runs get a world-1 group here -- the same thing
-        legacy's ``MegatronArguments.__post_init__ -> initialize_megatron`` did. The three
-        patches are the twinkle equivalents of the process patches legacy applied when the
-        ``swift.megatron`` package was imported (batched P2P routing, parallel DCP reads,
-        shard-validation skip); ``MegatronModel`` applies the identical set, keeping training
-        and conversion on one code path.
+        ``mpu.initialize_model_parallel`` requires an initialized process group, so single-process
+        runs get a world-1 group here; the patches match the set ``MegatronModel`` applies.
         """
         from twinkle.patch import apply_patch
         from twinkle.patch.megatron_p2p import MegatronBatchedP2PGroupPatch
@@ -294,7 +285,7 @@ class CheckpointConverter(BaseWeightTransform):
         from twinkle.patch.torch_dcp_validation import MegatronDCPValidationPatch
         from twinkle.utils.torch_utils import ensure_default_process_group
 
-        os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')  # legacy MegatronArguments.__post_init__
+        os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')
         # The platform handling of a first process group (HCCL socket env, device binding) is twinkle's.
         ensure_default_process_group(force=True)
         apply_patch(None, MegatronBatchedP2PGroupPatch())
@@ -304,9 +295,8 @@ class CheckpointConverter(BaseWeightTransform):
     def _conversion_mesh(self):
         """DistributedConfig -> DeviceMesh; the launcher's WORLD_SIZE unless a layout was requested.
 
-        process_configs derives nproc_per_node for every ray run, so the value being set says nothing
-        about the user's intent; whether nproc_per_node / parallel_spec was NAMED does (Config records
-        the fields its holder named, the parser the flags that were spelled).
+        Whether nproc_per_node / parallel_spec was explicitly NAMED decides intent; the values
+        alone say nothing (process_configs derives nproc_per_node for every ray run).
         """
         from swift.dev.builder.model import build_parallel_mesh
 
@@ -337,9 +327,8 @@ class CheckpointConverter(BaseWeightTransform):
                        source_args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """The args-side metadata stored inside the dist checkpoint and mirrored into args.json.
 
-        Key set: what the load kernel compares (tp/pp) plus everything a legacy reader
-        (``load_mcore_checkpoint`` / ``MegatronArguments.load_args_config``) looks up; see
-        :func:`.mcore_ckpt.load_source_args` for the reading half of the contract.
+        Key set: what the load kernel compares (tp/pp) plus what
+        :func:`.mcore_ckpt.load_source_args` reads back.
         """
         mesh = strategy.device_mesh
         vpp = getattr(mesh, 'vpp_size', None)
@@ -352,7 +341,7 @@ class CheckpointConverter(BaseWeightTransform):
             'expert_tensor_parallel_size': mesh.etp_world_size or 1,
             'virtual_pipeline_model_parallel_size': (vpp if vpp not in (None, 0, 1) else None),
             'sequence_parallel': bool(getattr(mesh, 'sequence_parallel', False)),
-            # Constants of a conversion, recorded so legacy readers see the same contract.
+            # Constants of a conversion, recorded for readers of args.json.
             'no_save_optim': True,
             'no_save_rng': True,
             'no_load_optim': True,
@@ -372,13 +361,8 @@ class CheckpointConverter(BaseWeightTransform):
                             parallel_meta: Dict[str, Any]) -> List[Any]:
         """Rebuild the source checkpoint's LoRA, load its weights, merge, and unload.
 
-        The mechanism is twinkle's (``MegatronModel.add_adapter_to_model`` unwrapped to bare
-        models): peft's ``get_peft_model`` on an mcore model produces
-        ``mcore_bridge.tuners.LoraParallelLinear`` layers (mcore_bridge patches peft's dispatch
-        at import), the adapter weights load through the same torch_dist kernel with the peft
-        key filter, and ``merge_and_unload`` folds the deltas in and removes the wrappers.
-        Legacy did this with ``Swift.prepare_model`` / ``prepare_mcore_model``; the adapter
-        hyper-parameters come from the source args.json either way.
+        peft's ``get_peft_model`` on an mcore model produces ``LoraParallelLinear`` layers; the
+        adapter hyper-parameters come from the source args.json.
         """
         from peft import get_peft_model
         from twinkle.patch.megatron_peft import MegatronPeft
@@ -387,29 +371,29 @@ class CheckpointConverter(BaseWeightTransform):
         MegatronPeft()()
         lora_config = self._lora_config_from_source(models, source_args)
         peft_models = [get_peft_model(model, lora_config, adapter_name='default') for model in models]
-        # Load into the BARE models (legacy parity): peft injects the LoRA modules into the shared
-        # module tree, so the wrapper and the bare model see the same parameters.
+        # Load into the BARE models: peft injects the LoRA modules into the shared module tree,
+        # so the wrapper and the bare model see the same parameters.
         load_mcore_dist_checkpoint(
             models, self.convert_config.mcore_adapter, parallel_meta, peft_format=True, adapter_name='default')
         logger.info('Merge LoRA...')
         return [peft_model.merge_and_unload() for peft_model in peft_models]
 
     def _lora_config_from_source(self, models: List[Any], source_args: Dict[str, Any]):
-        """Source args.json tuner fields -> a peft ``LoraConfig`` (legacy ``prepare_adapter``)."""
+        """Source args.json tuner fields -> a peft ``LoraConfig``."""
         from peft import LoraConfig
         from twinkle.model.megatron import MegatronModel
 
         target_modules = source_args.get('target_modules', ['all-linear'])
         if source_args.get('target_regex'):
-            # A regex wins over the module list (legacy MegatronTunerMixin.__post_init__) and stays a
-            # str: get_target_modules returns it as is and PEFT matches a str as a regex.
+            # A regex wins over the module list and stays a str: get_target_modules returns it as
+            # is and PEFT matches a str as a regex.
             target_modules = source_args['target_regex']
         elif isinstance(target_modules, str):
             target_modules = [target_modules]
         modules_to_save = list(source_args.get('modules_to_save') or [])
         task_type, _ = self._resolved_task(source_args)
         if task_type == 'seq_cls':
-            modules_to_save.append('output_layer')  # legacy get_modules_to_save
+            modules_to_save.append('output_layer')
         expanded_targets = MegatronModel.get_target_modules(
             models[0],
             target_modules,
@@ -436,12 +420,8 @@ class CheckpointConverter(BaseWeightTransform):
 
         max_shard_size = self.checkpoint_config.max_shard_size if self.checkpoint_config else '5GB'
         save_kwargs: Dict[str, Any] = {'max_shard_size': max_shard_size}
-        # Capability probe, not a version pin: only newer mcore-bridge builds accept the flag.
-        # mcore materializes only the modules it knows; tensors it never exports (e.g. the MTP
-        # head under ``mtp.*``) would silently vanish from the HF output. Passing the resolved
-        # source model dir makes the bridge restore them verbatim, exactly like the training
-        # path does (its dir comes from load_weights; this direction loaded no HF weights, so
-        # it is passed explicitly).
+        # Capability probe: newer mcore-bridge builds accept save_missing_weights; passing the
+        # source model dir restores tensors mcore never exports (e.g. the MTP head) verbatim.
         if 'save_missing_weights' in inspect.signature(bridge.save_weights).parameters:
             save_kwargs['save_missing_weights'] = source_model_dir or True
         bridge.save_weights(models, output_dir, **save_kwargs)
@@ -449,12 +429,8 @@ class CheckpointConverter(BaseWeightTransform):
     def _write_hf_export_metadata(self, strategy: 'MegatronStrategy', processor, output_dir: str) -> None:
         """Master-rank non-weight half of the HF export: config, tokenizer/processor, sidecars.
 
-        Legacy did this inside a patched ``GPTBridge.save_weights`` (``swift.megatron.init``);
-        the bare bridge writes weights only, so the config/processor half lives here.
-        Deliberately dropped from the legacy half: the FP8 ``FineGrainedFP8Config`` write-back
-        and the remote-code ``custom_object_save`` copy -- both need a meta HF model, and an
-        FP8 or remote-code mcore conversion is not a supported input on this path (mcore-bridge
-        covers a fixed in-tree family set; the precision test rejects FP8 outright).
+        FP8 write-back and remote-code ``custom_object_save`` are not supported inputs on this
+        path (the precision test rejects FP8 outright).
         """
         from copy import deepcopy
 
@@ -483,26 +459,15 @@ class CheckpointConverter(BaseWeightTransform):
                 model_dirs=[processor.model_info.model_dir],
                 additional_saved_files=processor.model_info.additional_saved_files)
         if dist.is_initialized():
-            # The precision test re-loads this directory on every rank; the config/processor
-            # files must be visible before any non-master rank reads them (legacy barrier order).
-            # Every rank must reach this barrier -- an early master-only return leaves it
-            # waiting forever on ranks that already exited.
+            # Every rank must reach this barrier (an early master-only return deadlocks it); the
+            # config/processor files must be visible before any non-master rank re-loads them.
             dist.barrier()
 
     # -- precision test ---------------------------------------------------------------------
 
     def _run_precision_test(self, strategy: 'MegatronStrategy', hf_model, mg_models: List[Any], template,
                             processor) -> None:
-        """Port of legacy ``swift.megatron.utils.convert_utils.test_convert_precision``.
-
-        ``args`` reads are replaced by the objects that own the values now: parallel sizes and
-        ``cp_partition_mode`` come off the DeviceMesh / DistributedConfig, task shape and
-        model_type off the resolved model info, and the attention backend off the mcore config.
-        The packed (padding-free) variant is dropped: conversion always runs unpacked, matching
-        legacy ``_CONVERT_KWARGS['padding_free'] = False``. The template wiring uses dev's
-        ``template.model`` assignment (done in ``_load_hf_model_template``) in place of legacy's
-        ``register_post_encode_hook``.
-        """
+        """Compare HF and mcore logits on canned samples; conversion always runs unpacked."""
         import torch
         import torch.distributed as dist
         from megatron.core.tensor_parallel.mappings import (gather_from_sequence_parallel_region,
@@ -511,8 +476,7 @@ class CheckpointConverter(BaseWeightTransform):
         from twinkle import Platform
 
         # One platform-resolved device per rank (GPU/NPU/MPS); the raw load has no device_map
-        # default anymore, so the just-in-time move legacy got from default placement is stated
-        # explicitly on both the HF and mcore sides below.
+        # default, so the move is stated explicitly on both the HF and mcore sides below.
         compute_device = Platform.get_local_device()
         test_convert_dtype = self._dtype(self.convert_config.test_convert_dtype) or torch.float32
         template.set_mode('train')
@@ -642,9 +606,7 @@ class CheckpointConverter(BaseWeightTransform):
         """Load the HF model (optionally) + template, via dev's own builders.
 
         ``model_type``/``template_type`` pin the types resolved from the source model when
-        ``model`` is a freshly-written dir: swift name-matches a hub id to registered types, but
-        an arbitrary output dir falls back to config architectures / candidate templates, which
-        is ambiguous for some families. dev Configs are atomic, so both values are threaded in.
+        ``model`` is a freshly-written dir whose name cannot be matched to registered types.
         """
         from copy import copy
 
@@ -666,23 +628,12 @@ class CheckpointConverter(BaseWeightTransform):
             build_config = copy(build_config)
             build_config.template = template_type
         kwargs: Dict[str, Any] = {}
-        # A raw load with no device_map materializes the whole model in host RAM, and this chain
-        # holds it next to the CPU-resident mcore model (use_cpu_initialization) -- twice the
-        # model in RAM for HF -> mcore. 'auto' spreads the HF side over GPU/CPU/disk like legacy's
-        # default placement did; an explicit model_kwargs['device_map'] wins.
-        # cpu_load is the precision-test contract: _model_cpu_forward_context assumes CPU-resident
-        # modules and must be the SOLE device owner during its forward. 'auto' shards across the
-        # visible GPUs and leaves accelerate's AlignDevicesHook moving inputs to each module's
-        # assigned device while the JIT hook moves its weights to the rank's compute device ->
-        # device mismatch on any rank where the two disagree. The host-RAM cost is the documented
-        # trade-off; the per-forward JIT move already bounds GPU memory.
+        # 'auto' spreads the HF side over GPU/CPU/disk (an explicit device_map wins); cpu_load keeps
+        # every weight CPU-resident so _model_cpu_forward_context is the sole device owner.
         if load_model and "device_map" not in (model_config.model_kwargs or {}):
             kwargs["device_map"] = "cpu" if cpu_load else "auto"
-        # patch_offload turns accelerate's align-device hook into a no-op. The bridge-read path
-        # needs it (it only READS the HF weights, never forwards). The precision-test path needs
-        # it too: with cpu_load every weight is a real CPU tensor (no meta offload stubs), so
-        # skipping the hooks is safe and leaves _model_cpu_forward_context's just-in-time move as
-        # the only placement owner -- accelerate's input-moving pre-hook would otherwise fight it.
+        # patch_offload no-ops accelerate's align-device hook: the bridge-read path never forwards,
+        # and the precision test needs the JIT move to be the only placement owner.
         if load_model and patch_offload:
             from swift.dev.patch.accelerate_offload_hook import AccelerateSkipOffloadHookPatch
             from twinkle.patch import apply_context
@@ -697,10 +648,9 @@ class CheckpointConverter(BaseWeightTransform):
         return hf_model, template, processor
 
     def _set_thread_count(self, model) -> None:
-        """Derive the torch-dist shard-writer thread count from the checkpoint size (legacy: ~1 per 10GB).
+        """Derive the torch-dist shard-writer thread count from the checkpoint size (~1 per 10GB).
 
-        Mutating convert_config here keeps a single source of truth for the value, which both the
-        patch and any later log line read.
+        Mutating convert_config keeps a single source of truth for the patch and later log lines.
         """
         if self.convert_config.thread_count is not None:
             return
@@ -714,12 +664,7 @@ class CheckpointConverter(BaseWeightTransform):
 
     @staticmethod
     def _save_args(meta: Dict[str, Any], output_dir: str) -> None:
-        """Write args.json next to the weights.
-
-        The content is ``parallel_meta`` (the same dict stored inside the dist checkpoint):
-        legacy wrote the whole ``MegatronArguments.__dict__``, but the only readers are
-        ``load_source_args`` and legacy ``load_args_config``, which read exactly this key set.
-        """
+        """Write args.json next to the weights; content is ``parallel_meta``, the key set ``load_source_args`` reads."""
         from swift.dev.utils import is_master
 
         if not is_master():
@@ -734,7 +679,7 @@ class CheckpointConverter(BaseWeightTransform):
 
     @staticmethod
     def _dtype(value):
-        """dev's string torch_dtype -> the real torch.dtype legacy Arguments/`torch.finfo` require."""
+        """dev's string torch_dtype -> the real torch.dtype."""
         if value is None:
             return None
         import torch
@@ -750,10 +695,10 @@ class CheckpointConverter(BaseWeightTransform):
         return bool(strtobool(os.getenv('SWIFT_TEST_CONVERT_PRECISION', '0')))
 
 
-# -- precision-test helpers (module-level: no instance state, ported from legacy convert_utils) --
+# -- precision-test helpers (module-level, no instance state) ------------------------------------
 
 def _get_examples(mm_type: str) -> Dict[str, Any]:
-    """One canned sample per modality for the precision test (legacy ``get_examples``)."""
+    """One canned sample per modality for the precision test."""
     if mm_type == 'image':
         return {
             'messages': [{
@@ -805,7 +750,7 @@ def _get_examples(mm_type: str) -> Dict[str, Any]:
 
 
 def _to_float_dtype(data: Any, dtype: Any) -> Any:
-    """Recursively cast floating tensors to ``dtype`` (legacy ``swift.utils.to_float_dtype``)."""
+    """Recursively cast floating tensors to ``dtype``."""
     import torch
     from collections.abc import Mapping
 
@@ -819,7 +764,7 @@ def _to_float_dtype(data: Any, dtype: Any) -> Any:
 
 
 def _find_modules(model, recurse: bool = True, prefix: str = '', ignore_modules=None) -> List[Any]:
-    """Leaf-module walk that skips ``ignore_modules`` prefixes (legacy ``_find_modules``)."""
+    """Leaf-module walk that skips ``ignore_modules`` prefixes."""
     import torch.nn as nn
 
     ignore_modules = ignore_modules or []
@@ -843,7 +788,7 @@ def _find_modules(model, recurse: bool = True, prefix: str = '', ignore_modules=
 
 
 def _precision_ignore_modules(processor, is_multimodal: bool) -> List[str]:
-    """Vision-tower/aligner module prefixes the HF-side walk must not enter (legacy model_arch)."""
+    """Vision-tower/aligner module prefixes the HF-side walk must not enter."""
     if not is_multimodal:
         return []
     from swift.dev.model.loader import resolve_loader_cls
@@ -861,12 +806,10 @@ def _model_cpu_forward_context(modules,
                                compute_device=None,
                                share_embedding: bool = False,
                                target_device='cpu'):
-    """Keep modules on CPU except during their own forward (legacy ``_model_cpu_forward_context``).
+    """Keep modules on CPU except during their own forward.
 
-    A pre-hook moves each module to ``compute_device``/``torch_dtype`` just-in-time and a
-    post-hook moves it back, so a full-precision spot check never holds the whole model on the
-    GPU. The embedding (when tied) and rotary modules stay put: their tensors are shared and
-    moving them would break the views other modules hold.
+    Pre/post hooks move each module to ``compute_device``/``torch_dtype`` just-in-time and back;
+    tied embeddings and rotary modules stay put because other modules hold views of their tensors.
     """
     import torch.nn as nn
     from megatron.core.tensor_parallel import VocabParallelEmbedding
@@ -931,7 +874,7 @@ def _test_params_sum(model) -> None:
 
 
 def _broadcast_mg_logits(mg_logits=None, src_rank=None):
-    """Bring the last pipeline stage's logits to every rank (legacy ``broadcast_mg_logits``)."""
+    """Bring the last pipeline stage's logits to every rank."""
     import torch
     import torch.distributed as dist
     from twinkle import Platform
@@ -960,7 +903,7 @@ def _broadcast_mg_logits(mg_logits=None, src_rank=None):
 
 @contextmanager
 def _patch_attention_fp32(compute_dtype):
-    """Run TE attention in fp32 and cast back (legacy ``_patch_attention_fp32``)."""
+    """Run TE attention in fp32 and cast back."""
     from megatron.core.extensions.transformer_engine import TEDotProductAttention
 
     forward = TEDotProductAttention.forward
@@ -982,15 +925,12 @@ def _patch_attention_fp32(compute_dtype):
 
 
 def _forward_step_helper(model, inputs, dtype=None):
-    """Single mcore forward across pipeline stages (legacy ``forward_step_helper``)."""
+    """Single mcore forward across pipeline stages."""
     import torch
     from megatron.core import mpu
     from megatron.core.inference.communication_utils import recv_from_prev_pipeline_rank_
-    # megatron-core renamed the send helper to ``send_to_next_pipeline_rank`` (no trailing
-    # underscore) in the 0.18 line; older builds only export ``send_to_next_pipeline_rank_``.
-    # Import whichever the installed build provides (matches swift/megatron/utils/utils.py) so the
-    # function-top import does not raise on a version that lacks the other spelling -- the pp=1
-    # path never executes the send branch, but the import still runs.
+    # megatron-core 0.18 renamed the send helper (no trailing underscore); import whichever the
+    # installed build provides so the import never raises even when the send branch never runs.
     try:
         from megatron.core.inference.communication_utils import send_to_next_pipeline_rank
     except ImportError:
@@ -1016,10 +956,10 @@ def _forward_step_helper(model, inputs, dtype=None):
 
 def _get_batch_on_this_cp_rank(batch: Dict[str, Any], *, is_multimodal: bool, task_type: Optional[str],
                                cp_partition_mode: str = 'zigzag'):
-    """Slice the batch into this CP rank's chunks (legacy ``get_batch_on_this_cp_rank``).
+    """Slice the batch into this CP rank's chunks.
 
     ``cp_partition_mode`` selects zigzag (load-balanced, the default) vs contiguous chunking;
-    packed-sequence inputs never occur here because conversion runs unpacked.
+    conversion runs unpacked, so packed-sequence inputs never occur here.
     """
     from mcore_bridge import split_cp_inputs
     from megatron.core import mpu

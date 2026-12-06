@@ -48,10 +48,9 @@ def _spawn_workers(ctx, *, target, jobs):
 class PackingDataset(SwiftDataset):
     """A map-style dataset whose items are *groups* of samples that together fill ``packing_length``.
 
-    Planning happens once in the constructor, on the master rank and broadcast: bin packing is
-    deterministic in principle but its cost is real, and every rank must agree on the grouping or
-    they would disagree on the number of steps. ``__getitem__`` returns the rows of one group;
-    concatenation is the collator's (the template builds the block-diagonal attention mask).
+    Planning happens once in the constructor, on the master rank and broadcast: every rank must
+    agree on the grouping or they disagree on the number of steps. ``__getitem__`` returns the rows
+    of one group; concatenation is the collator's.
     """
 
     # Rows per bin-packing call. Packing a whole dataset in one call would hold every length in one
@@ -95,10 +94,8 @@ class PackingDataset(SwiftDataset):
         else:
             self.packed_idx, self.packed_length = None, None
         if is_dist():
-            # A torchrun/megatron rank may reach dataset assembly BEFORE any model init has called
-            # dist.init_process_group (the megatron backend does so inside MegatronModel.__init__).
-            # Without the group the non-master ranks would keep packed_idx=None and crash at the
-            # first __len__ -- so ensure the group here, the same lazy way twinkle's model base does.
+            # A rank may reach dataset assembly before any dist.init_process_group; without the group
+            # non-master ranks keep packed_idx=None and crash at __len__ -- ensure the group lazily here.
             from twinkle.utils.torch_utils import ensure_default_process_group
 
             ensure_default_process_group(force=True)
@@ -171,9 +168,8 @@ class PackingDataset(SwiftDataset):
         """Group ``(item, length)`` pairs into packs of at most ``packing_length``.
 
         Returns ``(packs, leftover)``; a false ``is_finished`` carries the last still-fillable pack
-        into the next window instead of emitting it short. ``'binpack'`` (default, best-fit-decreasing,
-        https://arxiv.org/pdf/2404.10830) fills fullest but reorders freely; ``'sequential'`` (next-fit)
-        is less full but order-preserving -- use it with ``packing_num_proc=1`` for one global order.
+        into the next window. ``'binpack'`` (best-fit-decreasing) fills fullest but reorders;
+        ``'sequential'`` (next-fit) preserves order -- use with ``packing_num_proc=1``.
         """
         if len(sequences) == 0:
             return [], []
@@ -209,9 +205,7 @@ class PackingDataset(SwiftDataset):
     def __getitem__(self, index: int) -> List[Dict[str, Any]]:
         """Return the encoded rows of one group, encoding each through the inherited access path.
 
-        ``super().__getitem__`` is what encodes a member, so a group is assembled from the same
-        access path a non-packing dataset serves -- not from a separate lazily-encoding wrapper
-        underneath this one. Concatenation stays the collator's (the template does it).
+        Concatenation stays the collator's (the template does it).
         """
         return [super(PackingDataset, self).__getitem__(i) for i in self.packed_idx[index]]
 
@@ -246,10 +240,9 @@ class EncodedPackingDataset(PackingDataset, EncodedDataset):
 class IterablePackingDataset(IterableDataset):
     """A streaming dataset that packs as rows arrive.
 
-    A stream cannot be planned: lengths are only known once a row is read and encoded. So packing
-    runs over a sliding window of ``packing_interval`` samples, and encoding happens in worker
-    processes here -- for a map-style dataset that is a separate preprocessing pass, but a stream
-    has no such pass to put it in.
+    A stream cannot be planned: lengths are known only once a row is read and encoded, so packing
+    runs over a sliding window of ``packing_interval`` samples and encoding happens in worker
+    processes here.
     """
 
     def __init__(
@@ -325,9 +318,8 @@ class IterablePackingDataset(IterableDataset):
     def _processor(self) -> None:
         """Worker loop: encode whatever arrives, and never die on one bad row.
 
-        A row that fails to encode goes back as an empty result rather than an exception, so one bad
-        row in a stream costs that row and not the run. ``strict`` re-raises -- except for a sample
-        that is merely too long, which is a property of the data and not a defect to stop for.
+        A row that fails to encode goes back as an empty result; ``strict`` re-raises -- except for
+        a sample that is merely too long, which is a property of the data, not a defect.
         """
         from swift.dev.template import MaxLengthError
 

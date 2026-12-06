@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Training-side bindings: the real forward_backward / step / publish / save.
-
-Contract highlights (see the plan's training and publish sections):
-
-- ``train_step`` runs real ``forward_backward`` per micro batch, the GA
-  boundary, ``clip_grad_and_step``; ``optimizer_steps`` counts only real
-  optimizer completions. Partial mutation errors keep their completed marks --
-  no transparent rollback is promised.
-- ``weight_sync`` pushes the trained weights into every wired sampler inside
-  its own invoke, through a resident CheckpointEngineManager per
-  (model, sampler) pair -- the disaggregated shape's sync point (native
-  bucketed device-to-device transfer over the ray channel).
-- ``weight_average`` copies or EMA-blends between two explicit models through
-  the native transfer surface; the target's role is never hardcoded.
-"""
 from __future__ import annotations
 
 import json
@@ -28,15 +13,8 @@ from ..registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
 
 logger = logging.getLogger(__name__)
 
-#: One serialisation gate per model actor (keyed by the resident proxy's id).
-#: The checkpoint engine's ACTIVE channel is actor-wide mutable state: the
-#: activate call selects it and the data calls (prepare/init/send/receive)
-#: consume the selection. Two manager flows driving one actor concurrently
-#: (a canvas wave runs weight_average and weight_sync together when the graph
-#: declares them independent) interleave an activation inside the other
-#: channel's flow: the send runs on the WRONG engine and the receiver waits
-#: forever on a socket nobody publishes to. The recipe driver is sequential
-#: and never exposes this; the wave is parallel, so the flows gate here.
+#: One serialisation gate per model actor: the checkpoint engine's ACTIVE channel is actor-wide
+#: mutable state, so concurrent manager flows on one actor must not interleave activations.
 _channel_gates: Dict[int, threading.Lock] = {}
 
 
@@ -77,16 +55,9 @@ def _float_value(raw: Any, default: float) -> float:
 def _cadence_gate(stage: Any, inputs: Dict[str, Any]) -> bool:
     """Whether a cadence-gated stage (weight_sync / checkpoint) fires this circle.
 
-    ``cadence`` is declared in optimizer STEPS, so the stage accumulates the
-    ``optimizer_steps`` of each wired ``step`` receipt and fires only when the
-    cumulative count crosses a new multiple of cadence: a 9-step loop with
-    cadence=3 publishes / saves at steps 3, 6 and 9, not every circle. A
-    cadence of 1 (the default) always fires, which keeps a graph that never set
-    the knob -- and the GRPO circle's every-round weight push -- unchanged.
-
-    cadence>1 with no step receipt wired fails loudly: the gate would have no
-    step count to divide, and silently firing every circle is exactly the
-    dead-parameter behaviour the cadence knob must not have.
+    ``cadence`` is in optimizer STEPS: the stage accumulates ``optimizer_steps`` from each wired
+    ``step`` receipt and fires when the cumulative count crosses a new multiple of cadence.
+    cadence>1 with no step receipt wired fails loudly.
     """
     cadence = _int_value(stage.params.get('cadence'), 1)
     if cadence <= 1:
@@ -136,11 +107,9 @@ def _micro_slices(value: Any, bounds: List[tuple]) -> List[Any]:
 def _loss_lane(slot: str, value: Any, node_id: str) -> Any:
     """One MODEL_OUTPUT lane's bare row sequence under the lane's slot name.
 
-    A lane is a forward's whole output (a :class:`LaneRef`: the handle plus the declared channel
-    names). The slot names the channel when it matches (``ref_logps`` reads the ``logps``
-    channel); otherwise the forward must have produced exactly one channel -- its rows become the
-    loss kwarg (the loss's pad-and-align iterates SAMPLES; a dict would iterate the dict's KEYS).
-    Nothing is resolved here: the selected handle reaches the loss on the model's worker."""
+    The slot names the channel when it matches; otherwise the forward must have produced exactly
+    one channel. Nothing is resolved here: the selected handle reaches the loss on the model's worker.
+    """
     if isinstance(value, LaneRef):
         if slot in value.channels:
             return value.get(slot)
@@ -172,19 +141,13 @@ def _teacher_lane(value: Any, node_id: str) -> tuple:
 class TrainStepStage(StageComponent):
     """train_step: real forward_backward + optimizer step.
 
-    The objective arrives WIRED on the loss port (a loss node's resident
-    object); the optimizer and the encoding rule are PARAMS on this node.
-    The loss instance is registered ONCE per node on the model's own loss
-    registry under ``train:<node_id>`` (the same registry any model_forward
-    probe uses with its own key), and the optimizer is configured ONCE on
-    the wired model with the total horizon. The training targets lift off
-    the trajectories themselves (the model's own rollout-feature lift); the
-    wired reference / teacher forwards and the explicit ``lanes`` slots are
-    the only supplementary loss kwargs, handed on as handles (never resolved
-    in the session). The input is encoded features / trajectories -- an
-    ``encode`` node's output; raw rows are refused. The ``model`` output carries
-    the trained model reference forward (an identity downstream effects
-    consume instead of an actor fan-out)."""
+    The objective arrives wired on the loss port; optimizer and encoding rule are params here.
+    The loss registers once under ``train:<node_id>``; the optimizer is configured once with the
+    total horizon. Reference / teacher forwards and explicit ``lanes`` slots are the only
+    supplementary loss kwargs, handed on as handles (never resolved in the session). Input must
+    be encoded features / trajectories; raw rows are refused. The ``model`` output carries the
+    trained model reference forward.
+    """
 
     type = 'train_step'
 
@@ -213,12 +176,11 @@ class TrainStepStage(StageComponent):
         self._optimizer_built = True
 
     def _register_metrics(self, model: Any) -> None:
-        """The ``metrics`` param, registered ONCE next to the loss (the recipes' ``configure_*_metric``).
+        """The ``metrics`` param, registered ONCE next to the loss.
 
-        A name resolves inside ``twinkle.metric`` by class name (``construct_class`` on the worker);
-        the dev-only metric classes (``DecisionScoringMetric``) resolve from ``swift.dev.metric`` and
-        are passed as the class object -- by name they would not exist worker-side. The remote
-        (served-model) handle installs by name only, so a dev metric there fails loudly by name.
+        Names resolve in ``twinkle.metric``; dev-only metric classes resolve from ``swift.dev.metric``
+        and are passed as class objects (by name they would not exist worker-side). A remote handle
+        installs by name only, so a dev metric there fails loudly.
         """
         names = [str(name) for name in (self.params.get('metrics') or [])]
         if not names or getattr(self, '_metrics_registered', False):
@@ -231,9 +193,8 @@ class TrainStepStage(StageComponent):
                 raise ComponentError(
                     f'{self.node_id}: unknown metric {name!r}; expected a twinkle.metric or '
                     'swift.dev.metric class name')
-            # Metrics that report at the sampling temperature (the recipes' ``configure_rl_metrics``)
-            # read the SAME value the forward logps are taken at; a metric without that parameter
-            # (loss / accuracy / decision scoring) is constructed plainly.
+            # Metrics taking a temperature read the SAME value the forward logps are taken at;
+            # a metric without that parameter is constructed plainly.
             kwargs = {}
             if _takes_temperature(cls):
                 kwargs['temperature'] = float(self.params.get('temperature') or 1.0)
@@ -267,17 +228,8 @@ class TrainStepStage(StageComponent):
         loss = inputs.get('loss')
         if loss is None:
             raise ComponentError(f'{self.node_id}: train_step needs a wired loss (a loss node)')
-        # The training rows ride the wired batch PORT when the frame source
-        # delivers a grouped object (the challenger's ChallengeBatch: its
-        # port projection is the flattened lane) or projects its last batch
-        # (the streaming driver); the positional batch is the loader shape,
-        # whose port value is the resident DataLoader object itself. A LIST
-        # port value wins -- including a stash-delivered list of per-row
-        # handles, dereferenced member by member HERE: the rows (text, token
-        # ids, per-token targets) are the recipes' own driver-side load, and
-        # the micro-batch plan needs their count. Forward payloads (logps /
-        # logits) are NOT rows: they ride the reference / teacher / lanes
-        # ports as handles and are resolved on the model's worker.
+        # A LIST port value wins over the positional batch; its per-row handles are dereferenced
+        # HERE (the micro-batch plan needs the row count). Forward payloads ride lanes as handles.
         port_batch = inputs.get('batch')
         data = batch if port_batch is None else deref(port_batch)
         features = self._features(data)
@@ -285,10 +237,8 @@ class TrainStepStage(StageComponent):
             features = [features]
         if not features:
             raise ComponentError(f'{self.node_id}: the encoded batch is empty')
-        # The supplementary loss kwargs: the standard training targets (advantages /
-        # returns / old_logps / ...) ride the trajectories and lift in the model's
-        # forward -- only the reference / teacher forwards and the EXPLICIT lane
-        # slots (custom-formula losses) become kwargs here.
+        # Standard training targets ride the trajectories and lift in the model's forward; only
+        # reference / teacher forwards and explicit lane slots become loss kwargs here.
         loss_kwargs: Dict[str, Any] = {}
         for slot, value in (inputs.get('lanes') or []):
             if value is not None:
@@ -310,11 +260,8 @@ class TrainStepStage(StageComponent):
                 raise ComponentError(f'{self.node_id}: model exposes no set_loss()')
             from swift.dev.builder.remote import RemoteLossSpec, RemoteModel
             if isinstance(model, RemoteModel):
-                # A served model installs the loss by NAME + scalar kwargs (a remote loss node's
-                # resident IS that spec); the keyed registration rides the kwargs the
-                # server-side set_loss pops, and the keyed LossMetric rides its NAME the same
-                # way -- everything the canvas registers here crosses HTTP as strings and
-                # scalars.
+                # A served model installs the loss by NAME + scalar kwargs; everything registered
+                # here crosses HTTP as strings and scalars.
                 if not isinstance(loss, RemoteLossSpec):
                     raise ComponentError(
                         f'{self.node_id}: a remote train_step needs a remote-compatible loss '
@@ -324,12 +271,8 @@ class TrainStepStage(StageComponent):
                 model.add_metric('LossMetric', is_training=True, loss_key=loss_key)
             else:
                 set_loss(loss, loss_key=loss_key)
-                # A keyed loss DISABLES the model's default LossMetric (the metric
-                # dispatcher only accumulates a metric whose key matches the
-                # forward's), so one keyed LossMetric rides the same registration:
-                # without it calculate_metric reports nothing and the loss stays
-                # invisible in the node's preview. The same keyed-metric pattern
-                # ``configure_rl_metrics`` applies for the algorithm metrics.
+                # A keyed loss disables the model's default LossMetric, so a keyed LossMetric rides
+                # the same registration; without it calculate_metric reports nothing.
                 from twinkle.metric import LossMetric
                 model.add_metric(LossMetric, is_training=True, loss_key=loss_key)
             self._loss_registered = True
@@ -337,11 +280,8 @@ class TrainStepStage(StageComponent):
         self._configure_optimizer(model)
         from swift.dev.recipe.utils import backend_owns_gradient_accumulation, is_grad_sync_boundary
         from twinkle.processor.tasks import get_task_spec
-        # The forward task follows the model's task_type (the recipes' ``forward_task =
-        # template.task_type``): a seq_cls / embedding / reranker / decision head runs its own
-        # readout, not the causal_lm logits. A value loss still forces the value task (the PPO
-        # critic flag). Tasks the registry marks ``micro_batchable=False`` (embedding, decision)
-        # submit the whole batch as one forward: sample-level splitting desynchronises a readout.
+        # The forward task follows the model's task_type; a value loss forces the value task.
+        # Tasks marked micro_batchable=False submit the whole batch as one forward.
         model_kv = dict(self.params.get('model_config') or {})
         task_type = str(model_kv.get('task_type') or 'causal_lm')
         if bool(getattr(loss, 'require_values', False)):
@@ -361,10 +301,8 @@ class TrainStepStage(StageComponent):
             task_kwargs['temperature'] = temperature
         optimizer_steps = 0
         if backend_owns_gradient_accumulation(model):
-            # Megatron internalises the micro-batch schedule: the feature LIST
-            # is the micro-batch plan (GA = its length), so one call is one
-            # optimizer step; loss kwargs are sliced worker-side by the loss's
-            # own micro_batch_kwargs.
+            # Megatron internalises the micro-batch schedule: the feature LIST is the plan (GA = its
+            # length), one call is one optimizer step; loss kwargs are sliced worker-side.
             model.forward_backward(inputs=features, loss_key=loss_key,
                                     micro_batch_size=micro or None,
                                     **task_kwargs,
@@ -378,8 +316,7 @@ class TrainStepStage(StageComponent):
                 mini_kwargs = {key: part[index] for key, part in pieces.items()}
                 self._micro_step = getattr(self, '_micro_step', 0) + 1
                 # not sync: a worker-side failure surfaces at the next call on the model handle
-                # (twinkle's unread-result check) -- a step never silently no-ops behind an
-                # unread handle.
+                # (twinkle's unread-result check).
                 model.forward_backward(inputs=features[start:stop], loss_key=loss_key,
                                         gradient_accumulation_steps=ga,
                                         **task_kwargs,
@@ -394,18 +331,12 @@ class TrainStepStage(StageComponent):
             try:
                 metric_row = metric(True)
             except Exception as exc:  # noqa
-                # A metric read-back failure must not fail the finished step,
-                # but it must stay visible: a silent None here reads as "the
-                # training produced no loss" in the node's preview.
+                # A metric read-back failure must not fail the finished step, but it must stay
+                # visible in the log.
                 logger.warning('%s: calculate_metric failed: %r', self.node_id, exc)
                 metric_row = None
-        # The curve lives on the component instance: the receipt is replaced
-        # every round, the history must survive it. The x axis is CUMULATIVE
-        # optimizer steps (a GA-wrapped round counts its real steps); every
-        # scalar calculate_metric reports rides the same lane, so algorithm
-        # metrics plot next to the loss without a second channel. The native
-        # metrics return numbers as STRINGS ('%.5f' formatting) -- coerce, the
-        # curve needs values the SVG axis can scale.
+        # The curve lives on the component (receipts are replaced every round); the x axis is
+        # cumulative optimizer steps. Native metrics return numbers as STRINGS -- coerce them.
         def _numeric(value: Any) -> Any:
             if isinstance(value, bool):
                 return None
@@ -442,15 +373,9 @@ class TrainStepStage(StageComponent):
 class WeightSyncStage(StageComponent):
     """Push the trained weights into every wired sampler, for real.
 
-    The session is disaggregated: every sampler owns its own DeviceGroup, so
-    the push runs inside this stage's own invoke through the native
-    CheckpointEngineManager -- bucketed device-to-device transfer over the
-    ray channel, the same surface the disaggregated recipes use. The
-    streaming driver's publish window is the on-the-fly sync path and rides
-    the driver itself; deferring to it from here would require a
-    model-attached driver handle this graph never wires. Each (model,
-    sampler) pair keeps one resident manager: its channel state
-    (base_sync_done) must survive across pushes.
+    The push runs inside this invoke through a resident CheckpointEngineManager per
+    (model, sampler) pair -- bucketed device-to-device transfer over the ray channel.
+    The manager's channel state (base_sync_done) must survive across pushes.
     """
 
     type = 'weight_sync'
@@ -474,15 +399,9 @@ class WeightSyncStage(StageComponent):
     def _manager_for(self, model: Any, target: Any) -> Any:
         """One resident sync engine per (model, sampler) pair, in every mode.
 
-        mode='remote': the pair is (client handle, served sampler) with no local ranks to
-        carry a device-to-device channel, so the sync is the server's own store hand-off
-        (``RemoteWeightSync``: save a sampler-serving checkpoint, stamp the returned
-        ``twinkle://`` URI onto the client sampler) -- the same face the recipes drive their
-        remote engines with, so this stage's call sites are mode-blind.
-
-        ``sync_config`` names the engine constructor's own fields (sync_backend,
-        rpc_timeout, ...), read when the engine is built; an unknown name is
-        refused there. A remote pair has no local engine to configure.
+        Under mode='remote' the sync is the server's own store hand-off (``RemoteWeightSync``).
+        ``sync_config`` names the engine constructor's own fields; unknown names are refused,
+        and a remote pair has no local engine to configure.
         """
         managers = getattr(self, '_managers', None)
         if managers is None:
@@ -511,11 +430,9 @@ class WeightSyncStage(StageComponent):
 class WeightAverageStage(StageComponent):
     """weight_average: copy or EMA-blend from one explicit model into another.
 
-    The target's role is never hardcoded (reference, teacher, value...); the
-    transfer rides the native surfaces: copy goes through the torch
-    state_dict pair, EMA through a resident CheckpointEngineManager over the
-    (policy, reference) pair -- the same channel the PPO recipe builds, its
-    bucketed transfer running device-to-device over the ray channel."""
+    The target's role is never hardcoded; copy goes through the torch state_dict pair, EMA
+    through a resident CheckpointEngineManager over the (policy, reference) pair.
+    """
 
     type = 'weight_average'
 
@@ -527,9 +444,8 @@ class WeightAverageStage(StageComponent):
         from swift.dev.builder.remote import RemoteModel
 
         if isinstance(source, RemoteModel) or isinstance(target, RemoteModel):
-            # The copy/EMA transfers read in-process state dicts and rank-local channels; a
-            # remote pair has neither (the CLI's validate refuses sync_ref_model under remote
-            # for the same gap). Fail loudly instead of degrading.
+            # Copy/EMA read in-process state dicts and rank-local channels; a remote pair has
+            # neither. Fail loudly instead of degrading.
             raise ComponentError(
                 f'{self.node_id}: weight_average needs in-process model pairs; a remote '
                 'served-model pair has no local state dict or transfer channel to blend. Run '
@@ -590,12 +506,9 @@ def _saved_base_model(path: str) -> Optional[str]:
 def _checkpoint_artifact(path: str, model: Any) -> Dict[str, Any]:
     """The saved checkpoint as an ARTIFACT value: its path, and the base an adapter in it folds into.
 
-    ``model_id`` is the origin the model loaded. The handle attribute cannot be the sole source:
-    the training models do set it in ``__init__`` (twinkle ``TransformersModel`` / ``MegatronModel``),
-    but under ray the driver-side handle never runs ``__init__``, so reading it there yields None
-    and every ckpt->merge chain refused with "the wired ARTIFACT records none" -- even though an
-    adapter checkpoint on disk names its own base (PEFT's ``base_model_name_or_path``). Fall back
-    to that record. Only adapters are merged, so only the adapter record is read.
+    ``model_id`` is the origin the model loaded; under ray the driver-side handle never runs
+    ``__init__`` so the attribute may be None -- fall back to the adapter checkpoint's own
+    ``base_model_name_or_path`` record.
     """
     artifact: Dict[str, Any] = {'path': path, 'format': 'native'}
     model_id = getattr(model, "model_id", None) or _saved_base_model(path)
@@ -621,20 +534,13 @@ class CheckpointStage(StageComponent):
         if not callable(save):
             raise ComponentError(f'{self.node_id}: model exposes no save surface')
         name = str(self.params.get('name') or CHECKPOINT_DEFAULT_NAME)
-        # profile='training' means the checkpoint must be resumable: carry the
-        # optimizer state. Default 'model' keeps the weights-only save (small,
-        # deploy-oriented) that profiles without training semantics expect.
+        # profile='training' means resumable: carry the optimizer state. Default 'model' keeps
+        # the weights-only save.
         save_optimizer = str(self.params.get('profile') or 'model') == 'training'
         from swift.dev.builder.remote import RemoteModel
         if isinstance(model, RemoteModel):
-            # mode='remote': the server owns the checkpoint store, so the save
-            # carries only the name (plus the optimizer flag above) -- the
-            # SaveRequest schema has no output_dir
-            # (a client-side dir would have to already exist on the server, the
-            # same refusal apply_remote_tuner's save_dir note makes). The
-            # response's twinkle:// URI and server-side dir ARE the artifact:
-            # os.path.exists cannot reach across HTTP, so the response itself
-            # is the only truth a remote save can report.
+            # mode='remote': the server owns the store; the save carries only name + optimizer flag
+            # (no output_dir). The response's twinkle:// URI / server dir ARE the artifact.
             response = save(name, save_optimizer=save_optimizer)
             twinkle_path = str(getattr(response, 'twinkle_path', '') or '')
             checkpoint_dir = str(getattr(response, 'checkpoint_dir', '') or '')
@@ -655,10 +561,8 @@ class CheckpointStage(StageComponent):
         path = str(path or os.path.join(output_dir, name))
         if not os.path.exists(path):
             raise ComponentError(f'{self.node_id}: save reported no artifact at {path}')
-        # Capability probe, not a mode branch (the recipe's DecisionCheckpointCallback): a model
-        # carrying a detached task head (the decision scoring head) must persist it beside the
-        # checkpoint or the saved / merged model cannot score. A model without the sidecar face
-        # has nothing to write and nothing happens here.
+        # Capability probe: a model carrying a detached task head must persist it beside the
+        # checkpoint or the saved / merged model cannot score.
         sidecar = getattr(model, 'save_scoring_head_sidecar', None)
         if callable(sidecar) and self.remote_target is None:
             # "No worker wrote it" (a headless model) is a normal answer, not a failure.

@@ -40,8 +40,7 @@ class DatasetConfig(Config):
     custom_dataset_info: List[str] = field(default_factory=list)
 
     # === Decision augmentation ===
-    # schema augmentation applied by every ScoringPreprocessor a
-    # loaded dataset carries, between parse_record and _build_row. All-zero/False (the default)
+    # Schema augmentation applied by every ScoringPreprocessor between parse_record and _build_row.
     decision_drop_instructions: float = 0.0
     decision_subsample_options: int = 0
     decision_state_as_text: float = 0.0
@@ -68,11 +67,10 @@ class DatasetConfig(Config):
     data_sharding: bool = False  # megatron only
     dataloader_num_workers: Optional[int] = None
     dataloader_pin_memory: bool = True
-    # Default True: respawning workers on every eval cold-starts the dataset (map/collate recompute), which
-    # dominated eval wall time. Legacy uses the same default (#10036).
+    # Default True: respawning workers on every eval cold-starts the dataset (map/collate recompute).
     dataloader_persistent_workers: bool = True
-    # Worker start method; None keeps the platform default and lets packing pick spawn when fork would
-    # dead-lock (CUDA/dist already initialized, #9979).
+    # Worker start method; None keeps the platform default and lets packing pick spawn when fork
+    # would dead-lock (CUDA/dist already initialized).
     dataloader_multiprocessing_context: Optional[str] = None
     dataloader_prefetch_factor: Optional[int] = None
     # Discard a final short batch: a step assuming a fixed batch size otherwise sees a different shape.

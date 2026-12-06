@@ -1,11 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H10(a) / C02 re-run at the H head: unsupported combinations refused at config time (CPU).
-
-Every row rides the REAL CLI parser + process_and_validate_configs (resolve_model=False,
-create_output_dir=False, no hub, no GPU). The three C02 combinations must each refuse naming BOTH
-knobs and giving the remedy; the registered findings F1/F2/F3 and this round's P2/P8 gates are
-re-checked against the live tree. FSDP x CP acceptance and liger x trainable_tokens acceptance are
-pinned as the user rulings (N1-N3 debt / ADJUDICATION §Z.1), NOT as defects.
+"""Unsupported combinations refused at config time (CPU), riding the REAL CLI parser +
+process_and_validate_configs (resolve_model=False, create_output_dir=False, no hub, no GPU).
+Each refusal must name BOTH knobs and give the remedy; FSDP x CP and liger x trainable_tokens
+acceptance are pinned as user rulings, NOT defects.
 """
 import dataclasses
 import os
@@ -33,7 +30,7 @@ def _rl(extra):
                                  resolve_model=False, create_output_dir=False)
 
 
-# ── C02's three combinations: explicit refusal, both knobs named, remedy given ──
+# ── explicit refusals: both knobs named, remedy given ──
 
 def test_trainable_tokens_x_megatron_refused_at_parse():
     with pytest.raises(NotImplementedError) as ei:
@@ -58,25 +55,25 @@ def test_trainable_tokens_x_fresh_head_refused(task, extra):
 # ── registered findings re-checked against the live tree ──
 
 def test_f2_parallel_spec_cp_refused_on_transformers():
-    # F2 (parallel_spec cp bypassing the backend gate) is CLOSED: _context_parallel_size reads the spec.
+    # _context_parallel_size reads the spec, so parallel_spec cp cannot bypass the backend gate.
     with pytest.raises(ValueError, match=r"parallel_spec='dp1cp2' implies context_parallel_size=2"):
         _sft(['--parallel_spec', 'dp1cp2'])
 
 
 def test_f1_sampling_replay_x_cp_refused_at_config_time():
-    # F1's concrete repro now refuses before a cluster is up (megatron isolates the algorithm gate).
+    # The refusal fires before a cluster is up (megatron isolates the algorithm gate).
     with pytest.raises(ValueError, match='enable_sampling_replay does not support context parallelism'):
         _rl(['--backend', 'megatron', '--context_parallel_size', '2', '--rlhf_type', 'grpo',
              '--orm', 'accuracy', '--enable_sampling_replay', 'true', '--beta', '0'])
 
 
 def test_f3_liger_x_trainable_tokens_accepted_by_ruling():
-    # ADJUDICATION §Z.1: liger x trainable_tokens runs at runtime (C07) -> non-defect, no gate added.
+    # By user ruling, liger x trainable_tokens runs at runtime -> non-defect, no gate added.
     _sft(['--use_liger_kernel', 'true', '--tuner', 'trainable_tokens', '--trainable_token_indices', '1', '2'])
 
 
 def test_n1_megatron_fsdp_x_cp_accepted_by_ruling():
-    # The FSDP x CP refusal was DELETED by user ruling (N1-N3 debt); acceptance must stay.
+    # The FSDP x CP refusal was deleted by user ruling; acceptance must stay.
     _sft(['--backend', 'megatron', '--use_megatron_fsdp', 'true', '--context_parallel_size', '2'])
 
 
@@ -86,7 +83,7 @@ def test_megatron_cp_x_grpo_and_dpo_accepted():
     _rl(['--backend', 'megatron', '--context_parallel_size', '2', '--rlhf_type', 'dpo'])
 
 
-# ── this round's P2 / P8 gates, reachable from the real CLI ──
+# ── remote reward gates, reachable from the real CLI ──
 
 @pytest.mark.parametrize('channel', ['orm', 'prm'])
 def test_p2_remote_auxiliary_parallel_spec_refused(channel):

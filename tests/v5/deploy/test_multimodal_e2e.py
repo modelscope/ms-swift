@@ -1,27 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end multimodal (vision-language) coverage for ``swift deploy``'s OpenAI surface.
-
-``Qwen3.5-4B`` is a unified vision-language checkpoint, so the same deployment that serves text also
-serves image-text. These tests drive it over HTTP through twinkle's gateway -- the exact path an OpenAI
-SDK client uses -- and assert the two things that prove an image really reached the model rather than
-being silently dropped:
-
-1. The request succeeds and returns the OpenAI ``chat.completion`` shape (a VL model handed an image
-   placeholder with no pixels raises on the token/patch mismatch, so a clean completion means the image
-   tensors reached ``generate``).
-2. The image measurably entered the prompt: ``usage.prompt_tokens`` for the image request exceeds the
-   *same* text prompt sent without the image, and ``/infer``'s ``prompt_token_ids`` for the image request
-   carries vision-marker token ids absent from the text-only prompt. Qwen VL collapses each image's
-   ``<vision_start><image_pad>...<vision_end>`` run to a single pad in the returned ids, so the delta is
-   the marker tokens rather than the expanded patch count -- but it is nonzero only if the image was
-   tokenized into the prompt, which is exactly what a dropped image would fail to do.
-
-Both the OpenAI-standard content-parts shape (``{"type": "image_url", "image_url": {"url": ...}}``) and
-twinkle's native shape (a string ``<image>`` placeholder plus a per-message ``images`` list) are covered,
-because both are valid ways a caller attaches an image to a chat message.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow``.
-"""
+"""The VL deployment must ingest images via both the OpenAI image_url shape and the native <image>
+shape: the image request's prompt_tokens / prompt_token_ids must exceed the identical text-only prompt."""
 import pytest
 
 from tests.v5.deploy.conftest import image_data_url
@@ -134,15 +113,8 @@ def test_image_chat_streams(server):
 
 
 def test_infer_with_image_carries_vision_tokens_and_serializable_feature(server):
-    """/infer on an image request proves ingestion at the token level and returns a JSON-safe feature.
-
-    The image request's ``prompt_token_ids`` must carry token ids the identical text-only prompt does not
-    (the vision markers the template injects for the image), which is the definitive proof the image was
-    tokenized into the prompt rather than dropped. A multimodal encode also leaves raw ``PIL.Image``
-    objects inside the trajectory's ``messages``; the sampler must strip what cannot cross the HTTP
-    boundary rather than fail response serialization, so a 200 with a populated ``new_input_feature`` is
-    the assertion that the media did not leak into JSON.
-    """
+    """/infer proves ingestion at the token level (vision-marker ids absent from the text prompt) and
+    must strip raw PIL media so new_input_feature stays JSON-safe."""
     text_record = _infer(server, [{'role': 'user', 'content': PROMPT_TEXT}])
     data_url = image_data_url(size=224, seed=5)
     image_record = _infer(server, _native_vision_messages(data_url))
