@@ -206,9 +206,12 @@ def test_explicit_freeze_knobs_survive_full_fold():
     tuner = configs["tuner_config"]
     assert tuner is not None and tuner.tuner == "full" and tuner.freeze_vit is False
     assert not has_adapter(tuner)  # still the full-parameter path
-    # An explicit value equal to the default is kept too (the user asked for it).
+    # 7a4c6f027 switched select_tuner to VALUE comparison (keeps_full_freeze: "the value is
+    # compared, not the explicit-field set") so a restored knob survives too. An explicit value
+    # EQUAL to the class default therefore folds to None -- harmless: the folded spelling gets
+    # the same defaults in apply_full_param_freeze. (The pre-fix explicit-field contract kept it.)
     configs = parse_sft_configs(_sft_argv("--tuner", "full", "--freeze_vit", "true"))
-    assert configs["tuner_config"] is not None
+    assert configs["tuner_config"] is None
 
 
 def test_megatron_full_keeps_explicit_freeze_knobs():
