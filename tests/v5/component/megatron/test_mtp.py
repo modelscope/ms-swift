@@ -188,22 +188,28 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
             mtp_decoder_input_detach=True,
         ))
     accepted = bridge_fields | megatron_fields
-    # ``mtp_freeze`` is deliberately NOT in this set: it is a twinkle switch (carry the heads, mute
-    # their loss) that MegatronModel pops from its kwargs before the bridge sees them. Every
-    # remaining knob must be a real config field, or the build dies with a TypeError on a GPU.
-    bridge_consumed = forwarded - {'mtp_freeze'}
-    assert 'mtp_freeze' not in accepted, (
-        'mtp_freeze became a config field; twinkle pops it, so the forwarded dict and this test would '
-        'both need revisiting')
+    # ``mtp_freeze`` IS a bridge ModelConfig field: twinkle reads the intent non-destructively (get,
+    # not pop) and forwards it, so the bridge freezes the heads at build time (single freeze owner).
+    # Every forwarded knob must be a real config field, or the build dies with a TypeError on a GPU.
+    bridge_consumed = forwarded
+    assert 'mtp_freeze' in accepted, (
+        'mtp_freeze must be a bridge ModelConfig field; twinkle forwards it so the bridge owns the '
+        'build-time freeze (gpt_model._freeze_mtp)')
     assert bridge_consumed <= accepted, f'not accepted by mcore-bridge ModelConfig: {bridge_consumed - accepted}'
     # The knobs mcore-bridge owns must be its own, not silently satisfied by an upstream namesake.
     assert {'mtp_decoder_input_detach', 'mtp_shared_weights', 'mtp_allow_random_init'} <= bridge_fields
 
 
 def _bridge_config_source():
+    # Locate the installed mcore_bridge package via find_spec rather than a fixed relative checkout
+    # layout (the sibling-directory assumption broke when the test ran from a different tree).
+    # find_spec does not execute the package __init__, so this stays a static check (no CUDA import).
+    import importlib.util
     from pathlib import Path
-    return (Path(__file__).resolve().parents[4] / 'mcore-bridge' / 'src' / 'mcore_bridge' / 'config'
-            / 'model_config.py')
+    spec = importlib.util.find_spec('mcore_bridge')
+    if spec is None or not spec.origin:
+        return None
+    return Path(spec.origin).resolve().parent / 'config' / 'model_config.py'
 
 
 def _megatron_transformer_config_source():

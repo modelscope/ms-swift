@@ -18,7 +18,7 @@ cases go red (the message names 'FunctionWorker'); the names-tuple case stays gr
 
 import pytest
 
-from swift.dev.config import InferConfig, ModelConfig, RewardConfig, TemplateConfig
+from swift.dev.config import DistributedConfig, InferConfig, ModelConfig, RewardConfig, TemplateConfig
 from swift.dev.recipe.infer.inferencer import Inferencer, _build_scorers, _resolve_channel
 from swift.dev.reward.scorer import ChannelPlan, RewardSpec
 from swift.dev.utils.scoring import build_reward_weights
@@ -48,7 +48,7 @@ def _build(monkeypatch, orm_items, prm_entries):
         template_config=TemplateConfig(),
         backend="no",
         engine_args=None,
-        distributed_config=None,
+        distributed_config=DistributedConfig(mode="local"),
         quantize_config=None,
     )
     inf = object.__new__(Inferencer)

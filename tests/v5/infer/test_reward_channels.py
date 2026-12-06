@@ -151,8 +151,8 @@ def test_scalar_reward_needs_ray(monkeypatch):
     """The guard ``math_prm_orm_ray.sh`` satisfies with ``--mode ray``: a scalar PRM keeps its own model
     resident on GPU, which only a ray DeviceGroup can place, so a non-ray run is rejected up front --
     before any dataset load, sampler build or model download."""
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
-                                  TemplateConfig)
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  RewardConfig, TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
 
     _patch_task_type(monkeypatch, 'seq_cls')
@@ -161,7 +161,7 @@ def test_scalar_reward_needs_ray(monkeypatch):
             ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(),
             InferConfig(num_return_sequences=1, output_format='all'), GenerationConfig(),
             reward_config=RewardConfig(prm=['Qwen/Qwen2.5-Math-PRM-7B']),
-            backend='transformers', distributed_config=None)
+            backend='transformers', distributed_config=DistributedConfig(mode='local'))
 
 
 # --- the full generative-judge chain, end to end, no GPU --------------------------------

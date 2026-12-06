@@ -39,8 +39,8 @@ import pytest
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 from twinkle.template.tools import HermesQwenParser
 
-from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, PluginConfig,
-                              RewardConfig, RolloutConfig, TemplateConfig)
+from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                              PluginConfig, RewardConfig, RolloutConfig, TemplateConfig)
 from swift.dev.utils.plugin import PluginRegistry
 from swift.dev.recipe.infer.run_infer import run_infer
 from tests.v5.infer.conftest import write_cache_file
@@ -144,6 +144,7 @@ def test_reward_and_dataset_plugins_drive_the_scoring_pipeline(example_plugins, 
         reward_config=RewardConfig(orm=['length_bonus', 'async_length_bonus']),  # one sync + one async rule
         plugin_config=PluginConfig(external_plugins=[str(CUSTOM_PLUGINS)]),
         backend='no',
+        distributed_config=DistributedConfig(mode='local'),
         split_dataset_ratio=0.0)  # run over the whole 3-row dataset, not its (empty) eval split
 
     # the dataset plugin supplied exactly its three synthetic prompts
@@ -317,7 +318,7 @@ def test_tool_plugin_runs_the_real_multiturn_loop(example_plugins, tokenizer_pro
                 sandbox_workspace_root=str(tmp_path / 'sandbox')),
             plugin_config=PluginConfig(external_plugins=[str(CUSTOM_PLUGINS)]),
             backend='transformers',
-            distributed_config=None,
+            distributed_config=DistributedConfig(mode='local'),
             split_dataset_ratio=0.0)
 
     assert len(results) == 1

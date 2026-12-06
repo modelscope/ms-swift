@@ -217,8 +217,8 @@ def test_router_replay_docs_point_at_live_flags():
     # (2) online-rl.mdx: the router-replay section precedes the other-workflows section and
     #     documents --vllm_engine_kwargs
     for rel, first, second in (
-            ('docs/v5/source_zh/alignment/online-rl.mdx', '## 🔁 路由回放', '## 🎯 其他在线训练流程'),
-            ('docs/v5/source_en/alignment/online-rl.mdx', '## Router replay', '## Other online workflows')):
+            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## 🔁 路由回放', '## 🎯 其他在线训练流程'),
+            ('docs/v5/source_en/algorithms/online-rl.mdx', '## Router replay', '## Other online workflows')):
         text = (REPO / rel).read_text(encoding='utf-8')
         assert _section_order_ok(text, first, second, '--vllm_engine_kwargs'), rel
     # (3) the referenced example exists
@@ -230,7 +230,7 @@ def test_router_replay_docs_point_at_live_flags():
         if isinstance(node, ast.AnnAssign) and getattr(node.target, 'id', None) == 'router_replay_mode':
             literal = [elt.value for elt in node.annotation.slice.elts]
     assert literal == ['disabled', 'R2', 'R3']
-    text = (REPO / 'docs/v5/source_zh/alignment/online-rl.mdx').read_text(encoding='utf-8')
+    text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
     section = text[text.find('## 🔁 路由回放'):text.find('## 🎯 其他在线训练流程')]
     rows = [line for line in section.splitlines() if line.strip().startswith('|')]
     first_col = [re.search(r'`(\w+)`', r.split('|')[1]).group(1) for r in rows[2:]]  # skip header + separator
@@ -241,7 +241,7 @@ def test_router_replay_docs_point_at_live_flags():
 
 
 def test_router_replay_reverse_swapped_sections_are_caught():
-    text = (REPO / 'docs/v5/source_zh/alignment/online-rl.mdx').read_text(encoding='utf-8')
+    text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
     i, j = text.find('## 🔁 路由回放'), text.find('## 🎯 其他在线训练流程')
     swapped = text[:i] + text[j:] + '\n' + text[i:j]
     assert not _section_order_ok(swapped, '## 🔁 路由回放', '## 🎯 其他在线训练流程', '--vllm_engine_kwargs')
@@ -275,13 +275,14 @@ def _teardown_structure(source):
     reclaim_idx = [i for i, n in enumerate(names) if n == 'reclaim']
     inner_ok = bool(reclaim_idx) and close_idx < reclaim_idx[-1] and names[-1] == 'reclaim'
     outer_ok = 'finalize_rl_resources' in [_call_name(s) for s in outer.finalbody]
-    # the statements right after the inner Try: on_train_end() first, save_final_checkpoint before
-    # the outer finally (a critic wait_async_saves may sit between them).
+    # the statements right after the inner Try: on_train_end() first, a final checkpoint save
+    # before the outer finally (a critic wait_async_saves may sit between them). The examples
+    # migrated the final save from save_final_checkpoint(...) to the checkpoint manager ckpts.final().
     body = outer.body
     idx = body.index(inner)
     following = [_call_name(s) for s in body[idx + 1:]]
     post_ok = bool(following) and following[0] == 'state.handler.on_train_end' \
-        and 'save_final_checkpoint' in following
+        and any(n in ('save_final_checkpoint', 'ckpts.final') for n in following)
     nonlocal_ok = True
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in ('sync', 'reclaim'):
@@ -342,8 +343,13 @@ def _exec_sync_reclaim(source, colocate):
         calls.append('reclaim_devices')
 
     stub = Resources()
+    # The examples' sync/reclaim closures reference their component locals by bare name
+    # (model/sampler/engine/rollout/...); the recording stubs below ignore the arguments, so
+    # benign objects let the closures run and record the call order under test.
+    components = {name: object() for name in
+                  ('model', 'sampler', 'engine', 'reference', 'reward', 'trainer', 'critic', 'teacher', 'rollout')}
     env = dict(publish_policy=publish_policy, reclaim_training_devices=reclaim_training_devices,
-               resources=stub, cluster=stub, rollout_config=object(), companions=())
+               resources=stub, cluster=stub, rollout_config=object(), companions=(), **components)
     import textwrap
     bodies = '\n'.join(textwrap.indent(textwrap.dedent(wanted[name]), '    ')
                        for name in ('mark_lent', 'sync', 'reclaim'))
