@@ -5,9 +5,10 @@
 # For seq=2048 LoRA, activation_checkpointing off measures 56.1 GiB / 0.96 s/it against
 # 21.2 GiB / 1.32 s/it with it on.
 #
-# The PLE table (~20B, ~38 GiB in bf16) is offloaded to host memory and frozen by default,
-# for LoRA and full fine-tuning alike, so it does not occupy VRAM (76 GiB measured on one GPU).
-# Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to keep it on the accelerator instead.
+# Under LoRA the PLE table (~20B, ~38 GiB in bf16) is offloaded to host memory and frozen by
+# default, so it does not occupy VRAM (76 GiB measured on one GPU). Full fine-tuning keeps it
+# on the accelerator and shards it like any other weight. Set
+# NGRAM_EMBEDDING_CPU_OFFLOAD=0 to keep even LoRA on the accelerator.
 
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \

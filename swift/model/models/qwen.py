@@ -1807,14 +1807,14 @@ class _HostEmbeddingProxy(nn.Module):
     def weight(self):
         return self._host_embedding.weight
 
-    def _staging_buffer(self, n: int):
+    def _staging_buffer(self, n: int, use_event: bool):
         table = self._host_embedding.weight
         buffer, event = self._staging or (None, None)
         if buffer is None or buffer.shape[0] < n:
             if event is not None:
                 event.synchronize()  # an in-flight copy may still be reading the old buffer
             buffer = torch.empty(n, table.shape[-1], dtype=table.dtype, pin_memory=torch.cuda.is_available())
-            event = torch.cuda.Event() if buffer.is_pinned() else None
+            event = torch.cuda.Event() if use_event and buffer.is_pinned() else None
             object.__setattr__(self, '_staging', (buffer, event))
         return buffer[:n], event
 
@@ -1823,7 +1823,8 @@ class _HostEmbeddingProxy(nn.Module):
         if table.device.type != 'cpu':
             return self._host_embedding(input_ids.to(table.device)).to(input_ids.device)
         ids = input_ids.detach().to('cpu', copy=False)
-        buffer, event = self._staging_buffer(ids.numel())
+        # `torch.cuda.Event` only orders streams on CUDA devices.
+        buffer, event = self._staging_buffer(ids.numel(), use_event=input_ids.device.type == 'cuda')
         if event is not None:
             event.synchronize()  # the previous asynchronous copy must land before refilling
         torch.index_select(table, 0, ids.reshape(-1).long(), out=buffer)
@@ -1831,6 +1832,12 @@ class _HostEmbeddingProxy(nn.Module):
         if event is not None:
             event.record()
         return rows.view(*input_ids.shape, table.shape[-1])
+
+    def _save_to_state_dict(self, destination, prefix, keep_vars):
+        super()._save_to_state_dict(destination, prefix, keep_vars)
+        # The table is not a registered Parameter, so save/export paths would silently drop it.
+        weight = self._host_embedding.weight
+        destination[prefix + 'weight'] = weight if keep_vars else weight.detach()
 
     def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys,
                               error_msgs):
@@ -1898,15 +1905,23 @@ def _qwen4_exp_single_ngram_module(model: PreTrainedModel):
 
 
 def _check_qwen4_exp_ple_ngram_cache(cache_path: str, fingerprint: str, expected_weight: torch.Tensor) -> None:
-    """Validate from the safetensors header alone; the 38 GiB payload is not read."""
+    """Validate from the safetensors header alone; the payload is not read."""
     from safetensors import safe_open
 
     with safe_open(cache_path, framework='pt', device='cpu') as f:
         if (f.metadata() or {}).get('source_fingerprint') != fingerprint:
             raise ValueError('Qwen4Exp PLE cache does not match the source checkpoint.')
-        shape = tuple(f.get_slice('weight').get_shape())
-    if shape != tuple(expected_weight.shape):
-        raise ValueError('Qwen4Exp PLE cache shape does not match the model.')
+        weight_slice = f.get_slice('weight')
+        shape = tuple(weight_slice.get_shape())
+        dtype = weight_slice.get_dtype()
+    expected_dtype = {
+        torch.bfloat16: 'BF16',
+        torch.float16: 'F16',
+        torch.float32: 'F32',
+        torch.float64: 'F64',
+    }.get(expected_weight.dtype)
+    if shape != tuple(expected_weight.shape) or (expected_dtype is not None and dtype != expected_dtype):
+        raise ValueError('Qwen4Exp PLE cache shape or dtype does not match the model.')
 
 
 def _export_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, cache_path: str, model_dir: str) -> None:
@@ -1967,8 +1982,6 @@ def _sync_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, model_dir: str) -> N
     _check_qwen4_exp_ple_ngram_cache(cache_path, fingerprint, module.weight)
     with safe_open(cache_path, framework='pt', device='cpu') as f:
         weight = f.get_tensor('weight')
-    if weight.dtype != module.weight.dtype:
-        raise ValueError('Qwen4Exp PLE cache dtype does not match the model.')
     module.weight = nn.Parameter(weight, requires_grad=module.weight.requires_grad)
     logger.info(f'Loaded Qwen4Exp PLE n-gram embedding from cache: {cache_path}')
 
@@ -2016,23 +2029,25 @@ def _build_qwen4_exp_ple_offload_device_map(model: nn.Module, target_device: str
 def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
     """Move PLE tables to host memory so no sharder splits or all-gathers them.
 
-    `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy `PLE_CPU_OFFLOAD`) is on unless set to 0/false;
-    a table kept on host cannot receive gradients, so it is frozen first.
+    `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy `PLE_CPU_OFFLOAD`) overrides the default:
+      * unset   -- offload only tables that need no gradient (LoRA); full FT keeps them.
+      * 1/true  -- always offload; a trainable table is frozen first.
+      * 0/false -- never offload, keeping the table on the accelerator.
     """
     forced = _parse_qwen4_exp_ple_cpu_offload()
 
     pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
-        if forced is False:
+        weight = ngram_mod.weight
+        offload = forced if forced is not None else not weight.requires_grad
+        if not offload:
             kept += 1
             continue
-        weight = ngram_mod.weight
         if weight.device.type == 'meta':
-            # Dummy / structure-only model (`return_dummy_model`): nothing to move.
+            # A structure-only (dummy) model has no storage to move.
             continue
         if weight.dim() != 2:
-            # Already flattened by a partitioner (e.g. DeepSpeed zero.Init); the module
-            # can no longer serve lookups and must be left alone.
+            # Already flattened by a partitioner (e.g. DeepSpeed zero.Init).
             logger.warning('Skipping PLE host offload: the n-gram table was flattened by the partitioner.')
             continue
         if weight.requires_grad:
@@ -2180,13 +2195,11 @@ class Qwen4ExpLoader(Qwen3VLLoader):
             model = Qwen2VLLoader.get_model(self, model_dir, config, processor, model_kwargs)
             _patch_qwen4_exp_ple_input_ids(model)
             if ple_device_map is not None:
-                # Without accelerate's hooks this is an ordinary single-device / DDP model, and
-                # the host proxy below serves the CPU-resident table.
+                # Dropping `hf_device_map` is load-bearing for full fine-tuning: Trainer then runs
+                # `model.to(device)` and moves the table back to the accelerator.
                 remove_hook_from_module(model, recurse=True)
                 if hasattr(model, 'hf_device_map'):
                     delattr(model, 'hf_device_map')
-                _sync_qwen4_exp_ple_ngram_cache(model, model_dir)
-                _pin_qwen4_exp_ple_ngram_on_host(model)
                 logger.info(f'Loaded the Qwen4 PLE n-gram table on CPU and the rest on {dev_map}.')
             return model
         from ..fsdp import apply_patch as apply_fsdp_patch

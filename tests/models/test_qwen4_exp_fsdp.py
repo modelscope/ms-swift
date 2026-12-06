@@ -20,7 +20,7 @@ def test_host_embedding_stays_on_cpu():
     assert proxy.weight.device.type == 'cpu'
     assert proxy.weight.dtype == torch.float32
     assert not list(proxy.parameters())
-    assert not proxy.state_dict()
+    assert 'weight' in proxy.state_dict()  # save/export paths must keep the table
 
 
 def _toy_model(frozen: bool):
@@ -66,10 +66,11 @@ def test_build_ple_offload_device_map_is_exclusive_and_complete():
 @pytest.mark.parametrize(
     'env,frozen,is_proxy,requires_grad',
     [
-        (None, False, True, False),  # default: offload even a trainable table, freezing it
-        (None, True, True, False),
-        ('0', False, False, True),  # explicit opt-out keeps it trainable
+        (None, False, False, True),  # unset: a trainable table (full FT) stays trainable
+        (None, True, True, False),  # unset: a frozen table (LoRA) is offloaded
+        ('0', False, False, True),  # explicit opt-out keeps it on the accelerator
         ('0', True, False, False),
+        ('1', False, True, False),  # explicit offload freezes a trainable table
         ('1', True, True, False),
     ])
 def test_pin_ple_semantics(monkeypatch, env, frozen, is_proxy, requires_grad):
@@ -87,7 +88,7 @@ def test_pin_ple_semantics(monkeypatch, env, frozen, is_proxy, requires_grad):
     torch.testing.assert_close(actual(ids), expected)
     assert isinstance(actual, _HostEmbeddingProxy) is is_proxy
     assert actual.weight.requires_grad is requires_grad
-    assert any('ngram_embedding' in key for key in model.state_dict()) is (not is_proxy)
+    assert any('ngram_embedding' in key for key in model.state_dict())
     if requires_grad:
         actual(ids).sum().backward()
         assert actual.weight.grad is not None
@@ -113,6 +114,18 @@ def test_proxy_matches_embedding_across_sequence_lengths():
     for n in (129, 17, 300):
         ids = torch.randint(0, 64, (2, n), device='cuda')
         torch.testing.assert_close(proxy(ids), embedding(ids.cpu()).cuda())
+
+
+def test_cache_check_rejects_wrong_dtype(tmp_path):
+    """A cache written under another dtype must fail validation so it is rebuilt."""
+    from safetensors.torch import save_file
+    from swift.model.models.qwen import _check_qwen4_exp_ple_ngram_cache
+
+    path = str(tmp_path / 'ple.safetensors')
+    save_file({'weight': torch.zeros(4, 2, dtype=torch.float32)}, path, metadata={'source_fingerprint': 'x'})
+    with pytest.raises(ValueError, match='shape or dtype'):
+        _check_qwen4_exp_ple_ngram_cache(path, 'x', torch.zeros(4, 2, dtype=torch.bfloat16))
+    _check_qwen4_exp_ple_ngram_cache(path, 'x', torch.zeros(4, 2, dtype=torch.float32))
 
 
 def test_sync_cache_skips_when_offload_disabled(monkeypatch, tmp_path):
@@ -146,7 +159,7 @@ def test_full_checkpoint_restores_host_table(tmp_path, checkpointing):
         model = checkpoint_wrapper(model)
     gathered = model.state_dict()
     state = _restore_qwen4_exp_ple_state_dict(model, gathered)
-    assert '0.weight' not in gathered
+    assert '0.weight' in gathered  # the proxy contributes its table to state_dict
     assert state['0.weight'].data_ptr() == model[0].weight.data_ptr()
     assert state['0.weight'].device.type == 'cpu'
     model.model_meta = SimpleNamespace(model_type='qwen4_exp')
