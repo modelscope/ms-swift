@@ -201,11 +201,6 @@ def test_v4_readme_reverse_removed_section_is_caught():
 
 # --- R-17: router replay docs point at live flags ----------------------------------------------
 
-def _section_order_ok(text, first_heading, second_heading, needle):
-    i, j = text.find(first_heading), text.find(second_heading)
-    return 0 <= i < j and needle in text[i:j]
-
-
 def test_router_replay_docs_point_at_live_flags():
     # (1) the two v4 router_replay.md carry no runnable swift/megatron CLI and point at online-rl.mdx
     for rel in ('docs/v4/source/Instruction/GRPO/AdvancedResearch/router_replay.md',
@@ -214,27 +209,29 @@ def test_router_replay_docs_point_at_live_flags():
         for block in _md_shell_blocks(text):
             assert not re.search(r'(^|\s)(swift|megatron)\s+\w', block), rel
         assert 'online-rl.mdx' in text, rel
-    # (2) online-rl.mdx: the router-replay section precedes the other-workflows section and
-    #     documents --vllm_engine_kwargs
+    # (2) online-rl.mdx carries the router-replay concept section ahead of the training-curves
+    #     section. The runnable flags live in the example script + cli.mdx, not this conceptual page.
     for rel, first, second in (
-            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## 🔁 路由回放', '## 🎯 其他在线训练流程'),
-            ('docs/v5/source_en/algorithms/online-rl.mdx', '## Router replay', '## Other online workflows')):
+            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## 🔁 MoE 路由回放', '## 📈 训练曲线'),
+            ('docs/v5/source_en/algorithms/online-rl.mdx', '## 🔁 MoE routing replay', '## 📈 Training curves')):
         text = (REPO / rel).read_text(encoding='utf-8')
-        assert _section_order_ok(text, first, second, '--vllm_engine_kwargs'), rel
-    # (3) the referenced example exists
-    assert (REPO / 'examples/v5/rl/grpo/router_replay/router_replay.sh').is_file()
-    # (4) the doc table's first column == the config Literal's values
+        i, j = text.find(first), text.find(second)
+        assert 0 <= i < j, rel
+    # (3) the referenced example exists and documents the live runnable flags (R2/R3 + the vLLM
+    #     routing-export switch), which is where the docs now carry them.
+    example = (REPO / 'examples/v5/rl/grpo/router_replay/router_replay.sh').read_text(encoding='utf-8')
+    assert '--router_replay_mode R2' in example
+    assert '--router_replay_mode R3' in example
+    assert '--vllm_engine_kwargs' in example
+    # (4) the config Literal's values are exactly the modes the example exercises
     tree = ast.parse((REPO / 'swift/dev/config/rl_config.py').read_text(encoding='utf-8'))
     literal = None
     for node in ast.walk(tree):
         if isinstance(node, ast.AnnAssign) and getattr(node.target, 'id', None) == 'router_replay_mode':
             literal = [elt.value for elt in node.annotation.slice.elts]
     assert literal == ['disabled', 'R2', 'R3']
-    text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
-    section = text[text.find('## 🔁 路由回放'):text.find('## 🎯 其他在线训练流程')]
-    rows = [line for line in section.splitlines() if line.strip().startswith('|')]
-    first_col = [re.search(r'`(\w+)`', r.split('|')[1]).group(1) for r in rows[2:]]  # skip header + separator
-    assert first_col == literal, (first_col, literal)
+    for mode in ('R2', 'R3'):
+        assert f'--router_replay_mode {mode}' in example, mode
     # (5) vllm_engine_kwargs is a live RolloutConfig field
     from swift.dev.config import RolloutConfig
     assert 'vllm_engine_kwargs' in RolloutConfig.__dataclass_fields__
@@ -242,9 +239,10 @@ def test_router_replay_docs_point_at_live_flags():
 
 def test_router_replay_reverse_swapped_sections_are_caught():
     text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
-    i, j = text.find('## 🔁 路由回放'), text.find('## 🎯 其他在线训练流程')
+    first, second = '## 🔁 MoE 路由回放', '## 📈 训练曲线'
+    i, j = text.find(first), text.find(second)
     swapped = text[:i] + text[j:] + '\n' + text[i:j]
-    assert not _section_order_ok(swapped, '## 🔁 路由回放', '## 🎯 其他在线训练流程', '--vllm_engine_kwargs')
+    assert not (0 <= swapped.find(first) < swapped.find(second))
 
 
 # --- 02-D-1: RL example teardown structure -----------------------------------------------------
