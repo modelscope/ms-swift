@@ -1,4 +1,5 @@
 import importlib
+import os
 import shutil
 import tempfile
 import torch
@@ -59,6 +60,28 @@ def _load_tiny(spec):
     return model_cls.from_pretrained(tmp_dir, dtype=torch.float32), tmp_dir
 
 
+def _load_text_with_checkpoint_prefix():
+    """Text-only model whose checkpoint really does need the qwen3_5_text PrefixChange."""
+    try:
+        config_mod = importlib.import_module('transformers.models.qwen3_5.configuration_qwen3_5')
+        model_mod = importlib.import_module('transformers.models.qwen3_5.modeling_qwen3_5')
+    except ImportError:
+        return None, None, None
+    from safetensors.torch import save_file
+    config = config_mod.Qwen3_5TextConfig()
+    _shrink(config)
+    model_cls = model_mod.Qwen3_5ForCausalLM
+    state = model_cls(config).to(torch.float32).state_dict()
+    prefixed = {
+        ('model.language_model.' + key[len('model.'):] if key.startswith('model.') else key): value
+        for key, value in state.items()
+    }
+    tmp_dir = tempfile.mkdtemp(prefix='swift_weight_sync_prefix_')
+    save_file({key: value.contiguous() for key, value in prefixed.items()}, os.path.join(tmp_dir, 'model.safetensors'))
+    config.save_pretrained(tmp_dir)
+    return model_cls.from_pretrained(tmp_dir, dtype=torch.float32), set(prefixed), tmp_dir
+
+
 class TestWeightSyncNameRevert(unittest.TestCase):
     """Reverting runtime names to checkpoint names must not invent names for Qwen3.5 models."""
 
@@ -74,6 +97,9 @@ class TestWeightSyncNameRevert(unittest.TestCase):
             raise unittest.SkipTest('transformers has no qwen3_5 module')
         if not all(hasattr(model, '_weight_conversions') for model in cls.models.values()):
             raise unittest.SkipTest('transformers does not attach _weight_conversions')
+        cls.prefixed_model, cls.prefixed_keys, tmp_dir = _load_text_with_checkpoint_prefix()
+        if tmp_dir is not None:
+            cls.addClassCleanup(shutil.rmtree, tmp_dir, ignore_errors=True)
 
     def setUp(self):
         self._reset_cache()
@@ -134,6 +160,14 @@ class TestWeightSyncNameRevert(unittest.TestCase):
                     self.assertIsNotNone(rlhf_utils._build_reverse_renamings(model))
                 finally:
                     model._weight_conversions = attached
+
+    def test_genuine_prefix_change_is_still_reverted(self):
+        if self.prefixed_model is None:
+            self.skipTest('transformers has no qwen3_5 text-only class')
+        model = self.prefixed_model
+        self.assertTrue(model._weight_conversions)
+        reverted = self._revert(model, model.state_dict())
+        self.assertEqual(set(reverted), self.prefixed_keys)
 
 
 if __name__ == '__main__':
