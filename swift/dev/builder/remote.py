@@ -96,6 +96,37 @@ def _decode_decision_output(result: Any) -> Dict[str, Any]:
     }
 
 
+def _remote_handle(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> tuple:
+    from twinkle_client.model import MultiLoraTransformersModel
+
+    from twinkle_client import init_twinkle_client
+
+    client = init_twinkle_client(base_url=distributed_config.server_base_url, api_key=distributed_config.server_api_key)
+    return MultiLoraTransformersModel(model_config.model or ''), client
+
+
+def _handle_data_world_size(handle: Any) -> int:
+    """The served model's data-parallel width via the adapter-free model healthz GET.
+
+    ``get_train_configs`` is an adapter-scoped TrainingRequest (protocol requires a training_id the
+    client only minted at add_adapter_to_model), so it cannot answer before the adapter exists; the
+    dataloader needs the DP width earlier still. healthz carries ``data_world_size`` and needs no
+    training handle. Old servers omit the field -> 1.
+    """
+    healthz_url = handle.server_url.rsplit('/twinkle', 1)[0] + '/healthz'
+    payload = handle._transport.get(healthz_url).json()
+    dp = int(payload.get('data_world_size') or 1)
+    logger.info(f"[remote] served data_world_size={dp} (healthz keys={sorted(payload.keys())})")
+    return dp
+
+
+def remote_data_world_size(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> int:
+    """The served DP width, queried before the local model/adapter exist so the dataloader can size its
+    global batch by it (the server's slice_dp shards that batch)."""
+    handle, _ = _remote_handle(model_config, distributed_config)
+    return _handle_data_world_size(handle)
+
+
 def build_remote_model(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> Any:
     """Connect to the twinkle-server and return the client-side trainable model handle.
 
@@ -103,12 +134,7 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
     the handle strips the scheme itself. The server must already run it as a multi-LoRA host
     (``swift deploy`` / a server_config.yaml with a model app); this function never starts one.
     """
-    from twinkle_client.model import MultiLoraTransformersModel
-
-    from twinkle_client import init_twinkle_client
-
-    client = init_twinkle_client(base_url=distributed_config.server_base_url, api_key=distributed_config.server_api_key)
-    handle = MultiLoraTransformersModel(model_config.model or '')
+    handle, client = _remote_handle(model_config, distributed_config)
     logger.info(f"[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}")
     return RemoteModel(handle, client)
 
@@ -126,12 +152,21 @@ class RemoteModel:
     def __init__(self, handle: Any, client: Any = None) -> None:
         self._handle = handle
         self.client = client
-        # The shared loop sizes its per-rank micro-batches off ``device_mesh.data_world_size``;
-        # remotely ONE client process drives the server, whose own sharding splits the batch it
-        # receives. A single-process mesh (dp=1) keeps every division correct.
-        from twinkle import DeviceMesh
+        self._device_mesh = None
 
-        self.device_mesh = DeviceMesh.from_sizes(dp_size=1)
+    @property
+    def device_mesh(self) -> Any:
+        # The shared loop sizes its global batch and per-rank micro-batches off
+        # ``device_mesh.data_world_size``. Remotely the server's slice_dp shards the batch the client
+        # sends across its OWN data-parallel ranks, so the client must size that batch by the served
+        # model's real DP width -- a dp=1 view undersizes it (each rank lands fewer rows than
+        # micro_batch_size, and a chosen/rejected pair can split across ranks). Queried lazily and
+        # cached; the adapter-free healthz GET answers even before the recipe attaches its adapter.
+        if self._device_mesh is None:
+            from twinkle import DeviceMesh
+
+            self._device_mesh = DeviceMesh.from_sizes(dp_size=_handle_data_world_size(self._handle))
+        return self._device_mesh
 
     def __getattr__(self, name: str) -> Any:
         # forward_backward / set_* / add_adapter_to_model / save / ... delegate unchanged.

@@ -99,7 +99,7 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     if megatron:
         tuner_config = configure_megatron(model_config, train_config, distributed_config, tuner_config)
     else:
-        tuner_config = select_tuner(tuner_config)
+        tuner_config = select_tuner(tuner_config, model_config, train_config)
 
     _apply_rl_compat(passed, generation_config, rl_config, rlhf_compat)
     # mode='remote' stays remote for every rl_type: the recipes drive a twinkle-server through

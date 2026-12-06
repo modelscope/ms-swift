@@ -122,15 +122,17 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
         load_config = copy.copy(model_config)
         load_config.model = model_dir
         if loader is not None:
-            # The loader owns the config -> processor sequence; dtype and attention implementation
-            # go in through the same seam the sampler worker (TransformersEngine) uses.
+            # The loader owns the config -> processor sequence; dtype, attention implementation and
+            # the rope override go in through the same seam the sampler worker (TransformersEngine)
+            # uses, so both sides initialize the model with the same position encoding.
             config, processor = loader.prepare(
                 model_dir,
                 revision=model_config.model_revision,
                 torch_dtype=info.torch_dtype,
                 attn_implementation=model_config.attn_impl,
+                rope_scaling=load_config.rope_scaling,
+                max_model_len=load_config.max_model_len,
             )
-            _apply_rope_scaling(config, load_config)
         else:
             config = _build_hf_config(load_config)
             ModelLoader.postprocess_load_config(
@@ -148,35 +150,15 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
 
                 processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
         info.config = config
-        pad_token_id = _normalize_pad_eos(processor)
         # The encoding side must know the new tokens: the training constructors grow the model's
         # own tokenizer on the worker, but the template/dataset tokenizer comes from HERE --
         # without the addition, rows containing the new token text encode into subword ids and
-        # the new embedding rows never receive a real gradient (legacy added them to this same
-        # shared processor). The model-side resize stays with the constructors / the explicit
-        # ``apply_new_special_tokens`` twin.
+        # the new embedding rows never receive a real gradient. finalize_load is the shared
+        # post-build seam the sampler engine also calls; with model=None it finalizes the
+        # processor alone (the template path loads no model) and returns the pad id seq_cls needs.
         new_special_tokens = resolve_new_special_tokens(model_config)
-        if new_special_tokens:
-            from swift.dev.template.processor import unwrap_tokenizer
-
-            tokenizer = unwrap_tokenizer(processor)
-            num_new = _add_special_tokens_or_refuse(tokenizer, new_special_tokens)
-            if num_new:
-                logger.info("Added %s new special tokens to the encoding processor.", num_new)
-        processor.model_info = info
-        candidate_templates = [template for template in (info.template,) if template]
-        if not candidate_templates:
-            # Unregistered checkpoint: the plain chat-template fallback (legacy's dummy ModelMeta).
-            candidate_templates = ["dummy"]
-        from types import SimpleNamespace
-
-        processor.model_meta = SimpleNamespace(
-            template=info.template or "dummy",
-            candidate_templates=candidate_templates,
-            model_type=info.model_type,
-            is_multimodal=info.is_multimodal,
-            tags=info.tags,
-        )
+        pad_token_id = ModelLoader.finalize_load(
+            None, processor, info, model_dir, new_special_tokens=new_special_tokens)
 
         model = None
         # Classification attrs must land on the config regardless of load_model: the template's
@@ -234,7 +216,10 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 torch.set_default_dtype(origin_dtype)
             elif loader is not None and auto_model_cls is None and info.task_type not in ("seq_cls", "reranker"):
                 # Full family takeover: model_cls, trust_remote_code warning and the transformers-5
-                # multimodal attribute re-exposure all live in the loader's build_model.
+                # multimodal attribute re-exposure live in the loader's build_model. The tp_plan
+                # context wraps here too because a family may override build_model (the base seam's
+                # own guard only covers the non-overridden path); nesting is a no-op when WORLD_SIZE
+                # is already hidden.
                 with _patch_tp_plan():
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
@@ -245,13 +230,11 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 model = loader.process_model(model)
             if model_config.init_strategy is not None:
                 _apply_raw_init_strategy(model, model_config.init_strategy)
-            model.model_info = info
-            model.model_meta = info
-            model.model_dir = model_dir
-            # Every construction path lands here: from_pretrained reads generation_config.json
-            # itself, while the family loaders' build_model and the weightless build do not.
-            ModelLoader.init_generation_config(model, model_dir)
-            HfConfigFactory.set_config_attr(model.config, "pad_token_id", pad_token_id)
+            # The shared post-build seam (the sampler engine calls the same): model_info /
+            # model_meta / model_dir, generation_config and the pad_token_id write. The special
+            # tokens were added to the processor pre-build; an empty list skips re-adding them.
+            ModelLoader.finalize_load(
+                model, processor, info, model_dir, new_special_tokens=[], pad_token_id=pad_token_id)
         return model, processor
 
 
@@ -603,15 +586,26 @@ def build_model(
     )
 
 
-def apply_full_param_freeze(model: TrainableModel, train_config: Optional[TrainConfig]) -> None:
+def apply_full_param_freeze(
+    model: TrainableModel,
+    train_config: Optional[TrainConfig],
+    tuner_config: Optional[TunerConfig] = None,
+    model_config: Optional[ModelConfig] = None,
+) -> None:
     """Consume TrainConfig's freeze/trainable knobs on a full-parameter model.
 
     Full-param path only (adapters select via target_modules); must run BEFORE configure_optimizer
     (param groups build from requires_grad). No-op when no knob is set.
+
+    ``freeze_vit`` / ``freeze_aligner`` / ``freeze_llm`` steer the LoRA all-linear narrowing on the
+    adapter path; on a full-param run they freeze the same towers by module prefix. Without this they
+    were silently no-op here (the LoRA ``_patch_adapter`` was their only consumer), so a full-param
+    ``--freeze_vit true`` run still trained the vision tower.
     """
     if train_config is None:
         return
-    freeze_names = train_config.freeze_parameters
+    freeze_names = list(train_config.freeze_parameters or [])
+    freeze_names += full_param_freeze_names(tuner_config, model_config)
     trainable_names = train_config.trainable_parameters
     freeze_regex = train_config.freeze_parameters_regex
     trainable_regex = train_config.trainable_parameters_regex
@@ -625,6 +619,35 @@ def apply_full_param_freeze(model: TrainableModel, train_config: Optional[TrainC
         trainable_names=trainable_names,
         trainable_regex=trainable_regex,
     )
+
+
+def full_param_freeze_names(tuner_config: Optional[TunerConfig], model_config: Optional[ModelConfig]) -> list:
+    """Module-prefix freeze names for a full-parameter run's explicitly-set freeze_vit/aligner/llm.
+
+    These knobs steer the LoRA all-linear narrowing on the adapter path; on a full-param run they
+    freeze the same towers by module prefix. Only EXPLICIT knobs count: freeze_vit defaults True for
+    LoRA, but a full-param run trains every tower unless the user names a freeze. The CLI maps
+    ``tuner='full'`` to None (``select_tuner``), so it translates these into
+    ``train_config.freeze_parameters`` before the TunerConfig is discarded; the component API keeps
+    ``TunerConfig(tuner='full')`` and ``apply_full_param_freeze`` reads it through this same helper.
+    """
+    if tuner_config is None or model_config is None:
+        return []
+    knobs = {"freeze_vit", "freeze_aligner", "freeze_llm"} & getattr(tuner_config, "_explicit_fields", set())
+    if not knobs:
+        return []
+    loader = _resolve_model_loader(model_config)
+    if loader is None:
+        return []
+    arch = _loader_model_arch(loader)
+    names = []
+    if "freeze_vit" in knobs and tuner_config.freeze_vit:
+        names += arch["vision_tower"]
+    if "freeze_aligner" in knobs and tuner_config.freeze_aligner:
+        names += arch["aligner"]
+    if "freeze_llm" in knobs and tuner_config.freeze_llm:
+        names += arch["language_model"]
+    return names
 
 
 def build_ref_model(
@@ -971,6 +994,9 @@ def _build_hf_config(model_config: ModelConfig, model_loader=None):
                 model_config.model, revision=model_config.model_revision, trust_remote_code=True
             )
     _apply_rope_scaling(config, model_config)
+    from swift.dev.model.loader.base import ModelLoader
+
+    ModelLoader._compat_rope_scaling(config)
     return config
 
 
@@ -1671,16 +1697,18 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
     return mesh
 
 
-def resolve_rl_dp_size(distributed_config: DistributedConfig, sequence_parallel_size: int = 1) -> int:
+def resolve_rl_dp_size(distributed_config: DistributedConfig, sequence_parallel_size: int = 1,
+                       model_config: "ModelConfig | None" = None) -> int:
     """The data-parallel width an RL recipe sizes its batches by, per deployment mode.
 
-    remote: one client process drives the server, whose own sharding splits the batch it
-    receives (the policy handle carries a dp=1 mesh). megatron: DP is the ranks LEFT OVER
-    after tp*pp*cp -- build_dp_mesh would count every rank as data parallel. transformers:
-    the dp x ulysses mesh (SP peers share one data rank).
+    remote: the server's slice_dp shards the batch by its OWN data-parallel width, so the client sizes
+    its global batch by the served DP (queried from the model app), not a dp=1 client view. megatron:
+    DP is the ranks LEFT OVER after tp*pp*cp -- build_dp_mesh would count every rank as data parallel.
+    transformers: the dp x ulysses mesh (SP peers share one data rank).
     """
     if distributed_config.mode == 'remote':
-        return 1
+        from swift.dev.builder.remote import remote_data_world_size
+        return remote_data_world_size(model_config, distributed_config)
     if is_megatron_backend(distributed_config):
         return build_parallel_mesh(distributed_config).data_world_size
     mesh = build_dp_mesh(distributed_config, sequence_parallel_size)
