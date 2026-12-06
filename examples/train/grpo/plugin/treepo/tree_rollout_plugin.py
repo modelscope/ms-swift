@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from swift.infer_engine import RequestConfig
 from swift.infer_engine.protocol import ChatCompletionResponse, RolloutInferRequest, RolloutOutput
-from swift.rewards import MultiTurnScheduler, multi_turns
+from swift.rollout.multi_turn import MultiTurnScheduler, multi_turns
 
 
 class TreeRolloutScheduler(MultiTurnScheduler):
