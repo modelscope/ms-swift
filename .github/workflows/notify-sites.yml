@@ -4,8 +4,8 @@ name: Notify docs sites
 # here must tell them to rebuild. ms-swift-space reads `latest` from dev-swift-v5 until main
 # reaches 5.0, and release tags/main afterwards; both branches therefore notify it.
 # repository_dispatch needs a token with push access to the target repo -- the default
-# GITHUB_TOKEN is scoped to this repo only. Set SITES_DISPATCH_TOKEN (or reuse
-# QODER_PERSONAL_ACCESS_TOKEN) with a PAT that can push to modelscope/ms-swift-space.
+# GITHUB_TOKEN is scoped to this repo only. Set SITES_DISPATCH_TOKEN to a PAT that can push
+# to modelscope/ms-swift-space.
 
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Trigger ms-swift-space rebuild
         env:
-          TOKEN: ${{ secrets.SITES_DISPATCH_TOKEN || secrets.QODER_PERSONAL_ACCESS_TOKEN }}
+          TOKEN: ${{ secrets.SITES_DISPATCH_TOKEN }}
           TARGET: modelscope/ms-swift-space
         run: |
           if [ -z "$TOKEN" ]; then
