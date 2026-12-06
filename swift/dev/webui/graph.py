@@ -95,8 +95,8 @@ class Graph:
         for frame in self.frames:
             for member in frame.members:
                 self._frame_of[member] = frame.id
-        #: (node_id, port_key) -> (source_id, source_port)：作用域解析结果；连通即共享，
-        #: 沿非反馈边传递，只有 Resource 节点的输出口是作用域变量。
+        #: (node_id, port_key) -> (source_id, source_port): scope resolution; connected means shared,
+        #: passed along non-feedback edges; only Resource output ports are scope variables.
         self._scope_resolution: Dict[Tuple[str, str], Tuple[str, str]] = {}
         self._validate_nodes()
         self._validate_edges()
@@ -105,8 +105,8 @@ class Graph:
         self._validate_cross_frame()
         self._validate_inputs()
         self._validate_frames()
-        # 组宽一致性（同 frame 内上游与消费节点的 num_generations）紧跟帧校验：
-        # 它是帧内算法分组的语义约束，不一致时点名拒绝而非留给估计阶段爆炸。
+        # Group-width consistency (num_generations of upstream and consumer nodes in one frame) runs
+        # right after frame checks: mismatch is rejected by name, not left to blow up at estimation.
         self._validate_group_width()
         self._validate_paired_micro_batch()
         self._validate_temperature()
@@ -231,7 +231,7 @@ class Graph:
         return [edge for edge in self.edges if edge.source == node_id]
 
     def inputs_of(self, node_id: str, *, feedback: bool = False) -> Dict[str, Any]:
-        """保留完整边身份，many 顺序等于边的声明顺序。"""
+        """Keep full edge identity; many order equals edge declaration order."""
         result = {}
         for edge in self.incoming(node_id):
             if self._is_feedback(edge) and not feedback:
@@ -262,7 +262,7 @@ class Graph:
                     continue
                 sources = [(edge, self.output_port(edge.source, edge.source_port, (*trail, node_id)))
                            for edge in incoming]
-                # 数值组合输出只有一个；筛选则逐具名输入保留独立输出。
+                # Numeric combine has a single output; select keeps one output per named input.
                 if port.key == 'out':
                     kinds = {(source.kind, source.profiles) for _edge, source in sources}
                     if len(kinds) != 1:
@@ -326,8 +326,8 @@ class Graph:
         result = []
         for value in ports:
             value = dict(value)
-            # role 是连线引导的展示字段，不参与校验；自定义端口未写时给空默认，
-            # 不把无语义的必填项转嫁给用户代码声明。
+            # role is a display-only wiring hint, not validated; custom ports default it to empty
+            # so user code need not declare a field with no semantics.
             value.setdefault('role', '')
             for key in ('profiles', 'accepted_kinds'):
                 items = value.get(key, [])
@@ -376,8 +376,8 @@ class Graph:
                 if port.key in keys:
                     continue
                 if port.scope:
-                    # 连通即共享：未接线的作用域口从上游 Resource 解析唯一同 kind 变量。
-                    # 本节点已显式绑定的来源不重复参与其它口的解析（绑过的不算候选）。
+                    # Connected means shared: an unwired scope port resolves the unique same-kind
+                    # upstream Resource variable; sources already bound by this node are not candidates.
                     bound = {edge.source for edge in self.incoming(node.id)}
                     candidates = sorted(
                         item for item in self._scope_sources(node.id).get(port.kind, ())
@@ -409,10 +409,11 @@ class Graph:
                 raise GraphValidationError(f'{node.id}: engine 与 episode 必须恰接入一种来源')
 
     def _scope_sources(self, node_id: str) -> Dict[str, List[Tuple[str, str]]]:
-        """沿身份边可达的 Resource 节点导出变量（kind -> [(节点, 输出口)]）。
+        """Resource nodes reachable via identity edges export variables (kind -> [(node, output port)]).
 
-        数据边与前向 CTRL 共享变量；feedback 回边不向轮初注入，SOURCE 控制句柄边只传句柄，
-        跨环边共享身份。Stage 的输出口不是作用域变量，需要其产物身份必须显式连线。"""
+        Data edges and forward CTRL share variables; feedback injects nothing at round start, SOURCE
+        handle edges pass handles only, cross-frame edges share identity. Stage outputs are not scope
+        variables; their product identity requires explicit wiring."""
         result: Dict[str, List[Tuple[str, str]]] = {}
         for member in self._reachable(node_id, self._identity_edges()):
             if member == node_id:
@@ -426,7 +427,7 @@ class Graph:
         return result
 
     def scope_of(self, node_id: str) -> Dict[str, Tuple[str, str]]:
-        """该节点经作用域解析的输入口：port_key -> (源节点, 源输出口)。"""
+        """Input ports of this node resolved via scope: port_key -> (source node, source output port)."""
         self.node(node_id)
         return {port_key: source for (nid, port_key), source in self._scope_resolution.items()
                 if nid == node_id}
@@ -469,15 +470,15 @@ class Graph:
                     raise GraphValidationError(f'frame {frame.id}: feedback 必须从本框成员回到本框 source')
                 if self.output_port(edge.source, edge.source_port).kind != 'CTRL':
                     raise GraphValidationError(f'frame {frame.id}: feedback 只能是 CTRL，不能是数据环')
-            # 声明的消费者必须覆盖本框全部副作用，否则无法确认消费结束。
+            # Declared consumers must cover all side effects of the frame, else completion is unprovable.
             effects = {node_id for node_id in members if self.descriptor(node_id).effects}
             if not effects <= set(frame.consumers):
                 raise GraphValidationError(f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
 
     def _validate_group_width(self) -> None:
-        """同 frame 内声明了组宽的成员（注册项 ``group_width``）组宽必须一致，不一致在
-        提交期点名拒绝而非留给 reward/估计阶段爆炸。未显式配置按注册表默认值参与比较；
-        非法值留给参数校验层。"""
+        """Members declaring a group width (registry ``group_width``) in one frame must agree; mismatch
+        is rejected by name at submit time, not left to blow up in reward/estimation. Unset values
+        compare by registry defaults; invalid values are left to param validation."""
 
         def width(node_id: str) -> Optional[int]:
             descriptor = self.descriptor(node_id)
@@ -504,10 +505,11 @@ class Graph:
                     seen = (member, value)
 
     def _validate_paired_micro_batch(self) -> None:
-        """encode(format=preference_pairs) 下游 train_step 的 micro_batch_size 必须是偶数。
+        """train_step downstream of encode(format=preference_pairs) must use an even micro_batch_size.
 
-        配对格式把每条记录编成 chosen/rejected 两条序列，偏好损失按偶奇拆分并要求每个微批
-        成对；顺着 batch 边找消费它的训练步（中间可经过 select 等透传批的 stage）。
+        The paired format encodes each record as chosen/rejected sequences; the preference loss splits
+        even/odd and needs each micro batch paired. Follow batch edges to the consuming train step
+        (pass-through stages such as select may sit in between).
         """
         for node in self.nodes:
             descriptor = self.descriptor(node.id)
@@ -535,8 +537,9 @@ class Graph:
                     pending.append(edge.target)
 
     def _validate_temperature(self) -> None:
-        """同环内采样温度与读 logps 的训练/前向温度必须同值，不一致在提交期点名拒绝。
-        未显式配置采样温度的图（沿用引擎默认）不参与比较。
+        """Sampling temperature and logps-reading train/forward temperatures in one frame must agree;
+        mismatch is rejected by name at submit time. Graphs without an explicit sampling temperature
+        (engine default) are not compared.
         """
         def sampling_temperature(node_id: str) -> Optional[float]:
             descriptor = self.descriptor(node_id)
@@ -618,23 +621,25 @@ class Graph:
                     f'edge {edge.id}: 跨环只能是数据边；环间顺序由供数环完成一圈表达')
 
     def _data_edges(self) -> List[EdgeSpec]:
-        """同轮依赖包括正向 CTRL；反馈、跨环边和控制句柄不触发数据提取。
-        跨环边不进入同轮闭包：供数方是独立执行单元，由控制器按轮供数。"""
+        """Same-round dependencies include forward CTRL; feedback, cross-frame edges and control
+        handles trigger no data extraction. Cross-frame edges stay out of the same-round closure:
+        the producer is an independent unit fed round by round by the controller."""
         return [edge for edge in self.edges if not self._is_feedback(edge)
                 and not self._is_cross_frame(edge)
                 and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
 
     def _identity_edges(self) -> List[EdgeSpec]:
-        """身份共享边：数据边与前向 CTRL（含跨环与环→环外）。跨环边是供数时机的轮边界，
-        不是身份边界；作用域解析与同轮调度用不同的边集。"""
+        """Identity-sharing edges: data edges and forward CTRL (incl. cross-frame and loop-to-outside).
+        A cross-frame edge is a round boundary for feeding timing, not for identity; scope resolution
+        and same-round scheduling use different edge sets."""
         return [edge for edge in self.edges if not self._is_feedback(edge)
                 and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
 
     def _order(self) -> List[str]:
         dependencies = {node_id: set() for node_id in self._nodes}
         followers = {node_id: [] for node_id in self._nodes}
-        # 控制句柄仍依赖 source 的构造，但不等待 source 取批；跨环边是轮边界，
-        # 不构成同轮拓扑依赖（否则两个环互相等待成为非法同轮环）。
+        # Control handles still depend on the source's construction but not on its batch fetch;
+        # cross-frame edges are round boundaries, not same-round deps (else two loops would deadlock).
         for edge in self.edges:
             if not self._is_feedback(edge) and not self._is_cross_frame(edge) \
                     and edge.source not in dependencies[edge.target]:
@@ -762,14 +767,14 @@ class Graph:
 
 
 class GraphUpgrade:
-    """旧图只在副本中展开；待选择项和校验错误未清除时不允许确认。"""
+    """Old graphs expand on a copy only; confirm is blocked while choices or validation errors remain."""
 
     RENAMES = {'forward_signal': 'model_forward',
                'reference_update': 'weight_average'}
     USE_ARGUMENTS = {'training_old': 'old_logps', 'ref': 'ref_logps',
                      'teacher': 'teacher_logps', 'rollout': 'rollout_logps'}
-    # v3->v4 升级器拥有的参数：v2->v3 迁移不得把它们当无出路的残留报 issue
-    # （升级随后会把每个搬到它的新去处）。
+    # Params owned by the v3->v4 upgrader: the v2->v3 migration must not report them as dead-end
+    # leftovers (the upgrade later moves each to its new home).
     V4_LIFTED_PARAMS = {'model': ('mode',), 'sampler': ('mode',),
                         'train_step': ('loss', 'loss_kwargs'),
                         'score': ('scorer', 'scorer_kwargs'),
@@ -815,7 +820,7 @@ class GraphUpgrade:
         self.changes.append({'node': node_id, 'action': 'remove'})
 
     def preview(self, selections: Optional[dict] = None) -> dict:
-        # 反复预览不继续改上次副本，也不迁移运行状态。
+        # Repeated previews never keep editing the last copy, nor migrate run state.
         self.candidate = copy.deepcopy(self.original)
         self.changes = []
         self.choices = []
@@ -914,9 +919,9 @@ class GraphUpgrade:
                 frame[key] = [item for item in frame.get(key, []) if item != node_id]
 
     def _fold_reward_shapes(self) -> None:
-        """v4 reward_shape 的确定等价折叠：beta/kl 收进下游估计器 kwargs，
-        参考前向改接 ref_out；被比较 logps 与显式基线在 v5 分别由轨迹与估计器
-        内部承载。去处不确定（多消费者或非估计器）时保留为待确认项。"""
+        """Deterministic folding of v4 reward_shape: beta/kl move into downstream estimator kwargs,
+        the reference forward rewires to ref_out; compared logps and baselines live in the trajectory
+        and estimator in v5. Uncertain destinations (multiple consumers or non-estimator) stay pending."""
         for node in list(self.candidate['nodes']):
             if node['type'] != 'reward_shape':
                 continue
@@ -940,7 +945,8 @@ class GraphUpgrade:
             incoming = self._incoming(node['id'])
             reward_in = [edge for edge in incoming if edge['target_port'] == 'reward']
             for edge in outgoing:
-                # 评分出边改由上游评分来源直连估计器的 trajectory 口（源口随后统一汇成 trajectory）。
+                # Score output edges rewire the upstream score source straight to the estimator's
+                # trajectory port (source ports later unify into trajectory).
                 if edge['target_port'] == 'reward' and len(reward_in) == 1:
                     origin = reward_in[0]
                     edge.update(source=origin['source'], source_port=origin['source_port'],
@@ -951,9 +957,9 @@ class GraphUpgrade:
                                          'reason': 'reward shaping 输出随估计器内部化'})
             for edge in list(incoming):
                 if edge['target_port'] == 'reference':
-                    # 比较基准前向直接估计器 ref_out（源口随后统一汇成 out）。
+                    # The comparison reference forward feeds estimator ref_out (source ports later unify into out).
                     edge.update(target=advantage['id'], target_port='ref_out')
-                elif edge['target_port'] != 'reward':  # reward 来源已被直连消费
+                elif edge['target_port'] != 'reward':  # reward source already consumed via direct wiring
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '被比较 logps/基线在 v5 由轨迹与估计器内部承载'})
@@ -963,23 +969,23 @@ class GraphUpgrade:
     _V5_FORWARD_FIELDS = ('logps', 'values', 'logits', 'embeddings')
 
     def _replay_v4_ports(self) -> None:
-        """v4 端口到 v5 契约的一次性重放：samples→trajectory、评分与训练目标写回
-        轨迹、前向字段口汇成单一 MODEL_OUTPUT、arguments 按用途分流
-        lanes/reference/teacher。无确定等价的边丢弃并记入 changes/choices。"""
+        """One-shot replay of v4 ports onto the v5 contract: samples→trajectory, scores/training targets
+        write back into the trajectory, forward fields merge into one MODEL_OUTPUT, arguments split into
+        lanes/reference/teacher. Edges without a deterministic equivalent are dropped into changes/choices."""
         batch_rewires: Dict[str, str] = {}
         for edge in list(self.candidate['edges']):
             source = self._nodes().get(edge['source'], {})
             target = self._nodes().get(edge['target'], {})
             st, tt = source.get('type'), target.get('type')
             drop_reason = ''
-            # 源端口重放
+            # Source-port replay
             if st in ('streaming_driver', 'generate') and edge['source_port'] == 'samples':
                 edge['source_port'] = 'trajectory'
                 self.changes.append({'edge': edge['id'], 'action': 'rename',
                                      'port': 'samples', 'to': 'trajectory'})
             elif st == 'score' and edge['source_port'] in ('reward', 'process'):
                 if tt == 'advantage':
-                    edge['source_port'] = 'trajectory'  # 具名列写回轨迹，估计器从 trajectory 消费
+                    edge['source_port'] = 'trajectory'  # named columns write back to trajectory; estimator consumes it
                 else:
                     drop_reason = '评分列随轨迹交付，REWARD 出口已除名'
             elif st == 'model_forward' and edge['source_port'] in self._V5_FORWARD_FIELDS + ('topk',):
@@ -1004,7 +1010,7 @@ class GraphUpgrade:
                 self.candidate['edges'].remove(edge)
                 self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': drop_reason})
                 continue
-            # 目标端口重放（源侧规则不改目标口，此时读到的仍是 v4 原始口）
+            # Target-port replay (source-side rules leave target ports alone; still the original v4 ports here)
             if tt == 'score' and edge['target_port'] == 'samples':
                 edge['target_port'] = 'trajectory'
             elif tt == 'advantage':
@@ -1020,8 +1026,8 @@ class GraphUpgrade:
                     edge['target_port'] = 'trajectory'
                 elif edge['target_port'] in ('traj', 'trajectory') and st in (
                         'streaming_driver', 'generate', 'select', 'dataloader'):
-                    # v4 的补充身份口（原文拼作 traj）：_fold_reward_shapes 先跑已按新名重接，
-                    # 评分/筛选链的 trajectory 边已接管估计器输入。
+                    # v4's extra identity port (spelled traj): _fold_reward_shapes ran first and rewired
+                    # to the new name; the score/select chain's trajectory edge already feeds the estimator.
                     self.candidate['edges'].remove(edge)
                     self.changes.append({'edge': edge['id'], 'action': 'remove',
                                          'reason': '估计器的轨迹口由评分/筛选链提供'})
@@ -1042,10 +1048,10 @@ class GraphUpgrade:
                 elif st == 'model_forward':
                     edge['target_port'] = 'lanes'
                 elif st == 'reduce':
-                    pass  # reduce 本身保留为待确认项，边随节点一起等待处置
+                    pass  # reduce itself stays a pending choice; its edges wait with the node
                 else:
                     self._issue(edge['id'], f'arguments 来源 {st!r} 无确定的 lane 等价，需重新接线')
-        # 优势链接管训练批：写完训练目标的轨迹就是训练输入。
+        # The advantage chain takes over the training batch: a trajectory with training targets is the train input.
         for step_id, advantage_id in batch_rewires.items():
             for edge in list(self.candidate['edges']):
                 if edge['target'] == step_id and edge['target_port'] == 'batch':
@@ -1057,7 +1063,8 @@ class GraphUpgrade:
     _V6_PORT_RENAMES = {'traj': 'trajectory', 'scores': 'score'}
 
     def _upgrade_v5_to_v6(self) -> None:
-        """v5 -> v6：端口名与数据结构同名，traj→trajectory、scores→score；只改边上的端口名。"""
+        """v5 -> v6: port names match the data structures, traj→trajectory, scores→score; renames edge
+        ports and retires leftover encoder params on model_forward / train_step."""
         for edge in self.candidate['edges']:
             for side in ('source_port', 'target_port'):
                 old_name = edge.get(side)
@@ -1071,9 +1078,9 @@ class GraphUpgrade:
         self.candidate['version'] = 6
 
     def _upgrade_v4_to_v5(self) -> None:
-        """v4 -> v5：轨迹成为唯一样本载荷；samples 改名 trajectory，评分与训练目标写回轨迹，
-        前向汇成单一 MODEL_OUTPUT 出口。折叠只在等价确定时执行；reduce 没有确定等价，
-        保留为待确认项。"""
+        """v4 -> v5: the trajectory becomes the only sample payload; samples renames to trajectory,
+        scores and training targets write back into it, forwards merge into one MODEL_OUTPUT port.
+        Folding runs only when the equivalence is certain; reduce has none and stays a pending choice."""
         self._fold_reward_shapes()
         self._replay_v4_ports()
         for node in self.candidate['nodes']:
@@ -1187,8 +1194,8 @@ class GraphUpgrade:
                 continue
             model_id = incoming['model']['source']
             model_params = self._nodes()[model_id].get('params', {})
-            # loss 与 optimizer 已是 train_step 的参数：接线或模型参数携带的取值
-            # 折叠进目标训练步，不再物化成独立节点。
+            # loss and optimizer are now train_step params: values carried by wiring or model params
+            # fold into the target train step instead of materializing as standalone nodes.
             loss_name = model_params.get('loss')
             loss_edge = incoming.get('loss')
             if loss_edge is not None:
@@ -1279,8 +1286,8 @@ class GraphUpgrade:
                 params.pop('compute_loss', None)
                 fields = [edge['source_port'] for edge in self.candidate['edges'] if edge['source'] == node['id']]
                 if 'topk' in fields:
-                    # topk 从未实现（宣称的截断 logits 降级）：v5 拒绝该请求，
-                    # 升级指出它而不是伪造一个输出通道。
+                    # topk was never implemented (the claimed truncated-logits fallback): v5 rejects
+                    # the request; the upgrade flags it instead of faking an output channel.
                     self._issue(node['id'], 'topk 输出从未实现，请从 outputs 中移除该请求')
                     fields = [key for key in fields if key != 'topk']
                 if any(key not in ('logps', 'values', 'logits', 'embeddings') for key in fields):

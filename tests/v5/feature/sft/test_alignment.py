@@ -478,7 +478,7 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_pat
         save_optimizer=True,
         consumed_train_samples=dl_a.get_state()['consumed_train_samples'])
 
-    # FULL-PARAM resume: weights come from the ckpt dir (方向 X), NOT from
+    # FULL-PARAM resume: weights come from the ckpt dir (direction X), NOT from
     # resume_from_checkpoint (which only restores optim/sched/RNG/cur_step for full-param).
     b = build_from(ckpt)
     state = b.resume_from_checkpoint(ckpt)

@@ -14,8 +14,8 @@ KIND_CATEGORY_SCOPE = 'scope'
 KIND_CATEGORY_DATA = 'data'
 KIND_CATEGORY_FLOW = 'flow'
 
-#: 展示归属面：算法/资源/运行/产物；前端只用该 metadata 分类与投影，
-#: 不复制第二套图。
+#: Display surface: algorithm/resource/runtime/artifact; the frontend classifies and projects
+#: from this metadata only, without duplicating a second graph.
 SURFACE_ALGORITHM = 'algorithm'
 SURFACE_RESOURCE = 'resource'
 SURFACE_RUNTIME = 'runtime'
@@ -61,16 +61,16 @@ class PortSpec:
     profiles: tuple[str, ...] = ()
     many: bool = False
     optional: bool = False
-    #: 仅列出消费者真正接受的原生通道，不表示业务上的操作关系。
+    #: Lists only the native channels the consumer truly accepts, not business operation relations.
     accepted_kinds: tuple[str, ...] = ()
     access: str = 'read'
-    #: 控制句柄不提取 Iterator 的下一批数据。
+    #: A control handle does not pull the Iterator's next batch of data.
     control: bool = False
-    #: 作用域可满足：未接线时沿非反馈边从上游 Resource 节点解析唯一同 kind
-    #: 变量（连通即共享）；多个候选是歧义，必须显式连线，不运行期猜测。
+    #: Scope-satisfiable: when unwired, resolves the unique same-kind variable from upstream Resource
+    #: nodes along non-feedback edges (connected means shared); multiple candidates need explicit wiring.
     scope: bool = False
     enabled_by: str = ''
-    #: 从输入端口继承实际 kind/profile；many 输入逐 slot 生成输出。
+    #: Inherits the actual kind/profile from an input port; many inputs produce one output per slot.
     mirror_input: str = ''
     profile_param: str = ''
 
@@ -178,18 +178,18 @@ class ComponentDescriptor:
     factory: str = ''
     client_factory: str = ''
     effects: tuple[str, ...] = field(default=())
-    #: 每组必须恰好接入一个口。
+    #: Exactly one port of each group must be wired.
     exclusive_inputs: tuple[tuple[str, ...], ...] = ()
-    #: 参数等于指定值时，这些输入必需。
+    #: These inputs are required when the param equals the given value.
     required_when: tuple[tuple[str, Any, tuple[str, ...]], ...] = ()
     owner_kind: str = ''
-    #: 计算执行位：driver（session 进程）或 remote（数值 worker，重载荷以
-    #: 引用进出，session 只持句柄与小控制标量）。
+    #: Compute placement: driver (session process) or remote (numeric worker; heavy payloads pass
+    #: by reference, the session holds only handles and small control scalars).
     execution: str = 'driver'
-    #: 展示归属面（算法/资源/运行/产物）：前端分类与投影的唯一来源。
+    #: Display surface (algorithm/resource/runtime/artifact): the single source for frontend grouping.
     surface: str = SURFACE_ALGORITHM
-    #: 组宽参数名：该参数是组件的分组事实（一个提示展开的生成条数）。同 frame 内声明了组宽
-    #: 的成员必须同值；Graph 只按这条元信息校验，不认识具体组件类型。
+    #: Group-width param name: the component's grouping fact (generations expanded per prompt). Members
+    #: declaring it in one frame must agree; Graph validates via this metadata only, not component types.
     group_width: str = ''
 
     def __post_init__(self) -> None:

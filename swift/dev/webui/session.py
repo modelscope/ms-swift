@@ -70,7 +70,7 @@ class GraphSession:
 
     def emit(self, kind: str, **payload: Any) -> None:
         """One stdout event line; seq is monotonic per session."""
-        # 并行构建的事件必须整行写出，序号与写入顺序保持一致。
+        # Events from parallel builds must be written as whole lines; seq stays in write order.
         with self._event_lock:
             self._seq += 1
             row = {'event': kind, 'epoch': self.epoch, 'revision': self.revision,
@@ -117,8 +117,8 @@ class GraphSession:
         return component
 
     def _build_binding(self, node: NodeSpec) -> Any:
-        # 懒导入 components 包：其 import 副作用把全部内置绑定注册进
-        # COMPONENT_CLASSES（链条触及 twinkle，不能在模块顶层拉起）。
+        # Lazy-import the components package: its import side effect registers all built-in bindings
+        # into COMPONENT_CLASSES (the chain touches twinkle, so it cannot run at module top level).
         from . import components  # noqa: F401 -- registration side effect
         cls = COMPONENT_CLASSES.get(node.type)
         if cls is None:
@@ -512,8 +512,8 @@ def _bound(value: Any, depth: int = 0) -> Any:
         return [_bound(v, depth + 1) for v in list(value)[:16]]
     if isinstance(value, (int, float, bool)) or value is None:
         return value
-    # 控制句柄（dataloader/driver/challenger 的 source 口投影出组件实例本体）：
-    # repr 是内存地址，对读者零信息；给出「是什么+属于谁」的摘要。
+    # Control handles (the source port of dataloader/driver/challenger projects the component instance):
+    # repr is a memory address, zero info for readers; give a "what + whose" summary instead.
     if hasattr(value, 'node_id') and hasattr(value, 'port_value'):
         return f'<控制句柄：{type(value).__name__} {value.node_id}（source 口的组件引用，非数据）>'
     return str(value)[:256]

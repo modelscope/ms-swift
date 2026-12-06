@@ -1948,8 +1948,8 @@ register_template(
 
 @dataclass
 class MarcoO1TemplateMeta(QwenTemplateMeta):
-    # exact text of the shipped jinja's built-in system block (keep every space and the doubled
-    # characters: the jinja really renders "另一个是是数学", a space after the comma, and no "语言")
+    # Exact text of the shipped jinja's built-in system block: keep every space, the doubled character
+    # in the math clause and the space after the comma, exactly as the jinja renders them.
     default_system: Optional[str] = (
         '\n'
         '你是一个经过良好训练的AI助手，你的名字是Marco-o1.由阿里国际数字商业集团的AI Business创造.\n'

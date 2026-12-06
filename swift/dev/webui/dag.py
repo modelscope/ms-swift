@@ -882,9 +882,9 @@ class DAGController:
             self._project_iterator(node_id)
 
     def _prepare_resources(self, participation: Set[str]) -> None:
-        """按已就绪依赖构建资源；无依赖的构建链（lane）彼此并行，设备资源也在并行之列
-        （不相交 DeviceGroup 上创建 ray actor 是线程安全的）。绑定与懒导入仍在调用线程
-        串行完成；依赖 Stage 输出的资源留给正常波次执行。"""
+        """Build resources as dependencies become ready; dependency-free build chains (lanes) run in
+        parallel, device resources included (ray actors on disjoint DeviceGroups are thread-safe).
+        Binding/lazy imports stay serial on the calling thread; Stage-dependent resources run in normal waves."""
         pending = [node_id for node_id in self.graph.order if node_id in participation
                    and node_id not in self._outputs
                    and self.graph.descriptor(node_id).lifecycle == 'Resource']
@@ -893,7 +893,7 @@ class DAGController:
                      if self._resource_dependencies(node_id) <= set(self._outputs)]
             if not ready:
                 return
-            # 绑定与懒导入在调用线程完成；worker 不修改 resident 表或指纹。
+            # Binding and lazy imports happen on the calling thread; workers never touch residents or fingerprints.
             bindings = {node_id: self._resolve(node_id) for node_id in ready}
             self._prewarm_imports(bindings)
             lanes = self.graph.access_plan(ready)
@@ -1000,9 +1000,9 @@ class DAGController:
         return total
 
     def _emit_plan(self, participation: Set[str], feedback: Sequence[str] = ()) -> None:
-        """本次参与范围不等于节点正在执行。``feedback`` 是本环的回环 CTRL 边 id：
-        ``inputs_of`` 有意跳过回环边，不显式补进计划边集合，前端 activeEdges
-        就不含回环线，它被永久压暗。"""
+        """Participation does not mean the node is executing. ``feedback`` lists this loop's loop-back
+        CTRL edge ids: ``inputs_of`` deliberately skips them and they are not added to the plan edge
+        set, so the frontend's activeEdges never contains the loop-back line and it stays dimmed."""
         edge_ids = []
         for node_id in self.graph.order:
             if node_id not in participation:

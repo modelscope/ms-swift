@@ -157,7 +157,7 @@ class CodeExerciseLoader(DatasetLoader):
 
 
 class AlpacaZhPreprocessor(Preprocessor):
-    """Alpaca, minus the ``'输入：'`` lead-in some rows prepend to the ``input`` half of the turn."""
+    """Alpaca, minus the Chinese "input:" lead-in some rows prepend to the ``input`` half of the turn."""
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         input_ = row.get('input')

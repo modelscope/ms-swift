@@ -163,8 +163,8 @@ class ModelComponent(ResourceComponent):
 
     type = "model"
 
-    #: build 并行阶段首次加载的模块（含 lazy import 入口）：预热必须覆盖它们，
-    #: 否则 worker 的深链 import 会与主线程的 transformers 首次加载交错而失败。
+    #: Modules first loaded during the parallel build phase (incl. lazy import entries): prewarm must
+    #: cover them, or a worker's deep-chain import interleaves with the main thread's first transformers load.
     IMPORTS = ('swift.dev.config', 'swift.dev.builder.model', 'swift.dev.builder.adapter',
                'transformers')
 
@@ -262,8 +262,8 @@ class DatasetComponent(ResourceComponent):
 
     type = "dataset"
 
-    #: swift.dev.dataset 是 load_prompt_only_rows 深链的 lazy 入口，顶层连带加载
-    #: transformers——预热它才能保证 worker 线程的 from-import 命中已加载模块。
+    #: swift.dev.dataset is the lazy entry of the load_prompt_only_rows deep chain and pulls in
+    #: transformers at top level; prewarming it makes worker-thread from-imports hit loaded modules.
     IMPORTS = ("swift.dev.config", "swift.dev.recipe.utils", "swift.dev.dataset")
 
     def build(self, inputs: Dict[str, Any]) -> Any:
@@ -572,8 +572,8 @@ class ScorerComponent(ResourceComponent):
                 f'{sorted(reward_rules)} -- the registry is open, plugins extend it '
                 'through swift.dev.reward')
         kwargs = dict(self.params.get('scorer_kwargs') or {})
-        # 注册表双构造协议：SwiftPlugin 型规则吃 args=Config（字段名校验由 _fill 承担）；
-        # twinkle 原生规则类型化旋钮直接透传，未知名先经白名单拒绝。
+        # Dual construction protocol: SwiftPlugin rules take args=Config (field names checked by _fill);
+        # native twinkle rules pass typed knobs through, unknown names rejected by allowlist first.
         if issubclass(cls, SwiftPlugin):
             self.obj = cls(args=_fill(_configs().RewardConfig, kwargs, self.node_id))
         else:
