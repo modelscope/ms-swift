@@ -206,10 +206,18 @@ def _bridge_config_source():
     # find_spec does not execute the package __init__, so this stays a static check (no CUDA import).
     import importlib.util
     from pathlib import Path
+    # Resolve the installed package's source tree first (an editable install points at the real
+    # checkout), so the static check runs whether mcore-bridge is a sibling checkout or a CI
+    # subdirectory. find_spec locates the package WITHOUT executing __init__ (which would pull in
+    # megatron.core / CUDA), keeping this a pure source read. Fall back to the in-repo layout.
     spec = importlib.util.find_spec('mcore_bridge')
-    if spec is None or not spec.origin:
-        return None
-    return Path(spec.origin).resolve().parent / 'config' / 'model_config.py'
+    if spec and spec.submodule_search_locations:
+        for root in spec.submodule_search_locations:
+            candidate = Path(root) / 'config' / 'model_config.py'
+            if candidate.exists():
+                return candidate
+    return (Path(__file__).resolve().parents[4] / 'mcore-bridge' / 'src' / 'mcore_bridge' / 'config'
+            / 'model_config.py')
 
 
 def _megatron_transformer_config_source():

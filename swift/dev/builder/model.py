@@ -758,6 +758,10 @@ def build_ref_model(
         remote_group=name,
         instance_id=instance_id,
     )
+    # The auxiliary is forward-only (reference / teacher): freeze every parameter so mcore DDP skips
+    # the fp32 grad buffer entirely (distributed_data_parallel excludes requires_grad=False params).
+    # Must run before the lazy DDP wrap at forward_only and before any optimizer construction.
+    frozen.freeze_parameters(freeze_regex=".*")
     if len(adapters) > 1:
         raise ValueError(f"{name} currently supports exactly one frozen adapter per auxiliary model.")
     processor_options = input_processor_kwargs(template, template_config, dist, config)
@@ -803,6 +807,10 @@ def frozen_auxiliary_distributed_config(
         nproc_per_node=world_size,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        # A forward-only auxiliary (reference / teacher) never steps an optimizer: the distributed
+        # optimizer's fp32 main-param buffer is pure waste, and for a large teacher (e.g. 35B MoE) it
+        # OOMs the card. The params are frozen below too, so mcore DDP allocates no grad buffer either.
+        use_distributed_optimizer=False,
     )
 
 

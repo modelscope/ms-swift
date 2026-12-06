@@ -256,7 +256,10 @@ def prepare_policy_batch(
         episode_ids=facts.get("episode_ids"),
     )
     scores = scores if order is None else [scores[i] for i in order]
-    pad = (-len(lane)) % resources.model.device_mesh.data_world_size if resources.critic is None else 0
+    # Pad to a DP multiple for BOTH GRPO and PPO: slice_dp needs >=1 row per worker, and a resumed
+    # PPO batch can be partial (lane < data_world_size). The dummies ride the critic/ref/advantage
+    # forwards only and are stripped from targets below, so they never reach the policy/critic update.
+    pad = (-len(lane)) % resources.model.device_mesh.data_world_size
     if pad:
         dummies = resources.traj_update.pad_rows(lane[0], pad_count=pad)
         lane = list(lane) + dummies
