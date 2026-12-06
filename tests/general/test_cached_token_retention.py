@@ -1,9 +1,11 @@
+import os
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 from datasets import Dataset
 
-from swift.pipelines.utils import _select_dataset
+from swift.pipelines.utils import _select_dataset, get_cached_dataset
 
 
 class TestCachedTokenRetention(unittest.TestCase):
@@ -36,6 +38,26 @@ class TestCachedTokenRetention(unittest.TestCase):
 
     def test_legacy_length_column(self):
         self._filter([100, 300], [100], 'Cached tokens retained: 100/400 (25.00%)', column='length')
+
+    def test_cached_dataset_roundtrip(self):
+        dataset = Dataset.from_dict({'lengths': [100, 100, 1000], 'sample_id': [0, 1, 2]})
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'cached')
+            dataset.save_to_disk(path)
+            args = SimpleNamespace(
+                max_length=100,
+                truncation_strategy='delete',
+                data_seed=42,
+                cached_dataset=[path],
+                cached_val_dataset=[])
+            with patch('swift.pipelines.utils.logger') as logger:
+                train, val = get_cached_dataset(args)
+            self.assertEqual(len(train), 1)
+            self.assertEqual(val, [])
+            self.assertEqual(list(train[0]['sample_id']), [0, 1])
+            self.assertEqual(list(train[0]['lengths']), [100, 100])
+            logger.info.assert_any_call('Cached tokens retained: 200/1200 (16.67%)')
+            logger.info.assert_any_call('Dataset filtered, origin length: 3, filtered dataset length: 2')
 
 
 if __name__ == '__main__':
