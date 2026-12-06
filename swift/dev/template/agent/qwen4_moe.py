@@ -20,10 +20,9 @@ _PARAMETER_RE = re.compile(
 
 
 class Qwen4MoeAgentTemplate(BaseAgentTemplate):
-    """Response parsing and tool-schema rendering for qwen4_moe. Prompt rendering in the
-    template path is owned by the checkpoint encoder (`encoding_qwen4.py`); the
-    `_format_*` methods mirror its official forms for standalone agent use. Tool
-    results render as bare content (no wrapper), so the base response handling applies.
+    """Response parsing and tool-schema rendering for qwen4_moe; the `_format_*`
+    methods share the template module's constants so the prompt and standalone
+    agent forms stay identical. Tool results render as bare content (no wrapper).
     """
 
     tool_call_start = "<tool_call>"
@@ -44,33 +43,18 @@ class Qwen4MoeAgentTemplate(BaseAgentTemplate):
         return functions
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
+        from ..families.qwen import TOOL_CALL_C, TOOL_CALL_EXAMPLE, TOOLS_HEAD, TOOLS_TAIL
         tool_descs = [json.dumps(self.wrap_tool(tool), ensure_ascii=False) for tool in tools]
-        tools_prompt = ('# Tools\n\n'
-                        'You may call one or more functions to assist with the user query.\n\n'
-                        'You are provided with function signatures within <tools></tools> XML tags:\n'
-                        '<tools>\n' + '\n'.join(tool_descs) + '\n</tools>\n\n'
-                        'If you choose to call a function, use exactly this format:\n'
-                        '<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n'
-                        '{parameter-value}\n</parameter>\n</function>\n</tool_call>')
+        tools_prompt = TOOLS_HEAD + '\n'.join(tool_descs) + '\n' + TOOLS_TAIL + TOOL_CALL_EXAMPLE + TOOL_CALL_C
         if system:
             tools_prompt = f'{system}\n\n{tools_prompt}'
         return tools_prompt
 
     def _format_tool_calls(self, tool_call_messages) -> str:
+        from ..families.qwen import TOOL_CALL_C, TOOL_CALL_O, format_tool_call_body
         parts = []
         for message in tool_call_messages:
             tool_call = self._parse_tool_call(message['content'])
-            arguments = tool_call['arguments']
-            if isinstance(arguments, dict):
-                pairs = list(arguments.items())
-            elif isinstance(arguments, list):
-                pairs = [pair for item in arguments if isinstance(item, dict) for pair in item.items()]
-            else:
-                pairs = []
-            body = [f'<function={tool_call["name"]}>\n']
-            for key, value in pairs:
-                value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-                body.append(f'<parameter={key}>\n{value}\n</parameter>\n')
-            body.append('</function>\n')
-            parts.append('<tool_call>\n' + ''.join(body) + '</tool_call>')
+            parts.append(TOOL_CALL_O + '\n' + format_tool_call_body(tool_call['name'], tool_call['arguments'])
+                         + TOOL_CALL_C)
         return ''.join(parts)

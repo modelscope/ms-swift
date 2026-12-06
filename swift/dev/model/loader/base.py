@@ -924,8 +924,14 @@ class ModelLoader:
         import transformers
         from packaging.version import Version
         if Version(transformers.__version__) >= Version('5.25'):
-            # TODO: remove it when modelscope_hub release
-            kwargs['use_kernels'] = False
+            try:
+                from modelscope_hub.kernels import patch_kernels_hub
+                patch_kernels_hub()
+                import kernels._internals.hf_hub as kernels_hf_hub
+                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+                    kwargs['use_kernels'] = False
+            except (ImportError, AttributeError):
+                kwargs['use_kernels'] = False
         # Map the sampler engine's raw experts_impl to from_pretrained's experts_implementation; the
         # training builder pre-maps it, so its experts_implementation kwarg passes through untouched.
         experts_impl = kwargs.pop("experts_impl", None)
