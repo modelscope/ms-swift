@@ -595,6 +595,14 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
     import twinkle
     from twinkle import DeviceGroup, Platform
 
+    # One namespace PER SESSION PROCESS, in every mode: actor names are deterministic (remote
+    # class + call site), and sessions that share one ray runtime would collide on the first named
+    # actor. They share one whenever this process attaches instead of starting its own: a cluster
+    # address, or the local runtime already running on the machine (a remote session beside its
+    # twinkle-server, whose cluster ray.init finds). The pid keeps the namespace unique yet
+    # traceable in logs; twinkle reads it when it names and looks up actors (TWINKLE_RAY_NAMESPACE).
+    os.environ['TWINKLE_RAY_NAMESPACE'] = f'webui_session_{os.getpid()}'
+
     if graph.resource.mode == 'remote':
         # mode='remote': the model / sampler engines are served objects, so no local GPU group
         # is declared and no card is made visible. The local ray runtime still boots for the
@@ -617,15 +625,9 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
               f'(served engines; CPU-only local runtime)', file=sys.stderr)
         return
     if graph.resource.mode == 'cluster':
-        # One namespace PER SESSION PROCESS: actor names are deterministic
-        # (remote class + call site), so two concurrent sessions sharing one
-        # cluster would collide on the first named actor. The pid keeps the
-        # namespace unique yet traceable in logs; twinkle reads it when it
-        # names and looks up actors (TWINKLE_RAY_NAMESPACE). RAY_ADDRESS makes
-        # twinkle.initialize attach to the cluster instead of starting one; the
-        # workers inherit this process's env (PYTHONPATH included), so a dev
-        # checkout that is not pip-installed on the nodes still imports there.
-        os.environ['TWINKLE_RAY_NAMESPACE'] = f'webui_session_{os.getpid()}'
+        # RAY_ADDRESS makes twinkle.initialize attach to the cluster instead of starting one; the
+        # workers inherit this process's env (PYTHONPATH included), so a dev checkout that is not
+        # pip-installed on the nodes still imports there.
         os.environ['RAY_ADDRESS'] = graph.resource.cluster_address
     else:
         # Ray's local slots map onto exactly the selected physical cards.

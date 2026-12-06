@@ -13,7 +13,7 @@ import uuid
 from typing import Any, Dict
 
 from ..component import ComponentError, StageComponent
-from ..numeric import LaneRef, lane_handle
+from ..numeric import LaneRef, deref, lane_handle
 from ..placement import NUMERIC_GROUP
 
 class ModelForwardStage(StageComponent):
@@ -43,6 +43,12 @@ class ModelForwardStage(StageComponent):
         data = data if data is not None else batch
         if data is None:
             raise ComponentError(f'{self.node_id}: model_forward needs a wired trajectory input')
+        if self.remote_target is not None:
+            # The rows reach this node as references: a ray model proxy resolves them on the model's
+            # worker, but a served session's body runs in-process over an HTTP handle and nothing
+            # resolves them on the way, so they are dereferenced HERE (the same place train_step and
+            # encode load their rows) before the request is built.
+            data = deref(data)
         raw_fields = self.params.get('outputs') or ['logps']
         fields = [str(field) for field in (raw_fields if isinstance(raw_fields, list) else [raw_fields])]
         if not fields:

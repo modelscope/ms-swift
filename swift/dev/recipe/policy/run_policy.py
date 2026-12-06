@@ -158,6 +158,7 @@ def train_mini_batches(
     ema_manager=None,
     save=None,
     group_size: int = 1,
+    trained_offset: int = 0,
 ) -> int:
     """Replay continuously; record an update only after every participating optimizer succeeds."""
     model, dp = state.model, state.model.device_mesh.data_world_size
@@ -167,8 +168,20 @@ def train_mini_batches(
     total = len(trajs) * max(1, repeats)
     if total % update_size:
         logger.warning("Dropping %d policy sample occurrences from the final replay tail.", total % update_size)
+    # A mid-group resume replays whole groups (so the advantage sees complete groups) but the rows
+    # the checkpoint already trained ride along at the head; skip their optimizer updates so the
+    # resume trains exactly the rows the uninterrupted run would from this step. The offset is a
+    # whole number of updates because the replay cut is group-aligned and rows_per_step divides the
+    # group span; a misaligned offset would train a partial update, so refuse it.
+    skip_updates = trained_offset // update_size if trained_offset else 0
+    if trained_offset % update_size:
+        raise ValueError(
+            f"resume replay_trained_offset={trained_offset} is not a whole number of optimizer updates "
+            f"(update_size={update_size}); the mid-group replay cannot skip partial updates.")
     steps = 0
-    for lo, hi in optimizer_batch_slices(total, train_batch_size, state.ga):
+    for slice_index, (lo, hi) in enumerate(optimizer_batch_slices(total, train_batch_size, state.ga)):
+        if slice_index < skip_updates:
+            continue
         if state.reached_max() or state.should_stop():
             break
         indices = [i % len(trajs) for i in range(lo, hi)]
@@ -243,7 +256,10 @@ def prepare_policy_batch(
         episode_ids=facts.get("episode_ids"),
     )
     scores = scores if order is None else [scores[i] for i in order]
-    pad = (-len(lane)) % resources.model.device_mesh.data_world_size if resources.critic is None else 0
+    # Pad to a DP multiple for BOTH GRPO and PPO: slice_dp needs >=1 row per worker, and a resumed
+    # PPO batch can be partial (lane < data_world_size). The dummies ride the critic/ref/advantage
+    # forwards only and are stripped from targets below, so they never reach the policy/critic update.
+    pad = (-len(lane)) % resources.model.device_mesh.data_world_size
     if pad:
         dummies = resources.traj_update.pad_rows(lane[0], pad_count=pad)
         lane = list(lane) + dummies
@@ -707,6 +723,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             ema_manager=ema,
             save=save,
             group_size=rl.num_generations if rl.rl_type == "real" else 1,
+            trained_offset=int(facts.get("replay_trained_offset") or 0),
         )
 
     state.handler.on_train_begin()

@@ -350,7 +350,10 @@ class SamplerComponent(ResourceComponent):
     the SAME id (one source of truth); the parallel width is the declared
     ``parallel_spec`` (tp, default: one engine spanning every declared card),
     and ``engine_args`` keep any explicit override. The engine and its knobs
-    ride ``build_sampler``'s real signature."""
+    ride ``build_sampler``'s real signature. A remote-mode session
+    (``remote_target``) builds no engine: the sampler is the client rollout
+    face the recipes' ``build_rl_sampler`` builds under mode='remote' -- an
+    ``HTTPSampler`` over the server's served engine."""
 
     type = "sampler"
 
@@ -383,11 +386,32 @@ class SamplerComponent(ResourceComponent):
             raise ComponentError(f"{self.node_id}: model_config: {exc}") from None
         engine = str(self.params.get("engine", "vllm") or "vllm")
         if self.remote_target is not None:
-            # A remote session serves its engines on the twinkle-server; generation is an OpenAI call
-            # against that server (see the served-model resource), not a sampler swift builds.
-            raise ComponentError(
-                f'{self.node_id}: a remote resource page has no local sampler -- the engines are '
-                'served by the twinkle-server; drive generation through its OpenAI API.')
+            # mode='remote': no engine is built here. The sampler is the client ROLLOUT face (the
+            # recipes' build_rl_sampler under remote): an HTTPSampler over the server's served engine,
+            # reached through the client transport the session bootstrap bound. The dev template's
+            # spec rebuilds the server-side template; weight sync stamps each saved adapter onto this
+            # face, and it returns the SampleResponse the rollouts' type guards require.
+            if engine != 'vllm':
+                raise ComponentError(
+                    f"{self.node_id}: a remote resource page serves the vLLM stack only -- engine={engine!r} "
+                    'has no served-sampler client face. Use engine=vllm.')
+            # engine_args / parallel_spec / the card spec shape a LOCAL engine; the served one keeps its
+            # own (the server_config the operator deployed), so they are dropped here and said aloud.
+            if self.params.get('engine_args'):
+                logger.info('%s: engine_args are dropped on a remote resource page: the served engine keeps its own',
+                            self.node_id)
+            from swift.dev.builder.template import build_template_spec
+            from twinkle_client.rollout import HTTPSampler
+            from twinkle_client.sampler import vLLMSampler as ClientSampler
+
+            try:
+                template_config = _configs().TemplateConfig(**dict(self.params.get('template_config') or {}))
+            except TypeError as exc:
+                raise ComponentError(f"{self.node_id}: template_config: {exc}") from None
+            sampler = ClientSampler(model_id)
+            sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))
+            self.obj = HTTPSampler(sampler, template)
+            return self.obj
         engine_args = dict(self.params.get('engine_args') or {})
         # The engine's shape mirrors its DeviceGroup: tp GPUs per worker,
         # cards/tp workers. Derived from the declared spec exactly as the

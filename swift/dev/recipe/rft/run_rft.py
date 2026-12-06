@@ -420,7 +420,7 @@ def run_rft(
     from swift.dev.builder import resolve_rl_dp_size
 
     remote_run = distributed_config.mode == "remote"
-    dp_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size)
+    dp_size = resolve_rl_dp_size(distributed_config, template_config.sequence_parallel_size, model_config)
     train_batch_size = train_config.per_device_train_batch_size * dp_size
     # One resolved value feeds BOTH the step budget and the round's generation chunking: the derived
     # default fills whole optimizer updates on the sampling axis (num_samples per prompt), never the

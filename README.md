@@ -285,8 +285,7 @@ swift export \
     --merge_lora true \
     --push_to_hub true \
     --hub_model_id '<your-model-id>' \
-    --hub_token '<your-sdk-token>' \
-    --use_hf false
+    --hub_token '<your-sdk-token>'
 ```
 
 ### TrainBench (WebUI)

@@ -55,7 +55,7 @@ name, expected = {name!r}, {expected!r}
 model_dir = TinyModel.build(pathlib.Path(tempfile.mkdtemp()) / 'model')
 hf_config = AutoConfig.from_pretrained(model_dir)
 os.environ.setdefault('MASTER_ADDR', '127.0.0.1')
-os.environ.setdefault('MASTER_PORT', {port!r})
+os.environ['MASTER_PORT'] = {port!r}
 if not dist.is_initialized():
     dist.init_process_group('nccl', rank=0, world_size=1)
 if not parallel_state.model_parallel_is_initialized():
@@ -93,9 +93,24 @@ def test_attn_impl_reaches_the_built_model_as_an_enum(name, expected, tmp_path):
     in the component suite can observe.
     """
     script = tmp_path / 'attn_child.py'
-    script.write_text(_CHILD.format(name=name, expected=expected, port='29611'))
+    # Allocate a free port per child: a fixed port (or one inherited from a prior test's lingering
+    # MASTER_PORT) collides when the suite runs these subprocesses back-to-back (EADDRINUSE).
+    import socket
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as _s:
+        _s.bind(('127.0.0.1', 0))
+        _port = str(_s.getsockname()[1])
+    script.write_text(_CHILD.format(name=name, expected=expected, port=_port))
     root = _repo_root()
     env = dict(os.environ)
+    env['MASTER_PORT'] = _port
+    # TE's attention-backend selection is PROCESS-WIDE and sets NVTE_* in os.environ. An earlier
+    # in-process megatron test (fp8/FSDP/seq_cls) leaves NVTE_FLASH_ATTN/NVTE_FUSED_ATTN set in the
+    # pytest process; a fresh subprocess still INHERITS that env, so the per-case backend conflicts
+    # ("NVTE_FUSED_ATTN is set to 1, but attention_backend='flash' require 0"). Clear the attn selectors
+    # so each child starts clean and TE derives them from the requested attention_backend -- this
+    # completes the one-process-per-backend isolation (process AND env), not just the port.
+    for _k in ('NVTE_FLASH_ATTN', 'NVTE_FUSED_ATTN', 'NVTE_UNFUSED_ATTN'):
+        env.pop(_k, None)
     # The child imports tests.v5.tiny, so the repo root must be importable.
     env['PYTHONPATH'] = root + os.pathsep + env.get('PYTHONPATH', '')
     proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env,

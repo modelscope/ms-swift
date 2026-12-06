@@ -718,6 +718,7 @@ def resume_training(
         and not ignore_data_skip
         and "dataloader" not in component_states
         and DRIVER_STATE_KEY not in component_states
+        and not int(state.get("consumed_train_samples") or 0)
     ):
         consumed = int(state.get("consumed_train_samples", 0) or 0)
         if consumed > 0 and getattr(dataloader, "skip_consumed_samples", None) is not None:
@@ -1489,7 +1490,7 @@ def rollout_batch_geometry(
 
     train, rollout = configs.train, configs.rollout
     assert train is not None and rollout is not None
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size, configs.model)
     train_batch_size = train.per_device_train_batch_size * dp
     ga = train.gradient_accumulation_steps
     # One resolved value feeds BOTH the step budget and the prompt dataloader: the derived default

@@ -3407,14 +3407,21 @@ def _check_rl_param_dtype(
     dtype = getattr(rl_config, "actor_param_dtype", "float32") if rl_config is not None else "float32"
     if dtype == "float32":
         return
+    # A PPO critic reuses actor_param_dtype for its OWN parameter storage: assembly.build_critic wires
+    # it into the critic's megatron main_params_dtype / main_grads_dtype / precision-aware optimizer
+    # state (the megatron buffer ignores the model load dtype), and into the transformers load dtype.
+    # So the knob is not ignored on a PPO run even under megatron or a full-parameter policy; other
+    # megatron / full-policy runs still ignore it and are refused.
+    critic_consumes = rl_config.rl_type == "ppo"
     reason = None
     if is_megatron:
-        reason = "--backend megatron: parameter storage follows main_params_dtype"
+        if not critic_consumes:
+            reason = "--backend megatron: parameter storage follows main_params_dtype"
     elif distributed_config.mode == "remote":
         reason = "mode='remote': the server owns the policy's parameters"
     elif rl_config.rl_type not in POLICY_RL_TYPES | DISTILL_RL_TYPES:
         reason = f"rl_type={rl_config.rl_type!r} pins no parameter dtype"
-    elif not has_adapter(tuner_config):
+    elif not has_adapter(tuner_config) and not critic_consumes:
         reason = "a full-parameter policy keeps fp32 master weights in its training strategy"
     if reason:
         raise ValueError(f"--actor_param_dtype {dtype!r} has no effect ({reason}); leave the default.")

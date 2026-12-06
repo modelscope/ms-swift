@@ -87,7 +87,7 @@ def run_dpo(
         rl_type=rl_type,
         reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
-        data_parallel_size=(cluster.model.device_mesh.data_world_size if distributed_config.mode == "ray" else 1),
+        data_parallel_size=cluster.model.device_mesh.data_world_size,
     )
     return run_supervised(
         cluster,
