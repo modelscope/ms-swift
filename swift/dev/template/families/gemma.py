@@ -115,12 +115,17 @@ class Gemma3VisionTemplate(Gemma3Template):
 
     @staticmethod
     def _get_images_kwargs(processor):
+        # transformers>=5.23 moves the processing defaults onto the processor class; >=5.25 exposes
+        # an empty Gemma3ProcessorKwargs._defaults and removes it in 5.29.
         defaults = getattr(processor, 'images_kwargs', None)
         if defaults is not None:
             return defaults
-        from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
+        try:
+            from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
 
-        return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+            return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+        except (ImportError, AttributeError):
+            return {}
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -342,14 +347,31 @@ class Gemma4Template(Template):
                 inputs.videos[index] = [(video_data, video_metadatas)]
             return ["<|video|>"]
 
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        parts = inputs.system_parts
+        if not parts or not all(part.get("type") in (None, "text", "input_text") for part in parts):
+            return
+        if self.template_backend == "swift":
+            # `text | trim + ' '` per part; the jinja gets the parts themselves below
+            inputs.system = "".join((part.get("text") or "").strip() + " " for part in parts)
+        else:
+            inputs.system = parts
+
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
+        if system and inputs.system_parts and "<|tool>" in system:
+            # the parts branch keeps its trailing space in front of the tool block
+            head, sep, tail = system.partition("<|tool>")
+            if not head.endswith(" "):
+                system = f"{head} {sep}{tail}"
         if self._get_enable_thinking(inputs):
             system = "<|think|>\n" + (system or "")
         return system
 
     def _add_non_thinking_prefix(self, inputs: StdTemplateInputs, thinking_prefix: str = "<|channel>thought"):
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
+        # the jinja opens the thought channel at the generation prompt only, not on training turns
+        return
 
     def _remove_thinking_content(self, content: str, thinking_suffix: str = "<channel|>") -> str:
         return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)

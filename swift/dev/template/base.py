@@ -1710,6 +1710,24 @@ class Template(ProcessorMixin, TwinkleTemplate):
         wired = self._wire_tokens() if self.template_meta.wire_tokens else {}
         return [[wired[context]] if isinstance(context, str) and context in wired else context for context in context_list]
 
+    def _encode_content_text(self, text: str) -> Optional[List[int]]:
+        """Content text encoded as ordinary BPE, or None to tokenize as usual.
+
+        Matches the official renderers that pass `allow_special=False`: the whole text is encoded once
+        with special tokens disallowed, so markers merge with the surrounding text instead of
+        becoming control ids.
+        """
+        markers = getattr(self.template_meta, "content_text_markers", None) or []
+        if not markers or not any(marker in text for marker in markers):
+            return None
+        bpe = getattr(self.tokenizer, "model", None)
+        if bpe is not None and hasattr(bpe, "encode"):
+            try:
+                return list(bpe.encode(text, disallowed_special=()))
+            except TypeError:
+                pass
+        return self._tokenize(text, split_special_tokens=True)
+
     def _concat_context_list(
         self,
         context_list: List[Context],
@@ -1753,6 +1771,22 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     res_context_list.append(response)
                     res_context_type.append(ContextType.RESPONSE)
                     continue
+                # only the query is pre-tokenized as content text; a system value keeps its
+                # family-specific structure and goes through the normal encode
+                if isinstance(query, str) and _PLACEHOLDER_QUERY in context:
+                    tokens = self._encode_content_text(query)
+                    if tokens is not None:
+                        head, _, tail = context.partition(_PLACEHOLDER_QUERY)
+                        if not any(
+                            placeholder in head + tail
+                            for placeholder in (
+                                _PLACEHOLDER_SYSTEM, _PLACEHOLDER_QUERY, _PLACEHOLDER_ROUND0, _PLACEHOLDER_ROUND1
+                            )
+                        ):
+                            pieces = [piece for piece in (head, tokens, tail) if piece != ""]
+                            res_context_list += pieces
+                            res_context_type += [ContextType.OTHER] * len(pieces)
+                            continue
                 if replacements and "{{" in context:
                     context = _PLACEHOLDER_RE.sub(
                         lambda match: replacements.get(match.group(0), match.group(0)), context
@@ -2224,9 +2258,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _is_add_non_thinking_round(self, messages, i, start_idx):
         return i >= start_idx and messages[i]["role"] == "assistant"
 
-    def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
+    def _add_non_thinking_prefix(
+        self, inputs, thinking_prefix="<think>", non_thinking_prefix: Optional[str] = None
+    ) -> None:
         messages = inputs.messages
-        non_thinking_prefix = self.template_meta.train_final_think_block
+        if non_thinking_prefix is None:
+            non_thinking_prefix = self.template_meta.train_final_think_block
         if not non_thinking_prefix:
             return
         start_idx = self._non_thinking_prefix_start(messages)
@@ -2422,6 +2459,14 @@ class Template(ProcessorMixin, TwinkleTemplate):
             else:
                 i += 1
 
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        """Hook after the thinking policy and message pairing, before the contexts are built.
+
+        A family that rewrites message content into its own encoding form does it here, so later
+        passes see the final shape instead of relying on where this call happens to sit.
+        """
+        return
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -2434,6 +2479,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         else:
             system = None
         self._get_std_messages(inputs.messages)
+        self._on_messages_ready(inputs)
         self._validate_message_capabilities(inputs.messages)
 
         res_context_list: List[Context] = []
@@ -2650,8 +2696,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         length = max(lengths)
         return length
 
-    def _encode_truncated(self, inputs: StdTemplateInputs):
-        self._preprocess_inputs(inputs)
+    def _encode_for_mode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        """Mode dispatch for `_encode_truncated`. A template whose renderer also owns the
+        engine-mode prompt overrides this hook: the engine branch calls `Template._encode`
+        directly, so a subclass `_encode` override alone would be bypassed there."""
         if self.mode in {"vllm", "lmdeploy", "sglang"}:
             # For multi-modal models, images do not need to be pre processed here
             # vllm/lmdeploy/sglang will handle the logic
@@ -2665,6 +2713,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     encoded[key] = value
         else:
             encoded = self._encode(inputs)
+        return encoded
+
+    def _encode_truncated(self, inputs: StdTemplateInputs):
+        self._preprocess_inputs(inputs)
+        encoded = self._encode_for_mode(inputs)
         input_ids = encoded.get("input_ids")
         labels = encoded.get("labels")
         length = self._get_length(input_ids, labels)

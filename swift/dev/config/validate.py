@@ -103,6 +103,7 @@ def validate_configs(
     _check_megatron_attn_backend(model_config, template_config, is_megatron)
     _check_attn_impl_availability(model_config)
     _check_attn_dtype_support(model_config, is_megatron)
+    _check_wd_qk_layernorm(model_config, train_config, is_megatron)
     _check_padding_free_attn(model_config, template_config, dataset_config, is_megatron)
     _check_mtp(model_config, is_megatron, tuner_config)
     _check_mtp_rollout(model_config, rollout_config, tuner_config)
@@ -2651,6 +2652,21 @@ def _check_attn_dtype_support(model_config: 'ModelConfig', is_megatron: bool) ->
                 f'{attn_impl!r} and torch_dtype={dtype or "bf16 (default)"!r}: the family declares this '
                 'pair broken (backward produces NaN). Pass --attn_impl flash_attention_2 (or another '
                 'supported implementation), or change torch_dtype.')
+
+
+def _check_wd_qk_layernorm(model_config: 'ModelConfig', train_config: 'TrainConfig', is_megatron: bool) -> None:
+    """Weight decay on q/k layernorms is only validated for the families whose recipe uses it."""
+    if not is_megatron or not train_config.apply_wd_to_qk_layernorm:
+        return
+    supported = {'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'}
+    from swift.dev.model.loader import match_model_type
+
+    model_type = model_config.model_type
+    if not model_type and model_config.model:
+        model_type = match_model_type(model_config.model)
+    if model_type not in supported:
+        raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {sorted(supported)}; '
+                         f'got model_type={model_type!r}.')
 
 
 def _check_padding_free_attn(

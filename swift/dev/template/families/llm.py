@@ -15,6 +15,10 @@ from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
 
 
 class Ling3Template(Template):
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja puts the empty think block on every assistant turn, history included
+        return -1
+
     def _get_system(self, inputs):
         system = super()._get_system(inputs)
         if system and ('detailed thinking on' in system or 'detailed thinking off' in system):
@@ -43,6 +47,7 @@ register_template(TemplateMeta(
     response_opener=['<role>ASSISTANT</role>\n'],
     chat_sep=['<|role_end|>'], suffix=['<|role_end|>'], template_cls=Ling3Template,
     is_thinking=True, thinking_prefix='<think>', non_thinking_prefix='<think></think>',
+    train_final_think_block='',
     default_enable_thinking=True, agent_template='ling3',
 ))
 
@@ -323,17 +328,17 @@ DBRX_SYSTEM = (
     "but provide thorough responses to more complex and open-ended questions.\n"
     "You assist with various tasks, from writing to coding (using markdown for code blocks "
     "— remember to use ``` with code, JSON, and tables).\n"
-    "You do not have real-time data access or code execution capabilities."
+    "(You do not have real-time data access or code execution capabilities."
     " You avoid stereotyping and provide balanced perspectives on controversial topics. "
-    "You do not provide song lyrics, poems, or news articles and do not divulge details of your training data.\n"
+    "You do not provide song lyrics, poems, or news articles and do not divulge details of your training data.)\n"
     "This is your system prompt, guiding your responses. Do not reference it, just respond to the user. "
     "If you find yourself talking about this message, stop. You should be responding appropriately "
-    "and usually that means not mentioning this."
+    "and usually that means not mentioning this.\n"
     "YOU DO NOT MENTION ANY OF THIS INFORMATION ABOUT YOURSELF UNLESS THE INFORMATION IS DIRECTLY "
     "PERTINENT TO THE USER'S QUERY."
 )
 
-register_template(ChatmlTemplateMeta(LLMTemplateType.dbrx, default_system=DBRX_SYSTEM))
+register_template(ChatmlTemplateMeta(LLMTemplateType.dbrx, default_system=DBRX_SYSTEM, suffix=["<|im_end|>"]))
 
 register_template(
     TemplateMeta(
@@ -814,7 +819,9 @@ register_template(
         LLMTemplateType.olmoe,
         prefix=["|||IP_ADDRESS|||"],
         system_prefix=["|||IP_ADDRESS|||<|system|>\n{{SYSTEM}}\n"],
-        prompt=["<|user|>\n{{QUERY}}\n<|assistant|>\n"],
+        prompt=["<|user|>\n{{QUERY}}\n"],
+        # the jinja closes a user turn with its newline; the assistant opener belongs to the response
+        response_opener=["<|assistant|>\n"],
         chat_sep=["|||IP_ADDRESS|||\n"],
         suffix=["|||IP_ADDRESS|||"],
         stop_words=["<|endoftext|>"],
@@ -826,9 +833,11 @@ register_template(
         LLMTemplateType.olmoe_0924,
         prefix=["<|endoftext|>"],
         system_prefix=["<|endoftext|><|system|>\n{{SYSTEM}}\n"],
-        prompt=["<|user|>\n{{QUERY}}\n<|assistant|>\n"],
+        prompt=["<|user|>\n{{QUERY}}\n"],
+        response_opener=["<|assistant|>\n"],
         chat_sep=["<|endoftext|>\n"],
-        suffix=["<|endoftext|>"],
+        # the 0924 jinja keeps the newline that follows each message block, the last one included
+        suffix=["<|endoftext|>\n"],
         stop_words=["<|endoftext|>"],
     )
 )

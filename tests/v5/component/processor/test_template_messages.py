@@ -32,7 +32,8 @@ SWIFT_EPISODE = [
 OPENAI_NORMALIZED = [
     {"role": "user", "content": "weather?"},
     {"role": "tool_call", "content": {"name": "get_weather", "arguments": '{"city": "SF"}'}},
-    {"role": "tool", "tool_call_id": "c1", "content": "sunny"},
+    # the tool name is only implied by tool_call_id; the normaliser resolves it for the agent renderers
+    {"role": "tool", "tool_call_id": "c1", "name": "get_weather", "content": "sunny"},
     {"role": "assistant", "content": "It is sunny."},
 ]
 

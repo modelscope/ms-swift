@@ -65,6 +65,6 @@ class OpenBuddyMixtralLoader(ModelLoader):
     model_type = "openbuddy_mixtral"
     model_cls = "transformers:AutoModelForCausalLM"
     architectures = ["MixtralForCausalLM"]
-    template = "openbuddy"
+    template = "openbuddy_v18"
     requires = ["transformers>=4.36"]
     models = [("OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k", "OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k")]

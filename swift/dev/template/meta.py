@@ -82,6 +82,8 @@ class TemplateMeta:
     #: ends there (LLaVA-OneVision), which stripping a whitespace character cannot express.
     generation_opener: Optional[Prompt] = None
     history_thinking_prefix: str = ""  # head of a history turn once its thinking is removed
+    #: Content markers to encode as ordinary text, like the official `allow_special=False` path.
+    content_text_markers: List[str] = field(default_factory=list)
 
     def to_generate_template_meta(self) -> "TemplateMeta":
         """The generation-only variant for ``use_chat_template=False``: bare ``{{QUERY}}`` prompt, bos on."""

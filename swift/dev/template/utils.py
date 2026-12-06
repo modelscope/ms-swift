@@ -284,14 +284,24 @@ def normalize_messages(messages: "Messages") -> "Messages":
     a message may also carry swift's per-message ``loss`` / ``loss_scale``.
     """
     normalized: List[Dict[str, Any]] = []
+    call_names: Dict[str, str] = {}
     for message in messages:
         if message.get("role") != "assistant":
+            # the tool name is only implied by `tool_call_id`; resolve what the agent templates render
+            if message.get("role") in {"tool", "tool_response"} and not message.get("name"):
+                name = call_names.get(message.get("tool_call_id"))
+                if name:
+                    message = {**message, "name": name}
             normalized.append(message)
             continue
         tool_calls = message.get("tool_calls")
         if not tool_calls:
             normalized.append(message)
             continue
+        for call in tool_calls:
+            function = call.get("function", call)
+            if call.get("id") and function.get("name"):
+                call_names[call["id"]] = function["name"]
         turn_fields = {key: message[key] for key in _TURN_FIELDS if key in message}
         turn = {key: value for key, value in message.items() if key != "tool_calls"}
         if turn.get("content") or turn.get("reasoning_content"):

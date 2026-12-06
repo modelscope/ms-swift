@@ -33,7 +33,6 @@ register_template(
         ["{{QUERY}} [/INST]"],
         ["</s><s>[INST] "],
         ["</s>"],
-        default_system=LLAMA_DEFAULT_SYSTEM,
         system_prefix=["<s>[INST] <<SYS>>\n{{SYSTEM}}\n<</SYS>>\n\n"],
     )
 )

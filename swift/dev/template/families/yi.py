@@ -7,14 +7,10 @@ from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
-from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
+from .utils import ChatmlTemplateMeta
 
-register_template(
-    ChatmlTemplateMeta(
-        LLMTemplateType.yi_coder,
-        default_system=DEFAULT_SYSTEM,
-    )
-)
+# Yi-Coder's chat jinja has no default system (chatml with no system turn when none is given)
+register_template(ChatmlTemplateMeta(LLMTemplateType.yi_coder))
 
 yi_vl_default_system = (
     "This is a chat between an inquisitive human and an AI assistant. Assume the role of the AI assistant. "

@@ -39,9 +39,9 @@ class TestAgentTemplateMap:
         'chatglm4', 'deepseek_v3_1', 'deepseek_v4', 'gemma4', 'glm4', 'glm4_5', 'glm4_7', 'glm5_1',
         'glm_ocr', 'hermes', 'hunyuan_hermes', 'hy_v3', 'hy_v3_preview', 'kimi_k25', 'kimi_k3', 'llama3',
         'llama4', 'lfm3', 'ling3', 'minicpm5', 'minimax_m2', 'minimax_m3', 'mistral', 'nemotron3_5', 'qwen3',
-        'qwen3_5', 'qwen3_coder',
+        'qwen3_5', 'qwen3_coder', 'qwen4_moe',
         'qwen_en', 'qwen_en_parallel', 'qwen_zh', 'qwen_zh_parallel', 'react_en', 'react_grpo',
-        'react_zh', 'seed_oss', 'toolbench', 'youtu',
+        'react_zh', 'seed_oss', 'step3_vl', 'toolbench', 'youtu',
     }
 
     def test_map_is_complete(self):

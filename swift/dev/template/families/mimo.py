@@ -15,7 +15,10 @@ from .utils import ChatmlTemplateMeta
 
 @dataclass
 class MiMoV2TemplateMeta(ChatmlTemplateMeta):
+    # V2.5 injects this system when the sample has none; V2.6 uses `MiMoV26TemplateMeta`
     default_system: Optional[str] = "You are MiMo, a helpful AI assistant engineered by Xiaomi."
+    non_thinking_prefix: str = ""
+    train_final_think_block: str = ""
     auto_add_bos: bool = False
     stop_words: List = field(default_factory=lambda: ["<|endoftext|>"])
     prefix: List = field(default_factory=list)
@@ -26,6 +29,22 @@ class MiMoV2TemplateMeta(ChatmlTemplateMeta):
 
 
 class MiMoV2Template(Template):
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn in the empty think block, history included
+        return -1
+
+    def _get_response_prefix(self, inputs=None):
+        # keep the common priority (request > instance > default); only the default differs
+        response_prefix = None if inputs is None else inputs.chat_template_kwargs.get("response_prefix")
+        if response_prefix is None:
+            response_prefix = self.response_prefix
+        if response_prefix is not None:
+            return response_prefix
+        # an explicit request or CLI value disables it; the template default keeps the plain prompt
+        if self._explicit_non_thinking(inputs):
+            return self.template_meta.non_thinking_prefix
+        return ""
+
     image_token_id = 151655
     video_token_id = 151656
     audio_token_id = 151669
@@ -159,4 +178,10 @@ class MiMoV2Template(Template):
         return result
 
 
+@dataclass
+class MiMoV26TemplateMeta(MiMoV2TemplateMeta):
+    default_system: Optional[str] = None
+
+
 register_template(MiMoV2TemplateMeta("mimo_v2", template_cls=MiMoV2Template))
+register_template(MiMoV26TemplateMeta("mimo_v2_6", template_cls=MiMoV2Template))

@@ -965,6 +965,11 @@ class ModelLoader:
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
+        import transformers
+        from packaging.version import Version
+        if Version(transformers.__version__) >= Version('5.25'):
+            # TODO: remove it when modelscope_hub release
+            kwargs['use_kernels'] = False
         model = self.resolve_model_cls().from_pretrained(model_dir, config=config, **kwargs)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)

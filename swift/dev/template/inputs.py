@@ -46,6 +46,8 @@ class StdTemplateInputs:
 
     margin: Optional[float] = None  # for reward modeling
     chat_template_kwargs: Dict[str, Any] = field(default_factory=dict)  # from dataset
+    #: the original content parts of a `system` message, when it did not arrive as a string
+    system_parts: Optional[List[Any]] = None
     extra_kwargs: Dict[str, Any] = field(default_factory=dict)
 
     mm_processor_kwargs: Dict[str, Any] = field(default_factory=dict)
@@ -101,6 +103,11 @@ class StdTemplateInputs:
         content_parts = any(
             isinstance(message["content"], list) and message["content"]
             and not isinstance(message["content"][0], int) for message in messages)
+        system_parts = None
+        if messages and messages[0]["role"] == "system":
+            content = messages[0]["content"]
+            if isinstance(content, list) and content and not isinstance(content[0], int):
+                system_parts = content
         media_kwargs = StdTemplateInputs.remove_messages_media(messages)
         # the system message rides the same parts folding as every other message (a parts-form
         # system would otherwise reach the renderer as a list), then lifts out as `system`.
@@ -136,6 +143,7 @@ class StdTemplateInputs:
             extra_kwargs=extra_kwargs,
             mm_processor_kwargs=mm_processor_kwargs,
             content_parts=content_parts,
+            system_parts=system_parts,
             **kwargs,
             **media_kwargs,
         )

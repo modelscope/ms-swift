@@ -32,6 +32,19 @@ register_template(
 
 register_template(
     TemplateMeta(
+        LLMTemplateType.openbuddy_v18,
+        prefix=[],
+        prompt=["User: {{QUERY}}\n"],
+        # two user turns are two `User:` blocks; no eos in between
+        response_opener=["Assistant:"],
+        chat_sep=["</s>\n"],
+        suffix=[],
+        system_prefix=["{{SYSTEM}}\n"],
+    )
+)
+
+register_template(
+    TemplateMeta(
         LLMTemplateType.openbuddy2,
         prefix=[],
         prompt=["<|role|>user<|says|>{{QUERY}}<|end|>\n"],

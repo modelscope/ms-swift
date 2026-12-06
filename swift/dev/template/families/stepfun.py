@@ -314,6 +314,10 @@ register_template(
 
 
 class Step3VLTemplate(Template):
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # a tool follow-up carries a real user turn, so it counts as the last query
+        return self._get_last_user_index(messages)
+
     use_model = True
     support_padding_free = False
     image_token_id = 151679
@@ -425,10 +429,14 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
+        agent_template="step3_vl",
         default_system=None,
         is_thinking=True,
         thinking_prefix="<think>\n",
         default_enable_thinking=True,
         force_thinking=True,
+        # prefix when the turn has no reasoning content
+        non_thinking_prefix="\n\n\n\n",
+        train_final_think_block="\n\n\n\n",
     )
 )

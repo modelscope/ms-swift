@@ -46,6 +46,12 @@ class LossScale:
             is_last_round = 2 * i >= last_user_round
             query, loss, loss_scale = None, None, None
             if context_type == ContextType.RESPONSE:
+                if 2 * i + 1 >= len(messages):
+                    raise ValueError(
+                        "More response contexts than assistant messages: one round can carry exactly one "
+                        "`{{RESPONSE}}`; render multiple frames (thinking/text/tool) as one response string "
+                        "instead of several contexts."
+                    )
                 query = messages[2 * i]["content"]
                 # Currently, we only support applying loss/mask to the response part.
                 loss = messages[2 * i + 1].get("loss")

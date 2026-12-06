@@ -381,6 +381,26 @@ class Qwen3_8MoeLoader(Qwen3_5MoeLoader):
     models = ["Qwen/Qwen3.8-2.4T-A95B", "Qwen/Qwen3.8-2.4T-A95B-FP8"]
 
 
+def _disable_cudnn_sdpa_for_head_dim_256(config) -> None:
+    """Avoid NaN query gradients from the cuDNN SDPA backward on head_dim=256 attention.
+
+    With an explicit mask and short sequences, cuDNN's backward returns NaN in grad_q while the
+    forward, grad_k and grad_v stay finite, so training silently stops updating weights
+    (https://github.com/pytorch/pytorch/issues/206817). The flag must be process-wide rather than
+    a scoped `sdpa_kernel`: gradient checkpointing recomputes the forward during backward and
+    selects the backend again outside that scope.
+    """
+    import torch
+
+    text_config = getattr(config, 'text_config', config)
+    if getattr(text_config, 'head_dim', None) != 256:
+        return
+    if torch.cuda.is_available() and torch.backends.cuda.cudnn_sdp_enabled():
+        torch.backends.cuda.enable_cudnn_sdp(False)
+        logger.info('Disabled the cuDNN SDPA backend: its backward produces NaN query gradients '
+                    'for head_dim=256 attention with short sequences.')
+
+
 @register_model
 class Qwen4ExpLoader(Qwen3VLLoader):
     model_type = "qwen4_exp"
@@ -392,9 +412,15 @@ class Qwen4ExpLoader(Qwen3VLLoader):
     mcore_model_type = "qwen4_exp"
     models = ["Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen3.8-Flash-Next-FP8"]
 
+    @property
+    def model_arch(self) -> ModelArch:
+        # qwen2_vl partition (main ModelArch.qwen2_vl): single merger, no deepstack.
+        return Qwen2VLLoader.model_arch.fget(self)
+
     def process_model(self, model):
         from ._qwen4_exp import _patch_qwen4_exp_ple_input_ids
 
+        _disable_cudnn_sdpa_for_head_dim_256(model.config)
         _patch_qwen4_exp_ple_input_ids(model)
         return model
 
@@ -420,7 +446,10 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         if len(getattr(config, "ple_layer_ids", []) or []) > 1:
             raise ValueError("Qwen4Exp FSDP2 supports at most one PLE layer.")
         for module in model.modules():
-            if type(module).__name__ == "Qwen4ExpTextQSAIndexer" and not getattr(module, "_swift_no_grad", False):
+            # Modular expansion gives each model type its own indexer class.
+            if type(module).__name__ in {"Qwen4ExpTextQSAIndexer", "Qwen4MoeTextQSAIndexer"} and not getattr(
+                module, "_swift_no_grad", False
+            ):
                 module.forward = torch.no_grad()(module.forward)
                 module._swift_no_grad = True
         table = _qwen4_exp_single_ngram_module(model)
@@ -448,6 +477,19 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         if table.weight.is_meta:
             _load_qwen4_exp_ple_ngram_from_cache(model, cache_path, model_dir)
         _pin_qwen4_exp_ple_ngram_on_host(model)
+
+
+@register_model
+class Qwen4MoeLoader(Qwen4ExpLoader):
+    model_type = "qwen4_moe"
+    model_cls = "transformers:Qwen4MoeForConditionalGeneration"
+    architectures = ["Qwen4MoeForConditionalGeneration"]
+    template = "qwen4_moe"
+    requires = ["transformers>=5.26.0", "qwen_vl_utils>=0.0.14", "decord"]
+    # No bridge conversion declared yet (main ships no megatron support either); do not inherit
+    # qwen4_exp's mapping.
+    mcore_model_type = None
+    models = ["Qwen/Qwen4-35B-A3B"]
 
 
 @register_model
