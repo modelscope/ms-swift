@@ -37,7 +37,7 @@ def build_offline_objects(
     from twinkle.perf import Perf
 
     from swift.dev.builder import build_dataset, build_dp_mesh
-    from swift.dev.builder.remote import configure_remote_loss, configure_remote_metric
+    from swift.dev.builder.remote import configure_remote_loss, configure_remote_metric, remote_data_world_size
 
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config, tuner_config, rl_config = configs.distributed, configs.tuner, configs.rl
@@ -82,11 +82,18 @@ def build_offline_objects(
             "or run mode=local/ray for full-parameter task heads."
         )
     sp = template_config.sequence_parallel_size
-    sp_mesh = (
-        None
-        if (remote and rl_config is not None) or (distributed_config.mode == "ray" and sp <= 1)
-        else build_dp_mesh(distributed_config, sp)
-    )
+    if remote:
+        # The server's slice_dp shards the global batch by its OWN data-parallel width, so the client
+        # dataloader must size that batch by the served DP (queried now, before the model/adapter exist).
+        # The loader stays unsharded on the single-process client (mesh dropped in _twinkle_loader_layout).
+        from twinkle import DeviceMesh
+        sp_mesh = DeviceMesh.from_sizes(dp_size=remote_data_world_size(model_config, distributed_config))
+    else:
+        sp_mesh = (
+            None
+            if (distributed_config.mode == "ray" and sp <= 1)
+            else build_dp_mesh(distributed_config, sp)
+        )
     processor, template = prepare_template(
         configs,
         task_type=task_type,

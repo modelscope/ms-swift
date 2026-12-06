@@ -244,6 +244,9 @@ class _ToyState:
     def on_step_begin(self):
         pass
 
+    def publish_state(self, **kwargs):
+        pass
+
     def on_pre_optimizer_step(self):
         pass
 

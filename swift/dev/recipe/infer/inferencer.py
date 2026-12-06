@@ -190,7 +190,8 @@ class Inferencer(Recipe):
                 "extra device."
             )
         _initialize_for_sampling(
-            distributed_config, reward_groups, sampler_needs_devices=self.backend not in ("no", "openai"))
+            distributed_config, reward_groups, sampler_needs_devices=self.backend not in ("no", "openai"),
+            sampler_gpus_per_worker=self.infer_config.sampler_gpus_per_worker)
 
         rows = load_prompt_only_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio)
         if not rows:
@@ -836,7 +837,7 @@ def _reward_device_groups(
 
 def _initialize_for_sampling(
     distributed_config: "DistributedConfig", reward_groups: List[Tuple[str, int, int]], *,
-    sampler_needs_devices: bool = True
+    sampler_needs_devices: bool = True, sampler_gpus_per_worker: int = 1
 ) -> None:
     """Initialize twinkle, giving the sampler -- and each GPU-resident reward model -- its own group.
 
@@ -867,8 +868,17 @@ def _initialize_for_sampling(
         # process_configs applies to a ray run, so a programmatic run_infer with the Config default
         # needs no extra knob.
         sampler_ranks = max(distributed_config.nproc_per_node or _visible_device_count(), 1)
-        distributed_config.nproc_per_node = sampler_ranks
-        groups.append((SAMPLER_GROUP, list(range(sampler_ranks)), 1))
+        gpus_per_worker = max(1, sampler_gpus_per_worker)
+        if sampler_ranks % gpus_per_worker != 0:
+            raise ValueError(
+                f"sampler_gpus_per_worker={gpus_per_worker} must divide the sampler's "
+                f"{sampler_ranks} cards evenly (each worker shards across that many cards).")
+        # The sampler mesh carries one rank per WORKER (cards // gpus_per_worker), not per card:
+        # gpus_per_worker>1 places one worker on that many cards so a transformers engine with
+        # device_map='auto' splits a model too large for one card across them instead of offloading
+        # to meta. gpus_per_worker=1 keeps the historical pure-DP layout (mesh dp == card count).
+        distributed_config.nproc_per_node = sampler_ranks // gpus_per_worker
+        groups.append((SAMPLER_GROUP, list(range(sampler_ranks)), gpus_per_worker))
         start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:
         groups.append((name, list(range(start, start + world_size)), gpus_per_worker))

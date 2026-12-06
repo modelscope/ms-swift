@@ -854,6 +854,8 @@ class ModelLoader:
         revision: Optional[str] = None,
         torch_dtype: Optional[torch.dtype] = None,
         attn_implementation: Optional[str] = None,
+        rope_scaling: Optional[Any] = None,
+        max_model_len: Optional[int] = None,
     ) -> Tuple[PretrainedConfig, Any]:
         """Build the config and then the processor of ``model_dir``: the sequence every consumer replays.
 
@@ -877,6 +879,15 @@ class ModelLoader:
         with apply_context(None, TransformersDynamicModulePatch()):
             config = self.process_config(self.build_config(model_dir, revision=revision, **kwargs))
             self.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_implementation)
+            # The rope override the training builder used to apply after prepare; folding it in keeps
+            # the sampler engine's config identical (D05 criterion 4). A requested rope must be written
+            # before the model builds so it initializes with the right position encoding.
+            if rope_scaling is not None or max_model_len is not None:
+                from types import SimpleNamespace
+
+                from swift.dev.builder.model import _apply_rope_scaling
+                _apply_rope_scaling(
+                    config, SimpleNamespace(rope_scaling=rope_scaling, max_model_len=max_model_len))
             processor = self.process_tokenizer(
                 self.build_processor(model_dir, config, revision=revision, **kwargs))
         return config, processor
@@ -906,6 +917,15 @@ class ModelLoader:
         from twinkle.patch.awq import apply_awq_compat
 
         apply_awq_compat(config)
+        ModelLoader._compat_rope_scaling(config)
+        if getattr(config, "auto_map", None):
+            ModelLoader.compat_dynamic_cache_legacy()
+            # Some 4.x remote-code reward configs (Qwen2RMConfig) never declare pad_token_id, yet
+            # their modeling reads config.pad_token_id in __init__ (modeling_qwen2_rm.py:814); 5.x
+            # config __getattribute__ raises instead of returning None. Default it to eos so the
+            # remote-code model builds; native configs always carry it and are untouched.
+            if getattr(config, "pad_token_id", None) is None:
+                config.pad_token_id = getattr(config, "eos_token_id", None)
         if not hasattr(config, "keys_to_ignore_at_inference"):
             config.keys_to_ignore_at_inference = []
         if "past_key_values" not in config.keys_to_ignore_at_inference:
@@ -920,6 +940,44 @@ class ModelLoader:
                 HfConfigFactory.set_config_attr(config, key, resolved, include_vit=True, ensure_set=False)
             for key in ("_flash_attn_2_enabled", "use_flash_attn", "_use_flash_attention_2"):
                 HfConfigFactory.set_config_attr(config, key, use_flash_attn, include_vit=True, ensure_set=False)
+
+    @staticmethod
+    def _compat_rope_scaling(config) -> None:
+        """Restore the checkpoint's RoPE-scaling intent across the transformers 4.x -> 5.x key rename.
+
+        transformers 5.x rewrites ``rope_scaling`` to ``{'rope_type': ...}`` and injects a
+        ``{'rope_type': 'default', 'rope_theta': ...}`` dict even when the checkpoint declared
+        ``rope_scaling=None``. Remote-code checkpoints written for 4.x read the legacy
+        ``rope_scaling['type']`` key (InternLM2's ``_init_rope``) and only understand
+        ``'linear'``/``'dynamic'``, so the injected default raises ``KeyError('type')`` then
+        ``Unknown RoPE scaling type default``. ``'default'`` means no scaling, identical to ``None``
+        (what the checkpoint originally had), so revert it; for real scaling, alias ``type`` <->
+        ``rope_type`` so both spellings resolve.
+
+        Only remote-code configs (``auto_map`` present) are touched: transformers-native models derive
+        ``rope_parameters`` from the ``rope_scaling`` dict and subscript it unconditionally, so handing
+        them ``None`` would crash their rope init. The legacy ``['type']`` reader only exists in
+        remote code, which is exactly the population that needs the compat.
+        """
+        from swift.dev.utils import HfConfigFactory
+
+        if not getattr(config, "auto_map", None):
+            return
+        rope = HfConfigFactory.get_config_attr(config, "rope_scaling")
+        if not isinstance(rope, dict):
+            return
+        rope = dict(rope)
+        rope_type = rope.get("rope_type", rope.get("type"))
+        if rope_type == "default" and "factor" not in rope:
+            theta = rope.get("rope_theta")
+            if theta is not None and HfConfigFactory.get_config_attr(config, "rope_theta") is None:
+                HfConfigFactory.set_config_attr(config, "rope_theta", theta)
+            HfConfigFactory.set_config_attr(config, "rope_scaling", None)
+            return
+        if rope_type is not None:
+            rope.setdefault("type", rope_type)
+            rope.setdefault("rope_type", rope_type)
+        HfConfigFactory.set_config_attr(config, "rope_scaling", rope)
 
     @staticmethod
     def init_generation_config(model, model_dir: str) -> None:
@@ -967,12 +1025,71 @@ class ModelLoader:
         check_model_inputs._swift_compat = True
         generic.check_model_inputs = check_model_inputs
 
+    @staticmethod
+    def compat_dynamic_cache_legacy() -> None:
+        """Restore the legacy ``DynamicCache`` tuple API for transformers 4.x remote-code models.
+
+        transformers 5.x removed ``from_legacy_cache`` (classmethod wrapping a legacy tuple
+        ``past_key_values``) and ``to_legacy_cache`` (instance method exporting it); 4.x remote-code
+        modeling (InternLM2 ``modeling_internlm2.py:966/1030``, Qwen2 PRM) calls both on the forward
+        path, so scoring raises ``AttributeError`` before/after compute. Re-add them in terms of the
+        surviving ``update(key, value, layer_idx)`` API and the 5.x ``layers[*].keys/values`` storage.
+        ``from_legacy_cache(None)`` returns an empty cache (not None) so the modeling's output
+        ``next_cache.to_legacy_cache()`` always has a Cache to call. Idempotent; native 5.x models
+        never call either method, so restoring them changes nothing for them.
+        """
+        from transformers.cache_utils import DynamicCache
+
+        if not hasattr(DynamicCache, "from_legacy_cache"):
+
+            @classmethod
+            def from_legacy_cache(cls, past_key_values):
+                cache = cls()
+                if past_key_values is None:
+                    return cache
+                for layer_idx, layer in enumerate(past_key_values):
+                    cache.update(layer[0], layer[1], layer_idx)
+                return cache
+
+            DynamicCache.from_legacy_cache = from_legacy_cache
+
+        if not hasattr(DynamicCache, "to_legacy_cache"):
+
+            def to_legacy_cache(self):
+                legacy = tuple((layer.keys, layer.values) for layer in self.layers if layer.is_initialized)
+                return legacy or None
+
+            DynamicCache.to_legacy_cache = to_legacy_cache
+
+        if not hasattr(DynamicCache, "get_usable_length"):
+
+            def get_usable_length(self, new_seq_length, layer_idx=0):
+                return self.get_seq_length(layer_idx)
+
+            DynamicCache.get_usable_length = get_usable_length
+
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from twinkle.patch.awq import apply_awq_compat
 
+        from swift.dev.builder.model import _patch_tp_plan
+
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
-        model = self.resolve_model_cls().from_pretrained(model_dir, config=config, **kwargs)
+        # The sampler engine forwards the checkpoint's raw experts_impl; map it to from_pretrained's
+        # experts_implementation here so both sides reach the same MoE kernel (the training builder
+        # pre-maps it, so its experts_implementation kwarg passes through untouched).
+        experts_impl = kwargs.pop("experts_impl", None)
+        if experts_impl is not None:
+            from swift.dev.builder.model import _forward_experts_impl
+            _forward_experts_impl(kwargs, experts_impl)
+        model_cls = self.resolve_model_cls()
+        # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
+        # multi-device torchrun; the guard + context live here so the training builder and the
+        # sampler engine reach from_pretrained identically (D05).
+        if hasattr(model_cls, "_tp_plan"):
+            model_cls._tp_plan = model_cls._tp_plan or {}
+        with _patch_tp_plan():
+            model = model_cls.from_pretrained(model_dir, config=config, **kwargs)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
@@ -1003,6 +1120,80 @@ class ModelLoader:
 
     def process_model(self, model):
         return model
+
+    @staticmethod
+    def finalize_load(model, processor, info, model_dir, *, new_special_tokens=None, pad_token_id=None):
+        """Post-build steps shared by the training builder and the transformers sampler engine.
+
+        Both consumers reach ``prepare`` -> ``build_model`` -> ``process_model``; this is the
+        post-build half the builder used to inline and the engine skipped: grow the encoding
+        tokenizer with the training new special tokens, normalize pad/eos, attach ``model_info`` /
+        ``model_meta`` / ``model_dir`` to processor and model, initialize ``generation_config`` and
+        write ``pad_token_id``. Training-only steps (seq_cls head, init_strategy, dummy build,
+        model_type pin) stay in the builder. ``model=None`` finalizes the processor alone (the
+        template path loads no model). ``new_special_tokens=None`` resolves them from the checkpoint
+        ``args.json`` (the engine has no ModelConfig); a list, even empty, is the caller's own.
+        Returns the resolved pad id.
+        """
+        from types import SimpleNamespace
+
+        from swift.dev.builder.model import _add_special_tokens_or_refuse, _normalize_pad_eos
+        from swift.dev.template.processor import unwrap_tokenizer
+        from swift.dev.utils import HfConfigFactory
+
+        if new_special_tokens is None:
+            new_special_tokens = ModelLoader._checkpoint_new_special_tokens(model_dir)
+        if pad_token_id is None:
+            pad_token_id = _normalize_pad_eos(processor)
+        if new_special_tokens:
+            num_new = _add_special_tokens_or_refuse(unwrap_tokenizer(processor), new_special_tokens)
+            if num_new:
+                logger.info("Added %s new special tokens to the encoding processor.", num_new)
+        processor.model_info = info
+        candidate_templates = [template for template in (info.template,) if template] or ["dummy"]
+        processor.model_meta = SimpleNamespace(
+            template=info.template or "dummy",
+            candidate_templates=candidate_templates,
+            model_type=info.model_type,
+            is_multimodal=info.is_multimodal,
+            tags=info.tags,
+        )
+        if model is not None:
+            model.model_info = info
+            model.model_meta = info
+            model.model_dir = model_dir
+            ModelLoader.init_generation_config(model, model_dir)
+            HfConfigFactory.set_config_attr(model.config, "pad_token_id", pad_token_id)
+        return pad_token_id
+
+    @staticmethod
+    def checkpoint_load_args(model_dir) -> Dict[str, Any]:
+        """The load-affecting keys a checkpoint persisted in its flat ``args.json``.
+
+        The sampler engine has no ModelConfig; ``write_ckpt_args_json`` carries the same
+        ``new_special_tokens`` / ``rope_scaling`` / ``max_model_len`` the training builder resolved,
+        so the engine reaches ``prepare`` / ``finalize_load`` with the training-side values. Reading
+        the checkpoint format stays here (swift business), never in twinkle's engine.
+        """
+        path = os.path.join(model_dir, "args.json")
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8") as file:
+            args = json.load(file)
+        return {key: args[key] for key in ("new_special_tokens", "rope_scaling", "max_model_len", "experts_impl")
+                if key in args}
+
+    @staticmethod
+    def _checkpoint_new_special_tokens(model_dir) -> List[str]:
+        """The training new special tokens from a checkpoint's ``args.json``; ``.txt`` entries expand."""
+        tokens: List[str] = []
+        for token in ModelLoader.checkpoint_load_args(model_dir).get("new_special_tokens") or []:
+            if token.endswith(".txt") and os.path.isfile(token):
+                with open(token, encoding="utf-8") as file:
+                    tokens.extend(file.read().split())
+            else:
+                tokens.append(token)
+        return tokens
 
     def prepare_model_for_training(self, model, strategy) -> None:
         """Finalize family-local placement after tuning and before distributed wrapping."""

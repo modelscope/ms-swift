@@ -177,10 +177,20 @@ def flag_names(argv: Sequence[str]) -> set:
     return {token[2:].split('=', 1)[0].replace('-', '_') for token in argv if token.startswith('--')}
 
 
-def select_tuner(tuner):
+def select_tuner(tuner, model_config=None, train_config=None):
     """Map ``tuner='full'`` to None so downstream reads a missing TunerConfig as no-adapter; GaLore
-    is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept."""
+    is a full-param optimizer technique whose knobs live on TrainConfig, so no config is kept.
+
+    A full-param run's explicitly-set ``freeze_vit`` / ``freeze_aligner`` / ``freeze_llm`` live on the
+    TunerConfig that is about to be discarded, so translate them into ``train_config.freeze_parameters``
+    here (the full-param freeze consumer) before dropping it -- otherwise the knobs silently no-op."""
     if not has_adapter(tuner):
+        if tuner is not None and train_config is not None:
+            from swift.dev.builder.model import full_param_freeze_names
+
+            names = full_param_freeze_names(tuner, model_config)
+            if names:
+                train_config.freeze_parameters = list(train_config.freeze_parameters or []) + names
         return None
     return tuner
 

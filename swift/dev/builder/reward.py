@@ -98,6 +98,15 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     reward_model_config.model_revision = spec.revision
     reward_model_config.task_type = model_info.task_type
     reward_model_config.num_labels = model_info.num_labels
+    # The policy's attn_impl is a TRAINING choice (e.g. qwen3_5 requires flash_attention_2 because its
+    # sdpa+bf16 backward produces NaN). A frozen reward model is a DIFFERENT family scored forward-only
+    # under no_grad, so that backward constraint does not apply to it -- and its class may not support the
+    # policy's kernel at all (Qwen2ForProcessRewardModel / InternLM2ForRewardModel have no FA2). Inheriting
+    # the policy's flash_attention_2 made from_pretrained raise "does not support Flash Attention 2".
+    # Clear it so transformers resolves this class's own safe default (sdpa, auto-fallback to eager); the
+    # concrete class is often remote-code, resolved on the worker, so the support check belongs to
+    # transformers' load, not a driver-side probe.
+    reward_model_config.attn_impl = None
 
     _, processor = load_model_processor(reward_model_config)
     reward_template_config = copy.copy(template_config)
@@ -138,6 +147,12 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
         return reward_model, reward_template
     if spec.parallel_spec:
         dist = frozen_auxiliary_distributed_config(dist, device_mesh.world_size, parallel_spec=spec.parallel_spec)
+    # Load directly onto the worker's GPU(s). A remote-code reward checkpoint (internlm2-1_8b-reward,
+    # Qwen2.5-Math-PRM-7B) precomputes its rotary cache at __init__; initializing on CPU and moving to
+    # GPU afterwards (the default from_pretrained path) leaves that cache inconsistent and the forward
+    # returns NaN hidden states -> every score unscored -> zero advantage. device_map initializes on
+    # the target device in the target dtype, which the remote-code rotary init requires.
+    reward_model_config.model_kwargs = {**(reward_model_config.model_kwargs or {}), 'device_map': 'auto'}
     # One path for every mode: an attached-head checkpoint (remote-trained seq_cls/reranker RM)
     # gets its head through configure_frozen_adapter's adapter channel, whatever dist.mode is.
     reward_model = build_model(reward_model_config, dist, device_mesh=device_mesh, remote_group=remote_group)

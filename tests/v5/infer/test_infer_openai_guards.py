@@ -11,7 +11,7 @@ import pytest
 
 from swift.dev.builder.sampler import _resolve_sampler
 from swift.dev.cli.infer import parse_infer_configs
-from swift.dev.config import InferConfig, ModelConfig, TemplateConfig
+from swift.dev.config import DistributedConfig, InferConfig, ModelConfig, TemplateConfig
 from swift.dev.config.validate import validate_infer_config
 
 
@@ -92,12 +92,12 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
         return sampler
 
     monkeypatch.setattr(builder, 'load_model_processor', lambda model_config: (None, 'PROC'))
-    monkeypatch.setattr(builder, 'build_template', lambda template_config, processor: 'TPL')
+    monkeypatch.setattr(builder, 'build_template', lambda template_config, processor, **kwargs: 'TPL')
     monkeypatch.setattr(builder, 'build_sampler', build_sampler)
     monkeypatch.setattr(builder, 'build_parallel_mesh', lambda distributed_config, **kwargs: 'MESH')
 
     model_config, template_config = ModelConfig(model='m'), TemplateConfig()
-    with _forward_sampler(model_config, template_config, None, ['a'], None, 'vllm', {'tensor_parallel_size': 1},
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), ['a'], None, 'vllm', {'tensor_parallel_size': 1},
                           True) as (built, processor, adapter):
         assert built is sampler and processor == 'PROC' and adapter == 'a'
         assert sampler.shutdown_calls == 0  # released on exit, not before the body runs
@@ -108,12 +108,12 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
 
     # an exception in the body still releases the sampler
     with pytest.raises(RuntimeError, match='boom'):
-        with _forward_sampler(model_config, template_config, None, None, None, 'vllm', None, True):
+        with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, True):
             raise RuntimeError('boom')
     assert sampler.shutdown_calls == 2
 
     # shutdown=False hands the sampler's lifetime to the caller
-    with _forward_sampler(model_config, template_config, None, None, None, 'vllm', None, False) as (built, _, _):
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, False) as (built, _, _):
         assert built is sampler
     assert sampler.shutdown_calls == 2
 

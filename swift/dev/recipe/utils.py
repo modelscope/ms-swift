@@ -541,9 +541,10 @@ def save_training_step(
         if component_states:
             logger.warning(
                 "remote save does not transmit component_states (SaveRequest has no field for them): "
-                "the dataloader position in %s will NOT be restored on resume, so a resumed remote "
-                "run replays data from the beginning. Use ignore_data_skip semantics knowingly, or "
-                "resume locally, until the remote protocol carries component state.",
+                "the dataloader's internal state in %s is not restored on resume. The offline family "
+                "still aligns its data cursor via the transmitted consumed_train_samples (count skip); "
+                "components needing richer state (e.g. a streaming driver's rollout) must resume locally "
+                "until the remote protocol carries component state.",
                 sorted(component_states),
             )
         response = model.save(
@@ -663,8 +664,14 @@ def _seed_counters(state: dict, *, dataloader: Any, ignore_data_skip: bool) -> T
     """Restore update/micro counters and the independent dataloader position."""
     global_step, micro_step = training_progress(state)
     component_states = state.get("component_states", {})
-    if not ignore_data_skip and dataloader is not None and "dataloader" in component_states:
-        dataloader.load_state(component_states["dataloader"])
+    if not ignore_data_skip and dataloader is not None:
+        if "dataloader" in component_states:
+            dataloader.load_state(component_states["dataloader"])
+        elif int(state.get("consumed_train_samples") or 0) > 0:
+            # A remote save carries consumed_train_samples but not the dataloader component state
+            # (SaveRequest has no field for it). Skip by count so the resumed run reads the same rows
+            # the uninterrupted run would at this step, instead of replaying from the beginning.
+            dataloader.skip_consumed_samples(int(state["consumed_train_samples"]))
     if ignore_data_skip or dataloader is None:
         return global_step, micro_step, 0
     get_state = getattr(dataloader, "get_state", None)
@@ -707,12 +714,13 @@ def resume_training(
         and not ignore_data_skip
         and "dataloader" not in component_states
         and DRIVER_STATE_KEY not in component_states
+        and not int(state.get("consumed_train_samples") or 0)
     ):
         logger.warning(
-            "remote resume restored weights/optimizer/step progress but NOT the client dataloader "
-            "position: component_states did not cross the wire at save (SaveRequest has no field), "
-            "so this run replays data from the beginning while global_step continues. The step "
-            "counter and the data cursor are now out of sync by design of the remote protocol."
+            "remote resume restored weights/optimizer/step progress but has no data position to "
+            "restore: component_states did not cross the wire at save (SaveRequest has no field) and "
+            "consumed_train_samples is 0, so this run replays data from the beginning while "
+            "global_step continues."
         )
     global_step, micro_step, start_epoch = _seed_counters(state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
     return ResumeProgress(global_step, micro_step, start_epoch, component_states)
@@ -1468,7 +1476,7 @@ def rollout_batch_geometry(
 
     train, rollout = configs.train, configs.rollout
     assert train is not None and rollout is not None
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size, configs.model)
     train_batch_size = train.per_device_train_batch_size * dp
     ga = train.gradient_accumulation_steps
     # One resolved value feeds BOTH the step budget and the prompt dataloader: the derived default

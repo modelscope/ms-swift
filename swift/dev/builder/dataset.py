@@ -284,9 +284,10 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     if device_mesh is not None:
         # HF Ulysses SP: the sampler slices by data_world_size (world/ulysses), so SP peers get
         # identical samples and only DP groups differ
-        # Ray dispatch slices the global batch on the model workers, not on the driver.
+        # Ray dispatch slices the global batch on the model workers, not on the driver; remote likewise
+        # sends the whole global batch and the server's slice_dp shards it, so the client loader stays unsharded.
         return per_device_batch_size * device_mesh.data_world_size, (
-            None if distributed_config.mode == 'ray' else device_mesh)
+            None if distributed_config.mode in ('ray', 'remote') else device_mesh)
     if distributed_config.nproc_per_node is None:
         # plain transformers torchrun (world size lives in the env, not the config): scale by the same
         # source twinkle's local initialize reads; mesh stays None to inherit twinkle's global DP mesh
@@ -296,7 +297,7 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     # a bare driver loader and the DP scatter happens later in model.forward_backward('slice_dp')
     from swift.dev.builder.model import build_parallel_mesh
     mesh = build_parallel_mesh(distributed_config)
-    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode == 'ray' else mesh)
+    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode in ('ray', 'remote') else mesh)
 
 
 def _concat_with_cached(enc: Any, cached: list, *, encode_mode: Optional[str]) -> Any:

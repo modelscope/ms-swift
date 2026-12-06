@@ -66,6 +66,10 @@ class LFM3Loader(ModelLoader):
 @register_model
 class LFM3VLLoader(LFM3Loader):
     model_type = "lfm3_vl"
+    # Declared explicitly (not only inherited from LFM3Loader): _remote_vl_init_compat below
+    # resolves the checkpoint's remote code itself, so the exhaustive remote-code guard scans
+    # this class's own body for the flag.
+    trust_remote_code = True
     config_cls = ["transformers:Lfm3VlConfig", "transformers:AutoConfig"]
     # The VL checkpoint's auto_map registers AutoModelForImageTextToText (not AutoModelForCausalLM).
     model_cls = ["transformers:Lfm3VlForConditionalGeneration", "transformers:AutoModelForImageTextToText"]

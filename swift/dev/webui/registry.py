@@ -78,7 +78,7 @@ SAMPLER = D('sampler', '采样器', 'Resource', '常驻生成引擎；权重初�
     ports_out=(P('sampler', 'SAMPLER', '生成引擎'),),
     params=(Q('model', '模型来源（id/路径）', '', required=True),
             Q('engine', '引擎', 'vllm', options=('vllm', 'sglang', 'torch'),
-              doc='本地生成引擎（占本地卡）；remote 资源下不提供采样器，生成走 server 的 OpenAI API'),
+              doc='本地生成引擎（占本地卡）；remote 资源下只支持 vllm：采样器是服务端 served 引擎的客户端句柄（HTTPSampler），不占本地卡'),
             Q('parallel_spec', '并行规格', '',
               doc='tp/pp/dp 显式规格；缺省由占卡数单维推导（tp=卡数）'),
             *GPU_PARAMS,

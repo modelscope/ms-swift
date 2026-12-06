@@ -22,7 +22,7 @@ owed>0 cases go red (silent empty success, DID NOT RAISE); the complete-resume c
 import json
 import pytest
 
-from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+from swift.dev.config import DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
 from swift.dev.dataset.storage import open_store_writer
 from swift.dev.recipe.infer.run_infer import run_infer
 from tests.v5.infer.conftest import write_cache_file
@@ -47,6 +47,7 @@ def _run(tmp_path, cache, **infer_kwargs):
         InferConfig(cache_files=[cache], num_return_sequences=1, batch_size=3, output_format="all", **infer_kwargs),
         GenerationConfig(),
         backend="no",
+        distributed_config=DistributedConfig(mode="local"),
         output_path=str(tmp_path / "out.jsonl"),
     )
 

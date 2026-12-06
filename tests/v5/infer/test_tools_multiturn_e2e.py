@@ -136,8 +136,8 @@ def group_run(template, tmp_path_factory):
     ``template`` is requested only to inherit its skip; ``run_infer`` builds its own."""
     import swift.dev.builder as builders
     import swift.dev.recipe.infer.inferencer as inferencer
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, PluginConfig,
-                                  RolloutConfig, TemplateConfig)
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  PluginConfig, RolloutConfig, TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
 
     work = tmp_path_factory.mktemp('group')
@@ -167,7 +167,7 @@ def group_run(template, tmp_path_factory):
                 sandbox_workspace_root=str(work / 'sandbox')),
             plugin_config=PluginConfig(external_plugins=[str(_CUSTOM_TOOLS)]),
             backend='transformers',
-            distributed_config=None,
+            distributed_config=DistributedConfig(mode='local'),
             split_dataset_ratio=0.0,
             output_path=out_path)
     return rows, out_path, captured['candidates']
