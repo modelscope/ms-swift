@@ -3,7 +3,8 @@ import pytest
 import torch
 from torch import nn
 
-from swift.model.models.qwen import (_HostEmbeddingProxy, _pin_qwen4_exp_ple_ngram_on_host,
+from swift.model.models.qwen import (_build_qwen4_exp_ple_offload_device_map, _HostEmbeddingProxy,
+                                     _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host,
                                      _restore_qwen4_exp_ple_state_dict)
 
 
@@ -22,8 +23,7 @@ def test_host_embedding_stays_on_cpu():
     assert not proxy.state_dict()
 
 
-@pytest.mark.parametrize('frozen', [False, True])
-def test_pin_ple_preserves_trainability(frozen):
+def _toy_model(frozen: bool):
     model = nn.Module()
     model.model = nn.Module()
     model.model.language_model = nn.Module()
@@ -34,6 +34,50 @@ def test_pin_ple_preserves_trainability(frozen):
     embedding.requires_grad_(not frozen)
     layer.ple.ple_embedding.ngram_embedding = embedding
     model.model.language_model.layers = nn.ModuleList([layer])
+    return model, layer, embedding
+
+
+def test_parse_ple_cpu_offload(monkeypatch):
+    for name in ('NGRAM_EMBEDDING_CPU_OFFLOAD', 'PLE_CPU_OFFLOAD'):
+        monkeypatch.delenv(name, raising=False)
+    assert _parse_qwen4_exp_ple_cpu_offload() is None
+    for raw, expected in (('1', True), ('true', True), ('0', False), ('false', False), ('off', False)):
+        monkeypatch.setenv('NGRAM_EMBEDDING_CPU_OFFLOAD', raw)
+        assert _parse_qwen4_exp_ple_cpu_offload() is expected, raw
+    # legacy alias still honoured when the shared switch is absent
+    monkeypatch.delenv('NGRAM_EMBEDDING_CPU_OFFLOAD')
+    monkeypatch.setenv('PLE_CPU_OFFLOAD', '1')
+    assert _parse_qwen4_exp_ple_cpu_offload() is True
+
+
+def test_build_ple_offload_device_map_is_exclusive_and_complete():
+    model, _, _ = _toy_model(frozen=True)
+    device_map = _build_qwen4_exp_ple_offload_device_map(model, 'cuda:0')
+    assert device_map is not None
+    # an overlapping root entry would drag the table back onto the accelerator
+    assert '' not in device_map
+    assert device_map['model.language_model.layers.0.ple.ple_embedding.ngram_embedding'] == 'cpu'
+    assert set(device_map.values()) <= {'cpu', 'cuda:0'}
+    tensors = {name for name, _ in model.named_parameters()} | {name for name, _ in model.named_buffers()}
+    covered = {name for name in tensors if any(name == key or name.startswith(key + '.') for key in device_map)}
+    assert tensors == covered
+
+
+@pytest.mark.parametrize(
+    'env,frozen,is_proxy,requires_grad',
+    [
+        (None, False, True, False),  # default: offload even a trainable table, freezing it
+        (None, True, True, False),
+        ('0', False, False, True),  # explicit opt-out keeps it trainable
+        ('0', True, False, False),
+        ('1', True, True, False),
+    ])
+def test_pin_ple_semantics(monkeypatch, env, frozen, is_proxy, requires_grad):
+    for name in ('NGRAM_EMBEDDING_CPU_OFFLOAD', 'PLE_CPU_OFFLOAD'):
+        monkeypatch.delenv(name, raising=False)
+    if env is not None:
+        monkeypatch.setenv('NGRAM_EMBEDDING_CPU_OFFLOAD', env)
+    model, layer, embedding = _toy_model(frozen)
     ids = torch.tensor([[1, 3, 1]])
     expected = embedding(ids).detach().clone()
 
@@ -41,15 +85,49 @@ def test_pin_ple_preserves_trainability(frozen):
 
     actual = layer.ple.ple_embedding.ngram_embedding
     torch.testing.assert_close(actual(ids), expected)
-    assert actual.weight.device.type == 'cpu'
-    assert isinstance(actual, _HostEmbeddingProxy) == frozen
-    assert actual.weight.requires_grad == (not frozen)
-    assert any(p is actual.weight for p in model.parameters()) == (not frozen)
-    assert any('ngram_embedding' in key for key in model.state_dict()) == (not frozen)
-    if not frozen:
+    assert isinstance(actual, _HostEmbeddingProxy) is is_proxy
+    assert actual.weight.requires_grad is requires_grad
+    assert any('ngram_embedding' in key for key in model.state_dict()) is (not is_proxy)
+    if requires_grad:
         actual(ids).sum().backward()
         assert actual.weight.grad is not None
         assert actual.weight.grad.abs().sum() > 0
+
+
+def test_pin_skips_table_flattened_by_partitioner(monkeypatch):
+    for name in ('NGRAM_EMBEDDING_CPU_OFFLOAD', 'PLE_CPU_OFFLOAD'):
+        monkeypatch.delenv(name, raising=False)
+    model, layer, _ = _toy_model(frozen=False)
+    # DeepSpeed zero.Init() replaces the weight with a 1-D flat shard
+    layer.ple.ple_embedding.ngram_embedding.weight = nn.Parameter(torch.zeros(24))
+    _pin_qwen4_exp_ple_ngram_on_host(model)
+    # left untouched rather than wrapped into an unusable proxy
+    assert not isinstance(layer.ple.ple_embedding.ngram_embedding, _HostEmbeddingProxy)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason='pinned staging requires CUDA')
+def test_proxy_matches_embedding_across_sequence_lengths():
+    """Grow, reuse, then grow again -- the staging buffer and its event must stay correct."""
+    embedding = nn.Embedding(64, 8).requires_grad_(False)
+    proxy = _HostEmbeddingProxy(embedding)
+    for n in (129, 17, 300):
+        ids = torch.randint(0, 64, (2, n), device='cuda')
+        torch.testing.assert_close(proxy(ids), embedding(ids.cpu()).cuda())
+
+
+def test_sync_cache_skips_when_offload_disabled(monkeypatch, tmp_path):
+    """`=0` must not export a 38 GiB cache nobody will read."""
+    import swift.model.models.qwen as qwen
+
+    monkeypatch.setenv('NGRAM_EMBEDDING_CPU_OFFLOAD', '0')
+    monkeypatch.delenv('PLE_CPU_OFFLOAD', raising=False)
+    monkeypatch.setattr(qwen, 'is_dist', lambda: True)
+    monkeypatch.setattr(qwen, 'get_dist_setting', lambda: (0, 0, 8, 8))
+    exported = []
+    monkeypatch.setattr(qwen, '_export_qwen4_exp_ple_ngram_cache', lambda *a: exported.append(a))
+
+    qwen._sync_qwen4_exp_ple_ngram_cache(nn.Module(), str(tmp_path))
+    assert exported == []
 
 
 @pytest.mark.parametrize('checkpointing', [False, True])

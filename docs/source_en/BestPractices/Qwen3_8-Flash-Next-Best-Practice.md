@@ -40,20 +40,14 @@ The training backend uses Megatron. For environment preparation, please refer to
 
 The N-gram embedding table holds 51B parameters (~**95GiB** in bf16), and can only be sharded along TP.
 
-Set the `NGRAM_EMBEDDING_CPU_OFFLOAD` environment variable to offload the PLE weights:
+It is offloaded to host memory by default; `NGRAM_EMBEDDING_CPU_OFFLOAD=0` disables that.
 
-```shell
-NGRAM_EMBEDDING_CPU_OFFLOAD=1 megatron sft ...
-```
-
-Note that once enabled:
-- **The table is frozen during training.** LoRA training does not update it anyway, so there is no impact; under full-parameter training, however, these weights silently stop participating in training.
+An offloaded table is frozen and receives no gradient. LoRA does not update it anyway; under full-parameter training these weights are not trained either.
 
 8-GPU LoRA fine-tuning:
 
 ```shell
 # 8*70G
-NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
@@ -105,7 +99,7 @@ Measured on 8 GPUs with LoRA (rank 8), TP2/EP4/PP2 (except for the "parallelism"
 | **parallelism** | TP4/EP2/PP2 | 8192 | – | full | – | 105.7 | +39.8% | 2.58× |
 | | TP2/EP4/PP1 | 8192 | – | full | – | 142.5 | +88.5% | **0.80×** |
 
-<sub>PF = padding_free, RC = recompute_granularity, PLE offload = `NGRAM_EMBEDDING_CPU_OFFLOAD=1`; "–" means off/default. **The Time column is the relative single-step duration — higher is slower** (e.g. 1.32× means each step takes 1.32× as long as the baseline).</sub>
+<sub>PF = padding_free, RC = recompute_granularity, PLE offload = the table is offloaded to host memory, on by default (`NGRAM_EMBEDDING_CPU_OFFLOAD=0` disables it); "–" means it was off in that run. **The Time column is the relative single-step duration — higher is slower** (e.g. 1.32× means each step takes 1.32× as long as the baseline).</sub>
 
 
 ## Reinforcement Learning (GRPO)
@@ -116,7 +110,6 @@ Measured on 8 GPUs with LoRA (rank 8), TP2/EP4/PP2 (except for the "parallelism"
 # 8*135G
 SYSTEM_PROMPT="Please reason step by step, and put your final answer within \\boxed{}."
 
-NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \

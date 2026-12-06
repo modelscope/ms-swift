@@ -5,14 +5,14 @@
 # Parallel shape for 8-GPU LoRA: TP1/EP8/PP1. At seq=2048 this measures 1.25 s/it;
 # TP2/EP4 measures 3.21 s/it.
 #
-# NGRAM_EMBEDDING_CPU_OFFLOAD=1 moves the ~20B n-gram table to host memory (it is only sharded along
-# TP): 59.9 -> 21.8 GiB per GPU at seq=2048, with step time unchanged. The table is
-# frozen by this switch: LoRA is unaffected, full fine-tuning would leave it untrained.
+# The ~20B n-gram table is offloaded to host memory by default (it is only sharded along TP):
+# 59.9 -> 21.8 GiB per GPU at seq=2048, with step time unchanged. The table is frozen while
+# offloaded: LoRA is unaffected, full fine-tuning would leave it untrained. Set
+# NGRAM_EMBEDDING_CPU_OFFLOAD=0 to keep it on the accelerator.
 #
 # --mtp_num_layers 0 turns off the one MTP layer Megatron trains by default. With MTP on,
 # seq=2048 measures 1.43 s/it / 23.9 GiB.
 
-NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \

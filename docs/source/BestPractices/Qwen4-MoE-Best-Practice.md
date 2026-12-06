@@ -57,14 +57,11 @@ swift sft \
 
 <sub>\* 对应 `swift/config/fsdp2.json` 里的 `activation_checkpointing: false`（默认 `true`）。</sub>
 
-FSDP2 下 LoRA 训练会把冻结的 PLE 表自动留在主机内存，不占用显存。
-
-全参数训练时该表默认参与分片；`NGRAM_EMBEDDING_CPU_OFFLOAD=1` 可以把它卸载到主机内存，此时该表被冻结、不参与训练。
+PLE 表默认卸载到主机内存并冻结，不占用显存。
 
 ### Megatron 后端
 
 ```shell
-NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
@@ -103,7 +100,5 @@ megatron sft \
 | 4096 | 1.36 s/it | 29.4 GiB |
 | 8192 | 1.66 s/it | 45.3 GiB |
 
-<sub>\* PLE offload 指 `NGRAM_EMBEDDING_CPU_OFFLOAD=1`，把约 38 GiB 的 PLE 表卸载到主机内存；本节脚本设置了它，此行不设置。<br>
+<sub>\* PLE offload 把约 38 GiB 的 PLE 表卸载到主机内存，默认开启；此行设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0` 关闭。<br>
 † MTP 指额外训练 1 层，对应 `--mtp_num_layers auto`（默认值）；本节脚本用 `--mtp_num_layers 0` 关闭。</sub>
-
-开启 `NGRAM_EMBEDDING_CPU_OFFLOAD=1` 后该表冻结、不接收梯度，LoRA 不受影响；全参数训练时这部分权重不参与训练。
