@@ -1,0 +1,41 @@
+name: Notify docs sites
+
+# The website repos build their content from this repo's branch head at build time, so a merge
+# here must tell them to rebuild. ms-swift-space reads `latest` from dev-swift-v5 until main
+# reaches 5.0, and release tags/main afterwards; both branches therefore notify it.
+# repository_dispatch needs a token with push access to the target repo -- the default
+# GITHUB_TOKEN is scoped to this repo only. Set SITES_DISPATCH_TOKEN (or reuse
+# QODER_PERSONAL_ACCESS_TOKEN) with a PAT that can push to modelscope/ms-swift-space.
+
+on:
+  push:
+    branches: [main, dev-swift-v5]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: notify-sites-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger ms-swift-space rebuild
+        env:
+          TOKEN: ${{ secrets.SITES_DISPATCH_TOKEN || secrets.QODER_PERSONAL_ACCESS_TOKEN }}
+          TARGET: modelscope/ms-swift-space
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::No dispatch token. Add SITES_DISPATCH_TOKEN (Settings > Secrets and variables > Actions) with a PAT allowed to push to $TARGET."
+            exit 1
+          fi
+          code=$(curl -s -o /tmp/resp -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$TARGET/dispatches" \
+            -d "{\"event_type\":\"docs-updated\",\"client_payload\":{\"repo\":\"${{ github.repository }}\",\"ref\":\"${{ github.ref_name }}\",\"sha\":\"${{ github.sha }}\"}}")
+          echo "$TARGET -> HTTP $code"
+          cat /tmp/resp
+          [ "$code" = 204 ] || exit 1
