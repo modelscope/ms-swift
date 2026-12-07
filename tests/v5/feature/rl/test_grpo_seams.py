@@ -41,19 +41,21 @@ class TestMessagesWithTokenIds:
             _messages_with_token_ids(messages, [101, 102, 103, 104], self.ENCODED)  # 2 runs, 1 turn
 
 
-class TestLoadChordFeatures:
+class TestBuildChordLoader:
 
-    def test_no_chord_dataset_is_empty(self):
-        """With no --chord_sft_dataset the recipe mixes in no expert features."""
+    def test_empty_chord_dataset_is_refused(self):
+        """build_chord_loader refuses an empty expert set; the recipe guards the call on
+        rl.chord_sft_dataset (run_policy: ``... if rl.chord_sft_dataset else None``), so no loader
+        and no expert features are built when the knob is unset."""
         from swift.dev.config import DatasetConfig, RLConfig
 
         rl = RLConfig(rl_type='grpo')
-        assert _chord_module().load_chord_features(rl, DatasetConfig(dataset=['/tmp/x.jsonl']),
-                                                   None) == []
+        with pytest.raises(ValueError, match='chord_sft_dataset produced no rows'):
+            _chord_module().build_chord_loader(DatasetConfig(dataset=['/tmp/x.jsonl']), rl, None)
 
-    def test_chord_dataset_encodes_rows_once(self, tmp_path):
+    def test_chord_loader_encodes_rows_once(self, tmp_path):
         """Expert rows load through the REAL dataset path (load_prompt_only_rows ->
-        swift.dev.dataset.load_dataset) and encode via the template."""
+        swift.dev.dataset.load_dataset) and encode via the template at draw time."""
         from swift.dev.config import DatasetConfig, RLConfig
 
         path = tmp_path / 'chord.jsonl'
@@ -62,10 +64,9 @@ class TestLoadChordFeatures:
 
         class _StubTemplate:
 
-            def encode(self, row):
+            def encode(self, row, return_length=False):
                 return {'input_ids': [1, 2], 'labels': [-100, 2]}
 
         rl = RLConfig(rl_type='grpo', chord_sft_dataset=[str(path)])
-        features = _chord_module().load_chord_features(rl, DatasetConfig(dataset=[str(path)]),
-                                                       _StubTemplate())
-        assert features == [{'input_ids': [1, 2], 'labels': [-100, 2]}]
+        loader = _chord_module().build_chord_loader(DatasetConfig(dataset=[str(path)]), rl, _StubTemplate())
+        assert loader.next_batch(1) == [{'input_ids': [1, 2], 'labels': [-100, 2]}]

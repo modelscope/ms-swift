@@ -20,7 +20,7 @@ def build_chord_loader(dataset_config: DatasetConfig, rl_config: RLConfig, templ
     chord_config.dataset = list(rl_config.chord_sft_dataset)
     chord_config.val_dataset = []
     rows = load_prompt_only_rows(chord_config, None, split_dataset_ratio=0.0)
-    if not len(rows):
+    if rows is None or not len(rows):
         raise ValueError('chord_sft_dataset produced no rows.')
     loader = build_lazy_dataloader(
         rows, template.encode, seed=chord_config.data_seed, shuffle=chord_config.train_dataloader_shuffle)
