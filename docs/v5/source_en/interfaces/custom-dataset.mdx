@@ -437,6 +437,8 @@ Aliases of role values are mapped automatically: `user`, `human` → user; `assi
 
 Built-in datasets and most examples still use this form. base64 also uses data URIs. Media for the rejected side of preference data is specified with `rejected_images`, which only takes effect with the `rejected_response` form, because `rejected_messages` does not inherit top-level columns. The singular column names `image`, `video` and `audio` are mapped to the plural automatically.
 
+When passing rows directly to the template from Python, the media fields also accept tuples and single objects, such as a PIL image or a NumPy array of decoded video frames. A tuple supplies multiple media items in order. A standalone array supplies one item.
+
 ### 📚 Column name mapping
 
 Column name mapping is specified explicitly with `--columns`; the direction is always "original column name → standard column name":

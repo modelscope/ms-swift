@@ -437,6 +437,8 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 
 内置数据集和多数示例仍采用这种写法。base64 同样用 data URI；偏好数据负例的媒体用 `rejected_images` 指定，它只在 `rejected_response` 写法下生效，因为 `rejected_messages` 不会继承顶层列。单数的 `image`，`video`，`audio` 列名会自动映射为复数。
 
+从 Python 直接向模板传入数据行时，媒体字段也支持元组和单个对象，例如 PIL 图片或存放已解码视频帧的 NumPy 数组。元组按顺序提供多个媒体项，单独传入的数组作为一个媒体项。
+
 ### 📚 列名映射
 
 列名映射通过 `--columns` 显式指定，方向始终是"原始列名 → 标准列名"：

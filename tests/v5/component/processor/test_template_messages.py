@@ -1,7 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
 import json
+import numpy as np
 import pytest
+from PIL import Image
 
 from swift.dev.template.base import Template as FamilyTemplate
 from swift.dev.template.base import check_generation_prompt
@@ -85,6 +87,32 @@ def test_template_inputs_accept_openai_messages():
     # from_dict str-dumps the payload; the argument form rides inside with tojson semantics.
     assert json.loads(openai.messages[1]["content"]) == {"name": "get_weather", "arguments": '{"city": "SF"}'}
     assert json.loads(swift.messages[1]["content"]) == {"name": "get_weather", "arguments": {"city": "SF"}}
+
+
+def test_template_inputs_accept_media_tuple_and_pil_image():
+    image = Image.new("RGB", (2, 2), "red")
+    inputs = StdTemplateInputs.from_dict(
+        {
+            "messages": [{"role": "user", "content": "<image><audio><audio>"}],
+            "images": image,
+            "audios": ("first.wav", "second.wav"),
+        }
+    )
+    assert inputs.images == [image]
+    assert inputs.audios == ["first.wav", "second.wav"]
+
+
+@pytest.mark.parametrize("per_message", [False, True])
+def test_template_inputs_keep_numpy_video_as_one_media_item(per_message):
+    video = np.zeros((2, 4, 4, 3), dtype=np.uint8)
+    message = {"role": "user", "content": "<video>"}
+    row = {"messages": [message]}
+    (message if per_message else row)["videos"] = video
+
+    inputs = StdTemplateInputs.from_dict(row)
+
+    assert len(inputs.videos) == 1
+    np.testing.assert_array_equal(inputs.videos[0], video)
 
 
 def test_dataset_converter_keeps_reasoning():
