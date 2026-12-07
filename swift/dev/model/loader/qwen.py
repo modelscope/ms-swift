@@ -69,14 +69,6 @@ class Qwen2VLLoader(ModelLoader):
     # Env defaults steering qwen_vl_utils.
     env_defaults: Dict[str, str] = {}
 
-    @property
-    def model_arch(self) -> ModelArch:
-        return ModelArch(
-            language_model=["model.language_model", "lm_head"],
-            vision_tower="model.visual",
-            aligner="model.visual.merger",
-        )
-
     def setup_environment(self) -> None:
         """Run before the processor is built: version gating, env defaults, qwen_vl_utils globals."""
         for key, value in self.env_defaults.items():
