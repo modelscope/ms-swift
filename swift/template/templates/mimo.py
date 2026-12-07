@@ -15,7 +15,9 @@ from .utils import ChatmlTemplateMeta
 
 @dataclass
 class MiMoV2TemplateMeta(ChatmlTemplateMeta):
+    # V2.5 injects this system when the sample has none; V2.6 uses `MiMoV26TemplateMeta`
     default_system: Optional[str] = 'You are MiMo, a helpful AI assistant engineered by Xiaomi.'
+    non_thinking_prefix: str = '<think></think>'
     auto_add_bos: bool = False
     stop_words: List[Word] = field(default_factory=lambda: ['<|endoftext|>'])
     prefix: Prompt = field(default_factory=list)
@@ -53,12 +55,35 @@ def _pad_codes_to_group(codes: torch.Tensor, group_size: int, audio_channels: in
 
 
 class MiMoV2Template(Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn in the empty think block, history included
+        return -1
+
+    def _get_response_prefix(self, inputs=None):
+        # keep the common priority (request > instance > default); only the default differs
+        response_prefix = None if inputs is None else inputs.chat_template_kwargs.get('response_prefix')
+        if response_prefix is None:
+            response_prefix = self.response_prefix
+        if response_prefix is not None:
+            return response_prefix
+        # an explicit request or CLI value disables it; the template default keeps the plain prompt
+        enable_thinking = self._get_chat_template_arg('enable_thinking', inputs, self.jinja_enable_thinking_key)
+        if enable_thinking is None:
+            enable_thinking = self._explicit_enable_thinking
+        if enable_thinking is False:
+            return self.template_meta.non_thinking_prefix
+        return ''
+
     image_token_id = 151655
     video_token_id = 151656
     audio_token_id = 151669
     placeholder_tokens = ['<|image_pad|>', '<|video_pad|>', '<|audio_pad|>']
     norm_bbox = 'none'
     use_model = True
+    # Plain chatml with per-media token expansion (no mrope), so packed sequences keep correct
+    # per-segment position ids.
+    support_padding_free = True
 
     def init_env_args(self) -> None:
         super().init_env_args()
@@ -205,4 +230,10 @@ class MiMoV2Template(Template):
         return res
 
 
+@dataclass
+class MiMoV26TemplateMeta(MiMoV2TemplateMeta):
+    default_system: Optional[str] = None
+
+
 register_template(MiMoV2TemplateMeta(MLLMTemplateType.mimo_v2, template_cls=MiMoV2Template))
+register_template(MiMoV26TemplateMeta(MLLMTemplateType.mimo_v2_6, template_cls=MiMoV2Template))

@@ -308,6 +308,10 @@ class Step3VLTemplate(Template):
     image_token_id = 151679
     placeholder_tokens = ['<im_patch>']
 
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # a tool follow-up carries a real user turn, so it counts as the last query
+        return self._get_last_user_index(messages)
+
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
                     inputs: StdTemplateInputs) -> List[Context]:
         assert media_type == 'image'
@@ -354,11 +358,11 @@ class Step3VLTemplate(Template):
 
             input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
                                                                 _get_new_tokens)
+            encoded.update(image_inputs)
 
         encoded['input_ids'] = input_ids
         encoded['labels'] = labels
         encoded['loss_scale'] = loss_scale
-        encoded.update(image_inputs)
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
@@ -411,7 +415,11 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
+        agent_template='step3_vl',
         default_system=None,
         is_thinking=True,
+        force_thinking=True,
         thinking_prefix='<think>\n',
+        # prefix when the turn has no reasoning content
+        non_thinking_prefix='<think>\n\n</think>\n',
     ))

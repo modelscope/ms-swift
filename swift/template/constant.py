@@ -4,6 +4,7 @@ from typing import List
 
 
 class LLMTemplateType:
+    lfm3 = 'lfm3'
     chatml = 'chatml'
     default = 'default'
     dummy = 'dummy'
@@ -77,6 +78,7 @@ class LLMTemplateType:
 
     openbuddy = 'openbuddy'
     openbuddy2 = 'openbuddy2'
+    openbuddy_v18 = 'openbuddy_v18'
     baichuan = 'baichuan'
     baichuan_m1 = 'baichuan_m1'
     minicpm = 'minicpm'
@@ -147,6 +149,8 @@ class RMTemplateType:
 
 
 class MLLMTemplateType:
+    lfm3_vl = 'lfm3_vl'
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
@@ -162,6 +166,7 @@ class MLLMTemplateType:
     qwen3_vl_reranker = 'qwen3_vl_reranker'
     qwen3_5 = 'qwen3_5'
     qwen3_8 = 'qwen3_8'
+    qwen4_moe = 'qwen4_moe'
     qwen3_5_emb = 'qwen3_5_emb'
     wemm_embedding = 'wemm_embedding'
 
@@ -171,6 +176,7 @@ class MLLMTemplateType:
     kev = 'kev'
     thx02 = 'thx02'
     startlux = 'startlux'
+    h2o = 'h2o'
 
     qwen2_gme = 'qwen2_gme'
     qvq = 'qvq'
@@ -181,6 +187,7 @@ class MLLMTemplateType:
     ovis_ocr2 = 'ovis_ocr2'
     mimo_vl = 'mimo_vl'
     mimo_v2 = 'mimo_v2'
+    mimo_v2_6 = 'mimo_v2_6'
     midashenglm = 'midashenglm'
 
     llama3_1_omni = 'llama3_1_omni'

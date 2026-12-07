@@ -9,7 +9,6 @@ import torch.nn
 from abc import ABC, abstractmethod
 from contextlib import contextmanager, nullcontext
 from functools import partial
-from mcore_bridge import LoraParallelLinear
 from megatron.core import mpu
 from megatron.core.distributed import DistributedDataParallel as DDP
 from megatron.core.distributed import FullyShardedDataParallel as megatron_FSDP
@@ -24,6 +23,7 @@ from megatron.core.transformer.multi_token_prediction import MTPLossLoggingHelpe
 from megatron.core.utils import get_attr_wrapped_model
 from modelscope import check_local_model_is_latest
 from pathlib import Path
+from peft.tuners.lora import LoraLayer
 from typing import Any, Callable, Dict, List, Optional
 
 from swift.dataset import RowPreprocessor
@@ -148,7 +148,15 @@ class BaseMegatronTrainer(ABC):
                 moe_layer_freq=config.moe_layer_freq,
                 mtp_num_layers=args.mtp_num_layers)
         if args.mtp_num_layers:
-            mtp_loss_scale = 1 / args.num_microbatches / n_steps
+            # In per-token normalization mode, MTPLossLoggingHelper already computes
+            # sum(loss) / sum(tokens) across all microbatches and logging steps.
+            # Passing 1 / num_microbatches / n_steps would under-report mtp_*_loss on
+            # Megatron-Core versions where track_mtp_metrics still multiplies by loss_scale.
+            mtp_tracker = getattr(MTPLossLoggingHelper, 'tracker', {})
+            if mtp_tracker.get('calculate_per_token_loss', False) or mtp_tracker.get('per_token', False):
+                mtp_loss_scale = 1.0
+            else:
+                mtp_loss_scale = 1 / args.num_microbatches / n_steps
             mtp_logs = {}
             MTPLossLoggingHelper.track_mtp_metrics(mtp_loss_scale, self.state.iteration, None, None, mtp_logs)
             logs.update({k.replace(' ', '_'): v for k, v in mtp_logs.items()})
@@ -579,7 +587,7 @@ class BaseMegatronTrainer(ABC):
         with torch.no_grad():
             for model in self.unwrapped_models:
                 for module in model.modules():
-                    if isinstance(module, LoraParallelLinear):
+                    if isinstance(module, LoraLayer):
                         # Merge all active adapters
                         module.merge(adapter_names=[adapter_name])
 
@@ -588,7 +596,7 @@ class BaseMegatronTrainer(ABC):
         with torch.no_grad():
             for model in self.unwrapped_models:
                 for module in model.modules():
-                    if isinstance(module, LoraParallelLinear):
+                    if isinstance(module, LoraLayer):
                         # Unmerge to restore separate LoRA weights for training
                         module.unmerge()
 
