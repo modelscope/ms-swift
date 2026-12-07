@@ -48,9 +48,12 @@ env:
   MODELSCOPE_ENVIRONMENT: ci
   MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
   GPUS_PER_SLOT: 2
-  # The CI image sets filter.lfs.required=true but ships a broken git-lfs hook setup, and this
-  # repo tracks no LFS objects -- checkout dies on the post-merge step without this.
-  GIT_LFS_SKIP_SMUDGE: 1
+  # The CI image bakes filter.lfs.required=true into /etc/gitconfig but ships a broken git-lfs
+  # hook setup, so actions/checkout fails its git subprocess on the post-merge step. None of
+  # these repos track LFS objects, so relaxing the requirement is safe.
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: filter.lfs.required
+  GIT_CONFIG_VALUE_0: "false"
 
 jobs:
   test:
