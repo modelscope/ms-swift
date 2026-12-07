@@ -498,8 +498,8 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
 - 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'opsd', 'mopd', 'rft'. Default: 'dpo'.
 - ref_model: id or path of the reference model. Needs to be passed when using dpo, kto, ppo, grpo, etc. with full-parameter training. Default: None, set to `--model`.
 - ref_adapters: list of adapter paths of the reference model. When using LoRA weights produced by SFT for DPO/KTO/GRPO, set `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`. When resuming training in that scenario, set `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`. Default: `[]`.
-- ref_model_type: same as model_type, acting on the reference model. Default: None.
-- ref_model_revision: same as model_revision, acting on the reference model. Default: None.
+- ref_model_type: model type override for the reference model. A separate reference checkpoint defaults to automatic type detection.
+- ref_model_revision: revision override for the reference checkpoint. A separate reference checkpoint defaults to its own default revision.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None.
 - 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for opsd, mopd, rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
 - max_completion_length: maximum number of generated tokens. Default: 512. `--response_length` on the command line is its alias. In multi-turn training, the generation length per turn is controlled by `max_new_tokens`. The two are independent.
@@ -618,8 +618,8 @@ The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sd
 
 - teacher_model: list of teacher model ids or paths. Several teachers correspond to teacher_weights in list order. Default: None.
 - teacher_adapters: list of LoRA weight paths loaded by teacher_model. Default: `[]`. When specified explicitly together with teacher_model, an independent frozen teacher model is loaded even if teacher_model and model are the same, instead of reusing by disabling the adapter.
-- teacher_model_type: same as model_type, acting on the teacher model. Default: None.
-- teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
+- teacher_model_type: model type override for the teacher model. A separate teacher checkpoint defaults to automatic type detection.
+- teacher_model_revision: revision override for the teacher checkpoint. A separate teacher checkpoint defaults to its own default revision.
 - teacher_deepspeed: same as deepspeed, acting on the teacher model. Default: None, which uses the deepspeed configuration of the training model.
 - offload_teacher_model: offload the teacher model to save GPU memory, and load it when sampling or computing logps. Effective only when teacher_model is set. Default: False.
 - teacher_weights: [v5] list of weights of several teachers. Default: None, with equal weights for all teachers.

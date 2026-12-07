@@ -1701,7 +1701,7 @@ def _check_mopd_teacher(cfg: "RLConfig", model_config: Optional["ModelConfig"]) 
     (1) the single teacher IS the policy -- MOPD distils from K separate domain teachers, so this
     is contradictory; (2) an explicit ``teacher_model_type`` differing from the policy family --
     the teacher forward assumes the policy-side batch layout, so a heterogeneous teacher is not
-    supported. An unset ``teacher_model_type`` inherits the policy family and stays valid.
+    supported. An unset ``teacher_model_type`` is resolved from the teacher checkpoint at load time.
     """
     self_teacher = getattr(cfg, "_teacher_use_disable_adapter", False) or (
         cfg.teacher_model
@@ -1724,7 +1724,7 @@ def _check_mopd_teacher(cfg: "RLConfig", model_config: Optional["ModelConfig"]) 
             f"heterogeneous teachers are not supported yet: teacher_model_type={cfg.teacher_model_type!r} "
             f"differs from the policy family ({model_config.model_type!r}), and the teacher forward "
             "assumes the policy-side batch layout, so it would crash on the packed 4D attention mask. "
-            "Use a same-family teacher checkpoint; teacher_model_type unset inherits the policy family."
+            "Use a same-family teacher checkpoint. Leave teacher_model_type unset to detect it automatically."
         )
 
 

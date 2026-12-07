@@ -468,6 +468,19 @@ def test_rlhf_ref_model_derivation():
     assert rl.ref_model == 'm' and rl.ref_model_type == 'qwen2'
 
 
+@pytest.mark.parametrize('ref_model', [None, 'policy-id', '/cache/policy', 'ref-id'])
+def test_rlhf_ref_model_derives_metadata_only_for_policy_checkpoint(ref_model):
+    model = ModelConfig(model='/cache/policy', model_type='qwen3', model_revision='policy-revision')
+    model._model_id_or_path = 'policy-id'
+    rl = RLConfig(rl_type='dpo', ref_model=ref_model)
+
+    _derive_rl_ref_model(model, None, rl)
+
+    assert rl.ref_model == (ref_model or model.model)
+    expected = (None, None) if ref_model == 'ref-id' else ('qwen3', 'policy-revision')
+    assert (rl.ref_model_type, rl.ref_model_revision) == expected
+
+
 def test_grpo_reward_defaults():
     """kl_in_reward only for the reinforce-family estimators; scale_rewards follows the
     per-estimator table."""

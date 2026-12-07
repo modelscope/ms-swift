@@ -498,8 +498,8 @@ ENV:
 - 🔥rl_type: 算法类型，可选为'dpo'，'orpo'，'simpo'，'kto'，'cpo'，'rm'，'ppo'，'grpo'，'gkd'，'opsd'，'mopd'，'rft'。默认为'dpo'。
 - ref_model: 参考模型的id或路径。使用dpo，kto，ppo，grpo等算法且全参数训练时需要传入。默认为None，设置为`--model`。
 - ref_adapters: 参考模型的adapter路径列表。使用 SFT 产生的 LoRA 权重进行 DPO/KTO/GRPO 时，设置`--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`；该场景断点续训时设置`--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`。默认为`[]`。
-- ref_model_type: 同model_type，作用于参考模型。默认为None。
-- ref_model_revision: 同model_revision，作用于参考模型。默认为None。
+- ref_model_type: 指定参考模型的类型。使用独立的参考 checkpoint 时，默认自动识别其类型。
+- ref_model_revision: 指定参考 checkpoint 的版本。使用独立的参考 checkpoint 时，默认使用该 checkpoint 的默认版本。
 - ref_parallel_spec: [v5] 参考模型的并行规格（同parallel_spec）。默认为None。
 - 🔥beta: 控制与参考模型偏差程度的参数，值越高表示与参考模型的偏差越小。默认为None，按算法取默认值：simpo为2.0，grpo为0.04，gkd为0.5，opsd，mopd，rft为0.0，其他算法为0.1。grpo下设置为0时不加载参考模型。
 - max_completion_length: 生成的最大token数，默认为512。命令行的`--response_length`是它的别名。多轮训练时每轮的生成长度由`max_new_tokens`控制，二者独立。
@@ -618,8 +618,8 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - teacher_model: 教师模型的id或路径列表，多个教师按列表顺序与teacher_weights对应。默认为None。
 - teacher_adapters: teacher_model加载的LoRA权重路径列表。默认为`[]`。与teacher_model一起显式指定时，即使teacher_model与model相同，也会加载独立的冻结教师模型，而不使用禁用adapter的方式复用。
-- teacher_model_type: 同model_type，作用于教师模型。默认为None。
-- teacher_model_revision: 同model_revision，作用于教师模型。默认为None。
+- teacher_model_type: 指定教师模型的类型。使用独立的教师 checkpoint 时，默认自动识别其类型。
+- teacher_model_revision: 指定教师 checkpoint 的版本。使用独立的教师 checkpoint 时，默认使用该 checkpoint 的默认版本。
 - teacher_deepspeed: 同deepspeed，作用于教师模型。默认为None，使用训练模型的deepspeed配置。
 - offload_teacher_model: 卸载教师模型以节约显存，在采样或计算logps时加载。仅在设置teacher_model时生效。默认为False。
 - teacher_weights: [v5] 多教师的权重列表。默认为None，各教师权重相等。
