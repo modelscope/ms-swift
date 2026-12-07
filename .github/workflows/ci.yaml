@@ -80,8 +80,14 @@ jobs:
       # The CI image bakes filter.lfs.required=true into /etc/gitconfig but ships a broken
       # git-lfs hook setup, so actions/checkout fails its git subprocess on the post-merge
       # step. None of these repos track LFS objects, so relaxing the requirement is safe.
-      - name: Relax LFS filter requirement
-        run: git config --global filter.lfs.required false
+      - name: Fix git-lfs hook setup
+        # The CI image ships a broken git-lfs hook setup: git checkout succeeds, then
+        # `git lfs post-merge` exits 1 with "This should be run through Git's post-merge
+        # hook", failing the whole checkout. Installing the hooks properly fixes it.
+        run: |
+          id
+          git lfs install
+          git config --global filter.lfs.required false
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
