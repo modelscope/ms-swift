@@ -332,7 +332,7 @@ def save_checkpoint(model: Optional[PreTrainedModel],
                 shutil.copy(src_path, tgt_path)
                 break
             elif os.path.isdir(src_path):
-                shutil.copytree(src_path, tgt_path)
+                shutil.copytree(src_path, tgt_path, dirs_exist_ok=True)
                 break
 
 
