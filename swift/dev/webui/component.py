@@ -104,6 +104,11 @@ class StageComponent:
 
     type: str = ''
 
+    #: The server endpoint in remote mode (None otherwise); injected by the session beside
+    #: ``remote_group``. Stages read it to route served objects, so direct construction must
+    #: default to local mode rather than raise AttributeError.
+    remote_target: Optional[RemoteTarget] = None
+
     def __init__(self, node_id: str, params: Dict[str, str]):
         self.node_id = node_id
         self.params = dict(params)

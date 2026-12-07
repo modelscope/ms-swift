@@ -55,14 +55,18 @@ def test_dataloader_forwards_shuffle_and_scopes_drop_last_to_rows(monkeypatch):
     built = {}
     monkeypatch.setattr(
         builder, 'build_prompt_dataloader',
-        lambda prompts, extras, **kwargs: built.setdefault('prompts', kwargs))
+        lambda rows, **kwargs: built.setdefault('prompts', dict(kwargs, rows=rows)))
     monkeypatch.setattr('twinkle.dataloader.DataLoader', lambda dataset, **kwargs: built.setdefault('rows', kwargs))
     monkeypatch.setattr('twinkle.dataset.Dataset', lambda *args, **kwargs: None)
     monkeypatch.setattr('twinkle.dataset.DatasetMeta', lambda **kwargs: None)
 
-    prompts = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]]}}
+    # the prompts face feeds the builder the RAW rows (prompt_row strips the assistant tail and
+    # keeps the reward columns at draw time); 'prompts' is only the pre-stripped message view
+    prompts = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]],
+                        'rows': [{'messages': [{'role': 'user', 'content': 'q'}]}]}}
     DataloaderComponent('dl', {'shuffle': False}).start(prompts)
     assert built['prompts']['shuffle'] is False
+    assert built['prompts']['rows'] is prompts['data']['rows']
 
     rows = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]], 'rows': [{'messages': []}]}}
     DataloaderComponent('dl', {'source': 'rows', 'shuffle': True, 'drop_last': True}).start(rows)

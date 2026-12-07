@@ -5,7 +5,7 @@ from swift.rollout import multi_turns as package_multi_turns
 from swift.rollout.multi_turn import MultiTurnScheduler
 from swift.utils import import_external_file
 
-PLUGIN_PATH = Path(__file__).resolve().parents[2] / 'examples/train/grpo/plugin/treepo/tree_rollout_plugin.py'
+PLUGIN_PATH = Path(__file__).resolve().parents[2] / 'examples/v4/train/grpo/plugin/treepo/tree_rollout_plugin.py'
 
 
 class TestTreePOPlugin(unittest.TestCase):

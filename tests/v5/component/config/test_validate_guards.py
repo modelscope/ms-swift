@@ -56,6 +56,7 @@ from swift.dev.config.validate import (
     _check_streaming_publication,
     _check_train_mixing,
     _check_trainable_tokens_head,
+    _check_wd_qk_layernorm,
     _check_weight_sync_backend,
     _check_weight_sync_deepspeed,
 )
@@ -868,6 +869,33 @@ def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
     # A drafter that brings its own checkpoint does not need the trainer-side head.
     _check_mtp_rollout(ModelConfig(model='m'),
                        RolloutConfig(vllm_speculative_config={"method": "eagle", "model": "draft"}))
+
+
+# --- weight decay on q/k layernorms ---------------------------------------------------------
+
+
+@pytest.mark.parametrize('model_type', ['qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'])
+def test_wd_qk_layernorm_passes_the_supported_families(model_type):
+    """_check_wd_qk_layernorm accepts exactly the families whose megatron recipe applies weight
+    decay to the q/k layernorms."""
+    _check_wd_qk_layernorm(ModelConfig(model_type=model_type), TrainConfig(apply_wd_to_qk_layernorm=True), True)
+
+
+def test_wd_qk_layernorm_refuses_unsupported_and_unresolvable():
+    """_check_wd_qk_layernorm refuses unsupported families (explicit or id-resolved) and an
+    unresolvable model; the transformers backend and the flag-off shape are exempt, and an
+    explicit model_type takes precedence over the id fallback."""
+    wd = TrainConfig(apply_wd_to_qk_layernorm=True)
+    _check_wd_qk_layernorm(ModelConfig(model_type='qwen2_5'), wd, False)
+    _check_wd_qk_layernorm(ModelConfig(model_type='qwen2_5'), TrainConfig(), True)
+    with pytest.raises(ValueError, match='apply_wd_to_qk_layernorm is only supported for'):
+        _check_wd_qk_layernorm(ModelConfig(model_type='qwen2_5'), wd, True)
+    with pytest.raises(ValueError, match="model_type='qwen2_5'"):
+        _check_wd_qk_layernorm(ModelConfig(model='Qwen/Qwen2.5-7B-Instruct'), wd, True)
+    with pytest.raises(ValueError, match='model_type=None'):
+        _check_wd_qk_layernorm(ModelConfig(), wd, True)
+    _check_wd_qk_layernorm(ModelConfig(model='Qwen/Qwen3.5-4B'), wd, True)
+    _check_wd_qk_layernorm(ModelConfig(model_type='qwen3_5', model='Qwen/Qwen2.5-7B-Instruct'), wd, True)
 
 
 # --- meta: every raising guard is exercised by name ----------------------------------------
