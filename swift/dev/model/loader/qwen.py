@@ -392,23 +392,22 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         import torch
         import torch.distributed as dist
         from peft import PeftModel
-        from twinkle.model.transformers.strategy import NativeFSDPStrategy
+        from twinkle.model.transformers.strategy import DeepSpeedStrategy, NativeFSDPStrategy
 
         from ._qwen4_exp import (
             _export_qwen4_exp_ple_ngram_cache,
             _load_qwen4_exp_ple_ngram_from_cache,
+            _parse_qwen4_exp_ple_cpu_offload,
             _pin_qwen4_exp_ple_ngram_on_host,
             _qwen4_exp_ple_ngram_cache_path,
             _qwen4_exp_single_ngram_module,
         )
 
-        if not isinstance(strategy, NativeFSDPStrategy):
-            return
         if isinstance(model, PeftModel):
             model = model.get_base_model()
         config = getattr(model.config, "text_config", model.config)
         if len(getattr(config, "ple_layer_ids", []) or []) > 1:
-            raise ValueError("Qwen4Exp FSDP2 supports at most one PLE layer.")
+            raise ValueError("Qwen4Exp supports at most one PLE layer.")
         for module in model.modules():
             # Modular expansion gives each model type its own indexer class.
             if type(module).__name__ in {"Qwen4ExpTextQSAIndexer", "Qwen4MoeTextQSAIndexer"} and not getattr(
@@ -417,29 +416,40 @@ class Qwen4ExpLoader(Qwen3VLLoader):
                 module.forward = torch.no_grad()(module.forward)
                 module._swift_no_grad = True
         table = _qwen4_exp_single_ngram_module(model)
-        if table is None or table.weight.requires_grad:
+        if table is None:
             return
-        model_dir = self.model_info.model_dir
-        cache_path = _qwen4_exp_ple_ngram_cache_path(model_dir)
-        distributed = dist.is_available() and dist.is_initialized()
-        is_source = not distributed or strategy.is_pretrained_loading_source()
-        error = None
-        try:
-            if is_source:
-                _export_qwen4_exp_ple_ngram_cache(model, cache_path, model_dir)
-        except Exception as exc:
-            error = f'{type(exc).__name__}: {exc}'
-        if distributed:
-            from twinkle.utils import framework_util
+        offload = _parse_qwen4_exp_ple_cpu_offload()
+        if offload and isinstance(strategy, DeepSpeedStrategy) and strategy.is_zero_stage(3):
+            logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
+                           'before it can be moved to host memory. Use FSDP2 to train this model with '
+                           'the table offloaded.')
+        elif offload and table.weight.requires_grad:
+            logger.warning('The PLE n-gram table is offloaded to host memory and frozen. '
+                           'Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to train it on the accelerator.')
+        # Only FSDP's non-source ranks hold meta placeholders; other strategies load real
+        # weights on every rank, and with offload disabled FSDP shards the table itself.
+        if offload and isinstance(strategy, NativeFSDPStrategy):
+            model_dir = self.model_info.model_dir
+            cache_path = _qwen4_exp_ple_ngram_cache_path(model_dir)
+            distributed = dist.is_available() and dist.is_initialized()
+            is_source = not distributed or strategy.is_pretrained_loading_source()
+            error = None
+            try:
+                if is_source:
+                    _export_qwen4_exp_ple_ngram_cache(model, cache_path, model_dir)
+            except Exception as exc:
+                error = f'{type(exc).__name__}: {exc}'
+            if distributed:
+                from twinkle.utils import framework_util
 
-            # The platform's object collective: a device backend that cannot carry Python objects
-            # (HCCL) answers with its Gloo group instead of hanging on the default one.
-            errors = framework_util.all_gather_object(error)
-            error = next((value for value in errors if value is not None), None)
-        if error is not None:
-            raise RuntimeError(f'Qwen4Exp PLE cache preparation failed: {error}')
-        if table.weight.is_meta:
-            _load_qwen4_exp_ple_ngram_from_cache(model, cache_path, model_dir)
+                # The platform's object collective: a device backend that cannot carry Python objects
+                # (HCCL) answers with its Gloo group instead of hanging on the default one.
+                errors = framework_util.all_gather_object(error)
+                error = next((value for value in errors if value is not None), None)
+            if error is not None:
+                raise RuntimeError(f'Qwen4Exp PLE cache preparation failed: {error}')
+            if table.weight.is_meta:
+                _load_qwen4_exp_ple_ngram_from_cache(model, cache_path, model_dir)
         _pin_qwen4_exp_ple_ngram_on_host(model)
 
 

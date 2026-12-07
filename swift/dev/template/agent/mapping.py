@@ -29,6 +29,7 @@ from .qwen4_moe import Qwen4MoeAgentTemplate
 from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
 from .step3_vl import Step3VLAgentTemplate
+from .tml import Inkling2LoopAgentTemplate
 from .toolbench import ToolBenchAgentTemplate
 from .youtu import YoutuAgentTemplate
 
@@ -78,4 +79,5 @@ agent_template_map = {
     "kimi_k25": KimiK25AgentTemplate,
     "kimi_k3": KimiK3AgentTemplate,
     "minicpm5": MiniCPM5AgentTemplate,
+    "inkling2_loop": Inkling2LoopAgentTemplate,
 }

@@ -9,7 +9,7 @@ import torch
 from torch import nn
 from transformers import PreTrainedModel
 from twinkle.model.host_embedding import HostEmbedding as _HostEmbeddingProxy
-from swift.dev.utils import get_logger
+from swift.dev.utils import get_env_args, get_logger
 
 logger = get_logger()
 _QWEN4_EXP_PLE_INPUT_IDS = ContextVar('qwen4_exp_ple_input_ids', default=None)
@@ -64,21 +64,28 @@ def _qwen4_exp_ple_ngram_source_fingerprint(model_dir: str) -> str:
 def _qwen4_exp_single_ngram_module(model: PreTrainedModel):
     pairs = list(_iter_qwen4_exp_ple_ngram_modules(model))
     if len(pairs) > 1:
-        raise ValueError('Qwen4Exp FSDP2 currently supports at most one PLE n-gram embedding table.')
+        raise ValueError('Qwen4Exp currently supports at most one PLE n-gram embedding table.')
     return pairs[0][1] if pairs else None
 
 
-def _read_qwen4_exp_ple_ngram_cache(cache_path: str, fingerprint: str, expected_weight: torch.Tensor) -> torch.Tensor:
+def _check_qwen4_exp_ple_ngram_cache(cache_path: str, fingerprint: str, expected_weight: torch.Tensor) -> None:
+    """Validate from the safetensors header alone; the payload is not read."""
     from safetensors import safe_open
 
     with safe_open(cache_path, framework='pt', device='cpu') as f:
-        metadata = f.metadata() or {}
-        if metadata.get('source_fingerprint') != fingerprint:
+        if (f.metadata() or {}).get('source_fingerprint') != fingerprint:
             raise ValueError('Qwen4Exp PLE cache does not match the source checkpoint.')
-        weight = f.get_tensor('weight')
-    if weight.shape != expected_weight.shape or weight.dtype != expected_weight.dtype:
+        weight_slice = f.get_slice('weight')
+        shape = tuple(weight_slice.get_shape())
+        dtype = weight_slice.get_dtype()
+    expected_dtype = {
+        torch.bfloat16: 'BF16',
+        torch.float16: 'F16',
+        torch.float32: 'F32',
+        torch.float64: 'F64',
+    }.get(expected_weight.dtype)
+    if shape != tuple(expected_weight.shape) or (expected_dtype is not None and dtype != expected_dtype):
         raise ValueError('Qwen4Exp PLE cache shape or dtype does not match the model.')
-    return weight
 
 
 def _export_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, cache_path: str, model_dir: str) -> None:
@@ -95,7 +102,7 @@ def _export_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, cache_path: str, m
     fingerprint = _qwen4_exp_ple_ngram_source_fingerprint(model_dir)
     if os.path.isfile(cache_path):
         try:
-            _read_qwen4_exp_ple_ngram_cache(cache_path, fingerprint, weight)
+            _check_qwen4_exp_ple_ngram_cache(cache_path, fingerprint, weight)
             return
         except (OSError, ValueError, SafetensorError) as exc:
             logger.warning(f'Rebuilding invalid Qwen4Exp PLE cache: {exc}')
@@ -107,7 +114,7 @@ def _export_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, cache_path: str, m
         save_file({'weight': weight.detach().cpu().contiguous()},
                   tmp_path,
                   metadata={'source_fingerprint': fingerprint})
-        _read_qwen4_exp_ple_ngram_cache(tmp_path, fingerprint, weight)
+        _check_qwen4_exp_ple_ngram_cache(tmp_path, fingerprint, weight)
         os.replace(tmp_path, cache_path)
     finally:
         if os.path.exists(tmp_path):
@@ -116,45 +123,66 @@ def _export_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, cache_path: str, m
 
 
 def _load_qwen4_exp_ple_ngram_from_cache(model: PreTrainedModel, cache_path: str, model_dir: str) -> None:
+    from safetensors import safe_open
+
     module = _qwen4_exp_single_ngram_module(model)
     if module is None:
         return
     fingerprint = _qwen4_exp_ple_ngram_source_fingerprint(model_dir)
-    weight = _read_qwen4_exp_ple_ngram_cache(cache_path, fingerprint, module.weight)
+    _check_qwen4_exp_ple_ngram_cache(cache_path, fingerprint, module.weight)
+    with safe_open(cache_path, framework='pt', device='cpu') as f:
+        weight = f.get_tensor('weight')
     module.weight = nn.Parameter(weight, requires_grad=module.weight.requires_grad)
     logger.info(f'Loaded Qwen4Exp PLE n-gram embedding from cache: {cache_path}')
 
 
-def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
-    """Move frozen PLE tables to host memory so FSDP never shards or all-gathers them.
+def _parse_qwen4_exp_ple_cpu_offload() -> bool:
+    """Offload the Engram/PLE table to host memory; on by default.
 
-    `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy alias: `PLE_CPU_OFFLOAD`) overrides the default:
-      * unset   -- offload only tables that need no gradient (LoRA); full FT keeps them.
-      * 1/true  -- always offload; a trainable table is frozen, since a host-resident
-                   table cannot receive gradients.
-      * 0/false -- never offload, keeping the table on the accelerator.
+    A host-resident table cannot receive gradients, so offloading freezes it -- including
+    under full fine-tuning. Set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to keep the table trainable.
     """
-    raw = os.environ.get('NGRAM_EMBEDDING_CPU_OFFLOAD')
-    if raw is None:
-        raw = os.environ.get('PLE_CPU_OFFLOAD')
-    forced = None if raw is None else raw.strip().lower() not in {'', '0', 'false', 'no', 'off'}
+    if 'NGRAM_EMBEDDING_CPU_OFFLOAD' in os.environ:
+        return get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, True)
+    if 'PLE_CPU_OFFLOAD' in os.environ:
+        logger.warning_once('`PLE_CPU_OFFLOAD` is deprecated; use `NGRAM_EMBEDDING_CPU_OFFLOAD`.')
+        return get_env_args('PLE_CPU_OFFLOAD', bool, True)
+    return True
+
+
+def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
+    """Move PLE tables to host memory so no sharder splits or all-gathers them.
+
+    On by default; `NGRAM_EMBEDDING_CPU_OFFLOAD=0` keeps the table on the accelerator.
+    """
+    offload = _parse_qwen4_exp_ple_cpu_offload()
 
     pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
-        offload = forced if forced is not None else not ngram_mod.weight.requires_grad
+        weight = ngram_mod.weight
         if not offload:
             kept += 1
             continue
-        if ngram_mod.weight.requires_grad:
-            ngram_mod.weight.requires_grad_(False)
+        if weight.device.type == 'meta':
+            # A structure-only (dummy) model has no storage to move.
+            continue
+        if weight.dim() != 2:
+            # Already flattened by a partitioner (e.g. DeepSpeed zero.Init).
+            logger.warning('Skipping PLE host offload: the n-gram table was flattened by the partitioner.')
+            continue
+        if weight.requires_grad:
+            weight.requires_grad_(False)
             logger.warning('NGRAM_EMBEDDING_CPU_OFFLOAD: the PLE n-gram table is offloaded to host CPU '
                            'and frozen, so it will not be trained.')
+        if weight.device.type != 'cpu':
+            ngram_mod.to('cpu')
         ple.ple_embedding.ngram_embedding = _HostEmbeddingProxy(ngram_mod)
         pinned += 1
 
     if pinned:
-        logger.info('Pinned Qwen4Exp PLE n-gram embedding(s) on host CPU and excluded them from FSDP/LoRA.')
-    if kept and forced is False:
+        logger.info('Pinned Qwen4Exp PLE n-gram embedding(s) on host CPU and excluded them from the '
+                    'optimizer/sharding.')
+    if kept:
         logger.info('NGRAM_EMBEDDING_CPU_OFFLOAD is disabled: the PLE n-gram table stays on the accelerator.')
 
 
