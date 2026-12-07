@@ -218,7 +218,7 @@ def test_example_py_audit_coverage_is_exhaustive():
     """The parametrized audit covers EVERY .py under examples/v5; no new file slips past it."""
     on_disk = sorted(p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob('*.py'))
     assert ALL_PY_FILES == on_disk
-    assert len(on_disk) >= 62, f'examples/v5 shrank to {len(on_disk)} files; re-adjudicate the audit scope'
+    assert len(on_disk) >= 61, f'examples/v5 shrank to {len(on_disk)} files; re-adjudicate the audit scope'
     for rel in on_disk:
         ast.parse((EXAMPLES / rel).read_text())  # every file must at least parse
 

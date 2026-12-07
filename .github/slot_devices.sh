@@ -8,12 +8,12 @@
 # dockerci.sh needed 89 lines of flock for.
 set -euo pipefail
 
+# A name without a numeric suffix (e.g. `ms-ci2`, the single runner of a one-slot box) owns slot 0.
 slot=${RUNNER_NAME:-}
 slot=${slot##*-}
 case "$slot" in
 '' | *[!0-9]*)
-    echo "runner '${RUNNER_NAME:-<unset>}' must be named <host>-<slot index>, e.g. swift-ci-0" >&2
-    exit 1
+    slot=0
     ;;
 esac
 

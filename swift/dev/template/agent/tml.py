@@ -30,7 +30,9 @@ def normalize_inkling_tool_arguments(arguments):
 
 def iter_inkling_messages(response):
     decoder = json.JSONDecoder(parse_constant=_reject_json_constant)
-    position = 0
+    position = response.find(MODEL_HEADER)
+    if position < 0:
+        return
     while position < len(response):
         while response.startswith(END, position):
             position += len(END)
@@ -61,6 +63,11 @@ def iter_inkling_messages(response):
 
 
 class Inkling2LoopAgentTemplate(BaseAgentTemplate):
+
+    #: A model message opens with the model header; the tool-call body follows the name as
+    #: ``<|content_invoke_tool_json|>``. Declare the opening marker so the parser locates and
+    #: cleans calls instead of inheriting the ReAct ``Action:`` default.
+    tool_call_start = MODEL_HEADER
 
     def get_toolcall(self, response: str, tools: Optional[List[Any]] = None) -> List[Function]:
         functions = []

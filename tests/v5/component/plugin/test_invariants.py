@@ -157,6 +157,10 @@ _CLIENT_NAME_SETTERS = {
         "Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name "
         "to the server-registered 'SwiftTemplate' (builders/server_plugin.py::register sets "
         'twinkle.template.SwiftTemplate = Template at worker startup).',
+    "webui/components/resources.py:sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))":
+        'the remote-resource page builds twinkle_client.sampler.vLLMSampler (ClientSampler); its '
+        'set_template is name-typed (template_cls: str) and posts the name beside the serialized '
+        'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
 }
 
 
