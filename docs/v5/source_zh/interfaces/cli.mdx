@@ -735,6 +735,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 
 - sampler_mode: 训练进程与采样进程的GPU放置方式：'colocate'共用同一组GPU，'disaggregated'使用不相交的GPU。默认为None，即disaggregated。
 - rollout_sampler: [v5] 独立采样进程使用的推理引擎，可选为'vllm'，'sglang'。默认为'vllm'。
+- sampler_parallel_spec: [v5] 采样器的并行布局，语法与parallel_spec相同，例如`tp2pp1dp2`，仅支持tp/pp/dp（采样引擎没有cp/ep轴）。设置后会按rollout_sampler选择的引擎拆解为对应参数（vllm为`vllm_tensor_parallel_size`/`vllm_pipeline_parallel_size`/`vllm_data_parallel_size`，sglang为`sglang_tp_size`/`sglang_pp_size`/`sglang_dp_size`），使所有GPU角色都可以用同一套语法声明布局。若同时显式设置了取值不同的引擎参数则会报错。默认为None，即不改动引擎参数。
 - async_mode: [v5] rollout相对训练的异步程度：'none'同步采样；'one_step_off'采样使用上一轮更新后的模型，提升训练速度，不支持多轮场景；'fully_async'采样与训练完全异步，由max_staleness限制落后的策略版本数。默认为'none'。
 - async_generate: 等价于`--async_mode one_step_off`，与async_mode同时设置时二者需一致。默认为False。
 - max_staleness: [v5] fully_async模式下，进行中的轨迹最多落后训练策略多少个版本；one_step_off固定为1。默认为1。
