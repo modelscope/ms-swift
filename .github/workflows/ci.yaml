@@ -48,6 +48,9 @@ env:
   MODELSCOPE_ENVIRONMENT: ci
   MODELSCOPE_API_TOKEN: ${{ secrets.MODELSCOPE_API_TOKEN }}
   GPUS_PER_SLOT: 2
+  # The CI image sets filter.lfs.required=true but ships a broken git-lfs hook setup, and this
+  # repo tracks no LFS objects -- checkout dies on the post-merge step without this.
+  GIT_LFS_SKIP_SMUDGE: 1
 
 jobs:
   test:
