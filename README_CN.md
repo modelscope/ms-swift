@@ -1,15 +1,11 @@
-# SWIFT
+<p align="center">
+    <img src="asset/banner.png" alt="SWIFT 项目横幅"/>
+</p>
 
 <p align="center">
 <b>纯文本与多模态模型的微调、对齐与部署框架</b>
 <br>
 <sub>Scalable lightWeight Infrastructure for Fine-Tuning</sub>
-</p>
-
-<p align="center">
-    <br>
-    <img src="asset/banner.png" alt="SWIFT 项目横幅"/>
-    <br>
 </p>
 
 <p align="center">

@@ -1,15 +1,11 @@
-# SWIFT
+<p align="center">
+    <img src="asset/banner.png" alt="SWIFT banner"/>
+</p>
 
 <p align="center">
 <b>Fine-tune, align and deploy text-only and multimodal models</b>
 <br>
 <sub>Scalable lightWeight Infrastructure for Fine-Tuning</sub>
-</p>
-
-<p align="center">
-    <br>
-    <img src="asset/banner.png" alt="SWIFT banner"/>
-    <br>
 </p>
 
 <p align="center">
