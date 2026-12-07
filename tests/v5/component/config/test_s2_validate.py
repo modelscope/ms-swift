@@ -289,6 +289,38 @@ def test_prm_channel_and_scorer_knobs():
     _check_prm(RLConfig(rl_type='dpo'), _explicit(RewardConfig(), 'prm_orm_mix'))  # early-return, no PRM
 
 
+@pytest.mark.parametrize(
+    "rl_type, teacher_model, teacher_deepspeed, distributed, message",
+    [
+        ("gkd", ["teacher"], "zero3", None, "mutually exclusive"),
+        ("opsd", [], None, None, "requires a separate frozen teacher_model"),
+        ("grpo", ["teacher"], None, None, "only supported for rl_type gkd, opsd, or mopd"),
+        ("gkd", ["teacher"], None, DistributedConfig(mode="remote"), "requires an in-process Transformers teacher"),
+        (
+            "gkd",
+            ["teacher"],
+            None,
+            DistributedConfig(backend="megatron"),
+            "requires an in-process Transformers teacher",
+        ),
+    ],
+)
+def test_teacher_fsdp_refuses_unsupported_configs(rl_type, teacher_model, teacher_deepspeed, distributed, message):
+    cfg = RLConfig(
+        rl_type=rl_type, teacher_model=teacher_model, teacher_deepspeed=teacher_deepspeed, teacher_fsdp="fsdp2"
+    )
+
+    with pytest.raises(ValueError, match=message):
+        _check_rl_advanced(TrainConfig(), cfg, distributed_config=distributed)
+
+
+@pytest.mark.parametrize("rl_type", ["gkd", "opsd", "mopd"])
+def test_teacher_fsdp_accepts_separate_distillation_teachers(rl_type):
+    cfg = RLConfig(rl_type=rl_type, teacher_model=["teacher"], teacher_fsdp="fsdp2")
+
+    _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend="hf"))
+
+
 def test_distillation_family_and_self_distill():
     """lmbda in [0,1]; offload/deepspeed need a distinct teacher; opsd/mopd refuse a beta
     (no KL term); GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD

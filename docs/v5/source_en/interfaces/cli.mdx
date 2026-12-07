@@ -621,6 +621,7 @@ The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sd
 - teacher_model_type: model type override for the teacher model. A separate teacher checkpoint defaults to automatic type detection.
 - teacher_model_revision: revision override for the teacher checkpoint. A separate teacher checkpoint defaults to its own default revision.
 - teacher_deepspeed: same as deepspeed, acting on the teacher model. Default: None, which uses the deepspeed configuration of the training model.
+- teacher_fsdp: FSDP2 configuration for a separate frozen Transformers teacher in `gkd`, `opsd` or `mopd`. Set to `fsdp2` or pass a custom configuration file path. Requires `teacher_model` and is mutually exclusive with `teacher_deepspeed`. The default is `None`.
 - offload_teacher_model: offload the teacher model to save GPU memory, and load it when sampling or computing logps. Effective only when teacher_model is set. Default: False.
 - teacher_weights: [v5] list of weights of several teachers. Default: None, with equal weights for all teachers.
 - teacher_parallel_spec: [v5] parallel spec of the teacher model. Default: None.

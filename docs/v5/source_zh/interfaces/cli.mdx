@@ -621,6 +621,7 @@ teacher模型参数在gkd，opsd，mopd，rft与grpo（rlsd，sdar）中使用�
 - teacher_model_type: 指定教师模型的类型。使用独立的教师 checkpoint 时，默认自动识别其类型。
 - teacher_model_revision: 指定教师 checkpoint 的版本。使用独立的教师 checkpoint 时，默认使用该 checkpoint 的默认版本。
 - teacher_deepspeed: 同deepspeed，作用于教师模型。默认为None，使用训练模型的deepspeed配置。
+- teacher_fsdp: 为 `gkd`、`opsd` 或 `mopd` 中独立加载的冻结 Transformers 教师配置 FSDP2。可设为 `fsdp2` 或传入自定义配置文件路径。必须设置 `teacher_model`，且与 `teacher_deepspeed` 互斥。默认为 `None`。
 - offload_teacher_model: 卸载教师模型以节约显存，在采样或计算logps时加载。仅在设置teacher_model时生效。默认为False。
 - teacher_weights: [v5] 多教师的权重列表。默认为None，各教师权重相等。
 - teacher_parallel_spec: [v5] 教师模型的并行规格。默认为None。

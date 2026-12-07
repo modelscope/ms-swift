@@ -111,6 +111,16 @@ def test_build_teachers_separate_frozen_teacher_passes_spec_and_adapters(monkeyp
     assert options == {'offload': False}
 
 
+@pytest.mark.parametrize('rl_type, teacher_models', [('gkd', ['t']), ('opsd', ['t']), ('mopd', ['a', 'b'])])
+def test_build_teachers_passes_fsdp_to_each_frozen_teacher(monkeypatch, rl_type, teacher_models):
+    calls = _stub_teachers(monkeypatch)
+
+    _build(RLConfig(rl_type=rl_type, teacher_model=teacher_models, teacher_fsdp='fsdp2'))
+
+    assert [call['model_id'] for call in calls] == teacher_models
+    assert all(call['fsdp'] == 'fsdp2' for call in calls)
+
+
 def test_build_teachers_gkd_offload_moves_teacher_to_cpu(monkeypatch):
     """offload_teacher_model (GKD-only) parks the frozen teacher on CPU between forwards."""
     import swift.dev.builder

@@ -246,6 +246,16 @@ def test_frozen_auxiliary_config_inherits_identity_only():
     assert aux.mode == 'ray'
 
 
+def test_frozen_auxiliary_fsdp_is_selected_independently():
+    from swift.dev.builder.model import frozen_auxiliary_distributed_config
+    from swift.dev.config import DistributedConfig
+
+    policy = DistributedConfig(fsdp='policy-fsdp.json')
+
+    assert frozen_auxiliary_distributed_config(policy, 2).fsdp is None
+    assert frozen_auxiliary_distributed_config(policy, 2, fsdp='fsdp2').fsdp == 'fsdp2'
+
+
 def test_build_ref_model_three_branches(monkeypatch):
     from swift.dev.builder import model as model_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig

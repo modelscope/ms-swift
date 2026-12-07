@@ -600,6 +600,7 @@ def build_ref_model(
     model_revision: Optional[str] = None,
     instance_id: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Optional[str] = None,
     template_config: Optional['TemplateConfig'] = None,
     megatron_config: Optional[MegatronConfig] = None,
     moe_config: Optional["MoEConfig"] = None,
@@ -611,8 +612,8 @@ def build_ref_model(
     empty ``model_id`` returns ``None``. Otherwise the frozen model is built in its own remote
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
-    ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
-    config. An auxiliary with a separate checkpoint resolves its own model type and revision
+    ``instance_id`` disambiguates same-group actors; ``deepspeed`` and ``fsdp`` select the
+    teacher's engine. An auxiliary with a separate checkpoint resolves its own model type and revision
     unless explicitly supplied. A reference or teacher using the policy's checkpoint shares
     its Megatron, MoE and Megatron training settings.
     """
@@ -669,6 +670,7 @@ def build_ref_model(
         device_mesh.world_size if device_mesh else 1,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        fsdp=fsdp,
     )
     frozen = build_model(
         config,
@@ -713,11 +715,12 @@ def frozen_auxiliary_distributed_config(
     *,
     parallel_spec: Optional[str] = None,
     deepspeed: Optional[str] = None,
+    fsdp: Optional[str] = None,
 ) -> DistributedConfig:
     """The DistributedConfig a FROZEN auxiliary model (reference / teacher / reward) is built with.
 
-    Inherits only the run's backend identity and forces mode='ray' (RL never runs local); NOT the
-    trainer's parallel layout/deepspeed -- a forward-only auxiliary is sized by world_size alone.
+    Inherits only the run's backend identity and forces mode='ray'. The caller supplies the
+    auxiliary's world size, parallel layout and engine settings.
     """
     from swift.dev.config import DistributedConfig as _DistributedConfig
 
@@ -728,6 +731,7 @@ def frozen_auxiliary_distributed_config(
         nproc_per_node=world_size,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
+        fsdp=fsdp,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
         # main-param buffer is pure waste and can OOM the card on a large teacher.
         use_distributed_optimizer=False,

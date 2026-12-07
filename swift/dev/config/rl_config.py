@@ -188,6 +188,7 @@ class RLConfig(Config):
     teacher_model_type: Optional[str] = None
     teacher_model_revision: Optional[str] = None
     teacher_deepspeed: Optional[str] = None
+    teacher_fsdp: Optional[str] = None  # FSDP2 preset or config path for a frozen distillation teacher.
     offload_teacher_model: bool = False
     # Per-teacher fusion weights for MOPD, positional with teacher_model; normalized to sum 1 in
     # MOPDLoss (length mismatch fails at loss time). None = 1/K each.
