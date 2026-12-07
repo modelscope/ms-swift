@@ -270,6 +270,9 @@ def test_build_ref_model_three_branches(monkeypatch):
 
     class _Frozen:
 
+        def freeze_parameters(self, **kwargs):
+            calls['freeze'] = kwargs
+
         def add_adapter_to_model(self, name, path, is_trainable):
             calls['adapter'] = (name, path, is_trainable)
 
@@ -279,9 +282,10 @@ def test_build_ref_model_three_branches(monkeypatch):
         def set_template(self, *a, **k):
             calls['template'] = a
 
-    def fake_build_model(config, dist, **kwargs):
+    def fake_build_model(config, dist, train_config=None, **kwargs):
         calls['config'] = config
         calls['dist'] = dist
+        calls['train_config'] = train_config
         calls['kwargs'] = kwargs
         return _Frozen()
 
@@ -294,6 +298,10 @@ def test_build_ref_model_three_branches(monkeypatch):
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
     assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
+    # an explicit model_type means cross-family: the policy's train_config must NOT ride along
+    assert calls['train_config'] is None
+    # the auxiliary model is frozen whole so mcore DDP skips the fp32 grad buffer
+    assert calls['freeze'] == {'freeze_regex': '.*'}
     assert calls['adapter'] == ('teacher_adapter', '/tmp/a', False)
 
     # template_config is guarded BEFORE the adapter-count check, so the multi-adapter refusal
