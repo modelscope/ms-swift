@@ -374,6 +374,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
     requires = ["transformers>=5.16.0", "qwen_vl_utils>=0.0.14", "decord"]
     is_moe = True
     mcore_model_type = "qwen4_exp"
+    trust_remote_code = True
     models = ["Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen3.8-Flash-Next-FP8"]
 
     @property

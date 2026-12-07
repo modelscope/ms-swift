@@ -40,15 +40,15 @@ def _trajectory(completion, **extras):
     return row
 
 
-def test_en_docs_length_bonus_boundary(registry_snapshot):
+def test_en_docs_math_bonus_boundary(registry_snapshot):
     from swift.dev.reward import RewardRule
     source = _first_python_block('docs/v5/source_en/interfaces/plugins.mdx')
     _exec_block(source)
-    cls = registry_snapshot['length_bonus']
+    cls = registry_snapshot['math_bonus']
     assert issubclass(cls, RewardRule)
     rule = cls(args=None)
-    assert rule([_trajectory('x' * 101)]) == [1.0]
-    assert rule([_trajectory('x' * 100)]) == [0.0]
+    assert rule([_trajectory('the answer is 42', solution='42')]) == [1.0]
+    assert rule([_trajectory('no idea', solution='42')]) == [0.0]
 
 
 def test_zh_docs_math_bonus_boundary(registry_snapshot):
@@ -69,12 +69,13 @@ def test_plugin_docstring_names_reward_rule():
     assert 'ORM' not in doc and 'RewardPlugin' not in doc
 
 
-def test_en_docs_reverse_perturbed_threshold_flips_the_boundary(registry_snapshot):
-    """Reverse: threshold >100 -> >1000 in a scratch copy; 'x'*101 must now score 0.0."""
+def test_en_docs_reverse_perturbed_membership_flips_the_boundary(registry_snapshot):
+    """Reverse: membership ``in`` -> ``not in`` in a scratch copy; the matching answer must score 0.0."""
     source = _first_python_block('docs/v5/source_en/interfaces/plugins.mdx')
-    perturbed = source.replace('> 100', '> 1000').replace("'length_bonus'", "'length_bonus_f13_rev'")
+    perturbed = source.replace('answer in self.completion(t)', 'answer not in self.completion(t)').replace(
+        "'math_bonus'", "'math_bonus_f13_rev'")
     assert perturbed != source
     _exec_block(perturbed)
-    rule = registry_snapshot['length_bonus_f13_rev'](args=None)
-    assert rule([_trajectory('x' * 101)]) == [0.0]  # the green case above would go RED here
-    assert rule([_trajectory('x' * 1001)]) == [1.0]
+    rule = registry_snapshot['math_bonus_f13_rev'](args=None)
+    assert rule([_trajectory('the answer is 42', solution='42')]) == [0.0]  # the green case above would go RED here
+    assert rule([_trajectory('no idea', solution='42')]) == [1.0]

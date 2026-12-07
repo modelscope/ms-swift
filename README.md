@@ -103,7 +103,7 @@ swift infer \
 
 ### TrainBench (WebUI)
 
-TrainBench is the web workbench for ms-swift and twinkle. It manages training tasks, displays logs and curves, runs AutoResearch experiments and connects tasks on a workflow canvas. See the [TrainBench quick start](https://modelscope.github.io/ms-swift-space/en/docs/latest/webui/quick-start/).
+TrainBench is the web workbench for ms-swift and twinkle. It manages training tasks, displays logs and curves, runs AutoResearch experiments and connects tasks on a workflow canvas. See the [TrainBench quick start](https://modelscope.github.io/ms-swift-space/en/webui/quick-start/).
 
 ```shell
 npm install -g @modelscope/trainbench
@@ -112,7 +112,7 @@ trainbench
 
 [![AutoResearch flow demo](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
 
-In AutoResearch, you set the goal and target metric; the agent iterates on data and training plans and records each experiment. The demo omits the wait for training. See the [benchmark protocol](https://modelscope.github.io/ms-swift-space/en/docs/latest/webui/benchmarks/) for evaluation conditions.
+In AutoResearch, you set the goal and target metric; the agent iterates on data and training plans and records each experiment. The demo omits the wait for training. See the [benchmark protocol](https://modelscope.github.io/ms-swift-space/en/webui/benchmarks/) for evaluation conditions.
 
 ### Using Python
 
@@ -231,30 +231,30 @@ If you find ms-swift useful, [star the repository](https://github.com/modelscope
 | Swift 4 → Swift 5 | [Migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/) |
 | Custom data and extensions | [Dataset formats](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/custom-dataset/), [Plugins](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/plugins/) |
 | Python API and architecture | [Components and MP separation](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/mp-separation/) |
-| Remote training | [Server and client](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/), [ModelScope](https://modelscope.github.io/ms-swift-space/en/docs/latest/services/modelscope/), [Tinker](https://modelscope.github.io/ms-swift-space/en/docs/latest/services/tinker/) |
-| TrainBench | [Quick start](https://modelscope.github.io/ms-swift-space/en/docs/latest/webui/quick-start/), [AutoResearch benchmarks](https://modelscope.github.io/ms-swift-space/en/docs/latest/webui/benchmarks/) |
+| Remote training | [Server and client](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/), [ModelScope](https://modelscope.github.io/ms-swift-space/en/services/modelscope/), [Tinker](https://modelscope.github.io/ms-swift-space/en/services/tinker/) |
+| TrainBench | [Quick start](https://modelscope.github.io/ms-swift-space/en/webui/quick-start/), [AutoResearch benchmarks](https://modelscope.github.io/ms-swift-space/en/webui/benchmarks/) |
 | Performance | [Benchmarks and regression](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/performance/) |
 
 ## 🎉 News
 - 🔥 2026.12.07: **ms-swift 5.0** is released: one CLI for the transformers and Megatron backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/).
-- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B). Refer to the [SFT examples](examples/models/qwen4_moe).
-- 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples](examples/models/hy4_flash).
+- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B). Refer to the [SFT examples](examples/v4/models/qwen4_moe).
+- 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples](examples/v4/models/hy4_flash).
 
 <details><summary>More releases</summary>
 
-- 🔥 2026.10.29: Day-0 Support for [NVIDIA-Nemotron-3.5-Transcribe](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B), Refer to the [SFT examples](examples/models/nemotron_transcribe).
-- 🔥 2026.10.22: Support [EntroPack](https://github.com/modelscope/entropack) flexible bitrate model quantization, enabling fine-grained control of the model's bitrate based on the VRAM budget, with support for Transformers inference and LoRA training. See the [best practices](docs/v4/source_en/BestPractices/Flexble-Quantization-With-Entropack.md) and the [QLoRA example](examples/train/qlora/entropack.sh).
+- 🔥 2026.10.29: Day-0 Support for [NVIDIA-Nemotron-3.5-Transcribe](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B), Refer to the [SFT examples](examples/v4/models/nemotron_transcribe).
+- 🔥 2026.10.22: Support [EntroPack](https://github.com/modelscope/entropack) flexible bitrate model quantization, enabling fine-grained control of the model's bitrate based on the VRAM budget, with support for Transformers inference and LoRA training. See the [best practices](docs/v4/source_en/BestPractices/Flexble-Quantization-With-Entropack.md) and the [QLoRA example](examples/v4/train/qlora/entropack.sh).
 - 🔥 2026.10.19: Support for [EmbeddingGemma-2](https://www.modelscope.cn/models/google/embeddinggemma-2) (740M, multimodal embedding model, unifying text/image/video/audio in a single 768d vector space). Inference and training verified with infonce loss fine-tuning.
-- 🔥 2026.10.15: Day-0 Support for [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B](https://www.modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16), Refer to the [SFT examples](examples/models/nemotron_super_vl).
+- 🔥 2026.10.15: Day-0 Support for [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B](https://www.modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16), Refer to the [SFT examples](examples/v4/models/nemotron_super_vl).
 - 🔥 2026.10.13: Support for training and inference of decision models (typed-decision System-1 scoring models) via `--task_type decision`, which performs a single forward pass and outputs calibrated probabilities over each question's option set.
-- 🔥 2026.10.01: Support for [Xing4.0-29B-A4B](https://www.modelscope.cn/models/XingChen-AGI/Xing4.0-29B-A4B): transformers-backend training and inference, with LoRA & full-parameter SFT on single/multi-GPU (DDP & DeepSpeed ZeRO-3) and grouped_mm expert acceleration (~3.7x). Refer to the [examples](examples/models/xing4_0).
-- 🔥 2026.09.21: Support for [DeepSeek-V4.1-Flash](https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash): Megatron-SWIFT full-parameter training (SFT and GRPO) plus vLLM inference. Refer to the [examples](examples/models/deepseek_v41).
-- 🔥 2026.09.01: Support inference and training for the Tencent Hunyuan multimodal embedding model [WeMM-Embedding](https://www.modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-2B) (2B/4B/9B), supporting image-text mixed input for vector representation. Refer to [embedding example](examples/train/embedding).
+- 🔥 2026.10.01: Support for [Xing4.0-29B-A4B](https://www.modelscope.cn/models/XingChen-AGI/Xing4.0-29B-A4B): transformers-backend training and inference, with LoRA & full-parameter SFT on single/multi-GPU (DDP & DeepSpeed ZeRO-3) and grouped_mm expert acceleration (~3.7x). Refer to the [examples](examples/v4/models/xing4_0).
+- 🔥 2026.09.21: Support for [DeepSeek-V4.1-Flash](https://www.modelscope.cn/models/deepseek-ai/DeepSeek-V4.1-Flash): Megatron-SWIFT full-parameter training (SFT and GRPO) plus vLLM inference. Refer to the [examples](examples/v4/models/deepseek_v41).
+- 🔥 2026.09.01: Support inference and training for the Tencent Hunyuan multimodal embedding model [WeMM-Embedding](https://www.modelscope.cn/models/Tencent-Hunyuan/WeMM-Embedding-2B) (2B/4B/9B), supporting image-text mixed input for vector representation. Refer to [embedding example](examples/v4/train/embedding).
 - 🔥 2026.08.26: Day-0 Support for [Qwen3.8-Flash-Next](https://www.modelscope.cn/models/Qwen/Qwen3.8-Flash-Next), refer to the [SFT examples](examples/v5/models/qwen3_8) for training.
 - 🎁 2026.08.21: Support inference and training for the OpenMOSS multimodal model [MOSS-VL-Instruct-0708](https://modelscope.cn/models/openmoss/MOSS-VL-Instruct-0708), with LoRA and full-parameter fine-tuning, covering single/multi-image, single/multi-video and mixed-media scenarios.
 - 🎁 2026.08.11: Support inference and training for the multimodal model [Muse-Glimmer-30B](https://modelscope.cn/models/meta-models/Muse-Glimmer-30B), with Megatron-SWIFT support as well.
 - 🎁 2026.07.22: Support inference for the moonshotai multimodal model [Kimi-K3](https://modelscope.cn/models/moonshotai/Kimi-K3), including the XTML chat template, thinking channel (`reasoning_effort`) and tool calling (`--agent_template kimi_k3`).
-- 🎁 2026.06.10: Megatron-Ray now supports GRPO and GKD training. See [docs](./docs/v4/source_en/Instruction/Ray.md) and [examples](examples/ray).
+- 🎁 2026.06.10: Megatron-Ray now supports GRPO and GKD training. See [docs](./docs/v4/source_en/Instruction/Ray.md) and [examples](examples/v4/ray).
 - 🎁 2026.03.03: **ms-swift v4.0** major version is officially released. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v4.0.0). You can provide your suggestions to us in [this issue](https://github.com/modelscope/ms-swift/issues/7250). Thank you for your support.
 
 </details>
@@ -276,10 +276,10 @@ If you find ms-swift useful, [star the repository](https://github.com/modelscope
 - 🎁 2025.04.15: The ms-swift paper has been accepted by AAAI 2025. You can find the paper at [this link](https://ojs.aaai.org/index.php/AAAI/article/view/35383).
 - 🎁 2025.03.23: Multi-round GRPO is now supported for training multi-turn dialogue scenarios (e.g., agent tool calling). Please refer to the [doc](./docs/v4/source_en/Instruction/GRPO/DeveloperGuide/multi_turn.md).
 - 🎁 2025.03.16: Support for Megatron's parallel training techniques is now available. Please see the [Megatron-SWIFT training documentation](https://swift.readthedocs.io/en/latest/Megatron-SWIFT/Quick-start.html).
-- 🎁 2025.03.15: Fine-tuning of embedding models for both pure text and multimodal models is supported. Please check the [training script](examples/train/embedding).
-- 🎁 2025.03.05: The hybrid mode for GRPO is supported, with a script for training a 72B model on 4 GPUs (4*80G) available [here](examples/train/grpo/internal/vllm_72b_4gpu.sh). Tensor parallelism with vllm is also supported, with the training script available [here](examples/train/grpo/internal).
-- 🎁 2025.02.21: The GRPO algorithm now supports LMDeploy, with the training script available [here](examples/train/grpo/internal/full_lmdeploy.sh). Additionally, the performance of the GRPO algorithm has been tested, achieving a training speed increase of up to 300% using various tricks. Please check the WanDB table [here](https://wandb.ai/tastelikefeet/grpo_perf_test?nw=nwuseryuzezyz).
-- 🎁 2025.02.21: The `swift sample` command is now supported. The reinforcement fine-tuning script can be found [here](docs/v4/source_en/Instruction/Reinforced-Fine-tuning.md), and the large model API distillation sampling script is available [here](examples/sampler/distill/distill.sh).
+- 🎁 2025.03.15: Fine-tuning of embedding models for both pure text and multimodal models is supported. Please check the [training script](examples/v4/train/embedding).
+- 🎁 2025.03.05: The hybrid mode for GRPO is supported, with a script for training a 72B model on 4 GPUs (4*80G) available [here](examples/v4/train/grpo/internal/vllm_72b_4gpu.sh). Tensor parallelism with vllm is also supported, with the training script available [here](examples/v4/train/grpo/internal).
+- 🎁 2025.02.21: The GRPO algorithm now supports LMDeploy, with the training script available [here](examples/v4/train/grpo/internal/full_lmdeploy.sh). Additionally, the performance of the GRPO algorithm has been tested, achieving a training speed increase of up to 300% using various tricks. Please check the WanDB table [here](https://wandb.ai/tastelikefeet/grpo_perf_test?nw=nwuseryuzezyz).
+- 🎁 2025.02.21: The `swift sample` command is now supported. The reinforcement fine-tuning script can be found [here](docs/v4/source_en/Instruction/Reinforced-Fine-tuning.md), and the large model API distillation sampling script is available [here](examples/v4/sampler/distill/distill.sh).
 - 🔥 2025.02.12: Support for the GRPO (Group Relative Policy Optimization) training algorithm has been added. Documentation is available [here](docs/v4/source_en/Instruction/GRPO/GetStarted/GRPO.md).
 - 🎁 2024.12.04: Major update to **ms-swift 3.0**. Please refer to the [release notes and changes](https://github.com/modelscope/ms-swift/releases/tag/v3.0.0).
 - 🎉 2024.08.12: The ms-swift paper has been published on arXiv and can be read [here](https://arxiv.org/abs/2408.05517).

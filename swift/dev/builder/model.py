@@ -117,6 +117,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             # the sampler worker uses, so both sides initialize the same position encoding.
             config, processor = loader.prepare(
                 model_dir,
+                trust_remote_code=model_config.trust_remote_code,
                 revision=model_config.model_revision,
                 torch_dtype=info.torch_dtype,
                 attn_implementation=model_config.attn_impl,
@@ -127,6 +128,7 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             config = _build_hf_config(load_config)
             ModelLoader.postprocess_load_config(
                 config, torch_dtype=info.torch_dtype, attn_impl=model_config.attn_impl)
+            generic_trust = True if model_config.trust_remote_code is None else model_config.trust_remote_code
             if os.path.exists(os.path.join(model_dir, "preprocessor_config.json")) or os.path.exists(
                 os.path.join(model_dir, "processor_config.json")
             ):
@@ -134,11 +136,11 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
                 # tokenizer. The generic path trusts remote code, as legacy's default loader did.
                 from transformers import AutoProcessor
 
-                processor = AutoProcessor.from_pretrained(model_dir, trust_remote_code=True)
+                processor = AutoProcessor.from_pretrained(model_dir, trust_remote_code=generic_trust)
             else:
                 from transformers import AutoTokenizer
 
-                processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=True)
+                processor = AutoTokenizer.from_pretrained(model_dir, trust_remote_code=generic_trust)
         info.config = config
         # The template/dataset tokenizer comes from HERE, so new tokens must be added here too or
         # rows encode into subword ids; finalize_load with model=None finalizes the processor alone
@@ -200,11 +202,15 @@ def load_model_processor(model_config: ModelConfig, *, load_model: bool = False,
             elif loader is not None and auto_model_cls is None and info.task_type not in ("seq_cls", "reranker"):
                 # Full family takeover lives in the loader's build_model; wrap the tp_plan context
                 # here too because a family may override build_model (nesting is a no-op).
+                if model_config.trust_remote_code is not None:
+                    load_kwargs["trust_remote_code"] = model_config.trust_remote_code
                 with _patch_tp_plan():
                     model = loader.build_model(model_dir, config, processor, **load_kwargs)
             else:
                 with _patch_tp_plan():
-                    trust = {} if auto_model_cls is not None else {"trust_remote_code": True}
+                    trust = {} if auto_model_cls is not None else {
+                        "trust_remote_code": True if model_config.trust_remote_code is None else model_config.trust_remote_code
+                    }
                     model = model_cls.from_pretrained(model_dir, config=config, **trust, **load_kwargs)
             if loader is not None:
                 model = loader.process_model(model)
@@ -907,17 +913,20 @@ def _build_hf_config(model_config: ModelConfig, model_loader=None):
     """
     from swift.dev.utils import HfConfigFactory
 
+    trust = model_config.trust_remote_code
     if model_loader is not None:
-        config = model_loader.build_config(model_config.model, revision=model_config.model_revision)
+        kwargs = {} if trust is None else {"trust_remote_code": trust}
+        config = model_loader.build_config(model_config.model, revision=model_config.model_revision, **kwargs)
         config = model_loader.process_config(config)
     else:
         from transformers import AutoConfig
 
+        effective = True if trust is None else trust
         config = HfConfigFactory.load_hf_config(
-            model_config.model, revision=model_config.model_revision, trust_remote_code=True)
+            model_config.model, revision=model_config.model_revision, trust_remote_code=effective)
         if config is None:
             config = AutoConfig.from_pretrained(
-                model_config.model, revision=model_config.model_revision, trust_remote_code=True
+                model_config.model, revision=model_config.model_revision, trust_remote_code=effective
             )
     _apply_rope_scaling(config, model_config)
     from swift.dev.model.loader.base import ModelLoader
