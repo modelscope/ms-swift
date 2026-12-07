@@ -15,6 +15,7 @@ from swift.dev.utils.storage import is_remote_url
 
 from .legacy_coverage import LEGACY_ALIASES
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.model_config import ModelConfig
 from swift.dev.config.checkpoint_config import (
     CHECKPOINT_DATA_FIELDS as _CHECKPOINT_DATA_FIELDS,
     CHECKPOINT_FORCE_LOAD_FIELDS as _CHECKPOINT_FORCE_LOAD_FIELDS,
@@ -22,6 +23,11 @@ from swift.dev.config.checkpoint_config import (
 )
 
 logger = get_logger()
+
+#: Global flags whose single CLI spelling governs several Configs (legacy global args). The owner
+#: supplies the argparse type/default; an explicit value fans out to every other declaring Config,
+#: while an unset flag leaves each Config's own default (model trusts per family, dataset True).
+SHARED_GLOBAL_FIELD_OWNERS: Dict[str, Type] = {'trust_remote_code': ModelConfig}
 
 
 def _mapping_hint(annotation):
@@ -332,6 +338,9 @@ def _merged_parse_class(config_classes: Sequence[Type],
     """
     owners = dict(field_owners or {})
     present = set(config_classes)
+    for name, owner in SHARED_GLOBAL_FIELD_OWNERS.items():
+        if owner in present:
+            owners.setdefault(name, owner)
     specs = []
     seen = {}
     declared_by: Dict[str, List[Type]] = {}
@@ -571,7 +580,7 @@ def parse_configs(
     """
     effective_argv = resolve_argv(argv)
     merged_class, first_owner, owner_of = _merged_parse_class(config_classes, field_owners)
-    owners = dict(field_owners or {})
+    owners = dict(owner_of)
     effective_argv = normalize_argv(
         effective_argv, [config_field.name for config_field in fields(merged_class)], field_owners=owner_of)
     explicit_fields = flag_names(effective_argv)
@@ -596,6 +605,17 @@ def parse_configs(
     _restore_checkpoint_args(configs, default_load_args=load_args_default)
     for config in configs:
         _restore_config_types(config)
+    # A shared global flag explicitly set on the CLI governs every declaring Config, not just the owner.
+    for name, owner_cls in SHARED_GLOBAL_FIELD_OWNERS.items():
+        if name not in explicit_fields:
+            continue
+        owner_config = next((c for c in configs if type(c) is owner_cls), None)
+        if owner_config is None:
+            continue
+        value = getattr(owner_config, name)
+        for config in configs:
+            if config is not owner_config and any(f.name == name for f in fields(type(config))):
+                setattr(config, name, value)
     return configs, remaining
 
 
