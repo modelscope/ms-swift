@@ -1,4 +1,40 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+"""swift's own plugin mechanism: the product's extension points, with swift's own base classes.
+
+An extension point is a *product* concern, so swift declares it -- twinkle's roster is not a
+substitute, and the two are not the same thing:
+
+  - A swift reward rule (``RewardRule``) scores trajectory rows, ``(trajectories, **kwargs) ->
+    List[float]``; it rides twinkle's ``Reward`` protocol for the row shape but has a name registry
+    and a plugin construction contract twinkle's own base lacks -- twinkle's base is not consumed
+    anywhere inside twinkle, it exists for its cookbook.
+  - twinkle's string-to-class path (``construct_class`` -> ``Plugin.load_plugin`` -> ``load_module``)
+    resolves a name in a kernel namespace, a class, or a source to import. Its loader now accepts a
+    local ``.py`` file, a local folder, or a ``hf://`` / ``ms://`` id under one unique-module-name
+    scheme, so swift delegates loading to it instead of keeping a parallel loader of its own.
+
+So: swift owns the base classes, the registry and the kind declarations; twinkle owns loading, and is
+handed constructed objects.
+
+Two levels, so the mechanism itself is extensible -- a third party adds a whole new *kind* of plugin
+without editing swift:
+
+    kind  = PluginRegistry.register_kind('reward', RewardRule, config_field='orm')
+    @PluginRegistry.register('reward', 'my_reward')
+    class MyReward(RewardRule): ...
+
+A kind may adopt an *existing* dict as its ``entries``, which is how "one registry per kind" is kept
+literal: ``reward_rules`` stays the very dict it has always been, so the idiom
+``reward_rules['my'] = MyReward`` and the decorator above write to the same place, and no caller has to learn
+which one a plugin came from.
+
+Deliberately NOT a swift extension point: the optimizer *class* -- ``TrainConfig.optim`` is a name that
+``naming.py`` resolves inside twinkle's kernel optimizer namespace, so swift declares no kind for it.
+Customizing how parameters are *grouped* (per-tower / LoRA+ learning rates, per-group weight decay) IS a
+swift extension point: the ``param_groups`` kind in ``swift/dev/optimizer_plugins.py``, whose plugins
+return serializable grouping rules that twinkle applies worker-side on both backends. The tuner stays a
+capability, not a hook.
+"""
 from __future__ import annotations
 import json
 import os
