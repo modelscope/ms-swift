@@ -26,6 +26,7 @@ from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
 from .spark import Spark2_5AgentTemplate
 from .step3_vl import Step3VLAgentTemplate
+from .tml import Inkling2LoopAgentTemplate
 from .toolbench import ToolBenchAgentTemplate
 from .xing4_0 import Xing4_0AgentTemplate
 from .youtu import YoutuAgentTemplate
@@ -82,4 +83,5 @@ agent_template_map = {
     'ling3': Ling3AgentTemplate,
     'step3_vl': Step3VLAgentTemplate,
     'minicpm5': MiniCPM5AgentTemplate,
+    'inkling2_loop': Inkling2LoopAgentTemplate,
 }

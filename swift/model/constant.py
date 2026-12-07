@@ -147,6 +147,7 @@ class RMModelType:
 
 
 class MLLMModelType:
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
