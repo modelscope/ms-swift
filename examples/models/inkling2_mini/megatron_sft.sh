@@ -15,6 +15,8 @@ megatron sft \
     --torch_dtype bfloat16 \
     --bf16 true \
     --expert_model_parallel_size ${EP_SIZE} \
+    --language_model_only true \
+    --use_distributed_optimizer false \
     --moe_router_load_balancing_type none \
     --bias_activation_fusion false \
     --attention_backend local \

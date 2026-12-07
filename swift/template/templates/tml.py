@@ -9,6 +9,10 @@ from ..utils import ContextType
 END = '<|end_message|>'
 END_SAMPLING = '<|content_model_end_sampling|>'
 IMAGE_TOKEN = '<|unused_200054|>'
+SYSTEM_HEADER = '<|message_system|>'
+USER_HEADER = '<|message_user|>'
+TOOL_HEADER = '<|message_tool|>'
+MODEL_HEADER = '<|message_model|>'
 EFFORT_MAP = {'none': 0.0, 'minimal': 0.1, 'low': 0.2, 'medium': 0.7, 'high': 0.9, 'xhigh': 0.99, 'max': 0.99}
 
 
@@ -25,8 +29,6 @@ class Inkling2LoopTemplate(Template):
     support_padding_free = True
     placeholder_tokens = [IMAGE_TOKEN]
 
-    # ------------------------------------------------------------------ preprocessing
-
     def _preprocess_inputs(self, inputs):
         if inputs.audios or inputs.videos:
             raise ValueError('Inkling-2-Mini accepts images and text, not audio or video.')
@@ -42,8 +44,6 @@ class Inkling2LoopTemplate(Template):
         # Messages are normalized and rendered in `_swift_encode`; do not let the generic
         # tool-call rewriting merge them into agent-template text first.
         return None
-
-    # ------------------------------------------------------------------ frames
 
     def _effort(self, inputs):
         kwargs = {**self.chat_template_kwargs, **inputs.chat_template_kwargs}
@@ -73,7 +73,7 @@ class Inkling2LoopTemplate(Template):
             })
         declaration = json.dumps(
             specifications, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
-        return f'<|message_system|>tool_declare<|content_xml|>{declaration}{END}'
+        return f'{SYSTEM_HEADER}tool_declare<|content_xml|>{declaration}{END}'
 
     @staticmethod
     def _normalize_tool_call(call):
@@ -117,15 +117,14 @@ class Inkling2LoopTemplate(Template):
                     matched = next((call for call in pending_calls if call['function']['name'] == name), None)
                 elif call_id is not None:
                     matched = next((call for call in pending_calls if call.get('id') == call_id), None)
-                    if matched is None and len(pending_calls) == 1:
-                        # `from_dict` drops call ids when it splits the calls, so the single
-                        # pending call is still the right attribution.
-                        matched = pending_calls[0]
-                elif len(pending_calls) == 1:
-                    matched = pending_calls[0]
-                else:
+                elif len(pending_calls) > 1:
                     raise ValueError('A tool message has neither `name` nor `tool_call_id` while several tool calls '
                                      'are pending; the answer cannot be attributed safely.')
+                else:
+                    matched = pending_calls[0]
+                if matched is None and len(pending_calls) == 1:
+                    # `from_dict` drops ids when splitting the calls; the only pending call applies.
+                    matched = pending_calls[0]
                 if matched is not None:
                     pending_calls.remove(matched)
                     if name is None:
@@ -134,7 +133,7 @@ class Inkling2LoopTemplate(Template):
         return frames
 
     def _assistant_frame(self, message):
-        header = '<|message_model|>' + (message.get('name') or '')
+        header = MODEL_HEADER + (message.get('name') or '')
         parts = []
         # `reasoning_content` renders as its own frame (same place as the official template).
         reasoning = message.get('reasoning_content')
@@ -156,9 +155,9 @@ class Inkling2LoopTemplate(Template):
             parts.append(END_SAMPLING)
         return ''.join(parts)
 
-    def _query_frames(self, message, inputs):
+    def _query_frames(self, message):
         role = message['role']
-        header = '<|message_user|>' if role == 'user' else '<|message_tool|>' + (message.get('name') or '')
+        header = USER_HEADER if role == 'user' else TOOL_HEADER + (message.get('name') or '')
         frames = []
         content = message.get('content')
         if content is None:
@@ -207,13 +206,13 @@ class Inkling2LoopTemplate(Template):
 
         add(self._tool_declare(inputs))
         if inputs.system is not None:
-            add(f'<|message_system|><|content_text|>{inputs.system}{END}')
-        add(f'<|message_system|><|content_text|>Thinking effort level: {self._effort(inputs)}{END}')
+            add(f'{SYSTEM_HEADER}<|content_text|>{inputs.system}{END}')
+        add(f'{SYSTEM_HEADER}<|content_text|>Thinking effort level: {self._effort(inputs)}{END}')
         query_message = None
         for message in messages:
             if message['role'] != 'assistant':
                 query_message = message
-                for frame in self._query_frames(message, inputs):
+                for frame in self._query_frames(message):
                     add(frame)
                 continue
             frame = self._assistant_frame(message)
@@ -221,7 +220,7 @@ class Inkling2LoopTemplate(Template):
             # `loss_scale` indexes messages as [query, response] pairs; feed it the rendered frame.
             payload.append({
                 'role': query_message['role'] if query_message else 'user',
-                'content': self._message_text(query_message) if query_message else ''
+                'content': self._message_text(query_message)
             })
             payload.append({
                 'role': 'assistant',
@@ -242,8 +241,6 @@ class Inkling2LoopTemplate(Template):
             return ''.join(part.get('text', '') if isinstance(part, dict) else str(part) for part in content)
         return content or ''
 
-    # ------------------------------------------------------------------ images
-
     def _encode(self, inputs):
         encoded = super()._encode(inputs)
         if not inputs.images:
@@ -261,22 +258,23 @@ class Inkling2LoopTemplate(Template):
             result['labels'] = None
             result['loss_scale'] = None
             return result
-        new_labels, new_scales = [], ([] if scales is not None else None)
+        has_scales = scales is not None
+        new_labels, new_scales = [], ([] if has_scales else None)
         image_token = self.processor.image_token_id
         i = j = 0
         while i < len(ids):
             if ids[i] == image_token:
                 while j < len(expanded) and expanded[j] == image_token:
                     new_labels.append(-100)
-                    if new_scales is not None:
+                    if has_scales:
                         new_scales.append(0.)
                     j += 1
                 i += 1
                 continue
-            assert j < len(expanded) and expanded[j] == ids[i], (
-                i, j, ids[i], expanded[j] if j < len(expanded) else None)
+            assert j < len(expanded) and expanded[j] == ids[i], (i, j, ids[i],
+                                                                 expanded[j] if j < len(expanded) else None)
             new_labels.append(labels[i])
-            if new_scales is not None:
+            if has_scales:
                 new_scales.append(scales[i])
             i += 1
             j += 1

@@ -46,12 +46,15 @@ swift sft \
     --output_dir output/inkling2-mini-fsdp2
 ```
 
-8 GPUs, LoRA rank 8, `micro_batch_size=1`, `global_batch_size=8`, seq 1024:
+8 GPUs, LoRA rank 8, `micro_batch_size=1`, `global_batch_size=8`:
 
 | Configuration | Speed | Memory per GPU |
 | --- | --- | --- |
-| FSDP2 | 1.67 s/it | 21.3 GiB |
-| FSDP2 off \* | 1.27 s/it | 59.4 GiB |
+| FSDP2, seq 1024 | 1.67 s/it | 21.3 GiB |
+| FSDP2, seq 2048 | 3.17 s/it | 25.3 GiB |
+| FSDP2, seq 4096 | 3.76 s/it | 35.1 GiB |
+| FSDP2, seq 8192 | 9.60 s/it | 68.9 GiB |
+| FSDP2 off, seq 1024 \* | 1.27 s/it | 59.4 GiB |
 
 <sub>\* Drop `--fsdp examples/models/inkling2_mini/fsdp2_inkling2.json` (8-GPU DDP); other arguments unchanged.</sub>
 
@@ -85,13 +88,13 @@ megatron sft \
     --output_dir output/inkling2-mini-megatron
 ```
 
-8 GPUs, LoRA rank 8, seq 1024:
+8 GPUs, LoRA rank 8, `global_batch_size=8`:
 
 | Configuration | Speed | Memory per GPU |
 | --- | --- | --- |
-| EP8 | 2.31 s/it | 21.9 GiB |
-| EP8, activation recompute off \* | 1.29 s/it | 49.7 GiB |
-| EP2 (2 GPUs), activation recompute off † | 1.24 s/it | 70.0 GiB |
+| EP8, seq 1024 | 10.83 s/it | 33.9 GiB |
+| EP8, seq 2048 | 10.21 s/it | 49.7 GiB |
+| EP8, seq 4096 | 10.78 s/it | 79.3 GiB |
+| EP8, seq 8192 | 13.49 s/it | 144.0 GiB |
 
-<sub>\* Add `--recompute_granularity none`; other arguments unchanged.<br>
-† Change only `--expert_model_parallel_size 2`, `NPROC_PER_NODE=2` and `--recompute_granularity none`.</sub>
+<sub>8 GPUs, EP8, LoRA rank 8, `global_batch_size=8`, 8 steady-state steps, `--use_distributed_optimizer false`, text-only input.</sub>

@@ -44,12 +44,15 @@ swift sft \
     --output_dir output/inkling2-mini-fsdp2
 ```
 
-8 卡、LoRA rank 8、`micro_batch_size=1`、`global_batch_size=8`、seq 1024：
+8 卡、LoRA rank 8、`micro_batch_size=1`、`global_batch_size=8`：
 
 | 配置 | 速度 | 每卡显存 |
 | --- | --- | --- |
-| FSDP2 | 1.67 s/it | 21.3 GiB |
-| 关闭 FSDP2 \* | 1.27 s/it | 59.4 GiB |
+| FSDP2, seq 1024 | 1.67 s/it | 21.3 GiB |
+| FSDP2, seq 2048 | 3.17 s/it | 25.3 GiB |
+| FSDP2, seq 4096 | 3.76 s/it | 35.1 GiB |
+| FSDP2, seq 8192 | 9.60 s/it | 68.9 GiB |
+| 关闭 FSDP2, seq 1024 \* | 1.27 s/it | 59.4 GiB |
 
 <sub>\* 去掉 `--fsdp examples/models/inkling2_mini/fsdp2_inkling2.json`（8 卡 DDP），其余参数不变。</sub>
 
@@ -83,13 +86,13 @@ megatron sft \
     --output_dir output/inkling2-mini-megatron
 ```
 
-8 卡、LoRA rank 8、seq 1024：
+8 卡、LoRA rank 8、`global_batch_size=8`：
 
 | 配置 | 速度 | 每卡显存 |
 | --- | --- | --- |
-| EP8 | 2.31 s/it | 21.9 GiB |
-| EP8, 关闭激活重算 \* | 1.29 s/it | 49.7 GiB |
-| EP2（2 卡）, 关闭激活重算 † | 1.24 s/it | 70.0 GiB |
+| EP8, seq 1024 | 10.83 s/it | 33.9 GiB |
+| EP8, seq 2048 | 10.21 s/it | 49.7 GiB |
+| EP8, seq 4096 | 10.78 s/it | 79.3 GiB |
+| EP8, seq 8192 | 13.49 s/it | 144.0 GiB |
 
-<sub>\* 对应 `--recompute_granularity none`，其余参数不变。<br>
-† 只改 `--expert_model_parallel_size 2`、`NPROC_PER_NODE=2` 与 `--recompute_granularity none`。</sub>
+<sub>8 卡 EP8、LoRA rank 8、`global_batch_size=8`、8 步稳态；`--use_distributed_optimizer false`，纯文本输入。</sub>
