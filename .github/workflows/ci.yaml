@@ -56,7 +56,7 @@ jobs:
       matrix:
         include:
           - accelerator: cuda
-            runner: ms-ci2
+            runner: gpu
             image: ${{ vars.CI_GPU_IMAGE }}
             options: --gpus all --shm-size=16gb
           - accelerator: npu
@@ -125,7 +125,7 @@ jobs:
       matrix:
         side: [oldest, latest]
     name: compat (${{ matrix.side }})
-    runs-on: [self-hosted, ms-ci2]
+    runs-on: [self-hosted, gpu]
     timeout-minutes: 240
     container:
       image: ${{ vars.CI_GPU_IMAGE }}
