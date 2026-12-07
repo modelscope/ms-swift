@@ -2179,8 +2179,8 @@ class Qwen4ExpLoader(Qwen3VLLoader):
             dev_map = model_kwargs.get('device_map')
             # On a 96 GiB card the table alone would OOM the load, so place it on CPU before the
             # weights are read. 'auto' means model parallelism; leave that placement alone.
-            if (not self.return_dummy_model and _parse_qwen4_exp_ple_cpu_offload()
-                    and isinstance(dev_map, str) and dev_map.split(':')[0] in {'cuda', 'npu', 'musa', 'mps', 'xpu'}
+            if (not self.return_dummy_model and _parse_qwen4_exp_ple_cpu_offload() and isinstance(dev_map, str)
+                    and dev_map.split(':')[0] in {'cuda', 'npu', 'musa', 'mps', 'xpu'}
                     and getattr(config, 'text_config', config).ple_layer_ids):
                 from accelerate import init_empty_weights
                 from accelerate.hooks import remove_hook_from_module

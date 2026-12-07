@@ -52,20 +52,6 @@ def test_parse_ple_cpu_offload(monkeypatch):
     assert _parse_qwen4_exp_ple_cpu_offload() is True
 
 
-def _toy_model(frozen: bool):
-    model = nn.Module()
-    model.model = nn.Module()
-    model.model.language_model = nn.Module()
-    layer = nn.Module()
-    layer.ple = nn.Module()
-    layer.ple.ple_embedding = nn.Module()
-    embedding = nn.Embedding(8, 3)
-    embedding.requires_grad_(not frozen)
-    layer.ple.ple_embedding.ngram_embedding = embedding
-    model.model.language_model.layers = nn.ModuleList([layer])
-    return model, layer, embedding
-
-
 def test_build_ple_offload_device_map_is_exclusive_and_complete():
     model, _, _ = _toy_model(frozen=True)
     device_map = _build_qwen4_exp_ple_offload_device_map(model, 'cuda:0')
