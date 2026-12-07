@@ -13,6 +13,7 @@ SYSTEM_HEADER = '<|message_system|>'
 USER_HEADER = '<|message_user|>'
 TOOL_HEADER = '<|message_tool|>'
 MODEL_HEADER = '<|message_model|>'
+TOKEN_PLACEHOLDER = '\x00inkling_response_tokens\x00'
 EFFORT_MAP = {'none': 0.0, 'minimal': 0.1, 'low': 0.2, 'medium': 0.7, 'high': 0.9, 'xhigh': 0.99, 'max': 0.99}
 
 
@@ -133,6 +134,7 @@ class Inkling2LoopTemplate(Template):
         return frames
 
     def _assistant_frame(self, message):
+        """Render the assistant frames; raw response ids go in through `TOKEN_PLACEHOLDER`."""
         header = MODEL_HEADER + (message.get('name') or '')
         parts = []
         # `reasoning_content` renders as its own frame (same place as the official template).
@@ -140,7 +142,19 @@ class Inkling2LoopTemplate(Template):
         if isinstance(reasoning, str) and reasoning:
             parts.append(f'{header}<|content_thinking|>{reasoning}{END}')
         content = message.get('content')
-        if isinstance(content, str) and content:
+        token_ids = token_scales = None
+        if isinstance(content, list) and content and isinstance(content[0], int):
+            token_ids = content
+        elif isinstance(content, dict) and 'token_ids' in content:
+            token_ids, token_scales = content['token_ids'], content.get('loss_scale')
+            if token_scales is not None and len(token_scales) != len(token_ids):
+                raise ValueError('assistant token_ids and loss_scale must have the same length')
+        if token_ids is not None:
+            # The ids are the model's own output: they already carry the stop token, so no
+            # synthesized frame terminator (appending one would break logprob alignment).
+            parts.append(f'{header}<|content_text|>')
+            parts.append(TOKEN_PLACEHOLDER)
+        elif isinstance(content, str) and content:
             parts.append(f'{header}<|content_text|>{content}{END}')
         tool_calls = message.get('tool_calls') or []
         if tool_calls:
@@ -151,9 +165,9 @@ class Inkling2LoopTemplate(Template):
                 payload = {'name': function['name'], 'arguments': function.get('arguments') or {}}
                 calls.append({'role': 'tool_call', 'content': json.dumps(payload, ensure_ascii=False)})
             parts.append(agent._format_tool_calls(calls))
-        else:
+        elif token_ids is None:
             parts.append(END_SAMPLING)
-        return ''.join(parts)
+        return parts, token_ids, token_scales
 
     def _query_frames(self, message):
         role = message['role']
@@ -209,14 +223,19 @@ class Inkling2LoopTemplate(Template):
             add(f'{SYSTEM_HEADER}<|content_text|>{inputs.system}{END}')
         add(f'{SYSTEM_HEADER}<|content_text|>Thinking effort level: {self._effort(inputs)}{END}')
         query_message = None
+        token_payloads = []
         for message in messages:
             if message['role'] != 'assistant':
                 query_message = message
                 for frame in self._query_frames(message):
                     add(frame)
                 continue
-            frame = self._assistant_frame(message)
-            add(frame, ContextType.RESPONSE)
+            parts, token_ids, token_scales = self._assistant_frame(message)
+            if token_ids is not None:
+                token_payloads.append((list(token_ids), token_scales))
+            frame = ''.join(parts)
+            for part in parts:
+                add(part, ContextType.RESPONSE)
             # `loss_scale` indexes messages as [query, response] pairs; feed it the rendered frame.
             payload.append({
                 'role': query_message['role'] if query_message else 'user',
@@ -230,7 +249,21 @@ class Inkling2LoopTemplate(Template):
             })
         inputs.extra_kwargs['_inkling_text'] = ''.join(contexts)
         contexts, scales = self.loss_scale(contexts, types, payload, **inputs.extra_kwargs)
-        return contexts, scales, 0
+        if not token_payloads:
+            return contexts, scales, 0
+        # Put the raw response ids back where each placeholder stood; one scale per id.
+        res_contexts, res_scales = [], []
+        for context, scale in zip(contexts, scales):
+            if context == TOKEN_PLACEHOLDER:
+                ids, per_token = token_payloads.pop(0)
+                res_contexts.append(ids)
+                res_scales.extend(per_token if per_token is not None else [scale] * len(ids))
+            else:
+                res_contexts.append(context)
+                res_scales.append(scale)
+        if token_payloads:
+            raise RuntimeError(f'{len(token_payloads)} response token block(s) were dropped by loss_scale')
+        return res_contexts, res_scales, 0
 
     @staticmethod
     def _message_text(message):
