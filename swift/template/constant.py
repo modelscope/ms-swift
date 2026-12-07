@@ -150,6 +150,7 @@ class RMTemplateType:
 
 class MLLMTemplateType:
     lfm3_vl = 'lfm3_vl'
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'

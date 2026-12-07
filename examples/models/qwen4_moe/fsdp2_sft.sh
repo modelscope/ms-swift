@@ -5,8 +5,7 @@
 # For seq=2048 LoRA, activation_checkpointing off measures 56.1 GiB / 0.96 s/it against
 # 21.2 GiB / 1.32 s/it with it on.
 #
-# Under LoRA the frozen PLE table (~20B, ~38 GiB in bf16) is kept in host memory by the
-# loading path and does not occupy VRAM; full fine-tuning shards it like any other weight.
+# The PLE table (~20B, ~38 GiB in bf16) is offloaded to host memory and frozen by default,
 
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
