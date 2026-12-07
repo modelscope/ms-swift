@@ -67,7 +67,7 @@ def patch_merge_fn(state_dict_model: Dict[str, Any]) -> None:
     """Replace mcore's ``apply_swiglu_sharded_factory`` merge with a shared-storage-aware one.
 
     Upstream concatenates SwiGLU gate/up shards even when they share one storage, which copies
-    needlessly and breaks TP>1 resharding.
+    needlessly and breaks TP>1 resharding (NVIDIA/Megatron-LM#1380).
     """
     from megatron.core.dist_checkpointing.mapping import ShardedTensorFactory
 

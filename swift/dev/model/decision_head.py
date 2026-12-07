@@ -2,7 +2,17 @@
 """Shared Template/Head/Loss/Trainer data contract: a batch flattens all questions into ``total_q``
 rows; ``ScoringOutput`` carries padded per-option ``logits``/``option_mask`` ``[total_q, max_opt]``,
 ``kinds`` and per-record ``counts``; meta carries the per-question locating/calibration fields and
-labels carry the padded ``target_probs`` ``[total_q, max_opt]``."""
+labels carry the padded ``target_probs`` ``[total_q, max_opt]`` (pad columns are 0).
+
+``meta`` fields, written by ``Template._post_encode`` and read by ``ScoringHead.forward``:
+    n_options:       List[int]                 per-question option count (len == total_q)
+    question_spans:  List[Tuple[int, int]]     per-question token span (Clef/OmniJev pool)
+    option_spans:    List[List[Tuple[int,int]]] per-question per-option token span
+    verbalizer_ids:  List[List[int]]           per-option lm_head column to read (JEV)
+    decide_idx:      List[int]                 per-question <decide> token position (Kev)
+    opt_idx:         List[List[int]]           per-question </opt> token positions (Kev)
+    bias / temperatures: calibration buffers (JEV/OmniJev), kept on the head
+"""
 
 import json
 import math

@@ -1282,6 +1282,8 @@ def _build_transformers_model(
             from twinkle.kernel import kernelize
             kernelize(model.model)
 
+    # No post-hoc model.model.gradient_checkpointing_disable(): the ctor kwarg already honors it, and
+    # under Ray the driver-side proxy has no .model attribute.
     return model
 
 
@@ -1404,7 +1406,9 @@ def _build_sentence_transformer_model(
     }
     # The loader is the authority on trust_remote_code for the ST backbone build (the base model
     # takes no model_loader); with no loader the flag stays unset and the True default stands,
-    # since an unregistered local ST checkpoint may still ship remote code it needs.
+    # since an unregistered local ST checkpoint may still ship remote code it needs. gte-Qwen2's loader
+    # declares False: its bundled modeling_qwen.py is a 4.41-era copy reading config.rope_theta,
+    # which transformers 5.x dropped, so the native Qwen2Model must build the backbone.
     if model_loader is not None:
         st_kwargs["sentence_transformer_kwargs"] = {
             "trust_remote_code": getattr(model_loader, "trust_remote_code", True)

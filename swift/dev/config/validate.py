@@ -1987,7 +1987,9 @@ def _check_unsloth_eval(train_config: "TrainConfig", distributed_config: "Distri
 
     Under multi-rank runs unsloth uses non-reentrant checkpointing; an eval forward between training
     steps changes the saved-tensor count on recompute, so the first post-eval backward aborts and
-    later forwards fail with DDP reduction errors.
+    later forwards fail with DDP reduction errors. Upstream: unslothai/unsloth#14063
+    (``use_reentrant = not is_distributed()`` in unsloth/models/vision.py), reproduced on 2026.11.2;
+    single-rank runs take the reentrant path and are unverified.
     """
     if distributed_config.backend != "unsloth":
         return

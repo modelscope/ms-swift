@@ -1,4 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+"""swift-style names -> what twinkle can resolve, in one place.
+
+twinkle's ``construct_class`` only ``getattr``s a module (it never consults ``torch_loss_mapping``), so
+names like ``'cross_entropy'`` cannot be passed through. The per-category targets differ on purpose:
+loss resolves to a type, optimizer and scheduler to a twinkle-resolvable name string.
+"""
 
 from __future__ import annotations
 
