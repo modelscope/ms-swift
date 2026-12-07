@@ -40,7 +40,7 @@ pip install -U git+https://github.com/Dao-AILab/causal-conv1d --no-build-isolati
 
 N-gram 嵌入表占了 51B 参数、bf16 下约 **95GiB**，而且只能沿 TP 切分。
 
-框架默认把它卸载到主机内存；Megatron 后端由 mcore-bridge 的 `NGRAM_EMBEDDING_CPU_OFFLOAD` 控制，脚本里显式设置。
+框架默认把它卸载到主机内存。
 
 该表卸载后会被冻结、不参与训练，训练需设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0`。
 
@@ -100,7 +100,7 @@ megatron sft \
 | **并行策略** | TP4/EP2/PP2 | 8192 | – | full | – | 105.7 | +39.8% | 2.58× |
 | | TP2/EP4/PP1 | 8192 | – | full | – | 142.5 | +88.5% | **0.80×** |
 
-<sub>PF = padding_free，RC = recompute_granularity，PLE offload = PLE 表卸载到主机内存（`NGRAM_EMBEDDING_CPU_OFFLOAD=1`）；“–” 表示当时未开启。**耗时列是单步时长的相对值，数值越大越慢**（如 1.32× = 每步耗时是基线的 1.32 倍）。</sub>
+<sub>PF = padding_free，RC = recompute_granularity，PLE offload = PLE 表卸载到主机内存（`NGRAM_EMBEDDING_CPU_OFFLOAD=1`）；“–” 表示关闭。**耗时列是单步时长的相对值，数值越大越慢**（如 1.32× = 每步耗时是基线的 1.32 倍）。</sub>
 
 
 ## 强化学习（GRPO）

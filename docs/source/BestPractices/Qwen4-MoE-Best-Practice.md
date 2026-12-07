@@ -61,8 +61,6 @@ PLE 表默认卸载到主机内存并冻结，训练需设 `NGRAM_EMBEDDING_CPU_
 
 ### Megatron 后端
 
-Megatron 后端由 mcore-bridge 的 `NGRAM_EMBEDDING_CPU_OFFLOAD` 控制；脚本里显式设置，新旧版本都生效。
-
 ```shell
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \

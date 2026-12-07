@@ -40,7 +40,7 @@ The training backend uses Megatron. For environment preparation, please refer to
 
 The N-gram embedding table holds 51B parameters (~**95GiB** in bf16), and can only be sharded along TP.
 
-It is offloaded to host memory by default; the Megatron backend is controlled by mcore-bridge's `NGRAM_EMBEDDING_CPU_OFFLOAD`, which the script sets explicitly.
+It is offloaded to host memory by default.
 
 The offloaded table is frozen and not trained; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
 

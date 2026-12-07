@@ -61,8 +61,6 @@ The PLE table is offloaded to host memory and frozen by default; set `NGRAM_EMBE
 
 ### Megatron backend
 
-The Megatron backend is controlled by mcore-bridge's `NGRAM_EMBEDDING_CPU_OFFLOAD`; the script sets it explicitly, which works on both old and new versions.
-
 ```shell
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
