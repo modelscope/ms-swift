@@ -1656,6 +1656,19 @@ class Template(ProcessorMixin):
         placeholder_tokens = torch.tensor(self.placeholder_tokens)
         input_ids_tensor = torch.tensor(input_ids)
         protected = (input_ids_tensor[:, None] == placeholder_tokens).any(dim=-1)
+        for key in ('mm_token_type_ids', 'image_token_types'):
+            token_types = encoded.get(key)
+            if token_types is not None:
+                protected = protected | (torch.as_tensor(token_types) > 0)
+        if protected.any() and len(input_ids) > 1:
+            # Preserve one boundary token on each side of every protected media span
+            # (e.g. <|vision_start|> / <|vision_end|>) so right/left truncation does not
+            # drop visual delimiters or merge distinct visual runs in mm_token_type_ids
+            # (which breaks itertools.groupby-based get_rope_index in Qwen-VL / Qwen4-MoE).
+            boundary = torch.zeros_like(protected)
+            boundary[:-1] |= protected[1:]
+            boundary[1:] |= protected[:-1]
+            protected = protected | boundary
         n_protected = protected.sum().item()
         if n_protected < self.max_length:
             non_protected = (~protected).nonzero(as_tuple=True)[0]
