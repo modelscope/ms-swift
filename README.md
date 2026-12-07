@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-        <a href="https://arxiv.org/abs/2408.05517">Paper</a> &nbsp ｜ &nbsp <a href="https://modelscope.github.io/twinkle-web/en/">Swift 5 Documentation</a> &nbsp ｜ &nbsp <a href="https://swift.readthedocs.io/en/latest/">Swift 4 Documentation</a> &nbsp
+        <a href="https://arxiv.org/abs/2408.05517">Paper</a> &nbsp ｜ &nbsp <a href="https://modelscope.github.io/ms-swift-space/en/">Swift 5 Documentation</a> &nbsp ｜ &nbsp <a href="https://swift.readthedocs.io/en/latest/">Swift 4 Documentation</a> &nbsp
 </p>
 
 <p align="center">
@@ -79,7 +79,7 @@ Swift 5 is rebuilt around one design principle: **write single-machine code, tra
 
 | `USE_SWIFT_V5` | Command line | Documentation |
 | --- | --- | --- |
-| `1` (default) | **Swift 5**: `swift pt / sft / rl / infer / deploy / eval / export / merge`, `--backend hf\|megatron\|unsloth`, `--mode local\|ray\|remote` | [Swift 5 Documentation](https://modelscope.github.io/twinkle-web/en/) |
+| `1` (default) | **Swift 5**: `swift pt / sft / rl / infer / deploy / eval / export / merge`, `--backend hf\|megatron\|unsloth`, `--mode local\|ray\|remote` | [Swift 5 Documentation](https://modelscope.github.io/ms-swift-space/en/) |
 | `0` | **Swift 4**: the unchanged 4.x CLI, e.g. `swift rlhf --rlhf_type dpo`, `swift sample`, `swift app`, `megatron sft`, `--infer_backend vllm` | [Swift 4 Documentation](https://swift.readthedocs.io/en/latest/) |
 
 ```shell
@@ -90,7 +90,7 @@ USE_SWIFT_V5=0 swift rlhf --rlhf_type dpo --model Qwen/Qwen3-4B-Instruct-2507 --
 export USE_SWIFT_V5=0
 ```
 
-Any other value raises an error, so a misspelled switch never silently picks a CLI. Existing 4.x scripts keep running unchanged with `USE_SWIFT_V5=0`; new scripts should use the Swift 5 CLI. The [migration guide](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/migration/) lists every renamed or removed argument (for example `megatron sft` becomes `swift sft --backend megatron`, and `--infer_backend vllm` becomes `--sampler vllm`).
+Any other value raises an error, so a misspelled switch never silently picks a CLI. Existing 4.x scripts keep running unchanged with `USE_SWIFT_V5=0`; new scripts should use the Swift 5 CLI. The [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/) lists every renamed or removed argument (for example `megatron sft` becomes `swift sft --backend megatron`, and `--infer_backend vllm` becomes `--sampler vllm`).
 
 ## 🎉 News
 - 🔥 2026.12.01: **ms-swift 5.0** is released: one CLI for the transformers / Megatron / unsloth backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see [Swift 5 and Swift 4](#-swift-5-and-swift-4).
@@ -200,7 +200,7 @@ Running Environment:
 
 For more optional dependencies, you can refer to [here](https://github.com/modelscope/ms-swift/blob/main/requirements/install_all.sh).
 
-Supported hardware: NVIDIA GPU (CUDA), AMD GPU (ROCm), Huawei Ascend NPU, Kunlunxin XPU, MetaX GPU (MACA), Moore Threads GPU (MUSA), Apple MPS and CPU. Platform-specific installation notes are in the [hardware platforms](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/platforms/) chapter.
+Supported hardware: NVIDIA GPU (CUDA), AMD GPU (ROCm), Huawei Ascend NPU, Kunlunxin XPU, MetaX GPU (MACA), Moore Threads GPU (MUSA), Apple MPS and CPU. Platform-specific installation notes are in the [hardware platforms](https://modelscope.github.io/ms-swift-space/en/docs/latest/platforms/) chapter.
 
 
 ## 🚀 Quick Start
@@ -237,9 +237,9 @@ swift sft \
 
 Tips:
 
-- If you want to train with a custom dataset, you can refer to [this guide](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/custom-dataset/) to organize your dataset format and specify `--dataset <dataset_path>`.
+- If you want to train with a custom dataset, you can refer to [this guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/custom-dataset/) to organize your dataset format and specify `--dataset <dataset_path>`.
 - The `--model_author` and `--model_name` parameters are only effective when the dataset includes `swift/self-cognition`.
-- To train with a different model, simply modify `--model <model_id/model_path>`; `--model_type` and `--template` are inferred from the model ID. The full list is in [Supported models and datasets](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/models-and-datasets/).
+- To train with a different model, simply modify `--model <model_id/model_path>`; `--model_type` and `--template` are inferred from the model ID. The full list is in [Supported models and datasets](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/models-and-datasets/).
 - By default, **ModelScope** is used for downloading models and datasets. If you want to use HuggingFace, simply specify `--use_hf true`.
 - More GPUs or more machines: add `--mode ray --nproc_per_node 8`; Megatron: add `--backend megatron --parallel_spec tp2pp2`. The rest of the command is unchanged.
 - If GPU memory runs out, lower `--max_length` or turn on `--gradient_checkpointing true`.
@@ -292,7 +292,7 @@ swift export \
 
 ### TrainBench (WebUI)
 
-TrainBench is the new WebUI: training tasks, AutoResearch (model-driven tuning experiments) and drag-and-drop workflow orchestration in one workbench. See the [TrainBench quick start](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/webui/quick-start/).
+TrainBench is the new WebUI: training tasks, AutoResearch (model-driven tuning experiments) and drag-and-drop workflow orchestration in one workbench. See the [TrainBench quick start](https://modelscope.github.io/ms-swift-space/en/webui/quick-start/).
 
 ```shell
 npm install -g @modelscope/trainbench
@@ -400,29 +400,29 @@ if __name__ == '__main__':
     main()
 ```
 
-The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/).
+The script assembles in five steps: `prompt_rows_from_dataset` reads the dataset and encodes it with the template; `initialize_rl_devices` sets up the template, the device-group plan and Ray; `initialize_distill_cluster` creates the student, the sampler, the frozen teachers; `build_distill_driver` creates the streaming driver; inside the loop `sync_weights` publishes the current weights to the sampler and `forward_backward` / `clip_grad_and_step` update the student. CLI flags map one-to-one onto the config fields of `swift.dev`, and `DistributedConfig(mode='remote', server_base_url=...)` makes the same script run on a twinkle-server. The component list and custom losses / rewards are in [Components and MP separation](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/mp-separation/).
 
 ## 🧩 Components and Data Flow
 
 ![Agentic training components and data flow: Ray and remote training service](docs/v5/assets/agentic-rollout-flow.en.gif)
 
-The StreamingDriver component drives multi-turn sampling and sandbox interaction per sample, and supports dynamic resizing of the sampling cluster to maximize efficiency. See [Agentic training](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/algorithms/agentic/).
+The StreamingDriver component drives multi-turn sampling and sandbox interaction per sample, and supports dynamic resizing of the sampling cluster to maximize efficiency. See [Agentic training](https://modelscope.github.io/ms-swift-space/en/docs/latest/algorithms/agentic/).
 
 ## ✨ Usage
 
-Here is a minimal example of training to deployment using ms-swift. For more details, you can check the [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/twinkle-web/en/).
+Here is a minimal example of training to deployment using ms-swift. For more details, you can check the [examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/ms-swift-space/en/).
 
 - If you want to use other models or datasets (including multimodal models and datasets), you only need to modify `--model` to specify the corresponding model's ID or path, and modify `--dataset` to specify the corresponding dataset's ID or path.
 - By default, ModelScope is used for downloading models and datasets. If you want to use HuggingFace, simply specify `--use_hf true`.
 
 |   Useful Links |
 | ------ |
-|   [🔥Command Line Parameters](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/cli/)   |
-|   [Supported Models and Datasets](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/models-and-datasets/)   |
-|   [🔥Custom Datasets](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/custom-dataset/), [Plugins (loss / reward / sampler / template)](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/plugins/)   |
-|   [Remote Training and twinkle-server](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/server-client/), [ModelScope Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/modelscope/), [Tinker Service](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/tinker/)   |
-|   [Components and MP Separation](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/mp-separation/), [TrainBench](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/webui/quick-start/)   |
-|   [Performance and Regression](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/get-started/performance/)   |
+|   [🔥Command Line Parameters](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/cli/)   |
+|   [Supported Models and Datasets](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/models-and-datasets/)   |
+|   [🔥Custom Datasets](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/custom-dataset/), [Plugins (loss / reward / sampler / template)](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/plugins/)   |
+|   [Remote Training and twinkle-server](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/), [ModelScope Service](https://modelscope.github.io/ms-swift-space/en/services/modelscope/), [Tinker Service](https://modelscope.github.io/ms-swift-space/en/services/tinker/)   |
+|   [Components and MP Separation](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/mp-separation/), [TrainBench](https://modelscope.github.io/ms-swift-space/en/webui/quick-start/)   |
+|   [Performance and Regression](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/performance/)   |
 
 ### Training
 
@@ -563,7 +563,7 @@ CUDA_VISIBLE_DEVICES=0 swift rl \
 
 ### Remote Training
 
-With a [twinkle-server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) holding the model, sampler and storage (self-hosted, or hosted by [ModelScope](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/modelscope/) and [Tinker](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/services/tinker/)), the same command runs remotely: the driver stays local, no GPU is needed on the client.
+With a [twinkle-server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) holding the model, sampler and storage (self-hosted, or hosted by [ModelScope](https://modelscope.github.io/ms-swift-space/en/services/modelscope/) and [Tinker](https://modelscope.github.io/ms-swift-space/en/services/tinker/)), the same command runs remotely: the driver stays local, no GPU is needed on the client.
 
 ```shell
 swift sft \
@@ -585,7 +585,7 @@ TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-serve
 # Terminal 2: the CLI with --mode remote when no code is written, twinkle-client when it is
 pip install twinkle-client ms-swift
 ```
-The client process only reads data, encodes with the template and orchestrates the training loop; `forward_backward`, `clip_grad_and_step`, `save` and `sample` are HTTP calls. Server configuration, the client API and the Tinker-compatible syntax are in [Server and client](https://modelscope.github.io/twinkle-web/en/docs/5.0.0.dev/interfaces/server-client/).
+The client process only reads data, encodes with the template and orchestrates the training loop; `forward_backward`, `clip_grad_and_step`, `save` and `sample` are HTTP calls. Server configuration, the client API and the Tinker-compatible syntax are in [Server and client](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/).
 
 ### Inference
 ```shell
