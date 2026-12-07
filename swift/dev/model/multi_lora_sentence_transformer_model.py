@@ -82,14 +82,8 @@ class MultiLoraSentenceTransformerModel(MultiLoraTransformersModel, SentenceTran
         if model_id is not None:
             model_id = HubOperation.download_model(model_id)
         self.model_id = model_id
-        # The ST pipeline owns construction, so ``model_loader.build_model`` is skipped; its config and
-        # processor hooks stay wired the same way MultiLoraTransformersModel uses them. The loader is also
-        # the authority on ``trust_remote_code`` for building the backbone: a family whose checkpoint ships
-        # stale remote code the installed transformers cannot load (e.g. gte-Qwen2's 4.41-era
-        # ``modeling_qwen.py`` reading ``config.rope_theta``, which transformers 5.x migrated into
-        # ``rope_parameters`` and dropped) declares ``trust_remote_code=False`` so ``SentenceTransformer``
-        # builds from the native class. ``_build_sentence_transformer`` only defaults it to True when
-        # neither the caller nor a loader pinned it.
+        # The ST pipeline owns construction (build_model skipped); config/processor hooks stay wired.
+        # The loader's trust_remote_code pin wins so stale remote code builds from the native class.
         st_kwargs = dict(sentence_transformer_kwargs or {})
         if model_loader is not None:
             st_kwargs.setdefault('trust_remote_code', getattr(model_loader, 'trust_remote_code', True))
@@ -128,12 +122,9 @@ class MultiLoraSentenceTransformerModel(MultiLoraTransformersModel, SentenceTran
         self.multi_adapter.reset_adapter_status()
 
     def register_global_mm_forward_hook(self):
-        """Do not install MultiLoraTransformersModel's global multimodal pre-forward hook.
-
-        That hook reads ``model.active_adapters[0]`` off the base model; here the base model is the
-        ST pipeline, whose PEFT API raises instead of answering, and the pipeline forwards a
-        features dict the HF-shaped hook would never match. Per-tenant templates keep working
-        through the template lookup inside ``forward``.
+        """Do not install MultiLoraTransformersModel's global multimodal pre-forward hook: the base
+        model here is the ST pipeline, whose PEFT API raises and whose features dict the HF-shaped
+        hook cannot match. Per-tenant templates keep working through the template lookup in ``forward``.
         """
         return None
 
@@ -143,10 +134,9 @@ class MultiLoraSentenceTransformerModel(MultiLoraTransformersModel, SentenceTran
     def save(self, name, output_dir: Optional[str] = None, interval: int = 1, **kwargs):
         """Save one tenant's adapter checkpoint (``TransformersModel.save``'s PEFT branch, mirrored).
 
-        The inherited chain (MLTFM.save -> ST.save, next in this class's MRO) would dump the whole
-        pipeline in ST's own format -- single-adapter behaviour, not a tenant archive. The tenant
-        ``LoraConfig`` is captured BY REFERENCE inside ``save_context`` (the async writer must not
-        re-read ``peft_config`` after the context has exited).
+        The inherited chain would dump the whole pipeline in ST's own format, not a tenant archive.
+        The tenant ``LoraConfig`` is captured by reference inside ``save_context`` (the async writer
+        must not re-read ``peft_config`` after the context has exited).
         """
         adapter_name = kwargs.pop('adapter_name', self._get_default_group())
         self._check_adapter_valid(adapter_name)
@@ -214,9 +204,9 @@ class MultiLoraSentenceTransformerModel(MultiLoraTransformersModel, SentenceTran
     def load(self, name: str, output_dir: Optional[str] = None, **kwargs):
         """Load one tenant's LoRA weights and, on request, its training state.
 
-        Same shape as ``MultiLoraTransformersModel.load``, except the ``isinstance(self.model,
-        PeftModel)`` gate is dropped: the ``PeftModel`` lives on ``multi_adapter.module`` (here
-        ``self.model`` is the ST pipeline), and ``MultiLora.set_state_dict`` resolves the slot.
+        Like ``MultiLoraTransformersModel.load`` but without the ``isinstance(self.model, PeftModel)``
+        gate: the PeftModel lives on ``multi_adapter.module``; ``MultiLora.set_state_dict`` resolves
+        the slot.
         """
         adapter_name = kwargs.get('adapter_name')
         self._check_adapter_valid(adapter_name)

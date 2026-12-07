@@ -7,7 +7,7 @@ description: 奖励，过程奖励分段，回调，参数分组，工具，harn
 
 加载顺序是：`--external_plugins` 导入 Python 文件并执行其中的注册 → Config 用注册名选择 → builder 构造对象或可序列化规则 → recipe 使用组件。Ray worker 启动时会重新导入已配置的外部源；多机运行时，每台机器都必须能访问插件代码及其依赖。
 
-ms-swift 5 支持代码式训练：用 Python 直接组装 Config，builders 和 recipe，训练循环完全可见，API 不要求理解分布式机制，并行与远程由框架处理。在这种形式下定制训练过程不需要任何插件，直接在循环里调用组件即可，见[MP 分离与组件化训练](./mp-separation.mdx#-组件化的-grpo-训练)。
+ms-swift 5 支持代码式训练：用 Python 直接组装 Config，builders 和 recipe，训练循环完全可见，API 不要求理解分布式机制，并行与远程由框架处理。在这种形式下定制训练过程不需要任何插件，直接在循环里调用组件即可，见[MP 分离与组件化训练](./mp-separation.mdx#组件化的-grpo-训练)。
 
 ## 🧩 扩展点一览
 
@@ -191,7 +191,7 @@ class NoDecayEmbeddings(ParamGroupsPlugin):
 
 通过 `--param_groups_plugins no_decay_embeddings` 选择。插件返回可序列化规则，不读取 driver 代理上的模型参数；twinkle 在持有真实模型的 worker 上匹配参数。内置的多模态分组和 LoRA+ 规则先匹配，第一条匹配的规则生效，因此插件只会认领内置规则没有匹配到的参数。规则语法见 [build_param_groups_spec](https://github.com/modelscope/ms-swift/blob/main/swift/dev/builder/optimizer.py)。
 
-## 🧩 工具与 harness
+## 工具与 harness
 
 `ToolPlugin.build()` 返回 twinkle `Tool` 实例列表，每个样本（Sample）可调用，rollout 按样本（Sample）复制。`--tools sandbox` 使用沙箱环境自己的 `run_command`，`write_file`，`read_file`，并绑定到每个样本（Sample）的 session，不从全局共享工作目录执行模型生成的命令。
 
@@ -222,7 +222,7 @@ class MyAgent(HarnessPlugin):
 
 `--sampler` 选择推理与 rollout 的采样引擎：`vllm`，`sglang`，`transformers`（别名 `pt`），以及`openai`：不启动本地服务，直接使用标准 OpenAI 服务的地址（见[命令行参数](./cli.mdx)）。自定义采样器继承 `Sampler`类，以源文件路径或类传入，例如 `--sampler ./my_sampler.py`；引擎参数经 `--engine_kwargs` 原样传入。`sampler` kind 在首次解析时才声明，插件文件导入时它还不存在，所以自定义采样器不要用 `@PluginRegistry.register('sampler', ...)`，直接传路径。
 
-## 🧮 loss
+## loss
 
 `--loss` 对预训练，SFT，Embedding，Reranker，决策四类监督任务生效；序列分类和在线 RL 不设 `--loss`，前者由 `problem_type` 决定目标，后者由 `--rl_type` 决定。各任务的内置名：
 

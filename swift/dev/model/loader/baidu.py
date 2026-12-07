@@ -1,18 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the Baidu ERNIE / PaddleOCR families.
-
-Ported from ``swift/model/models/baidu.py``. The causal-LM ERNIE-4.5 families: the dense
-``ernie4_5`` and the MoE ``ernie4_5_moe`` share the ``ernie`` chat format; the MoE Thinking
-checkpoint uses ``ernie_thinking``, split off as an ``architectures=[]`` template variant. Plus the
-remote-code ``paddleocr_vl`` (PaddleOCR-VL-1.5/1.6, ``transformers>=5.0``; the checkpoints ship
-``modeling_paddleocr_vl.py`` and the in-tree transformers implementation does not match them).
-
-Not migrated here (see MODEL_MIGRATION.md):
-  * ``paddle_ocr`` -- the original PaddleOCR-VL is remote-code (``PaddleOCRVLForConditionalGeneration``,
-    no in-tree class to point ``model_cls`` at) and pinned ``transformers<5.0``, so it cannot load on
-    dev's transformers 5.5 (bucket C: remote-code load seam).
-"""
-
 from __future__ import annotations
 
 from .base import ModelArch, ModelLoader, register_model
@@ -56,15 +42,11 @@ class Ernie4_5MoeThinkingLoader(Ernie4_5MoeLoader):
 
 @register_model
 class PaddleOCR1_5Loader(ModelLoader):
-    """PaddleOCR-VL-1.5/1.6: the checkpoints SHIP remote code (``auto_map`` ->
-    ``modeling_paddleocr_vl.PaddleOCRVLForConditionalGeneration``), and the transformers-native
-    ``paddleocr_vl`` implementation does not match them (native forward dies with "Image features
-    and image tokens do not match", and native-config vLLM decodes degenerate text; the bundled
-    remote code produces correct OCR). So this is a remote-code family: ``trust_remote_code=True``
-    and ``AutoModelForCausalLM`` -- the checkpoint's ``auto_map`` covers ``AutoModel`` /
-    ``AutoModelForCausalLM`` but NOT ``AutoModelForImageTextToText``, which would silently fall back
-    to the broken in-tree class even with the flag set. No ``architectures`` reverse-lookup entry
-    (legacy declared none, resolution is by checkpoint id)."""
+    """PaddleOCR-VL-1.5/1.6: remote-code family; the transformers-native ``paddleocr_vl``
+    implementation does not match these checkpoints. Must use ``AutoModelForCausalLM``: the
+    checkpoint's ``auto_map`` does not cover ``AutoModelForImageTextToText``, which would silently
+    fall back to the broken in-tree class. No ``architectures`` entry; resolution is by checkpoint id.
+    """
 
     model_type = "paddleocr_vl"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -80,8 +62,7 @@ class PaddleOCR1_5Loader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # The remote-code layout is flat: ``visual`` / ``mlp_AR`` / ``model`` (Ernie4_5Model) /
-        # ``lm_head`` hang directly off PaddleOCRVLForConditionalGeneration.
+        # Remote-code layout is flat: visual / mlp_AR / model / lm_head sit directly on the top module.
         return ModelArch(
             language_model=["model", "lm_head"],
             aligner="mlp_AR",
@@ -91,16 +72,11 @@ class PaddleOCR1_5Loader(ModelLoader):
 
 @register_model
 class ErnieVLLoader(ModelLoader):
-    """ERNIE-4.5-VL: a transformers-native MoE VLM (``Ernie4_5_VLMoeForConditionalGeneration``).
+    """ERNIE-4.5-VL: a transformers-native MoE VLM.
 
-    Two legacy seams, both expressible here:
-      * ``self.leaf_modules = MOEAllGatherLayerV2`` (fetched via ``get_class_from_dynamic_module``) is
-        a ZeRO-3 leaf declaration -- dev states that declaratively as ``ModelArch.moe_block``, matched
-        by class *name* against the live modules, so no dynamic import is needed (see
-        ``ModelLoader.apply_z3_leaf_modules``).
-      * ``model.add_image_preprocess(processor)`` hands the processor to the model after load; that
-        needs both objects at once, so it rides ``build_model`` (which receives ``processor``) rather
-        than ``process_model`` -- same call as the MiniCPM-V binding.
+    ``MOEAllGatherLayerV2`` is the ZeRO-3 leaf, declared via ``ModelArch.moe_block`` (matched by
+    class name, no dynamic import). ``add_image_preprocess`` needs both model and processor, so it
+    runs in ``build_model`` rather than ``process_model``.
     """
 
     model_type = "ernie_vl"

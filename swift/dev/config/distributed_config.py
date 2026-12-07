@@ -22,14 +22,8 @@ class DistributedConfig(Config):
     fsdp_config: Optional[Dict[str, Any]] = None
 
     # === Launch ===
-    # 'remote' = the training/inference processes live in a twinkle-server: this process is a
-    # single-process twinkle_client driver (no torchrun, no local DeviceMesh); ModelConfig.model
-    # then names the server-side served model id (e.g. 'Qwen/Qwen2.5-7B-Instruct'), not a local
-    # path. backend under remote names the SERVER-side model app's engine (hf or megatron).
-    # 'ray' (the default for every command): the driver holds no device; the sampler, the model and
-    # each GPU-resident reward model are Ray actors in their own DeviceGroup. 'local' is the
-    # in-process run -- name it for a torchrun launch or a single-process script; a torchrun-launched
-    # driver must not run mode='ray' (twinkle.initialize refuses it).
+    # 'remote' drives a twinkle-server (model = served id, backend = server engine); 'ray' (default)
+    # runs actors in DeviceGroups; 'local' is in-process -- a torchrun driver must not use mode='ray'.
     mode: Literal['ray', 'local', 'remote'] = 'ray'
     nproc_per_node: Optional[int] = None
     # Run name handed to twinkle.initialize(name=...); only read in mode='ray'.
@@ -76,9 +70,8 @@ class DistributedConfig(Config):
     # Shard parameters with Megatron-FSDP (NOT the transformers backend's ``fsdp`` above);
     # requires use_distributed_optimizer, incompatible with context_parallel_size > 1 (validate).
     use_megatron_fsdp: bool = False
-    # Defaults to 'selective' (legacy megatron_args:517): mirrors TrainConfig.gradient_checkpointing=True
-    # on the transformers backend, so a no-arg Megatron run also saves activation memory instead of
-    # silently skipping recompute. Explicit 'none' means off (normalized to None in process).
+    # Defaults to 'selective' (mirrors gradient_checkpointing=True on transformers); explicit
+    # 'none' means off (normalized to None in process).
     recompute_granularity: Optional[Literal['selective', 'full', 'none']] = 'selective'
     recompute_method: Optional[Literal['uniform', 'block']] = None
     recompute_num_layers: Optional[int] = None

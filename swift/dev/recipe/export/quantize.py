@@ -19,10 +19,9 @@ CALIBRATION_METHODS = ("awq", "gptq", "gptq_v2")
 class ModelQuantizer(BaseWeightTransform):
     """Quantize ``model_config`` with ``quantize_config.quant_method``.
 
-    Two shapes, split by whether the scheme needs calibration data: load-time (bnb / fp8 / hqq /
-    quanto / eetq) hands the scheme to the loader, which quantizes while transformers materializes
-    the weights -- no data, no second pass; calibration (awq / gptq / gptq_v2) loads the model in
-    full precision and fits the scales over encoded samples before the backend packs and writes.
+    Load-time schemes (bnb/fp8/hqq/quanto/eetq) quantize while weights materialize -- no data;
+    calibration schemes (awq/gptq/gptq_v2) fit scales over encoded samples before packing and
+    writing.
     """
 
     def __init__(
@@ -49,7 +48,7 @@ class ModelQuantizer(BaseWeightTransform):
         self.quant_n_samples = quant_n_samples if quant_n_samples is not None else quantize_config.quant_n_samples
         self.safe_serialization = safe_serialization
         self.max_shard_size = max_shard_size
-        #: Allow writing into an existing output directory (legacy ``ExportArguments.exist_ok``).
+        #: Allow writing into an existing output directory.
         self.exist_ok = exist_ok
         #: Backend knobs (group_size / zero_point / v2 / bnb_4bit_* ...) forwarded verbatim to the
         #: twinkle quantizer -- NOT mirrored onto QuantizeConfig, where they would drift.
@@ -58,7 +57,7 @@ class ModelQuantizer(BaseWeightTransform):
     def validate(self) -> None:
         if not self.quantize_config.quant_method:
             raise ValueError("QuantizeConfig.quant_method is required (e.g. awq / gptq / bnb / fp8).")
-        # fp8 has no bit-width knob; everything else does. Mirrors legacy QuantEngine.quantize's guard.
+        # fp8 has no bit-width knob; everything else does.
         if self.quantize_config.quant_bits is None and self.quantize_config.quant_method != "fp8":
             raise ValueError(
                 f"QuantizeConfig.quant_bits is required for quant_method={self.quantize_config.quant_method!r}."
@@ -76,11 +75,7 @@ class ModelQuantizer(BaseWeightTransform):
         return self._run_calibration(quant_method, kwargs, output_dir)
 
     def skip(self, output_dir: str) -> bool:
-        """Refuse to overwrite an existing export unless ``exist_ok`` (legacy FileExistsError guard).
-
-        Both savers re-shard by the new tensor set, so re-running into a stale directory would
-        leave the previous run's shards mixed with the new ones.
-        """
+        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with new ones)."""
         if os.path.exists(output_dir) and not self.exist_ok:
             raise FileExistsError(
                 f"The output directory already exists: {output_dir}. Pass --exist_ok true to overwrite it."
@@ -90,19 +85,16 @@ class ModelQuantizer(BaseWeightTransform):
     def _run_load_time(self, quant_method: str, output_dir: str) -> str:
         """bnb / fp8 / hqq / quanto / eetq: load the model quantized, then save the full directory.
 
-        These schemes quantize WHILE transformers materializes the weights (``ConfigQuantizer.
-        quantize`` raises on an already-loaded model), so the scheme's ``quantization_config`` goes
-        to the loader and the result is persisted with ``save_pretrained`` + ``save_checkpoint``.
-        Not streaming on purpose: the op is model-bound; backends expose no per-tensor writer.
+        The scheme's ``quantization_config`` goes to the loader (quantization happens while
+        weights materialize); not streaming: backends expose no per-tensor writer.
         """
         from swift.dev.builder import load_model_processor
         from swift.dev.builder.quantization import build_load_quantization_config
         from swift.dev.model import save_checkpoint
         from swift.dev.model.loader import resolve_loader_cls, resolve_model_info
 
-        # The exclusion set (MoE gates, vision tower, aligner, lm_head) is architecture knowledge:
-        # resolve the family loader WITHOUT loading weights -- the same family resolution the load
-        # below performs internally -- so load-time quantization gets the protection calibration has.
+        # The exclusion set is architecture knowledge: resolve the family loader WITHOUT loading
+        # weights, so load-time quantization gets the same protection calibration has.
         info = resolve_model_info(
             self.model_config.model,
             model_type=self.model_config.model_type,
@@ -114,9 +106,8 @@ class ModelQuantizer(BaseWeightTransform):
             model_loader=model_loader,
             torch_dtype=self.model_config.torch_dtype,
             overrides=self.quantizer_kwargs)
-        # Load-time quantization runs its kernels while transformers materializes the weights,
-        # and they are GPU-bound; the raw load has no device_map default anymore, so place the
-        # load on the accelerators unless model_kwargs says otherwise.
+        # Load-time kernels are GPU-bound and run while weights materialize; place the load on
+        # the accelerators unless model_kwargs says otherwise.
         overrides: Dict[str, Any] = {"quantization_config": quant_config}
         if "device_map" not in (self.model_config.model_kwargs or {}):
             overrides["device_map"] = "auto"
@@ -126,7 +117,7 @@ class ModelQuantizer(BaseWeightTransform):
             output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size
         )
         # Copy the processor + the model's declared extra files so the output is self-contained
-        # and loadable on its own (legacy runs the same save_checkpoint after the weights).
+        # and loadable on its own.
         save_checkpoint(
             None,
             processor,
@@ -147,8 +138,8 @@ class ModelQuantizer(BaseWeightTransform):
         from swift.dev.utils import HfConfigFactory
 
         if quant_method in ("awq", "gptq") and self.model_config.torch_dtype is None:
-            # Legacy ExportArguments pins fp16 for these backends: their scale search and kernels
-            # assume fp16 ranges, and loading the checkpoint's bf16 instead degrades or breaks them.
+            # AWQ/GPTQ scale search and kernels assume fp16 ranges; loading the checkpoint's bf16
+            # instead degrades or breaks them, so pin fp16.
             self.model_config.torch_dtype = "float16"
 
         dataset_config = self.dataset_config
@@ -163,8 +154,8 @@ class ModelQuantizer(BaseWeightTransform):
         self._require_backend(quant_method)
 
         model, template, processor = self._load_model_template(quant_method)
-        # Calibration is inference over real batches; caches would both waste memory and (for
-        # GPTQ's block-by-block walk) change what each block sees. Legacy disables them too.
+        # Calibration is inference over real batches; caches would waste memory and (for GPTQ's
+        # block-by-block walk) change what each block sees.
         model.config.use_cache = False
         HfConfigFactory.set_config_attr(model.config, "use_cache", False)
 
@@ -186,7 +177,7 @@ class ModelQuantizer(BaseWeightTransform):
         )
         if quant_method in ("gptq", "gptq_v2") and is_multimodal:
             # optimum's prepare_dataset is bypassed, so the per-batch collate + device move the
-            # multimodal path needs happens here (legacy: QuantEngine._prepare_gptq_dataset).
+            # multimodal path needs happens here.
             calib = self._collate_multimodal(calib, model, template, batch_size=kwargs.get("batch_size", 1))
         quantizer.set_calib_data(calib, tokenizer=processor)
 
@@ -196,8 +187,7 @@ class ModelQuantizer(BaseWeightTransform):
             model, output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size
         )
 
-        # Copy the processor + the model's declared extra files so the output is directly loadable
-        # (legacy does the same after every backend's writer runs).
+        # Copy the processor + the model's declared extra files so the output is directly loadable.
         save_checkpoint(
             None,
             processor,
@@ -212,9 +202,7 @@ class ModelQuantizer(BaseWeightTransform):
     def _require_backend(quant_method: str) -> None:
         """Fail with the installable package name before any model/data work.
 
-        The twinkle quantizers declare their dependencies via ``requires()``, but that check runs
-        in their __init__ -- AFTER the model is loaded here. Probing the same names up front keeps
-        the actionable message and avoids paying for a multi-GB load that is going to fail.
+        The quantizers' own ``requires()`` check runs after the model is loaded here.
         """
         from twinkle.utils import requires
 
@@ -227,10 +215,8 @@ class ModelQuantizer(BaseWeightTransform):
     def _load_model_template(self, quant_method: str):
         """Load the model + template for calibration, in the shape the backend requires.
 
-        AWQ is the odd one: autoawq owns both the packing and the writer, so the model must be an
-        ``AutoAWQForCausalLM`` wrapper rather than a plain transformers model (legacy passes the
-        same auto_model_cls). The template is put in 'train' mode because calibration wants the
-        full prompt+response token stream, not a generation prompt.
+        AWQ needs an ``AutoAWQForCausalLM`` wrapper; the template runs in 'train' mode so
+        calibration sees the full prompt+response token stream.
         """
         from swift.dev.builder import build_template, load_model_processor
 
@@ -257,10 +243,8 @@ class ModelQuantizer(BaseWeightTransform):
     def _modules_to_not_convert(model) -> Optional[List[str]]:
         """Layers that must stay in full precision (MoE routers, vision towers, lm_head).
 
-        Same rule as legacy ``QuantizeArguments.get_modules_to_not_convert``: routing gates decide
-        which experts fire and vision/adapter stacks are numerically fragile. lm_head is appended
-        only when something else was excluded -- a fully converted model keeps the backend's
-        default handling.
+        lm_head is appended only when something else was excluded -- a fully converted model
+        keeps the backend's default handling.
         """
         res: List[str] = []
         if getattr(model.model_info, "is_moe_model", False):
@@ -280,9 +264,7 @@ class ModelQuantizer(BaseWeightTransform):
     def _block_name_to_quantize(model) -> Optional[str]:
         """Scope GPTQ's block walk to the language model on a multimodal checkpoint.
 
-        ``GptqQuantizer.get_block_name_to_quantize`` finds the decoder ModuleList itself, but it
-        needs to be told to look inside the LLM sub-module first -- otherwise on a VLM it may
-        latch onto the vision tower's layer list.
+        Without the LLM prefix the search may latch onto the vision tower's layer list.
         """
         from twinkle.quantizer import GptqQuantizer
 
@@ -304,12 +286,11 @@ class ModelQuantizer(BaseWeightTransform):
         n_samples: int,
         is_multimodal: bool,
     ) -> List[Any]:
-        """Encode a calibration set into the shape the backend expects (legacy ``_get_quant_dataset``).
+        """Encode a calibration set into the shape the backend expects.
 
         AWQ -> ``LongTensor[1, block_size]`` token blocks; GPTQ text -> ``{'input_ids': [...]}``
-        dicts of the same blocks; GPTQ multimodal -> per-sample encoded dicts as-is (image features
-        cannot join fixed-size blocks), ``labels`` dropped. Text is concatenated and re-split into
-        ``max_length`` blocks so every batch is uniformly sized, not padding-dependent.
+        dicts of the same blocks; GPTQ multimodal -> per-sample encoded dicts as-is, ``labels``
+        dropped. Text is concatenated and re-split into uniform ``max_length`` blocks.
         """
         import torch
         from tqdm import tqdm
@@ -367,27 +348,24 @@ class ModelQuantizer(BaseWeightTransform):
             return samples
 
         # max_length arrives as the raw config value (None when unset); the built template carries
-        # the resolved one (config value or model_info.max_model_len), which is legacy's block size.
+        # the resolved one (config value or model_info.max_model_len).
         block_size = max_length or getattr(template, "max_length", None) or len(samples)
         n_split = max(len(samples) // block_size, 1)
         logger.info(f"Split into {n_split} blocks")
         res: List[Any] = []
         for i in range(n_split):
             input_ids = samples[i * block_size : (i + 1) * block_size]
-            # GPTQ batches are dicts fed straight to model(**batch): twinkle patches optimum's
-            # prepare_dataset to identity, so tensor-izing the ids must happen here -- a plain list
-            # would reach the embedding as a non-Tensor. AWQ takes bare [1, L] tensors instead.
+            # GPTQ batches are dicts fed straight to model(**batch), so tensor-ize the ids here;
+            # AWQ takes bare [1, L] tensors instead.
             res.append({"input_ids": torch.tensor(input_ids)[None]} if is_gptq else torch.tensor(input_ids)[None])
         return res
 
     @staticmethod
     def _collate_multimodal(examples: List[Dict[str, Any]], model, template, *, batch_size: int = 1) -> List[Any]:
-        """Batch + device-move multimodal GPTQ samples (legacy ``_prepare_gptq_dataset``).
+        """Batch + device-move multimodal GPTQ samples.
 
-        optimum's own ``prepare_dataset`` is patched out by the quantizer, so each group is
-        collated by the template, pushed to the model's device to run the multimodal pre-forward
-        hook (which turns pixel values into embeddings), then moved back to CPU so the whole
-        calibration set does not sit in GPU memory at once.
+        Each group is collated by the template, pushed to the model's device for the multimodal
+        pre-forward hook, then moved back to CPU to bound GPU memory.
         """
         import torch
         from tqdm import tqdm

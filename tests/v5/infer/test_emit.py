@@ -1,13 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Row-shaping (emit) tests: how sampled candidates become output rows.
-
-Covers the two storage shapes the pipeline can emit -- the plain/eval 'all' row (one row per prompt
-carrying every candidate, the SFT/eval shape) and the best-of-n 'dpo' chosen/rejected pairs -- plus
-the ranking rules (reward_threshold, easy_query_threshold, n_best_to_keep), nan-candidate exclusion,
-and multi-turn trajectory preservation.
-
-All pure: synthetic ``_Candidate`` objects, no sampler, no model.
-"""
 from swift.dev.config import InferConfig
 from swift.dev.recipe.infer.inferencer import _dpo_row, _emit_all, _emit_dpo
 from tests.v5.infer.conftest import make_candidate

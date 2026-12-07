@@ -1,26 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F12 (gap_20261129, QUEUE:135 / U3_report Q01-1) — CPO/ORPO step-1 hand-formula oracle, PR tier.
-
-The GPU parity cell (``test_parity_legacy.py::test_reference_free_loss_parity_vs_legacy``) carries a
-registered strict-xfail gap. The CPU probe of this round
-(``results/H/f_ut_gaps/f12_probe.py``, fp32, real Qwen2.5-0.5B forward) showed that on the SAME
-encoding both product sides match the independent hand formula to ~1e-5:
-
-    CPO  = -log sigmoid(beta * (SUM_logp_c - SUM_logp_r)) + cpo_alpha * NLL(chosen)
-    ORPO = NLL(chosen) + lambda_orpo * -log sigmoid(log_odds_c - log_odds_r)   (AVG logps in the odds)
-
-with NLL = token-mean over the supervised mask. This file pins that formula contract at millisecond
-scale on synthetic per-token logps fed to the REAL twinkle losses (no model forward, no mocks of the
-code under test), plus the dev-side knob mapping (``cpo_alpha -> bc_coef``, ``beta -> lambda_orpo``).
-
-Reverse (durable, config-level single point): setting the NLL coefficient to 0 must move the CPO
-loss by EXACTLY the NLL term (if it does not move, the term is inert — the QUEUE's reverse oracle);
-setting ``lambda_orpo=0`` must leave exactly the NLL. A sign flip of the chosen/rejected contrast
-must move the loss off the hand value (the discriminant the parity step-1 anchor relies on).
-
-Oracle independence: the expected values are computed with the stdlib ``math`` module from the same
-input logps — a separate implementation, not another twinkle/TRL code path.
-"""
+"""CPO/ORPO step-1 hand-formula oracle: expected values computed with stdlib math from the same
+input logps, fed to the REAL twinkle losses on synthetic per-token logps (no model forward)."""
 import math
 
 import pytest
@@ -85,7 +65,7 @@ def test_orpo_step1_matches_hand_formula():
 
 
 def test_reverse_cpo_nll_coefficient_zero_moves_loss_by_exactly_nll():
-    """QUEUE F12 reverse: NLL coefficient -> 0. If the loss did NOT move, the NLL term is inert."""
+    """NLL coefficient -> 0 must move the loss by exactly the NLL term; if not, the term is inert."""
     from twinkle.loss.dpo import CPOLoss
     hand = _hand()
     inputs, outputs = _batch()

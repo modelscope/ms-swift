@@ -1,17 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end OpenAI-surface coverage for ``swift deploy`` (real Qwen3.5-4B + vLLM + Ray Serve).
-
-One server is brought up for the whole module (``run_deploy_process`` really spawns ``run_deploy``: a
-local Ray head, Ray Serve, and a vLLM engine on the real checkpoint), then every request goes over HTTP
-through twinkle's gateway -- the exact path an OpenAI SDK client and ``examples/deploy/vllm`` use. A green
-module therefore means the served surface works as documented, not that a stub returned a canned shape.
-
-The weights are the real checkpoint but the assertions are about *shape and contract*, not what the model
-said: correct ``object`` discriminators, the choice/usage/message fields OpenAI clients read, the auth
-and error status codes, and the token-level fields ``/infer`` hands a rollout.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow``.
-"""
 import json
 
 import pytest
@@ -136,9 +123,8 @@ def test_infer_returns_token_level_records(server):
 
 
 def test_api_key_gates_inference_routes(server):
-    """With an api_key configured, the inference routes reject a missing or wrong Bearer token with a
-    401 and accept the right one. ``/models`` is deliberately left unauthenticated (the OpenAI
-    convention: discovery is open, generation is gated), so it stays reachable without a key."""
+    """Inference routes reject a missing/wrong Bearer token with 401 and accept the right one;
+    /models stays unauthenticated (OpenAI convention: discovery open, generation gated)."""
     import httpx
     chat_body = {'model': SERVED, 'messages': [{'role': 'user', 'content': 'Hi'}], 'max_tokens': 8}
     no_auth = server.post('/chat/completions', chat_body, auth=False)
@@ -171,12 +157,7 @@ def test_bad_request_on_missing_fields(server):
 
 
 def test_unknown_model_is_rejected_with_explicit_routing(server):
-    """Routing is explicit even with a single served model: an unknown ``model`` 404s ``model_not_found``.
-
-    twinkle a11ba7ba ("enforce explicit OpenAI model routing") removed the old single-served-model
-    fallback, so the gateway no longer routes an arbitrary ``model`` to the only deployment -- it
-    rejects it with the OpenAI-style 404 envelope (a configured alias or a listed model still routes).
-    """
+    """Routing is explicit even with a single served model: an unknown ``model`` 404s model_not_found."""
     resp = server.post('/chat/completions', {
         'model': 'not-a-real-model',
         'messages': [{'role': 'user', 'content': 'Hi'}],

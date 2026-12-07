@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CHORD's expert data and two losses on one trainable model."""
-
 from __future__ import annotations
 import math
 from copy import copy
@@ -15,19 +13,14 @@ if TYPE_CHECKING:
 
 
 def build_chord_loader(dataset_config: DatasetConfig, rl_config: RLConfig, template: Template):
-    """A one-row-per-step loader over the expert data; the loop draws ``next_batch(size)`` from it.
-
-    ``chord_sft_dataset`` is loaded like any other dataset and read through a twinkle DataLoader
-    (``build_lazy_dataloader``): a row is encoded when a block draws it, the order follows the dataset
-    seed / shuffle flags, and the position is the loader's own (``get_state`` / ``load_state``).
-    """
+    """A one-row-per-step loader over the expert data; the loop draws ``next_batch(size)`` from it."""
     from swift.dev.builder import build_lazy_dataloader, load_prompt_only_rows
 
     chord_config = copy(dataset_config)
     chord_config.dataset = list(rl_config.chord_sft_dataset)
     chord_config.val_dataset = []
     rows = load_prompt_only_rows(chord_config, None, split_dataset_ratio=0.0)
-    if not len(rows):
+    if rows is None or not len(rows):
         raise ValueError('chord_sft_dataset produced no rows.')
     loader = build_lazy_dataloader(
         rows, template.encode, seed=chord_config.data_seed, shuffle=chord_config.train_dataloader_shuffle)

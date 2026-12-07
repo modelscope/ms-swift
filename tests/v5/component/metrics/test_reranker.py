@@ -1,13 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``RerankerMetrics``: MRR and NDCG for ``--eval_metric reranker``.
-
-The metric is defined on *queries*, and the query boundaries are not passed in -- they are recovered
-from the labels, where a positive (``1``) starts a new query and the negatives (``0``) after it belong
-to it. Everything here follows from that: a query is ranked in isolation, a query with nothing to
-retrieve against is skipped rather than scored 0, and the reported number is the mean over the queries
-that could actually be scored. Getting the grouping wrong silently changes the denominator, so each
-boundary case is pinned.
-"""
+"""Query boundaries are recovered from the labels: a 1 starts a new query, the 0s after it
+belong to it; unscorable queries are skipped, not scored 0."""
 import numpy as np
 import pytest
 import torch
@@ -40,13 +33,8 @@ def test_torch_tensors_are_scored_the_same_as_numpy():
 
 
 def test_a_positive_ranked_third_scores_a_third():
-    """The first query's positive is last of three, the second's is first: the mean is (1/3 + 1) / 2.
-
-    NDCG discounts rather than reciprocates, so the same ranking gives (0.5 + 1) / 2.
-
-    Grouping is by the next positive, so the uneven queries (three items, then two) are not
-    reshaped: a fixed-width split would score 0.5 MRR and 0.63 NDCG instead of the values below.
-    """
+    """Grouping is by the next positive, so uneven queries are not reshaped; NDCG discounts
+    rather than reciprocates."""
     result = _reranker()._calculate_metrics(
         np.array([0.1, 0.9, 0.2, 0.8, 0.3]), np.array([1, 0, 0, 1, 0]))
     assert result['mrr'] == pytest.approx(2 / 3)

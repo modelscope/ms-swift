@@ -1,29 +1,19 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""P10-P12 (the ``--sampler openai`` surface) and S11-1 / S11-2 (the decision forward pass). CPU only.
-
-``swift infer`` guards: a served model answers over its chat-completions API, so every knob that needs a
-local engine is refused instead of dropped, and the legacy remote-generation samplers name their replacement.
-The decision forward: the ``_forward_sampler`` helper is a context manager that releases the sampler it
-built, and the SGLang route is chosen on the RESOLVED template family (the loader default when ``--template``
-is unset).
-"""
+"""CPU guards for ``--sampler openai`` (local-engine knobs are refused, not dropped) and the decision
+forward pass (the SGLang route uses the resolved template family)."""
 import pytest
 
 from swift.dev.builder.sampler import _resolve_sampler
 from swift.dev.cli.infer import parse_infer_configs
-from swift.dev.config import InferConfig, ModelConfig, TemplateConfig
+from swift.dev.config import DistributedConfig, InferConfig, ModelConfig, TemplateConfig
 from swift.dev.config.validate import validate_infer_config
 
 
-# --- P10: validate_infer_config, sampler='openai' ------------------------------------------------------------
+# --- validate_infer_config, sampler='openai' ------------------------------------------------------------
 
 def test_openai_sampler_needs_a_url_and_refuses_local_engine_knobs():
-    """P10: ``sampler='openai'`` builds no local engine.
-
-    Kills: the missing-url / engine_kwargs refusals dropped (the knobs would be silently
-    ignored), or ``--infer_url`` accepted under a local sampler.
-    Reverse: delete the ``sampler == 'openai'`` branch -> the first two rows stop raising.
-    """
+    """``sampler='openai'`` builds no local engine: a missing url or engine_kwargs is refused, and
+    ``--infer_url`` is only accepted under the openai sampler."""
     with pytest.raises(ValueError, match='needs --infer_url'):
         validate_infer_config(InferConfig(sampler='openai'))
     served = {'infer_url': 'http://127.0.0.1:8100/v1'}
@@ -34,28 +24,21 @@ def test_openai_sampler_needs_a_url_and_refuses_local_engine_knobs():
         validate_infer_config(InferConfig(sampler='vllm', **served))
 
 
-# --- P11: the legacy remote-generation sampler names are refused with their replacement -------------------
+# --- legacy remote-generation sampler names are refused with their replacement -------------------
 
 @pytest.mark.parametrize('spec', ['client', 'no', 'twinkle'])
 def test_legacy_remote_sampler_names_are_refused(spec):
-    """P11: legacy's ``client`` / ``no`` samplers have no v5 counterpart; without the guard they fell into plugin
-    resolution and died with an unrelated "plugin not found".
-
-    Kills: the guard removed. Reverse: delete the ``spec in ("client", "no", "twinkle")`` branch -> a different
-    error (plugin resolution) is raised and ``match`` fails.
-    """
+    """The legacy ``client`` / ``no`` / ``twinkle`` sampler names are refused with their replacement
+    instead of falling into plugin resolution."""
     with pytest.raises(ValueError, match='not migrated'):
         _resolve_sampler(spec)
 
 
-# --- P12: openai + --stream true ---------------------------------------------------------------------------
+# --- openai + --stream true ---------------------------------------------------------------------------
 
 def test_openai_sampler_refuses_stream_true(tmp_path):
-    """P12: an API sampler answers a whole turn per request, so the interactive default is single-shot there and an
-    explicit ``--stream true`` is refused rather than ignored.
-
-    Kills: ``--stream true`` silently turned off. Reverse: drop the refusal -> ``parse_infer_configs`` returns.
-    """
+    """An API sampler answers a whole turn per request: the interactive default is single-shot and an
+    explicit ``--stream true`` is refused rather than ignored."""
     model = tmp_path / 'model'
     model.mkdir()
     served = ['--model', str(model), '--sampler', 'openai', '--infer_url', 'http://127.0.0.1:8100/v1']
@@ -64,7 +47,7 @@ def test_openai_sampler_refuses_stream_true(tmp_path):
         parse_infer_configs([*served, '--stream', 'true'])
 
 
-# --- S11-1: _forward_sampler releases the sampler it built ---------------------------------------------------
+# --- _forward_sampler releases the sampler it built ---------------------------------------------------
 
 class _Sampler:
     def __init__(self):
@@ -75,13 +58,8 @@ class _Sampler:
 
 
 def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
-    """S11-1: ``_forward_sampler`` has a ``yield`` but lost ``@contextlib.contextmanager``, so both ``with`` call
-    sites (pooling, generative reranker) raised TypeError at runtime, and the sampler built before the ``try``
-    was never released.
-
-    Kills: the decorator dropped (``with`` over a plain generator); ``shutdown`` skipped on the normal path.
-    Reverse: remove ``@contextlib.contextmanager`` -> ``with`` raises TypeError.
-    """
+    """``_forward_sampler`` is a context manager: it releases the sampler it built on exit (also on
+    exception), unless shutdown=False hands the lifetime to the caller."""
     import swift.dev.builder as builder
     from swift.dev.recipe.infer.inferencer import _forward_sampler
 
@@ -92,12 +70,12 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
         return sampler
 
     monkeypatch.setattr(builder, 'load_model_processor', lambda model_config: (None, 'PROC'))
-    monkeypatch.setattr(builder, 'build_template', lambda template_config, processor: 'TPL')
+    monkeypatch.setattr(builder, 'build_template', lambda template_config, processor, **kwargs: 'TPL')
     monkeypatch.setattr(builder, 'build_sampler', build_sampler)
     monkeypatch.setattr(builder, 'build_parallel_mesh', lambda distributed_config, **kwargs: 'MESH')
 
     model_config, template_config = ModelConfig(model='m'), TemplateConfig()
-    with _forward_sampler(model_config, template_config, None, ['a'], None, 'vllm', {'tensor_parallel_size': 1},
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), ['a'], None, 'vllm', {'tensor_parallel_size': 1},
                           True) as (built, processor, adapter):
         assert built is sampler and processor == 'PROC' and adapter == 'a'
         assert sampler.shutdown_calls == 0  # released on exit, not before the body runs
@@ -108,17 +86,17 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
 
     # an exception in the body still releases the sampler
     with pytest.raises(RuntimeError, match='boom'):
-        with _forward_sampler(model_config, template_config, None, None, None, 'vllm', None, True):
+        with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, True):
             raise RuntimeError('boom')
     assert sampler.shutdown_calls == 2
 
     # shutdown=False hands the sampler's lifetime to the caller
-    with _forward_sampler(model_config, template_config, None, None, None, 'vllm', None, False) as (built, _, _):
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, False) as (built, _, _):
         assert built is sampler
     assert sampler.shutdown_calls == 2
 
 
-# --- S11-2: the decision route reads the resolved template family ------------------------------------------
+# --- the decision route reads the resolved template family ------------------------------------------
 
 @pytest.mark.parametrize(
     ('model_type', 'template', 'backend', 'sglang'),
@@ -131,12 +109,8 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
     ],
 )
 def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model_type, template, backend, sglang):
-    """S11-2: the SGLang route was keyed on the raw ``--template`` string, so an unset ``--template`` (the loader's
-    family default, kev / clef) never reached the SGLang pooler it was built for.
-
-    Kills: routing on ``template_config.template`` (rows 1-2 take the transformers forward). Reverse: replace
-    ``decision_family`` with ``self.template_config.template`` -> rows 1-2 flip to the transformers forward.
-    """
+    """The SGLang route is chosen on the RESOLVED template family (the loader default when
+    ``--template`` is unset), not the raw ``--template`` string."""
     import swift.dev.recipe.infer.inferencer as inferencer
 
     routed = []

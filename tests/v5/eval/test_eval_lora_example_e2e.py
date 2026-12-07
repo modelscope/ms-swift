@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Slow tier: the real ``swift eval --adapters`` command, mirroring ``examples/eval/eval_lora.sh``.
-
-``eval_lora.sh`` scores a LoRA adapter *loaded live* into the engine: the base model comes from ``--model``,
-``--adapters`` points at a trained checkpoint, the engine is built with LoRA enabled and the adapter is
-selected for every request. There is no merge step, so no merged weights ever land on disk -- that is the
-distinction from ``swift deploy --merge_lora`` and the thing this test pins hardest.
-
-The adapter here is a real (randomly-initialised) LoRA over ``Qwen/Qwen2.5-0.5B-Instruct``: the weights are
-untrained because what matters is that the adapter targets real modules of the base architecture, loads into
-the engine and is selected per request, not what it learned. A green module means ``eval_lora.sh`` runs as
-written -- a real vLLM engine, a real EvalScope benchmark, a live adapter -- not that a stub wrote a report.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow`` and a free card in
-``CUDA_VISIBLE_DEVICES`` (inherited by the subprocess).
-"""
 import gc
 import os
 

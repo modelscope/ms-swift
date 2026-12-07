@@ -84,6 +84,7 @@ class LLMTemplateType:
 
     openbuddy = "openbuddy"
     openbuddy2 = "openbuddy2"
+    openbuddy_v18 = "openbuddy_v18"
     baichuan = "baichuan"
     baichuan_m1 = "baichuan_m1"
     minicpm = "minicpm"

@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for the transformers-native LLaVA families (the ``*_hf`` checkpoints).
-
-Ported from ``swift/model/models/llava.py`` -- only the checkpoints that load through a real
-transformers ``Llava*ForConditionalGeneration`` class. They all share the ``llava_hf`` architecture
-partition (``llava_next_video_hf`` is identical to it in transformers 5.x), so a single
-``_LlavaHfBase`` carries ``model_arch``; each family declares its own ``model_cls`` / template /
-version floor. Several families legitimately report the same ``architectures`` (six map to
-``LlavaNextForConditionalGeneration``): that many-to-many reverse-lookup is intentional and matches
-how llama/yi/codefuse already share ``LlamaForCausalLM`` -- id-match resolves them, and an unknown
-checkpoint returns all candidates for the caller to disambiguate.
-
-Not migrated here (bucket C -- see MODEL_MIGRATION.md): ``llama3_llava_next`` / ``llava1_6_mistral``
-/ ``llava1_6_yi`` / ``llava_next_qwen`` (``LlavaLoader`` ``git_clone``s the haotian-liu/LLaVA-VL
-repos, force-loads a CLIP vision tower, resizes embeddings and monkeypatches forward/generate).
-
-``llava_onevision1_5`` *is* migrated (bottom of this file) -- unlike its older siblings it needs no
-external repo, only the checkpoint's own remote code.
-"""
-
 from __future__ import annotations
 
 from .base import ModelArch, ModelLoader, register_model
@@ -31,7 +12,7 @@ class _LlavaHfBase(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.llava_hf` / `.llava_next_video_hf` (identical), transformers>=4.52 branch.
+        # transformers>=4.52 layout: model.* prefix.
         return ModelArch(
             language_model=["model.language_model", "lm_head"],
             aligner="model.multi_modal_projector",
@@ -43,7 +24,7 @@ class _LlavaHfBase(ModelLoader):
 class LlavaLlama3HfLoader(_LlavaHfBase):
     model_type = "llava_llama3_hf"
     model_cls = "transformers:LlavaForConditionalGeneration"
-    # This checkpoint's config does not auto-resolve to LlavaConfig, so it is pinned (legacy set it).
+    # This checkpoint's config does not auto-resolve to LlavaConfig, so it is pinned.
     config_cls = "transformers:LlavaConfig"
     architectures = ["LlavaForConditionalGeneration"]
     template = "llava_llama3_hf"
@@ -120,8 +101,6 @@ class LlavaLlama3_1HfLoader(_LlavaNextHfLoader):
 
 @register_model
 class Llava1_6YiHfLoader(_LlavaNextHfLoader):
-    # legacy defines a LlavaNextYiHfLoader that pins image_token_index=64003, but the registration
-    # wires the plain LlavaNextHfLoader -- that dead-code override never ran, so it is not ported.
     model_type = "llava1_6_yi_hf"
     template = "llava1_6_yi_hf"
     models = ["llava-hf/llava-v1.6-34b-hf"]
@@ -159,23 +138,11 @@ class LlavaNextVideoYiHfLoader(LlavaNextVideoHfLoader):
 
 @register_model
 class LlavaOnevision1_5Loader(ModelLoader):
-    """LLaVA-OneVision-1.5: a Qwen2.5-VL-style stack whose model code ships *in the checkpoint*
-    (``modeling_llavaonevision1_5.py``), so it loads via ``AutoModelForCausalLM`` + the g7
-    ``trust_remote_code`` flag. Legacy reached the class through ``get_class_from_dynamic_module``
-    only so it could set ``_no_split_modules`` on it -- with that dropped, plain remote-code loading
-    is enough.
+    """LLaVA-OneVision-1.5: a Qwen2.5-VL-style stack whose model code ships in the checkpoint
+    (``modeling_llavaonevision1_5.py``), loaded via ``AutoModelForCausalLM`` + trust_remote_code.
 
-    ``process_config`` keeps the one real fixup: ``vision_start_token_id = 151652``, which the shipped
-    config omits and the template needs to locate image spans.
-
-    Dropped, per PATCH_INVENTORY: ``_no_split_modules`` (an HF ``device_map`` hint -- twinkle owns
-    placement) and ``patch_get_input_embeddings(model.visual, 'patch_embed')`` (only needed under
-    reentrant gradient checkpointing).
-
-    Note ``requires`` is a *floor* (``transformers>=4.53.0``) plus the ``qwen_vl_utils`` package, both
-    satisfied on transformers 5.5 -- this family was never version-dead, unlike the older
-    ``llava1_6_*`` / ``llava_next_qwen`` siblings that need an external repo clone.
-    """
+    ``process_config`` sets ``vision_start_token_id = 151652``: the shipped config omits it and the
+    template needs it to locate image spans."""
 
     model_type = "llava_onevision1_5"
     model_cls = "transformers:AutoModelForCausalLM"

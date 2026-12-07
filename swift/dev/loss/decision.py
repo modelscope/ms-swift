@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Losses for the `decision` task_type (typed-decision System-1 scoring models), twinkle contract.
 from __future__ import annotations
 from typing import Optional
 
@@ -64,9 +63,8 @@ class ScoringLoss(Loss):
         if labels is None:
             raise ValueError("ScoringLoss requires inputs['labels'] = target_probs [total_q, max_opt].")
         option_mask = self._option_mask(outputs, logits)
-        # labels is built by the decision collator AFTER twinkle's per-row device move (the flat
-        # [total_q, max_opt] target tensor does not exist per row), so it can still sit on CPU while
-        # the head's logits are on the model device: align it here, the one consumer that knows both.
+        # labels is built by the decision collator AFTER twinkle's per-row device move, so it can sit
+        # on CPU while logits are on the model device: align it here.
         target = labels.to(device=logits.device, dtype=logits.dtype)  # target_probs, pad cols = 0
 
         # Unlabeled questions arrive as all-zero target rows (mixed-gold batches keep them for the

@@ -1,29 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-09 (L2): smoke-run the infer-group v5 examples through ``infer_main``.
-
-The plan row's ``demo_*.py`` thirteen are LEGACY demo scripts (no USE_SWIFT_V5; kept for docs
-coordination); the v5 infer surface is the eleven ``infer.sh`` scripts. Coverage split, so no
-suite duplicates another:
-
-- transformers/embedding/reranker/reward_model: pooled / scalar-head inference whose forward
-  path is ALREADY driven end-to-end by ``tests/v5/infer`` (task-types e2e on real weights
-  + the examples batch's own real-run smoke). This file pins the EXAMPLE surface -- the scripts'
-  exact argv through the real CLI main -- on the tiny ``examples/infer/data/*.jsonl`` sets, and
-  asserts the result files land with one row per input.
-- vllm/sglang: engine bring-up is the deploy suite's slow tier (S10) and the sampler e2e suites
-  already exercise the vllm engine; sglang is not installed on this box (registered in the plan
-  notes, not silently skipped).
-- agentic/code/dataset/grounding/sample: each needs live tool loops / vllm / prm models or
-  multi-gpu ray; they were real-run smoked during the examples batches and are registered here,
-  not re-enacted per test run.
-"""
 import json
 import os
 from pathlib import Path
 
 import pytest
 
-EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'  # 1a1d516e7 split examples -> examples/v5
+EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 MODEL_TEXT = 'Qwen/Qwen2.5-0.5B-Instruct'

@@ -1,30 +1,8 @@
-"""RL recipe unit tests (cheap tier).
-
-Pure-function / pure-Python coverage that runs in the normal suite without Ray, vLLM or GPUs:
-  - :func:`plan_rl_device_groups` colocate vs heterogeneous placement + its validation;
-  - :class:`PreferenceBatchEncoder` chosen/rejected interleaving (the layout the DPO family's split relies on);
-  - :class:`GKDLoop` prompt-window wrap-around;
-  - :func:`configure_rl_loss` rl_type -> loss mapping (skipped when twinkle is unavailable).
-
-The heavy weight-sync / colocate / e2e paths need Ray + multi-GPU + vLLM and live behind
-``@pytest.mark.slow`` mirroring ``twinkle/tests/sampler/test_weight_sync.py``; they are not here.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
-# NOTE: 15 stale cases dropped in the S5 pass -- their product surface moved in dev2 (GRPOLoop deleted in favour of GRPOAssembler; plan_rl_device_groups / PreferenceBatchEncoder / configure_frozen_adapter relocated). They are rewritten against the current API in the S7 (RL recipe e2e) and S8 (RL numeric kernel) batches.
 
 
-# ----------------------------------------------------------------------
-# plan_rl_device_groups (pure function, no twinkle)
-# ----------------------------------------------------------------------
-
-
-
-
-
-
-# ----------------------------------------------------------------------
 # PreferenceBatchEncoder interleaving (pure Python; stub template/model)
-# ----------------------------------------------------------------------
 class _StubTemplate:
     """A template whose encode returns a fixed preference-encoded dict (chosen_*/rejected_*)."""
 
@@ -41,26 +19,7 @@ def _preference_encoder(rl_type, encoded):
     return PreferenceBatchEncoder(model=None, template=_StubTemplate(encoded), rl_type=rl_type)
 
 
-
-
-
-
-
-
-# ----------------------------------------------------------------------
-# REMOVED stub-driven GKDLoop tests (test_gkd_prompt_batch_wraps / _dataset_mix_and_teacher_offload)
-# and the HTTP remote-teacher tests (test_gkd_remote_teacher_* / test_grpo_remote_teacher_*): the HTTP
-# teacher was deleted (recipe/_teacher.py's Teacher Protocol replaced it) and GKDLoop now subclasses
-# GRPOLoop (dataset_rows=DistillRow, offload folded into FrozenModelTeacher). They hand-drove the loop
-# with model=None stubs; the real distillation path is now covered end-to-end in test_algorithms_e2e.py.
-# ----------------------------------------------------------------------
-
-
-
-
-# ----------------------------------------------------------------------
 # configure_rl_loss mapping (needs twinkle's loss registry)
-# ----------------------------------------------------------------------
 class _StubModel:
     """Captures the loss instance set via set_loss so the mapping can be asserted."""
 
@@ -77,11 +36,9 @@ class _StubModel:
 def _constructed(model):
     """The loss instance ``TransformersModel.set_loss`` would build from what the stub captured.
 
-    ``configure_rl_loss`` hands ``set_loss`` a registry-resolved class NAME plus the loss
-    hyperparameters as keyword arguments -- the serializable form that crosses the ray boundary --
-    so anything needing the loss as an object has to construct it. Asserting against the captured
-    name alone would pass with every hyperparameter dropped on the floor. ``loss_key`` and
-    ``adapter_name`` are excluded because ``set_loss`` pops both before constructing.
+    ``set_loss`` receives a registry class NAME plus kwargs, so the instance must be constructed to
+    observe the hyperparameters. ``loss_key`` and ``adapter_name`` are excluded because ``set_loss``
+    pops both before constructing.
     """
     import twinkle.loss
     from twinkle.loss import Loss
@@ -127,14 +84,8 @@ def test_configure_ppo_value_loss_sets_value_loss():
     assert value_loss.vf_coef == 0.5
 
 
-# REMOVED test_ppo_checkpoint_saves_policy_and_value_and_validates_resume: it drove PPOLoop.save/resume
-# via object.__new__ + a monkeypatched save_training_checkpoint whose import path moved (the failure was
-# a stale monkeypatch target, not a product regression). The real policy+value atomic checkpoint and the
-# step-aligned resume guard are covered end-to-end in test_eval_checkpoint.py.
-
-
 def test_configure_rl_loss_refuses_unknown():
-    """An unknown rl_type is a ValueError (ppo is now supported, so it is no longer refused)."""
+    """An unknown rl_type is a ValueError."""
     pytest.importorskip('twinkle.loss')
     from swift.dev.config import RLConfig
     from swift.dev.loss import configure_rl_loss
@@ -168,26 +119,7 @@ def test_gkd_sft_alpha_only_applies_to_dataset_batches():
     assert mixed.detach().item() == pytest.approx((base + 0.75 * expected_ce).detach().item())
 
 
-
-
-
-
-
-
-
-
-# REMOVED test_grpo_appends_gym_reward_and_weights_every_column (gym total_reward column; gym/env has no
-# dev consumer -> N/A per the RL UT plan), test_grpo_builds_independent_reward_template, and
-# test_grpo_dynamic_sampling_preserves_extras_and_group_order (plus their _DynamicSample/_DynamicRollout
-# stubs): all hand-drove GRPOLoop with model=None / monkeypatched builders / a stub rollout, and broke on
-# removed RLConfig kwargs (reward_model_plugin, reward_funcs) and the dropped gym column -- stale, not a
-# regression. Reward-template assembly, DAPO dynamic sampling and reward-model/rule column weighting are
-# covered end-to-end in test_algorithms_e2e.py / test_samplers_e2e.py.
-
-
-# ----------------------------------------------------------------------
 # Advanced GRPO controls (pure tensor tests)
-# ----------------------------------------------------------------------
 def _advanced_grpo_loss(**overrides):
     from swift.dev.config import RLConfig
     from swift.dev.loss import configure_rl_loss
@@ -292,16 +224,7 @@ def test_grpo_truncation_alignment_and_offpolicy_mask_gradients():
     assert logps.grad[1, 1:].abs().sum().item() > 0.0
 
 
-# REMOVED test_grpo_num_iterations_reuses_rollout_without_expanding_max_steps: it reconstructed a
-# GRPOLoop via object.__new__ and stubbed Model/Group/Tracker/_rollout_step, then broke because fit() now
-# reads loop.manual_gc (an attribute the hand-built stub never set) -- a stale stub, not a regression.
-# num_iterations replaying one rollout without expanding the optimizer-step budget is exercised
-# end-to-end in test_algorithms_e2e.py (GRPO).
-
-
-# ----------------------------------------------------------------------
 # GAEAdvantage (twinkle.advantage) -- PPO's per-token advantage/return
-# ----------------------------------------------------------------------
 def test_gae_full_lambda_credits_all_tokens():
     """gamma=lam=1: the terminal reward propagates fully back, returns = advantage + value."""
     pytest.importorskip('twinkle.advantage')
@@ -342,9 +265,7 @@ def test_gae_length_matches_response_and_requires_values():
         gae.token_advantages([[1.0, 2.0]])  # value function is mandatory for GAE (positional `values`)
 
 
-# ----------------------------------------------------------------------
-# PPOValueLoss per-token (needs torch + twinkle) -- response-only targets scatter onto the mask
-# ----------------------------------------------------------------------
+# PPOValueLoss per-token -- response-only targets scatter onto the mask
 def test_ppo_value_loss_per_token_masks_and_scatters():
     """Response-only returns land on the masked tokens; the clipped MSE is averaged over them only."""
     pytest.importorskip('twinkle.loss')

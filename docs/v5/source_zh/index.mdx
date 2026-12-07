@@ -1,0 +1,28 @@
+---
+title: ms-swift v5 文档
+description: 用 ms-swift 与 twinkle 训练、推理、跑 Agentic 流程并使用远端算力。
+---
+
+ms-swift 训练、服务与部署语言和多模态模型。v5 把通用能力下沉到 [twinkle](https://github.com/modelscope/twinkle)：ms-swift 负责模型/数据适配、配置与算法 recipe；twinkle 提供模型、数据、采样、分布式执行与服务端/客户端能力。
+
+设计原则是「写单机代码，训任意规模」。Ray 负责分布式执行；CLI 与 Python API 共享配置与组件。Harness 与 Agentic RL 打通，Transformers、Megatron 与远端训练复用同一套接口。ModelScope 服务提供远端模型算力，TrainBench 把任务、自动化研究与工作流编排合在一起。
+
+## 开始使用
+
+- [快速启动](./get-started/quick-start.mdx)：SFT、GRPO 与服务端/客户端训练。
+- [环境安装](./get-started/installation.mdx)与 [Docker 镜像](./get-started/docker.mdx)：按场景准备环境。
+- [支持的模型和数据集](./get-started/models-and-datasets.mdx)：注册表、下载与数据选择。
+- [ms-swift 5 快速迁移](./get-started/migration.mdx)：CLI、配置、Python 与插件。
+
+## 接口与组件
+
+- [命令行参数](./interfaces/cli.mdx)：命令与参数组。
+- [自定义数据集](./interfaces/custom-dataset.mdx)、[模板](./interfaces/template.mdx)与[插件](./interfaces/plugins.mdx)：数据接入与扩展。
+- [组件与 MP 分离](./interfaces/mp-separation.mdx)：架构、recipe 与代码级训练。
+- [服务端与客户端](./interfaces/server-client.mdx)：远端服务、租户与 checkpoint。
+- [Agentic 训练](./algorithms/agentic.mdx)：工具、环境、多轮 rollout 与奖励。
+- [性能与稳定性](./get-started/performance.mdx)：计时、训练曲线与复现。
+
+## 文章、TrainBench 与服务
+
+[离线蒸馏技术讲解](./algorithms/offline-distillation.mdx)与[在线强化学习技术详解](./algorithms/online-rl.mdx)讲算法与实现流程。[TrainBench](/zh/webui/quick-start)覆盖搭建与任务；[AutoResearch 评测](/zh/webui/benchmarks)讲研究评测。[Tinker 训练服务](/zh/services/tinker)与 [ModelScope 服务](/zh/services/modelscope)覆盖远端服务接入。

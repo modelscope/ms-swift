@@ -55,6 +55,13 @@ def modules_to_not_convert(model_loader: Any) -> Optional[List[str]]:
     result: List[str] = []
     if getattr(model_loader.model_info, 'is_moe_model', False):
         result.extend(('mlp.gate', 'mlp.shared_expert_gate'))
+    model_type = getattr(model_loader.model_info, 'model_type', None)
+    if model_type in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'}:
+        # linear-attention decay projections keep the compute dtype (endswith match)
+        result.extend(('in_proj_a', 'in_proj_b'))
+    if model_type in {'qwen4_exp', 'qwen4_moe'}:
+        # the QSA indexer is not trained by the causal-LM loss; keep its whole subtree unquantized
+        result.append(r'.*\.indexer(\.|$)')
     result.extend(getattr(arch, 'vision_tower', ()) or ())
     result.extend(getattr(arch, 'aligner', ()) or ())
     if getattr(arch, 'lm_head_name', None):

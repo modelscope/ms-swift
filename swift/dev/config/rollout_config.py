@@ -52,9 +52,8 @@ class RolloutConfig(Config):
     sglang_speculative_num_draft_tokens: Optional[int] = None
 
     # === Rollout Mode ===
-    # Trainer/sampler GPU placement (renamed from v4 vllm_mode): 'colocate' shares one DeviceGroup
-    # (CUDA-IPC); 'disaggregated' uses disjoint GPUs (NCCL). None disaggregates. (The v4 'server'
-    # spelling is retired: it had no distinct placement -- same disjoint-GPU plan.)
+    # Trainer/sampler GPU placement: 'colocate' shares one DeviceGroup (CUDA-IPC); 'disaggregated'
+    # uses disjoint GPUs (NCCL). None disaggregates.
     sampler_mode: Optional[Literal['disaggregated', 'colocate']] = None
     # Which engine backs the independent-process samplers; 'vllm' and 'sglang' are both wired
     # (weight-sync via CheckpointEngineManager). 'transformers' cannot be weight-synced.
@@ -66,34 +65,23 @@ class RolloutConfig(Config):
     # LEGACY alias of async_mode='one_step_off'; process folds it in when async_mode is unset and
     # validate rejects setting both inconsistently. Prefer async_mode.
     async_generate: bool = False
-    # How many policy versions an in-flight trajectory may lag the training one (fully_async only;
-    # one_step_off pins it to 1; 'none' pins the driver to 0 and refuses an explicit non-default).
-    # A sync pauses the sampler's running requests and lets them continue on the new weights.
+    # How many policy versions an in-flight trajectory may lag (fully_async only; one_step_off pins
+    # 1; 'none' pins 0 and refuses a non-default). A sync pauses running requests, then resumes them.
     max_staleness: int = 1
-    # Transport backend for every weight sync into the rollout sampler: 'full' ships the whole
-    # weight set; 'delta_sharded' ships only the changed elements as bit-exact sparse patches
-    # (first sync still seeds densely). Needs disjoint-GPU placement (sampler_mode
-    # disaggregated/server) and a vllm rollout sampler; the sync stays `sync_weights`, so the
-    # training loop itself is unchanged.
+    # Weight-sync transport: 'full' ships the whole weight set; 'delta_sharded' ships bit-exact sparse
+    # patches. Needs disaggregated placement and a vllm rollout sampler.
     weight_sync_backend: Literal['full', 'delta_sharded'] = 'full'
-    # Bound in seconds on every weight-sync call (weights, warm-up, close), so a peer stuck inside
-    # a collective fails the call instead of blocking the driver forever. None takes each backend's
-    # own default (full: one hour; delta_sharded: 300 s). Raise it for a multi-terabyte weight set
-    # on a slow link.
+    # Bound in seconds on every weight-sync call; None takes the backend default (full: one hour;
+    # delta_sharded: 300 s). Raise it for a multi-terabyte weight set on a slow link.
     weight_sync_timeout: Optional[int] = None
     # One weight publication every K recorded steps; 1 = every step (historical cadence), K > 1
     # publishes sparsely. Inert on the sync fallback.
     parameter_sync_step: int = 1
-    # Colocate vLLM sleep, same meaning as swift v4. 0 leaves the engine resident, 1 offloads
-    # its weights and discards the KV cache, 2 discards both. Ignored when the sampler is not
-    # colocated. resource_mode=adaptive accepts 0 and 1 only; 2 would drop weights the shared
-    # sampler still needs.
+    # Colocate vLLM sleep: 0 resident, 1 offloads weights + discards KV cache, 2 discards both.
+    # Ignored when not colocated; resource_mode=adaptive accepts 0 and 1 only.
     sleep_level: int = 0
-    # Colocate only, and independent of each other. Move the trainer weights, the optimizer
-    # state, both, or neither between rollout and the update. Default False leaves them on the
-    # GPU. Trainer offload is separate from vLLM sleep. Ignored when the sampler is not
-    # colocated. resource_mode=adaptive still offloads while it borrows trainer GPUs and
-    # refuses to start when both of these are false.
+    # Colocate only, independent: offload trainer weights / optimizer state between rollout and update.
+    # Ignored when not colocated; resource_mode=adaptive refuses to start when both are false.
     offload_optimizer: bool = False
     offload_model: bool = False
 
@@ -119,8 +107,7 @@ class RolloutConfig(Config):
 
     # === Batch Control ===
     # Prompts per rollout round. None derives from the training batch so each batch fills whole
-    # optimizer updates (recipe/utils.resolve_generation_batch_size) -- never the whole dataset:
-    # that fallback made the first batch generate for hours before the first training log line.
+    # optimizer updates -- never the whole dataset.
     generation_batch_size: Optional[int] = None
 
     # === Tools & sandbox (multi-turn rollout) ===
@@ -130,12 +117,8 @@ class RolloutConfig(Config):
     # max_trajectory_tokens caps the whole trajectory (independent knobs, either may be None).
     max_turns: Optional[int] = None
     max_trajectory_tokens: Optional[int] = None
-    # Which sandbox family the pool builds. 'local' (in-process workspaces, default) and
-    # 'agentenv' (microVM, needs sandbox_template) are the legacy pair -- leaving the kind at
-    # 'local' while naming a sandbox_template still infers agentenv (back-compat). 'openenv'
-    # embeds an OpenEnv environment package in-process (needs sandbox_env_name); 'openenv_client'
-    # connects to a running OpenEnv server (needs sandbox_env_name and sandbox_api_url or
-    # OPENENV_BASE_URL). Same four names the webui resource panel exposes.
+    # Sandbox family: 'local' (default), 'agentenv' (needs sandbox_template; also inferred from it),
+    # 'openenv' (needs sandbox_env_name), 'openenv_client' (also sandbox_api_url or OPENENV_BASE_URL).
     sandbox_kind: Literal['local', 'agentenv', 'openenv', 'openenv_client'] = 'local'
     # OpenEnv environment package name for sandbox_kind='openenv'/'openenv_client'
     # (e.g. 'coding_env' for OpenEnv's code environments: pip install openenv-<name>).
@@ -152,10 +135,8 @@ class RolloutConfig(Config):
     # Ray CPU replicas the sandbox env runs on; each holds ceil(sandbox_num_envs / sandbox_num_workers)
     # sessions.
     sandbox_num_workers: int = 1
-    # Default seconds an env ``reset`` waits for a free session before raising (the batch/__call__ and
-    # stream paths). The streaming driver's admission loop overrides this per call with 0 (return a
-    # no-slot sentinel and retry the member later), so a full pool never blocks admission. None waits
-    # forever; 0 makes even the batch path non-blocking. Default 600 keeps the historical behavior.
+    # Default seconds an env ``reset`` waits for a free session; the streaming admission loop overrides
+    # with 0 per call. None waits forever; 0 makes even the batch path non-blocking.
     sandbox_session_wait: Optional[float] = 600.0
     # AgentENV control-plane base URL (sandbox_template set); None lets the SDK read E2B_API_URL.
     sandbox_api_url: Optional[str] = None
@@ -165,10 +146,8 @@ class RolloutConfig(Config):
     sandbox_command_timeout: int = 60
     # Address-space cap per call for a LocalEnv; None does not cap.
     sandbox_memory_limit_gb: Optional[float] = 2.0
-    # How a harness compaction boundary treats the segment it writes out: 'drop' (default) keeps
-    # only the final segment trainable -- one row per episode; 'collect' freezes every written-out
-    # segment into its own training row, and the episode is delivered as several rows sharing one
-    # identity and one outcome (the advantage is computed once per episode and broadcast).
+    # Compaction boundary: 'drop' (default) keeps only the final segment trainable (one row per
+    # episode); 'collect' freezes each written-out segment into its own row sharing one outcome.
     segment_policy: Literal['drop', 'collect'] = 'drop'
     # Name of a 'harness' plugin that runs an external agent program per episode (codex,
     # ms_agent, or your own via --external_plugins); None rolls out with the built-in tool loop.

@@ -1,20 +1,4 @@
-"""S8c — the plugin registry: kind declaration, singletons, external sources (L1).
-
-Two builtin kinds exist now -- ``reward`` (base RewardRule, 9 entries) and ``prm_scorer`` (base
-PRMSegmentScorer, the PRM step-segmentation plugins) -- declared when the rewards package
-imports. The registry checks shape at REGISTRATION time (a reward not subclassing RewardRule is rejected
-there, not halfway through a rollout), adopts an existing entries dict by reference, and loads
-external plugin sources from a file, a folder, or a hub id. The fixtures snapshot and restore global
-state; builtin kinds are never cleared (re-declaring them is a no-op once cached, so clearing would
-brick the process).
-
-The ``prm_scorer`` kind was briefly gone (78a1a1c55 deleted ``rewards/prm.py`` with the score
-worker it served) and is restored in a new shape: the scoring itself stays on the driver's PRM
-channel, and the plugin only decides when a step closes a segment (``prm_segment(sample, traj)``),
-selected by ``--prm_scorer`` off the RewardConfig.
-
-Maps to ut_plan S8-58/59/60.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 
 import pytest
@@ -53,8 +37,8 @@ def _write_plugin(path, name, cls):
 
 
 class TestBuiltinKinds:
-    """S8-58: the builtin kinds are declared (lazily, on the rewards package import) BEFORE any
-    external plugin can register into them -- an external source hitting an undeclared kind crashes."""
+    """The builtin kinds are declared (lazily, on the rewards package import) BEFORE any external
+    plugin can register into them -- an external source hitting an undeclared kind crashes."""
 
     def test_builtin_kinds_declared_with_expected_shape(self):
         import swift.dev.reward.rules  # noqa: F401
@@ -68,9 +52,9 @@ class TestBuiltinKinds:
 
 
 class TestRegistrySingleton:
-    """S8-59: kinds are singletons -- a second register_kind of the same name raises unless
-    exist_ok; an entries dict passed at declaration is adopted BY REFERENCE (the module that owns the
-    dict keeps writing into the live registry)."""
+    """Kinds are singletons -- a second register_kind of the same name raises unless exist_ok; an
+    entries dict passed at declaration is adopted BY REFERENCE (the owning module keeps writing into
+    the live registry)."""
 
     def test_duplicate_kind_rejected(self, clean_env):
         with pytest.raises(ValueError, match='already registered'):
@@ -134,7 +118,7 @@ class TestResolve:
 
 
 class TestLoadExternal:
-    """S8-60: external plugin sources load from a single file, a folder package (with __init__.py),
+    """External plugin sources load from a single file, a folder package (with __init__.py),
     or a hub id; the @register calls inside them run at import."""
 
     def test_single_file(self, clean_env):

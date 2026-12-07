@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Online training cadence over the existing driver and weight channel."""
-
 from __future__ import annotations
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
@@ -113,9 +111,8 @@ def fit_rollout(  # noqa: C901
     """Train delivered batches and publish by delivery count, not optimizer-step count."""
     from twinkle.perf import span as perf_span
 
-    # The driver's resume state and the pre-close snapshot live on the state. A plain StepState would
-    # take this loop without either: the resume would restart the prompt stream from the dataset head
-    # and the final save would have no driver state to persist, both without an error.
+    # A plain StepState would silently restart the prompt stream on resume and leave the final
+    # save without driver state; RolloutStepState carries both.
     assert isinstance(state, RolloutStepState), (
         f"fit_rollout needs a RolloutStepState to carry the streaming driver's state, got {type(state).__name__}"
     )

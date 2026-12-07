@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 import os
 import re
 from dataclasses import dataclass, field

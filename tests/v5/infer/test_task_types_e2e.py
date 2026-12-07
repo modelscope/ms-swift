@@ -1,21 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end task-type coverage for ``run_infer``'s forward-pass paths (real TinyModel + GPU).
-
-The fast tier drives the generative pipeline through ``sampler='no'`` (cache-only, no weights).
-This tier loads a real 4-layer ``TinyModel`` and runs the OTHER ``run_infer`` branch: the pooling /
-forward path that ``task_type in {seq_cls, embedding, reranker}`` takes through ``_run_pooling`` ->
-``_forward_via_transformers`` (a plain HF ``forward_only``). It asserts the wiring and the shape of the
-one-value-per-row output, not numeric quality -- the weights are random.
-
-These three task types are exactly the ones a regression in the inference template mode breaks: a
-train-mode ``_embedding_encode`` / ``_reranker_encode`` demands ``positive_messages`` /
-``negative_messages`` that an inference row (anchor only) does not carry, so ``_forward_via_transformers``
-must build the template in an inference mode. ``test_embedding_*`` / ``test_reranker_*`` below are the
-guard that keeps it there.
-
-All tests are ``@pytest.mark.slow`` + ``@pytest.mark.accel(1)`` (real weights + one GPU); run with
-``-m slow``. ``DistributedConfig(mode='local')`` mirrors ``feature/test_recipes.py``'s seq_cls / embedding rows.
-"""
+"""Slow GPU tier (run with ``-m slow``): pooling task types must build the template in an inference
+mode -- train-mode encoders demand positive/negative messages an inference row does not carry."""
 import json
 
 import pytest
@@ -48,9 +33,7 @@ def _run_pooling(model_dir, data_path, task_type, out_path=None, **model_kwargs)
         output_path=out_path)
 
 
-# ---------------------------------------------------------------------
 # seq_cls: one row of class logits per input, label carried through
-# ---------------------------------------------------------------------
 
 
 def test_seq_cls_forward_returns_per_class_logits(tmp_path):
@@ -70,19 +53,12 @@ def test_seq_cls_forward_returns_per_class_logits(tmp_path):
         assert row['messages'], 'messages passthrough is empty'
 
 
-# ---------------------------------------------------------------------
 # embedding: one pooled vector per input (guards the inference template mode)
-# ---------------------------------------------------------------------
 
 
 def test_embedding_forward_returns_a_plain_vector(tmp_path):
-    """embedding forwards to a pooled vector per row -- a plain list of floats, jsonl-serialisable.
-
-    Two regressions live here. (1) A train-mode template would raise IndexError on the missing
-    ``positive_messages``; the inference mode encodes the anchor only. (2) ``forward_only(task='embedding')``
-    returns the vectors under the ``'embeddings'`` (plural) key, which ``_per_row_outputs`` must recognise
-    -- otherwise the row value is the raw output dict (tensors and all) rather than a vector.
-    """
+    """embedding forwards to a plain float vector per row: the inference-mode template encodes the
+    anchor only, and the ``'embeddings'`` (plural) output key must be recognised."""
     model_dir = TinyModel.build(tmp_path / 'model')
     data = TinyData.embedding(tmp_path / 'emb.jsonl', n=3)
     out = str(tmp_path / 'emb_out.jsonl')
@@ -106,18 +82,12 @@ def test_embedding_forward_returns_a_plain_vector(tmp_path):
     assert isinstance(written[0]['response'], list) and len(written[0]['response']) == hidden
 
 
-# ---------------------------------------------------------------------
 # reranker: one sigmoid relevance in [0, 1] per input
-# ---------------------------------------------------------------------
 
 
 def test_reranker_forward_returns_bounded_relevance(tmp_path):
-    """reranker (num_labels=1 cross-encoder) forwards to one relevance, sigmoid-ed into [0, 1].
-
-    ``reranker_use_activation`` defaults True, so ``_forward_via_transformers`` maps the raw score through
-    ``_sigmoid`` -- the same [0, 1] convention the vLLM/SGLang pooling paths use. A train-mode template
-    would instead iterate the (empty) positive/negative pairs and crash, so this also guards the mode.
-    """
+    """reranker (num_labels=1 cross-encoder) forwards to one relevance sigmoid-ed into [0, 1]
+    (``reranker_use_activation`` defaults True); also guards the inference template mode."""
     model_dir = TinyModel.build(tmp_path / 'model')
     data = TinyData.embedding(tmp_path / 'rerank.jsonl', n=3)
 

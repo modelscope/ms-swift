@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Slow end-to-end HF <-> mcore weight-conversion round-trip.
-
-``test_convert.py`` pins ``run_convert``'s control flow (guards, dispatch, output_dir) with the weight
-workers stubbed; this file drives the REAL thing so the seams a stub cannot see are proven -- the ones
-that only exist when ``swift.megatron`` + mcore-bridge actually migrate tensors:
-
-* the dev ``swift export --backend megatron`` CLI is launched as a real single-rank ``torch.distributed.run``
-  subprocess (the exact launch ``examples/export/convert/mcore_convert.sh`` uses), so parsing, the Megatron
-  backend shim, ``run_convert`` and the legacy converters all run for real;
-* HF safetensors --``--to_mcore``--> mcore ``torch_dist`` --``--to_hf``--> HF safetensors on a tiny model
-  at TP=PP=1, asserting each step writes its artifact (``iter_0000001`` + ``args.json``, then
-  ``config.json`` + ``*.safetensors``);
-* the round-tripped HF model is numerically equivalent to the original -- same greedy tokens, logits
-  within the precision bar the codebase itself uses for ``--test_convert_precision`` -- so a tensor-name
-  mapping or sharding regression shows up here rather than only at megatron train time.
-
-``@pytest.mark.slow`` + ``@pytest.mark.accel(1)``; run with ``-m slow``.
-"""
 import os
 import socket
 import subprocess
@@ -36,14 +18,9 @@ def _free_port():
 
 
 def _run_export(args, log_path):
-    """Launch the dev ``swift export`` CLI as a real single-rank torchrun subprocess.
-
-    This mirrors what ``swift/cli/main.py`` does for a Megatron export (``python -m torch.distributed.run
-    --nproc_per_node=1 --module swift.dev.cli.export ...``), so the conversion runs under the same
-    distributed context the real command uses. ``CUDA_VISIBLE_DEVICES`` is inherited so the harness's
-    GPU assignment (``accel(1)``) is respected. stdout/stderr are captured to a file the assertion can
-    point at on failure.
-    """
+    """Launch swift export as a real single-rank torch.distributed.run subprocess (the same
+    launch the CLI's Megatron path uses); CUDA_VISIBLE_DEVICES is inherited so accel(1) is
+    respected, and output is captured to a log file."""
     env = dict(os.environ)
     env['USE_SWIFT_V5'] = '1'
     env['NPROC_PER_NODE'] = '1'

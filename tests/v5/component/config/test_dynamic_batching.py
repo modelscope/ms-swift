@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """GRPO dynamic batching keeps its settings in TrainConfig and refuses unconnected paths."""
 
 import pytest
@@ -43,7 +45,7 @@ def test_dynamic_batching_requires_a_token_budget(budget):
 
 @pytest.mark.parametrize("rl_type", [None, "dpo", "gkd"])
 def test_other_recipes_do_not_silently_accept_dynamic_batching(rl_type):
-    # 7ba131edd unified grpo/ppo/real onto the shared policy update path; everything else is refused.
+    # Only the shared policy update path accepts dynamic batching; everything else is refused.
     with pytest.raises(ValueError, match="requires the shared policy update path"):
         _check_dynamic_batching(
             TrainConfig(dynamic_batching=True, max_tokens_per_micro_batch=4096),
@@ -54,9 +56,8 @@ def test_other_recipes_do_not_silently_accept_dynamic_batching(rl_type):
 
 @pytest.mark.parametrize("rl_type", ["ppo", "real"])
 def test_policy_recipes_accept_dynamic_batching(rl_type):
-    # 7ba131edd: ppo joined grpo on the shared policy update path, so this gate now accepts it
-    # (it used to raise "only to the GRPO recipe"). REAL passes this gate too; its fixed-micro-batch
-    # group rule is enforced separately by _check_real_groups.
+    # ppo/real share grpo's policy update path; REAL's fixed-micro-batch group rule is enforced
+    # separately by _check_real_groups.
     _check_dynamic_batching(
         TrainConfig(dynamic_batching=True, max_tokens_per_micro_batch=4096), RLConfig(rl_type=rl_type), False
     )

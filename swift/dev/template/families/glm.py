@@ -331,9 +331,8 @@ register_template(GLM4_5TemplateMeta(LLMTemplateType.glm4_5, template_cls=GLM4_5
 
 class GLM4_7Template(GLM4_5Template):
     def _swift_encode(self, inputs: StdTemplateInputs):
-        # the jinja renders the full empty thinking block only on the turns after the last user
-        # message; earlier turns keep just the closing marker (their thinking was stripped).
-        # '<think></think>' for GLM5.1, '</think>' only everywhere for GLM4.7
+        # The jinja renders the full empty block only after the last user message; earlier
+        # turns keep just the closing marker ('<think></think>' GLM5.1, '</think>' GLM4.7).
         history_block = self.template_meta.history_thinking_prefix
         final_block = (
             history_block if self._get_enable_thinking(inputs) is False else self.template_meta.non_thinking_prefix
@@ -737,11 +736,12 @@ class GLMEdgeVTemplate(Template):
 register_template(
     ChatGLM4TemplateMeta(
         MLLMTemplateType.glm_edge_v,
-        prompt=["<|user|>\n{{QUERY}}\n"],
+        prompt=["<|user|>\n{{QUERY}}"],
         response_opener=["<|assistant|>\n"],
-        chat_sep=["\n"],
-        system_prefix=["<|system|>\n{{SYSTEM}}\n"],
-        suffix=["<|endoftext|>"],
+        # each turn opens with its own `<|user|>`, so no separator; the jinja stops after the response
+        chat_sep=[],
+        system_prefix=["<|system|>\n{{SYSTEM}}"],
+        suffix=[],
         template_cls=GLMEdgeVTemplate,
     )
 )

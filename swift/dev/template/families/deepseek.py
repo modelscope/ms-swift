@@ -201,9 +201,8 @@ class DeepseekOCR(Template):
     support_padding_free = False
 
     def init_env_args(self):
-        # Delay loading dynamic modules that require specific transformers versions
-        # These will be loaded lazily in _preprocess_image when actually needed
-        # This avoids triggering transformers version compatibility issues for vllm backend
+        # Load dynamic modules lazily in _preprocess_image to avoid transformers version
+        # compatibility issues for the vllm backend.
         super().init_env_args()
         self._BasicImageTransform = None
         self._dynamic_preprocess = None
@@ -246,9 +245,8 @@ class DeepseekOCR(Template):
         return self._dynamic_preprocess
 
     def _preprocess_image(self, images, image_token_id):  # noqa: C901
-        # Code borrowed from
-        # https://modelscope.cn/models/deepseek-ai/DeepSeek-OCR/file/view/master/modeling_deepseekocr.py?status=1
-        # https://modelscope.cn/models/deepseek-ai/DeepSeek-OCR-2/file/view/master/modeling_deepseekocr2.py?status=1
+        # Borrowed from the DeepSeek-OCR / DeepSeek-OCR-2 model repos'
+        # modeling_deepseekocr.py / modeling_deepseekocr2.py on ModelScope.
         crop_mode = self.crop_mode
         patch_size = 16
         downsample_ratio = 4
@@ -691,10 +689,8 @@ class DeepseekV4Template(DeepseekV3_1Template):
         return system
 
     def _fold_reasoning_content(self, inputs) -> None:
-        # The official V4 encoding (encoding/encoding_dsv4.py::render_message) renders a
-        # (possibly EMPTY) think block on every assistant turn whose thinking is kept, and
-        # ignores ``reasoning_content`` entirely in chat mode -- unlike V3.1, whose jinja
-        # always closes the think block right after the assistant header.
+        # Official V4 encoding renders a (possibly empty) think block on every kept assistant
+        # turn and ignores ``reasoning_content`` in chat mode.
         if not self._get_enable_thinking(inputs):
             for message in inputs.messages:
                 if message["role"] == "assistant":
@@ -747,11 +743,8 @@ register_template(
         template_cls=DeepseekV4Template,
         thinking_prefix="<think>",
         non_thinking_prefix="</think>",
-        # Official V4 encoding: the think-open marker belongs to the assistant turn itself
-        # (every kept turn renders a -- possibly empty -- think block), so the turn opener is
-        # the bare assistant header. A turn whose thinking is stripped, and every chat-mode
-        # turn, opens with the think-close marker instead (history_thinking_prefix /
-        # train_final_think_block / the chat-mode response prefix).
+        # Official V4: the think-open marker belongs to the assistant turn itself, so the
+        # opener is the bare header; stripped/chat-mode turns open with think-close instead.
         history_thinking_prefix="</think>",
         train_final_think_block="</think>",
         response_opener=["<｜Assistant｜>"],

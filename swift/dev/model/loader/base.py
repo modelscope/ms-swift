@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""What a checkpoint is, and which named sub-modules make up which trainable part of it."""
-
 from __future__ import annotations
 import importlib
 import json
@@ -52,44 +50,29 @@ class ModelArch:
     """The module-name prefixes that split a checkpoint into separately-controllable parts.
 
     Values are *module name prefixes* exactly as they appear in ``named_parameters()`` /
-    ``named_modules()`` -- not dotted templates with ``{}`` placeholders. Consumers either match with
-    ``name.startswith(prefix)`` (freeze, learning-rate grouping, quantization exclusion) or resolve
-    them with ``deep_getattr`` (gradient checkpointing, rollout weight splitting). A bare string is
-    accepted and normalised to a one-element list, because a part legitimately lives in more than one
-    place on some checkpoints (``language_model=['model.language_model', 'lm_head']``). The
-    ``Union[str, List[str]]`` annotation describes what may be *written*; reads always give a list.
-
-    All-empty is the correct value for a plain LLM: these fields describe *multimodal* partitioning,
-    and every consumer reads an empty list as "no such part, treat the whole model uniformly".
-
-    Deliberately omitted: legacy swift's ``ModelKeys`` also carried ~15 layer-path fields
-    (``module_list`` / ``attention`` / ``embedding`` / ``q_proj`` / ``qkv_proj`` / ``qa_proj`` / ...).
-    Their only real client was the llama-pro tuner's architecture matcher, which is not implemented
-    here, so they were data every new model had to fill in and nothing ever read. Whoever needs
-    per-layer access should reach for the runtime accessors (``get_decoder()``,
-    ``get_output_embeddings()``, module-type scans) rather than re-adding path strings.
+    ``named_modules()`` -- not dotted templates with ``{}`` placeholders. Consumers match with
+    ``name.startswith(prefix)`` or resolve them with ``deep_getattr``. A bare string is accepted
+    and normalised to a list on assignment; reads always give a list. All-empty is correct for a
+    plain LLM: consumers read an empty list as "no such part, treat the whole model uniformly".
+    For per-layer access use the runtime accessors (``get_decoder()``, ``get_output_embeddings()``,
+    module-type scans), not layer-path strings.
 
     Args:
         language_model: The LLM, including its output head. Drives freeze_llm, the LLM learning-rate
-            group, gradient checkpointing, rollout weight splitting, and scoping a quantizer's block
-            walk (use :attr:`decoder` for the latter -- it strips the head).
-        vision_tower: The encoder (vision, audio, ...). Drives freeze_vit / vit_lr, and is excluded
-            from quantization and from mcore conversion.
+            group, gradient checkpointing and rollout weight splitting; use :attr:`decoder` to scope
+            a quantizer's block walk (it strips the head).
+        vision_tower: The encoder (vision, audio, ...). Drives freeze_vit / vit_lr; excluded from
+            quantization and from mcore conversion.
         aligner: The connector between encoder and LLM -- projector / merger / resampler. Drives
-            freeze_aligner / aligner_lr, excluded from quantization.
+            freeze_aligner / aligner_lr; excluded from quantization.
         generator: An output generator that is not the LM head (e.g. a speech or image decoder).
             Frozen by default: it is trained by its own recipe, not by text SFT.
-        lm_head: Output projection name, needed only when it is not literally ``lm_head`` (internlm2
-            names it ``output``, chatglm ``transformer.output_layer``). Used to keep the head out of
-            ``all-linear`` LoRA targets, so a leaf name is enough.
-        moe_block: Leaf *class* name(s) of a MoE sparse/expert block (Mixtral's
-            ``MixtralSparseMoeBlock``, llama4's ``Llama4TextMoe``). Not a trainable "part" -- it exists
-            only so the DeepSpeed ZeRO-3 setup can mark that block as a leaf module (ZeRO-3 must not
-            shard inside it). Stored as a class *name* rather than legacy's imported class so it also
-            covers remote-code blocks with no static import path, and matches on class (not attribute)
-            so an interleaved dense sibling under the same attribute is not caught;
-            :func:`apply_z3_leaf_modules` resolves the name to the live class at load time. Empty for a
-            dense model.
+        lm_head: Output projection name, needed only when it is not literally ``lm_head``. A leaf
+            name is enough; used to keep the head out of ``all-linear`` LoRA targets.
+        moe_block: Leaf *class* name(s) of a MoE sparse/expert block, used only to mark the block as
+            a DeepSpeed ZeRO-3 leaf (ZeRO-3 must not shard inside it). Stored as class names so
+            remote-code blocks with no static import path work; matched on class, not attribute, so
+            a dense sibling under the same attribute is not caught. Empty for a dense model.
     """
 
     language_model: Union[str, List[str]] = field(default_factory=list)
@@ -100,9 +83,8 @@ class ModelArch:
     moe_block: Union[str, List[str]] = field(default_factory=list)
 
     def __setattr__(self, key: str, value) -> None:
-        # Normalise on every assignment, not just in __post_init__: the annotation advertises that a
-        # bare string is acceptable, so `arch.vision_tower = 'visual'` must not leave a string behind
-        # for `startswith` loops to iterate character by character.
+        # Normalise on every assignment: a bare string must not reach `startswith` loops, which
+        # would iterate it character by character.
         if key in _LIST_FIELDS:
             value = [value] if isinstance(value, str) else list(value or [])
         super().__setattr__(key, value)
@@ -116,10 +98,8 @@ class ModelArch:
     def decoder(self) -> List[str]:
         """:attr:`language_model` without its output head.
 
-        Registrations put the head inside ``language_model`` on purpose -- for freeze and LR purposes
-        it belongs to the LLM side. But callers asking "where do the decoder layers live" (quantizer
-        block scoping, mcore conversion) must not receive the head prefix, so the filtering lives here
-        instead of an ``endswith('lm_head')`` check copy-pasted into each consumer.
+        The head belongs to the LLM side for freeze/LR purposes, but decoder-layer consumers
+        (quantizer block scoping, mcore conversion) must not receive the head prefix.
         """
         head = self.lm_head_name
         return [name for name in self.language_model if not name.endswith(head)]
@@ -129,56 +109,33 @@ class ModelArch:
 class LoaderModelInfo:
     """Everything known about one concrete checkpoint directory.
 
-    This merges legacy swift's ``model_meta.ModelInfo`` (facts read out of ``config.json`` at load
-    time) and ``ModelMeta`` (facts hand-declared per model family). Keeping them apart looked principled but the
-    boundary had already leaked: ``is_multimodal`` / ``model_type`` / ``task_type`` / ``torch_dtype``
-    existed on *both*, with the declared value silently merged into the detected one, so a reader could
-    not tell which object was authoritative -- and the usage counts showed the ownership was de-facto
-    split per field anyway (``torch_dtype`` 41 reads on info vs 1 on meta; ``is_multimodal`` 2 vs 31).
-    One object, one owner per field.
-
-    Two legacy ``ModelMeta`` fields deliberately have no counterpart here:
-
-    - ``loader``: the :class:`ModelLoader` subclass *is* the per-family unit now, so a field pointing
-      at a loader class would be self-referential.
-    - ``model_groups`` (the ~1150 registered model ids): that is a *registry* concern -- it answers
-      "which family does this name belong to" before anything is downloaded. It has no meaning on an
-      object describing one already-resolved directory.
-
     Args:
-        model_type: Family id. Resolved by the registry, either from the model id or by reverse lookup
-            from ``architectures``; ``None`` when nothing matched and the checkpoint is loaded as a
-            plain LLM.
+        model_type: Family id, resolved by the registry from the model id or by reverse lookup from
+            ``architectures``; ``None`` when nothing matched and the checkpoint loads as a plain LLM.
         model_dir: Local directory holding the resolved snapshot.
-        config: The raw ``PretrainedConfig``. An escape hatch, not a substitute for the fields below --
-            reach for it only when a value genuinely has no home here.
-        architectures: ``config.architectures`` as found on disk. Note this is the *actual* value, not
-            the class-name list a family declares for reverse lookup; that list belongs to the registry.
-        torch_dtype: Resolved compute dtype -- the caller's request, else a family default, else the
+        config: The raw ``PretrainedConfig``; an escape hatch, not a substitute for the fields below.
+        architectures: ``config.architectures`` as found on disk -- the actual value, not the
+            class-name list a family declares for reverse lookup.
+        torch_dtype: Resolved compute dtype: the caller's request, else a family default, else the
             checkpoint's own dtype.
         max_model_len: Maximum position count the checkpoint declares.
         quant_method: Quantization already baked into the weights, from ``config.quantization_config``.
         quant_bits: Bit width that goes with :attr:`quant_method`.
         rope_scaling: RoPE scaling config, read out and possibly overridden by the caller.
         is_moe_model: Whether the config exposes expert counts.
-        is_multimodal: Whether non-text inputs are supported -- family declaration OR config detection.
-            Merging the two is intentional here; what was wrong before was having both under one name
-            on two objects.
+        is_multimodal: Whether non-text inputs are supported (family declaration OR config detection).
         is_reward: Whether this family is a reward model, so ``num_labels`` defaults to 1.
         task_type: Training/inference head to build, e.g. ``causal_lm`` / ``seq_cls`` / ``embedding`` /
             ``reranker``. A family may pin it; otherwise it follows from ``num_labels``.
         num_labels: Output count for classification heads.
-        problem_type: ``regression`` / ``single_label_classification`` /
-            ``multi_label_classification``. Declared explicitly here -- legacy set it as an undeclared
-            attribute, so it was invisible to ``asdict`` and to editors.
-        template: Chat template id. A family may offer several (thinking / non-thinking, vendor
-            re-releases sharing a structure); the registry picks one before this object is built.
+        problem_type: ``regression`` / ``single_label_classification`` / ``multi_label_classification``.
+        template: Chat template id; the registry picks one before this object is built.
         mcore_model_type: Key into the Megatron bridge's own registry, when a conversion exists.
         requires: Version constraints to check and warn about, e.g. ``['transformers>=4.49']``.
         additional_saved_files: Extra files to copy next to the weights on full-parameter save or
             merge-lora, for checkpoints whose code lives beside the config.
-        tags: Descriptive labels (``vision`` / ``video`` / ``audio`` / ``coding`` / ...). Documentation
-            and filtering only; no code branches on them.
+        tags: Descriptive labels (``vision`` / ``video`` / ``audio`` / ``coding`` / ...); documentation
+            and filtering only, no code branches on them.
     """
 
     # -- identity ------------------------------------------------------------------------------
@@ -211,11 +168,8 @@ class LoaderModelInfo:
 
     @property
     def model_name(self) -> str:
-        """Human-readable name for API responses, recovered from :attr:`model_dir`.
-
-        A property rather than a field set in ``__post_init__``: it is a pure function of
-        ``model_dir`` and must not be able to drift away from it.
-        """
+        """Human-readable name for API responses, derived from :attr:`model_dir` (a property so it
+        cannot drift away from the directory)."""
         model_dir = self.model_dir
         if platform.system().lower() == "windows":
             model_dir = model_dir.replace("\\", "/")
@@ -233,15 +187,12 @@ class LoaderModelInfo:
 def _basename(model_id: str) -> str:
     """The trailing path component, lower-cased -- how ids and local dirs are compared.
 
-    A hub cache buries the real name inside ``.../models--org--name/snapshots/<sha>``, so a plain
-    ``rsplit`` would return the commit sha and the id match would fall through to the
-    architecture reverse-lookup -- which is ambiguous whenever a task variant (e.g. qwen2_gte)
-    declares the same architecture. Mirror DatasetLoader.dataset_name's cache-path handling.
+    Handles hub cache layouts so a snapshot directory still matches its id instead of falling
+    through to the ambiguous architecture reverse-lookup.
     """
     model_id = model_id.rstrip('/')
-    # ModelScope lays the cache out as ``.../models/org--name/snapshots/<sha>``; HuggingFace as
-    # ``.../models--org--name/snapshots/<sha>``. Both bury the name, and the ``org--`` part is
-    # optional on either side.
+    # ModelScope caches as ``.../models/org--name/snapshots/<sha>``, HuggingFace as
+    # ``.../models--org--name/snapshots/<sha>``; the ``org--`` part is optional on either side.
     match = re.search(r'/(?:models--(?:.+?--)?|models/(?:.+?--)?)(.+?)/snapshots/', model_id)
     if match is not None:
         return match.group(1).lower()
@@ -253,8 +204,7 @@ def _basename(model_id: str) -> str:
 def _iter_ids(models: Sequence[Union[str, Tuple[str, str]]]) -> Iterator[Tuple[str, str]]:
     """Yield ``(ms_id, hf_id)`` for every entry, expanding the bare-string shorthand.
 
-    A bare string means ModelScope and HuggingFace agree on the id (720 of the 1152 legacy entries
-    do); a ``(ms_id, hf_id)`` pair is written only when they differ.
+    A bare string means both hubs agree on the id; a pair is written only when they differ.
     """
     for entry in models:
         if isinstance(entry, str):
@@ -264,11 +214,7 @@ def _iter_ids(models: Sequence[Union[str, Tuple[str, str]]]) -> Iterator[Tuple[s
 
 
 def register_model(loader_cls: Type["ModelLoader"] = None, *, exist_ok: bool = False):
-    """Register a family, keyed by its ``model_type``. Usable bare or with keywords as a decorator.
-
-    Everything is read off the class, so a family is declared in one place instead of being split
-    between a loader class and a separate ``ModelMeta`` literal that has to repeat its name.
-    """
+    """Register a family, keyed by its ``model_type``. Usable bare or with keywords as a decorator."""
 
     def _register(cls: Type["ModelLoader"]) -> Type["ModelLoader"]:
         model_type = cls.model_type
@@ -295,10 +241,9 @@ def get_model_loader(model_type: str) -> Type["ModelLoader"]:
 def match_model_type(model_id_or_path: str) -> Optional[str]:
     """Match a model id or local path against the registered checkpoint ids.
 
-    Compares the trailing path component case-insensitively, so a local directory holding a
-    downloaded snapshot matches too. This is the *primary* resolution path: it runs before anything
-    is downloaded, and unlike ``architectures`` it cannot collide -- 33 legacy HuggingFace class
-    names map to more than one family.
+    Compares the trailing path component case-insensitively so local snapshot dirs match too.
+    This is the primary resolution path: it runs before download and cannot collide the way
+    ``architectures`` can.
     """
     name = _basename(model_id_or_path)
     for model_type, cls in MODEL_MAPPING.items():
@@ -311,9 +256,8 @@ def match_model_type(model_id_or_path: str) -> Optional[str]:
 def match_model_types_by_architectures(architectures: Optional[Sequence[str]]) -> List[str]:
     """Reverse-lookup families from ``config.architectures``; the fallback when the id is unknown.
 
-    Returns *all* candidates rather than picking one, because the mapping genuinely is many-to-many
-    -- ``ChatGLMModel`` covered six legacy model_types. The caller is expected to ask the user when
-    more than one comes back.
+    Returns all candidates because the mapping is many-to-many; the caller is expected to ask
+    the user when more than one comes back.
     """
     if not architectures:
         return []
@@ -327,10 +271,8 @@ def match_model_types_by_architectures(architectures: Optional[Sequence[str]]) -
 def resolve_template(model_type: str) -> Optional[str]:
     """The template a family speaks.
 
-    A template variant (Qwen's QVQ prompt, Xiaomi's MiMo-VL format, ...) is its own thin
-    :class:`ModelLoader` subclass -- it loads identically to its parent but declares a different
-    ``template`` and its own ``models``. So the template is a plain per-family attribute; the
-    within-family ``ModelGroup`` layer that legacy needed for this is gone.
+    A template variant is its own thin :class:`ModelLoader` subclass: it loads identically to its
+    parent but declares a different ``template`` and its own ``models``.
     """
     return get_model_loader(model_type).template
 
@@ -338,11 +280,9 @@ def resolve_template(model_type: str) -> Optional[str]:
 def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Type["ModelLoader"]]:
     """The family loader class for an explicit ``model_type``, else one inferred from ``model_id``.
 
-    ``model_type`` is authoritative when given: a registered family key/alias, or an external plugin
-    source (a local file/folder or a ``hf://`` / ``ms://`` id) resolved through the registry. With no
-    explicit type the family is inferred from the checkpoint name; ``None`` comes back when nothing
-    matches, so the caller falls back to the generic transformers load path instead of guessing a
-    different family from the checkpoint name.
+    ``model_type`` is authoritative when given: a registered family key/alias or an external plugin
+    source (a local file/folder or a ``hf://`` / ``ms://`` id). Returns ``None`` when nothing matches,
+    so the caller falls back to the generic transformers load path instead of guessing a family.
     """
     from swift.dev.utils.naming import resolve_plugin_class
 
@@ -351,20 +291,23 @@ def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Typ
             return get_model_loader(model_type)
         return resolve_plugin_class(model_type, ModelLoader, MODEL_MAPPING, kind="model")
     matched = match_model_type(model_id)
+    if matched is None and os.path.isdir(model_id):
+        # A merged/exported directory is named after its adapter, not its family; its own args.json
+        # records the family it was produced from.
+        declared = _read_args_json_model_type(model_id)
+        if declared in MODEL_MAPPING:
+            matched = declared
     return get_model_loader(matched) if matched is not None else None
 
 
 def build_model_loader(model_id: str, model_type: Optional[str] = None, **kwargs) -> Optional["ModelLoader"]:
-    """Build the family loader for one checkpoint id -- the entry a twinkle server names in its
+    """Build the family loader for one checkpoint id; the entry a twinkle server names in its
     ``model_loader`` import spec (``swift.dev.model.loader:build_model_loader``).
 
-    The server is configured with plain data and has only the checkpoint id (no ``ModelConfig``), so
-    this builds a minimal ``LoaderModelInfo`` from the id. The six construction hooks take ``model_dir``
-    explicitly and never read the rest of ``LoaderModelInfo``, so the omitted fields are irrelevant on this
-    path; dev's ``_resolve_model_loader`` fills them because it also drives quantization/seq_cls-head
-    decisions the server does not make. ``model_type`` overrides family inference when given. Returns
-    ``None`` when no family matches, leaving the server on the generic AutoConfig/AutoModel path --
-    the same fallback dev uses.
+    The server has only the checkpoint id (no ``ModelConfig``), so this builds a minimal
+    ``LoaderModelInfo``; the construction hooks take ``model_dir`` explicitly and never read the
+    other fields. ``model_type`` overrides family inference when given. Returns ``None`` when no
+    family matches, leaving the server on the generic AutoConfig/AutoModel path.
     """
     loader_cls = resolve_loader_cls(model_type, model_id)
     if loader_cls is None:
@@ -374,11 +317,8 @@ def build_model_loader(model_id: str, model_type: Optional[str] = None, **kwargs
 
 
 def _read_args_json_model_type(model_dir: str) -> Optional[str]:
-    """The ``model_type`` a checkpoint's own args.json declares, if any.
-
-    A checkpoint saved by swift records the family it was trained with; trusting it beats the
-    ``architectures`` reverse lookup, whose class names genuinely cover several families.
-    """
+    """The ``model_type`` a checkpoint's own args.json declares, if any; trusting it beats the
+    ambiguous ``architectures`` reverse lookup."""
     path = os.path.join(model_dir, "args.json")
     if not os.path.exists(path):
         return None
@@ -387,12 +327,9 @@ def _read_args_json_model_type(model_dir: str) -> Optional[str]:
 
 
 def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> None:
-    """Warn (not raise) when a declared version constraint or quant backend is missing.
-
-    A missing dependency degrades one optional feature, so legacy warned and continued; the
-    eventual failure names the feature at its own use site. A quantized checkpoint adds its
-    dequantization backend to the check.
-    """
+    """Warn (not raise) when a declared version constraint or quant backend is missing; a missing
+    dependency degrades one optional feature and the eventual failure names it at its use site.
+    A quantized checkpoint adds its dequantization backend to the check."""
     from transformers.utils.versions import require_version
 
     extra_requires = {"bnb": ["bitsandbytes"], "awq": ["autoawq"], "gptq": ["auto_gptq"], "aqlm": ["aqlm"]}
@@ -407,10 +344,8 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
 
 
 def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype:
-    """The compute dtype when neither the caller nor the checkpoint chose one (legacy semantics).
-
-    bf16 on accelerators that support it, else fp16 on accelerators, fp32 on CPU.
-    """
+    """The compute dtype when neither the caller nor the checkpoint chose one: bf16 on accelerators
+    that support it, else fp16 on accelerators, fp32 on CPU."""
     from transformers.utils import is_torch_npu_available
 
     if checkpoint_dtype is not None:
@@ -429,9 +364,9 @@ def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype
 def family_task_type(loader_cls) -> Optional[str]:
     """The task shape a registry family alone pins, without reading the checkpoint.
 
-    A family's declared ``task_type`` wins; a reward family defaults to a ``seq_cls`` head (its
-    ``num_labels`` is 1 by definition); anything else depends on the checkpoint's ``num_labels``
-    and is left to the caller. Shared by ``resolve_model_info`` and the config-time validators.
+    A family's declared ``task_type`` wins; a reward family defaults to a ``seq_cls`` head
+    (``num_labels`` is 1); anything else depends on the checkpoint's ``num_labels`` and is left
+    to the caller.
     """
     pinned = getattr(loader_cls, "task_type", None)
     if pinned is not None:
@@ -478,15 +413,14 @@ def resolve_model_info(
 ) -> LoaderModelInfo:
     """Resolve one checkpoint id into a fully-populated :class:`LoaderModelInfo`.
 
-    The resolution half of legacy ``swift.model.get_model_info_meta``, on dev's own registry: the
-    family is matched from the id (else the checkpoint's args.json, else ``architectures``), the
-    config is read once, and the task shape (task_type / num_labels / problem_type) follows the
+    The family is matched from the id (else the checkpoint's args.json, else ``architectures``),
+    the config is read once, and the task shape (task_type / num_labels / problem_type) follows the
     family declaration with the caller's explicit values winning. ``download_model=False`` fetches
     only the auxiliary files (config / tokenizer / args.json), not the weights.
 
     The returned ``config`` is the raw ``AutoConfig`` read used for matching; a caller that builds a
     real model should overwrite it with the family loader's processed config (see
-    ``builders/model.py::load_model_processor``), exactly as legacy's ``ModelLoader`` did.
+    ``builders/model.py::load_model_processor``).
     """
     from swift.dev.utils import HfConfigFactory, safe_snapshot_download
 
@@ -548,9 +482,8 @@ def resolve_model_info(
     if torch_dtype is None:
         logger.info("Setting torch_dtype: %s", resolved_torch_dtype)
 
-    # The task chain mirrors legacy get_model_info_meta: a reward family defaults num_labels=1
-    # (hence seq_cls); a family-pinned task_type wins over the num_labels-derived one but never
-    # over the caller's explicit choice.
+    # A reward family defaults num_labels=1 (hence seq_cls); a family-pinned task_type wins over
+    # the num_labels-derived one but never over the caller's explicit choice.
     is_reward = bool(getattr(loader_cls, "is_reward", False))
     if task_type is None:
         if is_reward:
@@ -604,12 +537,8 @@ def resolve_model_info(
 
 
 def _import_cls(spec: str) -> type:
-    """Resolve ``'transformers:Qwen3VLForConditionalGeneration'`` lazily.
-
-    Deferred on purpose: 52% of the legacy ``get_model`` overrides existed *only* to keep a
-    ``from transformers import X`` out of module scope, because the class is absent on older
-    transformers and a top-level import would break the whole registry.
-    """
+    """Resolve ``'transformers:Qwen3VLForConditionalGeneration'`` lazily, so a class absent on older
+    transformers does not break the whole registry at import time."""
     module_name, _, attr = spec.partition(":")
     module = importlib.import_module(module_name)
     return getattr(module, attr)
@@ -622,11 +551,9 @@ def _import_candidates(specs: ClassSpec, owner: type, attr: str) -> type:
     """Resolve a declared class: one ``'module:ClassName'``, or the first of an ordered list that
     imports AND exposes the name on this process.
 
-    An ordered list is how a family declares "this class, else that one" (a newer transformers'
-    own class, else the previous one it was parsed by; an external package's class, else the
-    in-tree one) without a ``build_*`` override probing the environment itself. A candidate that
-    fails to import is a candidate fact, not a family bug; when NONE resolves the error names
-    every candidate with its reason.
+    An ordered list declares "this class, else that one" without a ``build_*`` override probing the
+    environment. A candidate that fails to import is a candidate fact, not a family bug; when none
+    resolves, the error names every candidate with its reason.
     """
     specs = specs if isinstance(specs, (tuple, list)) else (specs, )
     refused = []
@@ -639,22 +566,17 @@ def _import_candidates(specs: ClassSpec, owner: type, attr: str) -> type:
                       "process: " + "; ".join(refused))
 
 
-# Sub-modules the legacy template hooks read off the TOP-LEVEL model (Qwen-VL / GLM4V ``_post_encode``
-# take ``model.visual``, Kimi-VL ``model.vision_tower``, InternVL ``model.language_model``, ...).
-# transformers 5 moved them one level down, under ``model.model``.
-# refer: legacy ModelLoader._compat_transformers5
+# transformers 5 moved these sub-modules under ``model.model``; template hooks read them off the
+# top-level model (``model.visual``, ``model.language_model``, ...).
 _NESTED_MULTIMODAL_ATTRS = ("language_model", "vision_tower", "multi_modal_projector", "visual", "vision_model")
 
 
 def expose_nested_multimodal_attrs(model: Any) -> None:
-    """Re-expose ``model.model.<part>`` as ``model.<part>`` where only the nested one exists (legacy's
-    ``_compat_transformers5``).
+    """Re-expose ``model.model.<part>`` as ``model.<part>`` where only the nested one exists.
 
-    twinkle's training forward runs the template's ``pre_forward_hook`` on the top-level model; without
-    this, ``model.visual`` resolved only because a legacy dummy-model load (made for mRoPE position ids)
-    happened to patch the class as a side effect -- a family with no such load raised AttributeError.
-    The property goes on the class because ``nn.Module`` attribute lookup cannot be redirected per
-    instance; it only forwards, and is installed only where the class lacks the name.
+    The template's ``pre_forward_hook`` runs on the top-level model and expects these attributes
+    there. The property goes on the class because ``nn.Module`` attribute lookup cannot be
+    redirected per instance; it only forwards, and is installed only where the class lacks the name.
     """
     inner = getattr(model, "model", None)
     if inner is None:
@@ -685,61 +607,34 @@ class ModelLoader:
     template: Optional[str] = None
     requires: Sequence[str] = ()
     tags: Sequence[str] = ()
-    # Glob patterns of files to skip at download. ``None`` lets the download layer apply its default
-    # skips (``*.pth`` / ``consolidated*`` / ``onnx/*`` / ...). An empty list ``[]`` deliberately
-    # DISABLES those defaults to fetch everything -- required by families whose real weights live in
-    # otherwise-skipped files (Mistral ships ``consolidated*``; Qwen-Omni ships extra assets). A
-    # non-empty list skips exactly those globs (e.g. gpt-oss's ``metal/`` / ``original/`` dirs).
+    # Download-skip globs. ``None`` applies the download layer's default skips; ``[]`` DISABLES them
+    # (needed when real weights live in otherwise-skipped files); a list skips exactly those globs.
     ignore_patterns: Optional[List[str]] = None
     mcore_model_type: Optional[str] = None
     is_multimodal: bool = False
-    # The task a family is *inherently* built for, when that is not a user choice: a bge reranker is
-    # always a reranker, a gte checkpoint always embedding. Left ``None`` for a generic backbone
-    # (Llama/Qwen), which can serve any task -- the user's ``ModelConfig.task_type`` decides, and it
-    # overrides this pin whenever set. ``None`` resolves to ``causal_lm``.
+    # The task a family is inherently built for (a bge reranker, a gte embedding); ``None`` for a
+    # generic backbone. The user's ``ModelConfig.task_type`` overrides this pin; ``None`` -> causal_lm.
     task_type: Optional[str] = None
-    # The heads a family offers when no single one is pinned: a bare encoder backbone (BERT /
-    # ModernBERT) trains as ``seq_cls`` or ``embedding`` per the user's ``--task_type`` and can never
-    # generate, so ``family_task_type`` alone (``None`` -> ``causal_lm``) would misreport it. Read by
-    # ``family_task_types``; ``None`` (default) means the pin (or ``causal_lm``) is the whole answer.
+    # Heads offered when no single task is pinned (e.g. an encoder backbone: seq_cls/embedding, never
+    # generation). ``None`` means the pin (or ``causal_lm``) is the whole answer.
     task_types: Optional[Tuple[str, ...]] = None
-    # A reward model is a seq_cls head with ``num_labels=1``. Declared as a flag rather than pinning
-    # ``task_type='seq_cls'`` because legacy keeps the two separate: ``is_reward`` drives the
-    # num_labels=1 default and reward-specific load handling, while task resolution still lands on
-    # seq_cls. Left ``False`` for every non-reward family.
+    # A reward model is a seq_cls head with ``num_labels=1``; the flag drives that default and
+    # reward-specific load handling without pinning ``task_type``.
     is_reward: bool = False
-    # Names the external framework that constructs this family's model when it is not the plain twinkle
-    # ``TransformersModel`` path; ``None`` (default) means that path. ``'sentence_transformers'`` marks an
-    # embedding family whose checkpoint is a ``sentence-transformers`` pipeline (Transformer -> Pooling ->
-    # Normalize, legacy ``SentenceTransformer(model_dir)``): it pools per sentence, so it trains through
-    # ``SentenceTransformerModel`` rather than the HF embedding task (which re-pools per-token features).
-    # Declared per family, not inferred from the on-disk layout -- ``qwen3_emb`` ships that layout as an
-    # *export* artifact yet still trains on the HF embedding task. One open-ended name rather than an
-    # ``is_<framework>`` boolean per framework, so adding a framework is a new value here plus a branch in
-    # ``builders/model.py``'s dispatch (``_resolve_model_framework``), never a new field on this base.
+    # Framework constructing this family's model (``None`` = plain twinkle path); declared per family,
+    # not inferred from layout. ``'sentence_transformers'`` trains through SentenceTransformerModel.
     model_framework: Optional[str] = None
-    # Attention implementation / compute dtype pairs this family is known NOT to train correctly with
-    # on the transformers backend, as ``(attn_impl, torch_dtype)`` strings. Read by config validation
-    # before anything loads: a matching run is refused with the fix in the message rather than left to
-    # produce NaNs mid-training (the pair was found to, e.g. Qwen3.5's SDPA path on bf16). ``attn_impl
-    # = None`` in the pair also matches an unset ``ModelConfig.attn_impl``, whose transformers default
-    # resolves to that implementation. Megatron has its own attention stack and ignores this.
+    # ``(attn_impl, torch_dtype)`` pairs known NOT to train correctly on transformers; config validation
+    # refuses a matching run. ``attn_impl=None`` also matches an unset config value; Megatron ignores this.
     unsupported_attn_dtypes: Sequence[Tuple[Optional[str], str]] = ()
 
-    # Declared per family; resolved lazily so an absent transformers class costs nothing. Leave
-    # `config_cls` / `processor_cls` unset to fall back to Auto*; `model_cls` has no safe default.
-    # Each may be an ordered sequence of specs instead of one: the first that resolves on the
-    # process wins (see `_import_candidates`).
+    # Resolved lazily; unset config_cls/processor_cls fall back to Auto*, model_cls has no safe default.
+    # Each may be an ordered spec sequence: the first that resolves wins (see `_import_candidates`).
     config_cls: Optional[ClassSpec] = None
     processor_cls: Optional[ClassSpec] = None
     model_cls: Optional[ClassSpec] = None
-    # Set True for a remote-code checkpoint (a custom `modeling_*.py` loaded through HF's
-    # dynamic-module path). It makes `build_config` / `build_processor` / `build_model` pass
-    # `trust_remote_code=True`, so an `AutoConfig` / `AutoProcessor` / `AutoModel*` resolves the
-    # checkpoint's own classes instead of failing to find an in-tree one. In-tree families leave it
-    # False (the default) -- passing it would be harmless, but the flag also documents, per family,
-    # exactly which checkpoints ship code we execute. Injected via `setdefault` so an explicit caller
-    # kwarg always wins, and it replaces legacy's scattered `get_class_from_dynamic_module` calls.
+    # True for remote-code checkpoints (a custom ``modeling_*.py``); makes the build_* hooks pass
+    # ``trust_remote_code=True`` via ``setdefault``, so an explicit caller kwarg always wins.
     trust_remote_code: bool = False
 
     def __init__(self, model_info, **kwargs):
@@ -750,11 +645,8 @@ class ModelLoader:
 
     @property
     def model_arch(self) -> ModelArch:
-        """Architecture partition for this model family.
-
-        All-empty is the correct default: these fields describe *multimodal* partitioning, so a
-        plain LLM wants an empty :class:`ModelArch` (every consumer reads an empty part as "no such
-        part, treat the whole model uniformly"). Multimodal families override this.
+        """Architecture partition for this family; all-empty for a plain LLM (consumers read an
+        empty part as "no such part, treat the whole model uniformly"). Multimodal families override.
         """
         return ModelArch()
 
@@ -765,11 +657,8 @@ class ModelLoader:
     def _apply_trust_remote_code(self, kwargs: Dict[str, Any]) -> None:
         """Default ``trust_remote_code`` on for remote-code families, warning once per family.
 
-        "Trusting" executes the checkpoint's own Python (modeling_*.py) inside this
-        process before any validation runs -- the exact attack path the upstream
-        security advisories describe -- so the default stays loud, never silent.
-        An explicit ``trust_remote_code=False`` from the caller is preserved (the
-        load then fails loudly inside transformers instead).
+        Trusting executes the checkpoint's own Python inside this process, so the warning is never
+        silent. An explicit ``trust_remote_code=False`` from the caller is preserved.
         """
         if not self.trust_remote_code:
             return
@@ -797,7 +686,7 @@ class ModelLoader:
             if config is None:
                 config = AutoConfig.from_pretrained(model_dir, **kwargs)
         # Remote-code configs must rebuild inside the receiving ray actor, not pickle the
-        # driver-only transformers_modules class by reference (defect122).
+        # driver-only transformers_modules class by reference.
         return make_remote_code_config_picklable(config, model_dir, revision=kwargs.get('revision'))
 
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
@@ -807,8 +696,7 @@ class ModelLoader:
         elif os.path.exists(os.path.join(model_dir, "preprocessor_config.json")) or os.path.exists(
             os.path.join(model_dir, "processor_config.json")
         ):
-            # A multimodal checkpoint ships a (pre)processor config; a plain LLM ships only a
-            # tokenizer. Mirror the legacy detection so a text model does not hit AutoProcessor.
+            # A multimodal checkpoint ships a (pre)processor config; a plain LLM ships only a tokenizer.
             processor_cls = AutoProcessor
         else:
             processor_cls = AutoTokenizer
@@ -818,18 +706,11 @@ class ModelLoader:
     def resolve_model_cls(cls, config=None) -> type:
         """The transformers class this family loads with, resolved from :attr:`model_cls`.
 
-        Split out of :meth:`build_model` so a caller that needs the class itself rather than a loaded
-        checkpoint -- ``from_config`` on a config with no weights behind it, an ``isinstance`` check --
-        does not have to re-resolve the ``'module:ClassName'`` string, which is the one place the
-        lazy-import rule lives. ``config`` (optional) lets a family with TWO checkpoint layouts
-        (e.g. JEV's multimodal vs text-only Qwen3.5) resolve the layout-correct class -- the
-        weightless dummy build needs exactly that; class-level callers without a config keep the
-        declared default.
-
-        Resolution is lazy and happens on whichever process builds the model: a family whose class
-        lives in an optional package is legitimately unloadable on a driver that only needs its
-        config (the vLLM sampler reads the checkpoint itself), so there is no registry-import-time
-        check -- the build raises ``ImportError`` naming the declared candidates instead.
+        Split out of :meth:`build_model` so callers needing the class itself (weightless
+        ``from_config``, ``isinstance`` checks) share the one lazy-import rule. ``config`` lets a
+        family with two checkpoint layouts resolve the layout-correct class. Resolution is lazy and
+        happens on whichever process builds the model; failure raises ``ImportError`` naming the
+        declared candidates.
         """
         assert cls.model_cls is not None, f"{cls.__name__} must declare `model_cls`."
         return _import_candidates(cls.model_cls, cls, "model_cls")
@@ -847,21 +728,18 @@ class ModelLoader:
         revision: Optional[str] = None,
         torch_dtype: Optional[torch.dtype] = None,
         attn_implementation: Optional[str] = None,
+        rope_scaling: Optional[Any] = None,
+        max_model_len: Optional[int] = None,
     ) -> Tuple[PretrainedConfig, Any]:
         """Build the config and then the processor of ``model_dir``: the sequence every consumer replays.
 
-        The training builder (``builders/model.py``) and the transformers sampler worker (twinkle's
-        ``TransformersEngine``) both come through here, so the steps that used to live in only one
-        of them hold on both: the serialized remote-code module cache around the two ``from_pretrained``
-        calls, and the dtype / attention-implementation write into the (vision sub-)config. The
-        family's ``build_config`` / ``process_config`` / ``build_processor`` / ``process_tokenizer``
-        hooks run in that order.
+        Runs under the serialized remote-code module cache; the family's ``build_config`` /
+        ``process_config`` / ``build_processor`` / ``process_tokenizer`` hooks run in that order,
+        with the dtype / attention-implementation write into the (vision sub-)config in between.
 
-        ``trust_remote_code=None`` lets the family's own declaration decide (a remote-code family
-        turns it on with its once-per-family warning; the rest pass nothing, so transformers'
-        default applies); an explicit bool is the caller's and wins. ``torch_dtype`` /
-        ``attn_implementation`` are the caller's resolved choices -- ``None`` leaves what the
-        checkpoint declares.
+        ``trust_remote_code=None`` lets the family's declaration decide; an explicit bool wins.
+        ``torch_dtype`` / ``attn_implementation`` are the caller's resolved choices; ``None`` leaves
+        what the checkpoint declares.
         """
         from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
         from twinkle.patch import apply_context
@@ -870,6 +748,14 @@ class ModelLoader:
         with apply_context(None, TransformersDynamicModulePatch()):
             config = self.process_config(self.build_config(model_dir, revision=revision, **kwargs))
             self.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_implementation)
+            # A requested rope override must be written before the model builds so it initializes
+            # with the right position encoding; applying it here keeps the sampler config identical.
+            if rope_scaling is not None or max_model_len is not None:
+                from types import SimpleNamespace
+
+                from swift.dev.builder.model import _apply_rope_scaling
+                _apply_rope_scaling(
+                    config, SimpleNamespace(rope_scaling=rope_scaling, max_model_len=max_model_len))
             processor = self.process_tokenizer(
                 self.build_processor(model_dir, config, revision=revision, **kwargs))
         return config, processor
@@ -878,12 +764,9 @@ class ModelLoader:
     def resolve_hf_attn_impl(attn_impl: Optional[str]) -> Optional[str]:
         """Map dev's ``attn_impl`` alias to the spelling transformers' ``from_pretrained`` accepts.
 
-        ``flash_attn`` is dev's alias (and legacy v4's spelling) for transformers' ``flash_attention_2``;
-        the versioned ``flash_attention_3/4`` and the non-flash values (``eager``/``sdpa``/``flex_attention``)
-        are already valid transformers spellings and pass through unchanged. Both the config write
-        (:meth:`postprocess_load_config`) and the explicit ``attn_implementation`` load kwarg must
-        resolve it: the kwarg overrides the config inside ``from_pretrained``, so leaving it raw makes
-        transformers reject the very alias ``_SP_PADDING_FREE_ATTN_IMPLS`` documents as valid.
+        ``flash_attn`` maps to ``flash_attention_2``; other values pass through unchanged. Both the
+        config write and the explicit ``attn_implementation`` kwarg must resolve it, since the kwarg
+        overrides the config inside ``from_pretrained``.
         """
         if attn_impl in {"flash_attn", "flash_attention_2"}:
             return "flash_attention_2"
@@ -891,14 +774,20 @@ class ModelLoader:
 
     @staticmethod
     def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None) -> None:
-        """The raw-load half of legacy ``ModelLoader._postprocess_config`` that the family's
-        ``process_config`` does not cover: inference-ignore keys, the resolved dtype (vision
-        sub-configs included, so a tower built from the config picks it up), the AWQ loading compat
-        and the attention-implementation write."""
+        """Raw-load config fixups the family's ``process_config`` does not cover: inference-ignore
+        keys, the resolved dtype (vision sub-configs included), AWQ loading compat, and the
+        attention-implementation write."""
         from swift.dev.utils import HfConfigFactory
         from twinkle.patch.awq import apply_awq_compat
 
         apply_awq_compat(config)
+        ModelLoader._compat_rope_scaling(config)
+        if getattr(config, "auto_map", None):
+            ModelLoader.compat_dynamic_cache_legacy()
+            # Some 4.x remote-code configs never declare pad_token_id but their modeling reads it in
+            # __init__; 5.x raises instead of returning None. Default it to eos; native configs carry it.
+            if getattr(config, "pad_token_id", None) is None:
+                config.pad_token_id = getattr(config, "eos_token_id", None)
         if not hasattr(config, "keys_to_ignore_at_inference"):
             config.keys_to_ignore_at_inference = []
         if "past_key_values" not in config.keys_to_ignore_at_inference:
@@ -915,6 +804,36 @@ class ModelLoader:
                 HfConfigFactory.set_config_attr(config, key, use_flash_attn, include_vit=True, ensure_set=False)
 
     @staticmethod
+    def _compat_rope_scaling(config) -> None:
+        """Restore the checkpoint's RoPE-scaling intent across the transformers 4.x -> 5.x key rename.
+
+        5.x injects ``{'rope_type': 'default', ...}`` even when the checkpoint declared
+        ``rope_scaling=None``; remote code written for 4.x reads ``rope_scaling['type']`` and only
+        understands ``'linear'``/``'dynamic'``. Revert the injected default to ``None`` and alias
+        ``type`` <-> ``rope_type`` for real scaling. Only remote-code configs (``auto_map`` present)
+        are touched: native models subscript the scaling dict unconditionally and would crash on None.
+        """
+        from swift.dev.utils import HfConfigFactory
+
+        if not getattr(config, "auto_map", None):
+            return
+        rope = HfConfigFactory.get_config_attr(config, "rope_scaling")
+        if not isinstance(rope, dict):
+            return
+        rope = dict(rope)
+        rope_type = rope.get("rope_type", rope.get("type"))
+        if rope_type == "default" and "factor" not in rope:
+            theta = rope.get("rope_theta")
+            if theta is not None and HfConfigFactory.get_config_attr(config, "rope_theta") is None:
+                HfConfigFactory.set_config_attr(config, "rope_theta", theta)
+            HfConfigFactory.set_config_attr(config, "rope_scaling", None)
+            return
+        if rope_type is not None:
+            rope.setdefault("type", rope_type)
+            rope.setdefault("rope_type", rope_type)
+        HfConfigFactory.set_config_attr(config, "rope_scaling", rope)
+
+    @staticmethod
     def init_generation_config(model, model_dir: str) -> None:
         """Load ``generation_config.json`` when the model has none; fix the do_sample/temperature clash."""
         from transformers import GenerationConfig
@@ -924,8 +843,8 @@ class ModelLoader:
             model.generation_config = GenerationConfig.from_pretrained(model_dir) if os.path.isfile(path) else None
         generation_config = getattr(model, "generation_config", None)
         if generation_config is not None and hasattr(generation_config, "do_sample"):
-            # A zero temperature with do_sample=True is contradictory; align the trio the way legacy's
-            # fix_do_sample_warning did so greedy decoding does not warn on every generate call.
+            # A zero temperature with do_sample=True is contradictory; align the trio so greedy
+            # decoding does not warn on every generate call.
             if generation_config.temperature == 0:
                 generation_config.do_sample = False
             if generation_config.do_sample is False:
@@ -935,16 +854,11 @@ class ModelLoader:
 
     @staticmethod
     def compat_check_model_inputs():
-        """Let ``check_model_inputs`` accept the transformers 4.x ``@deco()`` spelling.
+        """Let ``check_model_inputs`` accept both the 4.x ``@deco()`` factory and the 5.x plain decorator.
 
-        transformers 4.57 exposed a decorator *factory*; 5.x exposes a plain decorator. Third-party
-        model code written for 4.57 therefore fails at import. Wrapping the symbol so it dispatches on
-        "was I handed the function or not" keeps both spellings working. Idempotent.
-
-        Patching ``transformers.utils.generic`` alone is sufficient: on 5.5 that is the only module
-        holding the symbol (neither the package root nor ``modeling_utils`` re-exports it), and it
-        must run before the third-party package is imported, so its
-        ``from ... import check_model_inputs`` binds the wrapper.
+        Idempotent. Patching ``transformers.utils.generic`` is sufficient (the only module holding
+        the symbol on 5.5) and must run before third-party code binds the name via
+        ``from ... import check_model_inputs``.
         """
         import transformers.utils.generic as generic
 
@@ -960,12 +874,77 @@ class ModelLoader:
         check_model_inputs._swift_compat = True
         generic.check_model_inputs = check_model_inputs
 
+    @staticmethod
+    def compat_dynamic_cache_legacy() -> None:
+        """Restore the legacy ``DynamicCache`` tuple API for transformers 4.x remote-code models.
+
+        5.x removed ``from_legacy_cache`` / ``to_legacy_cache``, which 4.x remote-code modeling calls
+        on the forward path. Re-add them via the surviving ``update(key, value, layer_idx)`` API and
+        the 5.x ``layers[*].keys/values`` storage. ``from_legacy_cache(None)`` returns an empty cache
+        (not None) so ``to_legacy_cache()`` always has a Cache to call. Idempotent; native 5.x models
+        never call either method.
+        """
+        from transformers.cache_utils import DynamicCache
+
+        if not hasattr(DynamicCache, "from_legacy_cache"):
+
+            @classmethod
+            def from_legacy_cache(cls, past_key_values):
+                cache = cls()
+                if past_key_values is None:
+                    return cache
+                for layer_idx, layer in enumerate(past_key_values):
+                    cache.update(layer[0], layer[1], layer_idx)
+                return cache
+
+            DynamicCache.from_legacy_cache = from_legacy_cache
+
+        if not hasattr(DynamicCache, "to_legacy_cache"):
+
+            def to_legacy_cache(self):
+                legacy = tuple((layer.keys, layer.values) for layer in self.layers if layer.is_initialized)
+                return legacy or None
+
+            DynamicCache.to_legacy_cache = to_legacy_cache
+
+        if not hasattr(DynamicCache, "get_usable_length"):
+
+            def get_usable_length(self, new_seq_length, layer_idx=0):
+                return self.get_seq_length(layer_idx)
+
+            DynamicCache.get_usable_length = get_usable_length
+
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
         from twinkle.patch.awq import apply_awq_compat
 
+        from swift.dev.builder.model import _patch_tp_plan
+
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
-        model = self.resolve_model_cls().from_pretrained(model_dir, config=config, **kwargs)
+        import transformers
+        from packaging.version import Version
+        if Version(transformers.__version__) >= Version('5.25'):
+            try:
+                from modelscope_hub.kernels import patch_kernels_hub
+                patch_kernels_hub()
+                import kernels._internals.hf_hub as kernels_hf_hub
+                if not kernels_hf_hub._get_hf_api.__module__.startswith('modelscope_hub'):
+                    kwargs['use_kernels'] = False
+            except (ImportError, AttributeError):
+                kwargs['use_kernels'] = False
+        # Map the sampler engine's raw experts_impl to from_pretrained's experts_implementation; the
+        # training builder pre-maps it, so its experts_implementation kwarg passes through untouched.
+        experts_impl = kwargs.pop("experts_impl", None)
+        if experts_impl is not None:
+            from swift.dev.builder.model import _forward_experts_impl
+            _forward_experts_impl(kwargs, experts_impl)
+        model_cls = self.resolve_model_cls()
+        # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
+        # multi-device torchrun; guard + context here so builder and sampler load identically.
+        if hasattr(model_cls, "_tp_plan"):
+            model_cls._tp_plan = model_cls._tp_plan or {}
+        with _patch_tp_plan():
+            model = model_cls.from_pretrained(model_dir, config=config, **kwargs)
         if self.is_multimodal:
             expose_nested_multimodal_attrs(model)
         return model
@@ -997,12 +976,79 @@ class ModelLoader:
     def process_model(self, model):
         return model
 
+    @staticmethod
+    def finalize_load(model, processor, info, model_dir, *, new_special_tokens=None, pad_token_id=None):
+        """Post-build steps shared by the training builder and the transformers sampler engine.
+
+        Grow the encoding tokenizer with new special tokens, normalize pad/eos, attach
+        ``model_info`` / ``model_meta`` / ``model_dir`` to processor and model, initialize
+        ``generation_config`` and write ``pad_token_id``. ``model=None`` finalizes the processor
+        alone. ``new_special_tokens=None`` resolves them from the checkpoint ``args.json``; a list,
+        even empty, is the caller's own. Returns the resolved pad id.
+        """
+        from types import SimpleNamespace
+
+        from swift.dev.builder.model import _add_special_tokens_or_refuse, _normalize_pad_eos
+        from swift.dev.template.processor import unwrap_tokenizer
+        from swift.dev.utils import HfConfigFactory
+
+        if new_special_tokens is None:
+            new_special_tokens = ModelLoader._checkpoint_new_special_tokens(model_dir)
+        if pad_token_id is None:
+            pad_token_id = _normalize_pad_eos(processor)
+        if new_special_tokens:
+            num_new = _add_special_tokens_or_refuse(unwrap_tokenizer(processor), new_special_tokens)
+            if num_new:
+                logger.info("Added %s new special tokens to the encoding processor.", num_new)
+        processor.model_info = info
+        candidate_templates = [template for template in (info.template,) if template] or ["dummy"]
+        processor.model_meta = SimpleNamespace(
+            template=info.template or "dummy",
+            candidate_templates=candidate_templates,
+            model_type=info.model_type,
+            is_multimodal=info.is_multimodal,
+            tags=info.tags,
+        )
+        if model is not None:
+            model.model_info = info
+            model.model_meta = info
+            model.model_dir = model_dir
+            ModelLoader.init_generation_config(model, model_dir)
+            HfConfigFactory.set_config_attr(model.config, "pad_token_id", pad_token_id)
+        return pad_token_id
+
+    @staticmethod
+    def checkpoint_load_args(model_dir) -> Dict[str, Any]:
+        """The load-affecting keys a checkpoint persisted in its flat ``args.json``, so a sampler
+        engine without ModelConfig reaches ``prepare`` / ``finalize_load`` with training-side values.
+        Reading the checkpoint format stays here (swift business), never in twinkle's engine."""
+        path = os.path.join(model_dir, "args.json")
+        if not os.path.isfile(path):
+            return {}
+        with open(path, encoding="utf-8") as file:
+            args = json.load(file)
+        return {key: args[key] for key in ("new_special_tokens", "rope_scaling", "max_model_len", "experts_impl")
+                if key in args}
+
+    @staticmethod
+    def _checkpoint_new_special_tokens(model_dir) -> List[str]:
+        """The training new special tokens from a checkpoint's ``args.json``; ``.txt`` entries expand."""
+        tokens: List[str] = []
+        for token in ModelLoader.checkpoint_load_args(model_dir).get("new_special_tokens") or []:
+            if token.endswith(".txt") and os.path.isfile(token):
+                with open(token, encoding="utf-8") as file:
+                    tokens.extend(file.read().split())
+            else:
+                tokens.append(token)
+        return tokens
+
     def prepare_model_for_training(self, model, strategy) -> None:
         """Finalize family-local placement after tuning and before distributed wrapping."""
 
     def build_multimodal_graph_adapter(self, processor, config):
-        media_tags = {"image" if tag == "vision" else tag for tag in self.tags if tag in {"vision", "image", "audio"}}
-        if not self.is_multimodal or not media_tags or "audio" in media_tags or not self.model_arch.aligner:
+        # The adapter only injects image dummies, so the gate is structural: the family declares an aligner
+        # and the processor can actually hand over images. Tags stay documentation-only.
+        if not self.is_multimodal or not self.model_arch.aligner:
             return None
         image_token_id = getattr(config, "image_token_id", None) or getattr(processor, "image_token_id", None)
         if image_token_id is None or getattr(processor, "image_processor", None) is None:
@@ -1022,14 +1068,10 @@ class ModelLoader:
     def delegate_to_submodel(model, submodel_name: str, func_list: Optional[List[str]] = None) -> None:
         """Proxy a wrapper model's top-level methods to its inner LLM sub-module.
 
-        Many MLLM checkpoints are a thin wrapper whose real language model hangs off an attribute
-        (``model.llm`` for Ovis, ``model.language_model`` elsewhere): the wrapper itself has no usable
-        ``forward`` / ``generate`` / ``get_input_embeddings``, so those calls must be forwarded to the
-        sub-module. This is the faithful half of legacy ``use_submodel_func``; the device-shuffling
-        half (moving ``res.logits`` / ``loss`` back onto the input device, and the ``fix device_map``
-        branch) is dropped -- it patched HF ``device_map`` sharding, which dev does not use (twinkle
-        owns placement). Called from a subclass ``process_model``; ``func_list`` defaults to the
-        legacy set.
+        Thin MLLM wrappers have no usable ``forward`` / ``generate`` / ``get_input_embeddings``;
+        those calls must forward to the sub-module (``model.llm``, ``model.language_model``, ...).
+        Called from a subclass ``process_model``; ``func_list`` defaults to generate /
+        get_input_embeddings / gradient_checkpointing_enable / forward.
         """
         from functools import wraps
         from types import MethodType
@@ -1054,25 +1096,15 @@ class ModelLoader:
     def apply_z3_leaf_modules(model, moe_block: List[str]) -> None:
         """Mark a MoE sparse/expert block as a DeepSpeed ZeRO-3 leaf module.
 
-        ZeRO-3 partitions parameters across ranks and re-gathers them per submodule forward; for a
-        MoE block only a token-dependent subset of experts runs, so ZeRO-3 must treat the whole block
-        as one leaf (gather all experts up front) or it deadlocks on the experts that stay dark.
-        ``moe_block`` holds the block's *leaf class name(s)* (Mixtral ``MixtralSparseMoeBlock``); we
-        match them against the live modules' ``type(...).__name__`` rather than importing, so a
-        remote-code block with no static import path works too (legacy needed
-        ``get_class_from_dynamic_module`` per such model). Matching on the class name -- not the
-        attribute name -- is also what lets llama4 work: it names both its sparse ``Llama4TextMoe``
-        and its dense ``Llama4TextMLP`` ``self.feed_forward``, so an attribute-name match would
-        wrongly mark the dense MLP as a leaf.
+        ZeRO-3 re-gathers parameters per submodule forward; only a token-dependent subset of experts
+        runs, so the whole block must be one leaf or ZeRO-3 deadlocks on the experts that stay dark.
+        ``moe_block`` holds leaf *class names*, matched against ``type(module).__name__`` -- this works
+        for remote-code blocks with no static import path, and does not catch a dense sibling sharing
+        the same attribute name.
 
-        Call this from the DeepSpeed ZeRO-3 *strategy setup* -- only when ZeRO-3 is active, and before
-        ``deepspeed.initialize`` partitions the parameters. The "is this ZeRO-3" decision is the
-        strategy's (it reads the planned ``DistributedConfig.deepspeed``); it is deliberately NOT
-        taken from transformers' ``is_deepspeed_zero3_enabled()``, which only reports True after HF
-        ``TrainingArguments`` has instantiated transformers' ``HfDeepSpeedConfig``. dev drives
-        DeepSpeed through twinkle/accelerate with no HF Trainer, so that global stays unset and the
-        probe would silently return False -- skipping the leaf setting and re-introducing the very
-        deadlock this prevents.
+        Call from the ZeRO-3 strategy setup, before ``deepspeed.initialize`` partitions parameters.
+        Do NOT gate on transformers' ``is_deepspeed_zero3_enabled()``: without an HF Trainer that
+        global stays False and the leaf setting would be silently skipped.
         """
         if not moe_block:
             return

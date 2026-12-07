@@ -1,27 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Preprocessor base for the `decision` task_type (typed-decision System-1 scoring models).
-
-A typed-decision record carries a `state` plus one or more questions; each question has a
-`kind in {noul, choice, score}` and its own option set. `ScoringPreprocessor` normalizes a raw
-dataset row into swift's `messages` plus the decision fields, which reach the Template through
-`StdTemplateInputs.extra_kwargs` (non-standard keys are auto-collected by `from_dict`, so no schema
-change is needed). The model template `_encode` renders the actual prompt from these fields and
-records the per-question token spans; `target_probs` becomes the training labels.
-
-Output row contract (see also `swift/model/decision_head.py`):
-    messages:     [{'role': 'user', 'content': state}]  a valid message list (from_dict requires one);
-                  the template re-renders the full decision layout from the fields below.
-    questions:    List[str]           per-question text
-    kinds:        List[str]           per-question 'noul' | 'choice' | 'score'
-    options:      List[List[str]]     per-question option texts (noul -> ['false','true'], score -> ['0'..'5'];
-                                      Kev alone renders noul as ['no','yes'], the texts its released
-                                      checkpoints were trained with)
-    target_probs: List[List[float]]   per-question gold distribution over its OWN options (training only)
-
-Subclasses override `parse_record` to turn a model-specific raw row into `(state, questions)`,
-where each question is a dict `{'kind', 'question', 'options', 'gold'}` and `gold` is either an
-option index (int) or a full distribution (sequence of floats, for distillation targets).
-"""
+"""Decision-task preprocessors: subclasses override `parse_record` to yield `(state, questions)`
+(`{'kind','question','options','gold'}`); rows carry `messages` plus `questions`/`kinds`/`options`/
+`target_probs` (a per-question gold distribution over its OWN options)."""
 
 import random as _random
 import re
@@ -71,11 +51,9 @@ def _subsample_options(
 ) -> Tuple[Dict[str, Any], Any]:
     """Subsample choice options to ``max_options``, always keeping the highest-probability option.
 
-    Only applies to ``choice`` questions whose options exceed ``max_options``. For an int gold
-    (one-hot), the gold index is always kept and ``max_options - 1`` distractors are sampled.
-    For a distribution gold (soft labels), the argmax option is always kept and the distribution
-    is truncated and renormalized over the kept options. ``noul`` / ``score`` questions have
-    fixed option sets and are never subsampled.
+    Int gold (one-hot): keep the gold index plus ``max_options - 1`` sampled distractors.
+    Distribution gold: keep the argmax and renormalize over the kept options. ``noul`` / ``score``
+    have fixed option sets and are never subsampled.
     """
     options = question.get("options")
     if not options or len(options) <= max_options:
@@ -83,9 +61,8 @@ def _subsample_options(
     kind = question.get("kind")
     if kind in ("noul", "score"):
         return question, gold
-    # OmniJev keeps its answer keys out-of-band (``column_keys``, one entry MORE than ``options``
-    # for an abstain choice question) and gold indexes those, so subsampling ``options`` would
-    # re-index the label against a key set that no longer matches the rendered options.
+    # OmniJev keeps answer keys out-of-band (``column_keys``); gold indexes those, so subsampling
+    # ``options`` would re-index the label against a mismatched key set.
     if "column_keys" in question:
         return question, gold
 
@@ -160,9 +137,8 @@ def augment_decision_row(  # noqa: C901
         if rng.random() < config.state_as_text:
             state = _state_to_text(state)
 
-    # shuffle_fields: randomize field order in dict state AND question order. The state-side
-    # shuffle makes the model robust to permutation of schema fields ; the question-side shuffle
-    # only matters for multi-question records
+    # shuffle_fields: randomize field order in dict state AND question order; the question-side
+    # shuffle only matters for multi-question records.
     if config.shuffle_fields:
         if not state_field_order_fixed and isinstance(state, dict) and len(state) > 1:
             keys = list(state.keys())
@@ -192,9 +168,8 @@ class ScoringPreprocessor(Preprocessor):
     # concrete subclass sets it (the base class is abstract).
     MODEL_NAME: Optional[str] = None
 
-    # Whether the row's state rendering FIXES a dict state's field order (key-sorted JSON). When
-    # True, ``shuffle_fields`` skips the state side: the encoding would throw the shuffled order
-    # away, so shuffling there is dead work.
+    # Whether the row's state rendering FIXES a dict state's field order (key-sorted JSON); when
+    # True, ``shuffle_fields`` skips the state side (the encoding would discard the shuffle).
     state_field_order_fixed = False
 
     NOUL_OPTIONS = ["false", "true"]
@@ -232,9 +207,7 @@ class ScoringPreprocessor(Preprocessor):
         if self.augment_config is None:
             return state, questions
         # Per-row RNG seeded from (run seed, content fingerprint): identical records are augmented
-        # identically across shards, dataloader workers and resume runs, and independently of
-        # processing order. The fingerprint replaces a shared sequential RNG whose draws depended
-        # on which rows happened to be visited first.
+        # identically across shards, workers and resumes, independent of processing order.
         row_rng = _random.Random(f"{self._augment_seed}:{_augment_row_key(state, questions)}")
         return augment_decision_row(
             state, questions, self.augment_config, row_rng, state_field_order_fixed=self.state_field_order_fixed
@@ -359,8 +332,7 @@ class ScoringPreprocessor(Preprocessor):
     @staticmethod
     def _first(source: Dict[str, Any], keys: Sequence[str], default: Any = None) -> Any:
         """Return the first non-None value among `keys` (a permissive column lookup shared by the
-        model subclasses, whose datasets use differing column names).
-        """
+        model subclasses)."""
         for key in keys:
             value = source.get(key)
             if value is not None:
@@ -415,11 +387,9 @@ class JevPreprocessor(ScoringPreprocessor):
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
         """Resolve the option lines the way the JEV readout consumes them.
 
-        The head reads the first ``n_options`` verbalizer slots of the question's kind, so the option
-        list must keep the record's arity for the target distribution to line up with the slots:
-        ``noul`` always maps onto the two ``['false', 'true']`` tokens; ``score`` keeps the record's
-        ordered level descriptions (the published Open-Jev corpus carries 3 to 6) and only defaults
-        to ``['0'..'5']`` when the record carries none; ``choice`` consumes the caller options.
+        The head reads the first ``n_options`` verbalizer slots of the question's kind: ``noul``
+        maps onto ``['false', 'true']``; ``score`` keeps the record's ordered level descriptions
+        (default ``['0'..'5']`` only when none); ``choice`` consumes the caller options.
         """
         kind = question["kind"]
         options = question.get("options")
@@ -615,9 +585,8 @@ class Thx02Preprocessor(ClefPreprocessor):
 
     @staticmethod
     def _encode_json(value: Any) -> str:
-        # Default separators and INSERTION ORDER (no sort_keys): the template decodes criteria in
-        # this order and zips them with the answer codes, which thx02_option_ids also takes in
-        # insertion order -- sorting here would desynchronise codes from options.
+        # Default separators and INSERTION ORDER (no sort_keys): the template zips criteria with
+        # answer codes in this order -- sorting here would desynchronise codes from options.
         return json.dumps(value, ensure_ascii=False)
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -931,10 +900,8 @@ class KevPreprocessor(ScoringPreprocessor):
 
     fan_out = True
 
-    # Kev's reference encode (and SGLang's kev route) render a noul question's two
-    # options as 'no' then 'yes' -- the texts the released checkpoints were trained
-    # with. The base class's 'false'/'true' canonical set stays for the other
-    # families, whose checkpoints were trained with those spellings.
+    # Kev renders a noul question's options as 'no' then 'yes' (the texts its released checkpoints
+    # were trained with); the base 'false'/'true' set stays for the other families.
     NOUL_OPTIONS = ["no", "yes"]
 
     _NOUL_GOLD_ALIASES = {"y": 1, "true": 1, "n": 0, "false": 0}

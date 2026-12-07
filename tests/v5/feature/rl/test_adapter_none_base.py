@@ -1,24 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ② — adapter=None routes to the BASE model (twinkle 45cefb4e, runs/H07,
-h07_adapter_none_base{,_sampler}).
-
-Contract: a sampler request with NO adapter must sample the base weights even when a peft
-adapter is loaded (``adapter_uri=None`` alone means "keep the current adapter" for in-place
-generation, so the facade passes ``use_base_model=adapter_uri is None``). An illegal adapter
-request (uri set, nothing loaded) must raise loudly.
-
-Oracle (independent): a plain ``AutoModelForCausalLM`` from the same tiny dir (NO peft) greedy
-decodes the prompt; the base-path tokens must equal it exactly. The adapter carries a REAL
-non-zero lora_B (peft-injected, scaled so greedy diverges), so adapter-path tokens must DIFFER
-from the base oracle -- proving the switch actually changes the weights used.
-
-Reverse (single point, in-process): monkeypatch ``TransformersEngine._base_model_context`` to
-always return ``contextlib.nullcontext()`` (the pre-fix behavior: no adapter disable). The
-"base" request then rides the adapter and diverges from the independent base oracle -> red.
-
-Placement: tests/v5/feature/rl/test_adapter_none_base.py (uses ``tiny_qwen2_5``).
-Markers: slow + accel(1). Estimated runtime: ~60-90 s.
-"""
+"""adapter=None must sample the BASE weights even with a loaded adapter: ``adapter_uri=None`` alone
+means "keep the current adapter", so callers pass ``use_base_model=True``; an adapter request with
+nothing loaded must raise loudly."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -109,8 +92,8 @@ def test_adapter_none_samples_base_and_illegal_adapter_raises(tiny_qwen2_5, tmp_
 
 
 def test_reverse_base_context_disabled_rides_adapter(tiny_qwen2_5, tmp_path, monkeypatch):
-    """Single-point reverse: pre-fix ``_base_model_context`` (no disable) must be DETECTED --
-    the 'base' request diverges from the independent base oracle. Red without the fix."""
+    """Reverse control: a no-op ``_base_model_context`` must divert the 'base' request onto the
+    adapter, diverging from the independent base oracle."""
     import asyncio
     import contextlib
 

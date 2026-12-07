@@ -1,27 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ③ — a seeded streaming generation leaves the caller's training RNG untouched
-(twinkle 45cefb4e, runs/H07/g47e_stream_seed_restore, G47-e).
-
-Contract: ``SamplingParams.seed`` reseeds torch for the generate call only (process-global
-``torch.manual_seed`` inside ``to_transformers``). ``generate_stream`` snapshots CPU + CUDA
-RNG before building the gen kwargs and restores both in the finally AFTER the worker join,
-so a seeded stream stays reproducible without clobbering the training process's randomness
-(dropout / data order share this process).
-
-Oracle (independent): the RNG state bytes themselves -- ``torch.get_rng_state()`` /
-``torch.cuda.get_rng_state_all()`` captured before the stream must be byte-identical after
-it, while two seeded streams still produce identical text (the seed DID reach the sampler).
-A control draw of ``torch.rand`` after the stream must equal the pre-computed next draw from
-the untouched state.
-
-Reverse (single point, in-process): monkeypatch ``torch.set_rng_state`` and
-``torch.cuda.set_rng_state_all`` to no-ops for the duration of the stream call -- this
-disables exactly the fix's restore seam. The post-stream state then differs (the reseed
-leaks) -> red.
-
-Placement: tests/v5/feature/rl/test_stream_seed_restore.py (uses ``tiny_qwen2_5``).
-Markers: slow + accel(1). Estimated runtime: ~45-75 s.
-"""
+"""A seeded streaming generation must restore the caller's CPU + CUDA RNG after the worker join,
+staying reproducible without clobbering the training process's randomness."""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -104,8 +83,8 @@ def test_seeded_stream_restores_cpu_and_cuda_rng(tiny_qwen2_5):
 
 
 def test_reverse_restore_disabled_leaks_the_reseed(tiny_qwen2_5, monkeypatch):
-    """Single-point reverse: no-op the restore calls (the fix's seam). The seeded stream's
-    ``manual_seed(42)`` then leaks into the caller's RNG -> the state contract goes red."""
+    """Reverse control: no-op the RNG restore calls; the seeded stream's ``manual_seed(42)`` then
+    leaks into the caller's RNG and the state contract goes red."""
     import asyncio
 
     import torch

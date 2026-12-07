@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The reranker losses behind ``--loss_type pointwise_reranker|listwise_reranker``.
-
-``PointwiseRerankerLoss`` is a plain BCE over the squeezed score, asserted against the same
-``binary_cross_entropy_with_logits`` the implementation uses. ``ListwiseRerankerLoss`` recovers query
-groups from the label vector (a 1 starts a group) and treats ranking as picking the positive out of
-the group -- so the group boundaries, the minimum-size skip rule, and the temperature all change what
-the denominator is, and each is pinned.
-"""
 import types
 
 import pytest
@@ -59,12 +51,8 @@ def test_a_group_smaller_than_the_minimum_is_skipped_not_scored(monkeypatch):
 
 
 def test_labels_without_a_positive_score_zero():
-    """The zero is built with requires_grad=True on purpose: the Trainer calls backward() on it.
-
-    ``logits[:0].sum()`` is a graph-connected zero only when the logits themselves carry a graph, so
-    the fixture marks them as a real model output does -- the previous plain-tensor fixture made the
-    assertion about the implementation's idiom unanswerable.
-    """
+    """The zero must stay graph-connected (requires_grad=True): the Trainer calls backward()
+    on it, so the fixture logits carry a graph as a real model output does."""
     outputs = types.SimpleNamespace(
         logits=torch.tensor([[3.], [2.], [1.]], dtype=torch.float, requires_grad=True))
     loss = _loss(ListwiseRerankerLoss)(outputs, torch.tensor([0, 0, 0]))

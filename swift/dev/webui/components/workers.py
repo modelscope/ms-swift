@@ -1,12 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The worker-side bodies of the session-side stages that touch the batch.
+"""Worker-side bodies of the session-side stages that touch the batch.
 
-A ``StageComponent`` runs in the session process; when its body has to read the batch (tokenise
-rows, reduce logps) that body lives HERE as a twinkle remote class, built with ``remote_group``:
-the numeric group under ray (the batch and the forward handles are resolved on that worker -- the
-session only passes handles on), or no group in a served-model session (the body runs in-process:
-that session may carry data, the ray driver may not). The bodies raise ``ValueError`` -- a plain,
-picklable type that survives the trip back to whichever consumer collects the result.
+Built with ``remote_group``: the numeric group under ray (the session only passes handles),
+in-process in a served-model session. Bodies raise ``ValueError`` -- a plain picklable type
+that survives the trip back to whichever consumer collects the result.
 """
 from __future__ import annotations
 

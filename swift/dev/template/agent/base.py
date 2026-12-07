@@ -1,11 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""
-Agent template module for handling tool calling and function execution.
-
-This module provides base classes and utilities for creating agent templates
-that support tool calling in conversational AI systems. It includes support
-for various agent formats like ReAct, function calling, and parallel execution.
-"""
 
 import ast
 from abc import ABC, abstractmethod
@@ -35,12 +28,7 @@ class ToolDesc:
 
 
 class ReactCompatMixin:
-    """
-    Mixin class providing ReAct-style agent compatibility.
-
-    This mixin handles parsing and formatting of tool calls in the ReAct format,
-    where actions and inputs are marked with specific keywords in the text.
-    """
+    """Mixin providing ReAct-style tool-call parsing/formatting via keyword markers."""
 
     keyword = AgentKeyword()
 
@@ -71,16 +59,10 @@ class ReactCompatMixin:
         return functions
 
     def get_toolcall(self, response: str, tools: Optional[List[Any]] = None) -> List[Function]:
-        """
-        Extract tool calls from an agent response.
+        """Extract tool calls from an agent response.
 
-        Args:
-            response: The agent's response text.
-            tools: The request's tool definitions, for formats whose wire text omits a parameter's
-                type. Only read by families that set ``supports_tool_schema``.
-
-        Returns:
-            List of Function objects representing tool calls.
+        ``tools`` carries the request's tool definitions for formats whose wire text omits a
+        parameter's type; only read by families that set ``supports_tool_schema``.
         """
         functions = self._split_action_action_input(response, self.keyword)
         if len(functions) == 0 and self.keyword != ReactCompatMixin.keyword:
@@ -121,16 +103,7 @@ class ReactCompatMixin:
         assistant_content: str,
         tool_messages,
     ) -> Tuple[str, "Prompt"]:
-        """
-        Format tool execution results into the conversation.
-
-        Args:
-            assistant_content: The assistant's message containing tool calls.
-            tool_messages: List of tool execution result messages.
-
-        Returns:
-            Tuple of (formatted assistant content, formatted tool responses).
-        """
+        """Format tool execution results: (assistant content, formatted tool responses)."""
         assert len(tool_messages) > 0
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
@@ -156,9 +129,8 @@ class ReactCompatMixin:
     def _raw_tool_call(content) -> Dict[str, Any]:
         """``{'name', 'arguments'}`` of one payload with the arguments form preserved (no JSON parse).
 
-        ``_parse_tool_call`` parses a str arguments into the dict the parameter-tag renderers
-        iterate; this variant keeps a str str for renderers that reproduce the model jinja's
-        ``tojson`` output (an OpenAI str-arguments call renders as an escaped JSON string).
+        Unlike ``_parse_tool_call``, a str arguments stays str for renderers reproducing the model
+        jinja's ``tojson`` output (an OpenAI str-arguments call renders as an escaped JSON string).
         """
         obj = BaseAgentTemplate._parse_json(content)
         name = obj["name"]
@@ -175,16 +147,7 @@ class ReactCompatMixin:
         return {"name": raw["name"], "arguments": arguments}
 
     def _format_tool_calls(self, tool_call_messages) -> str:
-        """
-        Format tool call messages into ReAct format.
-
-        Args:
-            tool_call_messages: List of messages containing tool call information.
-
-        Returns:
-            Formatted string with Action, Action Input, and Observation markers.
-        """
-        # -> assistant_content
+        """Format tool call messages as Action / Action Input / Observation assistant content."""
         tool_calls = []
         for message in tool_call_messages:
             tool_call = self._parse_tool_call(message["content"])
@@ -196,16 +159,10 @@ class ReactCompatMixin:
 
 
 class BaseAgentTemplate(ReactCompatMixin, ABC):
-    """
-    Abstract base class for agent templates.
+    """Abstract base for agent templates: tool parsing/formatting across wire formats.
 
-    This class provides common functionality for parsing and formatting tools,
-    as well as handling tool calls in different formats. Subclasses must
-    implement the following methods to define their specific behavior:
-    - `_format_tools`: Format tool definitions for the prompt
-    - `_format_tool_calls`: Format tool call messages
-    - `_format_tool_responses`: Format tool execution results
-    - `get_toolcall`: Extract tool calls from agent responses
+    Subclasses implement ``_format_tools`` / ``_format_tool_calls`` / ``_format_tool_responses`` /
+    ``get_toolcall`` for their specific format.
     """
 
     #: Whether the merged turn must write the ReAct observation marker itself.
@@ -258,17 +215,9 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         return self._append_user_turns(tool_content, user_messages)
 
     def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
-        """Hook to prepend a separator before tool_call content based on the preceding message.
+        """Hook to prepend a separator before tool_call content, matching the subclass's jinja logic.
 
-        Subclasses can override this to match their jinja template's separator logic
-        (e.g., Qwen3.5/3.6 inserts '\n\n' when assistant has effective content before tool_calls).
-
-        Args:
-            tool_content: The formatted tool_call string from _format_tool_calls.
-            pre_message: The message immediately before the tool_call block, or None.
-
-        Returns:
-            tool_content with any necessary prefix prepended.
+        ``pre_message`` is the message immediately before the tool_call block, or None.
         """
         return tool_content
 
@@ -369,15 +318,7 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
 
     @staticmethod
     def _parse_json(json_str: str) -> Optional[Any]:
-        """
-        Parse a JSON string with fallback to ast.literal_eval.
-
-        Args:
-            json_str: String to parse, or already parsed object.
-
-        Returns:
-            Parsed object, or None if parsing fails.
-        """
+        """Parse a JSON string (fallback: ast.literal_eval); non-str passes through, None on failure."""
         if not isinstance(json_str, str):
             return json_str
         try:
@@ -393,15 +334,5 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
     def _format_tools(
         self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message: Optional[dict] = None
     ) -> str:
-        """
-        Format tools for inclusion in the agent prompt.
-
-        Args:
-            tools: List of tool definitions (strings or dictionaries).
-            system: System prompt text.
-            user_message: Optional user message to incorporate.
-
-        Returns:
-            Formatted string to include in the prompt.
-        """
+        """Format tool definitions (str or dict) into the agent prompt text; subclasses implement."""
         pass

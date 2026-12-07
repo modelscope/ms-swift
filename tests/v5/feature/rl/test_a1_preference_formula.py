@@ -1,18 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A1 (gap_20261129 L2 formula layer): preference-loss closed-form oracles, CPU PR-tier.
-
-Independent oracle: every expectation below is recomputed with plain numpy fp32 math written
-from the paper definitions (log_softmax / logsigmoid / odds built by hand), never by calling
-another path of twinkle's own implementation. Tolerances were fixed BEFORE measuring:
-  * exact identities (zero margin = ln2, KTO zero anchor = 0.5): atol 1e-6
-  * general closed-form comparisons on O(1) losses: atol 1e-5 (ORPO log1mexp chain: 2e-5)
-Every sub-check carries a single-point reverse control: perturb exactly one input/parameter,
-show the SAME assertion goes RED for the right reason, then restore GREEN. No code injection
-is used anywhere (all perturbations are data-level), so no runtime token can leak into a tree.
-
-Product code under test (live tree, file:line recorded in VERDICT.md):
-  twinkle/src/twinkle/loss/dpo.py -- DPOLoss / KTOLoss / SimPOLoss / CPOLoss / ORPOLoss.
-"""
+"""Every expectation is an independent hand-written numpy fp32 oracle from the paper definitions,
+never another path of twinkle's own implementation; each check carries a data-level reverse control."""
 
 import inspect
 import math
@@ -115,7 +103,7 @@ def _torch_token_logps(logits, labels):
     return lp.gather(-1, labels.clamp(min=0).unsqueeze(-1)).squeeze(-1) * (labels != -100)
 
 
-# --- A1.1 DPO zero margin == ln2 --------------------------------------------------------------
+# --- DPO zero margin == ln2 --------------------------------------------------------------------
 
 
 def test_dpo_zero_margin_ln2():
@@ -135,7 +123,7 @@ def test_dpo_zero_margin_ln2():
     _record(tag, LN2, loss, TOL_ID, bad, msg)
 
 
-# --- A1.2 DPO margin sign flips under chosen/rejected swap -------------------------------------
+# --- DPO margin sign flips under chosen/rejected swap -------------------------------------------
 
 
 def test_dpo_margin_sign_flip():
@@ -168,7 +156,7 @@ def test_dpo_margin_sign_flip():
     _record(tag, expected_swap, loss_swap, TOL, loss_swap, msg)
 
 
-# --- A1.3 DPO beta monotonic (direction depends on margin sign) --------------------------------
+# --- DPO beta monotonic (direction depends on margin sign) --------------------------------------
 
 
 def test_dpo_beta_monotonic():
@@ -225,7 +213,7 @@ def test_dpo_beta_monotonic():
         )
 
 
-# --- A1.4 KTO zero anchor == 0.5 ----------------------------------------------------------------
+# --- KTO zero anchor == 0.5 ----------------------------------------------------------------------
 
 
 def _kto_case(deltas=(0.4, -0.3), beta=0.5):
@@ -257,7 +245,7 @@ def test_kto_zero_anchor_half():
     _record(tag, 0.5, loss, TOL_ID, bad, msg)
 
 
-# --- A1.5 KTO KL point z_kl moves each side in the correct direction ---------------------------
+# --- KTO KL point z_kl moves each side in the correct direction ---------------------------------
 
 
 def test_kto_zkl_direction():
@@ -296,7 +284,7 @@ def test_kto_zkl_direction():
     )
 
 
-# --- A1.6 KTO lambda (desirable/undesirable weights) linear scaling ----------------------------
+# --- KTO lambda (desirable/undesirable weights) linear scaling ----------------------------------
 
 
 def test_kto_lambda_weights_linear():
@@ -327,7 +315,7 @@ def test_kto_lambda_weights_linear():
     _record(tag, float((2.0 * a + b) / 2), heavier, TOL, swapped, msg)
 
 
-# --- A1.7 CPO closed form (reference-free preference + behavior cloning) -----------------------
+# --- CPO closed form (reference-free preference + behavior cloning) -----------------------------
 
 
 def test_cpo_closed_form():
@@ -349,7 +337,7 @@ def test_cpo_closed_form():
     _record(tag, expected, out, TOL, no_bc, msg)
 
 
-# --- A1.8 ORPO closed form + equal-probability odds identity ------------------------------------
+# --- ORPO closed form + equal-probability odds identity ------------------------------------------
 
 
 def _log1mexp_np(x):
@@ -397,7 +385,7 @@ def test_orpo_equal_probs_ln2_term():
     _record(tag, expected, out, TOL_ORPO, bad, msg)
 
 
-# --- A1.9 SimPO closed form + NO reference branch ----------------------------------------------
+# --- SimPO closed form + NO reference branch ----------------------------------------------------
 
 
 def test_simpo_closed_form_no_reference():

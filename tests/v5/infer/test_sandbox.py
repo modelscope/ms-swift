@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Sandbox / tool-plugin wiring tests (no GPU, no model, no network).
-
-A multi-turn rollout can let the model act inside a sandbox: it leases an env from a pool and the tools
-it may call come from tool plugins bound to that env. Tools are opt-in -- with ``RolloutConfig.tools``
-empty (the default) the rollout runs with no tools at all. These tests pin that default-off contract, the
-plugin resolution through the ``tool`` extension point, and the env/tool binding, monkeypatching the
-lazily-imported twinkle env classes so nothing heavy (or networked) is constructed.
-"""
+"""Sandbox / tool-plugin wiring: tools are opt-in -- empty ``RolloutConfig.tools`` builds no env pool
+and no tool manager."""
 import pytest
 
 from swift.dev.config import RolloutConfig

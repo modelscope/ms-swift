@@ -16,11 +16,8 @@ _STANDARD_KEYS = {"description", "type", "properties", "required", "nullable"}
 class Gemma4AgentTemplate(BaseAgentTemplate):
     """Agent template for Google Gemma-4 models.
 
-    Reference: chat_template.jinja shipped with google/gemma-4-12B-it.
-    Tool definitions are wrapped in `<|tool>...<tool|>` and rendered with the
-    custom DSL described by the official chat template.
-    Tool calls follow `<|tool_call>call:NAME{key:value,...}<tool_call|>` and
-    tool responses follow `<|tool_response>response:NAME{...}<tool_response|>`.
+    Tools wrap in `<|tool>...<tool|>`; calls follow `<|tool_call>call:NAME{key:value,...}<tool_call|>`,
+    responses `<|tool_response>response:NAME{...}<tool_response|>`.
     """
 
     tool_call_start = "<|tool_call>"
@@ -177,9 +174,8 @@ class Gemma4AgentTemplate(BaseAgentTemplate):
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
             return super()._format_tool_responses(assistant_content, tool_messages)
-        # If the model hallucinated a trailing `<|tool_response>` opener (e.g. when stop
-        # tokens were not configured), strip it so the rendered turn does not contain
-        # `<|tool_response><|tool_response>response:...`.
+        # Strip a hallucinated trailing `<|tool_response>` opener so the rendered turn
+        # does not contain a doubled opener.
         if assistant_content.endswith("<|tool_response>"):
             assistant_content = assistant_content[: -len("<|tool_response>")]
         # In gemma4, tool_call/tool_response/follow-up assistant text all live in the

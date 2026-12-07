@@ -118,10 +118,8 @@ class AIShell1Loader(DatasetLoader):
 class SA1BCaptionPreprocessor(Preprocessor):
     """An image and one caption of it, turned into a caption request in Chinese.
 
-    The dataset has no question column, and unlike :class:`FixedQueryPreprocessor` legacy varies the
-    wording per row, so the prompt is drawn from a handful of phrasings. The draw uses this
-    preprocessor's seeded generator: legacy drew from the global ``np.random``, which made the
-    resulting dataset differ between two runs over the same input.
+    The dataset has no question column; the prompt is drawn from a handful of phrasings using this
+    preprocessor's seeded generator, so reruns over the same input agree.
     """
 
     CAPTION_PROMPTS = ['图片中展示了什么', '讲述一下图片中内容', '告诉我里面有什么', '图片内容是啥']
@@ -138,8 +136,7 @@ class SA1BCaptionPreprocessor(Preprocessor):
         return super().preprocess({
             'query': str(self.random_state.choice(self.CAPTION_PROMPTS)),
             'response': caption,
-            # Legacy returned only `messages`, dropping the image column it had just renamed -- the
-            # rows asked about a picture that was not there. Carried through instead.
+            # Carry the renamed image column through: the rows ask about a picture that must be there.
             'images': row['images'],
         })
 
@@ -229,9 +226,8 @@ class ArchiveMediaPreprocessor(Preprocessor):
 class ArchiveImagePreprocessor(ArchiveMediaPreprocessor):
     """The common case: the row names an image file inside the fetched archive.
 
-    :meth:`resolve` turns one row's reference into a local path and the base owns what every such
-    dataset repeats -- drop the row when its file is not in the archive. That is not defensiveness:
-    these archives are published separately from the rows and routinely cover only part of them.
+    :meth:`resolve` turns a row's reference into a local path; rows whose file is missing from the
+    archive are dropped (archives are published separately and routinely cover only part of the rows).
     """
 
     def resolve(self, row: Dict[str, Any]) -> Optional[Any]:
@@ -287,8 +283,7 @@ class MantisPreprocessor(ArchiveImagePreprocessor):
     def for_subset(cls, subset: str) -> type:
         """A subclass bound to one subset.
 
-        The subset cannot be a constructor argument: a loader declares its preprocessor as a class,
-        so there is no call site to pass it at.
+        The subset cannot be a constructor argument: a loader declares its preprocessor as a class.
         """
         return type(f'Mantis{subset}Preprocessor', (cls, ), {'subset': subset, 'media_alias': f'mantis_{subset}'})
 
@@ -323,9 +318,8 @@ class MantisInstructLoader(DatasetLoader):
 class LLaVADataPreprocessor(Preprocessor):
     """Rows pointing into the six public image collections LLaVA was assembled from.
 
-    Each path starts with the name of the collection it came from, so the prefix says which archive
-    to look in -- and what to strip before joining, which is not always the prefix itself: the two
-    Visual Genome archives are named after the collection but their paths are written under ``vg/``.
+    Each path starts with the collection name, which says which archive to look in and what to
+    strip before joining (not always the prefix itself: the Visual Genome archives use ``vg/``).
     """
 
     # path prefix -> (archive to fetch, what to strip from the path before joining)
@@ -353,8 +347,8 @@ class LLaVADataPreprocessor(Preprocessor):
         if not row.get('images'):
             return None
         images = [self.resolve_image(image['path']) for image in row['images']]
-        # Legacy returned `{'images': None}` for a row whose files are missing, which is not a row
-        # with no images but a row with nothing at all -- no messages either. Dropped instead.
+        # A row whose files are missing is dropped entirely -- keeping it would leave a row with no
+        # images and no messages.
         if not all(os.path.exists(image) for image in images):
             return None
         row['images'] = images
@@ -373,10 +367,7 @@ class LLaVADataLoader(DatasetLoader):
 class EgoSchemaPreprocessor(ArchiveMediaPreprocessor):
     """Multiple-choice questions about first-person videos, answered by option letter.
 
-    The videos are published as five archives. Legacy fetched them in a loop under one shared
-    directory name, and since a fetch is skipped when that directory already exists, only the first
-    archive ever landed -- every row belonging to the other four was then dropped as missing media.
-    Fetched as one sharded resource here, which is what the five archives are.
+    The videos are published as five archives, fetched as one sharded resource.
     """
 
     media_alias = 'egoschema'
@@ -455,9 +446,8 @@ class AOKVQALoader(DatasetLoader):
 class QARolePreprocessor(Preprocessor):
     """A dialogue whose turns are labelled ``question`` / ``answer``.
 
-    Pinning the two roles is not the same as adding them as aliases: a dataset that calls its user
-    turn ``question`` is saying nothing about what ``user`` would mean there, so the whole family of
-    user-ish role names is replaced rather than extended -- which is what ``user_role`` does.
+    The whole family of user-ish role names is replaced rather than extended (``user_role``): the
+    dataset says nothing about what ``user`` would mean there.
     """
 
     converter_kwargs = {'user_role': 'question', 'assistant_role': 'answer'}
@@ -490,9 +480,8 @@ class MideficsLoader(DatasetLoader):
 class OcrvqaPreprocessor(Preprocessor):
     """Several questions asked of one book cover; one of them becomes the example.
 
-    The pick is drawn from :attr:`Preprocessor.random_state`, which is seeded -- legacy used the
-    global numpy generator, so which question each row contributed depended on everything else that
-    had drawn from it, and two runs over the same dataset disagreed.
+    The pick is drawn from the seeded :attr:`Preprocessor.random_state`, so reruns over the same
+    dataset agree.
     """
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -724,8 +713,7 @@ class TextCapsEmbPreprocessor(TextCapsPreprocessor):
 class TextCapsReRankPreprocessor(TextCapsEmbPreprocessor):
     """The reranking view: the same positive, plus captions of *other* images as negatives.
 
-    The dataset ships none, so they are sampled from the other rows' captions -- hard negatives, they
-    describe real images of the same kind; this row's own captions are excluded. The pool is built
+    Negatives are sampled from other rows' captions (this row's own excluded); the pool is built
     once in ``prepare_dataset``, bounding the cost to one column read.
     """
 
@@ -790,9 +778,8 @@ class TextCapsLoader(DatasetLoader):
 class ShareGPT4VPreprocessor(Preprocessor):
     """Captions written for images drawn from seven public collections.
 
-    Like ``LLaVADataPreprocessor``, a path's leading component says which archive holds it -- but the
-    rewrite is not always a strip (three collections' paths sit under ``data/``), so each prefix
-    carries the replacement. Only the archives the subset needs are fetched: each is huge.
+    A path's leading component says which archive holds it; the rewrite is not always a strip, so
+    each prefix carries the replacement. Only the archives the subset needs are fetched.
     """
 
     # path prefix -> (archive, text to replace, replacement)
@@ -876,11 +863,7 @@ class LLaVAInstruct150KLoader(DatasetLoader):
 
 
 class LLaVAPretrainPreprocessor(ArchiveImagePreprocessor):
-    """Short captions for the LLaVA pre-training images, published as one archive beside the rows.
-
-    Legacy returned ``{'images': file_path}`` here -- a row with no ``messages`` at all, so the caption
-    it was fetched for was thrown away. The row is kept whole instead.
-    """
+    """Short captions for the LLaVA pre-training images, published as one archive beside the rows."""
 
     media_alias = 'llava_pretrain'
 
@@ -911,9 +894,7 @@ class LLaVAPretrainLoader(DatasetLoader):
 class GQAPreprocessor(ArchiveImagePreprocessor):
     """Compositional questions about Visual Genome scenes; the answer is the full sentence form.
 
-    Legacy wrote ``if os.path.join(...)`` where it meant ``os.path.exists``: a joined path is a
-    non-empty string, so the guard was always true and rows whose image was absent were kept.
-    """
+    Rows whose image is absent are dropped."""
 
     media_alias = 'gqa'
 
@@ -988,9 +969,8 @@ class Qwen3TTSFurinaLoader(DatasetLoader):
 class GroundingPreprocessor(Preprocessor):
     """Rows with boxes, phrased as one of the two grounding tasks.
 
-    The wording is drawn per row from ``Preprocessor.random_state`` (not legacy's global numpy
-    generator), so a rerun asks the same questions. Boxes travel in the standard ``objects`` column;
-    ``bbox_type`` says what the numbers currently mean.
+    The wording is drawn per row from the seeded ``Preprocessor.random_state``. Boxes travel in
+    the standard ``objects`` column; ``bbox_type`` says what the numbers mean.
     """
 
     task_type: str = 'grounding'
@@ -1210,9 +1190,8 @@ class M3ITLoader(DatasetLoader):
 class VideoChatGPTPreprocessor(ArchiveMediaPreprocessor):
     """Questions about test videos, up to three per row, of which the first asked one is used.
 
-    The columns are ``query``/``question_1``/``question_2``; an unasked one holds the *string*
-    ``'None'`` rather than a null, so it is compared as text. The available-video set is read once
-    here -- legacy listed the directory per row.
+    An unasked question column holds the *string* ``'None'`` rather than a null; the
+    available-video set is read once here.
     """
 
     media_alias = 'video_chatgpt'
@@ -1260,9 +1239,8 @@ class VideoChatGPTLoader(DatasetLoader):
 class MovieChat1KPreprocessor(ArchiveMediaPreprocessor):
     """Long-video question answering. The videos are published as loose ``.mp4`` files, not an archive.
 
-    The file names are not derivable from the rows -- they follow several unrelated series -- so the
-    list is spelled out. Fetched as one ``'files'`` resource, which is what fixes legacy's outcome of
-    downloading the first video and dropping every row belonging to the other ~150.
+    The file names are not derivable from the rows, so the list is spelled out and fetched as one
+    ``'files'`` resource.
     """
 
     media_alias = 'moviechat_1k_test'
@@ -1377,8 +1355,7 @@ class Mind2WebPreprocessor(Preprocessor):
     """Web-browsing episodes: each source row is one action, and a full episode is the training example.
 
     ``target_action_index == '0'`` marks an episode start, so the regrouping is a fold over the
-    dataset -- no row transform can express it, hence the reshape in ``prepare_dataset``. The inline
-    PIL screenshot is written to disk here: the pipeline passes paths around.
+    dataset (in ``prepare_dataset``). The inline PIL screenshot is written to disk here.
     """
 
     TOOLS = [{

@@ -1,4 +1,4 @@
-"""Processor protocol helpers for dev-native templates."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 from __future__ import annotations
 import os
@@ -18,13 +18,10 @@ os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
 
 def unwrap_tokenizer(processor):
-    """The tokenizer behind ``processor``; ``processor`` itself when it already is a tokenizer.
+    """Return the tokenizer behind ``processor``, or ``processor`` itself if it is one.
 
-    ``.tokenizer`` is unwrapped only when the processor is not a ``PreTrainedTokenizerBase``.
-    ``MistralCommonBackend`` (tekken) IS a ``PreTrainedTokenizerBase`` -- it carries the pad / eos
-    ids -- yet also exposes a ``.tokenizer`` holding the raw ``mistral_common`` object, which has
-    neither; an unconditional unwrap grabs that inner object. Every caller that needs "the tokenizer
-    of whatever ``load_model_processor`` returned" goes through here, so the rule has one owner.
+    Never unwrap a ``PreTrainedTokenizerBase``: e.g. MistralCommonBackend's ``.tokenizer``
+    is the raw mistral_common object without pad/eos ids.
     """
     if not isinstance(processor, PreTrainedTokenizerBase) and hasattr(processor, "tokenizer"):
         return processor.tokenizer

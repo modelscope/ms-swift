@@ -78,9 +78,8 @@ class LlavaHfTemplate(Template):
 
 
 register_template(
-    # The llava-hf processor template (the model card's own path) space-joins the turns: every
-    # message is '{ROLE}: {text} ' with no separator token and no newline, and the generation
-    # prompt ends at 'ASSISTANT:' without the trailing space.
+    # The llava-hf processor template space-joins turns ('{ROLE}: {text} ', no separator
+    # token); the generation prompt ends at 'ASSISTANT:' without the trailing space.
     TemplateMeta(
         MLLMTemplateType.llava1_5_hf,
         prefix=["<s>"],
@@ -96,6 +95,16 @@ register_template(
 
 
 class LlavaVideoHfTemplate(Template):
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if not self.use_chat_template:
+            return
+        # the jinja writes `ASSISTANT: ` + ' ' + content and ends each segment with a space
+        for message in inputs.messages:
+            content = message.get("content")
+            if message["role"] == "assistant" and isinstance(content, str) and not content.startswith(" "):
+                message["content"] = " " + content
+
     def replace_tag(
         self, media_type: Literal["image", "video", "audio"], index, inputs: StdTemplateInputs
     ) -> List[Context]:
@@ -131,7 +140,8 @@ register_template(
         prefix=["{{SYSTEM}} "],
         prompt=["USER: {{QUERY}} ASSISTANT:"],
         chat_sep=[" "],
-        suffix=[["eos_token_id"]],
+        # the jinja ends the last text segment with a space, no eos
+        suffix=[" "],
         template_cls=LlavaVideoHfTemplate,
         auto_add_bos=True,
     )
@@ -158,9 +168,8 @@ class LlavaMistralTemplateMeta(TemplateMeta):
 
 @dataclass
 class LlavaMistralHfTemplateMeta(TemplateMeta):
-    # the llava-hf processor jinja writes every turn itself: '<s>' then the '<<SYS>>' block,
-    # '[INST] ... [/INST]' for a user and ' {response}</s> ' for an assistant. It has no
-    # add_generation_prompt branch, so a prompt-final user turn renders no assistant opener.
+    # The llava-hf processor jinja writes every turn itself and has no add_generation_prompt
+    # branch, so a prompt-final user turn renders no assistant opener.
     prefix: Prompt = field(default_factory=lambda: ["<s>"])
     prompt: Prompt = field(default_factory=lambda: ["[INST] {{QUERY}} [/INST]"])
     response_opener: Optional[Prompt] = field(default_factory=lambda: [" "])
@@ -173,10 +182,8 @@ class LlavaMistralHfTemplateMeta(TemplateMeta):
 register_template(LlavaMistralHfTemplateMeta(MLLMTemplateType.llava1_6_mistral_hf, template_cls=Llava1_6HfTemplate))
 
 register_template(
-    # same jinja as llava1_5_hf: '{ROLE}: {text} ' turns, no separator token, prompt-final
-    # 'ASSISTANT:' without the trailing space. No '<s>' in the text: this tokenizer prepends its
-    # bos itself and, unlike llava1_5_hf's, only then does the first word get its dummy prefix
-    # (official ids read bos, '\u2581You' -- rendering the bos into the text loses that prefix).
+    # Same jinja as llava1_5_hf, but no '<s>' in the text: this tokenizer prepends bos itself,
+    # and rendering the bos into the text would lose the first word's dummy prefix.
     TemplateMeta(
         MLLMTemplateType.llava1_6_vicuna_hf,
         prefix=[],
@@ -236,9 +243,8 @@ register_template(
 
 @dataclass
 class LlavaNextQwenTemplateMeta(QwenTemplateMeta):
-    # this jinja writes every block as '<|im_start|>{role}\n' + '\n{text}' + '<|im_end|>\n', so the
-    # block terminator is part of each turn (query blocks included, not only responses) and the
-    # prompt-final opener loses only the second of its two newlines. It adds no system of its own.
+    # Every block is '<|im_start|>{role}\n' + '\n{text}' + '<|im_end|>\n', so the terminator
+    # is part of each turn; the prompt-final opener loses only the second of its two newlines.
     default_system: Optional[str] = None
     prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user\n\n{{QUERY}}<|im_end|>\n"])
     response_opener: Optional[Prompt] = field(default_factory=lambda: ["<|im_start|>assistant\n\n"])
@@ -293,9 +299,8 @@ class LlavaOneVisionHfTemplate(Llava1_6HfTemplate):
 
 @dataclass
 class LlavaOneVisionTemplateMeta(QwenTemplateMeta):
-    # every block is '<|im_start|>{role} \n{text}<|im_end|>' with no separator between blocks, while
-    # the generation prompt ends at '<|im_start|>assistant\n' (no space) -- a different opener, not
-    # the response opener with one character stripped.
+    # Blocks are '<|im_start|>{role} \n{text}<|im_end|>' with no separator; the generation
+    # prompt ends at '<|im_start|>assistant\n' -- a different opener, not a stripped one.
     default_system: Optional[str] = None
     prompt: Prompt = field(default_factory=lambda: ["<|im_start|>user \n{{QUERY}}<|im_end|>"])
     response_opener: Optional[Prompt] = field(default_factory=lambda: ["<|im_start|>assistant \n"])

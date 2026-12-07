@@ -1,12 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""CLI parsing / dispatch tests for ``swift deploy`` (no model weights, no GPU).
-
-``parse_deploy_configs`` turns argv into the atomic Configs; ``deploy_main`` threads them into
-``run_deploy``. These pin the argv -> Config mapping for *every* deploy knob (requirement 8), so a
-renamed field, a lost ``field_owners`` pin, or a legacy spelling that stops folding is caught here
-rather than at serve time. ``--model`` / ``--adapters`` point at existing local directories so the
-``load_args`` checkpoint-args restore never reaches the hub.
-"""
 import json
 import os
 
@@ -26,9 +18,8 @@ def fake_model(tmp_path):
 
 @pytest.fixture
 def fake_adapter(tmp_path, fake_model):
-    """An existing local adapter dir carrying ``args.json``, so checkpoint-args restore resolves it
-    locally (no hub) and folds its ``model_type`` / ``template`` onto the Configs -- the realistic
-    ``swift deploy --adapters <trained lora>`` path."""
+    """A local adapter dir with args.json: checkpoint-args restore resolves locally (no hub) and
+    folds its model_type/template onto the Configs."""
     d = tmp_path / 'adapter'
     d.mkdir()
     (d / 'args.json').write_text(
@@ -84,9 +75,8 @@ def test_infer_backend(fake_model, spelling, expected):
 
 
 def test_sampler_type_lands_on_deploy_config(fake_model):
-    """``--sampler_type`` selects the deployment engine (vllm/vllm_async/sglang_async/...). It is
-    declared only on DeployConfig, so the flag has a single unambiguous owner and 'vllm_async'
-    parses against DeployConfig's choices."""
+    """--sampler_type is declared only on DeployConfig (a single unambiguous owner); 'vllm_async'
+    parses against its choices."""
     r = parse_deploy_configs(['--model', fake_model, '--sampler_type', 'vllm_async'])
     assert r['deploy_config'].sampler_type == 'vllm_async'
 
@@ -134,9 +124,8 @@ def test_deploy_response_scaling_data_plane_ray(fake_model):
 
 
 def test_deploy_persistence_knobs_are_gone(fake_model):
-    # twinkle's PersistenceConfig only has memory/redis and forbids extras: the old
-    # persistence_mode='file' knob could never build a valid config, so the deploy surface
-    # keeps twinkle's in-memory default and rejects both legacy spellings.
+    # twinkle's PersistenceConfig only has memory/redis and forbids extras, so the legacy
+    # persistence_mode='file' spellings are rejected.
     for flag in ('--persistence_mode', '--persistence_file_path'):
         with pytest.raises(ValueError, match='Unrecognized'):
             parse_deploy_configs(['--model', fake_model, flag, 'x'])
@@ -182,9 +171,8 @@ def test_rollout_sglang_engine_args(fake_model):
 
 
 def test_generation_args_parse_but_are_per_request(fake_model):
-    """Generation knobs parse into GenerationConfig; run_deploy warns they are NOT applied server-side
-    (the gateway translates each request's own sampling params). Pinning the parse keeps the warning
-    honest -- the fields exist and carry the CLI value."""
+    """Generation knobs parse into GenerationConfig but are NOT applied server-side (run_deploy
+    warns); the fields exist and carry the CLI value."""
     g = parse_deploy_configs(['--model', fake_model, '--temperature', '0.7', '--max_new_tokens', '64'
                               ])['generation_config']
     assert g.temperature == 0.7 and g.max_new_tokens == 64

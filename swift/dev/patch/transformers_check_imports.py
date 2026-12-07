@@ -1,28 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Skip the dependency pre-flight check for ``trust_remote_code`` models.
 
-``transformers.dynamic_module_utils.check_imports`` statically scans a downloaded
-``modeling_*.py`` for its top-level imports, runs ``importlib.import_module`` on
-each one, and raises ``ImportError: This modeling file requires the following
-packages that were not found in your environment: ...`` if any is missing. The
-scan is purely lexical -- it does not care whether the code path actually taken at
-runtime needs the package. Remote-code models that unconditionally
-``import flash_attn`` at module top level while still shipping an eager-attention
-fallback are therefore rejected before a single weight is read.
-
-This patch swaps the function for just its return value,
-``get_relative_imports(filename)`` -- the list the dynamic module loader consumes
-to recursively pull in sibling files -- dropping only the verification loop. The
-one call site (``get_cached_module_file``) resolves ``check_imports`` through the
-module namespace, so rebinding the attribute is enough.
-
-The trade-off is deliberate: a genuinely missing *required* dependency stops being
-a clean ImportError at load time and becomes one raised from inside forward, with
-a much worse traceback. Apply it per-model around the actual load, never globally.
-
-Usage:
-    with apply_context(None, TransformersIgnoreCheckImportsPatch()):
-        model = AutoModelForCausalLM.from_pretrained(model_id, trust_remote_code=True)
+``check_imports`` lexically rejects remote code importing optional packages (e.g. flash-attn with
+an eager fallback); this keeps only its return value, ``get_relative_imports(filename)``. A
+genuinely missing required dependency then fails inside forward instead of at load -- apply
+per-model around the actual load, never globally.
 """
 from typing import List
 

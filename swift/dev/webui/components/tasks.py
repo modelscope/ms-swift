@@ -1,10 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Task bindings: one-shot actions over training products.
-
-Each binding reuses the REAL entity component / runner -- construction here,
-behaviour stays native. Tasks write real artifacts; the artifact port value
-is the path and format the writer actually produced, never a placeholder.
-"""
 from __future__ import annotations
 
 import json
@@ -24,10 +18,8 @@ class MergeTask(TaskComponent):
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         from swift.dev.recipe.export.merge_lora import Merger
-        # The same two inputs as `swift export --merge_lora`: --adapters is the wired checkpoint
-        # artifact (an adapter directory), --model is the base it was trained from. The base is
-        # NOT the wired artifact -- that is what the merge folds INTO the base -- so it is read
-        # off the artifact (the checkpoint stage records the model it saved) or spelled out.
+        # The base model is what the adapters fold INTO, not the wired artifact; read it off the
+        # artifact (the checkpoint stage records the model it saved) or spell it out.
         artifact = inputs.get('artifact') or {}
         artifact = artifact if isinstance(artifact, dict) else {}
         merge_cfg = dict(self.params.get('merge_config') or {})
@@ -266,10 +258,8 @@ class HubPushTask(TaskComponent):
             raise ComponentError(f'{self.node_id}: hub {hub_name!r} is neither ModelScope nor HuggingFace')
         token_env = str(self.params.get('token_env') or '')
         token = os.environ.get(token_env) if token_env else None
-        # Credentials never ride the graph, and an unset token_env used to fall through as
-        # token=None, which the legacy hub layer answers with its login-state/anonymous fallback
-        # -- the exact accident the docstring promises cannot happen. Refuse in BOTH cases: the
-        # token_env not named at all, and named-but-unset.
+        # Refuse in BOTH cases (token_env not named, and named-but-unset): token=None would let the
+        # hub layer fall back to its login-state/anonymous push.
         if not token:
             raise ComponentError(
                 f'{self.node_id}: no push credential: token_env {token_env or "(unset)"} resolves to no token; '

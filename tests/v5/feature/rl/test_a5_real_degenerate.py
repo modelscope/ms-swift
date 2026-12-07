@@ -1,26 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A5 (gap_20261129 L2 formula layer): REAL degenerate groups / permutation invariance, CPU PR-tier.
-
-Independent oracle: hand-written python/numpy closed form of the REAL soft constraint
-(log(1 + sum exp(s_neg/tau)) + log(1 + sum exp(-s_pos/tau)), summed over VALID groups and
-divided by the TOTAL group count) plus the standalone k3 KL token-mean. Tolerance fixed
-BEFORE measuring: atol 1e-6 (fp32, O(1) scores).
-
-Sub-checks:
-  * A5.1 an all-positive / all-negative / all-zero group degenerates to EXACTLY 0.0 yet the
-    loss stays a tensor with requires_grad / grad_fn (a detached constant is a defect);
-    backward reaches logps with an exactly-zero gradient;
-  * A5.2 mixed-group closed form incl. the degenerate-group denominator and the beta KL term;
-  * A5.3 permutation of group members (and of group order) leaves the objective invariant,
-    and the gradient permutes with the rows;
-  * A5.4 real_tau enters the closed form (0.5 vs 0.25).
-
-Reverse control per sub-check: single data/parameter point perturbation, the SAME assertion
-shown RED for the right reason, then restored GREEN. No product source edited, no injection.
-
-Product code under test (live tree):
-  twinkle/src/twinkle/loss/grpo.py -- REALLoss._reduce_loss (lines 1177-1236)
-"""
+"""Hand-written python/numpy closed form of the REAL soft constraint plus the k3 KL token-mean as
+independent oracles; single-point data/parameter reverse controls, no product source edited."""
 
 import math
 
@@ -105,7 +85,7 @@ def _call(loss_fn, logps, old_logps, adv_rows, ref_logps=None):
     )
 
 
-# --- A5.1 degenerate groups: exactly zero, still connected to autograd --------------------------
+# --- degenerate groups: exactly zero, still connected to autograd --------------------------------
 
 
 def test_degenerate_group_zero_but_connected():
@@ -142,7 +122,7 @@ def test_degenerate_group_zero_but_connected():
     _close(out_g["loss"].item(), 0.0, 0.0, tag)
 
 
-# --- A5.2 mixed-group closed form, degenerate denominator, beta KL ------------------------------
+# --- mixed-group closed form, degenerate denominator, beta KL ------------------------------------
 
 
 def test_real_mixed_closed_form():
@@ -167,7 +147,7 @@ def test_real_mixed_closed_form():
     MEASUREMENTS[-1]["reverse_red"] = msg
 
 
-# --- A5.3 group-permutation invariance -----------------------------------------------------------
+# --- group-permutation invariance -----------------------------------------------------------------
 
 
 def test_real_group_permutation_invariance():
@@ -206,7 +186,7 @@ def test_real_group_permutation_invariance():
     _close(out3["loss"].item(), out0["loss"].item(), TOL, tag)
 
 
-# --- A5.4 real_tau enters the closed form ---------------------------------------------------------
+# --- real_tau enters the closed form ---------------------------------------------------------------
 
 
 def test_real_tau_closed_form_two_settings():

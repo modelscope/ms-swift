@@ -890,7 +890,7 @@ OmniJev adapter 还需通过环境变量指向四个头制品（位于 adapter �
 | `OMNIJEV_HEAD`        | `head.pt`        | FiLM 双 MLP 打分头    |
 | `OMNIJEV_ORD`         | `ord.pt`         | 有序回归（CORAL/CORN）头 |
 | `OMNIJEV_HEAD_META`   | `head_meta.json` | 头元数据（各 kind 温度等）  |
-| `OMNIJEV_NEW_TOK_EMB` | `new_tok_emb.pt` | 2 个新 token（`<     |
+| `OMNIJEV_NEW_TOK_EMB` | `new_tok_emb.pt` | 2 个新 token（`<\|opt\|>`/`<\|/opt\|>`） |
 
 
 
@@ -961,7 +961,7 @@ OmniJev adapter 还需通过环境变量指向四个头制品（位于 adapter �
 
 用**同一份 checkpoint**（权重与 bias 完全一致）在训练时真正留出的 80 条 held-out 数据上单次前向，对同一份 raw logits 分别按有无温度缩放计算指标（温度是 softmax 前的单调缩放，argmax 不变，故 acc 必须恒等——这也是实验的有效性校验）。
 
-实验配置：JEV-27B-VL + 发布 adapter 续训（`open_jev_jev:all#800`，`split_dataset_ratio 0.1`，1 epoch，checkpoint-23）；脚本 `examples/v4/train/decision/ablation_jev_confidence.py`。
+实验配置：JEV-27B-VL + 发布 adapter 续训（`open_jev_jev:all#800`，`split_dataset_ratio 0.1`，1 epoch，checkpoint-23）；温度消融是对该 checkpoint 留出集 logits 的离线分析，分析脚本未随仓库发布。
 
 | 变体 | T | acc | conf | gap(conf−acc) | ECE | Brier |
 | --- | --- | --- | --- | --- | --- | --- |

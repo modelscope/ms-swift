@@ -1,15 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S5 additions: builders surfaces the carried-over suites do not reach.
-
-Covers the ut_plan S5 rows with no prior anchor: param-group spec composition (LoRA+ rule order,
-per-tower lrs, plugin append order), encode-mode/loader-layout resolution, the prompt-side dataset
-builders, trajectory splitting, frozen-auxiliary config shrinking, reference/reward model dispatch,
-engine-arg shaping, sampling-param mapping and RL sampler placement.
-
-Deferred elsewhere (cross-references, not gaps): S5-18 _drop_last lives in dataset/test_api.py,
-S5-24 _concat_with_cached in dataset/test_s3_additions.py, S5-25 build_dp_mesh in
-config/test_hf_sp_config.py, S5-30/31/32 in the model suite, S5-36..40 in infer/test_sandbox.py
-and processor/test_template_build.py.
+"""Builders surfaces the carried-over suites do not reach: param-group spec composition,
+encode-mode/loader-layout resolution, prompt-side dataset builders, trajectory splitting,
+frozen-auxiliary config shrinking, reference/reward model dispatch, engine-arg shaping,
+sampling-param mapping and RL sampler placement.
 """
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -17,7 +10,7 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 
-# ---------------------------------------------------------------- param groups (S5-09/10/11)
+# ---------------------------------------------------------------- param groups
 
 
 def test_param_groups_lora_plus_emits_three_rules_in_order():
@@ -76,7 +69,7 @@ def test_param_groups_plugins_append_after_builtins():
     PluginRegistry.kind(PARAM_GROUPS.name).entries.pop('s5_double', None)
 
 
-# ---------------------------------------------------------------- encode mode / loader layout (S5-17/19)
+# ---------------------------------------------------------------- encode mode / loader layout
 
 
 def test_encode_mode_three_states():
@@ -117,9 +110,8 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     dc_local = DistributedConfig(backend='megatron', nproc_per_node=8, mode='local')
     assert dataset_module._twinkle_loader_layout(dc_local, 2) == (6, fake_mesh)
 
-    # an HF Ulysses mesh scales by data_world_size (SP peers get identical samples). Under ray the
-    # mesh is deliberately NOT handed to the driver loader (dispatch slices on the model workers),
-    # so this local case must name its mode.
+    # An HF Ulysses mesh scales by data_world_size; under ray the mesh is deliberately NOT handed
+    # to the driver loader (dispatch slices on the model workers), so this local case names its mode.
     sp_mesh = SimpleNamespace(data_world_size=2)
     assert dataset_module._twinkle_loader_layout(
         DistributedConfig(mode='local'), 4, device_mesh=sp_mesh) == (8, sp_mesh)
@@ -127,7 +119,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
         DistributedConfig(mode='ray'), 4, device_mesh=sp_mesh) == (8, None)
 
 
-# ---------------------------------------------------------------- prompt-side dataset (S5-21/22)
+# ---------------------------------------------------------------- prompt-side dataset
 
 
 def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
@@ -177,16 +169,14 @@ def test_build_prompt_dataloader_guards_and_iterates():
     batch = next(iter(loader))
     # rows carry messages, their labels packed into user_data, and a partial batch is never dropped
     assert len(batch) == 2
-    # 6d82dd8ac switched this read from the flat row['solution'] to user_data_get, which JSON-decodes
-    # the packed value (twinkle data_format/trajectory.py: "Look up ... decoded"): the numeric-looking
-    # strings '4'/'5' decode to the ints 4/5. The label survives packing and is retrievable -- the
-    # assertion's intent -- under the decoded contract.
+    # user_data_get JSON-decodes the packed value, so the numeric-looking strings '4'/'5' come
+    # back as the ints 4/5; the label survives packing and is retrievable.
     assert {user_data_get(row['user_data'], 'solution') for row in batch} == {4, 5}
     assert all('solution' not in row for row in batch)
     assert all(row['messages'][0]['role'] == 'user' for row in batch)
 
 
-# ---------------------------------------------------------------- trajectory shaping (S5-23)
+# ---------------------------------------------------------------- trajectory shaping
 
 
 def test_to_trajectory_replaces_system_and_carries_mm_columns():
@@ -238,7 +228,7 @@ def test_split_prompt_and_reference_moves_trailing_assistant():
     assert rows[0]['messages'][-1]['role'] == 'assistant'
 
 
-# ---------------------------------------------------------------- frozen auxiliary / ref model (S5-26/27)
+# ---------------------------------------------------------------- frozen auxiliary / ref model
 
 
 def test_frozen_auxiliary_config_inherits_identity_only():
@@ -280,6 +270,9 @@ def test_build_ref_model_three_branches(monkeypatch):
 
     class _Frozen:
 
+        def freeze_parameters(self, **kwargs):
+            calls['freeze'] = kwargs
+
         def add_adapter_to_model(self, name, path, is_trainable):
             calls['adapter'] = (name, path, is_trainable)
 
@@ -289,9 +282,10 @@ def test_build_ref_model_three_branches(monkeypatch):
         def set_template(self, *a, **k):
             calls['template'] = a
 
-    def fake_build_model(config, dist, **kwargs):
+    def fake_build_model(config, dist, train_config=None, **kwargs):
         calls['config'] = config
         calls['dist'] = dist
+        calls['train_config'] = train_config
         calls['kwargs'] = kwargs
         return _Frozen()
 
@@ -304,18 +298,21 @@ def test_build_ref_model_three_branches(monkeypatch):
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
     assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
+    # an explicit model_type means cross-family: the policy's train_config must NOT ride along
+    assert calls['train_config'] is None
+    # the auxiliary model is frozen whole so mcore DDP skips the fp32 grad buffer
+    assert calls['freeze'] == {'freeze_regex': '.*'}
     assert calls['adapter'] == ('teacher_adapter', '/tmp/a', False)
 
-    # e2f27753b added a template_config prerequisite (the frozen processor pads like the policy)
-    # guarded BEFORE the adapter-count check, so the multi-adapter refusal must supply template_config
-    # to reach the 'exactly one frozen adapter' guard under test.
+    # template_config is guarded BEFORE the adapter-count check, so the multi-adapter refusal
+    # must supply it to reach the 'exactly one frozen adapter' guard under test.
     with pytest.raises(ValueError, match='exactly one frozen adapter'):
         model_module.build_ref_model(
             name='teacher', model_id='t', model_config=ModelConfig(model='m'), template=None,
             distributed_config=DistributedConfig(), adapters=['a', 'b'], template_config=TemplateConfig())
 
 
-# ---------------------------------------------------------------- reward model dispatch (S5-28/29)
+# ---------------------------------------------------------------- reward model dispatch
 
 
 def test_build_reward_model_dispatches_by_kind(monkeypatch):
@@ -354,7 +351,7 @@ def test_build_reward_model_dispatches_by_kind(monkeypatch):
     assert RewardSpec(kind='api').display_name == 'judge'
 
 
-# ---------------------------------------------------------------- engine args / sampling (S5-34/35/42)
+# ---------------------------------------------------------------- engine args / sampling
 
 
 def test_build_engine_args_prefix_stripping():
@@ -403,13 +400,8 @@ def test_to_sampling_params_maps_and_rejects():
 
 
 def test_rollout_sampling_params_shares_the_infer_mapping():
-    """X03-1: the rollout's sampling knobs were a second, hand-kept copy of the mapping -- it dropped
-    repetition_penalty, logprobs and top_k=0 -> -1, and never ran the unsupported-knob refusals.
-
-    Kills: the two paths diverging again (a knob reaches infer but not RL rollout; num_beams / regex accepted
-    in RL and rejected in infer). Reverse: give ``rollout_sampling_params`` its own dict again -> the
-    repetition_penalty / top_k / logprobs rows and the two refusals go red.
-    """
+    """The rollout's sampling knobs share the infer mapping (repetition_penalty, logprobs,
+    top_k=0 -> -1) and run the same unsupported-knob refusals -- no second hand-kept copy."""
     from swift.dev.builder.sampler import sampling_params_dict
     from swift.dev.builder.streaming import rollout_sampling_params
     from swift.dev.config import GenerationConfig
@@ -421,9 +413,8 @@ def test_rollout_sampling_params_shares_the_infer_mapping():
         'max_tokens': 64, 'temperature': 0.7, 'top_k': -1, 'top_p': 0.9, 'repetition_penalty': 1.1,
         'stop': ['<|end|>'], 'logprobs': 5}
     assert rollout_sampling_params(64, gen) == expected == sampling_params_dict(gen, max_tokens=64)
-    # no budget: no OVERRIDE is applied -- the generation knobs map unchanged, so max_new_tokens
-    # still becomes max_tokens=64 through the shared mapping (the unset key is the override, not
-    # the mapped generation knob).
+    # no budget: no OVERRIDE is applied -- max_new_tokens still maps to max_tokens=64 through
+    # the shared mapping (the unset key is the override, not the mapped generation knob).
     assert rollout_sampling_params(None, gen) == sampling_params_dict(gen)
     assert rollout_sampling_params(None, gen)['max_tokens'] == 64
     for rejected in (GenerationConfig(num_beams=2), GenerationConfig(structured_outputs_regex='[0-9]+')):
@@ -432,14 +423,8 @@ def test_rollout_sampling_params_shares_the_infer_mapping():
 
 
 def test_rollout_sampling_params_takes_the_overrides_a_role_passes():
-    """X03-1 / E02-3: the distillation rollout hands the mapping its own sampling temperature
-    (``rollout_sampling_params(..., temperature=...)``). The first cut of the shared mapping closed the
-    signature, so gkd / opsd / mopd died at assembly with a TypeError -- two fixes of this batch meeting
-    at one call site.
-
-    Kills: the ``**overrides`` gone (TypeError at the call), or an override losing to the generation knob.
-    Reverse: drop ``**overrides`` -> the call raises TypeError; swap the merge order -> temperature is 0.7.
-    """
+    """The distillation rollout passes its own sampling temperature through **overrides;
+    the signature must stay open and overrides must win over the generation knobs."""
     from swift.dev.builder.streaming import rollout_sampling_params
     from swift.dev.config import GenerationConfig
 
@@ -449,14 +434,9 @@ def test_rollout_sampling_params_takes_the_overrides_a_role_passes():
 
 
 def test_distill_sampling_params_reads_its_own_temperature():
-    """X03-2: ``distill_sampling_params`` is the one place the distillation sampling temperature is
-    decided (``sampling_temperature``, else the distillation ``distill_temperature``; never
-    ``GenerationConfig.temperature``), and it reaches the sampler through the shared rollout mapping.
-
-    Kills: the override dropped (the student samples at the generation knob's temperature, 0.7 here), or
-    the fallback to ``distill_temperature`` lost. Reverse: return
-    ``rollout_sampling_params(rl.max_completion_length, gen)`` -> the first assertion reads 0.7.
-    """
+    """``distill_sampling_params`` decides the distillation sampling temperature
+    (``sampling_temperature``, else ``distill_temperature``; never ``GenerationConfig.temperature``)
+    and reaches the sampler through the shared rollout mapping."""
     from types import SimpleNamespace
 
     from swift.dev.builder.sampler import sampling_params_dict
@@ -474,13 +454,8 @@ def test_distill_sampling_params_reads_its_own_temperature():
 
 
 def test_engine_args_for_a_command_without_an_infer_config():
-    """S14-1: an RL rollout and a stand-alone judge call ``build_engine_args('transformers', None, ...)``;
-    it read ``infer_config.max_batch_size`` and died on None. No InferConfig means no batch ceiling: the
-    engine keeps its own default.
-
-    Kills: the None branch dropped (AttributeError). Reverse: read ``infer_config.max_batch_size`` before
-    the None check -> the call raises AttributeError.
-    """
+    """No InferConfig means no batch ceiling: ``build_engine_args('transformers', None, ...)``
+    keeps the engine's own default instead of reading ``max_batch_size`` off None."""
     from swift.dev.builder.sampler import build_engine_args
     from swift.dev.config import InferConfig, RolloutConfig
 
@@ -502,7 +477,7 @@ def test_sampled_texts_groups_per_input():
     assert sampled_texts([]) == []
 
 
-# ---------------------------------------------------------------- RL sampler placement (S5-41)
+# ---------------------------------------------------------------- RL sampler placement
 
 
 def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
@@ -521,9 +496,8 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     model_config = ModelConfig(model='m')
     template = SimpleNamespace()
 
-    # colocate: sleep knob pinned; the sampler keeps its own group and replica mesh (the overlap with
-    # the MODEL devices is decided by the group plan -- a colocate run prints
-    # [('model', [0, 1]), ('sampler', [0])] -- not by dropping remote_group here).
+    # colocate: sleep knob pinned; the sampler keeps its own group and replica mesh (device overlap
+    # with the MODEL is decided by the group plan, not by dropping remote_group here).
     rollout = RolloutConfig(rollout_sampler='vllm', vllm_data_parallel_size=2)
     recipe_utils.build_rl_sampler(
         model_config=model_config, rollout_config=rollout, template=template, colocate=True)
@@ -544,9 +518,8 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     kw = calls[-1]
     assert kw['engine_args']['enable_memory_saver'] is True and 'enable_sleep_mode' not in kw['engine_args']
 
-    # the replay knob rides the RLConfig value passed in -- regression anchor for the crash where
-    # build_rl_sampler read rollout_config.enable_sampling_replay, a field RolloutConfig never had
-    # (every online-RL assembly died with AttributeError before the sampler was built)
+    # the replay knob rides the value passed in -- it must NOT be read from
+    # rollout_config.enable_sampling_replay, a field RolloutConfig does not have
     recipe_utils.build_rl_sampler(
         model_config=model_config, rollout_config=RolloutConfig(), template=template,
         enable_sampling_replay=True)
@@ -565,11 +538,7 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
 
 
 def test_build_model_torch_dtype_overrides_on_a_copy(monkeypatch, tmp_path):
-    """build_model's torch_dtype override must land on a COPY of the caller's ModelConfig.
-
-    Regression anchor for `model_config = copy(model_config)` -- with the copy MODULE imported as
-    `copy`, that line died with "'module' object is not callable" on every torch_dtype build.
-    """
+    """build_model's torch_dtype override must land on a COPY of the caller's ModelConfig."""
     from swift.dev.builder import model as model_module
     from swift.dev.config import DistributedConfig, ModelConfig
 

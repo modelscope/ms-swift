@@ -1,7 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # ruff: noqa: C901
 import os
+import re
 import shutil
+import sys
 from dataclasses import dataclass, field
 from functools import partial
 from typing import Any, Dict, List, Literal, Optional
@@ -23,7 +25,7 @@ from ..meta import TemplateMeta
 from ..register import register_template
 from ..runtime import get_env_args, to_float_dtype
 from ..runtime import is_deepspeed_zero3_enabled as swift_is_zero3_enabled
-from ..utils import Context, Prompt, Word, findall
+from ..utils import Context, ContextType, Prompt, Word, findall
 from .llama import Llama3TemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
 
@@ -99,12 +101,8 @@ QWEN3_GUARD_TAIL_ASSISTANT = "\n\n<END CONVERSATION>\n\nProvide your safety asse
 
 
 class Qwen3GuardTemplate(Template):
-    """The official jinja folds the conversation into one assessment block.
-
-    It picks the variant from the last message's role, writes every message as ``USER:`` /
-    ``ASSISTANT:`` text inside ``<BEGIN CONVERSATION>`` ... ``<END CONVERSATION>`` and
-    ends with the assistant opener plus an empty think block.
-    """
+    """The official jinja folds the conversation into one assessment block, picking the variant
+    from the last message's role and ending with the assistant opener plus an empty think block."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
@@ -181,9 +179,8 @@ class Qwen3EmbTemplate(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res, loss, answer_len = super()._swift_encode(inputs)
-        # The repo tokenizes the formatted text with add_special_tokens=True, so the checkpoint's
-        # post-processor appends <|endoftext|> and last-token pooling reads that token. At inference
-        # a trailing empty assistant is rendered as the generation prompt, so the suffix never lands.
+        # The repo tokenizes with add_special_tokens=True, appending <|endoftext|> for last-token
+        # pooling; at inference the trailing empty assistant is the generation prompt, so append it.
         if not self.is_training and (not res or res[-1] != "<|endoftext|>"):
             res.append("<|endoftext|>")
             loss.append(0.0)
@@ -552,10 +549,8 @@ class Qwen2VLTemplate(Template):
         if not self.is_training:
             return inputs
         base_model = self.get_base_model(model)
-        # transformers >=5 nests both towers under `model.model` (Qwen2VLModel.visual /
-        # .language_model) and the top-level ForConditionalGeneration carries no `visual` at all,
-        # while earlier versions expose it directly. Admit both layouts: guarding on the flat one
-        # only made the nested branch below unreachable, so the merge silently never ran.
+        # transformers >=5 nests both towers under `model.model`; earlier versions expose `visual`
+        # directly. Admit both layouts so the merge runs in either case.
         if not (hasattr(base_model, "visual") or hasattr(getattr(base_model, "model", None), "visual")):
             return inputs
         input_ids = inputs["input_ids"]
@@ -736,6 +731,11 @@ class Qwen3_5Template(Qwen3VLTemplate):
     image_token_id = 248056
     video_token_id = 248057
 
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the agent template folds a user follow-up into the tool turn, so it still marks
+        # where the model's next answer begins
+        return self._get_last_user_index(messages)
+
     @staticmethod
     def _get_inputs_embeds_hf(inputs_embeds, inputs, visual, processor, config):
         if inputs.get("pixel_values") is not None or inputs.get("pixel_values_videos") is not None:
@@ -776,12 +776,7 @@ class Qwen3_5Template(Qwen3VLTemplate):
         # thinking block; earlier turns render bare, their reasoning already stripped from history.
         block = self.template_meta.non_thinking_prefix
         if block:
-            last_query = -1
-            for i, message in enumerate(inputs.messages):
-                # the agent template folds a user follow-up into the tool turn, so it still marks
-                # where the model's next answer begins
-                if message.get("role") == "user" or message.get("_tool_user_followup"):
-                    last_query = i
+            last_query = self._non_thinking_prefix_start(inputs.messages)
             for i, message in enumerate(inputs.messages):
                 content = message.get("content")
                 if (
@@ -802,11 +797,8 @@ class Qwen3_5Template(Qwen3VLTemplate):
         return self.template_meta.thinking_prefix or None
 
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
-        # Normalize message content so the swift backend byte-matches Qwen3.5/Qwen3.6
-        # HF `chat_template.jinja` rendering (per-role `|trim` and canonical <think> padding).
-        # Must run BEFORE super(), because super() merges/wraps tool messages into
-        # `<tool_response>...</tool_response>` blobs using the raw inner content.
-        # See: https://github.com/modelscope/ms-swift/issues/9276
+        # Normalize content to byte-match the HF jinja (per-role |trim, canonical think padding).
+        # Must run BEFORE super(), which wraps tool messages using the raw inner content.
         if isinstance(inputs.system, str):
             inputs.system = inputs.system.strip()
         for message in inputs.messages:
@@ -831,6 +823,10 @@ class Qwen3_5Template(Qwen3VLTemplate):
 
 
 class Qwen3_8Template(Qwen3_5Template):
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn, history and tool-call turns included
+        return -1
+
     reasoning_effort_instructions = {
         'xhigh': ('Reasoning effort is set to xhigh. Please think carefully through the task, validate key '
                   'assumptions, consider plausible alternatives, and prioritize correctness, consistency, '
@@ -890,6 +886,466 @@ register_template(QwenTemplateMeta(
 ))
 
 
+# Qwen4 chat protocol delimiters; the registration reuses them for thinking_prefix.
+IM_START = '<|im_start|>'
+IM_END = '<|im_end|>'
+THINK_O = '<' + 'think>'
+THINK_C = '</' + 'think>'
+TOOL_CALL_O = '<tool_call>'
+TOOL_CALL_C = '</tool_call>'
+MEDIA_TAGS = ('<image>', '<video>')
+REASONING_EFFORTS = ('xhigh', 'high', 'low', 'off')
+
+# Tools block text, identical to the checkpoint's rendering: prose is scaffolding, each
+# schema is data, so a schema cannot inject control tokens.
+TOOLS_HEAD = ('# Tools\n\n'
+              'You may call one or more functions to assist with the user query.\n\n'
+              'You are provided with function signatures within <tools></tools> XML tags:\n'
+              '<tools>\n')
+TOOLS_TAIL = ('</tools>\n\nIf you choose to call a function, use exactly this format:\n'
+              '<tool_call>\n')
+TOOL_CALL_EXAMPLE = ('<function={function-name}>\n'
+                     '<parameter={parameter-name}>\n'
+                     '{parameter-value}\n'
+                     '</parameter>\n'
+                     '</function>\n')
+
+
+def normalize_arguments(arguments: Any) -> List[tuple]:
+    """Normalize tool arguments (JSON string / dict / list of dicts) to ordered (key, value)."""
+    if arguments is None:
+        return []
+    if isinstance(arguments, str):
+        if not arguments.strip():
+            return []
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError as e:
+            raise ValueError(f'tool arguments not valid JSON: {arguments!r}') from e
+    if isinstance(arguments, dict):
+        return list(arguments.items())
+    if isinstance(arguments, list):
+        pairs = []
+        for item in arguments:
+            if not isinstance(item, dict):
+                raise ValueError(f'list argument element must be dict, got {item!r}')
+            pairs.extend(item.items())
+        return pairs
+    raise ValueError(f'unsupported arguments type: {type(arguments)}')
+
+
+def format_tool_call_body(name: str, arguments: Any) -> str:
+    """Render the XML-ish tool-call body (data, not control tokens)."""
+    body = ['<function=', name, '>\n']
+    for key, value in normalize_arguments(arguments):
+        value = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        body.extend(('<parameter=', str(key), '>\n', value, '\n</parameter>\n'))
+    body.append('</function>\n')
+    return ''.join(body)
+
+
+class Qwen4MoeTemplate(Qwen3_8Template):
+    """Qwen4 chat protocol rendered on the swift context engine.
+
+    Every turn is emitted as (scaffolding text, data ids): control delimiters are promoted by
+    the tokenizer while message content goes through `allow_special=False`. Each assistant turn
+    is a tight think block whose opener is untrained, and whose body is driven by the shared
+    `loss` / `loss_scale` / token-in-token-out machinery.
+    """
+
+    image_token_id = 248056
+    video_token_id = 248057
+
+    def _get_response_prefix(self, inputs=None):
+        # Bypass the Qwen3_5 fallback: enable_thinking=None must stay None so the
+        # decode guard can restore the think opener on the default path.
+        return Template._get_response_prefix(self, inputs)
+
+    @staticmethod
+    def _resolve_effort(enable_thinking, reasoning_effort) -> str:
+        if reasoning_effort is not None and reasoning_effort not in REASONING_EFFORTS:
+            raise ValueError(f'unsupported reasoning_effort: {reasoning_effort!r}, '
+                             f'expected one of {REASONING_EFFORTS}')
+        if reasoning_effort is None:
+            return 'off' if enable_thinking is False else 'high'
+        if enable_thinking is None or (enable_thinking is False) == (reasoning_effort == 'off'):
+            return reasoning_effort
+        raise ValueError(f'conflict thinking settings: enable_thinking={enable_thinking} '
+                         f'reasoning_effort={reasoning_effort}')
+
+    def _get_effort(self, inputs: Optional[StdTemplateInputs] = None) -> str:
+        return self._resolve_effort(
+            self._get_enable_thinking(inputs), self._get_chat_template_arg('reasoning_effort', inputs))
+
+    def _data_ids(self, text: str) -> List[int]:
+        """Encode message data the way the checkpoint does (`allow_special=False`)."""
+        if not text:
+            return []
+        tokenize_segment = getattr(self.tokenizer, 'tokenize_segment', None)
+        if tokenize_segment is not None:
+            return list(tokenize_segment(text, allow_special=False))
+        return list(self.tokenizer(text, add_special_tokens=False, split_special_tokens=True)['input_ids'])
+
+    @staticmethod
+    def _token_backed(content) -> tuple:
+        """Return ``(ids, mask)`` for a token-in-token-out response, else ``(None, None)``."""
+        ids = mask = None
+        if isinstance(content, list) and content and isinstance(content[0], int):
+            ids = list(content)
+        elif isinstance(content, dict):
+            ids = content.get('token_ids', content.get('input_ids'))
+            mask = content.get('loss_scale')
+        if not isinstance(ids, list) or not all(isinstance(token, int) for token in ids):
+            return None, None
+        if mask is not None:
+            if not isinstance(mask, list) or len(mask) != len(ids):
+                raise ValueError('token-backed response loss_scale must align with token_ids')
+            mask = [float(value) for value in mask]
+        return list(ids), mask
+
+    @classmethod
+    def _content_parts(cls, content) -> List[str]:
+        """Split content into text fragments and standalone ``<image>``/``<video>`` markers."""
+        if content is None:
+            return []
+        if isinstance(content, str):
+            return cls._split_media_tags(content)
+        if not isinstance(content, list):
+            raise ValueError(f'unsupported content type: {type(content).__name__}')
+        parts = []
+        for part in content:
+            if isinstance(part, str):
+                parts += cls._split_media_tags(part)
+                continue
+            part_type = part.get('type')
+            if part_type in (None, 'text'):
+                parts += cls._split_media_tags(part.get('text', ''))
+            elif part_type in ('image', 'image_url'):
+                parts.append('<image>')
+            elif part_type in ('video', 'video_url'):
+                parts.append('<video>')
+            else:
+                raise ValueError(f'qwen4_moe does not support content part type: {part_type!r}')
+        return parts
+
+    @staticmethod
+    def _split_media_tags(text: str) -> List[str]:
+        if '<image>' not in text and '<video>' not in text:
+            return [text] if text else []
+        return [piece for piece in re.split(r'(<image>|<video>)', text) if piece]
+
+    @staticmethod
+    def _trim_outer(parts: List[str]) -> List[str]:
+        """Strip the content block's outer whitespace, stopping at a media marker."""
+        for i, part in enumerate(parts):
+            if part in MEDIA_TAGS:
+                break
+            parts[i] = part.lstrip()
+            if parts[i]:
+                break
+        for i in range(len(parts) - 1, -1, -1):
+            if parts[i] in MEDIA_TAGS:
+                break
+            parts[i] = parts[i].rstrip()
+            if parts[i]:
+                break
+        return [part for part in parts if part]
+
+    def _to_contexts(self, parts: List[str]) -> List[Context]:
+        return [part if part in MEDIA_TAGS else self._data_ids(part) for part in parts]
+
+    @staticmethod
+    def _reasoning_text(reasoning) -> str:
+        if reasoning is None:
+            return ''
+        if isinstance(reasoning, str):
+            return reasoning
+        if isinstance(reasoning, list):
+            return ''.join(
+                part if isinstance(part, str) else (
+                    part.get('text', '') if isinstance(part, dict) and part.get('type') in (
+                        None, 'text') else json.dumps(part, ensure_ascii=False)) for part in reasoning)
+        return json.dumps(reasoning, ensure_ascii=False)
+
+    def _tool_call_parts(self, tool_call: dict) -> List[Context]:
+        function = tool_call.get('function', tool_call)
+        body = format_tool_call_body(function.get('name', ''), function.get('arguments'))
+        return [TOOL_CALL_O + '\n', self._data_ids(body), TOOL_CALL_C]
+
+    def _tools_block_parts(self, tools) -> List[Context]:
+        parts: List[Context] = [TOOLS_HEAD]
+        for tool in tools:
+            parts += [self._data_ids(json.dumps(self.agent_template.wrap_tool(tool), ensure_ascii=False)), '\n']
+        parts += [TOOLS_TAIL, self._data_ids(TOOL_CALL_EXAMPLE), TOOL_CALL_C]
+        return parts
+
+    @staticmethod
+    def _merge_tool_calls(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Fold `role='tool_call'` messages into the preceding assistant's `tool_calls`."""
+        merged: List[Dict[str, Any]] = []
+        for message in messages:
+            if message['role'] != 'tool_call':
+                merged.append(message)
+                continue
+            content = message['content']
+            if isinstance(content, str):
+                content = json.loads(content)
+            tool_call = {
+                'type': 'function',
+                'id': content.get('id'),
+                'function': {
+                    'name': content.get('name') or content.get('function', {}).get('name'),
+                    'arguments': content.get('arguments'),
+                },
+            }
+            if not merged or merged[-1]['role'] != 'assistant':
+                merged.append({'role': 'assistant', 'content': None})
+            merged[-1].setdefault('tool_calls', []).append(tool_call)
+            for key in ('loss', 'loss_scale'):
+                if key in message:
+                    merged[-1].setdefault(key, message[key])
+        return merged
+
+    def _assistant_parts(self, message: Dict[str, Any], *, is_history: bool, preserve_thinking: bool,
+                         thinking_off: bool) -> tuple:
+        """Return ``(head, body, tail)``: the untrained opener, the response, the separator.
+
+        Only ``body`` becomes the engine's response context, so the opener stays untrained and
+        the message-level ``loss`` / ``loss_scale`` and the base strategy keep their meaning.
+        """
+        content = message.get('content')
+        tool_calls = message.get('tool_calls') or []
+        token_ids, mask = self._token_backed(content)
+        head: List[Context] = [f'{IM_START}assistant\n', THINK_O]
+        if token_ids is not None:
+            # The rollout prompt ends with the think opener, so a masked copy may be prepended;
+            # keep exactly one opener and leave it on the prompt side.
+            opener = [self._think_o_id] + ([self._think_c_id] if thinking_off else [])
+            if token_ids[:len(opener)] == opener:
+                token_ids = token_ids[len(opener):]
+                mask = mask[len(opener):] if mask is not None else None
+            # Sampled ids may or may not carry the turn's closing <|im_end|>.
+            if token_ids and token_ids[-1] == self._im_end_id:
+                token_ids = token_ids[:-1]
+                mask = mask[:-1] if mask is not None else None
+            if thinking_off:
+                head.append(THINK_C)
+            body: List[Context] = [{'token_ids': token_ids, 'loss_scale': mask} if mask is not None else token_ids]
+        else:
+            reasoning = message.get('reasoning_content')
+            if reasoning is None:
+                reasoning = message.get('reasoning')
+            if (reasoning is None and isinstance(content, str) and content.startswith(THINK_O) and THINK_C in content):
+                prefix, _, content = content.partition(THINK_C)
+                reasoning = prefix[len(THINK_O):]
+                content = content.lstrip('\n')
+            reasoning_text = self._reasoning_text(reasoning).strip()
+            if is_history and not preserve_thinking:
+                reasoning_text = ''
+            body = []
+            if reasoning_text:
+                body.append(self._data_ids(reasoning_text))
+            if thinking_off and not reasoning_text:
+                head.append(THINK_C)
+            else:
+                body.append(THINK_C)
+            body += self._to_contexts(self._trim_outer(self._content_parts(content)))
+        for tool_call in tool_calls:
+            body += self._tool_call_parts(tool_call)
+        body.append(IM_END)
+        return head, body, ['\n']
+
+    def _turn_parts(self, role: str, content) -> List[Context]:
+        """user / system / tool turn: control frame plus untrained data."""
+        token_ids, _ = self._token_backed(content)
+        data = [token_ids] if token_ids is not None else self._to_contexts(self._content_parts(content))
+        frame = {
+            'user': (f'{IM_START}user\n', f'{IM_END}\n'),
+            'system': (f'{IM_START}system\n', f'{IM_END}\n'),
+            'tool': (f'{IM_START}tool\n', f'\n{IM_END}\n'),
+        }[role]
+        parts = [frame[0]] + data + [frame[1]]
+        return parts
+
+    def _swift_prepare_inputs(self, inputs: StdTemplateInputs) -> None:
+        effort = self._get_effort(inputs)
+        preserve_thinking = bool(self._get_preserve_thinking(inputs))
+        messages = self._merge_tool_calls(inputs.messages)
+        if (not self.is_training and messages and messages[-1]['role'] == 'assistant'
+                and messages[-1].get('content') is None):
+            messages.pop()
+        last_user = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
+        for i, message in enumerate(messages):
+            role = 'system' if message['role'] == 'developer' else message['role']
+            if role not in ('system', 'user', 'assistant', 'tool'):
+                raise ValueError(f'unsupported message role: {message["role"]!r}')
+            if role == 'assistant':
+                head, body, tail = self._assistant_parts(
+                    message,
+                    is_history=i < last_user,
+                    preserve_thinking=preserve_thinking,
+                    thinking_off=effort == 'off')
+                message.update(content=body, _head=head, _tail=tail)
+            else:
+                message['content'] = self._turn_parts(role, message.get('content'))
+            message['role'] = role
+            for key in ('reasoning_content', 'reasoning', 'tool_calls'):
+                message.pop(key, None)
+        inputs.messages = messages
+
+    @property
+    def _im_end_id(self) -> int:
+        return self.tokenizer.convert_tokens_to_ids(IM_END)
+
+    @property
+    def _think_o_id(self) -> int:
+        return self.tokenizer.convert_tokens_to_ids(THINK_O)
+
+    @property
+    def _think_c_id(self) -> int:
+        return self.tokenizer.convert_tokens_to_ids(THINK_C)
+
+    def _system_turns(self, inputs: StdTemplateInputs, effort: str) -> List[List[Context]]:
+        """The effort-instruction turn (always present, carries the tools block) plus the
+        user system turn."""
+        self.template_meta.check_system(inputs.system)
+        has_system = inputs.system is not None or inputs.system_parts is not None
+        raw = inputs.system_parts if inputs.system_parts is not None else inputs.system
+        system_data = self._to_contexts(self._content_parts(raw))
+        tools = self._tools_block_parts(inputs.tools) if inputs.tools else []
+        first: List[Context] = [self._data_ids(f'Reasoning effort is set to {effort}.')]
+        if tools:
+            first += ['\n\n'] + tools
+        turns = [[f'{IM_START}system\n'] + first + [f'{IM_END}\n']]
+        if has_system:
+            turns.append([f'{IM_START}system\n'] + system_data + [f'{IM_END}\n'])
+        return turns
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        effort = self._get_effort(inputs)
+        messages = inputs.messages
+        context_list: List[Context] = []
+        context_types: List[ContextType] = []
+        for turn in self._system_turns(inputs, effort):
+            context_list += turn
+            context_types += [ContextType.OTHER] * len(turn)
+
+        synthetic: List[Dict[str, Any]] = []
+        answer_len = 0
+        for message in messages:
+            if message['role'] != 'assistant':
+                context_list += message['content']
+                context_types += [ContextType.OTHER] * len(message['content'])
+                continue
+            head, tail = message.pop('_head'), message.pop('_tail')
+            context_list += head
+            context_types += [ContextType.OTHER] * len(head)
+            synthetic += [{'role': 'user', 'content': ''}, message]
+            context_list.append(message['content'])
+            context_types.append(ContextType.RESPONSE)
+            context_list += tail
+            context_types += [ContextType.OTHER] * len(tail)
+            answer_len = len(message['content'])
+
+        if not self.is_training and (not messages or messages[-1]['role'] != 'assistant'):
+            opener = [f'{IM_START}assistant\n', THINK_O] + ([THINK_C] if effort == 'off' else [])
+            context_list += opener
+            context_types += [ContextType.OTHER] * len(opener)
+            answer_len = 0
+
+        context_list, loss_scale_list = self.loss_scale(context_list, context_types, synthetic, **inputs.extra_kwargs)
+        return context_list, loss_scale_list, answer_len
+
+    def replace_tag(self, media_type, index, inputs):
+        tokens = super().replace_tag(media_type, index, inputs)
+        if media_type == 'video' and tokens == ['<|video_pad|>']:
+            return ['<|vision_start|><|video_pad|><|vision_end|>']
+        return tokens
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        if inputs.audios:
+            raise ValueError('qwen4_moe does not support audio inputs.')
+        encoded = Template._encode(self, inputs)
+        if self.mode in {'vllm', 'lmdeploy', 'sglang'}:
+            return encoded
+
+        processor = self.processor
+        input_ids = encoded['input_ids']
+        labels = encoded.get('labels')
+        loss_scale = encoded.get('loss_scale')
+        mm_mask = [False] * len(input_ids)
+        if inputs.images:
+            media_inputs = processor.image_processor(images=inputs.images, return_tensors='pt', do_resize=False)
+            media_grid_thw = media_inputs['image_grid_thw']
+            merge_length = processor.image_processor.merge_size**2
+            idx_list = findall(input_ids, self.image_token_id)
+
+            def _get_new_tokens(i):
+                return [self.image_token_id] * (media_grid_thw[i].prod() // merge_length)
+
+            input_ids, labels, loss_scale, mm_mask = self._extend_tokens(
+                input_ids, labels, loss_scale, idx_list, _get_new_tokens, mm_mask=mm_mask)
+            encoded.update(media_inputs)
+        if inputs.videos:
+            kwargs = {**inputs.mm_processor_kwargs, 'do_resize': False, 'return_metadata': True, 'return_tensors': 'pt'}
+            media_inputs, video_repls = processor._process_videos(inputs.videos, **kwargs)
+            media_inputs.pop('video_metadata', None)
+            idx_list = findall(input_ids, self.video_token_id)
+
+            def _get_new_tokens(i):
+                return self.tokenizer.tokenize_segment(video_repls[i], allow_special=True)
+
+            input_ids, labels, loss_scale, mm_mask = self._extend_tokens(
+                input_ids, labels, loss_scale, idx_list, _get_new_tokens, mm_mask=mm_mask)
+            encoded.update(media_inputs)
+        encoded.update(input_ids=input_ids, labels=labels, loss_scale=loss_scale)
+        if self.requires_mm_token_type_ids and any(mm_mask):
+            encoded['mm_token_type_ids'] = self.create_mm_token_type_ids(input_ids, mm_mask)
+        return encoded
+
+    def prepare_engine_kwargs(self) -> Dict[str, Any]:
+        self.require_capabilities(TemplateCapability.ENGINE_KWARGS)
+        if self.mode == 'vllm':
+            # vLLM registers Qwen4MoeForConditionalGeneration as an alias of the qwen4_exp
+            # implementation (https://github.com/vllm-project/vllm/pull/71659). Older versions
+            # only know the latter, so fall back to it instead of overriding unconditionally.
+            from vllm.model_executor.models.registry import ModelRegistry
+            if 'Qwen4MoeForConditionalGeneration' not in ModelRegistry.get_supported_archs():
+                return {'hf_overrides': {'architectures': ['Qwen4ExpForConditionalGeneration']}}
+        return super().prepare_engine_kwargs()
+
+    def decode_generate_ids(self, generate_ids, *, is_finished=True, first_token=True, template_inputs=None, **kwargs):
+        response = super().decode_generate_ids(
+            generate_ids, is_finished=is_finished, first_token=first_token,
+            template_inputs=template_inputs, **kwargs)
+        messages = None if template_inputs is None else template_inputs.messages
+        if (first_token and isinstance(response, str)
+                and (not messages or messages[-1]['role'] != 'assistant') and self._get_effort(template_inputs) != 'off'
+                and not self._get_response_prefix(template_inputs)):
+            # `default_enable_thinking=None` leaves the base prefix empty on the default path,
+            # so the think opener has to be restored here instead.
+            response = THINK_O + response
+        return response
+
+
+register_template(
+    QwenTemplateMeta(
+        'qwen4_moe',
+        template_cls=Qwen4MoeTemplate,
+        prefix=[],
+        prompt=[],
+        chat_sep=[],
+        suffix=[],
+        system_prefix=['{{SYSTEM}}'],
+        default_system=None,
+        agent_template='qwen4_moe',
+        # preserve_thinking=True comes from the Qwen3_8 default (dev keeps it instance-level)
+        default_enable_thinking=None,
+        thinking_prefix=THINK_O,
+        non_thinking_prefix=THINK_O + THINK_C,
+        is_thinking=True))
+
+
 register_template(
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_5,
@@ -899,10 +1355,8 @@ register_template(
         non_thinking_prefix="<think>\n\n</think>\n\n",
         agent_template="qwen3_5",
         is_thinking=True,
-        # Fallback for checkpoints whose jinja cannot be probed (e.g. no chat template shipped):
-        # the 0.8B/2B official default. The family's official defaults split by size (4B/9B/27B/
-        # 35B-A3B/3.6 default ON), so a checkpoint that ships a jinja gets its own default resolved
-        # by ``Template._resolve_thinking_default_from_jinja`` instead of this single boolean.
+        # Fallback for checkpoints whose jinja cannot be probed (the 0.8B/2B default); checkpoints
+        # shipping a jinja get their own default via _resolve_thinking_default_from_jinja.
         default_enable_thinking=False,
         detect_thinking_default_from_jinja=True,
     )
@@ -929,9 +1383,8 @@ class Qwen3VLEmbTemplate(Qwen3VLTemplate):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res, loss, answer_len = super()._swift_encode(inputs)
-        # See Qwen3EmbTemplate: the ST pipeline tokenizes the rendered text with add_special_tokens=True
-        # (config_sentence_transformers/sentence_bert_config both point at add_generation_prompt=True),
-        # appending <|endoftext|> for the last-token pooling head.
+        # See Qwen3EmbTemplate: the ST pipeline tokenizes with add_special_tokens=True, appending
+        # <|endoftext|> for the last-token pooling head.
         if not self.is_training and (not res or res[-1] != "<|endoftext|>"):
             res.append("<|endoftext|>")
             loss.append(0.0)
@@ -951,9 +1404,8 @@ register_template(
 class Qwen3VLRerankerTemplate(Qwen3VLTemplate):
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # The checkpoint's additional_chat_templates/reranker.jinja fills <Instruct> from the system
-        # message (``messages | selectattr("role", "eq", "system") | first``), so the system block and
-        # the instruction are the same text -- the judge prompt, not a retrieval sentence.
+        # The reranker.jinja fills <Instruct> from the system message, so the system block and
+        # the instruction are the same text (the judge prompt, not a retrieval sentence).
         instruction = inputs.system or qwen3_reranker_system
         query = inputs.messages[0]["content"]
         document = inputs.messages[1]["content"]
@@ -996,17 +1448,32 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         self.seconds_per_chunk = getattr(processor, 'seconds_per_chunk', None)
         self.position_id_per_seconds = getattr(processor, 'position_id_per_seconds', None)
         if self.seconds_per_chunk is None or self.position_id_per_seconds is None:
-            if self.version == 'omni_v2_5':
-                from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
-
-                defaults = Qwen2_5OmniProcessorKwargs._defaults
+            videos_kwargs = getattr(processor, 'videos_kwargs', None) or {}
+            if 'seconds_per_chunk' in videos_kwargs and 'position_id_per_seconds' in videos_kwargs:
+                self.seconds_per_chunk = videos_kwargs['seconds_per_chunk']
+                self.position_id_per_seconds = videos_kwargs['position_id_per_seconds']
+                audio_defaults = getattr(processor, 'audio_kwargs', None)
             else:
-                from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import Qwen3OmniMoeProcessorKwargs
+                try:
+                    if self.version == 'omni_v2_5':
+                        from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
 
-                defaults = Qwen3OmniMoeProcessorKwargs._defaults
-            self.seconds_per_chunk = defaults['videos_kwargs']['seconds_per_chunk']
-            self.position_id_per_seconds = defaults['videos_kwargs']['position_id_per_seconds']
-            audio_defaults = defaults.setdefault('audio_kwargs', {})
+                        defaults = Qwen2_5OmniProcessorKwargs._defaults
+                    else:
+                        from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import (
+                            Qwen3OmniMoeProcessorKwargs,
+                        )
+
+                        defaults = Qwen3OmniMoeProcessorKwargs._defaults
+                    self.seconds_per_chunk = defaults['videos_kwargs']['seconds_per_chunk']
+                    self.position_id_per_seconds = defaults['videos_kwargs']['position_id_per_seconds']
+                    audio_defaults = defaults.setdefault('audio_kwargs', {})
+                except (ImportError, AttributeError, KeyError) as e:
+                    # transformers>=5.25 drops Qwen*ProcessorKwargs._defaults; the processor class
+                    # attributes above are the supported source.
+                    raise ValueError(
+                        f'Cannot resolve omni video defaults for {self.version!r} from {type(processor).__name__}'
+                    ) from e
         else:
             audio_defaults = getattr(processor, 'audio_kwargs', None)
         if self.version == 'omni_v3' and audio_defaults is not None:
@@ -1186,9 +1653,8 @@ class Qwen2_5OmniTemplate(Qwen2_5VLTemplate):
         media_inputs.pop("input_ids")
         media_inputs.pop("attention_mask")
         media_inputs = to_float_dtype(media_inputs, self.model_info.torch_dtype)
-        # The processor receives pre-sampled frames (no fps) and computes `video_second_per_grid` from the
-        # default fps=1.0. Override it with the fps actually used during sampling so the temporal position
-        # ids and the audio/video token interleaving honor the user-configured fps.
+        # The processor gets pre-sampled frames (no fps) and defaults fps=1.0; override
+        # video_second_per_grid with the sampling fps so temporal ids / interleaving are right.
         fps = inputs.mm_processor_kwargs.get("fps")
         if inputs.videos and fps and "video_second_per_grid" in media_inputs:
             video_processor = getattr(processor, "video_processor", None) or processor.image_processor
@@ -1359,18 +1825,16 @@ class Qwen3OmniTemplate(Qwen2_5OmniTemplate):
         return inputs
 
     def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
-        # the jinja counts a user turn as the query only when its content is a string; a parts-form
-        # conversation has no such turn, nothing counts as after-the-query, and the final response
-        # renders without the empty think block
+        # The jinja counts a user turn as the query only when its content is a string; a
+        # parts-form conversation has none, so the final response renders no empty think block.
         if inputs.content_parts:
             return
         super()._add_non_thinking_prefix(inputs, thinking_prefix)
 
 
 register_template(
-    # the shipped Omni jinja ends at the assistant opener: no think prefill (its Thinking checkpoint
-    # ships the same template), but it does render the empty think block on the final training
-    # response, and its string arguments go through verbatim (the qwen3 agent, not hermes)
+    # The shipped Omni jinja ends at the assistant opener (no think prefill) but renders the
+    # empty think block on the final training response; string arguments go verbatim (qwen3 agent).
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_omni,
         template_cls=Qwen3OmniTemplate,
@@ -1402,6 +1866,19 @@ class Qwen3ASRTemplate(Template):
     ) -> List[Context]:
         assert media_type == "audio"
         return ["<|audio_start|><|audio_pad|><|audio_end|>"]
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        # Qwen3-ASR generates "language {Language}<asr_text>{transcript}"; prepend that envelope
+        # to training responses lacking it (a bare transcript fights the pretrained prior).
+        if not self.is_training:
+            return
+        language = inputs.chat_template_kwargs.get("language", "Chinese")
+        envelope = f"language {language}<asr_text>"
+        for message in inputs.messages:
+            content = message.get("content")
+            if message.get("role") == "assistant" and isinstance(content, str) and "<asr_text>" not in content:
+                message["content"] = envelope + content
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -1467,9 +1944,8 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_asr,
         template_cls=Qwen3ASRTemplate,
-        # Even without adding a system message,
-        # the '<|im_start|>system\n<|im_end|>\n' prefix is still present.
-        # Align with the qwen3_asr template.
+        # The '<|im_start|>system\n<|im_end|>\n' prefix is present even without a system
+        # message; align with the qwen3_asr template.
         system_prefix=None,
         default_system=None,
         prefix=["<|im_start|>system\n{{SYSTEM}}<|im_end|>\n"],
@@ -1953,8 +2429,8 @@ register_template(
 
 @dataclass
 class MarcoO1TemplateMeta(QwenTemplateMeta):
-    # exact text of the shipped jinja's built-in system block (keep every space and the doubled
-    # characters: the jinja really renders "另一个是是数学", a space after the comma, and no "语言")
+    # Exact text of the shipped jinja's built-in system block: keep every space, the doubled character
+    # in the math clause and the space after the comma, exactly as the jinja renders them.
     default_system: Optional[str] = (
         '\n'
         '你是一个经过良好训练的AI助手，你的名字是Marco-o1.由阿里国际数字商业集团的AI Business创造.\n'
@@ -2014,12 +2490,8 @@ YUFENG_XGUARD_TEMPLATE = (
     "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 )
 class YufengXGuardTemplate(Template):
-    """Fold the conversation into one classification block, like the official jinja.
-
-    The shipped jinja has no role loop: it puts ``messages[0].content`` after ``Input Text:``
-    and, when a second message exists, ``messages[1].content`` after ``[LLM Response]``. A system
-    message takes position zero the same way the official template would.
-    """
+    """Fold the conversation into one classification block, like the official jinja:
+    messages[0] after ``Input Text:``, messages[1] (if any) after ``[LLM Response]``."""
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)

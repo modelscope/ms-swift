@@ -1,18 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Patch a Qwen3-TTS model's ``forward`` to implement dual-channel training loss.
 
-Qwen3-TTS (from the external ``qwen_tts`` package, registered into transformers' Auto classes) ships
-an inference-oriented ``forward`` with no trainable loss path. This patch replaces ``forward`` with a
-training variant that mirrors legacy swift's ``_patch_qwen3_tts_forward`` (swift/model/models/qwen.py):
-
-* ``input_ids`` is dual-channel ``[B, T, 2]`` -- channel 0 is text tokens, channel 1 is codec tokens;
-  they are embedded separately, masked, summed, with the speaker embedding injected at position 6.
-* sub-talker codec embeddings (code-predictor layers 1..15) are added into the input embeddings.
-* the ``talker`` computes the main codec-0 loss; a sub-talker cross-entropy is computed from the
-  talker hidden states at codec positions and added with weight ``sub_talker_loss_weight`` (0.3).
-
-The replacement is reversible via ``unpatch``, so the model's native inference ``forward`` is
-restored on context exit -- unlike swift legacy's permanent ``MethodType`` replacement.
+``input_ids`` is dual-channel ``[B, T, 2]`` (channel 0 text, channel 1 codec), embedded separately,
+masked and summed, with the speaker embedding injected at codec position 6 and the sub-talker
+codec embeddings added; a sub-talker cross-entropy is added to the talker loss with weight
+``sub_talker_loss_weight``. Reversible via ``unpatch``.
 """
 from types import MethodType
 

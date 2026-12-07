@@ -1,10 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# MOPD (Multi-teacher On-Policy Distillation) with the whole training process written out: like
-# OPSD the student trains on its OWN rollouts, but K frozen teachers each score the same response
-# tokens under their privileged view (the dataset's solution column) and the student matches a
-# WEIGHTED MIXTURE of their logps (signal='multi_logps'; teacher_weights are normalized inside the
-# loss). Everything else is the OPSD shape: lmbda=1, opsd_reverse=True, no reward.
-# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/mopd/mopd.py
+
 import math
 
 from swift.dev.builder import build_prompt_dataloader
@@ -150,10 +145,8 @@ def main() -> None:
             sync()  # INITIAL PUBLICATION: the sampler must start from the student's weights.
             for rows, facts in driver:
                 reclaim()
-                # THE TEACHER SIGNAL (the heart of distillation): the driver issues the teacher
-                # forward(s) over the SAME response tokens, teachers on disjoint device groups overlapping; the teacher output rides
-                # the kwargs as references (the driver never holds it). Only whole optimizer batches
-                # train; the tail that cannot fill one is dropped.
+                # TEACHER SIGNAL: teacher forwards over the SAME response tokens (outputs ride the
+                # kwargs as references); only whole optimizer batches train, the tail is dropped.
                 dropped = len(rows) % update_batch_size
                 if dropped:
                     logger.warning(
@@ -176,9 +169,8 @@ def main() -> None:
                 if state.reached_max() or state.should_stop():
                     break
         finally:
-            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
-            # error must not mask a training exception), then close the tracker, save the final
-            # checkpoint and release every actor the cluster owns.
+            # TEARDOWN order: close the driver and return lent devices first so a cleanup error
+            # cannot mask a training exception; then tracker, final checkpoint, actor release.
             close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()

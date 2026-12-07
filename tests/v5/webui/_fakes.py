@@ -1,16 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared fixtures-of-code for the webui orchestration tests.
-
-Two layers live here:
-
-* declaration builders -- the v4 two-loop graph (solver + question loops),
-  its v3 ancestor, and surgical variants (extra model, checkpoint, extra
-  stage). They are plain dicts: the test IS the declaration's oracle.
-* fake components -- ``FakeResource`` / ``FakeIterator`` / ``FakeStage``
-  replace the real bindings so the DAGController and GraphSession protocols
-  (clicks, circles, pause boundaries, pagination) run without engines while
-  every observable (invocations, spans, takes, commits) stays assertable.
-"""
 from __future__ import annotations
 
 import copy
@@ -39,28 +27,13 @@ def edge(edge_id, source, source_port, target, target_port, slot=''):
 
 
 def base_declaration():
-    """The two-loop graph: a question loop (chall -> train_q) feeding a solver
-    loop (driver -> score -> adv -> train -> sync) through the cross-frame
-    edge x1 -- a round boundary, never a same-round dependency.
+    """The two-loop graph: a question loop (chall -> train_q) feeding a solver loop
+    (driver -> score -> adv -> train -> sync) through the cross-frame edge x1.
 
-    v6 contract, and why x1 has this shape. The trajectory is the only sample
-    payload: ``score`` writes its named columns back onto it instead of exporting
-    a REWARD, and ``advantage`` writes the training target back onto it instead of
-    exporting an ADV, so the solver's chain is the single linear pipe
-    driver.trajectory -> score.trajectory -> adv.trajectory -> train.batch with no
-    side channel into ``train.batch``. Cross-frame edges must be DATA edges ("跨环只能是数据
-    边；环间顺序由供数环完成一圈表达"), and every TRAJ input in the solver loop is
-    already owned by that pipe, so the question loop enters through the one data
-    port the pipe leaves free: ``adv.old_out``, the pre-update policy forward the
-    estimator uses for importance sampling. The challenger's answers are forwarded
-    through a frozen ``model_forward`` to produce it. ``fwd_q.model`` comes from
-    ``policy`` rather than ``policy_q`` on purpose -- wiring the question loop's
-    policy into a solver-frame member drags it into ``sync.model``'s scope, and
-    scope resolution then refuses to choose between the two MODEL candidates.
-    This edge list is what ``GraphUpgrade._replay_v4_ports`` produces from the v4
-    ancestor plus that one re-entrant lane; it is written out literally because
-    the test is the declaration's oracle and must not inherit the upgrade path's
-    behavior."""
+    Cross-frame edges must be DATA edges, so the question loop enters through ``adv.old_out``;
+    ``fwd_q.model`` comes from ``policy`` on purpose (wiring policy_q would make ``sync.model``'s
+    scope ambiguous). Written out literally: the test is the declaration's oracle and must not
+    inherit the upgrade path's behavior."""
     nodes = [
         node('ds', 'dataset', {'dataset': ['AI-ModelScope/gsm8k']}),
         node('loader', 'dataloader'),
@@ -119,13 +92,9 @@ def base_declaration():
 
 
 def with_second_model(declaration):
-    """A frozen reference model enters the solver loop through model_forward.
-
-    ``sync.model`` stays unwired, so scope resolution must see two MODEL
-    candidates (policy, policy2) and refuse to guess. ``model_forward`` exports a
-    single MODEL_OUTPUT port named ``out`` -- the fields it carries are declared
-    by its ``outputs`` param, not by separate ports -- and a supplementary field
-    reaches ``train_step`` through the many-valued ``lanes`` port under its slot."""
+    """A frozen reference model enters via model_forward; ``sync.model`` stays unwired so scope
+    resolution sees two MODEL candidates and must refuse. ``model_forward`` exports a single ``out``
+    port (fields declared by its ``outputs`` param); extras reach train_step via the ``lanes`` slot."""
     result = copy.deepcopy(declaration)
     result['nodes'] += [
         node('policy2', 'model', {'model': MODEL_ID, 'freeze': True}),
@@ -267,16 +236,9 @@ class FakeStage:
 
 
 def current(declaration):
-    """The declaration at the running registry version, via the product's own upgrade service.
-
-    A fixture that declares a graph in the vocabulary of an older registry goes stale the moment
-    the registry moves, and then fails at setup with a version error that says nothing about the
-    code under test. Routing it through ``upgrade.run`` is what a real saved canvas does, so the
-    migration is exercised instead of worked around.
-
-    ``can_confirm`` is asserted rather than skipped: a graph that still needs a human choice has
-    no single current form, and building one anyway would test a graph nobody declared.
-    """
+    """The declaration at the running registry version via ``upgrade.run`` (what a real saved
+    canvas does); ``can_confirm`` is asserted -- a graph needing a human choice has no single
+    current form."""
     result = upgrade.run({'graph': declaration})
     assert not result.get('error'), result['error']
     assert result['can_confirm'], (f'旧图无法无人工确认地迁移：choices={result["choices"]} '

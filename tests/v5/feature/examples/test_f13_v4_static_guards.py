@@ -1,22 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F13 (gap_20261129, QUEUE:136) — U5c static/doc guards + 02-D-1 teardown structure, PR tier.
-
-Rows covered (report line -> test):
-  01-F-3 / R-5 (U5c:13)  -> test_v4_docs_prefix_every_routed_cli_with_the_v4_flag
-  01-F-4      (U5c:15)  -> test_v4_py_env_assignments_only_in_rft
-  01-D-1      (U5c:14)  -> test_v4_readme_documents_the_routing_prefix
-  R-17        (U5c:19)  -> test_router_replay_docs_point_at_live_flags
-  02-D-1      (U5c:17)  -> test_rl_examples_teardown_closes_driver_before_reclaim /
-                           test_rl_examples_reclaim_sleeps_sampler_before_reclaim
-                           (the 2-GPU colocate smoke of U5c:18 is owed-a-GPU, registered in VERDICT)
-
-Every guard is a pure function over text/AST so the reverse control perturbs ONE point of the
-INPUT in-process (no product-source injection): the guard must go red on the perturbed input and
-stay green on the real tree. Oracle: ``swift/cli/main.py::ROUTE_MAPPING`` (which subcommands the
-v4 router actually routes), the filesystem, and the处置表 structure — not another product path.
-
-CPU-only, unmarked L1.
-"""
 import ast
 import json
 import re
@@ -72,11 +54,8 @@ def _logical_lines(block):
 
 
 def _routed_violations(text, route_names):
-    """Routed CLI invocations whose env prefix lacks USE_SWIFT_V5=0.
-
-    A block with ``export USE_SWIFT_V5=0`` is exempt as a whole; ``web-ui`` is exempt (no v4 route
-    conflict). Returns [(line, subcommand)] for every violation.
-    """
+    """Routed CLI invocations whose env prefix lacks USE_SWIFT_V5=0, as [(line, subcommand)]; blocks
+    exporting the flag and ``web-ui`` are exempt."""
     violations = []
     for block in _md_shell_blocks(text):
         if re.search(r'export\s+USE_SWIFT_V5=0', block):
@@ -113,7 +92,7 @@ def _doc_texts(path):
 
 
 def test_v4_docs_prefix_every_routed_cli_with_the_v4_flag():
-    """01-F-3: every routed `swift <sub>` / `megatron <sub>` line in v4 docs/examples carries the
+    """Every routed `swift <sub>` / `megatron <sub>` line in v4 docs/examples carries the
     USE_SWIFT_V5=0 prefix (or its block exports it)."""
     routes = _route_mapping()
     bad = []
@@ -136,7 +115,7 @@ def test_v4_docs_prefix_reverse_unprefixed_line_is_caught():
     assert _routed_violations('```shell\nswift web-ui\n```', routes) == []
 
 
-# --- 01-F-4: env assignments in v4 python ----------------------------------------------------
+# --- env assignments in v4 python --------------------------------------------------------------
 
 def _env_assignment_files(sources):
     """sources: {relpath: source}. Returns the set of files assigning USE_SWIFT_V5 into the env."""
@@ -181,7 +160,7 @@ def test_v4_py_env_assignments_reverse_new_assignment_is_caught():
     assert _env_assignment_files({'x.py': "os.putenv('USE_SWIFT_V5', '0')\n"}) == {'x.py'}
 
 
-# --- 01-D-1: README routing section -----------------------------------------------------------
+# --- README routing section ---------------------------------------------------------------------
 
 def _readme_routing_ok(text):
     return ('## Routing to the v4 CLI' in text and 'USE_SWIFT_V5=0 swift sft' in text
@@ -199,12 +178,7 @@ def test_v4_readme_reverse_removed_section_is_caught():
     assert not _readme_routing_ok(perturbed)
 
 
-# --- R-17: router replay docs point at live flags ----------------------------------------------
-
-def _section_order_ok(text, first_heading, second_heading, needle):
-    i, j = text.find(first_heading), text.find(second_heading)
-    return 0 <= i < j and needle in text[i:j]
-
+# --- router replay docs point at live flags ------------------------------------------------------
 
 def test_router_replay_docs_point_at_live_flags():
     # (1) the two v4 router_replay.md carry no runnable swift/megatron CLI and point at online-rl.mdx
@@ -214,40 +188,43 @@ def test_router_replay_docs_point_at_live_flags():
         for block in _md_shell_blocks(text):
             assert not re.search(r'(^|\s)(swift|megatron)\s+\w', block), rel
         assert 'online-rl.mdx' in text, rel
-    # (2) online-rl.mdx: the router-replay section precedes the other-workflows section and
-    #     documents --vllm_engine_kwargs
+    # (2) online-rl.mdx carries the router-replay concept section ahead of the training-curves
+    #     section. The runnable flags live in the example script + cli.mdx, not this conceptual page.
     for rel, first, second in (
-            ('docs/v5/source_zh/alignment/online-rl.mdx', '## 🔁 路由回放', '## 🎯 其他在线训练流程'),
-            ('docs/v5/source_en/alignment/online-rl.mdx', '## Router replay', '## Other online workflows')):
+            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## 🔁 MoE 路由回放', '## 📈 训练曲线'),
+            ('docs/v5/source_en/algorithms/online-rl.mdx', '## 🔁 MoE routing replay', '## 📈 Training curves')):
         text = (REPO / rel).read_text(encoding='utf-8')
-        assert _section_order_ok(text, first, second, '--vllm_engine_kwargs'), rel
-    # (3) the referenced example exists
-    assert (REPO / 'examples/v5/rl/grpo/router_replay/router_replay.sh').is_file()
-    # (4) the doc table's first column == the config Literal's values
+        i, j = text.find(first), text.find(second)
+        assert 0 <= i < j, rel
+    # (3) the referenced example exists and documents the live runnable flags (R2/R3 + the vLLM
+    #     routing-export switch), which is where the docs now carry them.
+    example = (REPO / 'examples/v5/rl/grpo/router_replay/router_replay.sh').read_text(encoding='utf-8')
+    assert '--router_replay_mode R2' in example
+    assert '--router_replay_mode R3' in example
+    assert '--vllm_engine_kwargs' in example
+    # (4) the config Literal's values are exactly the modes the example exercises
     tree = ast.parse((REPO / 'swift/dev/config/rl_config.py').read_text(encoding='utf-8'))
     literal = None
     for node in ast.walk(tree):
         if isinstance(node, ast.AnnAssign) and getattr(node.target, 'id', None) == 'router_replay_mode':
             literal = [elt.value for elt in node.annotation.slice.elts]
     assert literal == ['disabled', 'R2', 'R3']
-    text = (REPO / 'docs/v5/source_zh/alignment/online-rl.mdx').read_text(encoding='utf-8')
-    section = text[text.find('## 🔁 路由回放'):text.find('## 🎯 其他在线训练流程')]
-    rows = [line for line in section.splitlines() if line.strip().startswith('|')]
-    first_col = [re.search(r'`(\w+)`', r.split('|')[1]).group(1) for r in rows[2:]]  # skip header + separator
-    assert first_col == literal, (first_col, literal)
+    for mode in ('R2', 'R3'):
+        assert f'--router_replay_mode {mode}' in example, mode
     # (5) vllm_engine_kwargs is a live RolloutConfig field
     from swift.dev.config import RolloutConfig
     assert 'vllm_engine_kwargs' in RolloutConfig.__dataclass_fields__
 
 
 def test_router_replay_reverse_swapped_sections_are_caught():
-    text = (REPO / 'docs/v5/source_zh/alignment/online-rl.mdx').read_text(encoding='utf-8')
-    i, j = text.find('## 🔁 路由回放'), text.find('## 🎯 其他在线训练流程')
+    text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
+    first, second = '## 🔁 MoE 路由回放', '## 📈 训练曲线'
+    i, j = text.find(first), text.find(second)
     swapped = text[:i] + text[j:] + '\n' + text[i:j]
-    assert not _section_order_ok(swapped, '## 🔁 路由回放', '## 🎯 其他在线训练流程', '--vllm_engine_kwargs')
+    assert not (0 <= swapped.find(first) < swapped.find(second))
 
 
-# --- 02-D-1: RL example teardown structure -----------------------------------------------------
+# --- RL example teardown structure ---------------------------------------------------------------
 
 def _call_name(node):
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
@@ -275,13 +252,13 @@ def _teardown_structure(source):
     reclaim_idx = [i for i, n in enumerate(names) if n == 'reclaim']
     inner_ok = bool(reclaim_idx) and close_idx < reclaim_idx[-1] and names[-1] == 'reclaim'
     outer_ok = 'finalize_rl_resources' in [_call_name(s) for s in outer.finalbody]
-    # the statements right after the inner Try: on_train_end() first, save_final_checkpoint before
-    # the outer finally (a critic wait_async_saves may sit between them).
+    # After the inner Try: on_train_end() first, then a final checkpoint save before the outer
+    # finally (a critic wait_async_saves may sit between them).
     body = outer.body
     idx = body.index(inner)
     following = [_call_name(s) for s in body[idx + 1:]]
     post_ok = bool(following) and following[0] == 'state.handler.on_train_end' \
-        and 'save_final_checkpoint' in following
+        and any(n in ('save_final_checkpoint', 'ckpts.final') for n in following)
     nonlocal_ok = True
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef) and node.name in ('sync', 'reclaim'):
@@ -342,8 +319,12 @@ def _exec_sync_reclaim(source, colocate):
         calls.append('reclaim_devices')
 
     stub = Resources()
+    # The closures reference component locals by bare name; benign stub objects let them run
+    # and record the call order under test.
+    components = {name: object() for name in
+                  ('model', 'sampler', 'engine', 'reference', 'reward', 'trainer', 'critic', 'teacher', 'rollout')}
     env = dict(publish_policy=publish_policy, reclaim_training_devices=reclaim_training_devices,
-               resources=stub, cluster=stub, rollout_config=object(), companions=())
+               resources=stub, cluster=stub, rollout_config=object(), companions=(), **components)
     import textwrap
     bodies = '\n'.join(textwrap.indent(textwrap.dedent(wanted[name]), '    ')
                        for name in ('mark_lent', 'sync', 'reclaim'))

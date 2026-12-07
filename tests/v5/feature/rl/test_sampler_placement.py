@@ -1,4 +1,4 @@
-"""RL sampler placement must preserve independent trainer and rollout parallelism."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 from types import SimpleNamespace
 
 import unittest

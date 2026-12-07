@@ -1,15 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The coding environment: a persistent per-episode workspace plus ``run_command``.
+"""Per-episode workspace plus ``run_command``; episodes end via the rollout's max_turns (done=False).
 
-A subprocess under ``bash -c`` with a timeout and an address-space cap, mirroring
-``LocalEnv``'s isolation posture (a cap on runaway scripts, not on hostile ones --
-trusted-code policy lives with the run, not the env). ``reset`` clears the
-workspace so each episode starts clean; ``step`` runs one command and returns its
-combined output, truncated to keep one verbose command from eating the episode's
-context. The episode never ends from the environment side (``done=False``): turn
-count is the rollout's ``max_turns`` knob.
+The address-space cap bounds runaway scripts, not hostile code (trusted-code policy lives with the run).
 """
-# MEASURED: not run — coding_env module not installed (2026-11-24)
 import os
 import shlex
 import subprocess
@@ -18,9 +11,8 @@ from typing import Any, Dict, List, Optional
 
 MAX_OBSERVATION_CHARS = 8 * 1024
 
-#: The one tool this environment advertises; names and argument spellings follow
-#: ``twinkle_agentic.envs.base.DEFAULT_TOOLS`` so a trajectory built against the
-#: sandbox replays here unchanged.
+#: The one advertised tool; names/argument spellings follow twinkle_agentic.envs.base.DEFAULT_TOOLS
+#: so sandbox-built trajectories replay here unchanged.
 RUN_COMMAND_TOOL = {
     'type': 'function',
     'function': {

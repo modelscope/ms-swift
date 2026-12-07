@@ -1,27 +1,8 @@
-"""Standalone torchrun entry: one phase of the Megatron mode='local' save/resume closed-loop test.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Launched by test_run_sft_e2e.py::test_run_sft_megatron_local_save_resume as SEPARATE torchrun
-subprocesses (one per phase, each a clean process). Phases:
-  - A            : seed0, train N steps, save (weights + optimizer).  [reference to resume from]
-  - B            : seed999, resume A, train 0 steps, save.            [main criterion vs A]
-  - cont         : seed0, train 2N steps continuous, save + dump per-step loss. [trajectory ref]
-  - resume_cont  : seed0, resume A (already N steps), train N more, save + dump loss. [interrupt path]
+"""Torchrun entry for one phase (A/B/cont/resume_cont) of the Megatron save/resume test.
 
 Writes {"phase", "losses", "weights_path", "optim_dir"} to --out on rank 0.
-
-Why this shape (per the review):
-  - MAIN (weights bit-exact): B inits with a DIFFERENT seed (999) then resumes A; if resume fully
-    restores, B's saved weights == A's bit-for-bit. Any non-zero diff means load_state_dict(
-    strict=False) (twinkle megatron.py:1204/1209) silently dropped/misplaced a shard.
-  - SECONDARY (optimizer existence): the optimizer dist-ckpt is checked only for presence + key/
-    shape/step completeness (catches whole-shard loss/misplacement). NOTE: optimizer momentum
-    ROUND-TRIP NUMERIC accuracy is NOT directly gated here -- with a 0-step resume there is no
-    cheap direct criterion, and the last-bit region has known upstream mcore round-trip noise
-    (~1e-4, see doc P2-4c-1), so pinning a baseline-less numeric band would risk false alarms.
-  - MUST (trajectory): interrupt-resume (A+B_cont) vs continuous (cont) loss trajectories must
-    match within an OBSERVED band -- this is the ONLY end-to-end signal that optimizer momentum was
-    actually restored to the SAVED values (not silently reloaded as zero), which neither the weight
-    nor the existence criterion can catch.
 """
 import argparse
 import json
@@ -66,11 +47,8 @@ def _build(seed):
         mixed_precision='no',
         bridge_backend='mcore-bridge',
         use_distributed_optimizer=True)
-    # lr=1e-6: small enough that single-sample training loss decreases smoothly/monotonically. A
-    # larger lr (1e-4) makes the toy single-sample loss diverge/oscillate (0.63->9.38->...), and on
-    # a chaotic trajectory a step's fp32 last-bit noise is amplified exponentially -- making the
-    # interrupt-vs-continuous diff impossible to attribute to optimizer round-trip vs butterfly
-    # effect. A smooth trajectory lets the trajectory diff actually measure momentum-restore fidelity.
+    # lr=1e-6 keeps the toy single-sample loss smooth; a larger lr oscillates and amplifies fp32
+    # last-bit noise, making the interrupt-vs-continuous diff unattributable.
     m.set_optimizer('Adam', lr=1e-6)
     return m
 

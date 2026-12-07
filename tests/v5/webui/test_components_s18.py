@@ -1,5 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S18-1: a parameter the webui node declares must reach the object it configures (or be refused)."""
+"""A parameter the webui node declares must reach the object it configures, or be refused."""
 import json
 import os
 from types import SimpleNamespace
@@ -13,11 +13,7 @@ from swift.dev.webui.components.resources import ApiEndpointComponent
 
 
 def test_api_endpoint_reads_its_key_from_the_named_env_var(monkeypatch):
-    """S18-1 (a): ``api_key_env`` and ``timeout`` were declared and never read (the key was the literal "EMPTY").
-
-    Kills: the env lookup dropped (``api_key`` is "EMPTY" although the variable is set), or an unset variable
-    building the endpoint anyway. Reverse: restore ``api_key = "EMPTY"`` -> the first assertion fails.
-    """
+    """The API key comes from the named env var; an unset variable refuses the build."""
     params = {'base_url': 'http://127.0.0.1:8100/v1', 'model': 'm', 'api_key_env': 'SWIFT_UT_TEST_KEY'}
 
     monkeypatch.delenv('SWIFT_UT_TEST_KEY', raising=False)
@@ -39,12 +35,7 @@ class _Engine:
 
 
 def test_weight_sync_passes_sync_config_to_the_engine_or_refuses_it(monkeypatch):
-    """S18-1 (b): ``sync_config`` was declared on the weight_sync node and never read.
-
-    Kills: ``sync_config`` dropped (the engine is built with its default ``rpc_timeout``); an unknown name
-    accepted and silently ignored by the engine. Reverse: drop ``**sync_config`` from the constructor call ->
-    the first assertion fails; drop ``_reject_unknown_kwargs`` -> the ``interval`` row stops raising.
-    """
+    """``sync_config`` reaches the engine constructor; an unknown name is refused, not ignored."""
     monkeypatch.setattr('twinkle.checkpoint_engine.CheckpointEngineManager', _Engine)
     model, sampler = object(), object()
 
@@ -58,23 +49,24 @@ def test_weight_sync_passes_sync_config_to_the_engine_or_refuses_it(monkeypatch)
 
 
 def test_dataloader_forwards_shuffle_and_scopes_drop_last_to_rows(monkeypatch):
-    """S18-1 (d): ``shuffle`` and ``drop_last`` were declared on the dataloader node and never read.
-
-    Kills: either knob dropped. Reverse: remove ``shuffle=shuffle`` from either builder call -> red.
-    """
+    """``shuffle`` reaches both builder faces; ``drop_last`` applies to source=rows only."""
     import swift.dev.builder as builder
 
     built = {}
     monkeypatch.setattr(
         builder, 'build_prompt_dataloader',
-        lambda prompts, extras, **kwargs: built.setdefault('prompts', kwargs))
+        lambda rows, **kwargs: built.setdefault('prompts', dict(kwargs, rows=rows)))
     monkeypatch.setattr('twinkle.dataloader.DataLoader', lambda dataset, **kwargs: built.setdefault('rows', kwargs))
     monkeypatch.setattr('twinkle.dataset.Dataset', lambda *args, **kwargs: None)
     monkeypatch.setattr('twinkle.dataset.DatasetMeta', lambda **kwargs: None)
 
-    prompts = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]]}}
+    # the prompts face feeds the builder the RAW rows (prompt_row strips the assistant tail and
+    # keeps the reward columns at draw time); 'prompts' is only the pre-stripped message view
+    prompts = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]],
+                        'rows': [{'messages': [{'role': 'user', 'content': 'q'}]}]}}
     DataloaderComponent('dl', {'shuffle': False}).start(prompts)
     assert built['prompts']['shuffle'] is False
+    assert built['prompts']['rows'] is prompts['data']['rows']
 
     rows = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]], 'rows': [{'messages': []}]}}
     DataloaderComponent('dl', {'source': 'rows', 'shuffle': True, 'drop_last': True}).start(rows)
@@ -86,13 +78,8 @@ def test_dataloader_forwards_shuffle_and_scopes_drop_last_to_rows(monkeypatch):
 
 
 def test_streaming_driver_refuses_training_side_rl_fields():
-    """S18-1 (c): ``rl_config`` on the streaming driver read only ``num_generations``; the rest of the panel's dict
-    was dropped. The driver now refuses every RLConfig field it does not read (the completion budget itself is
-    mapped by ``test_rollout_sampling_params_shares_the_infer_mapping``).
-
-    Kills: a training-side field (loss, beta) accepted and ignored. Reverse: delete the ``dead`` check ->
-    ``ComponentError`` is not raised.
-    """
+    """The streaming driver refuses every RLConfig field it does not read; a training-side field
+    (loss, beta) must not be accepted and silently ignored."""
     driver = StreamingDriverComponent(
         'sd', {'rl_config': {'num_generations': 4, 'max_completion_length': 3072, 'beta': 0.1}})
     # Many-port inputs arrive as (slot, value) pairs -- the loop's slot_values contract.
@@ -102,14 +89,8 @@ def test_streaming_driver_refuses_training_side_rl_fields():
 
 
 def test_checkpoint_default_location_is_one_spelling_shared_with_the_presets(tmp_path, monkeypatch):
-    """S18-2: the webui presets hard-coded the merge nodes' adapter path as ``output/checkpoint-final``,
-    but the checkpoint stage writes ``output/checkpoints/checkpoint`` -- every preset's merge read a path no
-    node produced.
-
-    Kills: the stage's default drifting from the declared constants; the presets spelling the path by
-    hand again. Reverse: change ``CHECKPOINT_DEFAULT_NAME`` -> the first assertion fails; copy
-    ``output/checkpoints/...`` back into ``presets.ts`` -> the second one fails.
-    """
+    """The checkpoint stage's default location is the declared constants, shared with the frontend
+    presets -- which must read the wired artifact, not spell the path by hand."""
     from pathlib import Path
 
     from swift.dev.webui.registry import CHECKPOINT_DEFAULT_NAME, CHECKPOINT_DEFAULT_OUTPUT_DIR
@@ -143,18 +124,9 @@ def test_checkpoint_default_location_is_one_spelling_shared_with_the_presets(tmp
 
 
 def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, tmp_path):
-    """P14: the merge node read its wired ARTIFACT as the BASE model, while every preset wires the
-    checkpoint stage's adapter directory there -- the merge loaded an adapter directory as a base.
-    The rule is the CLI's (`swift export --model <base> --adapters <checkpoint>`): the wired artifact
-    is ``--adapters``, and ``--model`` is the base the checkpoint records.
-
-    PLAN (case | input | expected | failure it kills):
-    wired        | artifact {path, model_id}                 | model = model_id, adapters = [path] | the adapter directory read as the base
-    listed       | merge_config.adapters = 'a, b', model = m | those; the artifact ignored        | a hand-listed merge overruled by the wiring
-    no base      | artifact without model_id                 | ComponentError naming merge_config.model | merging into a guessed base
-    no adapters  | no artifact, no merge_config.adapters     | ComponentError                      | a merge with nothing to fold
-    Reverse: base_path = artifact['path'] -> the first case's model assertion fails.
-    """
+    """The wired checkpoint ARTIFACT is ``--adapters``; ``--model`` is the base the checkpoint
+    records (the CLI's rule). A hand-listed merge_config overrules the wiring; a missing base or
+    missing adapters is refused."""
     from swift.dev.recipe.export import merge_lora
     from swift.dev.webui.components.tasks import MergeTask
 
@@ -190,20 +162,9 @@ def test_merge_folds_the_wired_checkpoint_into_the_base_it_records(monkeypatch, 
 
 
 def test_checkpoint_artifact_names_its_base_for_an_ordinary_training_handle(tmp_path):
-    """The ckpt->merge chain must not need a hand-spelled base for an ordinary model node.
-
-    ``model_id`` used to come only from ``getattr(model, 'model_id')``. The training models set it in
-    ``__init__``, but under ray the driver-side handle never runs ``__init__``, so the attribute read
-    as None. Every ordinary policy node therefore produced an artifact without a base, and the wired
-    merge refused with "the wired ARTIFACT records none" -- while the checkpoint on disk named its
-    own base all along (PEFT's ``base_model_name_or_path``).
-
-    PLAN (case | input | expected | failure it kills):
-    adapter dir  | handle without model_id, adapter_config.json | model_id = base_model_name_or_path | ckpt->merge refusing on a self-describing checkpoint
-    explicit     | handle WITH model_id                         | the handle's value wins            | the fallback overruling an explicit origin
-    remote/absent| twinkle:// URI, missing dir, ''              | no model_id, no raise              | reading a server-side path locally
-    Reverse: drop the _saved_base_model fallback -> the adapter case fails.
-    """
+    """``model_id`` falls back to the adapter's ``base_model_name_or_path`` when the handle has none
+    (a ray driver-side handle never runs ``__init__``); an explicit handle value wins, and
+    remote/absent paths record none without raising."""
     from swift.dev.webui.components.training import _checkpoint_artifact
 
     class _Handle:

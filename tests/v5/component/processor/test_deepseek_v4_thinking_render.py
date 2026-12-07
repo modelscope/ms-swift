@@ -1,26 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ⑩ — DeepSeek-V4 thinking render parity (ms-swift 5560fc49d,
-runs/H05/fixes/dsv4_thinking_render.diff; H05 Phase-1 probe is the registered oracle).
-
-Defect: the V4 registration reused the V3.1 jinja contract (opener '<｜Assistant｜></think>',
-history_thinking_prefix=''), but the official V4 renderer (model-shipped
-``encoding/encoding_dsv4.py::encode_messages``) opens the think block on the assistant turn
-itself and closes history turns with '``'. Both thinking ON and OFF arms diverged
-on EVERY case pre-fix.
-
-Oracle (independent): the OFFICIAL encoding module loaded DIRECTLY from the cached
-deepseek-ai/DeepSeek-V4-Flash snapshot via importlib (NOT twinkle's wrapper) + the raw HF
-tokenizer; token-for-token parity on TRAIN/INFER renders, plus the thinking-segment label
-contract (final response reasoning trained, query/system masked; chat mode carries no think
-block). CPU-only: only tokenizer/config/encoding files are read, never weights.
-
-Reverse (single point, in-process): monkeypatch the built template instance's
-``template_meta.response_opener`` back to the V3.1-style ``['<｜Assistant｜></think>']`` --
-the parity oracle must then detect a token divergence (RED without the fix).
-
-Placement: tests/v5/component/processor/test_deepseek_v4_thinking_render.py.
-Unmarked L1 (CPU, real tokenizer from the shared MODELSCOPE_CACHE). Estimated runtime: ~10-30 s.
-"""
+"""DeepSeek-V4 thinking render parity against the model-shipped official encoding module
+(encoding/encoding_dsv4.py, loaded directly from the snapshot), token-for-token on TRAIN/INFER."""
 import importlib.util
 
 import pytest
@@ -104,8 +84,7 @@ def test_dsv4_render_matches_official_encoding(enable_thinking):
 
 
 def test_reverse_v31_opener_diverges_from_official(monkeypatch):
-    """Single-point reverse: the pre-fix V3.1-style opener must be DETECTED by the parity
-    oracle on the thinking arm (RED without the fix)."""
+    """Reverse control: a V3.1-style response_opener must diverge from the official V4 render."""
     dev, tok, model_dir = _dev(True)
     enc_mod = _official_encoding(model_dir)
     monkeypatch.setattr(dev.template_meta, 'response_opener', ['<｜Assistant｜></think>'])

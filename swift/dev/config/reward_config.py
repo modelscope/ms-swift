@@ -25,9 +25,8 @@ class RewardConfig(Config):
     orm_adapters: Optional[List[str]] = None
     # model_type / model_revision / chat template per MODEL id in orm (positional, subsequence).
     orm_model_type: Optional[List[str]] = None
-    # Task head to load each orm MODEL id as (positional, subsequence). Overrides the checkpoint's own
-    # task_type inference -- set 'seq_cls' to load a plain causal-LM checkpoint as a scalar (num_labels=1)
-    # reward model; without it a causal-LM id resolves to a generative judge, not a scalar RM.
+    # Task head to load each orm MODEL id as (positional, subsequence); overrides checkpoint task_type
+    # inference -- 'seq_cls' loads a causal-LM checkpoint as a scalar (num_labels=1) reward model.
     orm_task_type: Optional[List[str]] = None
     orm_model_revision: Optional[List[str]] = None
     # A reward model often trains under a different template than the policy; wrong one = silent drift.
@@ -48,20 +47,16 @@ class RewardConfig(Config):
     prm_model_revision: Optional[List[str]] = None
     prm_template: Optional[List[str]] = None
     prm_parallel_spec: Optional[str] = None
-    # Which plugin segments the PRM steps: a registered 'prm_scorer' name, class, or callable --
-    # 'turn' (one assistant turn per segment) or 'delimiter' (the turn whose text contains
-    # prm_step_delimiter closes a segment). None picks by rollout shape: 'turn' for multi-turn
-    # (max_turns set), 'delimiter' otherwise. Only read when a --prm channel is active.
+    # Which plugin segments the PRM steps: 'turn' or 'delimiter' (prm_step_delimiter closes a segment).
+    # None picks 'turn' for multi-turn (max_turns set), 'delimiter' otherwise; only read with a --prm channel.
     prm_scorer: Optional[Any] = None
     # The 'delimiter' segmentation's step boundary in the decoded assistant text ('\n' default).
     prm_step_delimiter: Optional[str] = None
     # PRM/ORM fusion on every response token: mix*process + (1-mix)*orm; 0 = standard GRPO, 1 = pure
     # process. Must be in [0, 1]; only read when a --prm channel is active for rl_type=grpo.
     prm_orm_mix: float = 0.5
-    # Weight of the env-family rewards -- the episode's env session reward (``rewards.env``) plus
-    # the terminal ``checks`` the dataset declares (``rewards.check``, run inside that session: a
-    # compile, a run, a file assertion) -- in the reward fold. 1.0 (default) adds them to the ORM
-    # fold; 0.0 keeps them recorded in the metrics but out of training. Non-negative.
+    # Weight of the env-family rewards (session ``rewards.env`` + terminal ``rewards.check``) in the
+    # reward fold. 1.0 adds them to training; 0.0 records them in metrics only. Non-negative.
     env_reward_weight: float = 1.0
     # str.format judge prompt (prompt=/completion=); generative/api judges only, shared by RL and
     # synthesis so a judge renders verdicts identically wherever it scores.

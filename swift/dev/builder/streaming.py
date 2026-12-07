@@ -1,17 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """The streaming rollout over already-built resources: rollout, checkpoint manager, driver.
-
-Every online recipe (GRPO / PPO / distillation / RFT) and the infer component build their stream
-here, so the config -> knob mapping (``async_mode`` -> staleness, ``parameter_sync_step`` -> sync
-interval, the session and thread bounds of the rollout and env replicas, the placement groups) is
-written once. Scoring, the group verdicts (``on_group``) and the advantage stay with the callers.
-"""
+Scoring, the group verdicts (``on_group``) and the advantage stay with the callers."""
 from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
-#: CPU groups of a remote run: the rollout replicas (``rollout_num_workers`` ranks), the sandbox env
-#: replicas (``sandbox_num_workers``) and one rank for the driver, the checkpoint manager and the
-#: scoring / reward workers (they only call the handles they hold).
+#: CPU groups of a remote run: rollout replicas, sandbox env replicas, and one control rank for
+#: the driver / checkpoint manager / scoring workers (they only call the handles they hold).
 ROLLOUT_GROUP = 'rollout'
 ENV_GROUP = 'env'
 CONTROL_GROUP = 'control'
@@ -75,11 +69,10 @@ def build_rollout(sampler: Any,
                   **kwargs: Any) -> Any:
     """One ``MultiTurnRollout`` with the run's tools; ``kwargs`` go to its constructor.
 
-    ``remote`` places it on :data:`ROLLOUT_GROUP` (and the sandbox env on :data:`ENV_GROUP`);
-    ``inflight`` (see :func:`inflight_rows`) sizes the threads of each replica so every running
-    episode can hold a call. A single-turn rollout is ``max_turns`` unset. ``seed`` is the run's
-    base seed: the rollout derives a per-(group, sample) request seed from it so ``--seed`` reaches
-    the rollout half (defect52b); ``None`` leaves generation unseeded (the sampler's advancing RNG).
+    ``remote`` places it on :data:`ROLLOUT_GROUP` (the sandbox env on :data:`ENV_GROUP`);
+    ``inflight`` sizes each replica's threads so every running episode can hold a call. ``seed``
+    is the run's base seed, from which per-(group, sample) request seeds derive; ``None`` leaves
+    generation unseeded.
     """
     from twinkle.data_format import SamplingParams
     from twinkle_agentic.rollout import MultiTurnRollout
@@ -100,9 +93,8 @@ def build_rollout(sampler: Any,
     env, tool_manager = build_tools(rollout_config, env_group=(ENV_GROUP if remote else None), inflight=inflight)
     agent = None
     if harness:
-        # An external agent program runs each episode and owns its tools and its loop, so no
-        # tool manager rides along (the rollout's own check enforces this); the env stays --
-        # the program runs inside the episode's session.
+        # An external agent program owns each episode's tools and loop, so no tool manager rides
+        # along; the env stays -- the program runs inside the episode's session.
         from swift.dev.utils.plugin import PluginRegistry
 
         agent = PluginRegistry.resolve('harness', harness, config=rollout_config).build()
@@ -130,10 +122,9 @@ def build_rollout(sampler: Any,
 def effective_colocate(rollout_config: Any, resource_plan: Any) -> bool:
     """Whether trainer and sampler ACTUALLY share devices -- the placement, not the request.
 
-    ``sampler_mode='colocate'`` is a request an estimate/adaptive plan always overrides: the plan
-    places the sampler on ranks disjoint from the trainer's, so under a plan the run is never
-    colocated. The weight-sync engine (IPC is colocate-only: its endpoint is each peer's own GPU
-    UUID), the sleep/offload dance, and the stream batch shape all follow the APPLIED placement.
+    ``sampler_mode='colocate'`` is a request an estimate/adaptive plan always overrides (the plan
+    places the sampler on disjoint ranks); weight sync (IPC is colocate-only), the sleep/offload
+    dance and the stream batch shape all follow the APPLIED placement.
     """
     return resource_plan is None and rollout_config.sampler_mode == 'colocate'
 
@@ -180,16 +171,12 @@ def build_streaming_driver(*,
                            remote: bool = False) -> Any:
     """One ``StreamingDriver`` handing out trajectory batches of ``batch_size`` rows.
 
-    Each batch arrives as ``(rows, facts)``: the rows exactly as they travel (references under
-    ray -- the driver never opens one; the identity facts were stamped at admission) and the
-    light facts carrying the row-aligned score column beside the row lengths. ``orm_names`` /
-    ``prm_names`` name the scorers in that column (``None`` falls back to the driver's
-    positional names). ``prm_segment`` is the PRM segmentation predicate handed straight to the
-    driver (``None`` = every step closes a segment).
-
-    Staleness follows ``async_mode`` (:func:`max_staleness_of`) unless ``max_staleness`` is given
-    (without a checkpoint manager it only sets how many batches run ahead), the sync interval is
-    ``parameter_sync_step``; ``remote`` places the driver on :data:`CONTROL_GROUP`.
+    Each batch arrives as ``(rows, facts)``: rows exactly as they travel (references under ray)
+    plus light facts carrying the row-aligned score column. ``orm_names`` / ``prm_names`` name
+    the scorers in that column; ``prm_segment`` is the PRM segmentation predicate (``None`` =
+    every step closes a segment). Staleness follows ``async_mode`` unless ``max_staleness`` is
+    given; the sync interval is ``parameter_sync_step``; ``remote`` places the driver on
+    :data:`CONTROL_GROUP`.
     """
     from twinkle_agentic.async_rl import StreamingDriver
 

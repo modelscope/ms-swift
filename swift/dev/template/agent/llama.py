@@ -11,9 +11,8 @@ from .protocol import Function
 
 
 class Llama3AgentTemplate(BaseAgentTemplate):
-    # The call body is a bare JSON object, so the family declares no start marker: a lone ``{`` is
-    # ordinary prose in a plain reply and must not be read as a malformed call. ``find_tool_call_start``
-    # below locates a real call by its shape instead.
+    # No start marker: a lone ``{`` is ordinary prose; ``find_tool_call_start`` locates
+    # a real call by its JSON shape instead.
     tool_call_start = None
     eom_token = "<|eom_id|>"
     start_token = "<|start_header_id|>"
@@ -73,9 +72,8 @@ class Llama3AgentTemplate(BaseAgentTemplate):
         return assistant_content, res
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
-        # A system-only prefix (the truncation span-recovery re-encode of the folded system head)
-        # has no user turn yet: the tool descriptions belong in the later user turn, so return
-        # the system line alone -- it is still a genuine prefix of the full render.
+        # A system-only prefix has no user turn yet: tool descriptions belong in the later
+        # user turn, so return the system line alone (still a genuine prefix of the full render).
         if user_message is not None:
             user_content = user_message["content"]
             tool_descs = [json.dumps(tool, ensure_ascii=False, indent=4) for tool in tools]
@@ -91,9 +89,8 @@ Respond in the format {"name": function name, "parameters": dictionary of argume
 {user_content}"""
             )  # noqa
             user_message["content"] = new_user_content
-        # the jinja prepends 'Environment: ipython\n' to the system content whenever tools are
-        # present ('{%- if builtin_tools is defined or tools is not none %}'); _format_tools only
-        # runs with tools, so the line is unconditional here
+        # The jinja prepends 'Environment: ipython\n' to system content whenever tools are
+        # present; _format_tools only runs with tools, so the line is unconditional here.
         return "Environment: ipython\n" + (system or "")
 
     def _format_tool_calls(self, tool_call_messages) -> str:
@@ -114,7 +111,6 @@ class Llama4AgentTemplate(Llama3AgentTemplate):
     toolcall_pattern = r"(.+?)<\|eom\|>"
 
     def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
-        # the jinja wraps the assistant content of a tool-call turn in <|python_start|>...<|python_end|>
-        # and puts the call JSON after it; dev renders the JSON as that turn's content, so the
-        # (empty) content sits between the two markers
+        # The jinja wraps a tool-call turn's (empty) assistant content in
+        # <|python_start|>...<|python_end|> and puts the call JSON after it.
         return f"<|python_start|><|python_end|>{tool_content}"

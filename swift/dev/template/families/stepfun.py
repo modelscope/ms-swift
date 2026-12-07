@@ -46,8 +46,6 @@ class GOT_OCR2Template(Template):
     def replace_tag(
         self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
     ) -> List[Context]:
-        # 'OCR: '
-        # 'OCR with format: '
         assert media_type == "image"
         return ["<img>" + "<imgpad>" * 256 + "</img>\n"]
 
@@ -85,8 +83,6 @@ class GOT_OCR2HfTemplate(Template):
     def replace_tag(
         self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
     ) -> List[Context]:
-        # 'OCR: '
-        # 'OCR with format: '
         assert media_type == "image"
         return ["<img>" + "<imgpad>" * 256 + "</img>\n"]
 
@@ -128,10 +124,7 @@ class StepAudio2MiniTemplate(Template):
     use_model = True
 
     def load_audio(self, file_path, target_rate=16000, max_length=None):
-        """
-        Open an audio file and read as mono waveform, resampling as necessary
-        If max_length is provided, truncate the audio to that length
-        """
+        """Read an audio file as a mono waveform, resampling and optionally truncating to max_length."""
         import torchaudio
 
         waveform, sample_rate = torchaudio.load(file_path)
@@ -157,9 +150,7 @@ class StepAudio2MiniTemplate(Template):
             return torch.from_numpy(librosa.filters.mel(sr=16000, n_fft=400, n_mels=80))
 
     def log_mel_spectrogram(self, audio, n_mels=128, padding=479):
-        """
-        Compute the log-Mel spectrogram with specific padding for StepAudio
-        """
+        """Compute the log-Mel spectrogram with StepAudio's padding."""
         import torch
         import torch.nn.functional as F
 
@@ -181,10 +172,8 @@ class StepAudio2MiniTemplate(Template):
         return log_spec
 
     def compute_token_num(self, max_feature_len):
-        # First, audio goes through encoder:
-        # 1. conv1: kernel=3, stride=1, padding=1 -> size unchanged
-        # 2. conv2: kernel=3, stride=2, padding=1 -> size/2
-        # 3. avg_pooler: kernel=2, stride=2 -> size/2
+        # Encoder downsampling: conv1 keeps size; conv2 (stride 2) and avg_pooler (stride 2)
+        # each halve it.
         max_feature_len = max_feature_len - 2  # remove padding
         encoder_output_dim = (max_feature_len + 1) // 2 // 2  # after conv2 and avg_pooler
 
@@ -196,16 +185,7 @@ class StepAudio2MiniTemplate(Template):
         return adapter_output_dim
 
     def padding_mels(self, data: List["torch.Tensor"]):
-        """Padding the data into batch data
-
-        Parameters
-        ----------
-            data: List[Tensor], shape of Tensor (128, T)
-
-        Returns:
-        -------
-            feats, feats lengths
-        """
+        """Pad (128, T) tensors into a batch; returns (padded feats, feats lengths)."""
         import torch
         from torch.nn.utils.rnn import pad_sequence
 
@@ -264,9 +244,6 @@ class StepAudio2MiniTemplate(Template):
             encoded["loss_scale"] = loss_scale
             encoded["mels"] = mels
             wavs, wav_lens = self.padding_mels(mels)
-            # audio_tokens = [151688, 151690, 151689]
-            # for audio_token_id in audio_tokens:
-            #     labels[labels == audio_token_id] = -100  # Mask image token IDs in labels
 
         else:
             wavs = None
@@ -299,9 +276,8 @@ register_template(
     TemplateMeta(
         MLLMTemplateType.step_audio,
         template_cls=StepAudioTemplate,
-        # The official jinja spells out no bos, injects a default system when the conversation
-        # has none, and renders consecutive user messages as separate turns (opener once per
-        # round, hence response_opener split out of the prompt).
+        # The official jinja has no bos, injects a default system when absent, and renders
+        # consecutive user messages as separate turns (opener once per round).
         prefix=[],
         prompt=["<|BOT|>human\n{{QUERY}}<|EOT|>"],
         response_opener=["<|BOT|>assistant\n"],
@@ -314,6 +290,10 @@ register_template(
 
 
 class Step3VLTemplate(Template):
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # a tool follow-up carries a real user turn, so it counts as the last query
+        return self._get_last_user_index(messages)
+
     use_model = True
     support_padding_free = False
     image_token_id = 151679
@@ -425,10 +405,14 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
+        agent_template="step3_vl",
         default_system=None,
         is_thinking=True,
         thinking_prefix="<think>\n",
         default_enable_thinking=True,
         force_thinking=True,
+        # prefix when the turn has no reasoning content
+        non_thinking_prefix="\n\n\n\n",
+        train_final_think_block="\n\n\n\n",
     )
 )

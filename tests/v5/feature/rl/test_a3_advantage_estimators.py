@@ -1,23 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A3 (gap_20261129 L2 formula layer): advantage-estimator closed forms, CPU PR-tier.
-
-Independent oracle: hand-written numpy/python recursion and group statistics (Bessel-corrected
-std written out by hand), never another path of the implementation. Tolerances fixed BEFORE
-measuring: atol 1e-6 for the fp32 group/GAE math (values O(1), short reductions).
-
-Sub-checks:
-  * GRPO group mean/std closed form incl. the std=0 degenerate group and num_generations=1;
-  * GAE hand-computed length-3 recursion under two (gamma, lambda) settings + terminal-scalar form;
-  * needs_critic <-> GAE consistency through the real swift.dev assembly path.
-Single-point reverse control per sub-check; data/config-level only, no code injection.
-
-Product code under test (live tree):
-  twinkle/src/twinkle/advantage/grpo.py      -- GRPOAdvantage._per_sequence
-  twinkle/src/twinkle/advantage/_utils.py    -- nanstd (Bessel)
-  twinkle/src/twinkle/advantage/gae.py       -- GAEAdvantage.token_advantages
-  swift/dev/recipe/policy/assembly.py        -- needs_critic / build_advantage
-  swift/dev/config/process.py                -- normalize_advantage_estimator
-"""
+"""Hand-written numpy/python oracles (group stats with Bessel-corrected std, textbook GAE
+recursion), never another path of the implementation; single-point data/config-level reverse
+controls."""
 
 import numpy as np
 import pytest
@@ -75,7 +59,7 @@ def _group_adv_oracle(rewards, num_generations, scale):
     return adv.reshape(-1)
 
 
-# --- A3.1 GRPO group mean/std closed form -------------------------------------------------------
+# --- GRPO group mean/std closed form -------------------------------------------------------------
 
 
 def test_grpo_group_closed_form():
@@ -97,7 +81,7 @@ def test_grpo_group_closed_form():
     MEASUREMENTS[-3]["reverse_red"] = msg
 
 
-# --- A3.2 GRPO std=0 degenerate group => exactly zero advantages --------------------------------
+# --- GRPO std=0 degenerate group => exactly zero advantages --------------------------------------
 
 
 def test_grpo_degenerate_zero_std():
@@ -134,7 +118,7 @@ def test_grpo_single_generation_zero():
     assert torch.equal(out, torch.zeros(2))
 
 
-# --- A3.3 GAE hand-computed length-3 recursion, two (gamma, lambda) settings --------------------
+# --- GAE hand-computed length-3 recursion, two (gamma, lambda) settings --------------------------
 
 
 def _gae_hand_oracle(rewards, values, gamma, lam):
@@ -183,7 +167,7 @@ def test_gae_terminal_scalar_form():
     _record("a3.gae_terminal", exp_adv[0], adv_scalar[0][0], TOL)
 
 
-# --- A3.4 needs_critic <-> GAE consistency through the real assembly path -----------------------
+# --- needs_critic <-> GAE consistency through the real assembly path -----------------------------
 
 
 def test_needs_critic_consistent_with_gae():
@@ -195,8 +179,8 @@ def test_needs_critic_consistent_with_gae():
         (RLConfig(rl_type="dpo"), False, None),
         (RLConfig(rl_type="grpo", advantage_estimator="gae"), True, "GAEAdvantage"),
         (RLConfig(rl_type="ppo", advantage_estimator="grpo"), False, "GRPOAdvantage"),
-        # Asking PPO for the off-policy metrics selects PolicyGAE with NO teacher: the estimator must
-        # not read the default teacher_kl_coef as a configured teacher signal (D2).
+        # PPO with off-policy metrics selects PolicyGAE with NO teacher: the estimator must not
+        # read the default teacher_kl_coef as a configured teacher signal.
         (RLConfig(rl_type="ppo", log_rollout_offpolicy_metrics=True), True, "PolicyGAE"),
     ]
     for rl, expected, adv_cls in cases:

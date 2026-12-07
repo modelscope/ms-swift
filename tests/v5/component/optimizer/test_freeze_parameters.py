@@ -1,29 +1,10 @@
-"""Guards for the full-parameter freeze / trainable wiring (freeze_parameters + trainable_parameters).
-
-Three seams are covered, each without loading weights or touching a GPU:
-
-  - twinkle's ``_freeze_then_activate`` -- the pure freeze/activate core: cumulative-element-count
-    ratio, name-prefix, regex, and the load-bearing "trainable_* wins over freeze_*" ordering.
-  - dev's ``apply_full_param_freeze`` -- the forwarding + no-op gate that hands TrainConfig's five
-    knobs to the model's remote ``freeze_parameters`` seam (and stays silent when none is set, so an
-    ordinary full run pays no remote round-trip).
-  - ``validate._check_freeze_ratio_pp`` -- the config-only rejection of ``freeze_parameters_ratio``
-    under Megatron PP>1, where a per-rank element-count fraction selects a different slice per stage.
-
-The remote seam itself (``TrainableModel.freeze_parameters``, ``dispatch='all'``) is a thin
-unwrap-and-delegate whose logic is exactly ``_freeze_then_activate``; exercising the Ray decorator
-plumbing needs a live cluster, so it is covered by the megatron e2e suite instead of here.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
 import torch
 
 
 def _params(*specs):
-    """A ``[(name, param)]`` list of fresh all-trainable CPU parameters with the given element counts.
-
-    A freshly built model is all-trainable (requires_grad=True) except what its loader froze, so
-    starting every param at True mirrors the state ``freeze_parameters`` runs against.
-    """
+    """A ``[(name, param)]`` list of fresh all-trainable CPU parameters with the given element counts."""
     return [(name, torch.nn.Parameter(torch.zeros(numel))) for name, numel in specs]
 
 
@@ -107,8 +88,7 @@ def test_invalid_freeze_regex_raises():
     from twinkle.model.base import _freeze_then_activate
 
     named = _params(('p0', 4))
-    # A deliberately unbalanced group. dev fails loudly rather than legacy's warn-and-skip, so a typo
-    # cannot silently freeze nothing.
+    # A deliberately unbalanced group must raise, so a typo cannot silently freeze nothing.
     with pytest.raises(Exception):
         _freeze_then_activate(named, freeze_regex='(unclosed')
 

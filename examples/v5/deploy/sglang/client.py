@@ -1,15 +1,6 @@
-"""Minimal OpenAI chat client for ``swift deploy`` on the SGLang engine.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-The client is engine-agnostic: examples/v5/deploy/sglang/deploy.sh serves the same twinkle-server gateway as the
-vLLM example, so any OpenAI SDK drives it identically. Point ``base_url`` at the gateway root INCLUDING its
-route prefix (``/api/v1``) and pass the deployment's ``--served_model_name`` as the model; the SDK appends
-``/chat/completions`` itself.
-
-REFERENCE-ONLY, matching deploy.sh: SGLang is not installed on this machine, so neither the server nor this
-client was smoke-run here. Once SGLang is installed and the server is up, run:
-    python examples/v5/deploy/sglang/client.py
-"""
-# MEASURED: not run — sglang not installed (2026-11-24)
+"""OpenAI chat client for the SGLang deployment (reference-only: requires SGLang installed)."""
 from __future__ import annotations
 
 import os

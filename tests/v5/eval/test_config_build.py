@@ -1,13 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Fast tier: the shared EvalScope helpers, ``run_eval``'s backend guard, and the ``Evaluator``/adapter
-guards.
-
-No GPU, no model, no EvalScope ``run_task``: these assert the config-to-task translation and the fail-loudly
-guards that protect the sampler-only, Native-only contract. The EvalScope adaptation moved to
-``swift.dev.eval.evalscope_runner`` (shared with the in-training eval); ``_guard_backend`` stays with the
-``swift eval`` recipe. The real end-to-end run lives in ``test_evaluator_e2e.py``; the real command in the
-slow tier.
-"""
 import pytest
 
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig

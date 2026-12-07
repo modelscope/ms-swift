@@ -1,17 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end text-dataset tests: a real file on disk all the way to a collated batch of tokens.
-
-The other dataset tests each stop short of this seam. ``test_api.py`` mocks ``load_dataset`` and the
-template, so it checks wiring; ``test_swift_dataset.py`` starts from rows already in memory, so it
-never touches the loader; ``test_format_converter.py`` starts from rows in memory too. What is left
-unproven is the whole chain at once -- the one a user actually runs:
-
-    a file -> load_dataset (detect source, read by extension, auto-detect the format, preprocess)
-           -> standard ``messages`` rows -> template.encode -> integer ``input_ids`` -> a padded batch.
-
-If this runs, a plain text dataset is usable end to end. The loader-level assertions (no model needed)
-pin the load mechanics; the encode/batch assertions need the local model and are skipped without it.
-"""
 import json
 import os
 
@@ -128,11 +115,8 @@ def test_loaded_rows_encode_to_input_ids(processor, tmp_path):
 
 @needs_model
 def test_dataloader_serves_a_padded_batch(processor, tmp_path):
-    """The last link: a real DataLoader over the encoded dataset, collated by the real template.
-
-    The rows differ in length, so a correct collate must pad every sequence to the batch maximum --
-    rectangular tensors, an attention mask that marks the padding, and labels that ignore it.
-    """
+    """A real DataLoader collates via the template: sequences pad to the batch maximum, the
+    attention mask marks the padding, and labels ignore it."""
     from torch.utils.data import DataLoader
 
     from swift.dev.dataset import SwiftDataset, load_dataset

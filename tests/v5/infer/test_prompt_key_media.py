@@ -1,21 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Media-sensitive prompt keys (G31 media collision regression).
-
-``_prompt_key`` used to hash ONLY the chat messages, so two dataset rows asking the same question
-about DIFFERENT images shared one prompt id -- and therefore everything keyed per group (the fix
-was prompted by rollout-token sidecars overwriting each other). The key is still the ``id`` a DPO
-row carries and what the candidate cache is keyed on. These tests pin the fix:
-
-1. same messages + different media -> different keys, through the ``id`` a DPO row carries;
-2. text-only rows keep the historical md5(messages) key byte-identically (resume / group id /
-   candidate-cache contract);
-3. the media fingerprint is content-based: the same media re-loaded as another object instance,
-   another ``{bytes,path}`` dict, or another path with identical bytes digests identically;
-4. reverse control: dropping the media term reintroduces the collision, and genuinely identical
-   media rows still share one key (correct dedup).
-
-All pure: synthetic candidates and tiny in-memory / tmp-file media, no sampler, no model.
-"""
+"""``_prompt_key`` is media-sensitive, but text-only rows must keep the md5(messages) key
+byte-identically (resume / group id / candidate-cache contract)."""
 
 import hashlib
 import json
@@ -35,7 +20,7 @@ IMG_B = b"\x89PNG-fake-image-B" * 4
 
 
 def _messages_md5(messages):
-    """The historical (pre-fix) key: md5 of the messages json, nothing else."""
+    """The text-only contract key: md5 of the messages json, nothing else."""
     return hashlib.md5(
         json.dumps(messages, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
     ).hexdigest()
@@ -56,7 +41,7 @@ def _media_row_id(image):
 def test_dpo_row_id_is_media_sensitive():
     key_a = _prompt_key(MESSAGES, {"images": [IMG_A]})
     key_b = _prompt_key(MESSAGES, {"images": [IMG_B]})
-    assert key_a != key_b  # the collision is gone at the key level
+    assert key_a != key_b  # different media -> different keys
     # ... and the row carries exactly that key: same question, different image -> different ids
     assert _media_row_id(IMG_A) == key_a and _media_row_id(IMG_B) == key_b
     text_only = _dpo_row({"messages": MESSAGES}, {"messages": MESSAGES}, _candidate("3"), _candidate("5"), "3")
@@ -116,15 +101,8 @@ def test_media_fingerprint_distinguishes_columns_and_order():
 
 
 def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
-    # PLAN (R-18):
-    # | case | input | expected | failure it kills |
-    # | two arrays equal under str() | 2000 float32 zeros vs the same with element 1000 = 1 | different keys | json.dumps(default=str) folds both to `[0. 0. 0. ...]`: one key, two prompts collide |
-    # | same values, other shape | (4,) vs (2, 2) | different keys | buffer-only digest collides across reshapes |
-    # | same values, other dtype | float32 vs float64 zeros | different keys | buffer-only digest is not what differs; dtype must be in the digest |
-    # | file rewritten, same size | 64 x 0x01, then 64 x 0x02 at one path | different keys | a path-keyed or stale memo keeps the first content's key |
-    # | repeated reads | same path twice per content | stable key | memo keyed on something other than the content |
-    # Reverse control: drop the ndarray branch (arrays fall to default=str) -> case 1 goes red; drop the
-    # stat triple from the memo key -> case 4 goes red.
+    # ndarray keys must include values, shape and dtype (str() folds large arrays); a rewritten file
+    # must re-key even at the same size, and repeated reads of one content stay stable.
     import numpy as np
 
     flat = np.zeros(2000, dtype=np.float32)
@@ -141,10 +119,8 @@ def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
     keys = []
     for index, content in enumerate((b"\x01" * 64, b"\x02" * 64)):
         path.write_bytes(content)
-        # The memo is keyed on (path, mtime_ns, size): a same-size rewrite inside the filesystem's
-        # mtime granularity is the one case it cannot see. Stamp an EXPLICIT, distinct mtime per
-        # content: a relative bump is not enough on kernels whose write timestamps advance in
-        # coarse ticks -- both rewrites can land in one tick and collide on the same triple.
+        # The memo is keyed on (path, mtime_ns, size): stamp an EXPLICIT distinct mtime per content --
+        # coarse kernel timestamp ticks can land both same-size rewrites in one tick.
         os.utime(path, ns=(path.stat().st_atime_ns, 1_500_000_000_000_000_000 + index * 1_000_000_000))
         keys.append((_prompt_key(MESSAGES, {"audios": [str(path)]}),
                      _prompt_key(MESSAGES, {"audios": [str(path)]})))
@@ -156,7 +132,7 @@ def test_ndarray_and_rewritten_file_are_content_keyed(tmp_path):
 def test_reverse_control_dropping_media_term_reintroduces_collision(monkeypatch):
     row_a = {"messages": MESSAGES, "images": [IMG_A]}
     row_b = {"messages": MESSAGES, "images": [IMG_B]}
-    # WITHOUT the media term (the pre-fix computation) both rows collide on md5(messages) ...
+    # without the media term both rows collide on md5(messages) ...
     assert _messages_md5(row_a["messages"]) == _messages_md5(row_b["messages"])
     # ... and with it they diverge: the fingerprint is load-bearing.
     assert _media_fingerprint(row_a) and _media_fingerprint(row_b)

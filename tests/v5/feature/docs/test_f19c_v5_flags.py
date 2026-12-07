@@ -1,17 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F19(c): every ``--flag`` taught in docs/v5 names a live Config field (or a documented alias /
-retired spelling), per the U3 D01-1/2 three-layer design.
-
-A doc that shows a flag the parser does not know is a command the reader pastes and gets refused
-for. The full cross-check: flag name ∈ (union of Config fields over every CLI surface) ∪
-LEGACY_ALIASES ∪ (flags the migration page documents as removed/renamed). Flags belonging to OTHER
-tools (docker / ray / pip / uv / twinkle-server / rocm-smi / CANN installer / venv / --help /
-print-config --format) are allowlisted by name -- none of them is a swift Config field.
-
-Excluded by design: migration.mdx (lists old names next to replacements) and platforms/amd-support.mdx
-(its v4 ``megatron rlhf`` block is the registered owed-GPU F19(a) item, pinned only by a real run).
-Lines that say a flag was removed are skipped (retired-with-note, e.g. --enable_npu_model_patch).
-"""
 import dataclasses
 import re
 from pathlib import Path
@@ -26,6 +13,8 @@ _EXTERNAL_FLAGS = {
     'net', 'uts', 'env', 'group', 'head', 'num', 'config', 'torch', 'no', 'extra', 'without',
     'image_type', 'python_version', 'soc_version', 'arch', 'showtopo', 'showmeminfo', 'format', 'help',
 }
+# Excluded by design: migration.mdx lists old names next to replacements; amd-support.mdx's v4 block
+# is only pinned by a real GPU run.
 _EXCLUDED_PAGES = ('migration.mdx', 'platforms/amd-support.mdx')
 
 
@@ -66,8 +55,8 @@ def test_v5_docs_flags_name_live_fields():
 
 
 def test_reasoning_effort_is_not_taught_as_a_cli_flag():
-    # Regression pin for the F19(c) fix: reasoning_effort is a chat_template_kwargs KEY, not a --flag
-    # (the real SFT parser rejects --reasoning_effort). It must not appear as a command-line flag.
+    # reasoning_effort is a chat_template_kwargs key, not a CLI flag (the SFT parser rejects
+    # --reasoning_effort); it must not be taught as a command-line flag.
     for path in (ROOT / 'docs' / 'v5').rglob('custom-dataset.mdx'):
         text = path.read_text(encoding='utf-8')
         assert '--reasoning_effort' not in text, path

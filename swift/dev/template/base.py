@@ -113,20 +113,8 @@ from twinkle.template.contract.encoding import normalize_token_fields, truncate_
 
 
 class Template(ProcessorMixin, TwinkleTemplate):
-    """Base template class for formatting and processing model inputs/outputs.
-
-    This class serves as the foundation for all template implementations in the Swift framework.
-    It handles the conversion between conversation formats and token sequences, manages multimodal
-    inputs (images, videos, audio), supports various training modes (standard, RLHF, KTO), and
-    provides utilities for tokenization, padding, and data collation.
-
-    The Template class is designed to be flexible and extensible, supporting:
-    - Multiple chat formats (user/assistant conversations, system prompts, tool calls)
-    - Multimodal data processing (images, videos, audio, bounding boxes)
-    - Different training strategies (causal language modeling, sequence classification, embedding, etc.)
-    - Various inference engines (Transformers, vLLM, LMDeploy, SGLang)
-    - Advanced features like padding-free training, sequence parallelism, and loss scaling
-    """
+    """Base template: converts conversations to token sequences, handles multimodal inputs,
+    training modes (SFT/RLHF/KTO/embedding/...), and inference engines (Transformers/vLLM/LMDeploy/SGLang)."""
 
     special_tokens = ["<image>", "<video>", "<audio>", "<bbox>", "<ref-object>", "<cot-process>", "<start-image>"]
     special_keys = ["images", "videos", "audios", "objects"]
@@ -144,11 +132,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
     support_padding_free = None
     supported_task_types: Optional[FrozenSet[str]] = None
     unsupported_capabilities: FrozenSet[TemplateCapability] = frozenset()
-    # Media kinds this family cannot serve to the vLLM engine. Enforced at the vLLM encode
-    # boundary (``encode(engine='vllm')``), NOT inside the shared placeholder renderer: the
-    # unified contract also renders serving-format ``engine_input_ids`` for transformers-bound
-    # trajectories (``_encode_engine`` borrows the vllm render mode), and a vLLM capability
-    # assertion there would reject media the target engine legitimately supports.
+    # Media kinds this family cannot serve to vLLM; enforced at the vLLM encode boundary, not
+    # the shared renderer (which also renders serving-format ids for transformers-bound rows).
     vllm_unsupported_media: Tuple[str, ...] = ()
     # Families whose media collation needs the row's text ids too (see ``_prepare_media_row``).
     media_requires_text = False
@@ -262,12 +247,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
                           use_chat_template=use_chat_template, enable_thinking=self.enable_thinking,
                           preserve_thinking=preserve_thinking, media_types=media_types, padding_side=padding_side)
         self._explicit_enable_thinking = explicit_thinking
-        # _init_common coalesces a None enable_thinking into twinkle's own class default (False),
-        # which would silently turn the documented "None leaves the official template's switch
-        # unspecified" policy (TemplateMeta.default_enable_thinking) into an explicit non-thinking
-        # request: minicpm5 then prefills its empty think block into the INFER generation prompt
-        # while the official jinja (never handed the kwarg) does not. Keep dev's resolved value,
-        # the same save/restore the explicit flag above already needs.
+        # _init_common coalesces None enable_thinking into twinkle's default (False); keep dev's
+        # resolved value so "None leaves the official switch unspecified" still holds.
         self.enable_thinking = resolved_thinking
 
     def _validate_declared_capabilities(self) -> None:
@@ -323,12 +304,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return self._normalize_enable_thinking(enable_thinking)
 
     def _resolve_thinking_default_from_jinja(self) -> None:
-        """Take the thinking default from the checkpoint's own chat jinja where the family asks for it.
+        """Take the thinking default from the checkpoint's own jinja where the family asks for it.
 
-        :attr:`TemplateMeta.detect_thinking_default_from_jinja` marks a family whose official default
-        differs by checkpoint size, so no single registered boolean matches them all. The shipped
-        jinja is the authority then; an explicit ``enable_thinking`` from the caller always wins, and
-        an inconclusive probe leaves the registered default in charge.
+        An explicit caller ``enable_thinking`` always wins; an inconclusive probe keeps the
+        registered default.
         """
         if (
             not self.template_meta.detect_thinking_default_from_jinja
@@ -348,11 +327,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         self.template_meta.default_enable_thinking = detected
 
     def _detect_jinja_thinking_default(self) -> Optional[bool]:
-        """Which explicit switch the checkpoint's own jinja reproduces when handed none.
+        """Which explicit switch the checkpoint's jinja reproduces when handed none.
 
-        Renders a minimal generation prompt three ways (no switch / True / False) through the shipped
-        jinja; the default render has to equal exactly one explicit side. Returns None when the
-        checkpoint ships no jinja or the probe is inconclusive.
+        Renders a minimal generation prompt with no switch / True / False; returns None when
+        no jinja ships or the probe is inconclusive.
         """
         tokenizer = self.tokenizer
         if getattr(tokenizer, "chat_template", None) is None:
@@ -624,10 +602,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     images[i] = self._save_pil_image(image)
         inputs.images = images
 
-        # Resolve video/audio paths with ROOT_IMAGE_DIR.
-        # Image paths are resolved by _load_image above, but video/audio paths are
-        # passed as raw strings to model-specific templates. Templates that delegate
-        # media loading to HF processors (e.g. Gemma4) need resolved absolute paths.
+        # Resolve video/audio paths with ROOT_IMAGE_DIR (images already resolved above);
+        # templates delegating to HF processors need resolved absolute paths.
         if self.root_image_dir:
             for media_list in (inputs.videos, inputs.audios):
                 for i, media_file in enumerate(media_list):
@@ -666,10 +642,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _replace_start_image_tags(inputs: StdTemplateInputs):
         # compat
         generate_mode = False
-        # A conversation whose whole content is the leading system block has NO messages left:
-        # StdTemplateInputs lifts every leading system into `inputs.system`. The truncation
-        # projection re-encodes such a prefix (system-only) to recover message spans, so the
-        # last-message lookup must tolerate the empty list rather than assume a turn exists.
+        # A system-only conversation has NO messages left (leading systems lift into
+        # inputs.system); tolerate the empty list rather than assume a turn exists.
         if inputs.messages:
             message = inputs.messages[-1]
             content = message["content"]
@@ -841,10 +815,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             if problem_type == "single_label_classification":
                 labels = int(labels)
             elif problem_type == "multi_label_classification" and isinstance(labels, (list, tuple)):
-                # The training collator is twinkle's generic batcher: it stacks per-sample values
-                # verbatim, so the multi-label ONE-HOT must exist at encode time. Raw index lists
-                # would stack into [B, n_pos] and BCE would see a rank-2 target of the wrong width
-                # (the legacy HF-side _seq_cls_data_collator's one-hot never runs in dev training).
+                # The generic batcher stacks per-sample values verbatim, so the multi-label
+                # ONE-HOT must exist at encode time (raw index lists would stack wrong).
                 one_hot = [0.0] * self.config.num_labels
                 for index in labels:
                     one_hot[int(index)] = 1.0
@@ -855,19 +827,16 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _decision_encode(self, inputs: TemplateInputs) -> Dict[str, Any]:
         """Encode one decision row: the family ``_encode`` output plus its training targets.
 
-        The per-question gold distributions stay in ``target_probs`` until collate time, where the
-        decision collator flattens them into the ``[total_q, max_opt]`` ``labels`` tensor the
-        :class:`~swift.dev.model.decision_head.ScoringHead` losses consume.
+        Per-question gold distributions stay in ``target_probs`` until collate flattens them
+        into the ``[total_q, max_opt]`` ``labels`` tensor the ScoringHead losses consume.
         """
         chosen = inputs.chosen
         encoded = self._encode_truncated(chosen)
         if self.is_training:
             target_probs = chosen.extra_kwargs.get("target_probs")
             if target_probs is None:
-                # A training row without target_probs used to encode silently; the collator then
-                # omitted the whole labels tensor for an all-unlabeled batch and the failure only
-                # surfaced at loss construction with no pointer back to the data. Reject at encode
-                # time, where the offending row is still identifiable.
+                # Reject at encode time where the row is identifiable; an all-unlabeled batch
+                # would otherwise omit labels and fail later at loss construction.
                 raise ValueError(
                     "decision training rows need `target_probs` (the per-question gold "
                     "distributions); this row carries none. Label the row, or run it as inference."
@@ -905,16 +874,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
         legacy_preference = False
         if getattr(self, "_legacy_mode", None) in ("rlhf", "kto") and intent is None and isinstance(sample, dict):
             legacy_mode = self._legacy_mode
-            # A dict carrying ``label`` under kto mode is a KTO row too (not only the ``rejected_response``
-            # shape the KTO trainer injects), so plain KTO rows encode to the KTO schema instead of
-            # falling through to TRAIN encoding and dropping the label.
+            # A dict carrying ``label`` under kto mode is a KTO row too, so plain KTO rows
+            # encode to the KTO schema instead of falling through to TRAIN and dropping the label.
             if "rejected_response" in sample or (legacy_mode == "kto" and "label" in sample):
                 if "rejected_response" in sample:
-                    # _split_inputs runs the compat itself and captures has_rejected_messages
-                    # BEFORE it, which is what lets the rejected side inherit the chosen side's
-                    # images/videos/audios. Running the compat here first would leave
-                    # rejected_messages already set, disabling that inheritance and silently
-                    # dropping the image from every multimodal rejected branch.
+                    # Do NOT run the rejected_response compat here first: _split_inputs captures
+                    # has_rejected_messages before it, which lets rejected inherit chosen's media.
                     sample = copy_trajectory(sample)
                 sample = preference_sample_from_row(sample) if legacy_mode == "rlhf" else kto_sample_from_row(sample)
                 legacy_preference = True
@@ -1054,14 +1019,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if not isinstance(feature, dict):
             raise ValueError('encode_prompt requires one unsplit prompt feature')
         media = MediaBundle.from_sources(feature)
-        # Only serving engines re-expand the media placeholders themselves, so only they need the
-        # one-placeholder-per-image prompt; the transformers engine consumes the expanded feature
-        # ids, and the check would reject every expanded multimodal prompt (PaddleOCR-VL infer).
+        # Only serving engines re-expand media placeholders, so only they need the
+        # one-placeholder-per-image prompt; transformers consumes the expanded feature ids.
         if backend != 'transformers' and feature_has_media(feature):
             self._check_engine_placeholders(engine_input_ids(feature), media)
         if backend == 'vllm' and media.videos and feature.get('mm_processor_kwargs'):
-            # The rollout hands vLLM the original videos, which it must process itself: drop the processor
-            # flags that describe the template's own pre-processing of them (dev-swift-v5 #10602).
+            # The rollout hands vLLM the original videos to process itself: drop the processor
+            # flags describing the template's own pre-processing of them.
             processor_kwargs = dict(feature['mm_processor_kwargs'])
             if processor_kwargs.get('do_resize') is False:
                 processor_kwargs.pop('do_resize')
@@ -1101,21 +1065,14 @@ class Template(ProcessorMixin, TwinkleTemplate):
         def sample(messages: List[Dict[str, Any]], gen_prompt: bool) -> Dict[str, Any]:
             messages = [dict(message) for message in messages]
             row = {"messages": messages, "tools": tools} if tools else {"messages": messages}
-            # The two renders must differ ONLY in add_generation_prompt, or the appended turns are
-            # not a prefix-extension of the history. A shared no-labels intent (SCORE -> INFER)
-            # keeps the render mode constant; TRAIN would not, because the thinking policy keys on
-            # is_training and would strip the history's reasoning in one render and keep it in the
-            # other. preserve_thinking is pinned for the same reason: the banked ids carry the
-            # sampled thinking tokens verbatim, so the renders must keep them.
+            # The two renders must differ ONLY in add_generation_prompt: a shared no-labels intent
+            # keeps render mode constant, and preserve_thinking is pinned to keep banked ids verbatim.
             row["chat_template_kwargs"] = {"preserve_thinking": True}
-            # ``EncodeIntent`` alone does not reach the encoder: the jinja path derives the
-            # generation prompt from the last message's role, which is right for a dataset sample
-            # and wrong here, where the ``before`` side is a prefix rather than a complete
-            # conversation. Pin it per sample so the two renders differ only in this flag.
+            # Pin add_generation_prompt per sample: the jinja path derives it from the last
+            # message's role, wrong here where ``before`` is a prefix, not a full conversation.
             row["add_generation_prompt"] = gen_prompt
-            # The shared no-labels intent is not TRAIN, so the encoder's implicit eos check
-            # (which keys on is_training) never fires: both render paths must pin add_eos
-            # themselves, or the appended assistant turn loses its closing token (im_end).
+            # The no-labels intent is not TRAIN, so the implicit eos check never fires: pin
+            # add_eos here or the appended assistant turn loses its closing token.
             if not gen_prompt:
                 row["add_eos"] = True
             return row
@@ -1154,11 +1111,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             length = len(row.get("input_ids") or ())
             if self.max_length is not None and length > self.max_length:
                 if strategy in {"left", "right"}:
-                    # An appended completion is never truncated: the banked ids are what the
-                    # sampler produced and the labels/logps align to them position by position.
-                    # Twinkle's base finalize refuses the same way, so both encoders raise
-                    # MaxLengthError (which the rollout treats as "unfit") rather than leaving a
-                    # left/right branch that the contract's equality check would reject anyway.
+                    # An appended completion is never truncated: banked ids align to labels/logps
+                    # position by position; raise MaxLengthError (rollout treats it as "unfit").
                     raise MaxLengthError(
                         f"Current length of row({length}) is larger than the max_length({self.max_length})."
                     )
@@ -1199,12 +1153,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return result
 
     def _rendered_messages(self, source: Trajectory) -> List[Dict[str, Any]]:
-        """The messages the encoder renders for ``source``: the raw normalization applied and every
+        """The messages the encoder renders for ``source``: raw normalization applied and every
         leading system block folded into one head message.
 
-        ``original_ids`` and each prefix render are renders of this list. Spans recovered against
-        the raw list mis-place the turn that follows the folded system blocks, which drops it from
-        the projected messages (17-F-1).
+        Spans must be recovered against this list, not the raw one, or the turn after the folded
+        system blocks mis-places.
         """
         chosen = source.chosen if isinstance(source, TemplateInputs) else TemplateInputs.from_dict(dict(source)).chosen
         return self._public_conversation(chosen)["messages"]
@@ -1294,9 +1247,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             return row
         inputs = dict(row)
         inputs["input_ids"] = torch.as_tensor(input_ids, dtype=torch.long).reshape(1, -1)
-        # attention_mask belongs with the sequence fields the mRoPE index reads: get_rope_index
-        # indexes it per batch row (attention_mask[batch_idx].bool()), so leaving it a flat list
-        # would hand that expression an int. This copy is local to the position-id derivation.
+        # attention_mask must be a per-row tensor: get_rope_index indexes it per batch row,
+        # so a flat list would hand that expression an int. Local to position-id derivation.
         for key in ("attention_mask", "mm_token_type_ids", "token_type_ids"):
             if inputs.get(key) is not None:
                 inputs[key] = torch.as_tensor(inputs[key], dtype=torch.long).reshape(1, -1)
@@ -1363,10 +1315,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
         images = sample.get("images") if isinstance(sample, dict) else None
         if not images or not self.is_multimodal:
             return
-        # Hub datasets may hand a single PIL image (not a list) on the raw infer row; the row
-        # contract tolerates that (StdTemplateInputs.__post_init__ wraps it), so normalise here
-        # too before iterating -- and write the list back so samplers reading multi_modal_data
-        # off the same row see the loaded PIL list.
+        # Hub datasets may hand a single PIL image (not a list); normalise to a list and write
+        # it back so samplers reading multi_modal_data off the same row see the loaded PIL list.
         if not isinstance(images, list):
             images = list(images) if isinstance(images, tuple) else [images]
             sample["images"] = images
@@ -1550,13 +1500,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return preds, logprobs
 
     def decode_decision(self, output, top_logprobs: int):
-        """Turn a decision (System-1) forward's ``ScoringOutput`` into per-record predictions.
+        """Turn a decision forward's ``ScoringOutput`` into per-record predictions: each record
+        becomes its questions' ``[{'index': argmax option, 'probs': masked softmax}]``.
 
-        Ported from legacy ``Template._decode_decision``: each record becomes its questions'
-        ``[{'index': argmax option, 'probs': masked softmax over real options}]``. Option sets are
-        small (<=16), so the whole distribution is returned rather than a ``top_logprobs`` slice
-        (the arg is kept for parity with the other decode helpers' signatures). ``logprobs`` stays
-        ``None``: a scored distribution has no token-level decoding.
+        Option sets are small (<=16), so the whole distribution is returned; ``logprobs`` stays
+        ``None`` (a scored distribution has no token-level decoding).
         """
         # Lazy import: a module-level import would create a template -> model load cycle.
         from swift.dev.model.decision_head import masked_argmax, masked_softmax
@@ -1593,10 +1541,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _decode_takes_spaces_kwarg(self) -> bool:
         """Whether this tokenizer's ``decode`` accepts HF's ``spaces_between_special_tokens``.
 
-        The tekken backend (``MistralCommonBackend``) documents that it accepts **no** extra
-        kwargs and raises on any it is given, while still exposing ``**kwargs`` in its signature
-        -- so the signature cannot tell the two apart. Injecting the HF-only decoding kwarg
-        unconditionally made every Mistral tekken reload sampling fail at decode.
+        The tekken backend (MistralCommonBackend) raises on any extra kwarg despite exposing
+        ``**kwargs``, so the signature cannot tell the two apart.
         """
         cached = getattr(self, "_decode_spaces_kwarg", None)
         if cached is None:
@@ -1676,9 +1622,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
 
     @staticmethod
     def _save_pil_image(image: Image.Image) -> str:
-        # `Image.tobytes()` only returns the flattened pixel stream, without mode or shape.
-        # Include them in the cache key so images that share pixel bytes but differ in
-        # mode/size do not collide onto the same cached file.
+        # Include mode/shape in the cache key: Image.tobytes() is only the pixel stream, so
+        # images sharing pixel bytes but differing in mode/size must not collide.
         img_bytes = image.tobytes()
         meta = f"{image.mode}-{image.width}x{image.height}-".encode()
         img_hash = hashlib.sha256(meta + img_bytes).hexdigest()
@@ -1712,6 +1657,24 @@ class Template(ProcessorMixin, TwinkleTemplate):
         wired = self._wire_tokens() if self.template_meta.wire_tokens else {}
         return [[wired[context]] if isinstance(context, str) and context in wired else context for context in context_list]
 
+    def _encode_content_text(self, text: str) -> Optional[List[int]]:
+        """Content text encoded as ordinary BPE, or None to tokenize as usual.
+
+        Matches the official renderers that pass `allow_special=False`: the whole text is encoded once
+        with special tokens disallowed, so markers merge with the surrounding text instead of
+        becoming control ids.
+        """
+        markers = getattr(self.template_meta, "content_text_markers", None) or []
+        if not markers or not any(marker in text for marker in markers):
+            return None
+        bpe = getattr(self.tokenizer, "model", None)
+        if bpe is not None and hasattr(bpe, "encode"):
+            try:
+                return list(bpe.encode(text, disallowed_special=()))
+            except TypeError:
+                pass
+        return self._tokenize(text, split_special_tokens=True)
+
     def _concat_context_list(
         self,
         context_list: List[Context],
@@ -1723,17 +1686,15 @@ class Template(ProcessorMixin, TwinkleTemplate):
         round0: Optional[int] = None,
     ) -> None:
         """Concat context list and replace placeholder"""
-        # Only a WHOLE template piece can be a control token: the payload pieces ({{SYSTEM}} /
-        # {{QUERY}} / {{RESPONSE}}) are their own pieces, so text that merely contains one is
-        # never rewritten.
+        # Only a WHOLE template piece can be a control token; payload pieces are their own,
+        # so text that merely contains one is never rewritten.
         wired = self._wire_tokens() if self.template_meta.wire_tokens else {}
         round1 = None
         if round0 is not None:
             round1 = str(round0 + 1)
             round0 = str(round0)
-        # One pass, so payload text that happens to contain a placeholder survives verbatim:
-        # substituting one placeholder at a time rescans the text it just injected and would
-        # rewrite a user's literal '{{RESPONSE}}'.
+        # One pass so payload text containing a placeholder survives verbatim; substituting
+        # one at a time would rescan injected text and rewrite a user's literal '{{RESPONSE}}'.
         replacements = {
             name: value
             for name, value in (
@@ -1755,6 +1716,22 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     res_context_list.append(response)
                     res_context_type.append(ContextType.RESPONSE)
                     continue
+                # only the query is pre-tokenized as content text; a system value keeps its
+                # family-specific structure and goes through the normal encode
+                if isinstance(query, str) and _PLACEHOLDER_QUERY in context:
+                    tokens = self._encode_content_text(query)
+                    if tokens is not None:
+                        head, _, tail = context.partition(_PLACEHOLDER_QUERY)
+                        if not any(
+                            placeholder in head + tail
+                            for placeholder in (
+                                _PLACEHOLDER_SYSTEM, _PLACEHOLDER_QUERY, _PLACEHOLDER_ROUND0, _PLACEHOLDER_ROUND1
+                            )
+                        ):
+                            pieces = [piece for piece in (head, tokens, tail) if piece != ""]
+                            res_context_list += pieces
+                            res_context_type += [ContextType.OTHER] * len(pieces)
+                            continue
                 if replacements and "{{" in context:
                     context = _PLACEHOLDER_RE.sub(
                         lambda match: replacements.get(match.group(0), match.group(0)), context
@@ -1821,17 +1798,9 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def replace_tag(
         self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
     ) -> List[Context]:
-        """Override this function to do your own replace operation.
+        """Replace standard tags like `<image>` with the tokens the model needs; override per family.
 
-        This method is used to replace standard tags like `<image>` to some tokens that the model needs.
-
-        Args:
-            media_type: The modal.
-            index: The index of the medias, for index 0 represents the first elements in `images`
-            inputs: The inputs
-
-        Returns:
-            The content or input_ids after replacement.
+        ``index`` is the media index (0 = first element); returns the content or input_ids after replacement.
         """
         if media_type == "image":
             if self.mode == "lmdeploy":
@@ -1851,29 +1820,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
             return self.audio_placeholder
 
     def replace_ref(self, ref: str, index: int, inputs: StdTemplateInputs) -> List[Context]:
-        """Replace objects referenced by the bbox to contents or input_ids. This is useful in the grounding task.
-        Override this function to do your own replace operation.
-
-        Args:
-            ref: Description of the bbox
-            index: The index in the `objects` key
-            inputs: The inputs
-
-        Returns:
-            The contents or input_ids replaced
-        """
+        """Replace a bbox-referenced object with content/input_ids (grounding); override per family."""
         return [ref]
 
     def replace_cot_process(self, inputs: StdTemplateInputs) -> List[Context]:
-        """Replace the cot process label for PRM training or inference.
-        Override this function to do your own replace operation.
-
-        Args:
-            inputs: The inputs
-
-        Returns:
-            The contents or input_ids replaced
-        """
+        """Replace the cot-process label for PRM training/inference; override per family."""
         return [self.cot_process_placeholder]
 
     @staticmethod
@@ -1884,17 +1835,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return ",".join(point)
 
     def replace_bbox(self, bbox: List[int], index: int, inputs: StdTemplateInputs) -> List[Context]:
-        """Replace bbox pointing to the objects to contents or input_ids. This is useful in the grounding task.
-        Override this function to do your own replace operation.
-
-        Args:
-            bbox: [x, y] or [x1, y1, x2, y2]
-            index: The index in the `objects` key
-            inputs: The inputs
-
-        Returns:
-            The contents or input_ids replaced
-        """
+        """Replace a bbox with content/input_ids (grounding); ``bbox`` is [x, y] or [x1, y1, x2, y2]."""
         return [f"[{self._get_bbox_str(bbox)}]"]
 
     def _pre_tokenize_images(
@@ -1920,15 +1861,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _pre_tokenize(
         self, context_list: List[Context], loss_scale_list: List[float], inputs: StdTemplateInputs
     ) -> Tuple[List[Context], List[float]]:
-        """This method happens before tokenization, replace standard tags to the contents or input_ids needed by
-        the model.
-
-        Args:
-            context_list: The content list
-            loss_scale_list: The loss scale list
-        Returns:
-            The context_list and loss_scale_list after replacement.
-        """
+        """Before tokenization, replace standard tags with the content/input_ids the model needs."""
         context_list, loss_scale_list = self._pre_tokenize_images(context_list, loss_scale_list, inputs)
         if inputs.images and inputs.objects:
             self.normalize_bbox(inputs)
@@ -2005,13 +1938,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _tokenize_run(self, pieces: List[str], piece_weights: List[float]) -> Tuple[List[int], List[int]]:
         """Tokenize adjacent string contexts as one string and map tokens back to their piece.
 
-        Tokenizing each piece on its own inserts a word-start stride at every piece boundary
-        (sentencepiece dummy prefix): the official jinja encodes the whole prompt at once and has
-        no such strides. Running the pieces together, then mapping tokens back through character
-        offsets, keeps labels/loss aligned per piece while producing the ids the jinja produces.
-
-        Returns ``(token_ids, piece_index_per_token)``; -1 masks ambiguous boundary tokens. A piece that overrides ``_tokenize``
-        (custom processor kwargs) keeps the per-piece path: its offsets are not ours to assume.
+        Per-piece tokenization inserts word-start strides at boundaries (sentencepiece dummy
+        prefix) the official jinja does not have; running pieces together keeps the jinja's ids
+        while aligning labels/loss per piece. Returns ``(token_ids, piece_index_per_token)``;
+        -1 masks ambiguous boundary tokens. A piece overriding ``_tokenize`` keeps the per-piece path.
         """
         merged = "".join(pieces)
         token_ids = offsets = None
@@ -2041,14 +1971,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return token_ids, owners
 
     def _tokenize_run_by_prefix(self, merged: str, pieces: List[str]) -> Tuple[List[int], List[int]]:
-        """``_tokenize_run`` for a tokenizer that exposes no offsets (slow sentencepiece).
+        """``_tokenize_run`` for a tokenizer exposing no offsets (slow sentencepiece).
 
-        The merged string is encoded once -- the same single call the official jinja makes -- and
-        each piece boundary is located by encoding the merged string's prefix there. A
-        left-to-right encoder yields the same ids for a prefix as for the leading part of the
-        whole string, so the boundary is trusted only when the ids match exactly; a token spanning
-        a boundary leaves the split ambiguous and each piece is encoded on its own instead (the
-        ids then differ from the jinja's, but no piece boundary can be invented).
+        Encode the merged string once and locate each piece boundary by encoding the prefix there;
+        trust a boundary only when the ids match exactly, else encode each piece on its own.
         """
         token_ids = list(self._tokenize(merged))
         bounds, position = [], 0
@@ -2128,8 +2054,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if messages and messages[0]["role"] == "assistant":
             messages.insert(0, {"role": "user", "content": ""})  # pretrain
         # no even-length padding: `_swift_encode` renders a trailing query segment as the
-        # inference generation prompt, the shape the official jinja renders with
-        # add_generation_prompt=True
+        # inference generation prompt (add_generation_prompt=True), like the official jinja.
 
     def _jinja_encode(self, inputs: StdTemplateInputs):
         messages = list(inputs.messages)
@@ -2140,14 +2065,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             messages.insert(0, {"role": "system", "content": inputs.system})
         if messages[-1]["content"] is None:
             messages.pop()
-        # The role-derived default is what a dataset sample wants: a trailing query segment is an
-        # inference prompt, a trailing assistant turn is a complete conversation. A caller that
-        # renders a message list as the PREFIX of a longer one needs the opposite -- no generation
-        # prompt on a list ending in a query -- and says so per sample, the same channel ``add_eos``
-        # travels. Without the override ``render_delta`` cannot render its ``before`` side as a bare
-        # prefix: the opener and thinking prefill it forces in land where the longer render has the
-        # appended turns, so no append is a prefix-extension of it and every thinking-template
-        # episode dies at its first ``observe``.
+        # The role-derived default suits a dataset sample; a caller rendering this list as a PREFIX
+        # of a longer one overrides add_generation_prompt per sample (else render_delta cannot append).
         requested = inputs.extra_kwargs.get("add_generation_prompt")
         add_generation_prompt = messages[-1]["role"] != "assistant" if requested is None else bool(requested)
         kwargs = {}
@@ -2167,9 +2086,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             messages, tokenize=False, add_generation_prompt=add_generation_prompt, **kwargs
         )
         if self.is_training and self.task_type == 'causal_lm':
-            # Training weighs the assistant turns (minus those the message-level ``loss`` masks) and
-            # nothing else, the way the swift backend does; a template the range pass cannot read
-            # falls back to the whole render at weight 1 rather than guessing a boundary.
+            # Training weighs the assistant turns (minus message-level ``loss`` masks) like the swift
+            # backend; a template the range pass cannot read falls back to the whole render at weight 1.
             from jinja2 import TemplateError
             from twinkle.template.utils import jinja_assistant_ranges
 
@@ -2207,12 +2125,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             system = template_meta.default_system
 
         if tools and not template_meta.tools_after_system:
-            # A split-projection prefix can be the folded system head alone (no non-system
-            # message yet), so pass None instead of indexing an empty list (17-F-1 split path).
-            # Contract: _format_tools must tolerate user_message=None and return a system-only
-            # prefix; most implementations ignore the argument, but some (e.g. llama) fold the
-            # tool descriptions into that user turn when it is present. A tools_after_system
-            # family is served by _swift_encode instead: its block follows the system block.
+            # A split-projection prefix can be the folded system head alone: pass None, not an empty
+            # index. _format_tools must tolerate user_message=None and return a system-only prefix.
             first_message = inputs.messages[0] if inputs.messages else None
             system = self.agent_template._format_tools(tools, system, first_message)
         return system
@@ -2226,9 +2140,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
     def _is_add_non_thinking_round(self, messages, i, start_idx):
         return i >= start_idx and messages[i]["role"] == "assistant"
 
-    def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
+    def _add_non_thinking_prefix(
+        self, inputs, thinking_prefix="<think>", non_thinking_prefix: Optional[str] = None
+    ) -> None:
         messages = inputs.messages
-        non_thinking_prefix = self.template_meta.train_final_think_block
+        if non_thinking_prefix is None:
+            non_thinking_prefix = self.template_meta.train_final_think_block
         if not non_thinking_prefix:
             return
         start_idx = self._non_thinking_prefix_start(messages)
@@ -2342,24 +2259,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
         )
 
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
-        """
-        Preprocesses the list of messages in the input by merging and formatting consecutive messages
-        according to their roles.
+        """Merge/format consecutive messages by role, in place.
 
-        Specifically, this method:
-            - Merges consecutive assistant messages (kept: a round is one response; consecutive user
-              messages are NOT merged -- the official jinja renders each as its own turn, and the
-              round loop in `_swift_encode` renders them the same way).
-            - Detects consecutive tool-related messages following an assistant message, then formats and
-            combines them using `agent_template._format_tool_responses` for structured output.
-            - Updates the messages list in-place for further processing.
-
-        Args:
-            inputs: An StdTemplateInputs object which contains a 'messages' attribute, which is a list of dictionaries.
-                    Each message dictionary should have at least the keys 'role' and 'content'.
-
-        Returns:
-            None. The input messages list is updated in-place.
+        Consecutive assistant messages merge into one response (consecutive user messages do NOT --
+        the jinja renders each as its own turn); tool messages after an assistant are combined via
+        ``agent_template._format_tool_responses``.
         """
         self._preprocess_tool_call(inputs)
         messages = inputs.messages
@@ -2424,6 +2328,14 @@ class Template(ProcessorMixin, TwinkleTemplate):
             else:
                 i += 1
 
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        """Hook after the thinking policy and message pairing, before the contexts are built.
+
+        A family that rewrites message content into its own encoding form does it here, so later
+        passes see the final shape instead of relying on where this call happens to sit.
+        """
+        return
+
     def _swift_encode(self, inputs: StdTemplateInputs):
         template_meta = self.template_meta
         if self.use_chat_template:
@@ -2436,6 +2348,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         else:
             system = None
         self._get_std_messages(inputs.messages)
+        self._on_messages_ready(inputs)
         self._validate_message_capabilities(inputs.messages)
 
         res_context_list: List[Context] = []
@@ -2464,22 +2377,15 @@ class Template(ProcessorMixin, TwinkleTemplate):
             res_context_list.append(self.agent_template._format_tools(inputs.tools, "", first_message))
             res_context_types.append(ContextType.OTHER)
 
-        # A conversation can render with ZERO turns: StdTemplateInputs lifts every leading system
-        # block into `system`, so a system-only prefix (the truncation span-recovery re-encode of
-        # messages[:1]) legitimately reaches here with an empty message list. The system block is
-        # already rendered above; such a render is that block alone, with no response to weigh.
+        # A conversation can render with ZERO turns: a system-only prefix reaches here with an
+        # empty message list; the system block is already rendered above, with no response to weigh.
         assert len(inputs.messages) > 0 or system, f"inputs.messages: {inputs.messages}"
-        # A round is a maximal run of user/tool messages (the round's queries) followed by one
-        # assistant message (the round's response) -- the shape the official jinja renders: every
-        # query message its own turn block, the opener once, right before the response. A
-        # trailing run of queries with no response is the inference generation prompt.
+        # A round is a maximal run of user/tool queries followed by one assistant response, the
+        # shape the jinja renders; a trailing query run with no response is the generation prompt.
         rounds = split_rounds(inputs.messages)
 
-        # A trailing run of queries normally renders as the generation prompt: opener plus the
-        # family's response prefix. A caller that renders this list as the PREFIX of a longer one
-        # asks for neither, per sample, because they would land where the longer render has its
-        # appended turns -- and then no append is a prefix-extension of the shorter render. Absent
-        # the request the role-derived default stands, which is what a dataset sample wants.
+        # A trailing query run normally renders as the generation prompt (opener + response prefix);
+        # a caller rendering this list as a PREFIX suppresses both per sample.
         requested_prompt = inputs.extra_kwargs.get("add_generation_prompt")
         wants_generation_prompt = True if requested_prompt is None else bool(requested_prompt)
 
@@ -2490,16 +2396,13 @@ class Template(ProcessorMixin, TwinkleTemplate):
         extra_context_list: List[Context] = []
         for round_idx, (query_messages, response_message) in enumerate(rounds):
             last_round = round_idx == len(rounds) - 1
-            # Each query message renders its own block, in message order. The opener is not part
-            # of a query block: it is emitted once per round, right before the response, so a
-            # round may hold several query messages (consecutive users, or a tool response
-            # followed by a user message) the way the official jinja renders them.
+            # Each query message renders its own block; the opener is emitted once per round right
+            # before the response, so a round may hold several query messages like the jinja.
             for query_message in query_messages:
                 query_role, query = query_message["role"], query_message["content"]
                 if query_role == "tool":
-                    # the agent template pre-rendered this block (separator and query text in place),
-                    # so it is payload: no slot substitution runs over it, or a literal '{{QUERY}}'
-                    # or '{{ROUND0}}' inside a tool result or follow-up would be rewritten here.
+                    # The agent pre-rendered this block: it is payload, so no slot substitution runs
+                    # over it (a literal '{{QUERY}}' inside a tool result must survive).
                     context_list = query.copy() if isinstance(query, list) else [query]
                     block_slots = {"system": None, "query": None, "round0": None}
                 elif template_meta.is_post_system and system is not None and last_round and response_message is None:
@@ -2516,10 +2419,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     res_context_types,
                     **block_slots,
                 )
-            # An assistant turn continuing after tool outputs opens with the tool block's own
-            # closing markers in some families (DeepSeek V3.1): no turn opener there. A tool block
-            # that already carries trailing user content is not that case -- the official jinja
-            # resets its `is_tool` flag on the user message and re-opens the turn.
+            # An assistant turn continuing after tool outputs opens with the tool block's own closing
+            # markers in some families (DeepSeek V3.1): no turn opener there (unless trailing user content).
             opener_suppressed = (
                 template_meta.suppress_opener_after_tool
                 and query_messages
@@ -2541,9 +2442,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
                 elif response_message is None and not template_meta.opener_on_generation_prompt:
                     opener = []
                 elif response_message is None and template_meta.strip_opener_whitespace:
-                    # generation prompt: drop the single trailing whitespace character the opener keeps
-                    # before a response (GLM drops a newline, LLaVA-HF a space, LLaVA-NeXT one of two
-                    # newlines) -- only one, the rest belongs to the prompt
+                    # generation prompt: drop the single trailing whitespace the opener keeps before
+                    # a response (only one; the rest belongs to the prompt).
                     opener = [item[:-1] if isinstance(item, str) and item[-1:].isspace() else item for item in opener]
                 self._concat_context_list(opener, res_context_list, res_context_types)
             response = None if response_message is None else response_message["content"]
@@ -2610,9 +2510,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
         if template_meta.auto_add_bos and sep_token:
             res_context_list.append(sep_token)
             res_context_types.append(ContextType.SUFFIX)
-        # Loss-scale strategies index messages as strict query/response pairs; rebuild that
-        # pairing from the rounds so a round holding several query messages still maps to one
-        # response, with the round's whole query run as its query.
+        # Loss-scale strategies index strict query/response pairs; rebuild that pairing from rounds
+        # so a round with several query messages still maps to one response.
         paired_messages = []
         for query_messages, response_message in rounds:
             paired_messages.append(merge_query_messages(query_messages))
@@ -2652,8 +2551,10 @@ class Template(ProcessorMixin, TwinkleTemplate):
         length = max(lengths)
         return length
 
-    def _encode_truncated(self, inputs: StdTemplateInputs):
-        self._preprocess_inputs(inputs)
+    def _encode_for_mode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        """Mode dispatch for `_encode_truncated`. A template whose renderer also owns the
+        engine-mode prompt overrides this hook: the engine branch calls `Template._encode`
+        directly, so a subclass `_encode` override alone would be bypassed there."""
         if self.mode in {"vllm", "lmdeploy", "sglang"}:
             # For multi-modal models, images do not need to be pre processed here
             # vllm/lmdeploy/sglang will handle the logic
@@ -2667,6 +2568,11 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     encoded[key] = value
         else:
             encoded = self._encode(inputs)
+        return encoded
+
+    def _encode_truncated(self, inputs: StdTemplateInputs):
+        self._preprocess_inputs(inputs)
+        encoded = self._encode_for_mode(inputs)
         input_ids = encoded.get("input_ids")
         labels = encoded.get("labels")
         length = self._get_length(input_ids, labels)
@@ -3088,10 +2994,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
     ) -> Dict[str, Any]:
         """Legacy HF-side collator for the decision task type (export tools / raw HF batches).
 
-        The dev training path batches the same flattening through the family's media hooks
-        (``pop_media`` -> ``collate_media`` -> ``finalize_batch``, see
-        ``template/families/decision.py``); this method keeps the pre-dev contract alive for callers
-        that hand plain encoded rows straight to ``data_collator``.
+        The dev training path batches the same flattening through the family's media hooks;
+        this keeps the pre-dev contract for callers handing plain rows to ``data_collator``.
         """
         record_metas = [b.pop("decision_meta", None) for b in batch]
         record_targets = [b.pop("target_probs", None) for b in batch]
@@ -3149,19 +3053,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
         return res
 
     def _extract_extra_decision_meta(self, meta: Optional[Dict[str, Any]], rec_i: int, flat: Dict[str, Any]) -> None:
-        """Hook for template-specific decision meta fields. The base implementation is a no-op;
-        subclasses (e.g. OmniJevTemplate) override this to flatten model-specific fields like
-        ``option_markers`` or ``mm_counts`` into ``flat`` without polluting the shared collator.
-        """
+        """Hook for template-specific decision meta fields; base is a no-op, subclasses flatten
+        model-specific fields (e.g. ``option_markers``) into ``flat``."""
         return
 
     def _data_collator(self, batch: List[Dict[str, Any]], *, padding_to: Optional[int] = None) -> Dict[str, Any]:
-        """
-        Args:
-            batch(`List[Dict[str, Any]]`): The input data in batch
-            padding_to(`int`, optional): Whether padding the batch to a fixed length, if none, the batch
-                will be padded to the `longest`
-        """
+        """Pad a batch; ``padding_to`` fixes the length, else pad to the longest."""
         assert self.tokenizer.pad_token_id is not None
         padding_side = self.padding_side if self.is_training else "left"
         padding_right = padding_side == "right"
@@ -3282,9 +3179,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
     ) -> torch.Tensor:
         padding_side = self.padding_side if self.is_training else "left"
         padding_right = padding_side == "right"
-        # position_ids
-        # batch_dim 0: [1, 4, 379], [1, 4, 300] -> [2, 4, 379]
-        # batch_dim 1: [3/4, 1, 379], [3/4, 1, 300] -> [3/4, 2, 379]
+        # position_ids padding: batch_dim 0 stacks [1, 4, L] -> [B, 4, max_L];
+        # batch_dim 1 stacks [axes, 1, L] -> [axes, B, max_L].
         max_len = max(pos.shape[-1] for pos in position_ids)
 
         padded_position_ids = []
@@ -3453,15 +3349,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
         inputs["input_ids"] = new_input_ids
 
     def _pad_sequence(self, sequences: List[torch.Tensor], padding_value: float = 0.0) -> torch.Tensor:
-        """Pad sequence by some side
-
-        Args:
-            sequences: The input sequences in tensor.
-            padding_value: The padding value
-
-        Returns:
-            A tensor after padding
-        """
+        """Pad sequences on the configured side to the longest (or return stacked tensors)."""
         padding_side = self.padding_side if self.is_training else "left"
         padding_right = padding_side == "right"
         if padding_right:

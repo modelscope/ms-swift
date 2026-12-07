@@ -43,13 +43,9 @@ class SimpleMapDataset(Dataset):
 
 
 class NeverEncodeTemplate:
-    """A picklable template stand-in for tests that build a REAL packer over pre-encoded rows.
-
-    The packer plans in worker processes and picks the ``spawn`` start method whenever CUDA is
-    initialized (any visible-GPU run); a MagicMock cannot cross spawn (its per-instance class is not
-    the module attribute pickle resolves), while a real template is picklable -- so the test uses a
-    real, module-level class too. ``encode`` stays a tripwire: an already-encoded row must never
-    reach it.
+    """A picklable template stand-in: the packer plans in worker processes and picks ``spawn``
+    whenever CUDA is initialized, which a MagicMock cannot cross. ``encode`` stays a tripwire:
+    an already-encoded row must never reach it.
     """
     max_length = 4096
     truncation_strategy = 'delete'
@@ -164,7 +160,7 @@ class TestPack:
     # globals live in swift.dev.dataset.packing -- patching the package re-export would not intercept.
     @patch('swift.dev.dataset.packing.EncodedPackingDataset')
     def test_static_packing(self, MockPacking):
-        """S16-1: rows that are already encoded are packed by ``EncodedPackingDataset`` -- the plain
+        """Rows that are already encoded are packed by ``EncodedPackingDataset`` -- the plain
         ``PackingDataset`` would re-encode them, find no ``messages`` and pack nothing."""
         from swift.dev.builder.dataset import _pack
         mock_instance = MagicMock()
@@ -184,13 +180,8 @@ class TestPack:
         assert result == mock_instance
 
     def test_static_packing_keeps_every_pre_encoded_row(self):
-        """S16-1: a cached / split dataset reaches packing already encoded. ``PackingDataset`` measured
-        every row through ``template.encode``, which needs ``messages``; none survived, the pack came out
-        empty and training ran on nothing.
-
-        Kills: the encoded-aware class bypassed (zero packs). Reverse: construct a ``PackingDataset`` over
-        ``make_encoded_dataset`` -> its measuring pass fails on the missing ``messages``.
-        """
+        """A cached / split dataset reaches packing already encoded (no ``messages``);
+        ``EncodedPackingDataset`` must conserve every row and serve it as stored."""
         from swift.dev.dataset import EncodedPackingDataset
 
         dataset = make_encoded_dataset(3, max_len=100)
@@ -207,14 +198,8 @@ class TestPack:
             assert packed.packed_length[i] == sum(lengths[j] for j in plan)  # pack length = sum of members
 
     def test_streaming_packer_passes_pre_encoded_rows_through(self):
-        """S16-1 (streaming): ``IterablePackingDataset``'s worker encodes every row it reads; a cached /
-        split dataset arrives already encoded (no ``messages``), so every row failed to encode and the
-        stream packed nothing. The worker now serves such a row as stored.
-
-        Kills: the pass-through removed (the encoded row is handed to ``template.encode``). Reverse: drop
-        the ``is_pre_encoded`` branch -> the first encode call receives the encoded row, so the call-args
-        assertion fails and the served row is no longer the stored one.
-        """
+        """``IterablePackingDataset``'s worker serves an already-encoded row as stored; only
+        ``messages`` rows reach ``template.encode``."""
         import queue as _queue
 
         from swift.dev.dataset import IterablePackingDataset
@@ -342,7 +327,7 @@ class TestBuildDatasetEncode:
         assert mock_pack.call_args[0][0] is raw
 
 
-# === TestBuildDatasetLoadOnce (problem 1: single load) + kwargs/shuffle (problem 2) ===
+# === TestBuildDatasetLoadOnce (single load) + kwargs/shuffle ===
 
 
 class TestBuildDatasetLoadOnce:
@@ -386,7 +371,7 @@ class TestBuildDatasetLoadOnce:
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
     def test_full_kwargs_forwarded(self, mock_load, _enc, _dl):
-        """All legacy get_dataset_kwargs keys must reach load_dataset (not the previous 6-key subset)."""
+        """All legacy get_dataset_kwargs keys must reach load_dataset."""
         from swift.dev.builder.dataset import build_dataset
         mock_load.return_value = (make_mock_dataset(10), None)
         dc, tc, dist = self._configs(
@@ -441,15 +426,11 @@ class TestBuildDatasetLoadOnce:
 
 
 class TestTwinkleLoaderLayout:
-    """_twinkle_loader_layout decides the loader's batch WIDTH and whether it self-shards by DP rank.
-
-    Both must come from DistributedConfig (mode + nproc_per_node) only -- never from env. Env probing
-    would be wrong: on the driver TWINKLE_MODE is unset even in ray mode, so it would misreport
-    'local' and double-shard against slice_dp.
-
-    twinkle's DataLoader takes the GLOBAL batch and its ShardedBatchSampler slices each batch across DP
-    ranks, which is the opposite convention from legacy (per-device batch, sharded internally). Getting
-    the width wrong is silent: too narrow trains on a fraction of the intended batch.
+    """_twinkle_loader_layout decides the loader's batch WIDTH and whether it self-shards by DP
+    rank, from DistributedConfig (mode + nproc_per_node) only -- never from env (on the driver
+    TWINKLE_MODE is unset even in ray mode, so an env probe would double-shard against slice_dp).
+    twinkle's DataLoader takes the GLOBAL batch and slices it across DP ranks; a wrong width
+    silently trains on a fraction of the intended batch.
     """
 
     def _dc(self, **kw):
@@ -487,19 +468,10 @@ class TestTwinkleLoaderLayout:
 
 
 class TestDropLast:
-    """drop_last must follow the backend's batch-size contract, matching legacy on both paths.
-
-    On Megatron both splits drop the remainder, by different mechanisms: the train sampler
-    (MegatronPretrainingRandomSampler) has no drop_last knob and discards unconditionally via
-    last_batch_size/active_total_samples (batch_sampler.py:100,114), while the val sampler
-    (MegatronPretrainingSampler) takes drop_last=True by default (batch_sampler.py:18).
-
-    dev previously used the factory default of False everywhere, which trained the remainder batch;
-    once an epoch boundary fell mid-run that put dev a full step behind legacy for the rest of the run
-    (measured on a 50-step dense.sh comparison: 500 samples at global_batch_size 16 = 31.25
-    steps/epoch, and from step 32 on cli[i] matched legacy[i-1], not legacy[i]).
-
-    Micro-batch tails follow this policy independently of the number of GA batches.
+    """drop_last must follow the backend's batch-size contract, matching legacy on both paths:
+    on Megatron both splits drop the remainder (the train sampler discards unconditionally, the
+    val sampler defaults drop_last=True); the transformers path defers to dataloader_drop_last
+    (default False). Micro-batch tails follow this policy independently of the GA batch count.
     """
 
     def _dc(self, **kw):
@@ -537,12 +509,8 @@ class TestDropLast:
     def test_megatron_eval_also_drops_matching_legacy(self):
         from swift.dev.builder.dataset import _drop_last
 
-        # legacy's val sampler is MegatronPretrainingSampler, whose drop_last defaults to True and
-        # which base.py:990-996 constructs without overriding -- so legacy drops the eval remainder.
-        # dev matched the opposite ('never drop for eval') until this was checked: with a val set that
-        # is not a multiple of micro_batch_size*dp_size, the two pipelines would score DIFFERENT
-        # sample sets, which is worse than legacy's known habit of scoring slightly fewer samples.
-        # The split knob has since been absorbed: _drop_last is a pure backend decision now.
+        # legacy's val sampler defaults drop_last=True, so megatron eval drops the remainder too;
+        # _drop_last is a pure backend decision.
         assert _drop_last(self._dc(backend='megatron', mode='local')) is True
 
     def test_hf_eval_keeps_remainder(self):
@@ -556,11 +524,7 @@ class TestDropLast:
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
     def test_build_dataset_forwards_drop_last_per_split(self, mock_load, _enc, mock_dl, drop_last):
-        """The policy is worthless if build_dataset does not actually pass it down.
-
-        Guards the wiring, which is exactly what was missing before: the factory default (False)
-        reached the loader on every path because no caller ever supplied drop_last.
-        """
+        """build_dataset must actually pass the per-split drop_last policy down to the loader."""
         from swift.dev.builder.dataset import build_dataset
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
 
@@ -633,17 +597,11 @@ class ShardedBatchSamplerCase:
 
 
 class TestShardedBatchSampler(ShardedBatchSamplerCase):
-    """twinkle's ShardedBatchSampler must shard the data across DP ranks with NO overlap and NO gap --
-    the DP-semantics gate for the mode='local' path.
-
-    dev hands twinkle the GLOBAL batch and each rank takes its own slice of every batch, so a
-    regression that slices by the wrong rank source (or hands the whole batch to both ranks) silently
-    trains every rank on the same data. Simulated with two real DeviceMeshes, one per rank coordinate,
-    so it needs no GPU and no distributed init. shuffle=False keeps the expected order deterministic.
-
-    Scope: this gates the shard ARITHMETIC given a DP coordinate. That the coordinate itself is right
-    under tp*pp*cp>1 is a separate question, covered without GPUs by
-    test_mesh_dp_matches_megatron_rank_generator (mesh coordinate == Megatron's DP grouping).
+    """twinkle's ShardedBatchSampler must shard the data across DP ranks with NO overlap and NO
+    gap: each rank takes its own slice of every GLOBAL batch. Simulated with two real DeviceMeshes
+    (no GPU, no distributed init); shuffle=False keeps the expected order deterministic. That the
+    DP coordinate itself is right under tp*pp*cp>1 is covered by
+    test_mesh_dp_matches_megatron_rank_generator.
     """
 
     def test_slices_each_global_batch_across_dp_ranks(self, monkeypatch):
@@ -683,12 +641,9 @@ class TestGroupByLength:
             _extract_lengths(no_len)
 
     def test_group_by_length_batches_similar_lengths(self):
-        """End-to-end through twinkle's DataLoader (no GPU): with group_by_length + lengths, batches
-        must contain similar-length samples. transformers get_length_grouped_indices groups within
-        mega-batches, so we assert the mean intra-batch length spread is far smaller than a random
-        batching baseline -- the property group_by_length exists to deliver (less padding), without
-        over-claiming perfect global sorting. Needs enough samples for the mega-batch heuristic to
-        bite (tiny datasets fall into a single mega-batch and barely group)."""
+        """With group_by_length + lengths, batches must contain similar-length samples: the mean
+        intra-batch length spread must be far below a random-batching baseline (grouping happens
+        within mega-batches, so no perfect global sorting is claimed; needs enough samples to bite)."""
         import random as _random
 
         from twinkle.dataloader import DataLoader as TwinkleDataLoader
@@ -725,10 +680,7 @@ class TestGroupByLength:
 
 class TestDataSharding(ShardedBatchSamplerCase):
     """data_sharding (Megatron-only): shuffle WITHIN a DP shard instead of globally-then-slice.
-
-    Ported into twinkle's ShardedBatchSampler from legacy MegatronPretrainingRandomSampler
-    (batch_sampler.py:121-129) so existing Megatron user scripts that set --data_sharding keep working
-    after the dev refactor. Opt-in: the default path keeps the global permutation.
+    Opt-in: the default path keeps the global permutation.
     """
 
     def test_data_sharding_keeps_each_rank_in_its_own_contiguous_bucket(self, monkeypatch):
@@ -757,8 +709,8 @@ class TestDataSharding(ShardedBatchSamplerCase):
         assert order != sorted(order), 'data_sharding did not shuffle within the bucket'
 
     def test_data_sharding_off_uses_global_permutation(self, monkeypatch):
-        """With data_sharding=False the sampler slices a GLOBAL permutation, so a rank's indices are
-        NOT confined to a contiguous bucket (this is the behavioural difference being ported)."""
+        """With data_sharding=False the sampler slices a GLOBAL permutation, so a rank's indices
+        are NOT confined to a contiguous bucket."""
         order = self.indices(self.mesh(0, 2, monkeypatch), total=40, global_batch=4, shuffle=True)
         assert not set(order).issubset(set(range(20))), \
             'data_sharding=False should draw from the whole dataset, not one contiguous bucket'
@@ -772,9 +724,8 @@ class TestDataSharding(ShardedBatchSamplerCase):
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
     def test_build_dataset_downgrades_data_sharding_under_group_by_length(self, mock_load, _enc, monkeypatch, caplog):
-        """Length grouping needs the global order, so the two are mutually exclusive. legacy downgrades
-        with a warning rather than failing (batch_sampler.py:86-90), which keeps existing Megatron
-        scripts that set both running -- dev must do the same, and must SAY so."""
+        """Length grouping needs the global order, so the pair is mutually exclusive;
+        build_dataset downgrades data_sharding with a warning rather than failing, and must SAY so."""
         import logging
 
         from swift.dev.builder.dataset import build_dataset
@@ -795,14 +746,10 @@ class TestDataSharding(ShardedBatchSamplerCase):
 
 
 class TestDataLoaderResumeContract:
-    """The resume contract dev's offline training loop drives twinkle's DataLoader through (see
-    ``swift.dev.recipe.common.checkpoint.CheckpointSaver`` save/resume): ``get_state()`` reports
-    consumed_train_samples + resume_epoch, and ``skip_consumed_samples()`` makes the NEXT pass
-    continue from exactly there.
-
-    Read through get_state() rather than off an attribute on purpose: the DataLoader is a twinkle
-    remote_class, so in ray mode the driver holds a handle whose attributes live in the worker and only
-    its remote_functions answer -- an attribute read would silently report 0 and lose the position.
+    """The resume contract: ``get_state()`` reports consumed_train_samples + resume_epoch, and
+    ``skip_consumed_samples()`` makes the NEXT pass continue from exactly there. Read through
+    get_state() on purpose: in ray mode the driver holds a remote handle whose attributes live in
+    the worker -- an attribute read would silently report 0 and lose the position.
     """
 
     def _loader(self, size=20, batch_size=4):
@@ -833,7 +780,7 @@ class TestDataLoaderResumeContract:
         epochs nor -- as a linear index skip would -- reads nothing at all."""
         loader = self._loader(20, 4)
         loader.skip_consumed_samples(48)  # two full epochs + 8
-        assert loader.get_state()['epoch'] == 2  # was 'resume_epoch' before the v2 state
+        assert loader.get_state()['epoch'] == 2
         assert len(list(loader)) == 3
 
     def test_skip_applies_to_the_next_pass_only(self):
@@ -848,12 +795,9 @@ class TestDataLoaderResumeContract:
 
 
 class TestEpochReshuffle:
-    """Guards the per-epoch reshuffle contract: shuffle order must change per epoch.
-
-    The offline loop calls dataloader.set_epoch(epoch) each epoch; twinkle's EpochSampler derives
-    its shuffle seed as base_seed + epoch. A regression where set_epoch is dropped (the
-    original bug in the old offline loop) would make every epoch train on the identical order — silent
-    training-quality loss. These assertions freeze the correct reshuffle behavior.
+    """The per-epoch reshuffle contract: the offline loop calls set_epoch(epoch) each epoch and
+    twinkle's EpochSampler derives its shuffle seed as base_seed + epoch, so the order must change
+    per epoch (a dropped set_epoch silently trains every epoch on the identical order).
     """
 
     def _indices(self, epoch, seed=42, size=40, batch_size=4):
@@ -863,7 +807,7 @@ class TestEpochReshuffle:
         return list(s)
 
     def test_different_epochs_reshuffle(self):
-        # epoch 0 and epoch 1 must NOT produce the same order (this is the bug we fixed).
+        # epoch 0 and epoch 1 must NOT produce the same order.
         assert self._indices(0) != self._indices(1)
 
     def test_set_epoch_is_reproducible(self):
@@ -876,14 +820,9 @@ class TestEpochReshuffle:
             assert self._indices(e) == self._indices(e)
 
     def test_no_shuffle_is_natural_order(self):
-        """shuffle=False must yield the dataset in natural sequential order (0,1,2,...).
-
-        This is the property the dev-vs-legacy Megatron loss comparison
-        (test_run_sft_e2e.py::test_run_sft_megatron_vs_legacy_loss) relies on to feed BOTH
-        backends the same samples in the same order -- dev's dataloader must not silently reorder
-        under dataset_shuffle=False, or that gate would compare different data. A regression that
-        applied shuffling (or a non-identity permutation) despite shuffle=False would break the
-        comparison's premise; this freezes the natural-order contract at the data layer (no GPU).
+        """shuffle=False must yield natural sequential order, stable across epochs: the
+        dev-vs-legacy Megatron loss comparison relies on both backends seeing the same samples
+        in the same order.
         """
         from twinkle.dataloader.epoch_sampler import EpochSampler
         size, batch_size = 40, 4
@@ -897,14 +836,10 @@ class TestEpochReshuffle:
     @pytest.mark.parametrize('world,tp,pp,cp', [(2, 1, 1, 1), (4, 2, 1, 1), (4, 1, 2, 1), (4, 1, 1, 2), (8, 2, 2, 1),
                                                 (8, 2, 1, 2)])
     def test_mesh_dp_matches_megatron_rank_generator(self, world, tp, pp, cp, monkeypatch):
-        """The DeviceMesh's DP coordinate must equal the DP rank Megatron itself would assign.
-
-        This is the load-bearing assumption of the mode='local' data path: the dataloader shards by
-        DP rank taken from the mesh (build_parallel_mesh) because mpu does not exist yet, while the
-        model later initializes mpu from that same mesh. If the two disagreed under TP/PP/CP, ranks
-        that must see IDENTICAL data would silently get different data -- corrupt training, no
-        error. Compared against Megatron's own RankGenerator with the mesh's order, so it needs no
-        GPU and no distributed init, which is why it can cover layouts a 2-GPU test cannot.
+        """The DeviceMesh's DP coordinate must equal the DP rank Megatron's own RankGenerator
+        assigns: the dataloader shards by the mesh's DP rank while the model initializes mpu from
+        the same mesh, so a disagreement under TP/PP/CP silently feeds identical-data ranks
+        different data. Needs no GPU and no distributed init.
         """
         from megatron.core.parallel_state import RankGenerator
 
@@ -938,13 +873,9 @@ class TestEpochReshuffle:
 class TestResumeGuards:
 
     def test_streaming_resume_skips_by_reading(self):
-        """Streaming resume is SUPPORTED now: skip_consumed_samples fast-forwards an iterable by
-        reading past the consumed rows, so a resumed stream continues at the right offset (the
-        epoch count alone is unrestorable -- _check_streaming's docstring pins the same line).
-
-        The earlier contract refused this (no deterministic epoch-aware skip); it was reversed by
-        design when the loader grew an explicit iterable fast-forward.
-        """
+        """Streaming resume: skip_consumed_samples fast-forwards an iterable by reading past the
+        consumed rows, so a resumed stream continues at the right offset (the epoch count alone
+        is unrestorable)."""
         from torch.utils.data import IterableDataset
         from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
@@ -965,8 +896,7 @@ class TestResumeGuards:
             'the resumed stream must continue at the consumed offset, not replay or skip past it'
 
     def test_streaming_still_refuses_a_cached_dataset(self):
-        """The streaming guard that REMAINS: a save_to_disk cache is map-style and cannot enter the
-        streaming pipeline (legacy asserts the same in SwiftSft._prepare_dataset)."""
+        """A save_to_disk cache is map-style and cannot enter the streaming pipeline."""
         from swift.dev.config import DatasetConfig
         from swift.dev.config.validate import _check_streaming
         with pytest.raises(ValueError, match='cached_dataset does not support streaming'):
@@ -1032,7 +962,7 @@ class TestValidateConfigs:
                 dataset_config=DatasetConfig(dataset=['d'], group_by_length=True, packing=True, lazy_tokenize=False))
 
     def test_group_by_length_rejects_streaming(self):
-        """Previously silently dropped in build_dataset; streaming has no `lengths` column."""
+        """streaming has no `lengths` column."""
         from swift.dev.config import DatasetConfig
         with pytest.raises(ValueError, match='requires a map-style dataset'):
             self._validate(dataset_config=DatasetConfig(dataset=['d'], group_by_length=True, streaming=True))
@@ -1091,12 +1021,9 @@ class TestValidateConfigs:
         self._validate(distributed_config=DistributedConfig(backend='megatron'), tuner_config=None)
 
     def test_normalized_falsy_off_value_is_not_an_opt_in(self):
-        """SftArguments._init_fsdp rewrites an unset fsdp to `[]` while the Config default is None.
-        A strict `!=` comparison would flag EVERY Megatron CLI run as having enabled FSDP, so the
-        off-state test must treat all falsy values as 'not requested'.
-
-        The rewrite is a POST-construction assignment (`self.fsdp = []`), not a named constructor
-        field, so it must not land in _explicit_fields: naming a field IS the opt-in now."""
+        """An unset fsdp rewritten post-construction to `[]` is not an opt-in: all falsy values
+        count as 'not requested', and a post-construction assignment must not land in
+        _explicit_fields -- naming a field IS the opt-in."""
         from swift.dev.config import DistributedConfig
         dc = DistributedConfig(backend='megatron')
         dc.fsdp = []
@@ -1142,9 +1069,8 @@ class TestValidateConfigs:
         self._validate(distributed_config=DistributedConfig(backend='hf'))
 
     def test_named_parallel_size_1_on_hf_backend_is_an_opt_in(self):
-        """Naming a Megatron-only size asks for that layout even at the off value, so it is refused.
-        Reverse: drop the `not explicit` half of the guard's condition -> the default-run case above
-        goes red instead."""
+        """Naming a Megatron-only size asks for that layout even at the off value, so it is
+        refused."""
         from swift.dev.config import DistributedConfig
         with pytest.raises(ValueError, match='only implemented by the megatron backend'):
             self._validate(
@@ -1166,15 +1092,9 @@ class TestValidateConfigs:
     # --- table integrity: the _HF_ONLY / _MEGATRON_ONLY rows themselves ---
 
     def test_single_backend_table_defaults_match_the_config_declarations(self):
-        """Every row's 'off value' must equal the field's real default, or the rule silently dies.
-
-        The tables reject a knob only when its value differs from the off-value recorded in the row.
-        If a row's off-value drifts from the dataclass default (someone changes the default, or
-        mistypes the row), then EITHER the rule never fires (row value == whatever users pass) OR it
-        fires on every default run. Both failure modes are silent, which is why this is checked
-        against the dataclass rather than restated by hand.
-
-        This also catches a row naming a field that no longer exists.
+        """Every row's 'off value' must equal the field's real dataclass default, or the rule
+        silently never fires or fires on every default run; also catches a row naming a field
+        that no longer exists.
         """
         import dataclasses
 
@@ -1213,20 +1133,13 @@ class TestValidateConfigs:
             '\n  '.join(problems)
 
     def test_every_hf_only_knob_passes_at_its_off_value_on_megatron(self):
-        """A default Megatron run must not trip any _HF_ONLY row.
-
-        This is the guard that was missing when _HF_ONLY was introduced: rows were added without
-        sweeping the existing call sites, so runs that happened to pass a knob at a NON-default value
-        started failing one at a time as their tests were run (_megatron_sft_runner and, separately,
-        test_run_sft_megatron_ga_equivalence both hit it with optim='adamw'). Pinning the off-value
-        behaviour here means a newly added row can no longer break the default Megatron path
-        unnoticed -- and the message points at the sweep that a new row requires.
+        """A default Megatron run must not trip any _HF_ONLY row; a newly added row must not
+        break the default Megatron path unnoticed.
         """
         from swift.dev.config import DistributedConfig, TrainConfig, TunerConfig
         from swift.dev.config import validate as validate_module
-        # A DEFAULT run does not name these fields, and the table-integrity test below pins every
-        # row's off value to the dataclass default -- so constructing the holder bare is exactly the
-        # "default Megatron run" this guard is about. Naming the off value would be an opt-in.
+        # A DEFAULT run does not name these fields; the table-integrity test pins every off value
+        # to the dataclass default, so a bare holder is exactly the default Megatron run.
         for holder, field_name, off_value in validate_module._HF_ONLY:
             if holder == 'train_config':
                 overrides = {'train_config': TrainConfig()}

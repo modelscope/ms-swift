@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-02 (L2): smoke-run the train/feature-group examples on the real CLI-to-recipe path.
-
-Same smoke contract as ``test_train_basic_group.py`` (see ``conftest.py``): one test per v5
-example script, argv verbatim, three smoke substitutions (local-cache model id, tiny local
-dataset, ``--max_steps`` volume). Group members with a special twist:
-
-- ``early_stop`` needs its eval cadence to actually fire inside the smoke budget, so its cadence
-  values are scaled down with the volume (eval/save every 2 steps, patience 2) -- the semantics
-  (eval strategy, best-model tracking, early stop) all stay on.
-- ``yaml`` replays the script's yaml twin through the REAL expansion path
-  (``swift.cli.main.parse_yaml_args`` -> ``sft_main``), the same chain ``cli_main`` uses, with the
-  smoke substitutions written into a copy of the yaml.
-- ``flash_attention_3`` is REFERENCE-ONLY on this box (FA3 needs a Hopper GPU; the authoring box
-  is an L20X/Ada -- the script header says so). The runtime half cannot be smoked here; its parse
-  surface is pinned instead (the dev CLI accepts ``--attn_impl flash_attention_3``), and the
-  hardware gap is registered in the plan notes.
-- ``new_special_tokens`` and ``predict_with_generate`` are legacy remnants (``--tuner_type`` and
-  no ``USE_SWIFT_V5``): outside the v5 smoke surface, registered in the plan notes.
-"""
 import os
 
 import pytest
@@ -36,12 +17,9 @@ def _run(argv, out_dir, task_type='causal_lm'):
 def _snapshot_kernel_targets():
     """Every attribute ``twinkle.kernel.kernelize`` may replace, module-level AND class-level.
 
-    ``DEFAULT_KERNEL_CONFIG``'s keys are dotted paths. A function target (e.g.
-    ``...modeling_qwen2.apply_rotary_pos_emb``) is setattr'd on the transformers MODULE; a target
-    naming an ``nn.Module`` subclass (e.g. ``...Qwen2MLP``) gets its ``forward`` setattr'd on the
-    CLASS. Both are process-global and kernelize has no inverse, so both must be restored --
-    restoring only the module function still leaves the Triton swiglu installed and a later CPU-only
-    forward fails with the same "Pointer argument cannot be accessed from Triton" message.
+    kernelize setattr's module functions and ``nn.Module`` subclass ``forward`` alike; both are
+    process-global with no inverse, so both must be restored or a later CPU-only forward hits
+    the installed Triton kernels.
     """
     import importlib
     import inspect
@@ -79,12 +57,8 @@ def test_liger_example_smokes(tmp_path, sft_rows):
     """examples/train/liger/train.sh: ``--use_liger_kernel true`` + the fused-linear-CE config,
     verbatim (kernel substitution is exactly what a broken flag would break)."""
     out_dir = str(tmp_path / 'liger_out')
-    # --use_liger_kernel routes to TransformersModel._apply_liger_kernel -> kernelize(), which
-    # setattr's apply_rotary_pos_emb on the transformers family MODULES. That patch outlives this
-    # test, and any later CPU-only HF generate() then hands CPU tensors to the Triton rope:
-    # "ValueError: Pointer argument cannot be accessed from Triton (cpu tensor?)" in
-    # test_adapter_none_base / test_stream_midclose_reuse. Same save/restore discipline as the
-    # SWIFT_CONFIG_FILE leak in test_yaml_example_smokes below.
+    # kernelize's setattr patches outlive this test and break later CPU-only HF generate() with
+    # Triton pointer errors, so every patched target must be restored in the finally below.
     saved_kernel_targets = _snapshot_kernel_targets()
     try:
         _run([
@@ -232,10 +206,8 @@ def test_padding_free_example_smokes(tmp_path, sft_rows):
 
 
 def test_early_stop_example_smokes(tmp_path, sft_rows):
-    """examples/train/early_stop/train.sh: eval + best-model tracking + early stop. The cadence
-    values scale down with the smoke volume (eval/save every 2 of 6 steps, patience 2) so the
-    eval loop and the early-stop checker actually run; the split widens to 0.25 so the eval set
-    is non-empty on 16 rows."""
+    """Eval + best-model tracking + early stop; cadence scales with the smoke volume and the split
+    widens to 0.25 so the eval set is non-empty on 16 rows."""
     out_dir = str(tmp_path / 'es_out')
     _run([
         '--model', MODEL_INSTRUCT,
@@ -301,15 +273,14 @@ def test_think_model_example_smokes(tmp_path, sft_rows):
 
 
 def test_yaml_example_smokes(tmp_path, sft_rows):
-    """examples/train/yaml/: replay the script's sft.yaml through the REAL expansion path --
-    ``parse_yaml_args`` rewrites the yaml into ``--key value`` argv exactly as ``cli_main`` does
-    -- with the smoke substitutions written into a copy of the yaml."""
+    """Replay sft.yaml through the real ``parse_yaml_args`` expansion path (as ``cli_main`` does),
+    with the smoke substitutions written into a copy of the yaml."""
     import shutil
     from pathlib import Path
 
     from swift.cli.main import parse_yaml_args
 
-    src_yaml = Path(__file__).parents[4] / 'examples' / 'v5' / 'train' / 'yaml' / 'sft.yaml'  # 1a1d516e7
+    src_yaml = Path(__file__).parents[4] / 'examples' / 'v5' / 'train' / 'yaml' / 'sft.yaml'
     out_dir = str(tmp_path / 'yaml_out')
     text = src_yaml.read_text(encoding='utf-8')
     text = text.replace("- 'swift/self-cognition#600'", f"- '{sft_rows}'")
@@ -319,11 +290,8 @@ def test_yaml_example_smokes(tmp_path, sft_rows):
     smoke_yaml = tmp_path / 'sft.yaml'
     smoke_yaml.write_text(text, encoding='utf-8')
 
-    # parse_yaml_args records the yaml path in SWIFT_CONFIG_FILE (swift/cli/main.py) and every later
-    # legacy child's save_args copies that file (swift/arguments/base_args/base_args.py). The env must
-    # be restored here -- _reclaim_heavy_tmp deletes this test's tmp_path once it passes, so a leaked
-    # var would point every later torchrun child at a deleted yaml. Same save/restore as
-    # tests/utils/test_cli_config_args.py.
+    # parse_yaml_args sets SWIFT_CONFIG_FILE and later children copy that file; restore the env here
+    # or a leaked var points later torchrun children at this test's deleted tmp yaml.
     saved_config = os.environ.pop('SWIFT_CONFIG_FILE', None)
     try:
         argv = [str(smoke_yaml)]
@@ -339,11 +307,8 @@ def test_yaml_example_smokes(tmp_path, sft_rows):
 
 
 def test_flash_attention_3_example_parses():
-    """examples/train/flash_attention_3/train.sh is REFERENCE-ONLY hardware-wise (FA3 needs
-    Hopper; this box is Ada/L20X). Its PARSE surface is still pinned: ``--attn_impl
-    flash_attention_3`` is a legal dev-CLI value, so the example survives argv parsing and fails
-    only at engine bring-up on non-Hopper hardware -- not silently mis-parsed into something
-    else."""
+    """FA3 needs Hopper hardware, so only the parse surface is pinned: ``--attn_impl
+    flash_attention_3`` must be a legal dev-CLI value, not silently mis-parsed."""
     from swift.dev.cli.sft import parse_sft_configs
     configs = parse_sft_configs([
         '--model', MODEL_INSTRUCT,

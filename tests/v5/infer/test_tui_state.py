@@ -1,10 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Interactive REPL state-machine tests (``infer_tui._CliState``), no model, no GPU.
-
-``_CliState`` is the pure conversation state behind ``infer_cli`` (legacy's ``InferCliState``): history
-building, the user-boundary prune, the trajectory it hands the sampler (system + media), and the
-in-REPL commands. ``input`` is monkeypatched so the command handling is exercised without a terminal.
-"""
 import pytest
 
 from swift.dev.recipe.infer.infer_tui import _MAX_HISTORY_MESSAGES, _QUIT, _CliState

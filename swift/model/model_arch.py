@@ -27,6 +27,7 @@ class LLMModelArch:
 
 class MLLMModelArch:
     lfm3_vl = 'lfm3_vl'
+    inkling2_loop = 'inkling2_loop'
     moss_vl = 'moss_vl'
     qwen_vl = 'qwen_vl'
     qwen_audio = 'qwen_audio'
@@ -175,6 +176,15 @@ def register_model_arch(model_arch: ModelKeys, *, exist_ok: bool = False) -> Non
 
     MODEL_ARCH_MAPPING[arch_name] = model_arch
 
+
+register_model_arch(
+    MultiModelKeys(
+        ModelArch.inkling2_loop,
+        language_model=['model.language_model', 'lm_head'],
+        vision_tower='model.vision_tower',
+        aligner='model.vision_tower.merger',
+        lm_head='lm_head',
+    ))
 
 register_model_arch(
     ModelKeys(

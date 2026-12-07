@@ -50,13 +50,8 @@ logger = get_logger()
 
 __all__ = ['SwiftPlugin', 'ToolPlugin', 'PluginKind', 'PluginRegistry']
 
-#: Env var carrying the JSON list of external plugin sources for Ray workers to re-import at startup, and
-#: the ``module:attr`` reload hook twinkle's generic ``worker_process_setup_hook`` resolves. Local paths are
-#: stored resolved-to-absolute so a worker on another node with a different CWD still finds the file. This
-#: is the endorsed driver->worker channel for an import-time, per-process side effect (the worker inherits
-#: it through ``create_workers``' ``os.environ.copy()``); a worker re-imports the sources BEFORE any actor
-#: argument is deserialised, so plugin classes that ride in by reference (cloudpickle) resolve, and every
-#: ``@register`` runs in the worker too.
+#: Env var carrying the JSON list of external plugin sources for Ray workers to re-import at startup;
+#: local paths are stored absolute so a worker on another node with a different CWD still finds them.
 _EXTERNAL_PLUGINS_ENV = 'SWIFT_EXTERNAL_PLUGINS'
 _WORKER_RELOAD_HOOK = 'swift.dev.utils.plugin:_reload_external_in_worker'
 
@@ -64,9 +59,8 @@ _WORKER_RELOAD_HOOK = 'swift.dev.utils.plugin:_reload_external_in_worker'
 def publish_worker_setup_hook(target: str) -> None:
     """Append a ``module:attr`` worker-startup hook to ``TWINKLE_WORKER_SETUP_HOOK`` for this driver's workers.
 
-    twinkle's ``run_worker_setup_hook`` runs every comma-separated target once per worker process, so
-    the plugin reloader and the server-side namespace export (``swift.dev.builder.server_plugin:register``)
-    add up instead of one overwriting the other; an already-registered target is kept where it is.
+    Targets are comma-separated and each runs once per worker process; an already-registered target
+    is kept where it is.
     """
     from twinkle.utils.loader import WORKER_SETUP_HOOK_ENV
 
@@ -79,10 +73,8 @@ def publish_worker_setup_hook(target: str) -> None:
 class SwiftPlugin:
     """Base of every swift plugin.
 
-    ``args`` is whatever Config the recipe is running with, so a plugin can read its own
-    hyperparameters off it (``cosine_*`` / ``repetition_*`` and friends) instead of needing its own
-    plumbing. The name is deliberately ``args`` rather than ``config``: every legacy plugin -- and
-    every user plugin file written against legacy -- is constructed as ``cls(args=...)``.
+    ``args`` is the Config the recipe runs with, so a plugin reads its hyperparameters off it.
+    The name must stay ``args``: legacy and user plugin files are constructed as ``cls(args=...)``.
     """
 
     #: Registry key. Optional: ``PluginRegistry.register`` also takes the name explicitly.
@@ -95,11 +87,9 @@ class SwiftPlugin:
 class ToolPlugin(SwiftPlugin):
     """Build the tools a multi-turn rollout exposes to the model.
 
-    A tool plugin is constructed once per run (``cls(args=RolloutConfig)``) and asked for its tools once:
-    :meth:`build` returns the twinkle ``Tool`` instances every episode may call (the rollout copies them
-    per episode). The sandbox env's own tools are not built here: naming the ``sandbox`` tool builds the
-    env, and the rollout binds its tools to each episode's session. Returning ``[]`` contributes nothing,
-    so a run with no tool plugins -- the default -- rolls out with no tools at all.
+    Constructed once per run (``cls(args=RolloutConfig)``); :meth:`build` returns the twinkle ``Tool``
+    instances every episode may call (the rollout copies them per episode). Returning ``[]``
+    contributes nothing. Sandbox env tools are bound by the rollout, not built here.
 
     Example::
 
@@ -118,9 +108,8 @@ class PluginKind:
     """One extension point: what it is called, what it must subclass, and what selects it."""
 
     name: str
-    #: Every implementation must subclass this. Usually a class from this module; a tuple when one point
-    #: accepts more than one contract. It may be a twinkle base when the product's plugin *is* a kernel
-    #: part (loss), which avoids forking twinkle's roster.
+    #: Every implementation must subclass this; a tuple when one point accepts several contracts.
+    #: May be a twinkle base when the plugin is a kernel part (loss).
     base: Union[type, Tuple[type, ...]]
     #: The Config field a run picks an implementation with, e.g. ``orm``. Recorded so the
     #: "no plugin field is silently ignored" test can pair kinds with Config fields generically.
@@ -135,13 +124,8 @@ class PluginKind:
         return ' / '.join(base.__name__ for base in bases)
 
 
-#: Modules whose import declares swift's built-in plugin kinds (each runs ``register_kind`` at module
-#: top level). A user's ``--external_plugins`` file may ``@register`` against any built-in kind -- the
-#: ``tool`` kind (``swift.dev.builder.sandbox``), the ``reward`` kind (``swift.dev.reward.rules``) or
-#: the ``callback`` kind (``swift.dev.callback``) --
-#: so the loader must guarantee those kinds are declared BEFORE it imports the user file. Nothing in the
-#: CLI's config lifecycle imports them that early (``process_configs`` calls ``load_configured`` before
-#: any recipe runs), so a plugin registering a built-in kind would otherwise hit an empty ``KINDS``.
+#: Modules whose import declares swift's built-in plugin kinds; must be imported BEFORE any user
+#: plugin file so its ``@register`` calls find the kinds declared.
 _BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm',
                          'swift.dev.builder.sandbox',
                          'swift.dev.callback', 'swift.dev.builder.optimizer_plugins',
@@ -149,9 +133,11 @@ _BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm',
 
 
 def _declare_builtin_kinds() -> None:
-    """Import the modules that declare swift's built-in plugin kinds. Idempotent (Python caches modules)
-    and lazy (a function-level import) so it runs after this module is fully loaded, avoiding the cycle
-    those modules create by importing :class:`PluginRegistry` at their own top level."""
+    """Import the modules that declare swift's built-in plugin kinds.
+
+    Idempotent and lazy (function-level import) to avoid the cycle those modules create by importing
+    :class:`PluginRegistry` at their own top level.
+    """
     import importlib
     for name in _BUILTIN_KIND_MODULES:
         importlib.import_module(name)
@@ -162,12 +148,8 @@ class PluginRegistry:
 
     KINDS: ClassVar[Dict[str, PluginKind]] = {}
 
-    #: Guards every KINDS / entries mutation. Lazy declarations race in real
-    #: use: a kind declared on first resolve (``sampler``) runs its slow base
-    #: import between the check and the registration, so two concurrent first
-    #: resolves both pass the check and the second registration dies. The
-    #: module-top-level declarations are import-locked already; this lock is
-    #: for the lazy ones.
+    #: Guards every KINDS / entries mutation; needed for lazy kind declarations, whose slow base
+    #: import between check and registration would otherwise race.
     _LOCK: ClassVar[threading.RLock] = threading.RLock()
 
     @staticmethod
@@ -194,10 +176,7 @@ class PluginRegistry:
                     entries: Optional[Dict[str, type]] = None) -> PluginKind:
         """Atomically declare-or-fetch a kind: the lock covers check AND register.
 
-        This is the form a LAZY declaration must use. With a plain
-        ``if name not in KINDS: register_kind(...)``, the base import between
-        the check and the registration lets a second concurrent resolver
-        register the same kind twice and die on the duplicate.
+        Lazy declarations must use this; a plain check-then-register races on the base import.
         """
         with PluginRegistry._LOCK:
             existing = PluginRegistry.KINDS.get(name)
@@ -211,11 +190,7 @@ class PluginRegistry:
 
     @staticmethod
     def kind(kind: Union[str, PluginKind]) -> PluginKind:
-        """A kind name (or a kind, passed straight through) -> the kind.
-
-        Accepting the object means the module that declares a point can hand it around directly, so its
-        name is written once, at ``register_kind``, and never spelled again at a call site.
-        """
+        """A kind name (or a kind, passed straight through) -> the kind."""
         if isinstance(kind, PluginKind):
             return kind
         if kind not in PluginRegistry.KINDS:
@@ -279,13 +254,11 @@ class PluginRegistry:
 
     @staticmethod
     def load_configured(plugin_config: Optional[Any]) -> List[str]:
-        """Load every plugin source a run's ``PluginConfig`` names -- the one object that knows which
-        field that is, so a recipe cannot load half of them.
+        """Load every plugin source a run's ``PluginConfig`` names.
 
-        ``None`` loads nothing, for a caller that holds no PluginConfig (the plugin sources were then
-        already imported earlier in the run's config lifecycle). The built-in kinds are declared
-        even when ``external_plugins`` is empty: a run may use a BUILT-IN plugin alone (e.g.
-        ``--harness codex`` with no plugin file), and its kind must exist before the first resolve.
+        ``None`` loads nothing (sources were already imported earlier in the config lifecycle).
+        Built-in kinds are declared even when ``external_plugins`` is empty: a run may use a
+        built-in plugin alone, and its kind must exist before the first resolve.
         """
         if plugin_config is None:
             return []
@@ -296,10 +269,9 @@ class PluginRegistry:
     def load_external(paths: Union[str, Iterable[str], None]) -> List[str]:
         """Import user plugin sources so the ``@register`` calls inside them run.
 
-        Each entry may be a local ``.py`` file, a local folder, or a ``hf://`` / ``ms://`` id; all three
-        go through twinkle's single loader (:func:`twinkle.utils.load_module`), which imports under a
-        unique path-derived module name and caches the result, so loading is idempotent and two plugins
-        never collide on a shared name. swift keeps no parallel loader of its own.
+        Each entry may be a local ``.py`` file, a local folder, or a ``hf://`` / ``ms://`` id; all go
+        through twinkle's :func:`twinkle.utils.load_module` (unique path-derived module name, cached),
+        so loading is idempotent and plugins never collide on a shared name.
         """
         raw_paths = [paths] if isinstance(paths, str) else list(paths or [])
         if not raw_paths:
@@ -318,11 +290,8 @@ class PluginRegistry:
 def _publish_to_workers(raw_paths: List[str]) -> None:
     """Record the loaded sources + the reload hook in the environment so every Ray worker inherits them.
 
-    ``create_workers`` copies ``os.environ`` into each worker's ``runtime_env``; twinkle's generic
-    ``worker_process_setup_hook`` then resolves the registered targets and calls
-    :func:`_reload_external_in_worker`, which re-imports these sources at worker startup. Local paths are
-    resolved to absolute here so a worker on another node (a different CWD, and no inherited ``sys.path``)
-    still finds the file; hub ids are passed through untouched.
+    Local paths are resolved to absolute so a worker on another node (different CWD, no inherited
+    ``sys.path``) still finds the file; hub ids pass through untouched.
     """
     published = [
         raw if raw.startswith(('hf://', 'ms://')) else str(Path(raw).expanduser().resolve()) for raw in raw_paths
@@ -334,26 +303,20 @@ def _publish_to_workers(raw_paths: List[str]) -> None:
 def _reload_external_in_worker() -> None:
     """Ray worker startup hook: re-import the driver's external plugins so their ``@register`` runs here.
 
-    Invoked once per worker process by twinkle's ``run_worker_setup_hook`` (via the ``TWINKLE_WORKER_SETUP_HOOK``
-    env var), BEFORE any actor argument is deserialised -- so a plugin module the driver loaded is importable
-    under the same path-derived name here, and plugin classes that rode into this worker's arguments by
-    reference resolve. ``load_external`` is idempotent (twinkle caches each resolved source), and declaring
-    the built-in kinds first is what lets an external file ``@register`` against a built-in kind.
+    Runs once per worker process BEFORE any actor argument is deserialised, so plugin classes passed
+    by reference resolve. Built-in kinds are declared first; ``load_external`` is idempotent.
     """
     raw = os.environ.get(_EXTERNAL_PLUGINS_ENV)
     sources = json.loads(raw) if raw else []
     if not sources:
-        # Absent here means the driver's publication did not reach this worker's runtime_env. That is a
-        # different failure from the hook never running at all, and both surface as the same
-        # ModuleNotFoundError on a plugin module an actor argument named -- so the distinction has to be
-        # logged to be recoverable from a run's stdout after the fact.
+        # Nothing to reload means the driver's publication did not reach this worker's runtime_env;
+        # log it, since it surfaces as the same ModuleNotFoundError as the hook never running.
         logger.warning(f'worker plugin hook ran with nothing to reload: {_EXTERNAL_PLUGINS_ENV} is '
                        f'{"unset" if raw is None else "empty"}. A plugin the driver imported will fail '
                        'to deserialize in this worker.')
         return
     PluginRegistry.load_external(sources)
-    # The names a plugin is imported under are derived from its resolved absolute path, so printing what
-    # this worker actually holds is what separates "the hook reloaded a different path than the driver"
-    # from "the hook reloaded the right path and the failure is elsewhere".
+    # Plugin module names derive from resolved absolute paths; logging what this worker holds
+    # separates a wrong-path reload from a failure elsewhere.
     logger.info(f'worker plugin hook reloaded {len(sources)} source(s) {sources}; '
                 f'modules now {sorted(n for n in sys.modules if n.startswith("twinkle_plugin_"))}')

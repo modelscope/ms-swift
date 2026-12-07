@@ -1,4 +1,4 @@
-"""The builder resolves a dev-native family and exposes it through the stable dev Template API."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 import copy
 import pickle
@@ -129,12 +129,8 @@ def test_encode_accepts_message_list_and_std_inputs(template):
     expected = template.encode({"messages": copy.deepcopy(MSGS)})
     assert template.encode(copy.deepcopy(MSGS)) == expected
     std = template.encode(StdTemplateInputs.from_dict({"messages": copy.deepcopy(MSGS)}))
-    # preserve_trajectory (twinkle 012aff34 "统一完整 Trajectory 返回与共享模板契约", adopted by the dev
-    # template-inheritance refactor) keeps the raw source columns verbatim. The StdTemplateInputs
-    # dataclass carries empty default media/kwargs columns (images/videos/audios/objects/tools/
-    # chat_template_kwargs/mm_processor_kwargs) that a sparse {'messages': ...} dict omits, so those
-    # raw columns and _trajectory_columns differ between the two forms. The encoding itself must be
-    # identical: compare every non-raw field, and assert the extra raw columns are genuinely empty.
+    # StdTemplateInputs carries empty default media/kwargs raw columns that a sparse {'messages': ...}
+    # dict omits, so compare every non-raw field and assert the extra raw columns are genuinely empty.
     raw_cols = {'images', 'videos', 'audios', 'objects', 'tools', 'chat_template_kwargs',
                 'mm_processor_kwargs', '_trajectory_columns'}
     assert {k: v for k, v in std.items() if k not in raw_cols} == {
@@ -234,8 +230,6 @@ def test_only_qwen3_5_takes_its_thinking_default_from_the_checkpoint_jinja():
     """The jinja probe is a ``Template`` facility switched on per family by
     ``TemplateMeta.detect_thinking_default_from_jinja``, not a ``template_type`` check inside a family
     class: the classes that inherit ``Qwen3_5Template`` (qwen3_8, ovis_ocr2) must not inherit the switch.
-    PLAN: TemplateMeta default -> False | qwen3_5 registered -> True | every other family -> False.
-    Reverse control: flag the ``TemplateMeta`` default, ``ovis_ocr2`` or ``qwen3_8`` -> red.
     """
     from swift.dev.template.meta import TemplateMeta
     from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered
@@ -308,10 +302,8 @@ def test_dev_template_package_import_boundary():  # noqa: C901
 
     import swift.dev.template as package
 
-    #: Cross-layer reaches that are deliberate, each naming the exact files allowed to make it: the
-    #: decision (System-1) families need the head's option constants and the masked reductions, and
-    #: a module-level import would close a template -> model load cycle. An unrelated template
-    #: reaching for the same module still fails.
+    #: Deliberate cross-layer reaches, each naming the exact files allowed: decision families need the
+    #: head's constants, and a module-level import would close a template -> model load cycle.
     deferred = {
         "swift.dev.builder.template": (),
         "swift.dev.model": ("families/decision.py", ),

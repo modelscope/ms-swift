@@ -1,10 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The plugin mechanism itself: registration, resolution, and loading a user's own ``.py``.
-
-These are the behaviors an extension author depends on, so they are asserted rather than described:
-a name resolves, a wrong shape is refused at registration, the ``reward_rules[...] = cls`` idiom and
-the decorator write to the same registry, and two plugin files never shadow each other.
-"""
 import textwrap
 
 import pytest
@@ -24,10 +18,8 @@ def kind():
 def test_the_legacy_dict_is_the_registry():
     """``reward_rules`` must be the reward kind's own ``entries``, not a copy of it.
 
-    The whole point of adopting an existing dict: a plugin file written the legacy way
-    (``reward_rules['my'] = MyReward``) and one written with the decorator end up in the same place, so a
-    consumer never has to ask which mechanism a reward came from. A copy would silently split them --
-    exactly the legacy/dev split that made user rewards unresolvable on dev.
+    Legacy-style (``reward_rules['my'] = MyReward``) and decorator registrations must land in the same
+    place; a copy would silently split them.
     """
     from swift.dev.reward import REWARD, reward_rules
 
@@ -175,13 +167,8 @@ _PLUGIN_FILE = textwrap.dedent("""
 
 
 def test_two_plugin_files_with_the_same_stem_do_not_shadow_each_other(kind, tmp_path):
-    """Each file gets a module name derived from its path.
-
-    twinkle's loader imports every plugin as ``__init__``, so the second file hits ``sys.modules``
-    and hands back the FIRST one's classes -- which reads as "my plugin was ignored". Two files named
-    ``plugin.py`` in different directories is the ordinary case (one per experiment), so it is the
-    case worth pinning.
-    """
+    """Each file gets a module name derived from its path; importing every plugin as ``__init__``
+    would make a second ``plugin.py`` hand back the first file's classes."""
     files = []
     for i, (name, score) in enumerate((('first', 1.0), ('second', 2.0))):
         directory = tmp_path / f'exp{i}'
@@ -227,9 +214,8 @@ def test_a_broken_plugin_file_does_not_leave_a_half_imported_module(kind, tmp_pa
 
 
 def test_load_configured_reads_the_plugin_config(kind, tmp_path):
-    """``load_configured`` reads the run's ``PluginConfig.external_plugins`` -- the one object that knows
-    which field names the plugin sources, so a recipe cannot load half of them. The legacy second flag
-    (``custom_register_path``) is gone; ``external_plugins`` is the single loading entry point."""
+    """``load_configured`` reads the run's ``PluginConfig.external_plugins`` -- the single loading
+    entry point, so a recipe cannot load half of the plugin sources."""
     from swift.dev.config import PluginConfig
 
     first = tmp_path / 'a.py'

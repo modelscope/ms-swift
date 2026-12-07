@@ -1,11 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Guards for the remote (server) training of task heads on a plain causal-lm host.
-
-``mode='remote'`` refused the task types outright until the refusal was lifted: the loss is set
-by CLASS NAME (instances cannot cross HTTP) and the readout head rides the adapter channel
-(``add_adapter_to_model(task=...)``). These tests pin the dispatch -- each task's loss class and
-constructor kwargs must match what the local ``configure_*_loss`` family would build, or the
-remote run trains a wrong objective while the local reference trains the right one.
+"""Remote (server) training of task heads on a plain causal-lm host: the loss is set by CLASS NAME
+(instances cannot cross HTTP) and the readout head rides the adapter channel; each task's loss
+class and kwargs must match what the local ``configure_*_loss`` family builds.
 """
 from typing import Any, Dict, List, Optional
 

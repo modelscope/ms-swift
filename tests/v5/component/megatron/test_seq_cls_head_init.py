@@ -1,22 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The seq_cls / value head must be initialised when the checkpoint carries no ``score.weight``.
-
-PPO's Megatron critic (and any ``task_type='seq_cls'`` run started from a causal_lm checkpoint) builds
-a fresh ``num_labels``-wide output head.  Two independent mechanisms both decline to fill it:
-
-* mcore-bridge sets ``ModelConfig.perform_initialization = False`` -- correct for the backbone, whose
-  every tensor comes from the checkpoint.  megatron-core's ``TELinear`` wraps the init callable in
-  ``condition_init_method(config, init_method)``, which returns ``lambda w: None`` when that flag is
-  False, so construction leaves the freshly allocated memory untouched.
-* ``GPTBridge._convert_post_process`` only loads ``output_layer.weight`` when the source key is
-  present; a causal_lm checkpoint has no ``score.weight``, so the load is skipped.
-
-Measured consequence: the (1, hidden) head held ~1e38 / non-finite garbage, the critic's per-token
-values were NaN, and GAE's ``delta = r + gamma*V(s') - V(s)`` poisoned advantages, returns, value_loss
-and the policy loss -- a whole PPO run trained on NaN with ``TRAIN_EXIT=0``.
-
-This drives the REAL bridge (build + ``load_weights``) on a tiny checkpoint, so both mechanisms are
-exercised together; a CPU/AST guard cannot see either.  ``@pytest.mark.slow`` + ``accel(1)``.
+"""The seq_cls/value head must be initialised when the checkpoint has no score.weight:
+perform_initialization=False skips construction-time init, and the bridge only loads
+output_layer.weight when the source key exists.
 """
 import pytest
 
@@ -35,23 +20,32 @@ def single_rank_parallel_state():
     import torch.distributed as dist
     from megatron.core import parallel_state
 
+    created = False
     if not dist.is_initialized():
         import os
+        import socket
         os.environ.setdefault('MASTER_ADDR', '127.0.0.1')
-        os.environ.setdefault('MASTER_PORT', '29591')
+        # Bind a free port (a fixed one collides with other megatron tests in the session) and
+        # tear the group down below so the next test/subprocess can bind its own.
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(('127.0.0.1', 0))
+            os.environ['MASTER_PORT'] = str(sock.getsockname()[1])
         dist.init_process_group('nccl', rank=0, world_size=1)
+        created = True
+    mp_created = False
     if not parallel_state.model_parallel_is_initialized():
         parallel_state.initialize_model_parallel(1, 1)
+        mp_created = True
     yield
+    if mp_created:
+        parallel_state.destroy_model_parallel()
+    if created and dist.is_initialized():
+        dist.destroy_process_group()
 
 
 def _load_seq_cls_head(model_dir, *, num_labels):
-    """Build a megatron seq_cls model over a causal_lm checkpoint and return its head weight.
-
-    Mirrors twinkle's ``MegatronBridgeBackend.build_config``: ``hf_to_mcore_config`` on the tiny
-    checkpoint's config, then the seq_cls overrides.  ``untie_embeddings_and_output_weights=True`` is
-    what keeps the head separate from the (vocabulary-sized) embedding -- the branch PPO's critic takes.
-    """
+    """Build a megatron seq_cls model over a causal_lm checkpoint and return its head weight;
+    untie_embeddings_and_output_weights=True keeps the head separate from the embedding."""
     import torch
     from transformers import AutoConfig
 
@@ -72,12 +66,7 @@ def _load_seq_cls_head(model_dir, *, num_labels):
 
 def test_seq_cls_head_is_finite_when_the_checkpoint_has_no_score_weight(
         tiny_model_dir, single_rank_parallel_state):
-    """The head is random-initialised, not left as allocated memory.
-
-    Kills: the ``elif task_type == 'seq_cls'`` init branch in ``GPTBridge._convert_post_process``.
-    Reverse: delete that branch -> the head keeps whatever ``perform_initialization=False`` left
-    behind, and this fails on non-finite / absurd magnitude.
-    """
+    """The head is random-initialised, not left as allocated memory."""
     import torch
 
     weight = _load_seq_cls_head(tiny_model_dir, num_labels=1)
@@ -93,11 +82,8 @@ def test_seq_cls_head_is_finite_when_the_checkpoint_has_no_score_weight(
 
 
 def test_seq_cls_head_init_covers_every_label_row(tiny_model_dir, single_rank_parallel_state):
-    """num_labels > 1 (reward model / multi-head critic) gets the same treatment on every row.
-
-    A per-row bug (e.g. initialising only row 0) would leave a NaN lane that a single-label test
-    cannot see. Kills: any init that does not cover the whole head tensor.
-    """
+    """num_labels > 1 gets the same init on every row; a per-row bug would leave a NaN lane a
+    single-label test cannot see."""
     import torch
 
     weight = _load_seq_cls_head(tiny_model_dir, num_labels=4)

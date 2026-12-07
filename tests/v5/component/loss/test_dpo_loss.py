@@ -1,12 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``DPOTrainer.dpo_loss``: swift's own 14 preference-loss variants.
-
-``dpo_loss`` is a bound method, but the state it reads is a handful of scalars on ``self`` plus the
-accelerator's device, so it is exercised here with a stand-in trainer rather than a constructed
-``DPOTrainer`` (which would need a model, a collator and an ``Accelerator``). The canonical batch is
-built so that ``beta * logits == 0.1`` on every entry, which is what the pinned numbers encode; the
-variants differ only in how they turn that logit into a loss.
-"""
+"""dpo_loss is exercised with a stand-in trainer; the canonical batch gives beta * logits == 0.1
+on every entry, which the pinned numbers encode."""
 import types
 
 import pytest
@@ -85,9 +79,8 @@ def test_each_variant_matches_its_pinned_value(loss_type, expected):
 
 
 def test_sft_variant_uses_the_batch_nll():
-    """``sft`` forwards the batch's supervised NLL instead of the preference logits. The reward fields
-    are still the usual ``beta * (logps - ref_logps)``: the zeros that the branch assigns are
-    overwritten by the shared tail of the function."""
+    """``sft`` forwards the batch NLL; the reward fields stay ``beta * (logps - ref_logps)``
+    via the shared tail of the function."""
     losses, chosen_rewards, rejected_rewards = _dpo('sft', model_output={'nll_loss': torch.tensor(2.0)})
     assert [float(x) for x in losses] == pytest.approx([2.0, 2.0])
     assert [float(x) for x in chosen_rewards] == pytest.approx([BETA * 0.5, BETA * 0.5])

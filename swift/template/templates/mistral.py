@@ -146,6 +146,10 @@ register_template(Mistral3TemplateMeta('devstral', default_system=devstral_small
 
 class Mistral2506Template(Mistral2503Template):
 
+    def _query_turn_boundary(self) -> str:
+        # the jinja folds two consecutive user turns into one `[INST]` block, joined by a blank line
+        return '\n\n'
+
     def _get_mistral_system(self):
         from swift.model import get_model_name
         model_dir = self.model_info.model_dir

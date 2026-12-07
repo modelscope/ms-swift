@@ -1,25 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-01 (L2): smoke-run the train/basic-group examples on the real CLI-to-recipe path.
-
-Each test replays ONE ``examples/train/<name>/train.sh`` with its argv taken VERBATIM from the
-script (every semantic / legality flag -- tuner knobs, schedulers, precision, lengths, cadence --
-must survive, because the example is the contract under test), with exactly three smoke
-substitutions:
-
-- ``--model``  -> the locally cached 0.5B checkpoint (same family as the script pins),
-- ``--dataset`` -> a tiny local ``.jsonl`` (or, for pretrain, the script's own bundled corpus),
-- training volume (``--num_train_epochs``) -> ``--max_steps 3`` and ``--report_to`` -> ``none``,
-  with ``--output_dir`` under pytest's tmp dir.
-
-The entry point is ``sft_main`` / ``pt_main`` -- the same functions ``USE_SWIFT_V5=1`` routes the
-``swift`` executable to -- so a green test means the example runs past argv parsing, config
-validation and the full training loop, and lands a self-describing ``checkpoint-final``. The
-routing itself (flag vs subcommand) is pinned statically by ``test_examples_static.py``.
-
-One caveat worth stating: LoRA/full/full-with-lr-1e-5 run 3 optimizer steps here, so these tests
-assert finiteness + artifact shape, NOT convergence (the examples' multi-epoch convergence story
-is covered by the SFT feature suite's parity/optimizer tests).
-"""
 import json
 import os
 
@@ -33,15 +12,13 @@ from tests.v5.feature.examples.conftest import (
 
 #: Path of the pretrain example's own bundled corpus (used verbatim by the pt smoke).
 from pathlib import Path
-EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'  # 1a1d516e7 split examples -> examples/v5
+EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'
 PRETRAIN_CORPUS = str(EXAMPLES / 'train' / 'data' / 'pretrain.jsonl')
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
-#: The ids are passed to the recipe VERBATIM (as the scripts do): resolve_loader_cls matches the
-#: family by id first (both resolve to Qwen2_5Loader), and safe_snapshot_download serves them from
-#: the local MODELSCOPE_CACHE. A local snapshot PATH would break the id match and fall to the
-#: qwen2/qwen2_gte architectures ambiguity -- which is precisely not the example's situation.
+#: Model ids are passed to the recipe VERBATIM: resolve_loader_cls matches the family by id (a local
+#: snapshot path would fall to an architectures ambiguity); served from the local MODELSCOPE_CACHE.
 
 
 def _run_sft_example(argv, out_dir, task_type='causal_lm'):
@@ -137,10 +114,8 @@ def test_trainable_tokens_train_example_smokes(tmp_path, sft_rows):
     with open(os.path.join(ckpt, 'args.json')) as f:
         ckpt_args = json.load(f)
     assert ckpt_args.get('tuner_type') == 'trainable_tokens'
-    # U7 A11 (gap_20261129): hard-assert the adapter carries REAL trained-token weights, not a
-    # stub: peft's TrainableTokens layer persists ``trainable_tokens_delta`` (8 token rows of the
-    # 896-wide embedding >> 16 bytes), so an empty/stub adapter fails here even when args.json
-    # still names the tuner.
+    # The adapter must carry REAL trained-token weights: peft's TrainableTokens layer persists
+    # ``trainable_tokens_delta``, so an empty/stub adapter fails even when args.json names the tuner.
     adapter_path = os.path.join(ckpt, 'adapter_model.safetensors')
     assert os.path.getsize(adapter_path) > 16, f'stub adapter: {adapter_path}'
     from safetensors import safe_open

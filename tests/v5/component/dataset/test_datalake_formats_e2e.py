@@ -1,21 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """End-to-end tests for the columnar data-lake formats the loader resolves itself.
 
-``parquet`` and ``arrow`` already load through ``datasets`` -- a single file by its extension, a
-directory by folder auto-detection -- so they appear here only as regression guards for the supported
-set. The two formats that needed new loader code are the point of this file:
-
-- ``orc``: ``datasets`` ships no builder at all, so the loader reads it through ``pyarrow.orc`` -- a
-  single file, or a directory of shards concatenated in sorted order -- and hands the rows to the same
-  preprocessing / encode chain every other dataset goes through.
-- ``lance``: ``datasets`` has a builder, but it is only reached by name and the folder scanner never
-  selects it for a ``.lance`` directory, so the loader routes to it explicitly. The builder needs
-  ``pylance``; when that is missing the loader fails loudly with an install hint rather than surfacing
-  an opaque builder error.
-
-Every format is driven end to end through ``swift.dev.dataset.load_dataset`` to standard ``messages``
-rows, and orc -- the self-written path -- is carried all the way to encoded ``input_ids`` to prove the
-rows it produces are ordinary dataset rows, not a special case downstream has to know about.
+parquet/arrow already load through ``datasets`` (regression guards here); orc is read through
+``pyarrow.orc`` (single file, or shards concatenated in sorted order); lance is routed explicitly
+to the datasets builder and needs ``pylance``, failing loudly with an install hint without it.
+Every format is driven through ``load_dataset`` to standard ``messages`` rows; orc -- the
+self-written path -- goes all the way to encoded ``input_ids``.
 """
 import os
 
@@ -100,9 +90,8 @@ def test_resolve_lake_format_flags_only_orc_and_lance(tmp_path):
     from swift.dev.dataset.storage import detect_storage_format
     assert detect_storage_format(orc_file) == 'orc'
     assert detect_storage_format(orc_dir) == 'orc'
-    # parquet is not a registered storage format: the file falls through the extension table to
-    # 'builder' (datasets' own machinery) and the shard directory is a plain snapshot dir (None) --
-    # neither may be intercepted as a lake format.
+    # parquet is not a registered storage format: the file falls through to 'builder' and the
+    # shard directory is a plain snapshot dir (None) -- neither may be intercepted.
     assert detect_storage_format(parquet_file) == 'builder'
     assert detect_storage_format(parquet_dir) is None
 
@@ -212,11 +201,9 @@ def test_lance_without_pylance_fails_loudly(tmp_path):
 
 
 def test_lance_dataset_roundtrip(tmp_path):
-    """Where pylance is present, a real lance dataset loads end to end through the same chain.
-
-    Skipped without pylance. Written against the canonical ``lance.write_dataset`` API, which produces
-    a ``.lance`` dataset directory -- the shape the loader's directory routing targets.
-    """
+    """Where pylance is present, a real lance dataset loads end to end; written against
+    ``lance.write_dataset``, which produces the ``.lance`` dataset directory the loader targets.
+    Skipped without pylance."""
     lance = pytest.importorskip('lance')
     from swift.dev.dataset import load_dataset
     path = str(tmp_path / 'data.lance')

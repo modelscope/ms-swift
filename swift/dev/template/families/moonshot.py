@@ -125,10 +125,8 @@ class KimiK25Template(Template):
         return system
 
     def _encode_sample(self, inputs, return_length: bool = False):
-        # The official jinja echoes the caller's OpenAI ``tool_calls[].id``; the shared
-        # ``normalize_messages`` contract drops it (its output is contract-tested), so capture
-        # the ids from the RAW row here, before ``TemplateInputs.from_dict`` normalizes, and
-        # keep them in a family-local side channel for ``_preprocess_tool_call`` below.
+        # Capture caller tool_call ids from the RAW row before normalize_messages drops them;
+        # keep them in a family-local side channel for ``_preprocess_tool_call``.
         self._kimi_raw_call_ids = None
         if isinstance(inputs, dict):
             ids = []
@@ -144,10 +142,8 @@ class KimiK25Template(Template):
             self._kimi_raw_call_ids = None
 
     def _preprocess_tool_call(self, inputs: StdTemplateInputs) -> None:
-        # Re-attach the captured caller ids to the normalized tool_call messages (in order:
-        # normalize_messages emits one tool_call message per raw call, preserving order). The
-        # base merge keeps only loss/loss_scale, so the id never leaks past
-        # the agent's ``_format_tool_calls``, which reads it to echo ``<|tool_call_begin|>{id}``.
+        # Re-attach captured caller ids to normalized tool_call messages in order; the base
+        # merge keeps only loss/loss_scale, so the id is read by ``_format_tool_calls``.
         ids = getattr(self, "_kimi_raw_call_ids", None)
         if ids:
             id_iter = iter(ids)
@@ -160,10 +156,8 @@ class KimiK25Template(Template):
 
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # The official jinja renders the empty think block on EVERY assistant turn (history and
-        # final alike), ahead of the content and any tool-calls section. Mark the turns here so
-        # the rendered response always equals the message content (required by loss_scale); a
-        # turn whose reasoning was folded into the open-marker form already carries it.
+        # The jinja renders the empty think block on every assistant turn; mark turns here so
+        # the rendered response equals the message content (required by loss_scale).
         for message in inputs.messages:
             if message["role"] == "assistant" and isinstance(message["content"], str):
                 content = message["content"]
@@ -202,9 +196,8 @@ class KimiK25Template(Template):
             return response_prefix
         if not self.use_chat_template:
             return ""
-        # Unlike the Qwen3-style mixed jinjas, the K2.5 jinja prefills the think opener by
-        # default (``thinking`` undefined) and writes the empty block only when thinking is
-        # explicitly disabled.
+        # The K2.5 jinja prefills the think opener by default and writes the empty block
+        # only when thinking is explicitly disabled.
         if self._explicit_non_thinking(inputs):
             return self.template_meta.non_thinking_prefix
         return self.template_meta.thinking_prefix
@@ -255,11 +248,8 @@ class KimiK25Template(Template):
         return res
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
-        # The in-tree transformers class (Kimi_K25ForConditionalGeneration, transformers>=5.16)
-        # nests the parts under `model.` and exposes get_image_features(), which already applies
-        # mm_projector and returns per-image embeds as a tuple in .pooler_output -- the same
-        # projected-features contract the remote-code _extract_image_features + mm_projector pair
-        # provided. The processor stays remote code and still emits `grid_thws`.
+        # The in-tree transformers class nests parts under `model.`; get_image_features()
+        # returns projected per-image embeds in .pooler_output. The processor stays remote code.
         base_model = self.get_base_model(model)
         input_ids = inputs["input_ids"]
         pixel_values = inputs.get("pixel_values")
@@ -305,9 +295,8 @@ register_template(
 
 
 class KimiK3Template(Template):
-    # Kimi-K3 renders chats in XTML: structural markers (<|open|>/<|close|>/<|sep|>/<|end_of_msg|>)
-    # are special tokens while tag names (message/think/response) are plain text.
-    # See `encoding_k3.py` in the model repo.
+    # Kimi-K3 renders chats in XTML: structural markers are special tokens, tag names plain
+    # text (see `encoding_k3.py` in the model repo).
     placeholder_tokens = ["<|media_pad|>"]
     support_padding_free = True
     skip_prompt = False
@@ -317,6 +306,8 @@ class KimiK3Template(Template):
     think_close = "<|close|>think<|sep|>"
     response_open = "<|open|>response<|sep|>"
     response_close = "<|close|>response<|sep|>"
+    tools_open = "<|open|>tools<|sep|>"
+    tools_close = "<|close|>tools<|sep|>"
     valid_thinking_efforts = {"low", "high", "max"}
 
     def __init__(self, *args, **kwargs):
@@ -327,15 +318,20 @@ class KimiK3Template(Template):
         super().__init__(*args, **kwargs)
 
     def _thinking_to_xtml(self, text: str, complete: bool = True) -> str:
-        """Convert the inline `<think>...</think>` convention into the K3 think/response channels.
+        """Convert inline `<think>...</think>` into the K3 think/response channels.
 
-        The <think> channel is structural: every assistant message carries the open/close
-        tags even when there is no reasoning content (aligned with `encoding_k3.py`).
-        A complete message also owns the response-channel close, so that a tool-calls
-        section can follow it (chat_sep/suffix only close the enclosing message).
+        Every assistant message carries the think open/close tags even without reasoning;
+        a complete message also owns the response-channel close so a tool-calls section can follow.
         """
         if text.startswith(self.think_open):  # already converted
             return text
+        if not getattr(self, "enable_thinking", True):
+            # non-thinking mode carries no think channel
+            body = text
+            for marker in (self.think_open, self.think_close, self.response_open):
+                if body.startswith(marker):
+                    body = body[len(marker):]
+            return self.response_open + body + (self.response_close if complete else "")
         if text.startswith("<think>"):
             body = text[len("<think>") :]
             think, sep, response = body.partition("</think>")
@@ -349,12 +345,9 @@ class KimiK3Template(Template):
         return res
 
     def _xtml_to_thinking(self, text: str) -> str:
-        """Inverse of `_thinking_to_xtml`: map the K3 think/response channels back to
-        the inline `<think>...</think>` convention used across swift, so that decoded
-        responses round-trip through `_preprocess_inputs` in multi-turn conversations.
-        A tool-calls section (`<|open|>tools<|sep|>...`) is left untouched for
-        `get_toolcall` to parse.
-        """
+        """Inverse of `_thinking_to_xtml`: map K3 channels back to inline `<think>...</think>`
+        so decoded responses round-trip through `_preprocess_inputs`; a tool-calls section is
+        left untouched for `get_toolcall`."""
         text = text.replace(self.think_close + self.response_open, "</think>")
         text = text.replace(self.think_open, "<think>")
         # Unpaired markers (e.g. truncated or non-standard generations).
@@ -368,17 +361,94 @@ class KimiK3Template(Template):
             response = self._xtml_to_thinking(response)
         return response
 
+    def _data_ids(self, text: str) -> List[int]:
+        # A span between markers is data: encode it as ordinary BPE when a marker literal survived in
+        # it, otherwise a plain tokenize.
+        return self._encode_content_text(text) or self._tokenize(text)
+
+    def _channel_markers(self) -> List[str]:
+        return [
+            self.think_open, self.think_close, self.response_open, self.response_close,
+            self.tools_open, self.tools_close,
+        ]
+
+    def _frame_markers(self) -> List[str]:
+        # This family's declared envelope markers, also used as the separator set by `_scan_xtml`.
+        return list(self.template_meta.content_text_markers or [])
+
+    def _scan_xtml(self, text: str, markers: List[str]) -> List[Context]:
+        """Structure markers as text, the data between them as ordinary-BPE ids.
+
+        Picks the nearest marker at every step, not the next occurrence of a fixed marker, so a marker
+        literal inside the data cannot mask the real closing marker. At equal offsets the longer marker
+        wins. The frame markers are substrings of the channel markers, so keep this tie-break if both
+        sets are ever scanned together.
+        """
+        parts: List[Context] = []
+        pos = 0
+        while pos < len(text):
+            hits = [(index, marker) for marker in markers for index in [text.find(marker, pos)] if index >= 0]
+            if not hits:
+                break
+            index, marker = min(hits, key=lambda hit: (hit[0], -len(hit[1])))
+            if index > pos:
+                parts.append(self._data_ids(text[pos:index]))
+            parts.append(marker)
+            pos = index + len(marker)
+        if pos < len(text):
+            parts.append(self._data_ids(text[pos:]))
+        return parts
+
+    def _flatten(self, parts: List[Context]) -> List[int]:
+        tokens: List[int] = []
+        for part in parts:
+            tokens += self._tokenize(part) if isinstance(part, str) else part
+        return tokens
+
     def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
         super()._preprocess_inputs(inputs)
-        # Convert every assistant message into the XTML think/response channel form
-        # ahead of the base thinking machinery, so that the rendered response always
-        # equals the message content (required by loss_scale).
+        # Convert assistant messages to XTML channel form ahead of the base thinking machinery
+        # so the rendered response equals the message content (required by loss_scale).
         for message in inputs.messages:
             if message["role"] == "assistant" and isinstance(message["content"], str):
                 message["content"] = self._thinking_to_xtml(message["content"])
 
-    def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+    def _on_messages_ready(self, inputs: StdTemplateInputs) -> None:
+        # Runs after the thinking rewrites and the tool responses, so every content is final text
+        # here. Content carrying protocol markers is encoded; anything else keeps its text form,
+        # so non-chat and plain turns are untouched.
+        for message in inputs.messages:
+            role = message["role"]
+            if role == "assistant":
+                # The call/argument frames inside `<|open|>tools` are built from the envelope markers,
+                # so the channel markers alone would leave them as text.
+                markers = self._frame_markers() + self._channel_markers()
+            elif role == "tool":
+                # Tool results are the largest untrusted payload (file contents, shell output).
+                markers = self._frame_markers()
+            else:
+                continue
+            content = message["content"]
+            parts = content if isinstance(content, list) else [content]
+            if not all(isinstance(part, str) for part in parts):
+                continue  # already token-backed or a structured block, leave it alone
+            if not any(marker in part for part in parts for marker in markers):
+                continue
+            tokens: List[int] = []
+            for part in parts:
+                tokens += (
+                    self._flatten(self._scan_xtml(part, markers))
+                    if any(marker in part for marker in markers) else self._tokenize(part)
+                )
+            # A tool turn is rendered from a context list, so it stays a one-item list of ids.
+            message["content"] = [tokens] if role == "tool" else tokens
+
+    def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>", non_thinking_prefix=None) -> None:
+        if self.enable_thinking:
+            return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
+        return super()._add_non_thinking_prefix(
+            inputs, thinking_prefix=self.response_open, non_thinking_prefix=self.response_open
+        )
 
     def _remove_thinking_content(self, content: str, thinking_suffix="</think>") -> str:
         content = content.split(self.think_close)[-1].strip()
@@ -403,6 +473,12 @@ class KimiK3Template(Template):
         return system
 
     def _get_response_prefix(self, inputs=None):
+        if not self.use_chat_template:
+            # non-chat models continue the raw text, there is no channel to open
+            return ""
+        if not self.enable_thinking:
+            response_prefix = None if inputs is None else inputs.chat_template_kwargs.get("response_prefix")
+            return self.response_open if response_prefix is None else response_prefix
         response_prefix = super()._get_response_prefix(inputs)
         if not response_prefix:
             return response_prefix
@@ -424,11 +500,13 @@ class KimiK3Template(Template):
 
     def _swift_encode(self, inputs: StdTemplateInputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
+        if not self.use_chat_template:
+            return res_context_list, loss_scale_list, answer_len
+        # `encoding_k3.py` renders this frame only when `thinking_effort` is passed
         thinking_effort = self._get_thinking_effort(inputs)
         if thinking_effort is not None:
-            # Aligned with `_internal_system_message` in encoding_k3.py: the
-            # thinking-effort system message is rendered before all messages,
-            # but after the tool-declare system message when tools are present.
+            # Per encoding_k3.py: the thinking-effort system message renders before all
+            # messages, but after the tool-declare system message when tools are present.
             context = (
                 '<|open|>message role="system" type="thinking-effort"<|sep|>'
                 "`thinking_effort` guides on how much to think in your "
@@ -471,9 +549,8 @@ class KimiK3Template(Template):
             image_processor = self.processor.image_processor
             medias = [{"type": "image", "image": image} for image in inputs.images]
             image_inputs = image_processor.preprocess(medias, return_tensors="pt")
-            # Pre-expand `<|media_pad|>` so labels stay aligned; the model-side
-            # `_merge_input_ids_with_image_features` (which changes the sequence length
-            # inside forward) is bypassed by `_post_encode`.
+            # Pre-expand `<|media_pad|>` so labels stay aligned; the model-side merge that
+            # changes sequence length inside forward is bypassed by `_post_encode`.
             num_tokens_list = [image_processor.media_tokens_calculator(media) for media in medias]
 
             def _get_new_tokens(i):
@@ -539,6 +616,12 @@ class KimiK3TemplateMeta(TemplateMeta):
         default_factory=lambda: ["<|open|>message {{SYSTEM}}<|close|>message<|sep|><|end_of_msg|>"]
     )
     default_system: Optional[str] = None
+    # `encoding_k3.py` encodes structural markers with `allow_special=True` and user/tool text with
+    # `allow_special=False`. These are the markers a content string can carry, and they double as the
+    # message-envelope separators that `_on_messages_ready` scans.
+    content_text_markers: List[str] = field(
+        default_factory=lambda: ["<|open|>", "<|close|>", "<|sep|>", "<|end_of_msg|>"]
+    )
 
 
 register_template(
@@ -551,6 +634,7 @@ register_template(
         thinking_prefix="<|open|>think<|sep|>",
         non_thinking_prefix="<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>",
         history_thinking_prefix="<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>",
+        train_final_think_block="<|open|>think<|sep|><|close|>think<|sep|><|open|>response<|sep|>",
         agent_template="kimi_k3",
         default_enable_thinking=True,
     )

@@ -1,10 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S2b -- every validation refusal in config/validate.py (ut_plan S2-27..S2-56).
-
-One behaviour per test, each refusing exactly the combination its docstring names, with the
-message matched so a rewrite cannot lose the guidance. The three moved files close their slices:
-test_hf_sp_config.py (S2-44), test_quantization.py (S2-48 half), test_tracking.py (S2-60);
-_check_mtp's 16 cases arrive with the megatron suite (S2-49 / S13). Test ids in docstrings.
+"""Every validation refusal in config/validate.py, one behaviour per test, with the message
+matched so a rewrite cannot lose the guidance.
 """
 from __future__ import annotations
 
@@ -82,13 +78,12 @@ def _explicit(config, *names):
     return config
 
 
-# --- RL advanced knobs (S2-27..S2-37) ----------------------------------------------------
+# --- RL advanced knobs ----------------------------------------------------
 
 
 def test_rlhf_advanced_grpo_only_gates():
-    """S2-27: chord/advantage_reweight/sdar/dynamic_sample/sync_ref_model are implemented only by
-    the shared policy recipes (grpo/ppo/real since 7ba131edd); other families are refused naming
-    the knob."""
+    """chord/advantage_reweight/sdar/dynamic_sample/sync_ref_model are implemented only by
+    the shared policy recipes (grpo/ppo/real); other families are refused naming the knob."""
     with pytest.raises(ValueError, match=r"\['chord_sft_dataset'\].*shared policy recipes"):
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', chord_sft_dataset='d'))
     with pytest.raises(ValueError, match=r"\['advantage_reweight'\].*shared policy recipes"):
@@ -106,7 +101,7 @@ def test_rlhf_advanced_grpo_only_gates():
 
 
 def test_dpo_loss_validation():
-    """S2-28: DPO's f_divergence must be one of the declared types; loss_weights must give one
+    """DPO's f_divergence must be one of the declared types; loss_weights must give one
     weight per loss_type; non-dpo runs carry the knobs through untouched."""
     from swift.dev.config.validate import _DPO_F_DIVERGENCE_TYPES
     good = _DPO_F_DIVERGENCE_TYPES[0] if isinstance(_DPO_F_DIVERGENCE_TYPES, (list, tuple)) \
@@ -129,7 +124,7 @@ def test_dpo_loss_validation():
 
 
 def test_kto_reference_free_refused():
-    """S2-29: KTO's reward AND z_KL are both log-ratios vs the reference, so reference-free KTO
+    """KTO's reward AND z_KL are both log-ratios vs the reference, so reference-free KTO
     cannot be honoured; every other reference-free algorithm passes."""
     with pytest.raises(ValueError, match='KTO cannot be reference-free'):
         _check_preference_reference(RLConfig(rl_type='kto', reference_free=True))
@@ -149,7 +144,7 @@ def test_kto_reference_free_refused():
     (dict(rl_type='grpo', loss_type=['clip_cov'], clip_cov_lb=1.0, clip_cov_ub=0.5), 'clip_cov_lb < clip_cov_ub'),
 ])
 def test_grpo_controls_matrix(kwargs, message):
-    """S2-30: the GRPO control/loss-type/knobs matrix -- GRPO-only knobs on other runs, the
+    """The GRPO control/loss-type/knobs matrix -- GRPO-only knobs on other runs, the
     group-relative baseline bound, positive-control bounds, and the per-variant knob pairs."""
     kwargs.setdefault('num_generations', 4)
     with pytest.raises(ValueError, match=message):
@@ -157,7 +152,7 @@ def test_grpo_controls_matrix(kwargs, message):
 
 
 def test_grpo_loss_type_gspo_is_sequence_level():
-    """S2-30 (GSPO): gspo IS sequence-level IS; an explicit token-level request is refused while
+    """gspo IS sequence-level IS; an explicit token-level request is refused while
     the promoted default passes."""
     cfg = _explicit(RLConfig(rl_type='grpo', num_generations=4, loss_type=['gspo'],
                              importance_sampling_level='token'), 'importance_sampling_level')
@@ -169,7 +164,7 @@ def test_grpo_loss_type_gspo_is_sequence_level():
 
 
 def test_grpo_cached_dataset_and_truncation_refusals():
-    """S2-31: GRPO rolls out from raw messages (cached_dataset would be ignored) and truncates
+    """GRPO rolls out from raw messages (cached_dataset would be ignored) and truncates
     prompts from the left only ('right' cuts what the completion conditions on)."""
     with pytest.raises(ValueError, match='cached_dataset is not supported for grpo'):
         _check_grpo_cached_dataset(DatasetConfig(cached_dataset=['c']), RLConfig(rl_type='grpo'))
@@ -187,7 +182,7 @@ def test_grpo_cached_dataset_and_truncation_refusals():
 
 
 def test_dynamic_sampling_requires_orm_and_variance():
-    """S2-32: dynamic_sample filters by reward variance, so it needs the orm channel and >= 2
+    """dynamic_sample filters by reward variance, so it needs the orm channel and >= 2
     generations per prompt, and the resample budget must be positive."""
     with pytest.raises(ValueError, match='orm channel'):
         _check_dynamic_sampling(RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4))
@@ -204,8 +199,8 @@ def test_dynamic_sampling_requires_orm_and_variance():
 
 
 def test_reference_sync_bounds_and_parallel_spec():
-    """S2-33: EMA sync needs beta>0, steps>=1, mixup in (0,1], and an explicit reference spec
-    matching the policy's sharding. 245dd5dd4 dropped the unused train_config parameter."""
+    """EMA sync needs beta>0, steps>=1, mixup in (0,1], and an explicit reference spec
+    matching the policy's sharding."""
     with pytest.raises(ValueError, match='beta > 0'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.0))
     with pytest.raises(ValueError, match='ref_model_sync_steps'):
@@ -223,8 +218,8 @@ def test_reference_sync_bounds_and_parallel_spec():
 
 
 def test_chord_router_replay_and_sampling_replay():
-    """S2-34: CHORD's schedule fields must all be explicit and ordered; router/sampling replay
-    need the shared policy forward path (grpo/ppo/real since 7ba131edd); sampling replay forbids a
+    """CHORD's schedule fields must all be explicit and ordered; router/sampling replay
+    need the shared policy forward path (grpo/ppo/real); sampling replay forbids a
     loss-side KL and multi-turn."""
     with pytest.raises(ValueError, match='explicit CHORD schedule fields'):
         _check_chord(RLConfig(rl_type='grpo', chord_sft_dataset='d'))
@@ -254,13 +249,12 @@ def test_chord_router_replay_and_sampling_replay():
 
 
 def test_prm_channel_and_scorer_knobs():
-    """S2-35: PRM scorer knobs without a --prm channel do nothing (refused); prm_orm_mix is the
+    """PRM scorer knobs without a --prm channel do nothing (refused); prm_orm_mix is the
     convex-combination ratio in [0,1]; PRM cannot stack with RLSD/SDAR (both per-token). The same
     guards apply to PPO (its GAE fuses the process reward into the token rewards); other rl_types
     early-return (PRM is a grpo/ppo channel)."""
-    # prm_orm_mix is the only knob _check_prm treats as shaping the process reward, and it is
-    # refused even at its default value once the CLI set it explicitly: with no --prm channel there
-    # is nothing for the ratio to blend, so the knob would be silently dead.
+    # prm_orm_mix is refused even at its default value once set explicitly: with no --prm channel
+    # there is nothing for the ratio to blend, so the knob would be silently dead.
     reward = _explicit(RewardConfig(), 'prm_orm_mix')
     with pytest.raises(ValueError, match='no --prm channel is set'):
         _check_prm(RLConfig(rl_type='grpo'), reward)
@@ -284,9 +278,8 @@ def test_prm_channel_and_scorer_knobs():
 
     _check_prm(RLConfig(rl_type='grpo'), RewardConfig(prm=['Qwen/PRM-7B'], orm=['accuracy'], prm_orm_mix=0.5))
 
-    # PPO shares the PRM channel: the same mix/orm guards apply, and the GAE token-reward fusion
-    # reads prm_orm_mix/prm_weights (Phase2 §2). mix=0.5 blend + mix=1 pure both valid with the
-    # matching channel; a non-grpo/ppo rl_type early-returns even with PRM knobs set.
+    # PPO shares the PRM channel: the same mix/orm guards apply (its GAE token-reward fusion reads
+    # prm_orm_mix/prm_weights); a non-grpo/ppo rl_type early-returns even with PRM knobs set.
     _check_prm(RLConfig(rl_type='ppo'), RewardConfig(prm=['Qwen/PRM-7B'], orm=['accuracy'], prm_orm_mix=0.5))
     _check_prm(RLConfig(rl_type='ppo'), RewardConfig(prm=['Qwen/PRM-7B'], prm_orm_mix=1.0))
     with pytest.raises(ValueError, match='blends an --orm half'):
@@ -297,7 +290,7 @@ def test_prm_channel_and_scorer_knobs():
 
 
 def test_distillation_family_and_self_distill():
-    """S2-36: lmbda in [0,1]; offload/deepspeed need a distinct teacher; opsd/mopd refuse a beta
+    """lmbda in [0,1]; offload/deepspeed need a distinct teacher; opsd/mopd refuse a beta
     (no KL term); GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD
     needs the orm channel."""
     with pytest.raises(ValueError, match='lmbda'):
@@ -310,9 +303,8 @@ def test_distillation_family_and_self_distill():
         _check_distillation(RLConfig(rl_type='gkd', sft_alpha=-1))
     _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1, distill_temperature=1.0))
 
-    # MOPD's teacher contradictions fire at validate time (not after the actors are built):
-    # a single teacher equal to the policy is the self-distillation derivation MOPD rejects, and an
-    # explicitly different teacher family is the unsupported heterogeneous forward (F-31/F-32).
+    # MOPD's teacher contradictions fire at validate time: a teacher equal to the policy is the
+    # self-distillation MOPD rejects, and a different teacher family is unsupported heterogeneity.
     policy = ModelConfig(model='student', model_type='qwen2_5_vl')
     with pytest.raises(ValueError, match='does not apply here'):
         _check_distillation(RLConfig(rl_type='mopd', teacher_model=['student']), policy)
@@ -334,7 +326,7 @@ def test_distillation_family_and_self_distill():
 
 
 def test_fsdp_dead_combinations_are_refused():
-    """S2-4x: --fsdp_config without --fsdp selects no strategy so the config is silently dead, and
+    """--fsdp_config without --fsdp selects no strategy so the config is silently dead, and
     --fsdp under --deepspeed loses the builder's if/elif resolution race; both are refused here."""
     from swift.dev.config.validate import _check_fsdp_config
 
@@ -348,7 +340,7 @@ def test_fsdp_dead_combinations_are_refused():
 
 
 def test_auxiliary_adapters_and_channel_companions():
-    """S2-37: ref/teacher adapters take exactly one; teacher_adapters need a teacher; each reward
+    """ref/teacher adapters take exactly one; teacher_adapters need a teacher; each reward
     channel's companion lists give one entry per MODEL item (rules do not count)."""
     with pytest.raises(ValueError, match='ref_adapters currently supports one'):
         _check_auxiliary_adapters(RLConfig(rl_type='dpo', ref_adapters=['a', 'b']))
@@ -370,14 +362,13 @@ def test_auxiliary_adapters_and_channel_companions():
         _check_channel_companions(reward, 'orm')
 
 
-# --- rollout / streaming (S2-38..S2-41) ---------------------------------------------------
+# --- rollout / streaming ---------------------------------------------------
 
 
 def test_multi_turn_and_rollout_basics():
-    """S2-38: bounds live in validate_multi_turn_config (pinned in the infer suite); here the
-    policy-recipe multi-turn gate and the sandbox guard run through validate_rollout_config. PPO
-    shares the MultiTurnRollout mechanism (continuous GAE + turn_spans/loss_scale mask), so it is
-    accepted alongside GRPO, and REAL joined the policy family in 7ba131edd; the other scalar
+    """Bounds live in validate_multi_turn_config; here the policy-recipe multi-turn gate and the
+    sandbox guard run through validate_rollout_config. PPO shares the MultiTurnRollout mechanism
+    (continuous GAE + turn_spans/loss_scale mask), so grpo/ppo/real are accepted; the other scalar
     algorithms are still refused."""
     with pytest.raises(ValueError, match=r"supported by the policy recipes \['grpo', 'ppo', 'real'\]"):
         validate_rollout_config(RolloutConfig(max_turns=4), RLConfig(rl_type='dpo'))
@@ -390,7 +381,7 @@ def test_multi_turn_and_rollout_basics():
 
 
 def test_resource_mode_and_async_gates(monkeypatch):
-    """S2-39: manual/estimate/adaptive; manual refuses inert resource knobs; estimate/adaptive
+    """manual/estimate/adaptive; manual refuses inert resource knobs; estimate/adaptive
     are online-only; async is online-only, needs disaggregated, refuses remax/dynamic-sample and
     the off-policy distillation mix; fully_async is grpo/ppo only."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
@@ -400,8 +391,7 @@ def test_resource_mode_and_async_gates(monkeypatch):
     with pytest.raises(ValueError, match='does not read'):
         validate_rollout_config(rollout, RLConfig(rl_type='grpo'))
 
-    # a non-online recipe with estimate: refused (7ba131edd: the streaming online family now
-    # includes real)
+    # a non-online recipe with estimate: refused
     rollout = RolloutConfig(resource_mode='estimate')
     with pytest.raises(ValueError, match='implemented only by the streaming online recipes'):
         validate_rollout_config(rollout, RLConfig(rl_type='dpo'))
@@ -437,11 +427,8 @@ def test_resource_mode_and_async_gates(monkeypatch):
     assert _sync_only_feature(RLConfig(rl_type='gkd', lmbda=1.0)) is False
 
 
-# Each case carries exactly ONE publication-guard violation and names the guard that must fire, so
-# neutering any single guard reddens exactly one case rather than stopping the whole test at the
-# first assertion. one_step_off / fully_async train on a stale batch, so they have their own upstream
-# requirement -- off-policy correction -- which the rl_config in the tuple satisfies; without it that
-# gate would fire first and the case would pass for the wrong reason.
+# Each case carries exactly ONE publication-guard violation; the off-policy rl_config satisfies
+# the upstream async gate (off-policy correction) so the named guard is the one that fires.
 _OFF_POLICY_GRPO = RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate')
 _ON_POLICY_GRPO = RLConfig(rl_type='grpo')
 
@@ -472,13 +459,8 @@ _STREAMING_VIOLATIONS = [
 @pytest.mark.parametrize('rollout,rl_config,match', [case[1:] for case in _STREAMING_VIOLATIONS],
                          ids=[case[0] for case in _STREAMING_VIOLATIONS])
 def test_streaming_publication_guard(rollout, rl_config, match):
-    """S2-40: the publication guards, reached through the public entry.
-
-    ``weight_sync_strategy`` and ``allow_partial_rollout`` are gone (78a1a1c55), and with them the
-    adapter-snapshot and partial-rollout cases; ``_check_streaming_publication`` now takes
-    ``(rollout_config, mode)`` and is reached from ``validate_rollout_config`` via
-    ``_check_async_mode``.
-    """
+    """The publication guards, reached through the public entry: validate_rollout_config ->
+    _check_async_mode -> _check_streaming_publication(rollout_config, mode)."""
     with pytest.raises(ValueError, match=match):
         validate_rollout_config(rollout, rl_config)
 
@@ -493,7 +475,7 @@ def test_streaming_publication_valid_corners():
                             _ON_POLICY_GRPO)
 
 def test_offload_knobs_and_rollout_sampler(caplog):
-    """S2-41: colocate honours offload_model on its own; disaggregated sleep_level warns as inert;
+    """colocate honours offload_model on its own; disaggregated sleep_level warns as inert;
     a rollout engine without weight sync is refused."""
     import logging
     with caplog.at_level(logging.WARNING, logger='swift.dev'):
@@ -516,11 +498,11 @@ def test_offload_knobs_and_rollout_sampler(caplog):
         validate_rollout_config(RolloutConfig(rollout_sampler='transformers'))
 
 
-# --- backend / parallel (S2-42..S2-47) -----------------------------------------------------
+# --- backend / parallel -----------------------------------------------------
 
 
 def test_unsloth_strategy_refusals():
-    """S2-42: unsloth rebuilds the graph for whole unsharded weights: deepspeed, fsdp, and
+    """unsloth rebuilds the graph for whole unsharded weights: deepspeed, fsdp, and
     Ulysses SP are all refused with the plain-backend alternative."""
     with pytest.raises(NotImplementedError, match='DeepSpeed'):
         _check_unsloth_strategy(DistributedConfig(backend='unsloth', deepspeed={'zero_optimization': {}}),
@@ -534,9 +516,8 @@ def test_unsloth_strategy_refusals():
 
 
 def test_unsloth_eval_refusals():
-    """S2-63: backend=unsloth refuses in-training evaluation: an eval forward between training
-    steps breaks the non-reentrant checkpoint recompute (CheckpointError, then DDP "Expected to
-    have finished reduction" on every step); upstream unslothai/unsloth#14063 family."""
+    """backend=unsloth refuses in-training evaluation: an eval forward between training steps
+    breaks the non-reentrant checkpoint recompute (CheckpointError, then DDP reduction errors)."""
     with pytest.raises(NotImplementedError, match='in-training evaluation'):
         _check_unsloth_eval(TrainConfig(eval_strategy='steps'), DistributedConfig(backend='unsloth'))
     with pytest.raises(NotImplementedError, match='in-training evaluation'):
@@ -547,7 +528,7 @@ def test_unsloth_eval_refusals():
 
 
 def test_deepspeed_autotp_refused():
-    """S2-43: DeepSpeed AutoTP has no TP-aware sampler on the twinkle strategy; refused rather
+    """DeepSpeed AutoTP has no TP-aware sampler on the twinkle strategy; refused rather
     than half-wired."""
     with pytest.raises(NotImplementedError, match='AutoTP'):
         _check_deepspeed_autotp(DistributedConfig(deepspeed_autotp_size=2))
@@ -555,8 +536,7 @@ def test_deepspeed_autotp_refused():
 
 
 def test_sequence_parallel_tp_needs_tp2():
-    """S2-44 (megatron TP-SP half): sequence_parallel shards activations along the TP ranks, so
-    TP=1 is refused (legacy silently turned it off)."""
+    """sequence_parallel shards activations along the TP ranks, so TP=1 is refused."""
     distributed = DistributedConfig(backend='megatron', sequence_parallel=True, tensor_model_parallel_size=1)
     with pytest.raises(ValueError, match='tensor_model_parallel_size > 1'):
         _check_sequence_parallel_tp(distributed, True)
@@ -566,12 +546,9 @@ def test_sequence_parallel_tp_needs_tp2():
 
 
 def test_megatron_fsdp_config_gates():
-    """S2-45: megatron fsdp needs the megatron backend and the distributed optimizer. The former
-    context-parallel refusal was DELIBERATELY DELETED (user ruling: open up megatron config-time
-    validation; megatron only asserts the pairing for hybrid CP) -- use_megatron_fsdp x CP2 is
-    ACCEPTED at config time, and its loss/gradnorm truth is carried by the e2e items N1
-    (use_megatron_fsdp x CP2 SFT+resume), N2 (R3 x CP2 GRPO) and N3 (R2 x CP2 GRPO), not by a
-    restored refusal here."""
+    """megatron fsdp needs the megatron backend and the distributed optimizer. By user ruling,
+    use_megatron_fsdp x CP is ACCEPTED at config time (megatron only asserts the pairing for
+    hybrid CP); its loss/gradnorm truth is carried by the e2e runs, not a refusal here."""
     with pytest.raises(ValueError, match='only applies to the megatron backend'):
         _check_megatron_fsdp(DistributedConfig(backend='hf', use_megatron_fsdp=True), False)
     with pytest.raises(ValueError, match='use_distributed_optimizer'):
@@ -584,7 +561,7 @@ def test_megatron_fsdp_config_gates():
 
 
 def test_cp_partition_mode_contiguous_is_rejected_for_training():
-    """S2-45b: only the checkpoint-repartition path honours contiguous CP; a training run would split
+    """only the checkpoint-repartition path honours contiguous CP; a training run would split
     load-balanced (zigzag) while claiming contiguous, so it fails instead of silently diverging."""
     from swift.dev.config.validate import _check_cp_partition_mode
 
@@ -598,7 +575,7 @@ def test_cp_partition_mode_contiguous_is_rejected_for_training():
 
 
 def test_megatron_recompute_and_attn_backend():
-    """S2-46: on megatron recompute is driven by recompute_granularity alone -- flag-off with a
+    """on megatron recompute is driven by recompute_granularity alone -- flag-off with a
     granularity set is a contradiction; padding_free refuses the unfused kernel."""
     with pytest.raises(ValueError, match='contradicts'):
         _check_megatron_recompute(TrainConfig(gradient_checkpointing=False),
@@ -614,7 +591,7 @@ def test_megatron_recompute_and_attn_backend():
 
 
 def test_pipeline_layout_and_tp_overlap_gates():
-    """S2-47: decoder first/last layer overrides need pp>1; freeze_parameters_ratio refuses
+    """decoder first/last layer overrides need pp>1; freeze_parameters_ratio refuses
     megatron PP; tp_comm_overlap needs sequence_parallel; selective recompute refuses a method."""
     distributed = DistributedConfig(backend='megatron', decoder_first_pipeline_num_layers=2)
     with pytest.raises(ValueError, match='pipeline_model_parallel_size > 1'):
@@ -638,7 +615,7 @@ def test_pipeline_layout_and_tp_overlap_gates():
 
 
 def test_fp4_fp8_quantization_matrix():
-    """S2-48 (fp4/fp8 half): format-adjacent knobs need the format; the format is megatron-only;
+    """format-adjacent knobs need the format; the format is megatron-only;
     param_gather needs the distributed optimizer; fp4 and fp8 are mutually exclusive."""
     model = _explicit(ModelConfig(fp4_recipe='mxfp4'), 'fp4_recipe')
     with pytest.raises(ValueError, match='need ModelConfig.fp4_format'):
@@ -663,11 +640,11 @@ def test_fp4_fp8_quantization_matrix():
     _check_quantization(ModelConfig(fp4_format='mxfp4'), DistributedConfig(backend='megatron'), True)
 
 
-# --- data / optimizer / checkpoint (S2-50..S2-56) ------------------------------------------
+# --- data / optimizer / checkpoint ------------------------------------------
 
 
 def test_padding_free_needs_flash_attn():
-    """S2-50: padding_free / packing on the transformers backend requires a flash kernel; None
+    """padding_free / packing on the transformers backend requires a flash kernel; None
     and sdpa are both refused."""
     from swift.dev.config.validate import _check_padding_free_attn
     for attn in (None, 'sdpa', 'eager'):
@@ -681,7 +658,7 @@ def test_padding_free_needs_flash_attn():
 
 
 def test_data_knob_conflicts():
-    """S2-51: group_by_length refuses padding_free/packing/streaming/lazy; lazy_tokenize refuses
+    """group_by_length refuses padding_free/packing/streaming/lazy; lazy_tokenize refuses
     packing/streaming; data_sharding needs shuffle; streaming refuses a cached_dataset."""
     with pytest.raises(ValueError, match='padding_free'):
         _check_group_by_length(DatasetConfig(group_by_length=True), TemplateConfig(padding_free=True))
@@ -708,7 +685,7 @@ def test_data_knob_conflicts():
 
 
 def test_optimizer_knob_gates():
-    """S2-52: GaLore refuses an adapter tuner and the unimplemented legacy knobs; LoRA+ needs a
+    """GaLore refuses an adapter tuner and the unimplemented legacy knobs; LoRA+ needs a
     lora-family tuner; the megatron-only ``optimizer`` on transformers is refused with the
     pointer to ``optim``; stray muon/qk knobs without optim='muon' are refused."""
     with pytest.raises(ValueError, match='use_galore cannot be combined'):
@@ -733,7 +710,7 @@ def test_optimizer_knob_gates():
 
 
 def test_checkpoint_runtime_gates():
-    """S2-53: save_strategy must be steps; resume_only_model=false without a resume point would
+    """save_strategy must be steps; resume_only_model=false without a resume point would
     silently start from scratch; async_save refuses push_to_hub; transformers refuses the
     megatron-only selective save/load knobs; megatron pins safetensors; ppo needs limit>=2."""
     training = {'training': True}
@@ -765,7 +742,7 @@ def test_checkpoint_runtime_gates():
 
 
 def test_save_total_limit_bounds():
-    """S2-54: limit < 1 refused; async_save conflicts with the rolling delete (cannot tell whether
+    """limit < 1 refused; async_save conflicts with the rolling delete (cannot tell whether
     a background write landed); megatron keeps legacy's >= 2 bound."""
     with pytest.raises(ValueError, match='>= 1'):
         _check_save_total_limit(CheckpointConfig(save_total_limit=0), False)
@@ -778,10 +755,9 @@ def test_save_total_limit_bounds():
 
 
 def test_rlhf_reference_and_layout_gates():
-    """S2-55: a ref model passed to an algorithm that never loads one is refused; ref_adapters
+    """a ref model passed to an algorithm that never loads one is refused; ref_adapters
     without a ref model is refused; padding_free/packing is wired for every RLHF type including
-    ppo/opsd/mopd (4b38e51e8); an unwired algorithm is still refused; RL requires right padding.
-    245dd5dd4 dropped the unused model_config parameter from _check_rl_ref_model."""
+    ppo/opsd/mopd; an unwired algorithm is still refused; RL requires right padding."""
     with pytest.raises(ValueError, match='ref_adapters requires'):
         _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_adapters=['a']))
     with pytest.raises(ValueError, match='not used by rl_type'):
@@ -789,9 +765,8 @@ def test_rlhf_reference_and_layout_gates():
                               RLConfig(rl_type='cpo', ref_model='m'))
     _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_model='m'))
 
-    # defect79 (4fc6255b8): LoRA + sync_ref_model + explicit ref_model is the legal separate-frozen-
-    # reference lane; without the sync term in uses_ref the gate rejected it (the defect itself).
-    # PLAN: syncref-legal pass / stray-ref (no sync) refused / beta0 drops uses_ref even under sync.
+    # LoRA + sync_ref_model + explicit ref_model is the legal separate-frozen-reference lane;
+    # a stray ref without sync is refused, and beta=0 drops uses_ref even under sync.
     lora = TunerConfig(tuner='lora')
     _check_rl_ref_model(lora,
                         RLConfig(rl_type='grpo', beta=0.04, sync_ref_model=True, ref_model='m'))
@@ -804,8 +779,8 @@ def test_rlhf_reference_and_layout_gates():
     _check_rl_ref_model(lora,
                         RLConfig(rl_type='grpo', beta=0.04, ref_adapters=['a'], ref_model='m'))
 
-    # 4b38e51e8 (enable PPO and distillation packing): ppo/opsd/mopd now implement the variable-length
-    # training path, so padding_free AND packing are legal for them; the old per-type refusal is gone.
+    # ppo/opsd/mopd implement the variable-length training path, so padding_free AND packing
+    # are legal for them.
     for rl_type in ('ppo', 'opsd', 'mopd', 'grpo'):
         _check_rl_padding_free(TemplateConfig(padding_free=True), DatasetConfig(), RLConfig(rl_type=rl_type))
         _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
@@ -846,7 +821,7 @@ def test_rlhf_reference_and_layout_gates():
 
 
 def test_eval_and_logging_gates(monkeypatch):
-    """S2-56: predict_with_generate needs an eval_dataset; the transformers eval sampler refuses
+    """predict_with_generate needs an eval_dataset; the transformers eval sampler refuses
     SP; vllm/sglang eval needs ray; eval_iters is -1 or positive; report_to refuses unknown
     trackers and 'none' mixed with an active one; swanlab email needs its fields."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
@@ -878,14 +853,13 @@ def test_eval_and_logging_gates(monkeypatch):
 
 
 def test_infer_store_and_multi_turn_surface():
-    """S2-61 (infer half): a non-incremental store_format refuses resume (the arrow-format half
-    is pinned in the infer suite); validate_multi_turn passes a sane surface."""
+    """a non-incremental store_format refuses resume; validate_multi_turn passes a sane surface."""
     from swift.dev.config import InferConfig
     with pytest.raises(ValueError, match='cannot be combined with resume'):
         validate_infer_config(InferConfig(store_format='arrow', resume=True))
     validate_infer_config(InferConfig(store_format='jsonl', resume=True))
     validate_multi_turn_config(RolloutConfig(max_turns=4, max_trajectory_tokens=1024))
-# --- orchestration / dispatch (S2-57, S2-59, S2-61 convert, S2-62) -------------------------
+# --- orchestration / dispatch -------------------------
 
 import os
 import tempfile
@@ -894,7 +868,7 @@ from swift.dev.config.validate import _changed_fields, _check_backend_specific, 
 
 
 def test_sft_full_orchestration_smoke(tmp_path):
-    """S2-57 (L1-anchored): process_and_validate_configs runs every process derivation and every
+    """process_and_validate_configs runs every process derivation and every
     validate check over a parsed sft config set -- the last gate before a real run. A local model
     directory keeps the hub off; no accelerator is touched (resolve stops before weights)."""
     from swift.dev.cli.sft import parse_sft_configs
@@ -923,7 +897,7 @@ def test_sft_full_orchestration_smoke(tmp_path):
 
 
 def test_changed_fields_reports_only_user_touched():
-    """S2-59: with no _explicit_fields the diff-vs-defaults path lists what differs; once the
+    """with no _explicit_fields the diff-vs-defaults path lists what differs; once the
     parser records explicit fields, ONLY those are reported -- an explicit default still counts
     (the user chose it), while defaults the user never named never fire refusal gates."""
     assert _changed_fields(None) == []
@@ -936,9 +910,8 @@ def test_changed_fields_reports_only_user_touched():
     explicit_default._explicit_fields = {'learning_rate'}  # an explicit --learning_rate 1e-5
     assert _changed_fields(explicit_default) == ['learning_rate']
 
-    # Construction records the same thing for a programmatic holder: a field named in the
-    # constructor counts even at its default value, a positional argument binds by declaration
-    # order, an unnamed field never does, and a deepcopy keeps the record.
+    # Construction records the same for a programmatic holder: a named field counts even at its
+    # default, a positional binds by declaration order, and a deepcopy keeps the record.
     assert _changed_fields(TrainConfig(learning_rate=1e-5)) == ['learning_rate']
     assert _changed_fields(TrainConfig(2e-5)) == ['learning_rate']
     assert _changed_fields(TrainConfig(lr_scheduler='cosine', warmup_steps=0)) == ['lr_scheduler', 'warmup_steps']
@@ -955,7 +928,7 @@ def test_changed_fields_reports_only_user_touched():
 
 
 def test_convert_config_validates_only_writable_stores():
-    """S2-61 (convert half): None or a run without to_cached_dataset skips the store check; the
+    """None or a run without to_cached_dataset skips the store check; the
     export-side store must be a REGISTERED and WRITABLE format (bin/orc/lance/builder are
     read-only sources or reserved phases)."""
     from swift.dev.config import ConvertConfig
@@ -971,7 +944,7 @@ def test_convert_config_validates_only_writable_stores():
 
 @pytest.mark.parametrize('backend', ['hf', 'megatron'])
 def test_backend_specific_dispatch_refuses_the_wrong_side(backend):
-    """S2-62: _check_backend_specific dispatches on the backend -- a transformers run refuses
+    """_check_backend_specific dispatches on the backend -- a transformers run refuses
     _MEGATRON_ONLY knobs (e.g. a megatron parallel size), a megatron run refuses _HF_ONLY knobs
     (e.g. deepspeed); a None tuner_config skips its tuner-only entries; all-off defaults pass."""
     is_megatron = backend == 'megatron'
@@ -998,10 +971,9 @@ def test_backend_specific_dispatch_refuses_the_wrong_side(backend):
 # --- _check_remote_rl (mode='remote' + RL: the client-port guard set) ---------------------
 
 def test_remote_rl_refuses_only_the_local_fabric_gaps():
-    """mode='remote' + RL refuses exactly the local-fabric gaps with no client port, one per
-    behaviour, message-matched so a rewrite cannot lose the guidance: the in-process replay
-    engines, the EMA reference sync, the colocate / elastic devices, and the delta weight
-    transports. The multi-turn rollout / tools are NOT refused (fa41237929): the rollout, its
+    """mode='remote' + RL refuses exactly the local-fabric gaps with no client port: the
+    in-process replay engines, the EMA reference sync, the colocate / elastic devices, and the
+    delta weight transports. Multi-turn rollout / tools are NOT refused: the rollout, its
     sandbox env and the driver run in-process in the client, sampling each turn via HTTPSampler."""
     cases = [
         (RLConfig(rl_type='grpo', router_replay_mode='R2'), None, 'router_replay_mode'),
@@ -1017,65 +989,44 @@ def test_remote_rl_refuses_only_the_local_fabric_gaps():
 
 
 def test_remote_rl_allows_every_recipe_algorithm_with_defaults():
-    """The remote contract: EVERY rl_type passes with default knobs -- the policy, the critic,
-    the frozen reference / teacher / reward models are each a served-model handle. A
-    reintroduced rl_type whitelist (the old grpo-only guard) would break this.
-
-    f695138b3: a run WITH a rollout needs an adapter (has_adapter): tuner=None is the
-    full-parameter spelling and is refused for online RL, so the legal default here is lora."""
+    """EVERY rl_type passes with default knobs -- the policy, the critic, the frozen reference /
+    teacher / reward models are each a served-model handle. A run WITH a rollout needs an
+    adapter (full-parameter is refused by ``_check_remote_mode``), so the default here is lora."""
     for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(), None, TunerConfig(tuner='lora'))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig())
 
 
 def test_remote_rl_multi_turn_boundary_and_missing_rollout():
-    """Remote multi-turn is supported (fa41237929): the rollout, sandbox env and driver run
-    in-process in the client, sampling each turn through HTTPSampler, so max_turns>1 and tools
-    pass for both grpo and ppo (no refusal). max_turns=None (off) and single-turn pass too; a
-    None rollout_config (the offline preference family) must not dereference the rollout guards.
-    Online runs carry lora: f695138b3 refuses a rollout with no adapter (tuner=None means full)."""
+    """Remote multi-turn is supported: the rollout, sandbox env and driver run in-process in the
+    client, sampling each turn through HTTPSampler, so max_turns>1 and tools pass for grpo/ppo.
+    max_turns=None and single-turn pass too; a None rollout_config (the offline preference
+    family) must not dereference the rollout guards."""
     for rl_type in ('grpo', 'ppo'):
-        lora = TunerConfig(tuner='lora')
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=None), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1, tools=['sandbox']), None, lora)
-        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4, tools=['sandbox']), None, lora)
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=None))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=1, tools=['sandbox']))
+        _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig(max_turns=4, tools=['sandbox']))
     for rl_type in ('dpo', 'kto', 'rm'):
         _check_remote_rl(RLConfig(rl_type=rl_type), None)
 
 
-def test_remote_rl_refuses_the_two_protocol_gaps():
-    """The gaps that are protocol-level rather than local-fabric-level, each refused at the
-    validate entry so neither surfaces as a silent wrong result deep in the loop.
-
-    ``--tuner full`` gives RemoteWeightSync no adapter to publish: the channel hands the served
-    sampler a twinkle:// adapter_uri which the server loads over its own base weights, so a
-    full-parameter run would leave the rollout policy serving stale weights while training moved
-    on. A remote PPO resume cannot find its step-aligned critic, which lives in its own
-    server-side training run with no policy->value association crossing the protocol.
-    """
-    with pytest.raises(ValueError, match='--tuner full'):
-        _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, TunerConfig(tuner='full'))
-    # f695138b3: tuner=None IS the full-parameter spelling (has_adapter is False for it), so the
-    # refusal covers both spellings, not just the explicit TunerConfig(tuner='full').
-    with pytest.raises(ValueError, match='--tuner full'):
-        _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, None)
+def test_remote_rl_refuses_the_interrupted_ppo_resume():
+    """A remote PPO resume cannot find its step-aligned critic, which lives in its own
+    server-side training run with no policy->value association crossing the protocol. The
+    full-parameter refusal is recipe-wide and lives in ``_check_remote_mode``
+    (test_validate_guards)."""
     with pytest.raises(ValueError, match='PPO resume'):
         _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(),
                          CheckpointConfig(resume_from_checkpoint='/ckpts/step-10'))
-    # The boundaries that must stay legal: lora IS the supported channel, an offline preference run
-    # has no sampler and so no weight ring to publish over, and no resume requested is not a resume.
-    _check_remote_rl(RLConfig(rl_type='grpo'), RolloutConfig(), None, TunerConfig(tuner='lora'))
-    _check_remote_rl(RLConfig(rl_type='dpo'), None, None, TunerConfig(tuner='full'))
-    _check_remote_rl(RLConfig(rl_type='dpo'), None, None, None)
-    _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig(), TunerConfig(tuner='lora'))
+    # No resume requested is not a resume.
+    _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig())
 
 
 def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
-    """data_parallel_sharding_strategy is read only by mcore's Megatron-FSDP adapter; the plain DDP
-    wrapper stores and ignores it. The shipped default is 'optim_grads_params', so a megatron run
-    without use_megatron_fsdp replicated parameters while the config named a ZeRO level -- a real
-    30B GRPO run OOMed the colocated sampler that way. The pairing must say so."""
+    """data_parallel_sharding_strategy is read only by mcore's Megatron-FSDP adapter; the plain
+    DDP wrapper ignores it, so a megatron run without use_megatron_fsdp must warn that the named
+    ZeRO level has no effect (parameters would silently replicate)."""
     import logging
 
     with caplog.at_level(logging.WARNING):

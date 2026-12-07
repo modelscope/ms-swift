@@ -29,9 +29,8 @@ class CheckpointConfig(Config):
     push_to_hub: bool = False
     hub_model_id: Optional[str] = None
     hub_private_repo: bool = False
-    # Only 'end' changes behaviour (upload once, after the final checkpoint): the save loop pushes
-    # after every checkpoint otherwise, and 'every_save'/'checkpoint'/'all_checkpoints' are accepted
-    # legacy spellings of that same per-save cadence.
+    # Only 'end' changes behaviour (upload once at the end); 'every_save'/'checkpoint'/
+    # 'all_checkpoints' are legacy spellings of the default per-save cadence.
     hub_strategy: Literal['end', 'every_save', 'checkpoint', 'all_checkpoints'] = 'every_save'
     hub_revision: Optional[str] = None
     # Off by default so uploading does not stall training; on to notice a dropped push.
@@ -57,22 +56,20 @@ class CheckpointConfig(Config):
     # off; inference and artifact CLIs enable it unless explicitly set).
     load_args: bool = False
     load_data_args: bool = False  # with load_args, also restore DatasetConfig fields
-    # Import the `external_plugins` a checkpoint's args.json declares. Off by default: a checkpoint from a
-    # model hub is untrusted input, and importing its plugin file is arbitrary code execution. Can also be
-    # enabled with SWIFT_TRUST_REMOTE_PLUGINS=1.
+    # Import the `external_plugins` a checkpoint's args.json declares. Off by default: importing a
+    # hub checkpoint's plugin file is arbitrary code execution. Also enabled by SWIFT_TRUST_REMOTE_PLUGINS=1.
     trust_remote_plugins: bool = False
 
 
 # === Checkpoint args.json contract ===
-# The write side (recipe/utils.py::write_ckpt_args_json) iterates these key sets, so the reader
-# here and the writer there share one definition and cannot drift apart.
-#
-# Keys applied regardless of the reader's current value. An entry is a plain field name, or a
-# (json_key, field_name) pair when a persisted key kept its historical spelling (tuner_type).
+# Keys shared with the writer (recipe/utils.py::write_ckpt_args_json); applied regardless of the
+# reader's current value. Entry: field name, or (json_key, field_name) for a historical spelling.
 CHECKPOINT_FORCE_LOAD_FIELDS = {
     'model_config': ('task_type',),
     'quantize_config': ('bnb_4bit_quant_type', 'bnb_4bit_use_double_quant'),
-    'tuner_config': (('tuner_type', 'tuner'),),
+    # freeze_* also steer a full-parameter run's tower freeze; restoring them keeps a resumed run
+    # frozen the way the checkpoint was trained.
+    'tuner_config': (('tuner_type', 'tuner'), 'freeze_llm', 'freeze_vit', 'freeze_aligner'),
 }
 # DatasetConfig fields restored only under --load_data_args (the reader writes them onto its
 # DatasetConfig directly).
@@ -88,9 +85,8 @@ CHECKPOINT_LOAD_FIELDS = {
         'model', 'model_type', 'model_revision', 'torch_dtype', 'attn_impl', 'experts_impl',
         'new_special_tokens', 'num_labels', 'problem_type', 'rope_scaling', 'max_model_len'),
     'plugin_config': (
-        # `external_plugins` is deliberately absent: a checkpoint declares code to import, so restoring it
-        # here would execute attacker-chosen code. See `CheckpointConfig.trust_remote_plugins` and the
-        # explicit opt-in in `cli/parser.py::_restore_checkpoint_args`.
+        # `external_plugins` is deliberately absent: restoring it would execute attacker-chosen code.
+        # See CheckpointConfig.trust_remote_plugins and cli/parser.py::_restore_checkpoint_args.
     ),
     'quantize_config': (
         'quant_method', 'quant_bits', 'hqq_axis', 'bnb_4bit_compute_dtype', 'bnb_4bit_quant_storage'),

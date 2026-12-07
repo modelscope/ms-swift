@@ -1,31 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""End-to-end multi-turn TOOL rollout through dev's real production wiring (no GPU, no weights).
-
-The other infer tests each stop short of this seam:
-
-* ``test_sandbox.py`` pins ``build_tool_sandbox`` / ``build_env_pool`` / ``tool_manager_for`` with the
-  twinkle env classes monkeypatched -- pure wiring, nothing ever executes a tool.
-* ``test_template_contract.py`` drives twinkle's ``MultiTurnRollout`` DIRECTLY with one shared
-  ``ToolManager`` -- it never crosses dev's ``RolloutEngine`` / ``configure_multi_turn`` /
-  ``_generate_with_envs`` per-episode path, and never runs dev's ``trajectory_to_rollout_sample`` (the
-  translation layer where ``_trainable_positions`` lives).
-* ``test_pipeline_fast.py`` serves candidates from a cache (``sampler='no'``), so it never samples.
-
-This file closes that gap the way the two tool examples
-actually run (``dataset_tools.sh`` / ``tui_tools_multiturn.sh``): ``run_infer`` and ``infer_cli`` build the REAL ``RolloutEngine``, call
-``build_tool_sandbox`` -> ``configure_multi_turn(env_pool, tool_plugins)``, and drive
-``_generate_with_envs`` -- each episode leases a real ``LocalEnv``, gets its OWN ``ToolManager`` from the
-plugin's ``build(env)``, really executes the tool, and the finished trajectory is translated by dev's
-``trajectory_to_rollout_sample``. Only the sampler is scripted (canned replies through the real
-template's ``concat_input_feature``), so no model forward and no GPU are needed; everything downstream of
-``sample`` is production code.
-
-That full loop is what caught a real off-by-one in ``_trainable_positions`` (output-order
-``completion_mask`` intersected against input-order ``labels``): it slipped every trainable position, so
-``response_token_ids`` no longer named the tokens the sampler returned and ``_sampled_token_logprobs``
-rejected them -- crashing exactly the multi-turn tool dump ``dataset_tools.sh`` runs.
-``test_response_token_ids_align_with_sampled_tokens`` is the regression that pins the fix.
-"""
+"""Real multi-turn tool rollout through ``run_infer`` / ``infer_cli``: each episode leases a LocalEnv,
+gets its own ToolManager and really executes the tool; only the sampler is scripted."""
 import json
 import os
 from pathlib import Path
@@ -36,7 +11,6 @@ from twinkle.template.tools import HermesQwenParser
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _REPO = Path(__file__).resolve().parents[3]
-# 1a1d516e7 split examples into examples/v5, then 2818563be renamed infer/code -> infer/plugin.
 _CUSTOM_TOOLS = _REPO / 'examples' / 'v5' / 'infer' / 'plugin' / 'custom_tools.py'
 
 _PARSER = HermesQwenParser()
@@ -54,15 +28,10 @@ def _hermes_call(name, arg_key, arg_val):
 
 
 class _ScriptedToolSampler:
-    """Returns a canned tool call on the first turn and a canned answer afterwards, building each
-    ``new_input_feature`` through the REAL ``DevMixin.concat_input_feature`` -- the exact object the
-    ledger adopts via ``record``.
-
-    The reply is chosen by counting assistant turns already on the pif, NOT by mutable sampler state,
-    because ``_generate_with_envs`` runs the group's trajectories concurrently on one shared sampler
-    (a turn counter would race). ``sample`` is declared ``_enable_continous_work`` since the multi-turn
-    engine samples one trajectory per call and refuses a sampler that would slice such a batch.
-    """
+    """Canned tool call on turn 0, canned answer afterwards, each ``new_input_feature`` built through
+    the real ``concat_input_feature``. The reply is chosen by counting assistant turns (the group runs
+    concurrently on one shared sampler); ``sample`` is ``_enable_continous_work`` (one trajectory per
+    call)."""
 
     def __init__(self, template, call_text, answer_text):
         self.template = template
@@ -114,9 +83,8 @@ def _fake_build_sampler(call_text, answer_text):
 
 @pytest.fixture(scope='module')
 def template():
-    """The REAL dev template over the cached tokenizer (``load_model=False``: tokenizer only, CPU-only).
-    A fresh box without the tokenizer cached skips rather than fails, and every test here depends on it
-    so the skip cascades."""
+    """The real dev template over the cached tokenizer (``load_model=False``); a box without it
+    cached skips, and the skip cascades to every test here."""
     from swift.dev.builder.template import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
@@ -129,15 +97,13 @@ def template():
 
 @pytest.fixture(scope='module')
 def group_run(template, tmp_path_factory):
-    """Drive ``run_infer``'s real multi-turn tool path ONCE (the ``dataset_tools.sh`` shape) and share
-    the result: one prompt, a 2-candidate group, the calculator tool loaded from ``--external_plugins``,
-    ``output_format='all'`` (every candidate's full trajectory in ``all_messages``). The candidates are
-    captured on their way into the emit, which is the only place the token account is still whole.
-    ``template`` is requested only to inherit its skip; ``run_infer`` builds its own."""
+    """Drive ``run_infer``'s multi-turn tool path once and share the result: one prompt, a 2-candidate
+    group, the calculator plugin, ``output_format='all'``. Candidates are captured at emit (the only
+    place the token account is still whole); ``template`` is requested only to inherit its skip."""
     import swift.dev.builder as builders
     import swift.dev.recipe.infer.inferencer as inferencer
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, PluginConfig,
-                                  RolloutConfig, TemplateConfig)
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  PluginConfig, RolloutConfig, TemplateConfig)
     from swift.dev.recipe.infer.run_infer import run_infer
 
     work = tmp_path_factory.mktemp('group')
@@ -167,7 +133,7 @@ def group_run(template, tmp_path_factory):
                 sandbox_workspace_root=str(work / 'sandbox')),
             plugin_config=PluginConfig(external_plugins=[str(_CUSTOM_TOOLS)]),
             backend='transformers',
-            distributed_config=None,
+            distributed_config=DistributedConfig(mode='local'),
             split_dataset_ratio=0.0,
             output_path=out_path)
     return rows, out_path, captured['candidates']
@@ -205,11 +171,8 @@ def test_multiturn_trajectory_runs_the_real_tool_loop(group_run):
 
 
 def test_response_token_ids_align_with_sampled_tokens(group_run, template):
-    """Regression for the ``_trainable_positions`` off-by-one. ``response_token_ids`` must be the EXACT
-    tokens the sampler returned, in input order, with one rollout logprob each. Selecting the
-    output-order mask against input-order labels slipped every position, so the token account no
-    longer named the sampled ones (``_sampled_token_logprobs`` raises on it; a lenient consumer would
-    keep a misaligned account -- wrong old_logps -> wrong importance ratio)."""
+    """``response_token_ids`` must be the EXACT tokens the sampler returned, in input order, with one
+    rollout logprob each -- a shifted token account means wrong old_logps and a wrong importance ratio."""
     _, _, candidates = group_run
     candidate = candidates[0]
     response_token_ids = list(candidate['response_token_ids'])
@@ -225,9 +188,7 @@ def test_response_token_ids_align_with_sampled_tokens(group_run, template):
 
 def test_group_row_keeps_every_candidate_trajectory(group_run):
     """The 'all' row contract for a multi-turn group: ``messages`` is the FIRST candidate's full
-    trajectory and ``all_messages`` holds every candidate's, so no candidate's tool calls are lost.
-    (The prompt-only ``messages`` shape belonged to the removed 'grpo' format.) The jsonl on disk
-    round-trips the returned row."""
+    trajectory and ``all_messages`` holds every candidate's; the jsonl on disk round-trips the row."""
     rows, out_path, candidates = group_run
     row = rows[0]
     assert {'messages', 'responses', 'all_messages'} <= set(row)
@@ -241,27 +202,17 @@ def test_group_row_keeps_every_candidate_trajectory(group_run):
 
 
 def test_external_plugins_registers_the_calculator(group_run):
-    """``--external_plugins`` really imported ``examples/infer/code/custom_tools.py``: its ``@register``
-    ran, so ``calculator`` resolves under the ``tool`` extension point. (That it also EXECUTED is proven
-    by the ``'14'`` observation in ``test_multiturn_trajectory_runs_the_real_tool_loop``.)"""
+    """``--external_plugins`` imported the example's ``custom_tools.py``: its ``@register`` ran, so
+    ``calculator`` resolves under the ``tool`` extension point."""
     from swift.dev.builder.sandbox import TOOL
     group_run  # the run above loaded the plugin file through PluginRegistry.load_configured
     assert 'calculator' in TOOL.entries
 
 
 def test_cli_loads_external_tool_plugin_in_a_fresh_interpreter():
-    """Regression for a real, example-breaking bug the in-process tests above structurally cannot see.
-
-    ``swift infer`` loads ``--external_plugins`` inside ``process_configs`` -- BEFORE any recipe imports
-    ``swift.dev.rollout.sandbox``, the module whose import declares the ``tool`` kind. A plugin doing
-    ``@PluginRegistry.register('tool', 'calculator')`` therefore hit an empty ``PluginRegistry.KINDS`` and
-    crashed with "plugin kind `tool` is not registered", breaking ``dataset_tools.sh`` on EVERY
-    backend (the crash is in the config lifecycle, before backend selection). The in-process tests miss it
-    because some earlier test in the session already imported sandbox, populating ``KINDS`` process-wide.
-
-    A fresh interpreter reproduces the CLI's import order exactly, so this pins the fix: ``load_configured``
-    must declare swift's built-in kinds itself (``_declare_builtin_kinds``) before importing a user file.
-    """
+    """In a fresh interpreter (the CLI's import order), ``load_configured`` must declare swift's
+    built-in plugin kinds before importing a user file, or ``@register('tool', ...)`` hits an empty
+    registry; in-process tests cannot see this because the kinds are process-global."""
     import subprocess
     import sys
 
@@ -280,11 +231,9 @@ def test_cli_loads_external_tool_plugin_in_a_fresh_interpreter():
 
 
 def test_infer_cli_multiturn_sandbox_executes_a_real_command(template, monkeypatch, capsys, tmp_path):
-    """The interactive example's defining capability: ``infer_cli`` with ``--tools sandbox`` runs the
-    SAME per-episode rollout, but the tool is the env-bound ``run_command`` (``EnvTool.from_env`` over a
-    real ``LocalEnv``), not a plugin that ignores its env. A real shell command writes a proof file into
-    the leased workspace, so this asserts the sandbox truly executed -- not merely that the call was
-    traced -- and that the REPL prints the tool trace and the final answer."""
+    """``infer_cli`` with ``--tools sandbox`` runs the same per-episode rollout with the env-bound
+    ``run_command`` over a real LocalEnv: a real shell command writes a proof file into the leased
+    workspace, and the REPL prints the tool trace and the final answer."""
     import builtins
 
     import swift.dev.builder as builders

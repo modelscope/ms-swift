@@ -1,9 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""``--new_special_tokens`` must refuse a tekken checkpoint with an actionable message.
-
-The tekken backend (``MistralCommonBackend``) raises ``NotImplementedError`` from
-``add_special_tokens`` / ``add_tokens`` / ``_add_tokens`` by design. The refusal is judged by that
-capability (any tokenizer raising ``NotImplementedError`` is named), not by isinstance.
+"""``--new_special_tokens`` must refuse a tekken checkpoint with an actionable message; refusal is
+judged by the NotImplementedError capability (any tokenizer raising it is named), not isinstance.
 """
 import pytest
 

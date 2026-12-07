@@ -315,9 +315,10 @@ for name, template_cls in (
 ):
     register_template(QwenTemplateMeta(
         name, template_cls=template_cls, default_system=None,
+        # the jinja always renders the system turn, empty when the sample has none
+        prefix=['<|im_start|>system\n<|im_end|>\n'] if name != 'nemo_speechlm' else [],
         is_thinking=True, thinking_prefix='<think>\n', non_thinking_prefix='<think></think>',
         history_thinking_prefix='<think></think>', train_final_think_block='<think></think>',
         default_enable_thinking=True,
         stop_words=['<|im_end|>'], agent_template='nemotron3_5',
     ))
-

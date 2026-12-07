@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Shared supervised training for SFT, classification, embedding, ranking, and preference recipes."""
-
 from __future__ import annotations
 import math
 import sys
@@ -51,13 +49,9 @@ def _is_vpp_megatron(distributed_config: "DistributedConfig") -> bool:
 def _probe_batch_identity(global_step: int, samples: list) -> None:
     """Record which data one update consumed, so a resume can be compared against its source run.
 
-    Gated by ``SWIFT_BATCH_IDENTITY_PROBE`` (a path prefix). A resumed run that trains on a different
-    batch than the source run did at the same global step diverges for a reason that has nothing to do
-    with weights or optimizer state, and no amount of parameter inspection can tell the two apart: both
-    show up as a loss that no longer matches. Digesting the batch itself separates them -- equal
-    digests with unequal loss point at the model state, unequal digests point at the dataloader
-    position. The digest covers tensor bytes and the sorted scalar structure, so a reorder, a truncation
-    and a different sample all change it.
+    Gated by ``SWIFT_BATCH_IDENTITY_PROBE`` (a path prefix). Equal digests with unequal loss
+    point at the model state, unequal digests at the dataloader position; the digest covers
+    tensor bytes and the sorted scalar structure.
     """
     import hashlib
     import os
@@ -103,15 +97,9 @@ def _probe_batch_identity(global_step: int, samples: list) -> None:
 def _dump_train_tensors(global_step: int, samples: list) -> None:
     """Write the trainer's actual per-sample tensors when ``SWIFT_TRAIN_TENSOR_DUMP`` names a directory.
 
-    The batch-identity digest next to this is bit-sensitive but not invertible: it can tell that two
-    runs differ, not whether the trained span is the one the template contract specifies. Reconciling
-    the training scope needs the positions themselves -- labels against input_ids' single shift, which
-    roles carry loss_mask, where padding sits -- so this dumps the tensors instead of a hash of them.
-
-    At this seam the dataloader's ``InputFeature`` still holds its encoded columns as Python lists;
-    the backend collates them into padded tensors inside ``forward_backward`` on the worker. The
-    numeric columns are therefore materialised here, which is what carries the per-sample training
-    scope. Padding the collator adds is downstream of this point and is not visible in these files.
+    At this seam the encoded columns are still Python lists (collation happens inside
+    ``forward_backward`` on the worker), so the dumped tensors carry the per-sample training
+    scope; the collator's padding is not visible here.
     """
     import os
 
@@ -125,9 +113,8 @@ def _dump_train_tensors(global_step: int, samples: list) -> None:
     rank = int(os.environ.get("RANK") or os.environ.get("LOCAL_RANK") or 0)
     records = []
     for position, sample in enumerate(samples):
-        # A packing unit arrives as a LIST of encoded rows (the collator concatenates the group
-        # downstream inside forward_backward); a non-packed sample is a single row dict. Dump each
-        # member row so the seam covers the packing dataset's own sample shape, not just dict rows.
+        # A packing unit arrives as a LIST of encoded rows, a non-packed sample as a single dict;
+        # dump each member row so the seam covers the packing dataset's sample shape.
         is_group = isinstance(sample, (list, tuple))
         members = sample if is_group else [sample]
         for member_index, row in enumerate(members):
@@ -146,10 +133,8 @@ def _dump_train_tensors(global_step: int, samples: list) -> None:
                 for key, value in row.items()
                 if not torch.is_tensor(value) and isinstance(value, (str, int, float, bool))
             }
-            # Media ride as raw objects/paths, so only their COUNT is recordable here. The placeholder
-            # tokens they expand to are in input_ids; pairing the two is what catches media dropped or
-            # duplicated between the dataset and the trainer. After the processor runs, the raw list is
-            # gone and the count lives in the grid tensor's first dimension instead.
+            # Media ride as raw objects/paths, so only their COUNT is recordable here; after the
+            # processor runs, the count lives in the grid tensor's first dimension instead.
             for key in ("images", "videos", "audios"):
                 value = row.get(key)
                 if isinstance(value, (list, tuple)):
@@ -176,12 +161,8 @@ def _dump_train_tensors(global_step: int, samples: list) -> None:
             handle.write(json.dumps(record, default=str) + "\n")
 
 
-#: Forward tasks whose eval must submit each dataloader batch as ONE whole forward. Every task
-#: that cannot be micro-batched in training (``TaskSpec.micro_batchable``: labels per record, or
-#: inputs encoded inside forward) is whole-batch in eval too; the rerankers are eval-only here --
-#: one record expands into several sequences (query+candidates), so the forward-only micro-batcher's
-#: sample-level split desynchronizes labels from logits, while their training collate already
-#: yields per-sample input_ids and keeps micro-batching.
+#: Forward tasks whose eval must submit each batch as ONE whole forward: non-micro-batchable
+#: tasks, plus the rerankers (one record expands into several sequences only in eval).
 _WHOLE_BATCH_EVAL_TASKS = frozenset(
     {task for task, spec in TASKS.items() if not spec.micro_batchable} | {'reranker', 'generative_reranker'})
 
@@ -211,23 +192,13 @@ class _Evaluation:
         self.manual_gc, self.manual_gc_eval = manual_gc, manual_gc_eval
         self.predict_with_generate = train_config.predict_with_generate
         self.eval_iters = train_config.eval_iters
-        # eval_strategy='no' means no evaluation at all, final pass included; a val dataset alone only
-        # makes the run eval-CAPABLE. process_configs has already settled the value ('no' when there is
-        # nothing to evaluate, else the save cadence), so it is read as is.
+        # eval_strategy='no' means no evaluation at all, final pass included; process_configs has
+        # already settled the value, so it is read as is.
         self.eval_enabled = train_config.eval_strategy != "no"
         self.metric_for_best_model = train_config.metric_for_best_model
         self.greater_is_better = greater_is_better
-        # Tasks whose forward output is not one row per record: decision's labels/decision_meta
-        # are organized per RECORD (the forward-only readout guard raises on sample-level
-        # splits); embedding/reranker expand one record into anchor+candidate sequences, so the
-        # merged outputs' sample axis cannot match the micro-plan's record indices. A PACKED
-        # eval row is the same shape problem: one dataloader row is a group whose forward the
-        # processor unpacks into N per-sequence outputs, so any sample-level micro-plan
-        # desynchronizes from the merged logps' axis. All of these must run each batch whole --
-        # micro_batch_size=None disables micro-batching while per_device_eval_batch_size still
-        # governs the DataLoader. The first two come from the tasks' own declaration in twinkle's
-        # registry (micro_batchable); the rerankers are eval-whole only (their training collate
-        # already yields per-sample input_ids), so they are added here.
+        # Tasks whose forward output is not one row per record (decision, embedding/reranker) and
+        # packed eval rows must run each batch whole: micro_batch_size=None disables micro-batching.
         if forward_task in _WHOLE_BATCH_EVAL_TASKS or packed_eval:
             self.micro_batch_size = None
         else:
@@ -243,11 +214,7 @@ class _Evaluation:
             self.generative is not None if self.predict_with_generate else self.eval_dataloader is not None)
 
     def evaluate(self) -> Optional[dict]:
-        """Run one evaluation pass (val-loss or generative) and track the best checkpoint.
-
-        Both paths append to ``eval_history``, write to the tracker, update best-model tracking,
-        fire ``on_evaluate``, and log the scalar summary line.
-        """
+        """Run one evaluation pass (val-loss or generative) and track the best checkpoint."""
         if self.predict_with_generate:
             self.state.handler.on_predict()
             import torch.distributed as dist
@@ -353,11 +320,8 @@ def run_supervised(
 ) -> List[dict]:
     """The supervised family's training main: resume, run the epochs, then the final save.
 
-    Each entry assembles its cluster (:func:`build_offline_objects`) and hands it here with its
-    loss closure as ``micro_step_fn`` -- how a batch becomes forward kwargs. The loop scaffolding
-    (:class:`StepState` cadence, eval + best-model tracking, save/resume) is this function's.
-    ``wire_callbacks`` runs once with the assembled ``CallbackHandler``, for task-specific wiring
-    the generic loop must not know about (the decision recipe binds its calibration callback).
+    ``micro_step_fn`` turns a batch into forward kwargs; ``wire_callbacks`` runs once with the
+    assembled ``CallbackHandler`` for task-specific wiring the generic loop must not know about.
     """
     from twinkle.perf import Perf
 
@@ -463,11 +427,8 @@ def run_supervised(
         handler.on_step_begin()
         _probe_batch_identity(state.global_step, samples)
         _dump_train_tensors(state.global_step, samples)
-        # forward_backward / clip_grad_and_step carry @timed at their twinkle definition
-        # site, so the span is recorded on the rank that actually runs them. forward_backward is
-        # not sync: the actor-side failure of a rank surfaces at the next call on the model
-        # handle (twinkle's unread-result check), failing THIS step instead of riding an unread
-        # handle into a green-looking failed run.
+        # forward_backward is not sync: a rank's actor-side failure surfaces at the next call on
+        # the model handle (twinkle's unread-result check), failing THIS step.
         model.forward_backward(**micro_step_fn(samples, micro_batch_size=train_config.per_device_train_batch_size))
         handler.on_pre_optimizer_step()
         model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
@@ -548,16 +509,11 @@ def run_supervised(
 
         cleanup(Perf.shutdown)
         cleanup(state.publish_state)
-        # Post-training callbacks (temperature calibration) write state only to a SUCCESSFUL run:
-        # the flag carries the pending/cleanup error into on_train_end, which fires before the
-        # final save, so a failed run keeps its loaded/factory temperatures and no success
-        # checkpoint is written.
+        # Post-training callbacks write state only to a SUCCESSFUL run: the flag carries the
+        # pending/cleanup error into on_train_end, which fires before the final save.
         handler.state.training_failed = pending_error is not None or cleanup_error is not None
-        # A post-training callback's own failure (the temperature fit diverging, a head that does
-        # not acknowledge the write) must not fail a run whose training completed: the run keeps
-        # its loaded/factory temperatures and its final checkpoint, and the error is logged here
-        # instead of being re-raised as if the loop had failed. The fan-out stops at the first
-        # raising callback, so later ones (none today) would be skipped.
+        # A post-training callback's own failure must not fail a completed run: log it instead of
+        # re-raising; the fan-out stops at the first raising callback.
         try:
             handler.on_train_end()
         except Exception:
@@ -572,9 +528,8 @@ def run_supervised(
         if cleanup_error is not None:
             raise cleanup_error
     ckpt_dir = save_final_checkpoint(model, save, enabled=_save_final)
-    # A remote ckpt_dir is a twinkle:// URI in the SERVER's store: the server-side checkpoint has
-    # no local dir to copy args.json into, and the run-level args.json (written by the
-    # assembly into output_dir) already documents the run for --load_args.
+    # A remote ckpt_dir is a twinkle:// URI in the server's store with no local dir; the run-level
+    # args.json in output_dir already documents the run for --load_args.
     if _save_final and distributed_config.mode != "remote":
         write_ckpt_args_json(
             ckpt_dir,

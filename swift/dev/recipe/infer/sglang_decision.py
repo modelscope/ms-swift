@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# The SGLang backend of the ``decision`` (System-1 scoring) forward pass.
 
 from __future__ import annotations
 
@@ -12,9 +11,8 @@ from twinkle.data_format import DECISION_FAMILIES
 if TYPE_CHECKING:
     from swift.dev.config import ModelConfig, TemplateConfig
 
-#: Decision template families SGLang serves natively (twinkle's ``PoolingParams`` validates against
-#: the same tuple). Every other decision family (jev / omnijev / thx02 / startlux / laya / generic)
-#: has no SGLang pooler and stays on the transformers forward.
+#: Decision template families SGLang serves natively; every other decision family has no SGLang
+#: pooler and stays on the transformers forward.
 SGLANG_DECISION_TEMPLATES = DECISION_FAMILIES
 
 _KEV_TEXT_ARCH = 'Qwen3_5TextModel'
@@ -105,9 +103,8 @@ def _softmax(logits: List[float]) -> List[float]:
 def row_predictions(logits: List[float], n_options: List[int]) -> List[Dict[str, Any]]:
     """Flat per-option logits -> one ``{'index', 'probs'}`` dict per question.
 
-    ``n_options`` is the per-question option count the SGLang sampler reports back with the logits
-    (``PoolingResponse.meta``). The shape matches ``Template.decode_decision``'s per-record
-    predictions, so the sglang forward lands in the same output rows / metrics as the transformers one.
+    ``n_options`` is the per-question option count from ``PoolingResponse.meta``; the shape
+    matches ``Template.decode_decision``'s per-record predictions.
     """
     if len(logits) != sum(n_options):
         raise RuntimeError(

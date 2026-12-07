@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 TRAINABLE-TOKENS SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Same loop as ../lora/train.py; the difference is WHAT trains: tuner='trainable_tokens' freezes the
-# whole model except a handful of EMBEDDING ROWS (token ids listed in trainable_token_indices).
-# This is the cheapest possible specialization -- e.g. teaching the model a few new trigger tokens
-# or a soft-prompt-like prefix -- with a tiny optimizer state and no adapter modules at all.
-#   * trainable_token_indices: the exact vocabulary rows that receive gradients (ids below are the
-#     self-cognition trigger tokens of this dataset); every other weight stays frozen.
-#   * learning_rate 1e-3: embedding rows tolerate a much larger lr than full weights.
-# The checkpoint saves only those rows' delta (save_training_step handles the tuner kind).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/trainable_tokens/train.py
-# Convergence signal: the loss falling (the model learns to emit the trained token behaviors).
-
 import math
 
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -41,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~4 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

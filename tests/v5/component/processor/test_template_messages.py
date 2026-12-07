@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""OpenAI messages at the template boundary: one normaliser, shared by the template and the datasets."""
 
 import json
 import pytest
@@ -26,13 +25,13 @@ SWIFT_EPISODE = [
     {"role": "assistant", "content": "It is sunny."},
 ]
 
-# The normalized OpenAI form keeps the spec's str arguments: the model jinja renders a str via
-# tojson (an escaped string) and a dict inline, so folding str into dict here would fork training
-# and inference tokens (the parity oracle is test_template_parity_tools).
+# Keep the spec's str arguments: jinja renders str via tojson but dict inline, so folding str
+# into dict here would fork training/inference tokens (oracle: test_template_parity_tools).
 OPENAI_NORMALIZED = [
     {"role": "user", "content": "weather?"},
     {"role": "tool_call", "content": {"name": "get_weather", "arguments": '{"city": "SF"}'}},
-    {"role": "tool", "tool_call_id": "c1", "content": "sunny"},
+    # the tool name is only implied by tool_call_id; the normaliser resolves it for the agent renderers
+    {"role": "tool", "tool_call_id": "c1", "name": "get_weather", "content": "sunny"},
     {"role": "assistant", "content": "It is sunny."},
 ]
 
@@ -190,8 +189,7 @@ def _template(cls=FamilyTemplate, **meta_kwargs):
     ],
 )
 def test_split_reasoning_inverts_the_fold(meta_kwargs):
-    """A generated reply splits back into what folding it produced, whether or not the open mark was
-    generated (thinking prompts end with it, so the model writes only reasoning + close + content)."""
+    """Split inverts the fold whether or not the open mark was generated."""
     template = _template(**meta_kwargs)
     wire = template._thinking_turn_text("2 + 2 = 4", "It is 4.")
     open_marker, _ = template._thinking_marks()
@@ -332,7 +330,7 @@ def qwen_template():
         from swift.model import get_model_processor
 
         _, proc = get_model_processor("Qwen/Qwen2.5-0.5B-Instruct", load_model=False)
-    except Exception as exc:  # noqa: BLE001 -- an unimportable legacy stack / unfetchable tokenizer is not a template defect
+    except Exception as exc:  # noqa: BLE001
         pytest.skip(f"processor not available ({type(exc).__name__}: {exc})")
     return build_template(TemplateConfig(template="qwen2_5"), proc)
 

@@ -347,7 +347,7 @@ class SwiftMixin:
         use_flash_ckpt = self.args.use_flash_ckpt
 
         if self.args.tuner_type == 'full' and getattr(getattr(self.model, 'model_meta', None), 'model_type',
-                                                      None) == 'qwen4_exp':
+                                                      None) in {'qwen4_exp', 'qwen4_moe'}:
             from swift.model.models.qwen import _restore_qwen4_exp_ple_state_dict
             state_dict = _restore_qwen4_exp_ple_state_dict(self.model, state_dict)
 
@@ -443,7 +443,8 @@ class SwiftMixin:
 
     def _save(self, output_dir: Optional[str] = None, state_dict=None):
         """Compatible with swift and peft"""
-        # If we are executing this function, we are the process zero, so we don't check for that.
+        if not self.args.should_save and not getattr(self, 'is_distributed_loading_by_transformers', False):
+            return
         output_dir = output_dir if output_dir is not None else self.args.output_dir
         os.makedirs(output_dir, exist_ok=True)
         self._save_model(output_dir, state_dict)

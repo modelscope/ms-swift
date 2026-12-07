@@ -26,10 +26,9 @@ PROBLEM_TYPES = ("regression", "single_label_classification", "multi_label_class
 def liger_fused_ce_enabled(train_config: TrainConfig) -> bool:
     """True when the run asked for Liger's fused-linear-cross-entropy loss path.
 
-    Both switches must be on: ``use_liger_kernel`` and the op-level
-    ``liger_kernel_config['fused_linear_cross_entropy']``. It selects the loss only; the
-    ``liger_fused_linear_cross_entropy`` loss declares ``fused_lm_head``, which is what makes
-    twinkle's forward skip the lm_head GEMM, so no forward-task switch goes with it.
+    Both ``use_liger_kernel`` and ``liger_kernel_config['fused_linear_cross_entropy']`` must be on.
+    It selects the loss only; the loss's ``fused_lm_head`` declaration makes twinkle's forward skip
+    the lm_head GEMM.
     """
     return bool(
         train_config.use_liger_kernel and (train_config.liger_kernel_config or {}).get("fused_linear_cross_entropy")
@@ -39,10 +38,9 @@ def liger_fused_ce_enabled(train_config: TrainConfig) -> bool:
 def resolve_supervised_loss(loss_type: str, builtin: Tuple[str, ...]) -> Type:
     """Resolve a supervised task's ``--loss`` name to a Loss *type*.
 
-    Accepts the task's builtin names and any class registered under that name with
-    ``register_loss`` (a user's ``--external_plugins`` file), so a custom loss reaches the CLI the
-    same way a builtin does. Other names -- including the RL objectives, whose constructor
-    contracts differ -- are rejected here with the builtin list.
+    Accepts the task's builtin names and any class registered under that name with ``register_loss``;
+    other names (including the RL objectives, whose constructor contracts differ) are rejected with
+    the builtin list.
     """
     from swift.dev.utils.naming import _DEV_LOSS_MAPPING, resolve_loss
 
@@ -67,14 +65,12 @@ def configure_loss(
     fused_linear_cross_entropy: bool = False,
     **kwargs,
 ) -> None:
-    """Set the SFT loss on ``model`` with an explicit reduction (default 'sum').
+    """Set the SFT loss on ``model`` with an explicit reduction (default 'sum', GA-correct).
 
     ``loss_type`` is ``'cross_entropy'`` or a class registered via ``register_loss`` (RL objectives
-    belong to :func:`configure_rl_loss`); the loss is constructed with ``reduction``/``dft``/``**kwargs``
-    and must accept them. ``reduction='sum'`` is GA-correct (aligns legacy). ``enable_channel_loss``/``dft`` add the
-    channel-grouped / DFT-weighted aggregations. ``fused_linear_cross_entropy`` selects Liger's fused
-    lm_head+CE loss (see :func:`liger_fused_ce_enabled`); the loss's ``fused_lm_head`` flag makes the
-    forward skip the lm_head GEMM.
+    belong to :func:`configure_rl_loss`); the loss must accept ``reduction``/``dft``/``**kwargs``.
+    ``enable_channel_loss``/``dft`` add channel-grouped / DFT-weighted aggregations;
+    ``fused_linear_cross_entropy`` selects Liger's fused lm_head+CE loss.
     """
     from swift.dev.utils.naming import resolve_loss
 
@@ -98,10 +94,9 @@ def configure_embedding_loss(
 ) -> None:
     """Set the embedding (contrastive) loss on ``model``.
 
-    Separate from :func:`configure_loss` (contracts are incompatible: SFT's CE takes ``reduction``;
-    these score whole sentences). Applied on BOTH backends: Megatron's scheduler pools to
-    ``[n_seqs, hidden]`` and calls ``loss_instance`` explicitly. ``mrl_dims`` is the Matryoshka
-    ``{dim: weight}`` (None = full width); **kwargs forward to the loss constructor.
+    Separate from :func:`configure_loss` (incompatible contracts). Applied on BOTH backends.
+    ``mrl_dims`` is the Matryoshka ``{dim: weight}`` (None = full width); **kwargs forward to the
+    loss constructor.
     """
     loss_cls = resolve_supervised_loss(loss_type, EMBEDDING_LOSS_TYPES)
     if mrl_dims is not None:
@@ -110,12 +105,11 @@ def configure_embedding_loss(
 
 
 def configure_reranker_loss(model: TrainableModel, *, loss_type: str = "pointwise_reranker", **kwargs) -> None:
-    """Set a reranker (cross-encoder) loss on ``model``.
+    """Set a reranker (cross-encoder) loss on ``model``; reads ``outputs['logits']``.
 
-    Reads ``outputs['logits']`` (a per-pair relevance score), so it is separate from the embedding
-    losses. Works on both backends: transformers rides a num_labels=1 SequenceClassification head;
-    Megatron maps reranker to the bridge's seq_cls head. ``loss_type`` is one of
-    :data:`RERANKER_LOSS_TYPES`; **kwargs forward to the loss constructor.
+    Works on both backends (transformers num_labels=1 SequenceClassification head; Megatron bridge
+    seq_cls head). ``loss_type`` is one of :data:`RERANKER_LOSS_TYPES`; **kwargs forward to the
+    constructor.
     """
     loss_cls = resolve_supervised_loss(loss_type, RERANKER_LOSS_TYPES)
     model.set_loss(loss_cls(**kwargs))
@@ -154,10 +148,8 @@ def configure_decision_metric(model: TrainableModel) -> None:
     from swift.dev.metric import DecisionScoringMetric
 
     model.add_metric(DecisionScoringMetric, is_training=None)
-    # The default group seeds a token Accuracy that the scoring head replaces. Strip it worker-side:
-    # remove_metric is @remote_function, so it reaches the workers' optimizer_group. Reading
-    # model.optimizer_group / _get_default_group here would run against the driver's Ray proxy stub,
-    # which has no optimizer_group (it is built worker-side) and raise AttributeError.
+    # Strip the default token-Accuracy metric worker-side: remove_metric is @remote_function; reading
+    # model.optimizer_group here would hit the driver's Ray proxy stub, which has no optimizer_group.
     model.remove_metric(Accuracy)
 
 
@@ -170,9 +162,8 @@ _RL_LOSS_NAME = {
     "gkd": "gkd",
     "rm": "reward",
     "kto": "kto",
-    # The declared contract: a PPO policy trains with GRPOLoss (sequence-mean aggregation).
-    # twinkle's by-name PPOLoss registration serves the webui loss component only -- see its
-    # loss/__init__.
+    # The declared contract: a PPO policy trains with GRPOLoss (sequence-mean aggregation); twinkle's
+    # by-name PPOLoss registration serves the webui loss component only.
     "ppo": "grpo",
     # Self-distillation: OPSD (single privileged teacher) and MOPD (K weighted teachers). RFT is absent
     # on purpose -- it does plain cross-entropy SFT on the filtered set (configure_loss), not an RL loss.
@@ -184,14 +175,10 @@ _RL_LOSS_NAME = {
 def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
     """Set the RL loss on ``model`` from ``rl_config.rl_type`` and its hyperparameters.
 
-    The heavy losses live in twinkle (GRPO family, DPO family, GKD, RewardLoss); this maps the dev
-    Config onto the right constructor and forwards only the fields each algorithm reads, so a recipe
-    never hand-picks a loss class or its argument names. twinkle owns the numerics and the guard
-    refusing to pair the GRPO advanced controls with a ``_reduce_loss``-overriding variant. The loss
-    rides ``set_loss`` as the CLASS NAME + constructor kwargs -- the one form every transport takes
-    (in-process ``construct_class``, the Ray boundary, HTTP to a served model), so the local and the
-    remote runs cannot drift; the name must live in twinkle.loss, or a typo would be routed to the
-    hub-plugin loader instead of failing.
+    Maps the dev Config onto the twinkle loss constructor, forwarding only the fields each
+    algorithm reads. The loss rides ``set_loss`` as the CLASS NAME + constructor kwargs -- the one
+    form every transport takes (in-process, Ray, HTTP); the name must live in twinkle.loss, or a
+    typo would be routed to the hub-plugin loader instead of failing.
     """
     from swift.dev.utils.naming import resolve_loss
 
@@ -209,9 +196,8 @@ def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
         loss_name = {"dapo": "bnpo", "fipo": "grpo"}.get(grpo_loss_type, grpo_loss_type)
     loss_cls = resolve_loss(loss_name)
     if rl_type in ("grpo", "ppo") and rl_config.chord_sft_dataset:
-        # CHORD mixes the policy gradient with a supervised CE term on dataset rounds: BOTH are
-        # registered under their loss_keys (the metrics key on ``loss_key='grpo'`` the same way),
-        # or the mixture silently degrades to plain GRPO.
+        # CHORD mixes the policy gradient with a supervised CE term: BOTH must be registered under
+        # their loss_keys, or the mixture silently degrades to plain GRPO.
         from twinkle.loss import CrossEntropyLoss
 
         model.set_loss(loss_cls.__name__, loss_key="grpo", **_rl_loss_kwargs(rl_type, rl_config, grpo_loss_type))
@@ -240,12 +226,10 @@ def configure_ppo_value_loss(value_model: TrainableModel, rl_config: "RLConfig")
 def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_temperature: float = 1.0) -> None:
     """Register the algorithm-specific twinkle.metric component on ``model`` for this rl_type.
 
-    Adds ONLY the component the default ``LossMetric`` cannot express (GRPO family's
-    ratio/clip/entropy stats, the DPO family's rewards/margins/accuracies, PPO's policy stats).
-    MUST be called AFTER ``configure_optimizer``. The metric rides ``add_metric`` as the CLASS NAME
-    + constructor kwargs -- the one wire form every transport takes (in-process
-    ``construct_class``, the Ray boundary, HTTP to a served model); the name must live in
-    twinkle.metric, or a typo would be routed to the hub-plugin loader instead of failing.
+    Adds ONLY what the default ``LossMetric`` cannot express. MUST be called AFTER
+    ``configure_optimizer``. The metric rides ``add_metric`` as the CLASS NAME + constructor
+    kwargs; the name must live in twinkle.metric, or a typo would be routed to the hub-plugin
+    loader instead of failing.
     """
     from twinkle.metric import CISPOMetric, DISMetric, DPOMetric, GRPOMetric, GSPOMetric, PPOMetric
 
@@ -286,10 +270,8 @@ def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_
 def configure_ppo_value_metric(value_model: TrainableModel, rl_config: "RLConfig") -> None:
     """Register ``PPOValueMetric`` on PPO's critic (peer of :func:`configure_ppo_value_loss`).
 
-    Surfaces value_mean / return_mean / value_clip_ratio / explained_variance from the same
-    ``returns``/``old_values`` the value loss reads. MUST be called after the critic's
-    ``configure_optimizer`` (see :func:`configure_rl_metrics`); the NAME + kwargs wire form
-    (see :func:`configure_rl_loss`) rides every transport alike.
+    Surfaces value_mean / return_mean / value_clip_ratio / explained_variance. MUST be called after
+    the critic's ``configure_optimizer``; the NAME + kwargs wire form rides every transport alike.
     """
     from twinkle.metric import PPOValueMetric
 
@@ -299,10 +281,8 @@ def configure_ppo_value_metric(value_model: TrainableModel, rl_config: "RLConfig
 def configure_embedding_metric(model: TrainableModel) -> None:
     """Register twinkle's ``EmbeddingMetric`` on an embedding (InfoNCE/contrastive) model.
 
-    The contrastive loss alone is an opaque scalar, so this surfaces the geometry that shows an
-    embedding model converging -- ``pos_sim`` (should RISE) and ``neg_sim`` (in-batch negatives,
-    should stay flat or FALL). MUST be called AFTER ``configure_optimizer``; passed as a CLASS
-    object, never a name string.
+    Surfaces ``pos_sim`` (should RISE) and ``neg_sim`` (should stay flat or FALL). MUST be called
+    AFTER ``configure_optimizer``; passed as a CLASS object, never a name string.
     """
     from twinkle.metric import EmbeddingMetric
 
@@ -312,9 +292,8 @@ def configure_embedding_metric(model: TrainableModel) -> None:
 def _rl_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo") -> Dict[str, Any]:
     """The constructor kwargs for one rl_type's loss, forwarding only the fields it reads.
 
-    Split into an online (policy-gradient / distillation) and a preference/pairwise half so each
-    stays a short, single-purpose mapping. ``grpo_loss_type`` is the resolved GRPO variant, needed
-    because a variant's own hyperparameters are read only by its loss subclass.
+    ``grpo_loss_type`` is the resolved GRPO variant, whose own hyperparameters are read only by its
+    loss subclass.
     """
     if rl_type in ("grpo", "gkd", "ppo", "opsd", "mopd"):
         return _online_loss_kwargs(rl_type, rl_config, grpo_loss_type)

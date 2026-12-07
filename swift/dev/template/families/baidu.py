@@ -54,9 +54,8 @@ class ErnieThinkingTemplate(Template):
     def _swift_encode(self, inputs):
         res_context_list, loss_scale_list, answer_len = super()._swift_encode(inputs)
         if self.is_training:
-            # the jinja always closes the render with the assistant opener and the think opener,
-            # the prefill the model continues from; at the generation prompt response_prefix
-            # already carries it
+            # The jinja closes the render with the assistant + think opener (the prefill);
+            # at the generation prompt response_prefix already carries it.
             res_context_list = res_context_list + ["<|im_start|>assistant\n<think>\n"]
             loss_scale_list = loss_scale_list + [0.0]
         return res_context_list, loss_scale_list, answer_len
@@ -183,13 +182,8 @@ class PaddleOCRTemplate(Template):
                 window_size=-1,
             )
             image_embeds = vision_outputs.last_hidden_state
-            # The frozen vision tower runs under autocast (twinkle patch_frozen_module), whose
-            # fp32-policy ops (LayerNorm) can leave the tower output in fp32; the projector
-            # (mlp_AR) is a plain remote-code module called OUTSIDE that autocast and its
-            # nn.LayerNorm (pre_norm) requires input dtype == weight dtype. Cast to the embedding
-            # compute dtype first -- the same dtype contract the checkpoint's own forward enforces
-            # around the projector output. With vision_return_embed_list=True the tower returns a
-            # LIST of per-image tensors (the remote Projector.forward iterates it), so cast each.
+            # Cast tower output to the embedding dtype: the projector's LayerNorm runs outside
+            # autocast and requires input dtype == weight dtype; the tower may return a list.
             if isinstance(image_embeds, (list, tuple)):
                 image_embeds = [embed.to(inputs_embeds.dtype) for embed in image_embeds]
             else:
@@ -339,12 +333,8 @@ class PaddleOCR1_5Template(PaddleOCRTemplate):
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
         if not self.is_training:
             return inputs
-        # PaddleOCR1_5Loader deliberately loads the checkpoint's bundled REMOTE code
-        # (trust_remote_code=True; the in-tree transformers implementation does not match the
-        # checkpoint). Its layout is FLAT -- ``visual`` / ``mlp_AR`` / ``model.embed_tokens``
-        # (Ernie4_5Model) -- not the native ``model.language_model`` / ``get_image_features``
-        # API. Reuse the base remote-code embedding path (same logic as the checkpoint's own
-        # forward), casting pixel_values to the vision-tower dtype as the remote forward does.
+        # The loader uses the checkpoint's bundled remote code (flat visual/mlp_AR layout),
+        # so reuse the base remote-code embedding path and cast pixel_values to the tower dtype.
         base_model = self.get_base_model(model)
         pixel_values = inputs.get("pixel_values")
         if pixel_values is not None:

@@ -91,9 +91,8 @@ class Mistral2503Template(Template):
                 replace_tokens = [item for sublist in replace_tokens for item in sublist]
                 replace_tokens[-1] = processor.image_end_token
                 replace_str = "".join(replace_tokens)
-                # The image markers are special tokens in the tokenizer vocab; the HF processor
-                # (PixtralProcessor) exposes no ``encode`` on transformers 5.x, so encode via the
-                # tokenizer the ProcessorMixin unwraps (each marker maps to a single id).
+                # Encode markers via the unwrapped tokenizer: PixtralProcessor exposes no
+                # ``encode`` on transformers 5.x, and each marker maps to a single id.
                 return self.tokenizer.encode(replace_str, add_special_tokens=False)
 
             encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
@@ -174,6 +173,20 @@ register_template(Mistral3TemplateMeta("devstral", default_system=devstral_small
 
 
 class Mistral2506Template(Mistral2503Template):
+    def _swift_prepare_inputs(self, inputs):
+        super()._swift_prepare_inputs(inputs)
+        # the jinja folds two consecutive user turns into one `[INST]` block, joined by a blank line
+        messages = inputs.messages
+        i = 1
+        while i < len(messages):
+            pre, cur = messages[i - 1], messages[i]
+            if (pre["role"] == "user" and cur["role"] == "user"
+                    and isinstance(pre["content"], str) and isinstance(cur["content"], str)):
+                pre["content"] = pre["content"] + "\n\n" + cur["content"]
+                messages.pop(i)
+            else:
+                i += 1
+
     def _get_mistral_system(self):
         model_dir = self.model_info.model_dir
         model_name = _model_name(model_dir)

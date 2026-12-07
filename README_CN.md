@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-        <a href="https://arxiv.org/abs/2408.05517">论文</a> &nbsp ｜ &nbsp <a href="https://modelscope.github.io/twinkle-web/zh/">Swift 5 文档</a> &nbsp ｜ &nbsp <a href="https://swift.readthedocs.io/zh-cn/latest/">Swift 4 文档</a> &nbsp
+        <a href="https://arxiv.org/abs/2408.05517">论文</a> &nbsp ｜ &nbsp <a href="https://modelscope.github.io/ms-swift-space/zh/">Swift 5 文档</a> &nbsp ｜ &nbsp <a href="https://swift.readthedocs.io/zh-cn/latest/">Swift 4 文档</a> &nbsp
 </p>
 
 <p align="center">
@@ -90,7 +90,7 @@ Swift 5 提供五种使用方式，共用同一组配置、模型、数据集与
 
 | `USE_SWIFT_V5` | 命令行 | 文档 |
 | --- | --- | --- |
-| `1`（默认） | **Swift 5**：`swift pt / sft / rl / infer / deploy / eval / export / merge`，`--backend hf\|megatron\|unsloth`，`--mode local\|ray\|remote` | [Swift 5 文档](https://modelscope.github.io/twinkle-web/zh/) |
+| `1`（默认） | **Swift 5**：`swift pt / sft / rl / infer / deploy / eval / export / merge`，`--backend hf\|megatron\|unsloth`，`--mode local\|ray\|remote` | [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/) |
 | `0` | **Swift 4**：与 4.x 完全一致的命令行，例如 `swift rlhf --rlhf_type dpo`，`swift sample`，`swift app`，`megatron sft`，`--infer_backend vllm` | [Swift 4 文档](https://swift.readthedocs.io/zh-cn/latest/) |
 
 ```shell
@@ -101,13 +101,15 @@ USE_SWIFT_V5=0 swift rlhf --rlhf_type dpo --model Qwen/Qwen3-4B-Instruct-2507 --
 export USE_SWIFT_V5=0
 ```
 
-其它取值会直接报错，写错的开关不会静默选中某一套命令行。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 后可原样运行；新脚本请使用 Swift 5 命令行。[迁移指南](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/get-started/migration/)列出了全部改名与移除的参数（例如 `megatron sft` 变为 `swift sft --backend megatron`，`--infer_backend vllm` 变为 `--sampler vllm`）。
+其它取值会直接报错，写错的开关不会静默选中某一套命令行。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 后可原样运行；新脚本请使用 Swift 5 命令行。[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)列出了全部改名与移除的参数（例如 `megatron sft` 变为 `swift sft --backend megatron`，`--infer_backend vllm` 变为 `--sampler vllm`）。
 
 ## 🎉 新闻
 - 🔥 2026.12.01: **ms-swift 5.0** 正式发布：transformers / Megatron / unsloth 后端与 local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见 [Swift 5 与 Swift 4](#-swift-5-与-swift-4)。
 
+- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/v4/models/qwen4_moe).
+
 - 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT示例](examples/models/hy4_flash)。
-- 🔥 2026.10.29: Day-0 支持 [NVIDIA-Nemotron-3.5-Transcribe](nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)，训练示例参考 [SFT示例](examples/models/nemotron_transcribe)。
+- 🔥 2026.10.29: Day-0 支持 [NVIDIA-Nemotron-3.5-Transcribe](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)，训练示例参考 [SFT示例](examples/models/nemotron_transcribe)。
 - 🔥 2026.10.22: 支持 [EntroPack](https://github.com/modelscope/entropack) 灵活码率模型量化，可根据显存预算精细控制模型码率，支持 Transformers 推理和 LoRA 训练。参考[最佳实践](docs/v4/source/BestPractices/Flexble-Quantization-With-Entropack.md)和 [QLoRA 示例](examples/train/qlora/entropack.sh)。
 - 🔥 2026.10.19: 支持 [EmbeddingGemma-2](https://www.modelscope.cn/models/google/embeddinggemma-2)（740M，多模态嵌入模型，支持文本/图像/视频/音频统一向量空间），支持 infonce loss 微调。
 - 🔥 2026.10.15: Day-0 支持 [NVIDIA-Nemotron-3.5-Super-VL-120B-A12B](https://www.modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)，训练示例参考 [SFT示例](examples/models/nemotron_super_vl)。
@@ -209,7 +211,7 @@ uv pip install -e . --torch-backend=auto
 
 更多可选依赖请参考[这里](https://github.com/modelscope/ms-swift/blob/main/requirements/install_all.sh)。
 
-支持的硬件：NVIDIA GPU（CUDA），AMD GPU（ROCm），昇腾 NPU，昆仑芯 XPU，沐曦 GPU（MACA），摩尔线程 GPU（MUSA），Apple MPS 与 CPU。各平台的安装说明见文档站的[硬件平台](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/platforms/)章节。
+支持的硬件：NVIDIA GPU（CUDA），AMD GPU（ROCm），昇腾 NPU，昆仑芯 XPU，沐曦 GPU（MACA），摩尔线程 GPU（MUSA），Apple MPS 与 CPU。各平台的安装说明见文档站的[硬件平台](https://modelscope.github.io/ms-swift-space/zh/docs/latest/platforms/)章节。
 
 
 ## 🚀 快速开始
@@ -237,9 +239,9 @@ swift sft \
 
 提示：
 
-- 使用自定义数据集训练时，参考[这个指南](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/custom-dataset/)组织数据集格式，并指定 `--dataset <dataset_path>`。
+- 使用自定义数据集训练时，参考[这个指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/custom-dataset/)组织数据集格式，并指定 `--dataset <dataset_path>`。
 - `--model_author` 与 `--model_name` 参数只在数据集包含 `swift/self-cognition` 时生效。
-- 更换模型只需修改 `--model <model_id/model_path>`，`--model_type` 与 `--template` 按模型 ID 自动识别；完整列表见[支持的模型和数据集](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/get-started/models-and-datasets/)。
+- 更换模型只需修改 `--model <model_id/model_path>`，`--model_type` 与 `--template` 按模型 ID 自动识别；完整列表见[支持的模型和数据集](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/models-and-datasets/)。
 - 默认使用 **ModelScope** 下载模型和数据集，使用 Hugging Face 时指定 `--use_hf true`。
 - 更多卡或更多机器：加 `--mode ray --nproc_per_node 8`；Megatron：加 `--backend megatron --parallel_spec tp2pp2`。其余参数不变。
 - 显存不足时降低 `--max_length`，或开启 `--gradient_checkpointing true`。
@@ -285,20 +287,23 @@ CUDA_VISIBLE_DEVICES=0 \
 swift export \
     --adapters output/sft/<run_name>/checkpoint-final \
     --merge_lora true \
-    --push_to_hub true "
+    --push_to_hub true \
     --hub_model_id '<your-model-id>' \
-    --hub_token '<your-sdk-token>' \
-    --use_hf false
+    --hub_token '<your-sdk-token>'
 ```
 
 ### TrainBench（WebUI）
 
-TrainBench 是全新的 WebUI：训练任务，AutoResearch（模型驱动的调优实验）与拖拽式工作流编排放在同一个工作台中。详见 [TrainBench 快速启动](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/webui/quick-start/)。
+TrainBench 是全新的 WebUI：训练任务，AutoResearch（模型驱动的调优实验）与拖拽式工作流编排放在同一个工作台中。详见 [TrainBench 快速启动](https://modelscope.github.io/ms-swift-space/zh/webui/quick-start/)。
 
 ```shell
 npm install -g @modelscope/trainbench
 trainbench
 ```
+
+[![AutoResearch 流程演示](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
+
+支持大模型 AutoResearch 能力，训练耗时仅为一般 vibe-coding 工具的三分之一左右。
 
 ### 使用 Python
 
@@ -396,23 +401,29 @@ if __name__ == '__main__':
     main()
 ```
 
-脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)。
+脚本按五步组装：`prompt_rows_from_dataset` 读取数据集并完成模板编码；`initialize_rl_devices` 初始化模板、设备组规划与 Ray；`initialize_distill_cluster` 创建学生模型、采样器、冻结的教师；`build_distill_driver` 创建流式 driver；训练循环中 `sync_weights` 把当前权重发布给采样器，`forward_backward` 与 `clip_grad_and_step` 更新学生模型。命令行参数与 `swift.dev` 的配置字段一一对应，`DistributedConfig(mode='remote', server_base_url=...)` 使同一段代码在 twinkle-server 上运行。组件清单与自定义 loss / reward 见[组件与 MP 分离](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/mp-separation/)。
+
+## 🧩 组件与数据流
+
+![Agentic 训练的组件与数据流：Ray 与训练服务](docs/v5/assets/agentic-rollout-flow.zh.gif)
+
+StreamingDriver 组件以 per-sample 形式快速驱动多轮采样和沙箱交互，并支持动态调节采样集群尺寸，最大化提高效率。详见 [Agentic 训练](https://modelscope.github.io/ms-swift-space/zh/docs/latest/algorithms/agentic/)。
 
 ## ✨ 如何使用
 
-以下是使用 ms-swift 完成从训练到部署的最小示例。更多细节请查看[examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5)与 [Swift 5 文档](https://modelscope.github.io/twinkle-web/zh/)。
+以下是使用 ms-swift 完成从训练到部署的最小示例。更多细节请查看[examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5)与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
 
 - 使用其它模型或数据集（包括多模态模型和数据集）时，只需修改 `--model` 为对应的模型 ID 或路径，修改 `--dataset` 为对应的数据集 ID 或路径。
 - 默认使用 ModelScope 下载模型和数据集，使用 Hugging Face 时指定 `--use_hf true`。
 
 |   常用链接 |
 | ------ |
-|   [🔥命令行参数](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/cli/)   |
-|   [支持的模型和数据集](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/get-started/models-and-datasets/)   |
-|   [🔥自定义数据集](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/custom-dataset/)，[插件（loss / reward / sampler / template）](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/plugins/)   |
-|   [远程训练与 twinkle-server](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/server-client/)，[ModelScope 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/modelscope/)，[Tinker 服务](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/tinker/)   |
-|   [组件与 MP 分离](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/mp-separation/)，[TrainBench](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/webui/quick-start/)   |
-|   [性能与训练回归](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/performance/)   |
+|   [🔥命令行参数](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/cli/)   |
+|   [支持的模型和数据集](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/models-and-datasets/)   |
+|   [🔥自定义数据集](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/custom-dataset/)，[插件（loss / reward / sampler / template）](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/plugins/)   |
+|   [远程训练与 twinkle-server](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/server-client/)，[ModelScope 服务](https://modelscope.github.io/ms-swift-space/zh/services/modelscope/)，[Tinker 服务](https://modelscope.github.io/ms-swift-space/zh/services/tinker/)   |
+|   [组件与 MP 分离](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/mp-separation/)，[TrainBench](https://modelscope.github.io/ms-swift-space/zh/webui/quick-start/)   |
+|   [性能与训练回归](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/performance/)   |
 
 ### 训练
 
@@ -553,7 +564,7 @@ CUDA_VISIBLE_DEVICES=0 swift rl \
 
 ### 远程训练
 
-由 [twinkle-server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) 持有模型，采样器与存储（自建，或使用 [ModelScope](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/modelscope/) 与 [Tinker](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/services/tinker/) 的托管服务），同一条命令即可远程运行：driver 留在本地，客户端无需 GPU。
+由 [twinkle-server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) 持有模型，采样器与存储（自建，或使用 [ModelScope](https://modelscope.github.io/ms-swift-space/zh/services/modelscope/) 与 [Tinker](https://modelscope.github.io/ms-swift-space/zh/services/tinker/) 的托管服务），同一条命令即可远程运行：driver 留在本地，客户端无需 GPU。
 
 ```shell
 swift sft \
@@ -575,7 +586,7 @@ TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-serve
 # 终端 2：不写代码时用命令行 --mode remote，写代码时用 twinkle-client
 pip install twinkle-client ms-swift
 ```
-客户端进程只执行数据读取、模板编码与训练循环编排，`forward_backward`、`clip_grad_and_step`、`save` 与 `sample` 都是 HTTP 调用。服务端配置、客户端 API 与 Tinker 兼容语法见[服务端与客户端](https://modelscope.github.io/twinkle-web/zh/docs/5.0.0.dev/interfaces/server-client/)。
+客户端进程只执行数据读取、模板编码与训练循环编排，`forward_backward`、`clip_grad_and_step`、`save` 与 `sample` 都是 HTTP 调用。服务端配置、客户端 API 与 Tinker 兼容语法见[服务端与客户端](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/server-client/)。
 
 ### 推理
 ```shell
@@ -640,4 +651,4 @@ swift export \
 
 ## Star History
 
-[![Star History Chart](https://star-history.dera.page/svg?repos=modelscope/ms-swift&type=Date)](https://star-history.dera.page/#modelscope/ms-swift&Date)
+[![Star History Chart](https://api.star-history.com/svg?repos=modelscope/ms-swift&type=Date)](https://star-history.com/#modelscope/ms-swift&Date)

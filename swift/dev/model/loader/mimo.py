@@ -18,8 +18,6 @@ class MiMoV2Loader(ModelLoader):
     tags = ["vision", "video", "audio"]
     models = [
         "XiaomiMiMo/MiMo-V2.5",
-        "XiaomiMiMo/MiMo-V2.6-Flash-RL",
-        "XiaomiMiMo/MiMo-V2.6-Pro-RL",
     ]
 
     @property
@@ -49,3 +47,16 @@ class MiMoV2Loader(ModelLoader):
 
         processor.global_vars = patch_qwen_vl_utils(vision_process)
         return processor
+
+
+@register_model
+class MiMoV26Loader(MiMoV2Loader):
+    """The MiMo-V2.6 checkpoints, which use the `mimo_v2_6` chat format (no injected system)."""
+
+    model_type = "mimo_v2_6"
+    architectures = []
+    template = "mimo_v2_6"
+    models = [
+        "XiaomiMiMo/MiMo-V2.6-Flash-RL",
+        "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    ]

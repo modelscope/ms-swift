@@ -1,28 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""A6 (gap_20261129 L2 formula layer): RFT selection / dedup / shortfall semantics, CPU PR-tier.
-
-Independent oracle: hand-written numpy/python per-group argmax / top-k / threshold counts,
-never another path of the implementation. Exact integer counts (tol 0) and atol 1e-6 for
-the fp32 distribution statistics.
-
-Sub-checks:
-  * A6.1 selection ratio: best_of_n keeps exactly 1 per group (ratio 1/N), top_k keeps
-    min(k, N), threshold keeps the independent count of rewards >= cutoff;
-  * A6.2 dedup / ordering: kept indices are UNIQUE (no row kept twice), each belongs to its
-    own group, best-first within a group, ties resolve deterministically (stable sort),
-    rft_max_samples_per_prompt caps every mode;
-  * A6.3 shortfall: an unreachable threshold keeps NOTHING (empty list), a non-multiple row
-    count is refused, and rft_kept_per_prompt mirrors the selector's per-prompt budget;
-  * A6.4 distribution shift: after one rejection round the kept subset's reward/length
-    distribution differs from the generated one by a measured statistic (selection shift).
-
-Reverse control per sub-check: single data/parameter point perturbation, the SAME assertion
-shown RED for the right reason, then restored GREEN. No product source edited, no injection.
-
-Product code under test (live tree):
-  swift/dev/recipe/rft/run_rft.py -- RFTSelector._select_keep / select (lines 177-208),
-                                     rft_kept_per_prompt (lines 87-105)
-"""
+"""Hand-written numpy/python per-group argmax / top-k / threshold counts as independent oracles
+(exact integer counts); single-point data/parameter reverse controls, no product source edited."""
 
 import numpy as np
 import pytest
@@ -81,7 +59,7 @@ def _keep_oracle(rewards, n, mode, k=1, threshold=0.0, cap=None):
     return kept
 
 
-# --- A6.1 selection ratio against independent counts ---------------------------------------------
+# --- selection ratio against independent counts ---------------------------------------------------
 
 
 def test_selection_ratio_three_modes():
@@ -111,7 +89,7 @@ def test_selection_ratio_three_modes():
     MEASUREMENTS[-1]["reverse_red"] = msg
 
 
-# --- A6.2 dedup / ordering / cap ------------------------------------------------------------------
+# --- dedup / ordering / cap ------------------------------------------------------------------------
 
 
 def test_dedup_unique_indices_and_order():
@@ -148,7 +126,7 @@ def test_dedup_unique_indices_and_order():
     MEASUREMENTS[-3]["reverse_red"] = msg
 
 
-# --- A6.3 shortfall behaviour ----------------------------------------------------------------------
+# --- shortfall behaviour ----------------------------------------------------------------------------
 
 
 def test_shortfall_empty_and_refusal():
@@ -185,7 +163,7 @@ def test_shortfall_empty_and_refusal():
     MEASUREMENTS[-6]["reverse_red"] = msg
 
 
-# --- A6.4 one rejection round shifts the data distribution (measured statistic) --------------------
+# --- one rejection round shifts the data distribution (measured statistic) --------------------------
 
 
 def test_one_round_distribution_shift():

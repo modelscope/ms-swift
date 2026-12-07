@@ -25,8 +25,11 @@ from .mistral import MistralAgentTemplate
 from .nemotron import Nemotron3_5AgentTemplate
 from .qwen import QwenEnAgentTemplate, QwenEnParallelAgentTemplate, QwenZhAgentTemplate, QwenZhParallelAgentTemplate
 from .qwen3_coder import Qwen3_5AgentTemplate, Qwen3CoderAgentTemplate
+from .qwen4_moe import Qwen4MoeAgentTemplate
 from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
+from .step3_vl import Step3VLAgentTemplate
+from .tml import Inkling2LoopAgentTemplate
 from .toolbench import ToolBenchAgentTemplate
 from .youtu import YoutuAgentTemplate
 
@@ -42,8 +45,10 @@ agent_template_map = {
     "qwen3_coder": Qwen3CoderAgentTemplate,
     "lfm3": LFM3AgentTemplate,
     "ling3": Ling3AgentTemplate,
+    "step3_vl": Step3VLAgentTemplate,
     "nemotron3_5": Nemotron3_5AgentTemplate,
     "qwen3_5": Qwen3_5AgentTemplate,
+    "qwen4_moe": Qwen4MoeAgentTemplate,
     "qwen3": Qwen3AgentTemplate,
     "hermes": HermesAgentTemplate,
     "hunyuan_hermes": HunyuanHermesAgentTemplate,
@@ -74,4 +79,5 @@ agent_template_map = {
     "kimi_k25": KimiK25AgentTemplate,
     "kimi_k3": KimiK3AgentTemplate,
     "minicpm5": MiniCPM5AgentTemplate,
+    "inkling2_loop": Inkling2LoopAgentTemplate,
 }

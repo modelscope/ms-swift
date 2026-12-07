@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Loaders for assorted transformers-native multimodal families (from ``swift/model/models/mllm.py``).
-
-Migrated: the transformers-native ``idefics3`` and ``pixtral``, plus the remote-code ``keye_vl`` /
-``molmo`` / ``molmo2`` / ``dots_ocr`` (loaded via an Auto class + ``trust_remote_code`` -- the base g7
-flag). Their legacy loaders only did device_map work (``get_class_from_dynamic_module`` to set
-``_no_split_modules``) and output-clone / ``keye_vl_utils`` patches, all obsolete per PATCH_INVENTORY,
-so they are dropped. The ``qwen2_gme`` embedding variant is a pure Qwen2-VL template variant in
-``qwen.py``.
-
-Not migrated here (see MODEL_MIGRATION.md):
-  * ``keye_vl_1_5`` -- pinned ``transformers==4.52.4`` (dead on dev's 5.5).
-  * ``sail_vl2`` -- pinned ``transformers<=4.51.3`` (dead on dev's 5.5). Its only loader logic is
-    ``use_submodel_func(language_model)``, which ``delegate_to_submodel`` would now cover, but the
-    version pin kills it regardless.
-"""
-
 from __future__ import annotations
 
 from swift.dev.patch import TransformersIgnoreCheckImportsPatch
@@ -55,7 +39,7 @@ class PixtralLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.llava_hf`, transformers>=4.52 (model.* prefix) branch.
+        # transformers>=4.52 layout: model.* prefix.
         return ModelArch(
             language_model=["model.language_model", "lm_head"],
             aligner="model.multi_modal_projector",
@@ -65,8 +49,7 @@ class PixtralLoader(ModelLoader):
 
 @register_model
 class KeyeVLLoader(ModelLoader):
-    """Keye-VL: remote-code ``KeyeForConditionalGeneration``. Legacy patched
-    ``keye_vl_utils.vision_process`` in the processor -- obsolete per PATCH_INVENTORY, dropped."""
+    """Keye-VL: remote-code ``KeyeForConditionalGeneration``."""
 
     model_type = "keye_vl"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -85,8 +68,7 @@ class KeyeVLLoader(ModelLoader):
 
 @register_model
 class MolmoLoader(ModelLoader):
-    """Molmo: remote-code ``MolmoForCausalLM``. Legacy set ``_no_split_modules`` (device_map, obsolete)
-    and cloned the embedding output (obsolete); both dropped."""
+    """Molmo: remote-code ``MolmoForCausalLM``."""
 
     model_type = "molmo"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -131,21 +113,13 @@ class Molmo2Loader(MolmoLoader):
 @register_model
 class FlorenceLoader(ModelLoader):
     """Florence-2: remote-code ``Florence2ForConditionalGeneration``, a wrapper whose real decoder is
-    ``language_model`` (a BART-style seq2seq), so ``process_model`` proxies ``forward``/``generate``
-    there -- legacy's ``use_submodel_func(model, 'language_model', ['generate', 'forward'])``.
+    ``language_model`` (a BART-style seq2seq), so ``process_model`` proxies forward/generate there.
 
-    Three legacy behaviours are real and kept:
-      * ``ignore_check_imports`` around the load: the checkpoint's ``modeling_*.py`` declares imports
-        (flash-attn among them) that are never reached on our paths, and the dependency check would
-        otherwise refuse the dynamic import outright.
-      * ``config.vision_config.model_type = 'davit'`` in ``process_config``: the shipped config leaves
-        it unset, which breaks merge-lora (legacy's own comment) because the sub-config cannot be
-        re-instantiated from a saved dict without a model_type.
-      * ``vision_tower.enable_checkpoint = True``: the DaViT tower's own gradient-checkpointing switch,
-        which transformers' generic ``gradient_checkpointing_enable`` does not reach.
-
-    Dropped: the ``device_map == 'auto'`` override (dev does not use HF device_map; twinkle owns
-    placement, per PATCH_INVENTORY.md).
+    Required fixups: ``ignore_check_imports`` around the load (the checkpoint declares imports,
+    flash-attn among them, that the dependency check would otherwise refuse);
+    ``config.vision_config.model_type='davit'`` (the shipped config leaves it unset, breaking
+    merge-lora re-instantiation); and ``vision_tower.enable_checkpoint=True`` (the DaViT tower's own
+    gradient-checkpointing switch, which the generic ``gradient_checkpointing_enable`` does not reach).
     """
 
     model_type = "florence"
@@ -164,7 +138,7 @@ class FlorenceLoader(ModelLoader):
 
     @property
     def model_arch(self) -> ModelArch:
-        # legacy `ModelArch.florence`: no aligner partition declared.
+        # No aligner partition declared.
         return ModelArch(language_model=["language_model"], vision_tower=["vision_tower"])
 
     def process_config(self, config):
@@ -183,22 +157,13 @@ class FlorenceLoader(ModelLoader):
 
 @register_model
 class MolmoELoader(MolmoLoader):
-    """MolmoE-1B: the MoE sibling of Molmo, whose remote-code class name is ``OLMoForCausalLM`` (not
-    ``MolmoForCausalLM``), so it owns that architecture name for reverse-lookup. Shares the ``molmo``
-    template and module layout.
+    """MolmoE-1B: the MoE sibling of Molmo; its remote-code class is ``OLMoForCausalLM``, so it owns
+    that architecture name for reverse-lookup. Shares the ``molmo`` template and module layout.
 
-    Two legacy behaviours are real and kept:
-      * **fp32 weights.** Legacy declared ``torch_dtype=torch.float32`` on the ModelMeta: this
-        checkpoint is numerically unstable in bf16/fp16. dev has no family-level default-dtype
-        declaration, so it is injected as a ``setdefault`` in ``build_model`` -- an explicit user
-        ``--torch_dtype`` still wins.
-      * **``config.to_dict`` repair.** ``vision_backbone`` is a plain object on the config rather than
-        a nested ``PretrainedConfig``, so stock ``to_dict()`` silently omits it and any
-        save/serialize round-trip loses the vision settings. The wrapper folds it back in (and drops
-        the two bookkeeping keys it would otherwise leak).
-
-    Dropped: ``patch_output_clone`` on the token embedding (obsolete per PATCH_INVENTORY -- a
-    reentrant-gradient-checkpointing workaround).
+    Two required fixups: fp32 weights (the checkpoint is numerically unstable in bf16/fp16; injected
+    via ``setdefault`` so an explicit ``--torch_dtype`` wins), and a ``config.to_dict`` repair --
+    ``vision_backbone`` is a plain object rather than a nested config, so stock ``to_dict()`` omits
+    it and save/serialize round-trips lose the vision settings.
     """
 
     model_type = "molmoe"
@@ -236,8 +201,7 @@ class MolmoELoader(MolmoLoader):
 
 @register_model
 class DotsOCRLoader(ModelLoader):
-    """dots.ocr: remote-code ``DotsOCRForCausalLM``. Legacy only set the vision ``_no_split_modules``
-    (device_map, obsolete), dropped."""
+    """dots.ocr: remote-code ``DotsOCRForCausalLM``."""
 
     model_type = "dots_ocr"
     model_cls = "transformers:AutoModelForCausalLM"
@@ -257,16 +221,11 @@ class DotsOCRLoader(ModelLoader):
 @register_model
 class MegrezOmniLoader(ModelLoader):
     """Megrez-3B-Omni: remote-code ``MegrezO``, a thin wrapper whose real language model hangs off
-    ``model.llm`` -- so ``process_model`` proxies the wrapper's forward/generate/get_input_embeddings
-    to it via ``delegate_to_submodel`` (legacy ``use_submodel_func(model, 'llm')``; the device_map
-    ``_no_split_modules`` and ``patch_output_clone`` around it are obsolete per PATCH_INVENTORY and
-    dropped).
+    ``model.llm``; ``process_model`` proxies forward/generate/get_input_embeddings there.
 
-    Processor-from-model coupling: Megrez builds its processor *from the loaded model*
-    (``model._get_or_init_processor()``), the reverse of dev's usual config->processor->model order.
-    ``build_processor`` expresses this by instantiating the model to obtain its processor. (The dev
-    loader hooks are registry-only today; if the orchestrator later hands the built model to a
-    processor hook, this can drop the extra instantiation.)
+    Megrez builds its processor *from the loaded model* (``model._get_or_init_processor()``), the
+    reverse of the usual config->processor->model order, so ``build_processor`` instantiates the
+    model to obtain its processor.
     """
 
     model_type = "megrez_omni"
@@ -296,13 +255,12 @@ class MegrezOmniLoader(ModelLoader):
 
 @register_model
 class JinaRerankerM0Loader(ModelLoader):
-    """jina-reranker-m0: a multimodal reranker. Remote-code, loaded via ``AutoModel`` +
-    ``trust_remote_code`` so the checkpoint's own head is used. ``task_type='reranker'``.
+    """jina-reranker-m0: a multimodal reranker; remote-code, loaded via ``AutoModel`` +
+    trust_remote_code so the checkpoint's own head is used.
 
-    ``process_model`` wraps ``forward`` to emit a ``SequenceClassifierOutputWithPast`` whose
-    ``logits`` are the model's scalar score minus a fixed ``logit_bias`` (legacy value 2.65), and
-    installs the ``padding_free_fn`` the packed path calls to score the last non-pad token. This is a
-    genuine model-method tweak (binding methods onto the instance), hence a ``process_model`` job.
+    ``process_model`` wraps ``forward`` to emit a ``SequenceClassifierOutputWithPast`` whose logits
+    are the scalar score minus a fixed ``logit_bias`` (2.65), and installs the ``padding_free_fn``
+    the packed path calls to score the last non-pad token.
     """
 
     model_type = "jina_reranker_m0"

@@ -1,9 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# GRPO with the whole training process written out: rollout -> reference logps -> advantage ->
-# forward_backward + clip_grad_and_step -> weight publication, with the recipe's step metrics and
-# checkpointing attached.
-# Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/grpo/grpo.py
-# Remote server: mode='remote' + server_base_url (+ server_api_key), and sampler_mode='disaggregated'.
+
 import math
 
 from twinkle.advantage import GRPOAdvantage
@@ -45,16 +41,10 @@ from swift.dev.utils.scoring import copy_inputs
 OUTPUT_DIR = 'output/grpo'
 
 
-# CUSTOM LOSS (optional): subclass a registered twinkle loss and register the class by NAME so every
-# transport (Ray worker, remote server) resolves the same class; `model.set_loss` below selects it.
-# @register_loss('my_grpo')
-# class MyGRPOLoss(GRPOLoss):
-#     ...  # override the aggregation / clipping; constructor kwargs arrive via set_loss
+# CUSTOM LOSS (optional): register a twinkle loss subclass by NAME (@register_loss('my_grpo')) so
+# every transport resolves the same class; `model.set_loss` below selects it.
 
-# CUSTOM ADVANTAGE (optional): estimators are plain subclasses; `_per_sequence` is the group baseline.
-# class MyAdvantage(GRPOAdvantage):
-#     def _per_sequence(self, rewards, num_generations=1, scale='group', **kwargs):
-#         ...
+# CUSTOM ADVANTAGE (optional): subclass GRPOAdvantage; `_per_sequence` is the group baseline.
 
 
 def build_configs() -> RecipeConfigs:
@@ -72,8 +62,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True,
         ),
-        # THE ONLY SWITCH between execution modes: 'ray' (this machine: trainer and sampler are Ray
-        # actors) or 'remote' (a twinkle-server holds both; add server_base_url / server_api_key).
+        # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
         distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
@@ -215,9 +204,8 @@ def main() -> None:
                 if state.reached_max() or state.should_stop():
                     break
         finally:
-            # TEARDOWN in fixed order: close the driver and return the lent devices first (a cleanup
-            # error must not mask a training exception), then close the tracker, save the final
-            # checkpoint and release every actor the cluster owns.
+            # TEARDOWN order: close the driver and return lent devices first so a cleanup error
+            # cannot mask a training exception; then tracker, final checkpoint, actor release.
             state.stream_stats = close_driver_preserving_error(driver)
             reclaim()
         state.handler.on_train_end()

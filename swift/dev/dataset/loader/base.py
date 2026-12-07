@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Which dataset a name refers to, and how to turn it into rows.
 from __future__ import annotations
 
 import importlib
@@ -44,9 +43,8 @@ _ID_MAPPING: Dict[Tuple[str, str], str] = {}
 class SubsetMeta:
     """One selectable subset of a dataset, and what makes it differ from its siblings.
 
-    Sibling subsets routinely need *different* preprocessing (legacy's `stsb` maps four subsets to
-    four label sets), so `preprocessor` and `split` are overridable per subset; both default to
-    ``None`` meaning "inherit from the owning loader" -- see ``resolve``.
+    ``preprocessor`` and ``split`` are overridable per subset; ``None`` means inherit from the
+    owning loader (see ``resolve``).
     """
 
     subset: str = 'default'
@@ -54,8 +52,7 @@ class SubsetMeta:
     name: Optional[str] = None
     # Splits to load; None inherits the loader's.
     split: Optional[List[str]] = None
-    # Row preprocessor; None inherits. Sibling subsets are often dumps of different sources that
-    # spell the same field differently (legacy `medical_zh`: `instruction` in zh, `input` in en).
+    # Row preprocessor; None inherits. Sibling subsets may spell the same field differently.
     preprocessor: Optional[Any] = None
     # Column renames; None inherits.
     columns: Optional[Dict[str, str]] = None
@@ -87,9 +84,7 @@ class DatasetInfo:
     """What one concrete load request resolved to -- the dataset-side ``ModelInfo``.
 
     Describes *what is being loaded*, not *how*: loading mechanics (``num_proc``,
-    ``load_from_cache_file``, ``streaming``, ``strict``) stay keyword arguments threaded through the
-    load call. Merges what legacy split between ``DatasetSyntax`` (the command-line parse) and loose
-    arguments; the parse itself lives in ``parse_dataset_syntax``.
+    ``load_from_cache_file``, ``streaming``, ``strict``) stay keyword arguments on the load call.
     """
 
     dataset: str = ''
@@ -109,9 +104,7 @@ class DatasetInfo:
 def register_dataset(loader_cls: Type['DatasetLoader'] = None, *, exist_ok: bool = False):
     """Register a dataset family, keyed by its ``dataset_type``. Usable bare or with keywords.
 
-    Everything is read off the class, so a dataset is declared in one place. Legacy instead paired
-    a ``DatasetMeta`` literal with a separately-defined preprocessor and keyed the registry on the
-    tuple ``(ms_dataset_id, hf_dataset_id, dataset_path)`` -- a key no lookup could use directly.
+    Everything is read off the class, so a dataset is declared in one place.
     """
 
     def _register(cls: Type['DatasetLoader']) -> Type['DatasetLoader']:
@@ -133,10 +126,8 @@ def register_dataset_info(dataset_info: Union[str, List[Dict[str, Any]], None] =
                           exist_ok: bool = False) -> List[Type['DatasetLoader']]:
     """Register datasets declared as data rather than as code, synthesising a loader class per entry.
 
-    Most datasets differ only in *what* they are (ids, subsets, splits, which raw column means
-    ``query``), so they live in ``dataset_info.json`` -- or a user's ``--custom_dataset_info`` file
-    of the same shape. Each entry becomes a real ``DatasetLoader`` subclass, so a JSON-declared
-    dataset and a hand-written one are indistinguishable downstream.
+    Entries live in ``dataset_info.json`` (or a user's ``--custom_dataset_info`` file of the same
+    shape); each becomes a real ``DatasetLoader`` subclass, indistinguishable from a hand-written one.
     """
     # Keys (all optional except one id): the dataset ids/path, dataset_type, subsets (names or
     # objects with subset/split/columns), split, columns, tags, help, huge_dataset.
@@ -163,9 +154,8 @@ def register_dataset_info(dataset_info: Union[str, List[Dict[str, Any]], None] =
 def get_dataset_loader(dataset_type: Optional[str]) -> Type['DatasetLoader']:
     """The loader for a family, or the plain ``DatasetLoader`` when nothing matched.
 
-    Unlike the model registry, a miss is normal and must not raise: any hub id and any local jsonl
-    is a legitimate dataset. Registration only adds knowledge (which subsets exist, which
-    preprocessor untangles this dataset's fields); its absence degrades to "infer everything".
+    A miss is normal and must not raise: any hub id and any local jsonl is a legitimate dataset;
+    registration only adds knowledge, its absence degrades to "infer everything".
     """
     if not dataset_type:
         return DatasetLoader
@@ -175,10 +165,9 @@ def get_dataset_loader(dataset_type: Optional[str]) -> Type['DatasetLoader']:
 def match_dataset_type(dataset: str, *, use_hf: bool = False) -> Optional[str]:
     """Match what the user typed against registered datasets; ``None`` when nothing does.
 
-    Two passes: an exact ``(hub, id)`` match first, so the same name may mean different things on
-    ModelScope and HuggingFace; then a basename match, so a local directory holding a downloaded
-    snapshot resolves to the family it came from. The basename pass is deliberately second and
-    looser -- two hubs can host different datasets whose ids end in the same word.
+    Two passes: an exact ``(hub, id)`` match first (the same name may mean different things on the
+    two hubs), then a looser basename match so a downloaded snapshot directory resolves to its
+    family.
     """
     if dataset in DATASET_MAPPING:
         return dataset
@@ -207,9 +196,8 @@ def match_dataset_type(dataset: str, *, use_hf: bool = False) -> Optional[str]:
 class DatasetLoader:
     """The plain ``datasets.load_dataset`` path, driven by declarations.
 
-    The happy path lives here so a family declares only what differs: an unregistered dataset is
-    loaded by this class as-is, and a registered one usually adds no more than ids and a
-    preprocessor. Not abstract -- this class is itself the fallback (see ``get_dataset_loader``).
+    Not abstract -- this class is itself the fallback for unregistered datasets (see
+    ``get_dataset_loader``); a registered family usually adds only ids and a preprocessor.
     """
     # -- registration ---------------------------------------------------------------------------
     dataset_type: Optional[str] = None
@@ -258,8 +246,8 @@ class DatasetLoader:
                   exist_ok: bool = False) -> Type['DatasetLoader']:
         """Build and register a loader subclass from one ``dataset_info`` entry.
 
-        Called per entry by ``register_dataset_info``. Subclassing ``cls`` rather than
-        ``DatasetLoader`` means a family can expose its own JSON-declarable variant.
+        Subclassing ``cls`` rather than ``DatasetLoader`` lets a family expose its own
+        JSON-declarable variant.
         """
         entry = dict(entry)
         ms_id = entry.pop('ms_dataset_id', None)
@@ -271,8 +259,8 @@ class DatasetLoader:
             dataset_path = os.path.abspath(os.path.expanduser(dataset_path))
         assert ms_id or hf_id or dataset_path, f'A dataset_info entry needs an id or a path: {entry}'
 
-        # The trailing id component is the name worth typing (legacy's basename fallback resolved
-        # here too) -- the natural registry key; an entry may pin one when hubs host same names.
+        # The trailing id component is the natural registry key; an entry may pin one when hubs
+        # host same names.
         dataset_type = entry.pop('dataset_type', None) or cls.dataset_name(ms_id or hf_id or dataset_path)
 
         attrs: Dict[str, Any] = {'dataset_type': dataset_type}
@@ -316,12 +304,9 @@ class DatasetLoader:
         """The subsets to load, with inherited fields filled in.
 
         An empty ``names`` selects every non-weak subset; ``['all']`` spells the same request.
-        Naming a weak subset directly still loads it -- weakness only governs bulk selection.
-
-        Siblings that read the SAME hub subset are views (a grpo / classification / regression
-        variant, another split) declared so a run can name the task. The default takes the first
-        view of each subset -- the primary one -- instead of concatenating every variant of the
-        same rows; the others are named explicitly.
+        Naming a weak subset directly still loads it. Siblings reading the SAME hub subset are
+        views (task variants, another split): the default takes the first view of each subset
+        instead of concatenating every variant of the same rows.
         """
         declared = [SubsetMeta(subset=s) if isinstance(s, str) else s for s in cls.subsets]
         if not names or list(names) == ['all']:
@@ -352,9 +337,8 @@ class DatasetLoader:
     def build_preprocessor(self, subset: SubsetMeta) -> Any:
         """Instantiate the row preprocessor for ``subset``.
 
-        Resolves a class or a ``'module:ClassName'`` string to an instance; an instance passes
-        through. One needing constructor arguments beyond ``columns`` overrides this -- those
-        arguments are code. Declaration and caller renames merge, caller winning.
+        Resolves a class or a ``'module:ClassName'`` string; an instance passes through. One needing
+        constructor arguments beyond ``columns`` overrides this. Caller renames win over declaration.
         """
         columns = {**(subset.columns or {}), **(self._kwargs.get('columns') or {})}
         preprocessor = subset.preprocessor
@@ -388,10 +372,8 @@ class DatasetLoader:
     def build_dataset(self, subset: SubsetMeta, split: str, **kwargs) -> DATASET_TYPE:
         """Fetch one (subset, split) as rows, before any preprocessing.
 
-        Dispatches on ``DatasetInfo.source``. A local path is routed by the unified storage layer
-        (``detect_storage_format``: a file by extension, a ``save_to_disk`` dir as arrow, the lake
-        formats ``datasets`` cannot route alone); an ordinary snapshot dir falls through to the hub
-        folder scanner, as does any hub id. A family reaching past this overrides the hook.
+        Dispatches on ``DatasetInfo.source``: local paths route through the unified storage layer,
+        an ordinary snapshot dir or hub id through the hub folder scanner. Override to reach past this.
         """
         info = self._dataset_info
         # The fetch is serialised across ranks, sticky because the key names the *result* and
@@ -413,13 +395,12 @@ class DatasetLoader:
     def serialised(key: str, sticky: bool = False):
         """Let one rank do the work on ``key`` first, then the rest -- every rank runs the body.
 
-        Wraps ``twinkle.utils.processing_lock`` (global master, node masters, then everyone; a
-        file lock when there is no store). Deliberately not a ``dist.barrier()`` round: that puts
-        a dataset pass under the collective watchdog timeout, and leaves waiters hanging if the
-        writing rank dies.
-        """  # sticky: the key names a *result*, so a late rank proceeds instead of waiting for a
-        # fresh flag; use it for idempotent content-addressed work (a download), not work repeating
-        # under the same key.
+        Wraps ``twinkle.utils.processing_lock`` (global master, node masters, then everyone; a file
+        lock when there is no store). Not a ``dist.barrier()`` round: that puts a dataset pass under
+        the collective watchdog timeout and leaves waiters hanging if the writing rank dies.
+        """
+        # sticky: the key names a *result*, so a late rank proceeds; use for idempotent
+        # content-addressed work (a download), not work repeating under the same key.
 
         from twinkle.utils import processing_lock
         return processing_lock(key, sticky=sticky)
@@ -428,10 +409,8 @@ class DatasetLoader:
     def load_from_hub(dataset_id: str, subset: str, split: str, *, use_hf: bool, **kwargs) -> DATASET_TYPE:
         """Load from whichever hub ``use_hf`` selects, through dev's hub layer.
 
-        Not a bare ``datasets.load_dataset``: that reaches HuggingFace only, while a ModelScope id
-        must go through ``MsDataset`` -- where login, the differing revision names (``master`` vs
-        ``main``) and ``trust_remote_code`` are handled. ``swift.dev.utils.get_hub`` owns those
-        differences, so this only unwraps the result.
+        Not a bare ``datasets.load_dataset``: a ModelScope id must go through ``MsDataset`` (login,
+        revision names, ``trust_remote_code``); ``swift.dev.utils.get_hub`` owns those differences.
         """
         from swift.dev.utils import get_hub
         hub = get_hub(use_hf)
@@ -460,19 +439,16 @@ class DatasetLoader:
     def load(self) -> Optional[DATASET_TYPE]:
         """Load every requested (subset, split), preprocess each, and concatenate the lot.
 
-        The per-family entry the top-level ``load_dataset`` calls once per dataset string. Loading
-        concerns (``num_proc``, ``strict`` ...) travel in ``self._kwargs``, set at construction, so
-        this signature stays empty and every hook reads them from there.
+        Loading concerns (``num_proc``, ``strict`` ...) travel in ``self._kwargs``, set at
+        construction, so every hook reads them from there.
         """
         info = self._dataset_info
         kwargs = self._kwargs
         # A token is only sent when there is one: passing `token=None` explicitly would override
         # credentials the hub client has already cached for the user.
         hub_kwargs = {'token': kwargs['hub_token']} if kwargs.get('hub_token') else {}
-        # trust_remote_code is NOT forwarded: HF's datasets library removed the argument (a
-        # script-based repo now fails on its own), and ModelScope's loader gates itself on its own
-        # version check inside the hub class. The config field's real consumer is the model /
-        # processor load path (transformers Auto*), which DatasetConfig already feeds.
+        # trust_remote_code is NOT forwarded: HF datasets removed the argument and ModelScope's
+        # loader gates itself; the field's real consumer is the model/processor load path.
         parts: List[DATASET_TYPE] = []
         for subset in self.resolve_subsets(info.subsets):
             preprocessor = self.build_preprocessor(subset)
@@ -508,10 +484,9 @@ class DatasetLoader:
                      seed: Optional[int] = 42) -> Tuple[Optional[DATASET_TYPE], Optional[DATASET_TYPE]]:
         """Apply the ``#N`` row budget, then carve off a validation split. Returns ``(train, val)``.
 
-        Sampling comes before the split so the ratio applies to the sampled size, matching legacy
-        and the intent of ``dataset#1000``. ``shuffle`` decides both which rows a ``#N`` budget
-        keeps and whether validation rows are drawn across the dataset or taken as the contiguous
-        tail; off by default, so ``dataset#500`` means the first 500 rows, reproducibly.
+        Sampling comes before the split so the ratio applies to the sampled size. ``shuffle``
+        decides which rows a ``#N`` budget keeps and whether validation rows are drawn across the
+        dataset or taken as the contiguous tail; off by default (``dataset#500`` = first 500 rows).
         """
         if dataset is None:
             return None, None
@@ -560,9 +535,8 @@ class DatasetLoader:
     def concat_datasets(datasets: List[DATASET_TYPE]) -> Optional[DATASET_TYPE]:
         """Concatenate, short-circuiting the 0- and 1-element cases.
 
-        The single-dataset short-circuit is not just an optimisation: ``concatenate_datasets`` on
-        one element still rebuilds the Arrow table, dropping the cheap zero-copy path that the
-        overwhelmingly common single-dataset load takes.
+        ``concatenate_datasets`` on one element still rebuilds the Arrow table, dropping the cheap
+        zero-copy path of the common single-dataset load.
         """
         if not datasets:
             return None
@@ -586,7 +560,6 @@ class DatasetLoader:
                        seed: Optional[int] = None) -> DATASET_TYPE:
         """Take ``sample_count`` rows, oversampling with whole repeats when it exceeds the length.
 
-        A larger-than-length request is not an error: the surplus is full copies plus a remainder.
         ``shuffle`` governs only the remainder -- off, the first rows (reproducible without a seed);
         on, a random draw. The whole-copy part is never shuffled: it holds every row regardless.
         """
@@ -621,10 +594,8 @@ class DatasetLoader:
                              shuffle: bool = False) -> Tuple[List[DATASET_TYPE], List[DATASET_TYPE]]:
         """Load pre-encoded splits written by ``swift export --to_cached_dataset`` from disk.
 
-        The per-path mechanics (backend detection, the ``#N`` budget, the 3.x `length`->`lengths`
-        rename, the delete filter) live in ``load_dataset_store``; this loops it over the train
-        and val path lists, returning lists (possibly empty) that the per-split builder merges with
-        the freshly-encoded split, so a cache-only run still produces a loader.
+        Per-path mechanics live in ``load_dataset_store``; this loops it over the train and val
+        path lists, returning lists the per-split builder merges with the freshly-encoded split.
         """
         from ..storage import load_dataset_store
         train_datasets: List[DATASET_TYPE] = []
@@ -645,9 +616,8 @@ class DatasetLoader:
         """Pull the one-string dataset syntax apart into the plain loader fields.
 
         ``hf://org/name:sub1/sub2#500`` selects hub ``hf``, id ``org/name``, subsets ``sub1``/``sub2``,
-        a 500-row budget. Returns ``(dataset, subsets, sample_count, use_hf)`` (``None``/empty when
-        the string pins/names none). An existing path returns untouched -- its drive letter or file
-        name can contain the split characters -- re-checked after the budget comes off.
+        a 500-row budget. Returns ``(dataset, subsets, sample_count, use_hf)``. An existing path
+        returns untouched -- its name can contain the split characters.
         """
         if os.path.exists(entry):
             return entry, [], None, None
@@ -695,10 +665,8 @@ class DatasetLoader:
                         split_dataset_ratio: float) -> Tuple[Optional[DATASET_TYPE], Optional[DATASET_TYPE]]:
         """``(train, val)`` for a stream, where a split can only be taken off the front.
 
-        A stream has no length, so a *fraction* only means something once a row budget bounds it:
-        given ``#N``, the first ``N * ratio`` rows become validation and the remainder training.
-        Without a budget only the degenerate ratios have an answer -- 0, no validation set, and 1,
-        the whole stream is one.
+        A *fraction* only means something once a row budget bounds it: given ``#N``, the first
+        ``N * ratio`` rows become validation. Without a budget only ratios 0 and 1 have an answer.
         """
         if sample_count is None:
             if split_dataset_ratio <= 0:
@@ -717,10 +685,8 @@ class DatasetLoader:
     def use_swift_cache_for_temp_files(cls) -> None:
         """Point ``datasets``' temporary Arrow files at swift's cache directory.
 
-        An in-memory dataset (a fresh ``map`` result, a synthesised split) writes its Arrow file to
-        a temp directory defaulting to ``/tmp`` -- routinely a small tmpfs in a container, where a
-        real dataset fills it and the run dies far from the cause. Legacy did the same as an import
-        side effect; here the caller about to create those files asks for it.
+        An in-memory dataset writes its Arrow file to a temp directory defaulting to ``/tmp`` --
+        routinely a small tmpfs in a container, where a real dataset fills it and the run dies.
         """
         import tempfile
 
@@ -774,10 +740,9 @@ def load_dataset(
 ) -> Tuple[Optional[DATASET_TYPE], Optional[DATASET_TYPE]]:
     """Load and preprocess one or more datasets into standard ``(train, val)`` splits.
 
-    A name matched against the registry picks a ``DatasetLoader``; an unmatched name is normal
-    (a bare hub id, a local file) and loads through the base loader. Train parts concatenate by
-    default (likewise val); ``interleave_prob`` samples between them instead, ``shuffle`` applies
-    last (a buffer window when streaming), and ``hf://org/name:sub#500`` wins per dataset.
+    A registry match picks a ``DatasetLoader``; an unmatched name loads through the base loader.
+    Train parts concatenate by default (likewise val); ``interleave_prob`` samples between them,
+    ``shuffle`` applies last, and ``hf://org/name:sub#500`` wins per dataset.
     """
     if isinstance(datasets, str):
         datasets = [datasets]

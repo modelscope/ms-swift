@@ -1,11 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Frontend preset contracts through the REAL presets.ts.
-
-The scaffolds are transpiled by esbuild and dumped by ``_presets_dump.mjs`` (replicating the
-editor's serializeGraph) as v4 declarations -- every scaffold twice, once per training type --
-carried through the product's own one-shot upgrade service, then fed to the REAL python graph
-validator: the same wire the vite server sends. The dump is skipped (not failed) where the webui
-toolchain is absent."""
+"""Frontend preset contracts through the REAL presets.ts: scaffolds are dumped as v4 declarations,
+carried through the product's upgrade service, then fed to the real python graph validator."""
 import json
 import subprocess
 from pathlib import Path
@@ -61,13 +56,8 @@ def geometry(dump):
 
 @pytest.fixture(scope='module')
 def built(declarations):
-    """The presets as graphs of the current registry version, via the product's upgrade service.
-
-    The dump replicates an editor that serializes v4, while ``Graph.from_declaration`` only runs
-    the current version, so every preset takes the same explicit migration a real saved canvas
-    takes (``POST /api/workflow/upgrade``). A preset whose migration still has open choices, or
-    whose upgraded candidate fails validation, is a broken preset: fail here rather than skip it.
-    """
+    """The presets as graphs of the current registry version via the upgrade service; a preset
+    with open migration choices or a failing candidate is broken -- fail here, not skip."""
     graphs = {}
     for declaration in declarations:
         result = upgrade.run({'graph': declaration})
@@ -80,11 +70,8 @@ def built(declarations):
 
 
 def test_a_v4_declaration_is_refused_until_it_is_explicitly_upgraded(declarations):
-    """Control for the fixture above: the version guard is what makes the upgrade mandatory.
-
-    Without it the fixture could pass by handing a stale declaration straight to the validator,
-    and a canvas saved by an older editor would be run as if it meant the current thing.
-    """
+    """The version guard makes the upgrade mandatory: a stale v4 declaration is refused by the
+    validator instead of being run as if it meant the current thing."""
     with pytest.raises(GraphValidationError, match='version'):
         Graph.from_declaration(declarations[0])
 
@@ -200,9 +187,8 @@ class TestPresetContracts:
 
     @pytest.mark.parametrize('key', SCAFFOLDS)
     def test_lora_and_full_differ_exactly_where_the_recipes_do(self, built, key):
-        # LoRA: the reference forward IS the policy with its adapter disabled, no frozen copy,
-        # the artifact goes through merge. Full: an independent frozen reference, nothing to
-        # merge, the checkpoint export is the artifact.
+        # LoRA: the reference forward IS the policy (adapter disabled), artifact goes through merge.
+        # Full: an independent frozen reference, nothing to merge; the checkpoint export is the artifact.
         lora, full = built[key], built[key + '_full']
 
         def graph_model(graph, forward_id):
@@ -279,12 +265,8 @@ class TestPresetContracts:
 
 
 def _card_height(type_key):
-    """The canvas's own nominal card height (NodeCanvas.nominalHeight): header + port rows +
-    param rows, counted over the registry's full parameter list (the card shows every param).
-
-    An ESTIMATE (the canvas measures the real DOM); the preset layout uses the same formula
-    for column spacing and frame rectangles, so two cards it calls disjoint are disjoint.
-    """
+    """The canvas's nominal card height (header + port rows + param rows over the full parameter
+    list); an estimate -- the preset layout uses the same formula for column spacing and frames."""
     descriptor = REGISTRY[type_key]
     return 72 + max(len(descriptor.ports_in), len(descriptor.ports_out)) * 20 + len(descriptor.params) * 19
 
@@ -329,9 +311,8 @@ class TestPresetLayout:
 
     @pytest.mark.parametrize('key', SCAFFOLDS)
     def test_non_members_sit_left_above_or_after_the_loop(self, geometry, declarations, key):
-        # Reading order: dataset / model / sampler / environment columns on the left of the
-        # loop; loss / scorer directly above the column that consumes them (outside the frame);
-        # checkpoint / merge / infer / calibration after the last loop column. Nothing below.
+        # Reading order: dataset/model/sampler/env columns left of the loop; loss/scorer above their
+        # column; checkpoint/merge/infer/calibration after the last loop column. Nothing below.
         declaration = next(d for d in declarations if d['workflow_id'] == key)
         cards, (frame, ) = self._rects(key, geometry, declaration)
         types = {n['id']: n['type'] for n in declaration['nodes']}

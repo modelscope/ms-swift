@@ -1,28 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Skip accelerate's offload hooks so `device_map` keeps real tensors instead of meta stubs.
 
-When a `device_map` sends part of a model to ``cpu``/``disk``, ``accelerate.dispatch_model`` ends by
-calling ``attach_align_device_hook_on_blocks``, which hangs an ``AlignDevicesHook`` on each block.
-Those hooks make offloading work *at forward time*: the real weights live in a ``weights_map`` and
-are fetched onto the execution device right before a block runs, then dropped afterwards. The
-parameters left on the module are meta stubs -- accelerate says as much, warning "Some parameters are
-on the meta device because they were offloaded".
-
-That is exactly wrong for code that reads weights without ever running the model, e.g. converting a
-checkpoint to another format: it walks ``named_parameters()`` and would copy empty meta tensors. This
-patch replaces the function with a no-op (the original mutates the module in place and returns
-``None``, so a bare ``return`` is equivalent), leaving the parameters as real tensors on whichever
-device the map assigned.
-
-Scope: apply this only around loading a model you will *not* run a forward pass on. Keep the hooks
-whenever the model is actually executed -- with them gone, an offloaded model's forward would read
-meta tensors. ``dispatch_model`` resolves the name through the ``big_modeling`` module namespace, so
-rebinding that attribute is enough; a caller importing it straight from ``accelerate.hooks`` is not
-affected.
-
-Usage:
-    with apply_context(None, AccelerateSkipOffloadHookPatch()):
-        model = AutoModelForCausalLM.from_pretrained(model_id, device_map=device_map)
+Apply ONLY around loading a model you will not run a forward pass on: with the hooks gone an
+offloaded model's forward would read meta tensors. Rebinding the ``big_modeling`` attribute does
+not affect callers importing the function from ``accelerate.hooks`` directly.
 """
 from twinkle.patch import Patch
 

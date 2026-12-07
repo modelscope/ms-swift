@@ -17,18 +17,13 @@ def build_reward_model(spec: 'RewardSpec', *, model_config: 'ModelConfig',
                        engine_args: Optional[dict] = None, remote_group: Optional[str] = None,
                        worker_group: Optional[str] = None, judge_template: Optional[str] = None,
                        quantize_config: Optional['QuantizeConfig'] = None, instance_id: str = '') -> Any:
-    """One resolved reward spec -> ONE scorer worker (``worker(trajectories) -> scores``), whatever its kind.
+    """One resolved reward spec -> ONE scorer worker (``worker(trajectories) -> scores``).
 
-    ``scalar`` builds the frozen seq-cls model on ``remote_group`` and wraps it in a ``FunctionWorker``;
-    the judge kinds become a ``GenerativeWorker`` over the sampler (``generative_reuse``) or over a
-    judge engine of their own on ``remote_group`` (``generative_independent``), whose engine starts
-    from the same SHAPED engine args the sampler got (rollout-derived knobs + the caller's overrides);
-    ``api`` is a ``FunctionWorker`` around :class:`ApiJudgeReward`. The worker itself is placed on
-    ``worker_group`` (a CPU group: it only calls the handles it holds). Rule scorers are NOT built
-    here -- :func:`swift.dev.recipe.utils.resolve_reward_scorers` wraps them directly.
-
-    ``instance_id`` distinguishes this worker from the other specs' workers: ray derives an actor
-    name from the construction call site, which is the same line for every spec built in a loop.
+    ``scalar`` builds the frozen seq-cls model wrapped in a ``FunctionWorker``; judge kinds become
+    a ``GenerativeWorker`` over the sampler (``generative_reuse``) or their own judge engine
+    (``generative_independent``); ``api`` wraps :class:`ApiJudgeReward`. The worker sits on
+    ``worker_group`` (a CPU group). Rule scorers are wrapped by ``resolve_reward_scorers``, not
+    here. ``instance_id`` distinguishes workers built from the same call site in a loop.
     """
     from twinkle.reward import FunctionWorker
 
@@ -87,9 +82,8 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     from swift.dev.config import DistributedConfig
     from swift.dev.model.loader import resolve_model_info
 
-    # Re-resolve with the spec's OWN task_type/num_labels: a plain checkpoint reused as a scalar RM was
-    # forced to seq_cls at resolve time (RewardSpec.task_type/num_labels), and re-inferring from the
-    # checkpoint metadata alone would rebuild it as causal_lm -- no classification head, no scalar score.
+    # Re-resolve with the spec's OWN task_type/num_labels: re-inferring from checkpoint metadata
+    # would rebuild a plain checkpoint reused as a scalar RM as causal_lm -- no head, no score.
     model_info = resolve_model_info(
         spec.model_id, model_type=spec.model_type, revision=spec.revision,
         task_type=spec.task_type, num_labels=spec.num_labels)
@@ -98,6 +92,9 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     reward_model_config.model_revision = spec.revision
     reward_model_config.task_type = model_info.task_type
     reward_model_config.num_labels = model_info.num_labels
+    # The policy's attn_impl is a TRAINING choice; a forward-only reward family may not support it
+    # at all, so clear it and let transformers resolve this class's own safe default at load.
+    reward_model_config.attn_impl = None
 
     _, processor = load_model_processor(reward_model_config)
     reward_template_config = copy.copy(template_config)
@@ -138,6 +135,9 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
         return reward_model, reward_template
     if spec.parallel_spec:
         dist = frozen_auxiliary_distributed_config(dist, device_mesh.world_size, parallel_spec=spec.parallel_spec)
+    # device_map loads directly onto the worker GPU(s): remote-code reward checkpoints precompute
+    # a rotary cache at __init__ that a CPU-then-move load leaves inconsistent (NaN forwards).
+    reward_model_config.model_kwargs = {**(reward_model_config.model_kwargs or {}), 'device_map': 'auto'}
     # One path for every mode: an attached-head checkpoint (remote-trained seq_cls/reranker RM)
     # gets its head through configure_frozen_adapter's adapter channel, whatever dist.mode is.
     reward_model = build_model(reward_model_config, dist, device_mesh=device_mesh, remote_group=remote_group)

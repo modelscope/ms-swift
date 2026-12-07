@@ -1,19 +1,12 @@
-"""S18d/f — template registry + agent-template map structural contracts (L1).
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-``register_template`` singleton semantics (dup raises, exist_ok re-declares), the agent-template
-map's full reachability (32 entries), and the agent protocol's structural pieces (Function
-JSON-serializes its arguments; ToolDesc carries the model/human names separately).
-
-Maps to ut_plan S18-18/33/35.
-"""
 import pytest
 
 
 class TestRegisterTemplate:
 
     def test_duplicate_registration_rejected(self):
-        """S18-18: registering an existing template_type twice raises -- a silent overwrite could
-        shadow a built-in with a half-configured meta."""
+        """Registering an existing template_type twice raises; a silent overwrite could shadow a built-in."""
         from swift.dev.template.register import TEMPLATE_MAPPING, _ensure_registered, register_template
 
         _ensure_registered()
@@ -33,15 +26,15 @@ class TestRegisterTemplate:
 
 
 class TestAgentTemplateMap:
-    """S18-33: every agent template family is reachable by name from one map."""
+    """Every agent template family is reachable by name from one map."""
 
     EXPECTED = {
         'chatglm4', 'deepseek_v3_1', 'deepseek_v4', 'gemma4', 'glm4', 'glm4_5', 'glm4_7', 'glm5_1',
-        'glm_ocr', 'hermes', 'hunyuan_hermes', 'hy_v3', 'hy_v3_preview', 'kimi_k25', 'kimi_k3', 'llama3',
+        'glm_ocr', 'hermes', 'hunyuan_hermes', 'hy_v3', 'hy_v3_preview', 'inkling2_loop', 'kimi_k25', 'kimi_k3', 'llama3',
         'llama4', 'lfm3', 'ling3', 'minicpm5', 'minimax_m2', 'minimax_m3', 'mistral', 'nemotron3_5', 'qwen3',
-        'qwen3_5', 'qwen3_coder',
+        'qwen3_5', 'qwen3_coder', 'qwen4_moe',
         'qwen_en', 'qwen_en_parallel', 'qwen_zh', 'qwen_zh_parallel', 'react_en', 'react_grpo',
-        'react_zh', 'seed_oss', 'toolbench', 'youtu',
+        'react_zh', 'seed_oss', 'step3_vl', 'toolbench', 'youtu',
     }
 
     def test_map_is_complete(self):
@@ -57,7 +50,7 @@ class TestAgentTemplateMap:
 
 
 class TestAgentProtocolStructures:
-    """S18-35: Function / ToolDesc -- the tool-call protocol's data carriers."""
+    """Function / ToolDesc -- the tool-call protocol's data carriers."""
 
     def test_function_serializes_arguments_to_json(self):
         """Function.arguments accepts a dict and stores it as its JSON string (the wire form tool

@@ -1,4 +1,4 @@
-"""Dev family media hooks preserve legacy tensor batching without importing legacy at runtime."""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
 import copy
 from types import SimpleNamespace
@@ -44,11 +44,8 @@ CASES = {
 }
 
 
-# d41e77952 ("统一完整 Trajectory 编码与采样契约") renamed the encoded media payload key for these
-# families: legacy encode/collator carry 'images', dev encode/collator carry 'pixel_values'
-# (valley: 'pixel_values_aux'). Each dev collator consumes its own encode's key, so the dev side
-# must be fed that key while legacy still gets 'images'. The batched OUTPUT (res['images'] etc.)
-# is unchanged and is still compared tensor-equal against the legacy full collator below.
+# These families' dev encode/collator carry 'pixel_values' (valley: 'pixel_values_aux') where legacy
+# carries 'images'; feed each side its own key -- the batched output is still compared tensor-equal.
 DEV_MEDIA_KEY = {
     "chatglm4v": {"images": "pixel_values"},
     "mplug_owl2": {"images": "pixel_values"},

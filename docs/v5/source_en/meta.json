@@ -3,6 +3,8 @@
     "get-started",
     "algorithms",
     "interfaces",
-    "platforms"
+    "platforms",
+    "services",
+    "webui"
   ]
 }

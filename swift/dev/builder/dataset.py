@@ -183,12 +183,8 @@ def _build_split_loader(raw: Any,
     elif not encode:
         enc = raw
         if validate_raw and not dataset_config.streaming:
-            # The preference family defers encoding to the train-time batch encoder, so a raw read
-            # never raises and twinkle's MapRetryDataset never gets to substitute an over-length row
-            # -- the run then dies mid-training on MaxLengthError. Validate at read time (the same
-            # seam LazyLLMDataset gives the lazy SFT path) and hand back the RAW row, because the
-            # preference encoder still needs the unencoded messages to synthesize KTO's mismatched
-            # KL side. len(dataset) is unchanged, so batch geometry and DP divisibility stand.
+            # The preference family defers encoding, so over-length rows would die mid-training;
+            # validate at read time but hand back the RAW row the preference encoder still needs.
             from swift.dev.dataset import LazyLLMDataset
 
             def _validate_raw(row: Dict[str, Any], return_length: bool = False) -> Dict[str, Any]:
@@ -282,11 +278,10 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     ShardedBatchSampler slices it per DP rank, so the batch is scaled by the DP width.
     """
     if device_mesh is not None:
-        # HF Ulysses SP: the sampler slices by data_world_size (world/ulysses), so SP peers get
-        # identical samples and only DP groups differ
-        # Ray dispatch slices the global batch on the model workers, not on the driver.
+        # The sampler slices by data_world_size, so SP peers get identical samples; ray/remote
+        # slice the global batch on the workers, so the client/driver loader stays unsharded.
         return per_device_batch_size * device_mesh.data_world_size, (
-            None if distributed_config.mode == 'ray' else device_mesh)
+            None if distributed_config.mode in ('ray', 'remote') else device_mesh)
     if distributed_config.nproc_per_node is None:
         # plain transformers torchrun (world size lives in the env, not the config): scale by the same
         # source twinkle's local initialize reads; mesh stays None to inherit twinkle's global DP mesh
@@ -296,7 +291,7 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     # a bare driver loader and the DP scatter happens later in model.forward_backward('slice_dp')
     from swift.dev.builder.model import build_parallel_mesh
     mesh = build_parallel_mesh(distributed_config)
-    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode == 'ray' else mesh)
+    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode in ('ray', 'remote') else mesh)
 
 
 def _concat_with_cached(enc: Any, cached: list, *, encode_mode: Optional[str]) -> Any:
@@ -400,13 +395,11 @@ def _pack(dataset: Any, template: Any, *, streaming: bool, packing_length: Optio
     from swift.dev.dataset import IterablePackingDataset, packing_dataset_class
 
     length = packing_length or template.max_length
-    # Rows an earlier pass already encoded (a cached dataset, the 'split' strategy) carry no messages to
-    # encode again: their pack is planned off the stored `lengths` column (the streaming packer passes
-    # such rows through for the same reason).
+    # Rows an earlier pass already encoded carry no messages; their pack is planned off the stored
+    # `lengths` column (the streaming packer passes such rows through for the same reason).
     cls = IterablePackingDataset if streaming else packing_dataset_class(dataset)
-    # data_seed is the streaming protocol's (set_data_seed on a state restore); the map-style
-    # PackingDataset forwards **kwargs to SwiftDataset, whose signature is closed, so it must
-    # not receive it -- map-style resume rides SampleIndex.epoch instead.
+    # data_seed is the streaming protocol's; the map-style PackingDataset forwards **kwargs to a
+    # closed SwiftDataset signature, so it must not receive it (resume rides SampleIndex.epoch).
     seed_kwargs = {'data_seed': data_seed} if streaming else {}
     return cls(
         template,
@@ -423,26 +416,21 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
                           split_dataset_ratio: float) -> Any:
     """Load the raw prompt rows the rollout/sampling recipes (infer/gkd/grpo) drive generation from.
 
-    ``val_dataset`` wins outright; otherwise only the eval slice of ``dataset`` is used (ratio=0 runs
-    all) -- legacy infer's ``_prepare_val_dataset`` semantics.
-
-    Returns the loaded dataset itself, never a Python list: a map-style load is an arrow table backed by
-    the memory-mapped cache file, so a dataset of any size costs no heap. Read it by index (``rows[i]``)
-    or by ``len(rows)``, and hand it to :func:`build_prompt_dataloader` / :func:`build_lazy_dataloader`.
+    ``val_dataset`` wins outright; otherwise only the eval slice of ``dataset`` is used (ratio=0
+    runs all). Returns the loaded dataset itself, never a list: it is memory-mapped, so read it by
+    index/len and hand it to :func:`build_prompt_dataloader` / :func:`build_lazy_dataloader`.
     """
     from swift.dev.dataset import load_dataset, register_dataset_info
 
-    # Every reader of a prompt-only load addresses rows by index and count (the batch geometry, the
-    # resume position, infer's cache pass): a stream has neither, and reading it whole to provide
-    # them would hold the dataset in memory after all.
+    # Prompt-only readers address rows by index and count; a stream has neither, and reading it
+    # whole would hold the dataset in memory after all.
     if dataset_config.streaming:
         raise ValueError(
             'streaming=True is not supported for a prompt-only load (infer, online RL, CHORD): the batch '
             'geometry, the resume position and the infer cache pass address rows by index and need the row '
             'count. Load the dataset without streaming (it is memory-mapped, not held in memory).')
-    # The custom registrations must land before the path/type resolution below, exactly as
-    # build_dataset does: a val/prompt path registered only in a --custom_dataset_info file
-    # otherwise falls back to plain rows (its family preprocessor never runs).
+    # Custom registrations must land before path/type resolution, as in build_dataset, or a path
+    # registered only via --custom_dataset_info falls back to plain rows.
     for info_path in dataset_config.custom_dataset_info:
         register_dataset_info(info_path, exist_ok=True)
     kwargs = _load_kwargs(dataset_config)
@@ -500,11 +488,9 @@ def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: i
                           batch_size: int = 1) -> Any:
     """A twinkle ``DataLoader`` over ``rows`` (a loaded dataset or a list) that shapes each row as it is drawn.
 
-    ``encode_func(row, return_length=True)`` runs in ``__getitem__`` (``LazyLLMDataset``), so nothing
-    but the rows of the current batch is ever held: the on-demand stream of a recipe that trains on
-    dataset rows beside its main loop (distillation's off-policy blocks, CHORD's expert data). One row
-    per step by default, which keeps the loader's resume position exact to the sample for a consumer
-    that draws whole blocks of its own width (``DataLoader.next_batch``).
+    ``encode_func(row, return_length=True)`` runs in ``__getitem__``, so only the current batch's
+    rows are ever held. One row per step by default keeps the resume position exact to the sample
+    for consumers that draw whole blocks of their own width (``DataLoader.next_batch``).
     """
     from swift.dev.dataset import LazyLLMDataset
     from twinkle.dataloader import DataLoader
@@ -527,10 +513,9 @@ def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: in
                             shuffle: bool = True) -> Any:
     """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
 
-    ``rows`` is what :func:`load_prompt_only_rows` returned, or a list of raw rows. Each row is read
-    and shaped by :func:`prompt_row` when it is drawn -- no encoding (the rollout encodes each prompt
-    itself) and no prompt list built up front. ``shuffle=False`` preserves input order; otherwise the
-    order follows the loader seed and epoch. The resume position is the loader's own (``get_state``).
+    Each row is shaped by :func:`prompt_row` when drawn -- no encoding (the rollout encodes each
+    prompt itself), no prompt list built up front. ``shuffle=False`` preserves input order; the
+    resume position is the loader's own (``get_state``).
     """
     if len(rows) == 0:
         raise ValueError('build_prompt_dataloader needs at least one prompt row.')
@@ -560,9 +545,8 @@ def split_prompt_and_reference(rows: List[Dict[str, Any]],
                                template_config: 'TemplateConfig') -> Tuple[List[Dict[str, Any]], List[Optional[str]]]:
     """rows -> ``(trajectories, references)``, with each row's trailing assistant turn moved aside.
 
-    Generation must see a prompt that stops before the reference answer, and the answer itself is
-    needed afterwards (metric label / reward ground truth); one place keeps "what the model saw"
-    identical across every consumer.
+    Generation must see a prompt that stops before the reference answer; the answer is needed
+    afterwards as the metric label / reward ground truth.
     """
     trajectories, references = [], []
     for row in rows:

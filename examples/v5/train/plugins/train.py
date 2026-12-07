@@ -1,20 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 PLUGIN (CUSTOM CALLBACK) SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Demonstrates the callback extension point: my_plugin.py registers 'progress_printer' with
-# @PluginRegistry.register('callback', ...); TrainConfig.callbacks=['progress_printer'] makes the
-# CallbackHandler instantiate it, and its on_train_begin/on_step_end/on_evaluate hooks fire from
-# the state.handler calls in the loop below. PluginRegistry.load_external is the programmatic
-# equivalent of --external_plugins (it also publishes the source to ray workers).
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: periodic eval
-# is omitted, so the plugin's on_evaluate hook will not fire here (run_supervised runs eval_steps).
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/plugins/train.py
-# Convergence signal: the loss falling + [progress_printer] lines from the custom callback.
-
 import math
 from pathlib import Path
 
@@ -40,7 +24,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

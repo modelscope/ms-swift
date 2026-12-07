@@ -1,28 +1,11 @@
-"""End-to-end SFT training for the non-causal-lm task_types.
-
-``test_e2e.py`` covers ``causal_lm`` (transformers + Megatron, dp/sp sharding, GA, resume). This file
-covers the other task_types the dev SFT CLI dispatches to -- seq_cls / embedding / reranker /
-generative_reranker -- each driven through its real recipe (``run_seq_cls`` / ``run_embedding`` /
-``run_reranker``) on real weights and a tiny local dataset in the documented row format, asserting the
-same contract ``test_e2e`` does: optimizer steps ran, loss is finite and normalized, and a
-self-describing checkpoint (weights + args.json carrying ``task_type``) is written.
-
-One cached 0.5B serves all four: a SequenceClassification head is built for seq_cls / reranker,
-embedding pools the last token off the causal LM, and generative_reranker scores off the vocab head
-(see conftest.MODEL_TEXT). No mocks: every test loads real weights and runs the full assembly. Marked
-slow; run on a free GPU with
-``CUDA_VISIBLE_DEVICES=<card> pytest tests/v5/feature/sft/test_task_types.py -m slow``.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import os
 
 import pytest
 import torch
 
-#: Per-task ceiling for assert_trained's divergence / wrong-reduction guard, applied to the converged
-#: (final) loss. Each sits above the scale a correctly mean-reduced loss settles at after a few steps
-#: (seq_cls CE ~ ln(num_labels), embedding InfoNCE ~ ln(group), reranker/generative BCE ~ ln(2)) yet
-#: far below what a sum-reduced (scales with sequence count) or diverging run produces, so a wrong
-#: reduction or a blown-up run trips it while a fresh head's large init transient does not.
+#: Per-task ceiling on the converged loss: above the correctly mean-reduced scale (seq_cls CE ~
+#: ln(num_labels), InfoNCE ~ ln(group), BCE ~ ln(2)), far below a sum-reduced or diverging run.
 _MAX_LOSS = {
     'seq_cls': 20.0,
     'embedding': 20.0,
@@ -61,11 +44,9 @@ def _train(recipe, task_type, assert_trained, *, model_path, data_path, out_dir,
            distributed=None):
     """Shared driver: run a task_type's real recipe on a tiny dataset and assert the trained contract.
 
-    Every recipe takes the same six positional Configs; only ModelConfig's head fields (num_labels /
-    problem_type) and the loss name differ per task_type, so those are the only things callers vary.
-    lr=1e-5 is a stable full-parameter rate on 8 samples (a LoRA-scale 1e-4 diverges under full FT).
-    ``distributed`` defaults to the local transformers backend; the megatron smokes pass a ray
-    DistributedConfig to exercise the same recipes on the other training backend.
+    Callers vary only ModelConfig's head fields and the loss name. lr=1e-5 is a stable full-parameter
+    rate on 8 samples (a LoRA-scale 1e-4 diverges under full FT). ``distributed`` defaults to the
+    local transformers backend; megatron smokes pass a ray DistributedConfig.
     """
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
                                   TrainConfig)
@@ -84,9 +65,8 @@ def _train(recipe, task_type, assert_trained, *, model_path, data_path, out_dir,
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         TrainConfig(**train_kwargs),
-        # mode='local' is explicit: this helper drives ONE in-process run on a single card.
-        # The shipped default is now 'ray', which requires nproc_per_node to size the Ray
-        # 'model' DeviceGroup -- a bare DistributedConfig() raises instead of running.
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
+        # nproc_per_node to size the Ray 'model' DeviceGroup.
         distributed or DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
@@ -180,13 +160,10 @@ def test_run_seq_cls_lora_saves_classification_head(tmp_path, text_model_path, t
     """LoRA + seq_cls: the fresh classification head must ride in modules_to_save so it TRAINS and is
     SAVED.
 
-    LoRA wraps only target_modules; the seq_cls head is a new module built on top of the base model, so
-    without it in modules_to_save peft neither trains nor persists it and the checkpoint reloads with a
-    randomly-initialized head (predictions meaningless). dev cannot probe the head's real name from the
-    built model under Ray, so it lists both HF candidates ('score'/'classifier') and peft keeps the one
-    this family has. The decisive post-condition: the checkpoint carries the head as a full tensor
-    (``...score.weight``), which only happens when the head is trainable -- empirically, disabling the
-    head's modules_to_save treatment drops this key entirely and leaves only the lora_A/lora_B shards.
+    Without modules_to_save, peft neither trains nor persists the new head and the checkpoint
+    reloads with a random head. dev lists both HF candidates ('score'/'classifier') since it cannot
+    probe the head's name under Ray. Post-condition: the checkpoint carries the head as a full
+    tensor (``...score.weight``), which only happens when the head is trainable.
     """
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
@@ -222,18 +199,8 @@ def test_run_seq_cls_lora_saves_classification_head(tmp_path, text_model_path, t
 
 
 
-# --- megatron backend x task heads (backend x task matrix gap) -------------------------
-#
-# The transformers task e2e above cannot see the megatron head path: run_sft dispatches
-# task=task_type into build_supervised_objects, and the megatron scheduler reduces the head
-# output per task (reranker: last valid token + explicit loss_instance). PLAN:
-#   megatron_seq_cls   | 0.5B num_labels=2 CE head, ray world=2 | trained contract
-#                      | mcore classification-head assembly/reduction broken
-#   megatron_embedding | InfoNCE last-token pooling, ray world=2 | trained contract
-#                      | megatron pooling lane broken (transformers pooling stays green)
-#   megatron_reranker  | pointwise num_labels=1, ray world=2 | trained contract
-#                      | the last-valid-token reduction + explicit loss call broken
-# Reverse check: force task=None in the dispatch and the head is never built -> red.
+# Megatron backend x task heads: the megatron scheduler reduces the head output per task
+# (reranker: last valid token + explicit loss_instance); the transformers e2e cannot see this path.
 
 
 def _megatron_distributed():

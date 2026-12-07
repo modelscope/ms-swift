@@ -1,19 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S16-03 (L2): smoke-run the train/multimodal-group v5 examples.
-
-The plan row's long list (caption/ocr/audio/video/grounding/omni/vit_gradient_checkpointing/
-llm_full_vit) predates the tree's final layout: those cases live under ``examples/models/``
-(S16-14's per-model group) or ``examples/notebook/`` now. The v5 multimodal training scripts that
-actually sit under ``examples/train/`` are exactly two -- ``multi-modal/train.sh`` (VL SFT) and
-``multimodal_embedding/train.sh`` (VL embedding with InfoNCE) -- and they are what this file
-smokes, on the real cached ``Qwen/Qwen2.5-VL-3B-Instruct``.
-
-Dataset substitution detail: the scripts' own ``examples/train/data/vl*.jsonl`` corpora reference
-REMOTE image URLs; the smoke writes the same row SHAPES (``messages`` with ``<image>`` tags plus
-the ``images`` key; the embedding twin adds ``positive_*``/``negative_*``) pointing at two tiny
-locally generated PNGs, so the run stays offline. ``MAX_PIXELS`` -- an env var the scripts export
-for the VL processor -- is set the same way.
-"""
 import json
 
 import pytest

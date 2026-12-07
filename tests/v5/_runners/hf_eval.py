@@ -1,14 +1,9 @@
-"""Standalone entry that runs ONE dev transformers-backend SFT with a validation-loss eval under torchrun.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Launched by ``test_eval_sampler.py::test_val_loss_eval_under_torchrun`` under ``torchrun
---nproc_per_node=2``. Each rank drives its own copy of the loop over its shard of the eval dataloader
-(the ``ShardedBatchSampler`` split), so a green run means the offline ``Evaluator.evaluate`` completed on
-EVERY rank of a real distributed launch -- the launch mode the in-process single-card / Ray-driver eval
-tests cannot reach (under Ray the loop runs once on the driver; under torchrun it runs per rank).
+"""Standalone entry: ONE dev transformers-backend SFT with a validation-loss eval under torchrun.
 
-Each rank writes ``{out}.rank{RANK}.json`` with its training losses and the ``eval_loss`` values its
-``evaluate()`` produced, read back off the Evaluator the run built (``run_sft`` returns only the
-training history, so the Evaluator is captured the same way ``hf_dp.py`` captures the model).
+Each rank drives its own eval loop over its dataloader shard and writes ``{out}.rank{RANK}.json``
+with its training losses and captured ``eval_loss`` values.
 
 Usage:
     python hf_eval.py --data DATA.jsonl --out RESULT.json --out_dir DIR
@@ -25,21 +20,16 @@ def _run(data_path, out_dir):
     from modelscope import snapshot_download
 
     import importlib
-    # `import ... as` would bind the FUNCTION the package __init__ re-exports under the
-    # same name, not the module; importlib is explicit about wanting the module object.
-    # 6d1b5b766 (#10476) moved the training loop -- and with it the module-level evaluate_loss
-    # binding the loop calls -- out of run_sft into recipe.supervised; patch the module that
-    # actually binds the name now (run_sft no longer imports it at all).
+    # `import ... as` would bind the re-exported FUNCTION, not the module; importlib is explicit.
+    # Patch recipe.supervised: it binds the module-level evaluate_loss the training loop calls.
     run_sft_mod = importlib.import_module('swift.dev.recipe.sft.run_sft')
     supervised_mod = importlib.import_module('swift.dev.recipe.supervised')
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
                                   TrainConfig, TunerConfig)
     run_sft = run_sft_mod.run_sft
 
-    # run_sft returns only the training history; the eval rows its evaluate() appends to a local
-    # eval_history are observed by wrapping the module-level evaluate_loss the loop calls (the
-    # helper lives in recipe.utils; supervised binds it by name, so patching the module attribute
-    # is seen by the loop).
+    # run_sft returns only the training history; eval rows are observed by wrapping the
+    # module-level evaluate_loss the loop calls (supervised binds it by name).
     captured = []
     orig_evaluate_loss = supervised_mod.evaluate_loss
 

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 """Fast tests for the dev training tracker lifecycle."""
 from __future__ import annotations
 import json
@@ -131,22 +133,8 @@ def test_public_config_excludes_credentials():
     assert 'swanlab_webhook_url' not in public
 
 
-# -- epoch-end re-emission must not re-persist a duplicate (queue 729 / fix 30f80d013) -------------
-#
-# PLAN (failure surface = fit_supervised's epoch-boundary call ``tracker.log(history[-1], step,
-# epoch_end=True, persist=...)`` at utils.py:2357; the bug was persist=True writing a byte-identical
-# second copy of each epoch's last optimizer step into metrics_raw.jsonl):
-#
-# | # | case | input | expected (contract) | failure it kills |
-# |---|------|-------|---------------------|------------------|
-# | 1 | multi-epoch boundary persistence | fit_supervised over 3 full epochs x 4 updates, REAL RunTracker -> metrics_raw.jsonl | train-stage optimizer_step read back from disk == [1..12], each exactly once | epoch-end re-emission persisting a duplicate of each epoch's last step (X07b step-16/step-30 重号) |
-# | 2 | final partial epoch at reached_max | max_steps=10, 4 updates/epoch (epoch0=4, epoch1=8, epoch2 cut at 10) | optimizer_step == [1..10] each once; the reached_max break still fires epoch-end but step 10 is not duplicated | the final-step duplicate face when the last epoch is cut short by max_steps |
-# | 3 | epoch-end fan-out survives (no over-correction) | logging_strategy='epoch', real tensorboard writer | the epoch-boundary record IS fanned out to the writer at epoch end even though persist=False | over-correction that drops the epoch-boundary emission entirely (epoch logging goes silent) |
-# | 4 | reverse-verify sensitivity | case 1 with RunTracker.log forced to persist=True (the old bug) | a byte-identical duplicate DOES appear (optimizer_step 4 twice) | proves case 1's assertion is sensitive to the fix, not a tautology |
-#
-# The persistence oracle reads the persisted artifact back from disk (not a self-consistent round
-# trip); the step schedule [1..N] is the independent oracle. These are unit guards locating the
-# defect -- the end-to-end 旧红→新绿 is anchored by a real multi-epoch SFT run (METRICS_RAW_epoch_verify).
+# -- epoch-end re-emission must fan out to writers but not re-persist a duplicate step; the
+# oracle reads metrics_raw.jsonl back from disk and expects each optimizer_step exactly once.
 
 
 def _epoch_loop_state(tracker, *, max_steps):

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Persist the decision ``scoring_head`` beside every training checkpoint.
 from __future__ import annotations
 from typing import Optional
 
@@ -46,18 +45,15 @@ class DecisionCheckpointCallback(TrainCallback):
     def on_save(self, state: CallbackState, control: CallbackControl, checkpoint_dir: Optional[str] = None) -> None:
         if self._model is None or not checkpoint_dir:
             return
-        # Capability probe, not a mode branch: a model without the sidecar face (the remote
-        # handle -- the server's own save already persists the head into its checkpoint store)
-        # has nothing for this callback to write, and no local dir to stage into either.
+        # Capability probe, not a mode branch: a model without the sidecar face (e.g. the remote
+        # handle, whose server save already persists the head) has nothing to write here.
         if getattr(self._model, "save_scoring_head_sidecar", None) is None:
             return
         save_weights = self._save_weights
         if save_weights is None:
             save_weights = _is_adapter_model(self._model)
-        # The write lease is taken where the head lives: ``checkpoint_dir`` goes to the
-        # workers as given (an oss:// / s3:// URL included) and the worker that writes
-        # stages and uploads on its own node. A staging dir made here would be a path on
-        # the driver's machine, which a worker on another node cannot write into.
+        # The write lease is taken where the head lives: the worker stages/uploads checkpoint_dir
+        # itself; a driver-side staging dir would be unwritable from a worker on another node.
         try:
             saved = self._model.save_scoring_head_sidecar(checkpoint_dir, save_weights=save_weights)
         except Exception as e:  # noqa: BLE001 -- logged, then re-raised: the checkpoint is missing its head

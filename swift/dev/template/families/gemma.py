@@ -115,12 +115,17 @@ class Gemma3VisionTemplate(Gemma3Template):
 
     @staticmethod
     def _get_images_kwargs(processor):
+        # transformers>=5.23 moves the processing defaults onto the processor class; >=5.25 exposes
+        # an empty Gemma3ProcessorKwargs._defaults and removes it in 5.29.
         defaults = getattr(processor, 'images_kwargs', None)
         if defaults is not None:
             return defaults
-        from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
+        try:
+            from transformers.models.gemma3.processing_gemma3 import Gemma3ProcessorKwargs
 
-        return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+            return Gemma3ProcessorKwargs._defaults.get('images_kwargs', {})
+        except (ImportError, AttributeError):
+            return {}
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -159,9 +164,8 @@ class Gemma3nTemplate(Gemma3Template):
     boi_token_id = 255999
     boa_token_id = 256000
     placeholder_tokens = ["<start_of_image>", "<start_of_audio>"]
-    # vLLM has no gemma3n audio path; the rejection lives at the vLLM encode boundary
-    # (Template.encode), so the shared serving-format render used for transformers-bound
-    # engine_input_ids can still render the audio placeholder.
+    # vLLM has no gemma3n audio path; rejection lives at the vLLM encode boundary so the
+    # shared serving-format render can still render the audio placeholder.
     vllm_unsupported_media = ("audios",)
 
     def replace_tag(
@@ -176,9 +180,8 @@ class Gemma3nTemplate(Gemma3Template):
             audio = inputs.audios[index]
             sampling_rate = self.processor.feature_extractor.sampling_rate
             if isinstance(audio, tuple):
-                # vLLM render mode: Template._prepare_inputs already pre-loaded the audio as
-                # (waveform, native_sr) for serving engines; resample to the feature extractor's
-                # rate instead of re-reading a file path that is no longer there.
+                # vLLM render mode: audio already pre-loaded as (waveform, native_sr);
+                # resample to the feature extractor's rate instead of re-reading a file path.
                 import librosa
                 audio, native_sr = audio
                 if native_sr != sampling_rate:
@@ -270,12 +273,8 @@ class Gemma3nTemplate(Gemma3Template):
         input_features_mask = [b["input_features_mask"] for b in batch if b.get("input_features_mask") is not None]
 
         if input_features:
-            # Rows encode their audios independently, so the feature time axis varies with the
-            # audio length (the feature extractor does not pad to a fixed 30 s). The HF model
-            # consumes a batch padded to the LONGEST audio with input_features_mask marking the
-            # valid frames (nonzero = valid; the forward inverts it for the audio tower), exactly
-            # like the processor's own multi-audio batching -- a plain concat dies on unequal
-            # lengths ("Expected size 203 but got size 418").
+            # Pad to the longest audio with input_features_mask marking valid frames
+            # (nonzero = valid); a plain concat dies on unequal feature lengths.
             max_len = max(f.shape[-2] for f in input_features)
             padded_features, padded_masks = [], []
             for features, mask in zip(input_features, input_features_mask):
@@ -342,14 +341,31 @@ class Gemma4Template(Template):
                 inputs.videos[index] = [(video_data, video_metadatas)]
             return ["<|video|>"]
 
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        parts = inputs.system_parts
+        if not parts or not all(part.get("type") in (None, "text", "input_text") for part in parts):
+            return
+        if self.template_backend == "swift":
+            # `text | trim + ' '` per part; the jinja gets the parts themselves below
+            inputs.system = "".join((part.get("text") or "").strip() + " " for part in parts)
+        else:
+            inputs.system = parts
+
     def _get_system(self, inputs: StdTemplateInputs) -> Optional[str]:
         system = super()._get_system(inputs)
+        if system and inputs.system_parts and "<|tool>" in system:
+            # the parts branch keeps its trailing space in front of the tool block
+            head, sep, tail = system.partition("<|tool>")
+            if not head.endswith(" "):
+                system = f"{head} {sep}{tail}"
         if self._get_enable_thinking(inputs):
             system = "<|think|>\n" + (system or "")
         return system
 
     def _add_non_thinking_prefix(self, inputs: StdTemplateInputs, thinking_prefix: str = "<|channel>thought"):
-        return super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
+        # the jinja opens the thought channel at the generation prompt only, not on training turns
+        return
 
     def _remove_thinking_content(self, content: str, thinking_suffix: str = "<channel|>") -> str:
         return super()._remove_thinking_content(content, thinking_suffix=thinking_suffix)

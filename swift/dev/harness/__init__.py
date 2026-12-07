@@ -1,24 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The 'harness' plugin kind: an external agent program the rollout runs per episode.
-
-A harness plugin builds the CLI agent a rollout episode starts inside its env session --
-codex, ms_agent, or a program of your own. The plugin's :meth:`build` returns the twinkle
-:class:`~twinkle_agentic.harness.CliAgent` instance every episode runs: its ``command`` is
-what starts the program, its ``noise_reply`` answers the program's housekeeping traffic.
-The rollout owns the rest -- the endpoint the program calls back, the per-episode env
-session, the account of every generation it makes -- so a plugin declares the program and
-nothing about training.
-
-Example::
-
-    from swift.dev.utils.plugin import PluginRegistry
-    from swift.dev.harness import HarnessPlugin
-
-    @PluginRegistry.register('harness', 'my_agent')
-    class MyAgent(HarnessPlugin):
-        def build(self):
-            return MyCliAgent(...)  # any twinkle_agentic.harness.CliAgent subclass
-"""
+"""The 'harness' plugin kind: an external agent program (codex, ms_agent, or your own) the rollout
+runs per episode; ``build()`` returns the twinkle CliAgent instance, while the rollout owns the
+callback endpoint, the per-episode env session and the generation accounting."""
 from twinkle_agentic.harness.base import CliAgent
 
 from swift.dev.utils.plugin import PluginRegistry, SwiftPlugin

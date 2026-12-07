@@ -1,20 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""mode='remote' object sources: local builders yield in-process objects, these yield
-twinkle_client handles over HTTP.
-
-The remote shape (e2e-verified by examples/server/client.py): the dataset and template stay
-in THIS process (build_dataset/build_template are reused; the InputFeature rows they emit
-cross the wire as forward inputs), only the model is a MultiLoraTransformersModel handle.
-That handle exposes the same method face as the local TrainableModel, with arguments
-narrowed to "class name + serializable kwargs" -- the str branch of the local
-``Union[instance, type, str]`` signatures. Loss and tuner therefore need remote variants
-(the local ones pass peft/Loss instances); configure_optimizer's transformers branch is
-already a description ("set_optimizer(name, scalar kwargs)") and is reused as is.
-
-The server-side processor is swift's own dev one, registered into ``twinkle.processor`` at
-worker startup via ``TWINKLE_WORKER_SETUP_HOOK``; the client asks for it by class NAME and
-ships a serialized ``TemplateSpec`` so the server rebuilds the dev Template itself.
-"""
+"""mode='remote' object sources: twinkle_client handles over HTTP. The dataset/template stay
+in-process; handle arguments are narrowed to class name + serializable kwargs, so loss and tuner
+need remote variants (the local ones pass peft/Loss instances)."""
 from __future__ import annotations
 import threading
 from concurrent.futures import Future
@@ -24,7 +11,6 @@ from time import monotonic, sleep
 from typing import TYPE_CHECKING, Any, Dict, Optional
 from uuid import uuid4
 
-from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -54,11 +40,8 @@ def _remote_forward_kwargs(kwargs: Dict[str, Any]) -> Dict[str, Any]:
 def _decode_decision_output(result: Any) -> Dict[str, Any]:
     """Decode the server's JSON-safe decision scoring output back into the ScoringOutput tensors.
 
-    The server's ``decision_forward_output`` flattens the padded [total_q, max_opt] tensors into
-    lists (padded slots zeroed so the payload stays finite and JSON-safe). The mode-blind
-    consumers (the temperature-calibration callback) read the same tensor face a local
-    forward_only returns, so the decode lives here at the remote boundary with the other
-    response unwraps, instead of at every consumption point.
+    The server flattens the padded tensors into lists; consumers read the same tensor face a
+    local forward_only returns, so the decode lives here at the remote boundary.
     """
     import math
 
@@ -97,6 +80,36 @@ def _decode_decision_output(result: Any) -> Dict[str, Any]:
     }
 
 
+def _remote_handle(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> tuple:
+    from twinkle_client.model import MultiLoraTransformersModel
+
+    from twinkle_client import init_twinkle_client
+
+    client = init_twinkle_client(base_url=distributed_config.server_base_url, api_key=distributed_config.server_api_key)
+    return MultiLoraTransformersModel(model_config.model or ''), client
+
+
+def _handle_data_world_size(handle: Any) -> int:
+    """The served model's data-parallel width via the adapter-free model healthz GET.
+
+    ``get_train_configs`` needs a training_id that only exists after add_adapter_to_model, but
+    the dataloader needs the DP width earlier; healthz needs no training handle. Old servers
+    omit the field -> 1.
+    """
+    healthz_url = handle.server_url.rsplit('/twinkle', 1)[0] + '/healthz'
+    payload = handle._transport.get(healthz_url).json()
+    dp = int(payload.get('data_world_size') or 1)
+    logger.info(f"[remote] served data_world_size={dp} (healthz keys={sorted(payload.keys())})")
+    return dp
+
+
+def remote_data_world_size(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> int:
+    """The served DP width, queried before the local model/adapter exist so the dataloader can size its
+    global batch by it (the server's slice_dp shards that batch)."""
+    handle, _ = _remote_handle(model_config, distributed_config)
+    return _handle_data_world_size(handle)
+
+
 def build_remote_model(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> Any:
     """Connect to the twinkle-server and return the client-side trainable model handle.
 
@@ -104,12 +117,7 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
     the handle strips the scheme itself. The server must already run it as a multi-LoRA host
     (``swift deploy`` / a server_config.yaml with a model app); this function never starts one.
     """
-    from twinkle_client.model import MultiLoraTransformersModel
-
-    from twinkle_client import init_twinkle_client
-
-    client = init_twinkle_client(base_url=distributed_config.server_base_url, api_key=distributed_config.server_api_key)
-    handle = MultiLoraTransformersModel(model_config.model or '')
+    handle, client = _remote_handle(model_config, distributed_config)
     logger.info(f"[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}")
     return RemoteModel(handle, client)
 
@@ -117,22 +125,24 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
 class RemoteModel:
     """Normalizes the twinkle_client handle's RESPONSES onto the local TrainableModel face.
 
-    The handle mirrors the local method signatures (narrowed to class-name + scalar kwargs), but
-    replies with protocol Response objects where the local model returns plain values:
-    ``calculate_metric`` / ``resume_from_checkpoint`` wrap their dict payload in a ``result``
-    field. The shared recipe code is mode-blind and reads those returns as dicts, so the unwrap
-    lives here with the other remote object sources instead of at every consumption point.
+    The handle replies with protocol Response objects where the local model returns plain values
+    (``result``-wrapped dicts); the mode-blind recipe reads dicts, so the unwrap lives here.
     """
 
     def __init__(self, handle: Any, client: Any = None) -> None:
         self._handle = handle
         self.client = client
-        # The shared loop sizes its per-rank micro-batches off ``device_mesh.data_world_size``;
-        # remotely ONE client process drives the server, whose own sharding splits the batch it
-        # receives. A single-process mesh (dp=1) keeps every division correct.
-        from twinkle import DeviceMesh
+        self._device_mesh = None
 
-        self.device_mesh = DeviceMesh.from_sizes(dp_size=1)
+    @property
+    def device_mesh(self) -> Any:
+        # The client must size its global batch by the served model's real DP width (the server's
+        # slice_dp shards it); queried lazily via the adapter-free healthz GET and cached.
+        if self._device_mesh is None:
+            from twinkle import DeviceMesh
+
+            self._device_mesh = DeviceMesh.from_sizes(dp_size=_handle_data_world_size(self._handle))
+        return self._device_mesh
 
     def __getattr__(self, name: str) -> Any:
         # forward_backward / set_* / add_adapter_to_model / save / ... delegate unchanged.
@@ -179,12 +189,9 @@ class RemoteModel:
 class RemoteLossSpec:
     """A loss as (class NAME, construction kwargs) -- what crosses HTTP.
 
-    The webui canvas wires a loss OBJECT on its LOSS channel; over HTTP only the name and the
-    (scalar) construction kwargs travel, so the remote canvas loss component produces this spec
-    and its train_step consumer calls ``set_loss(name, **kwargs)`` on the client handle. A custom
-    user formula cannot take this form and is refused at the component instead. ``require_values``
-    carries the value-task flag the local object exposes as an attribute (the PPO critic's
-    forward_backward must run the value task).
+    Only the name and scalar construction kwargs travel; a custom user formula cannot take this
+    form and is refused at the component. ``require_values`` carries the value-task flag the
+    local object exposes as an attribute.
     """
 
     name: str
@@ -199,36 +206,24 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
                        adapter_name: str = 'default') -> None:
     """Attach the tuner on the server: LoRA becomes a named adapter on the resident base model.
 
-    trainable_tokens has no server-side counterpart yet, and 'full' needs no adapter call (the
-    server model trains all parameters by default) -- both fail loudly rather than degrade.
-    For a task with a readout head (seq_cls / reranker / decision) the adapter call also builds
-    the head server-side: the server model is a plain causal-lm host, and
-    ``add_adapter_to_model(task=...)`` is the channel that attaches heads to it (the local path
-    instead resolves a head-carrying model_cls or a family loader at build time).
+    trainable_tokens has no server-side counterpart yet and fails loudly. For a readout-head task
+    (seq_cls / reranker / decision) the adapter call also builds the head server-side via
+    ``add_adapter_to_model(task=...)``.
     """
     from peft import LoraConfig
 
-    if not has_adapter(tuner_config):
-        # No adapter to install: full-parameter training (None or tuner='full').
-        return
     if tuner_config.tuner != 'lora':
         raise ValueError(
             f"--mode remote does not support tuner={tuner_config.tuner!r}: the server-side adapter "
-            "mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or drop "
-            "--tuner for full-parameter remote training.")
+            "mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or run "
+            "mode=local/ray.")
     if tuner_config.target_parameters or tuner_config.trainable_token_indices:
         raise ValueError(
             '--mode remote does not support target_parameters / trainable_token_indices: they need '
             'the in-process module graph (parameter objects / embedding tensors) that cannot cross '
             'HTTP. Drop the knobs, or run with mode=local/ray.')
-    # The SAME LoraConfig construction the local path uses (all-linear expansion, DoRA/bias flags, init
-    # resolution): a hand-rolled narrower config here silently dropped those knobs and left the default
-    # ['all-linear'] list unexpanded, which peft only expands for the bare string. BUT pass task_type=None
-    # so _lora_common_kwargs skips the seq_cls/reranker head-module injection: the server multi-tenant host
-    # rejects modules_to_save (add_adapter_to_model) because a readout head is a HOST-CONSTRUCTION property
-    # (the deployment YAML's task_type, bound per-tenant through the task= kwarg below), not a peft
-    # modules_to_save injection -- that is the local in-process path. Refuse an explicit modules_to_save
-    # loudly rather than let the server reject it opaquely.
+    # Reuse the local LoraConfig construction, but task_type=None: the server host binds a readout
+    # head from its deployment task_type, not peft modules_to_save (an explicit one is refused below).
     from swift.dev.builder.adapter import _lora_common_kwargs
 
     if tuner_config.modules_to_save:
@@ -237,10 +232,8 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
             'seq_cls/reranker readout head from its deployment task_type (the host YAML), not from peft '
             'modules_to_save. Drop --modules_to_save; the task head rides --task_type + the server host.')
     lora_config = LoraConfig(**_lora_common_kwargs(tuner_config, task_type=None))
-    # No save_dir: the server owns the checkpoint store (a client-side dir would have to exist
-    # on the server already). GA rides the adapter because the server's grad-sync gate is
-    # per-adapter state, not a forward kwarg. The head kwargs are plain names/ints, so they
-    # cross HTTP with the rest of the call.
+    # No save_dir: the server owns the checkpoint store. GA rides the adapter because the server's
+    # grad-sync gate is per-adapter state; head kwargs are plain names/ints that cross HTTP.
     training_id = model.add_adapter_to_model(adapter_name, lora_config, gradient_accumulation_steps=gradient_accumulation_steps,
                                              **_remote_task_head_kwargs(task_type, model_config))
     # The server-side run id reaches the log on purpose: the webui executor parses it to map
@@ -251,11 +244,9 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
 def _remote_task_head_kwargs(task_type: Optional[str], model_config: Optional['ModelConfig']) -> Dict[str, Any]:
     """The ``add_adapter_to_model`` kwargs that bind the task's readout head server-side.
 
-    No head at all for causal_lm / embedding / generative_reranker (pooling or the vocab head
-    already serve the task). seq_cls and reranker bind the host's pre-allocated standard Linear
-    head and narrow it to ``num_labels`` (reranker is a single-score one); decision binds the
-    family head the host pre-allocated from its (module, class) loader NAME -- the same names
-    the local Megatron path ships across the Ray boundary.
+    No head for causal_lm / embedding / generative_reranker. seq_cls / reranker bind the host's
+    standard Linear head narrowed to ``num_labels`` (reranker defaults to 1); decision binds the
+    family head by its (module, class) loader NAME.
     """
     if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
         return {}
@@ -287,23 +278,17 @@ def configure_remote_loss(model: Any, train_config: 'TrainConfig',
     """Set the run's loss on the server model by NAME (the instance the local path passes
     cannot cross HTTP).
 
-    causal_lm keeps the supervised main line (cross entropy, channel-grouped, DFT-weighted,
-    liger fused, or a ``register_loss`` class named by ``--loss``). The task heads route by the
-    same swift loss names the local ``configure_*_loss`` family resolves -- embedding (infonce &
-    friends), reranker / generative_reranker (pointwise / listwise), seq_cls (problem_type x
-    num_labels), decision (scoring / distill_rps / smooth_brier / ce_rps) -- and the resolved CLASS
-    name is what crosses the wire; a dev-registered loss class is exported into ``twinkle.loss`` by
-    ``register_loss``, so the server resolves it the same way this process does. A server
-    without the class (e.g. liger not installed there) fails at set_loss time, loudly.
+    The task heads route by the same swift loss names the local ``configure_*_loss`` family
+    resolves; a dev-registered class is exported into ``twinkle.loss`` by ``register_loss``.
+    A server without the class (e.g. liger not installed there) fails at set_loss time, loudly.
     """
     from swift.dev.loss.configure import DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES, PROBLEM_TYPES, RERANKER_LOSS_TYPES
     from swift.dev.loss.configure import resolve_supervised_loss
 
     if _liger_fused_ce_enabled(train_config) and (train_config.enable_channel_loss
                                                   or train_config.enable_dft_loss):
-        # Same refusal the local configure_loss makes: the fused kernel computes CE itself, so
-        # forwarding dft would be silently swallowed by the loss's **kwargs and the channel name
-        # dropped by the elif -- a remote run must not degrade silently where local fails loudly.
+        # Same refusal as local configure_loss: the fused kernel computes CE itself, so dft/channel
+        # would be silently swallowed -- a remote run must not degrade where local fails loudly.
         raise ValueError('fused_linear_cross_entropy replaces the standard CE path and cannot be combined '
                          'with enable_channel_loss or enable_dft_loss.')
 
@@ -578,10 +563,8 @@ class RemoteWeightSync:
 def configure_remote_metric(model: Any, task_type: Optional[str] = None) -> None:
     """Register the run's metric on the server model by NAME (classes cannot cross HTTP).
 
-    embedding gets twinkle's own ``EmbeddingMetric`` (the local ``configure_embedding_metric``
-    passes the class). seq_cls / reranker / decision have no remote metric registration yet:
-    training and the loss/grad numerics are unaffected, only their eval-side readouts are
-    absent -- the decision metric family is a swift.dev class pending the same namespace export.
+    embedding gets twinkle's ``EmbeddingMetric``; seq_cls / reranker / decision have no remote
+    metric registration yet -- training numerics are unaffected, only eval readouts are absent.
     """
     if task_type == 'embedding':
         model.add_metric('EmbeddingMetric', is_training=True)
@@ -594,19 +577,16 @@ def _liger_fused_ce_enabled(train_config: 'TrainConfig') -> bool:
     return liger_fused_ce_enabled(train_config)
 
 
-#: The server-side processor class the remote path asks for by NAME. The server must have imported
-#: ``swift.dev.builder.server_plugin`` in every backend worker (``TWINKLE_WORKER_SETUP_HOOK`` in
-#: the model app's runtime env); ``register`` then exports this class into ``twinkle.processor``,
-#: so no client-supplied plugin path ever crosses the wire.
+#: The server-side processor class asked for by NAME; every backend worker must import
+#: ``swift.dev.builder.server_plugin`` via ``TWINKLE_WORKER_SETUP_HOOK`` so the name resolves.
 REMOTE_PROCESSOR_CLS = 'DevInputProcessor'
 
 
 def _cp_needs_packing(distributed_config: 'DistributedConfig') -> bool:
     """Megatron CP must ride the packed (cu_seqlens) path.
 
-    With a dense attention mask twinkle shards the ids but mcore splits the full mask again
-    (``gpt_model`` splits ``padding_mask`` by 2*cp), so the two cuts disagree. Packing drops the
-    mask and lets the cu_seqlens path carry the zigzag cut.
+    With a dense mask twinkle's and mcore's cuts disagree; packing drops the mask and lets the
+    cu_seqlens path carry the zigzag cut.
     """
     if distributed_config.backend != "megatron":
         return False
@@ -619,9 +599,8 @@ def configure_remote_processor(model: Any, template_config: 'TemplateConfig', mo
                                distributed_config: 'DistributedConfig') -> None:
     """Set the server-side processor to swift's dev one, enabled at server startup.
 
-    The dev Template itself is rebuilt inside the worker from the serialized ``TemplateSpec``
-    below, so the per-row stages (position_ids/mrope, bookkeeping drops) run next to the batch
-    stages twinkle already owns, and the client no longer finishes rows before shipping them.
+    The worker rebuilds the dev Template from the serialized ``TemplateSpec``, so the per-row
+    stages (position_ids/mrope, bookkeeping drops) run server-side next to twinkle's batch stages.
     """
     from dataclasses import asdict
 

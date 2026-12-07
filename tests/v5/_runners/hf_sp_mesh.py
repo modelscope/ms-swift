@@ -1,11 +1,10 @@
-"""torchrun entry for test_hf_sp_config.py::test_hf_sp_mesh_and_validate_over_gloo.
+# Copyright (c) ModelScope Contributors. All rights reserved.
 
-Runs on CPU under ``torchrun --nproc_per_node=2`` with a gloo process group (no accelerator):
-  1. validate_configs ACCEPTS sp=world on the HF backend when every guard is satisfied
-     (padding_free + flash_attention_2, right padding, local mode, dist initialized);
-  2. build_dp_mesh returns a mesh with ulysses_size=sp and data_world_size=world/sp;
-  3. validate_configs REJECTS sp=world+1 on divisibility.
+"""torchrun entry: HF sequence-parallel config validation and mesh shape over gloo (CPU).
 
+Checks validate_configs accepts sp=world with all guards satisfied (padding_free +
+flash_attention_2, right padding, local mode, dist initialized), build_dp_mesh returns
+ulysses_size=sp / data_world_size=world/sp, and sp=world+1 is rejected on divisibility.
 Each rank writes ``{out}.rank{RANK}.json``.
 
 Usage:

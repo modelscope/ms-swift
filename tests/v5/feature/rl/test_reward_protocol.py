@@ -1,26 +1,13 @@
-"""S8b — dev reward protocol seams: resolution, delegation, privileged views, channels (L1).
-
-dev2's reward layer keeps only its own seams here: ``get_reward_funcs`` / ``is_registered_reward``
-(the rule-vs-model-id dispatch used by every channel), ``compute_advantages`` (the thin delegate to
-``twinkle.advantage`` -- the estimator math lives in twinkle's suite, what is pinned is the dev
-entry contract: unbiased group std and the validation surface), the privileged teacher views in
-``swift.dev.utils.scoring`` (RLSD/SDAR/OPSD share the encode-and-align-check tail), and the channel
-split/resolve in ``swift.dev.reward.scorer``. Rollout-internal cases (ut_plan S8-27/32-36) are
-twinkle_agentic-layer and covered by its own suite.
-
-Maps to ut_plan S8-26/28/30/38/39/40/42/45/46/57.
-"""
+# Copyright (c) ModelScope Contributors. All rights reserved.
 import asyncio
 
 import pytest
 
 
-# ----------------------------------------------------------------------
-# S8-30 (+26 merged) — compute_advantages: the dev entry delegating to twinkle.advantage
-# ----------------------------------------------------------------------
+# compute_advantages: the dev entry delegating to twinkle.advantage
 class TestComputeAdvantages:
-    """S8-26+S8-30: the group advantage reuses the twinkle estimator (no dev-side fork); the group
-    scale zero-centers and divides by the UNBIASED (sample) std, and the entry validates its knobs."""
+    """The group advantage reuses the twinkle estimator (no dev-side fork); the group scale
+    zero-centers and divides by the UNBIASED (sample) std, and the entry validates its knobs."""
 
     def test_group_scale_uses_unbiased_std(self):
         """rewards [1,2,3,4], one group of 4: mean 2.5, sample std sqrt(5/3) -- hand-computed oracle
@@ -53,9 +40,7 @@ class TestComputeAdvantages:
             compute_advantages([1.0, 2.0, 3.0, 4.0], num_generations=4, **kwargs)
 
 
-# ----------------------------------------------------------------------
-# S8-42 — the estimator family, each resolved through compute_advantages, hand-computed
-# ----------------------------------------------------------------------
+# The estimator family, each resolved through compute_advantages, hand-computed
 @pytest.mark.parametrize('estimator, kwargs, oracle', [
     # rloo: r_i - mean(other three) = [1-3, 2-7/3, 3-5/3, 4-1]
     ('rloo', {}, [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0]),
@@ -69,7 +54,7 @@ class TestComputeAdvantages:
     ('remax', dict(reward_baselines=[0.0, 0.0, 0.0, 0.0]), [1.0, 2.0, 3.0, 4.0]),
 ])
 def test_advantage_estimator_family(estimator, kwargs, oracle):
-    """S8-42: every estimator resolves through the same entry and matches its hand-computed formula
+    """Every estimator resolves through the same entry and matches its hand-computed formula
     (scale='none' isolates the estimator from the std normalization)."""
     from twinkle.advantage import compute_advantages
 
@@ -78,9 +63,7 @@ def test_advantage_estimator_family(estimator, kwargs, oracle):
     assert list(out) == pytest.approx(oracle)
 
 
-# ----------------------------------------------------------------------
-# S8-28 — get_reward_funcs: resolve registered names and raw callables
-# ----------------------------------------------------------------------
+# get_reward_funcs: resolve registered names and raw callables
 class TestGetRewardFuncs:
 
     def test_registered_name_resolves_to_wrapped_callable(self):
@@ -107,9 +90,7 @@ class TestGetRewardFuncs:
         assert names == ['my_reward']
 
 
-# ----------------------------------------------------------------------
-# S8-57 — is_registered_reward: the four input states every channel dispatches on
-# ----------------------------------------------------------------------
+# is_registered_reward: the input states every channel dispatches on
 @pytest.mark.parametrize('spec, expected', [
     ('accuracy', True),  # a registered rule name
     ('not_a_registered_reward', False),  # an unknown string is a MODEL id, never a rule
@@ -132,9 +113,7 @@ def test_is_registered_reward_class_and_callable_states():
     assert is_registered_reward(42) is False  # a plain value is neither
 
 
-# ----------------------------------------------------------------------
-# S8-40 — _AwaitableToSync: the async-reward seam
-# ----------------------------------------------------------------------
+# _AwaitableToSync: the async-reward seam
 class TestAwaitableToSync:
 
     def test_sync_passthrough(self):
@@ -170,9 +149,7 @@ class TestAwaitableToSync:
         assert wrapped.__name__ == 'my_custom_reward'
 
 
-# ----------------------------------------------------------------------
-# S8-38/39 — the privileged teacher views (RLSD / SDAR / OPSD shared tail)
-# ----------------------------------------------------------------------
+# The privileged teacher views (RLSD / SDAR / OPSD shared tail)
 class _StubPrivilegedTemplate:
     """Stands in for the dev Template: records the encoded row and the mode, exposes exactly
     ``len(response_ids)`` trainable label positions so the alignment check can pass or fail on cue."""
@@ -181,9 +158,8 @@ class _StubPrivilegedTemplate:
         self.modes = []
         self.rows = []
         self._trainable = trainable_positions
-        # encode_privileged_feature appends the assistant turn carrying the ids, so the row is
-        # enough; a direct encode_privileged_view call hands the messages alone, so the ids come
-        # from here instead.
+        # encode_privileged_feature appends the assistant turn carrying the ids; a direct
+        # encode_privileged_view call hands the messages alone, so the ids come from here instead.
         self._response_ids = response_ids
 
     def set_mode(self, mode):
@@ -192,8 +168,7 @@ class _StubPrivilegedTemplate:
     def encode(self, row):
         self.rows.append(row)
         # The align-check compares each trainable label against the student's response id verbatim,
-        # so the trainable tail must BE those ids: a fabricated placeholder fails the guard. Taking
-        # only the first ``_trainable`` of them is what makes the count mismatch reproducible.
+        # so the trainable tail must BE those ids; truncating to _trainable makes a count mismatch.
         messages = row.get("messages") or []
         from_row = (messages[-1].get("content")
                     if messages and messages[-1].get("role") == "assistant" else None)
@@ -205,7 +180,7 @@ class _StubPrivilegedTemplate:
 class TestEncodePrivilegedView:
 
     def test_encodes_in_train_mode_and_checks_alignment(self):
-        """S8-38: the shared response ids encode under a train-mode COPY of the template; the encoded
+        """The shared response ids encode under a train-mode COPY of the template; the encoded
         feature must expose exactly one trainable position per response id (teacher and student score
         identical tokens)."""
         from swift.dev.utils.scoring import encode_privileged_view
@@ -217,8 +192,8 @@ class TestEncodePrivilegedView:
         assert template.rows[0]['add_eos'] is False  # the assistant turn is exactly response_ids
 
     def test_response_count_mismatch_is_a_hard_error(self):
-        """S8-38 guard: a tokenizer/template difference changing the response-token count silently
-        mis-scores teacher vs student -- raise instead of truncating."""
+        """A tokenizer/template difference changing the response-token count silently mis-scores
+        teacher vs student -- raise instead of truncating."""
         from swift.dev.utils.scoring import encode_privileged_view
 
         template = _StubPrivilegedTemplate(trainable_positions=2)  # 2 trainable vs 3 response ids
@@ -235,8 +210,8 @@ class TestEncodePrivilegedView:
 class TestEncodePrivilegedFeature:
 
     def test_single_turn_privileged_construction(self):
-        """S8-39: the FIRST user turn's content becomes the teacher prompt, the student's response
-        ids ride the appended assistant turn verbatim, and the shared align-check tail runs."""
+        """The FIRST user turn's content becomes the teacher prompt, the student's response ids
+        ride the appended assistant turn verbatim, and the shared align-check tail runs."""
         from swift.dev.utils.scoring import encode_privileged_feature
 
         template = _StubPrivilegedTemplate(trainable_positions=2)
@@ -260,14 +235,12 @@ class TestEncodePrivilegedFeature:
                                       'teacher', [1])
 
 
-# ----------------------------------------------------------------------
-# S8-45/46 — channel split and companion alignment
-# ----------------------------------------------------------------------
+# Channel split and companion alignment
 class TestSplitChannel:
 
     def test_mixed_channel_splits_rules_and_model_ids(self):
-        """S8-45: is_registered_reward decides the split -- registered names stay rules, unknown
-        strings are model ids; order is preserved within each half."""
+        """is_registered_reward decides the split -- registered names stay rules, unknown strings
+        are model ids; order is preserved within each half."""
         from swift.dev.reward.scorer import split_channel
 
         rules, model_ids = split_channel(['accuracy', 'format', 'openai/gpt-oss-20b'])
@@ -283,8 +256,8 @@ class TestSplitChannel:
 class TestResolveChannelCompanions:
 
     def test_companion_must_align_with_model_ids(self):
-        """S8-46: companion lists carry exactly one entry per model id in the channel; a mismatched
-        length is rejected (a silently misaligned adapter/model_type would target the wrong model)."""
+        """Companion lists carry exactly one entry per model id in the channel; a mismatched length
+        is rejected (a silently misaligned adapter/model_type would target the wrong model)."""
         from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
 
         companions = ChannelCompanions(model_types=['a', 'b'])  # 2 entries, 0 model ids

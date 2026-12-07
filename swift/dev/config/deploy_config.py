@@ -37,10 +37,8 @@ class DeployConfig(Config):
     # None/'local' starts an in-process local Ray head; 'auto' attaches to a reachable cluster.
     ray_address: Optional[str] = None
     ray_namespace: str = 'swift'
-    # '/v1' reproduces the legacy OpenAI paths (/v1/chat/completions, /v1/completions, ...).
-    # A gateway consumed through twinkle_client (--mode remote) needs
-    # '/api/v1' instead: the client appends '/api/v1' to the base URL, so any other prefix
-    # answers with 404 (train-side validate refuses such a server_base_url path).
+    # '/v1' reproduces the legacy OpenAI paths; a gateway consumed through twinkle_client
+    # (--mode remote) needs '/api/v1' (the client appends it; any other prefix 404s).
     route_prefix: str = '/v1'
     # None derives from backend + enable_data_plane; only the *_async kinds can hand a rollout a
     # DataRef, so an explicit non-async sampler_type with enable_data_plane is rejected.
@@ -53,9 +51,8 @@ class DeployConfig(Config):
     autoscaling: bool = False
 
     # === Lifetime ===
-    # Detached: the driver returns once the apps are up; the deployment lives on the Ray cluster
-    # (Serve's controller is a detached actor) and survives this process. Attached (default):
-    # the command blocks and serve.shutdown() runs on SIGINT/SIGTERM.
+    # Detached: the driver returns once the apps are up and the deployment survives this process.
+    # Attached (default): the command blocks; serve.shutdown() runs on SIGINT/SIGTERM.
     detach: bool = False
     # Remove the deployment for this model name (see stop_deployment); with --detach/--stop the
     # command manages lifetime instead of serving.

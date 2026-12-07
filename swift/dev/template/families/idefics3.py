@@ -27,9 +27,8 @@ class Idefics3Template(Template):
 
 
 register_template(
-    # Idefics3's oracle is the processor's own template (Idefics3Processor ships it as a class
-    # attribute), not the generic Llama-3 one in tokenizer_config: the processor is what the model
-    # card calls, and it is the only side that renders the '<image>' placeholder.
+    # Use the processor's own template, not tokenizer_config's generic Llama-3 one:
+    # only the processor renders the '<image>' placeholder.
     TemplateMeta(
         MLLMTemplateType.idefics3,
         prefix=["<|begin_of_text|>"],

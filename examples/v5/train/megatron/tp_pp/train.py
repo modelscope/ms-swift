@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 MEGATRON TP+SP SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# Tensor parallelism (tensor_model_parallel_size=2) shards each weight matrix across 2 GPUs;
-# sequence_parallel=True also shards the activation/LayerNorm sequence dim. recompute_granularity
-# ='full' trades compute for activation memory. global_batch_size=8 is the optimizer-update width
-# (micro_batch_size=1 per rank, accumulation derived). finetune=true maps to resume_only_model
-# (load weights, fresh optimizer). cross_entropy_loss_fusion folds the CE into one kernel.
-#
-# RAY MODE: mode='ray' + backend='megatron' places Megatron workers as ray actors (twinkle unifies
-# the stacks; no separate `swift megatron` command). Parallel sizes live on DistributedConfig, MoE
-# routing on MoEConfig, kernel fusions on MegatronConfig. The loop is the supervised one -- the
-# Megatron scheduler splits micro-batches and pipelines internally.
-# SIMPLIFIED vs the recipe: no resume / eval / best-model tracking (run_supervised has them).
-#
-# Run: CUDA_VISIBLE_DEVICES=<2 free cards> /usr/local/bin/python examples/v5/train/megatron/tp_pp/train.py
-# Convergence signal: the loss falling (TP is numerically equivalent to single-card up to reduction order).
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -41,7 +22,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~104 GiB/card (Qwen3-30B-A3B, 4-step smoke, 4 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

@@ -1,3 +1,5 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
 from __future__ import annotations
 import os
 from typing import Any, Dict, List, Optional, Union
@@ -22,27 +24,15 @@ _ST_FEATURE_KEYS = ("input_ids", "attention_mask", "token_type_ids", "position_i
 class SentenceTransformerModel(TwinkleTransformersModel):
     """Train a ``sentence-transformers`` model on twinkle's embedding pipeline.
 
-    Why a dedicated class instead of the plain embedding task:
-      - The HF embedding path (``task='embedding'``) keeps a causal-LM backbone, swaps ``lm_head``
-        for identity, extracts per-token ``features`` and pools them in
-        ``InputProcessor.postprocess_tensor_sp``. A ``SentenceTransformer`` is instead a *pipeline*
-        of modules (``Transformer -> Pooling -> Normalize`` and optionally ``Router``/``Dense``) that
-        already performs its own pooling and normalization, producing ``features['sentence_embedding']``
-        of shape ``[B, D]``. Re-pooling it would be wrong, so this model bypasses the per-token pooling.
-      - So the only thing that differs from the base transformers model is *model construction* and the
-        *forward output* (write ``outputs['embeddings']`` directly). Optimizer / scheduler / loss /
-        metric / step / grad-clip are inherited unchanged.
+    A ``SentenceTransformer`` is a pipeline (Transformer -> Pooling -> Normalize, optionally
+    Router/Dense) that pools and normalizes itself, producing ``sentence_embedding`` of shape
+    ``[B, D]``; the HF per-token embedding path's re-pooling must be bypassed. Only model
+    construction and the forward output differ from the base transformers model: forward writes
+    L2-normalized ``outputs['embeddings']`` ``[B, D]`` that the embedding loss (e.g. InfoNCE) reads;
+    optimizer / scheduler / loss / metric / step / grad-clip are inherited unchanged.
 
-    Contract kept identical to the HF embedding path so the rest of the stack is reused verbatim:
-      - the recipe wires the embedding ``InputProcessor`` (produces ``input_ids``/``attention_mask`` for
-        the flattened anchor+positive+negative batch) and an embedding loss (e.g. ``InfoNCE``) via
-        ``set_processor`` / ``set_loss``;
-      - forward writes the L2-normalized ``outputs['embeddings']`` ``[B, D]`` that the loss reads.
-
-    Scope: targets the standard (non-sequence-parallel, non-packed) embedding-training path, which is
-    how sentence-transformers models are trained. Sequence parallel and padding-free packing are not
-    composed with a whole-sentence pooling head, so they are explicitly rejected rather than silently
-    mis-pooled.
+    Scope: the standard non-sequence-parallel, non-packed embedding path; SP and padding-free
+    packing are explicitly rejected rather than silently mis-pooled.
     """
 
     def __init__(
@@ -64,9 +54,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         **kwargs,
     ):
         self._reject_router_replay(kwargs)
-        # Mirror TwinkleTransformersModel.__init__ plumbing, but build a SentenceTransformer instead of
-        # an AutoModelFor* backbone. super(PreTrainedModel, self) intentionally skips PreTrainedModel's
-        # config-requiring __init__ (same as the parent) and initializes the remaining mixins.
+        # Mirror TwinkleTransformersModel.__init__ plumbing but build a SentenceTransformer;
+        # super(PreTrainedModel, self) skips PreTrainedModel's config-requiring __init__ (as the parent does).
         os.environ["TOKENIZERS_PARALLELISM"] = "true"
         self._try_init_process_group()
         super(PreTrainedModel, self).__init__()
@@ -80,9 +69,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         # The inherited _construct_default_optimizer_group reads this (same contract as the parent's
         # ctor arg); a sentence encoder accumulates per token like any causal-LM-shaped model.
         self._acc_strategy = kwargs.pop("acc_strategy", "token")
-        # This __init__ mirrors the parent's plumbing but skips its __init__, so model_arch must be set
-        # here too: _patch_frozen_towers reads self.model_arch on every add_adapter_to_model, and the
-        # all-linear narrowing reads its language_model role. Same role normalization as the parent.
+        # model_arch must be set here (the parent's __init__ is skipped): _patch_frozen_towers and the
+        # all-linear narrowing read it. Same role normalization as the parent.
         self.model_arch = dict(model_arch or {})
         for _role in ('language_model', 'vision_tower', 'aligner'):
             _value = self.model_arch.get(_role)
@@ -100,9 +88,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         self.model = self._build_sentence_transformer(model_id, sentence_transformer_kwargs or {})
         # hf_config is read by the processor/loss for e.g. pad-token / dtype; expose the backbone's.
         self.hf_config = getattr(config, "name_or_path", None) and config or self._backbone_config()
-        # The builder threads --gradient_checkpointing straight here; the old unconditional enable
-        # made "false" a silently dead flag on this path (the flag fell into **kwargs) while the
-        # multi-tenant subclass's positional call crashed against a no-arg method.
+        # The builder threads --gradient_checkpointing straight here; honour the flag.
         if gradient_checkpointing:
             self._enable_gradient_checkpointing(gradient_checkpointing_kwargs)
 
@@ -149,18 +135,15 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         return getattr(auto_model, "config", None)
 
     def _enable_gradient_checkpointing(self, gradient_checkpointing_kwargs: Optional[Dict[str, Any]] = None):
-        # SentenceTransformer has no top-level gradient_checkpointing_enable; drive the backbone.
-        # Accepts the kwargs the multi-tenant subclass passes positionally, and forwards them the
-        # way TransformersModel does (e.g. use_reentrant).
+        # SentenceTransformer has no top-level gradient_checkpointing_enable; drive the backbone,
+        # forwarding kwargs (e.g. use_reentrant) the way TransformersModel does.
         auto_model = getattr(self._first_module(), "auto_model", None)
         if auto_model is not None and hasattr(auto_model, "gradient_checkpointing_enable"):
             auto_model.gradient_checkpointing_enable(**(gradient_checkpointing_kwargs or {}))
 
     def gradient_checkpointing_disable(self):
-        """Symmetric with :meth:`_enable_gradient_checkpointing` -- a ``SentenceTransformer`` has no
-        top-level toggle, so drive the backbone. The builder calls this for ``gradient_checkpointing=False``
-        (twinkle enables it unconditionally at construction); a plain transformers build instead disables
-        it on ``model.model`` directly, which here is the pipeline, not an HF backbone."""
+        """Symmetric with :meth:`_enable_gradient_checkpointing`: a ``SentenceTransformer`` has no
+        top-level toggle, so drive the backbone. The builder calls this for ``gradient_checkpointing=False``."""
         auto_model = getattr(self._first_module(), "auto_model", None)
         if auto_model is not None and hasattr(auto_model, "gradient_checkpointing_disable"):
             auto_model.gradient_checkpointing_disable()
@@ -190,10 +173,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
     @staticmethod
     def _is_packed_position_ids(position_ids) -> bool:
-        # Padding-free packing concatenates every sequence into a SINGLE [1, total] row whose position
-        # ids restart at 0 per sequence, so only a single-row layout can be a packed one -- detect it by
-        # an internal restart. A normal [B, T] batch (B > 1) is never packed: each row is one sequence
-        # that legitimately starts at position 0, so scanning across rows would false-positive on that.
+        # Packing concatenates sequences into a single [1, total] row with position ids restarting at 0;
+        # detect by an internal restart. A multi-row [B, T] batch is never packed.
         if position_ids.dim() == 2:
             if position_ids.shape[0] != 1:
                 return False
@@ -235,9 +216,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
         inputs["labels"] = labels
         outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
-        # Set the flag explicitly (the base does this in _finalize_forward_outputs): forward_only
-        # now records last_forward_training=False, so a training forward after an interleaved eval
-        # must reset it to True or calculate_loss would read the stale eval_status.
+        # Reset explicitly: forward_only records last_forward_training=False, so a training forward
+        # after an interleaved eval must set it back or calculate_loss reads the stale eval_status.
         optimizer_config.last_forward_training = True
         optimizer_config.train_status.inputs = inputs
         optimizer_config.train_status.outputs = outputs
@@ -258,10 +238,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         optimizer_config.accumulate_metrics(False)
         with torch.inference_mode():
             embeddings = self._encode_sentence_embeddings(inputs)
-        # Record into eval_status so the final_eval calculate_loss/calculate_metric can read this
-        # forward. The base TransformersModel fills eval_status in _finalize_forward_outputs, which
-        # this override bypasses; without it calculate_loss hits empty inputs/outputs (defect87).
-        # Keep labels: the embedding loss (InfoNCE) reads inputs['labels'] to locate each positive.
+        # Record into eval_status (this override bypasses _finalize_forward_outputs) so final_eval
+        # calculate_loss/metric can read this forward. Keep labels: InfoNCE reads inputs['labels'].
         inputs["labels"] = labels
         outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
         optimizer_config.last_forward_training = False
@@ -284,13 +262,10 @@ class SentenceTransformerModel(TwinkleTransformersModel):
     def _reject_micro_batching(kwargs: Dict[str, Any]) -> None:
         """Reject micro-batch options this pipeline cannot honor, instead of dropping them.
 
-        ST runs the InputProcessor inside forward (_prepare_forward), so the base micro-batch
-        planner would read input_ids before encoding exists (KeyError); a whole-sentence pooling
-        head also cannot be split at sample level. The embedding task declares that in twinkle's
-        registry (``micro_batchable=False``), so a supported recipe never passes these; a value
-        that still arrives means the caller asked for micro-batching on purpose -- fail loudly
-        rather than silently train a different batching than configured. Only non-default values
-        are rejected: the recipe forwards its micro-batch options verbatim, defaults included.
+        ST runs the InputProcessor inside forward, so the base micro-batch planner would read
+        input_ids before encoding exists; a whole-sentence pooling head cannot be split at sample
+        level. The embedding task declares ``micro_batchable=False``; only non-default values are
+        rejected (the recipe forwards its micro-batch options verbatim, defaults included).
         """
         enabled = {
             'micro_batch_size': kwargs.pop('micro_batch_size', None) is not None,
@@ -339,16 +314,12 @@ class SentenceTransformerModel(TwinkleTransformersModel):
     def _save_merged_st(self, st_model, checkpoint_dir) -> None:
         """Write a checkpoint loadable by the official ``SentenceTransformer``.
 
-        A LoRA-wrapped model carries ``.base_layer``/``lora_A``/``lora_B`` keys;
-        ``SentenceTransformer.save`` would persist those verbatim and a later official reload
-        mismatches every LoRA-targeted parameter (loads random weights -> collapsed embeddings).
-        Merge the adapter into the *saved* weights only: while saving, every LoRA layer reports
-        the state dict of its merged base layer, so the deliverable has plain merged keys while the
-        live training model keeps its adapter for subsequent updates. Nothing is merged in place
-        (a merge/subtract round trip is not exact in bf16) and the model is not copied as a whole:
-        ``save`` runs between training steps, so a whole-model copy doubles the device memory. The
-        cost is one merged base layer on CPU at a time. PEFT may wrap the whole pipeline
-        (``st_model`` is a ``PeftModel``) or just the leading module's backbone.
+        A LoRA-wrapped model's ``base_layer``/``lora_A``/``lora_B`` keys would mismatch on official
+        reload (random weights -> collapsed embeddings). Merge the adapter into the *saved* weights
+        only: each LoRA layer reports its merged base state dict during save while the live model
+        keeps its adapter. Nothing merges in place (a merge/subtract round trip is not exact in
+        bf16) and no whole-model copy is made; the cost is one merged base layer on CPU at a time.
+        PEFT may wrap the whole pipeline or just the leading module's backbone.
         """
         import copy
         from contextlib import ExitStack, contextmanager
@@ -359,11 +330,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
         @contextmanager
         def merged_lora_layer(layer):
-            """Have one LoRA layer report ``<name>.weight`` as its merged base weight.
-
-            The merged copy is built when the layer's state dict is asked for and dropped once it
-            is written: holding every copy for the whole ``save`` would put a second full model on
-            the CPU."""
+            """Have one LoRA layer report ``<name>.weight`` as its merged base weight; the copy is
+            built on demand and dropped once written, so save never holds a second full model on CPU."""
             def state_dict(*args, destination=None, prefix="", keep_vars=False):
                 merged = copy.deepcopy(layer).cpu()
                 # PEFT's own merge math (scaling, fan_in_fan_out, every LoRA variant), on the copy only.

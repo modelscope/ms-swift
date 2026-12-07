@@ -1,17 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F02 (S03-1): keye_vl / keye_vl_1_5 single-image TRAIN grid-count contract.
-
-Oracle: encoding one real 224x224 PIL image (TRAIN) does not raise, ``image_grid_thw`` is present,
-the count of image token 151655 in ``input_ids`` equals ``image_grid_thw[0].prod() // merge_size**2``
-(independently recomputed from the grid), and ``labels`` is the same length as ``input_ids``.
-
-ENVIRONMENT BLOCKER this round: ``keye_vl_utils`` is not installed (measured ModuleNotFoundError at
-swift/model/models/mllm.py:307 ``from keye_vl_utils import vision_process`` during processor load, and
-swift/dev/template/families/kwai.py:31 inside ``replace_tag``). No package install is allowed, so the
-case skips with that reason -- a skip is not a pass. The full oracle below runs once the dependency
-is present. The representatives are 8B repos, but only the processor/config is loaded (no weights,
-load_model=False), so the case is CPU-only when unblocked.
-"""
+"""keye_vl / keye_vl_1_5 single-image TRAIN: the image-token count equals
+image_grid_thw.prod() // merge_size**2, and labels match input_ids in length."""
 
 import numpy as np
 import pytest

@@ -1,18 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Invariants of the extension mechanism, asserted against the source instead of promised in prose.
-
-Three ways a plugin system rots, so three tests:
-
-1. A kind is declared and nothing ever reads it -- the extension point exists on paper only.
-2. A Config offers a knob that names an implementation, and nothing consumes it. That is the failure
-   mode dev inherited: eight legacy plugin fields survived the port as declarations with no reader, so
-   ``--agent_template my_template`` parsed, ran, and did nothing. Such a field is allowed to exist, but
-   only as a recorded decision with a reason.
-3. A name string is handed to twinkle. twinkle's ``construct_class`` resolves a str through
-   ``Plugin.load_plugin``, which only understands ``hf://`` / ``ms://`` ids and forces
-   trust_remote_code -- so a swift plugin name would either miss or fetch something from a hub. swift
-   resolves names itself and hands twinkle constructed objects (or classes).
-"""
+"""Invariants of the extension mechanism: every declared kind is selectable and consumed, every
+plugin-shaped Config field is wired or listed with a reason, and no name string is handed to twinkle
+(its construct_class routes str through Plugin.load_plugin, which only understands hf:// / ms:// ids
+and forces trust_remote_code)."""
 import dataclasses
 import re
 from pathlib import Path
@@ -26,9 +16,8 @@ from swift.dev.utils.plugin import PluginRegistry
 
 DEV = Path(swift.dev.__file__).parent
 
-#: Field names shaped like "pick an implementation by name", hence candidates for an extension point.
-#: A heuristic on purpose: a new ``*_plugin`` / ``*_funcs`` / ``callbacks`` field must be classified
-#: below, and this is what forces that instead of letting it slip in unread.
+#: Field names shaped like "pick an implementation by name"; a new matching field must be classified
+#: below instead of slipping in unread.
 _LOOKS_LIKE_A_PLUGIN = re.compile(r'(^|_)(plugins?|funcs?|callbacks|metric)$')
 
 #: Candidates whose names do not follow that shape but which do name an implementation.
@@ -152,12 +141,8 @@ _TWINKLE_SETTERS = re.compile(r'\.(set_loss|set_template|set_processor|set_optim
                               r'\(\s*[\'"]')
 
 
-#: Call sites that hand a NAME to a twinkle_client HTTP handle, whose setters are name-typed by
-#: design: a class cannot cross HTTP, so the server resolves the name in its own registry (e.g.
-#: 'EmbeddingMetric' -> twinkle.metric.EmbeddingMetric). Nothing here reaches twinkle's local
-#: construct_class/load_plugin, which is the misroute this test guards. Keyed by the call itself
-#: rather than by the file, so a new misroute anywhere -- including in these same two files -- is
-#: still caught; the local counterparts pass CLASS objects and are scanned normally.
+#: Call sites handing a NAME to a twinkle_client HTTP handle, whose setters are name-typed by design
+#: (a class cannot cross HTTP); keyed by the call itself so a new misroute anywhere is still caught.
 _CLIENT_NAME_SETTERS = {
     "builder/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
         'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle '
@@ -172,6 +157,10 @@ _CLIENT_NAME_SETTERS = {
         "Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name "
         "to the server-registered 'SwiftTemplate' (builders/server_plugin.py::register sets "
         'twinkle.template.SwiftTemplate = Template at worker startup).',
+    "webui/components/resources.py:sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))":
+        'the remote-resource page builds twinkle_client.sampler.vLLMSampler (ClientSampler); its '
+        'set_template is name-typed (template_cls: str) and posts the name beside the serialized '
+        'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
 }
 
 

@@ -1,24 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""Device-group planning: the graph's GPU components onto the resource cards.
+"""Device-group planning: the graph's GPU components onto the resource cards (no twinkle import).
 
-Pure planning, no twinkle import: the bootstrap converts the plan into real
-DeviceGroups and declares them once at ``twinkle.initialize`` -- groups exist
-only at init time, so the whole graph's demand is planned before the first
-component builds.
-
-Placement rules (the disaggregated form the resource page implies):
-
-- Every GPU component (any descriptor declaring ``gpu_count``) owns one
-  DISJOINT card segment, assigned in graph order; colocate has no knob to
-  reject because it has no knob at all.
-- ``gpu_ids`` wins over ``gpu_count``; a count that disagrees with the list
-  (anything besides the default 1 or the list's length) is a construction
-  error.
-- A model spends one rank per card -- its ``parallel_spec`` shapes the mesh,
-  never the group. A sampler's engine shards ``tp`` GPUs per rank, so its
-  segment becomes ``cards / tp`` ranks of ``tp`` GPUs each.
-- Demand beyond the allocated cards, two components naming the same card, or
-  two node ids sanitising to one group name all fail loudly with both names.
+Every GPU component owns one disjoint card segment in graph order; ``gpu_ids`` wins over
+``gpu_count``; conflicts fail loudly. Groups exist only at twinkle.initialize time, so the
+whole graph's demand is planned before the first component builds.
 """
 from __future__ import annotations
 
@@ -72,10 +57,8 @@ _SPEC_SEPARATORS = '_-,. \t'
 def sampler_tp(spec: str, cards: int) -> int:
     """The engine's tensor-parallel width off a ``parallel_spec`` string.
 
-    Reads the ``tp`` token of the native DeviceMesh grammar (``dp2tp2``-style
-    concatenation); the mesh itself is built by the component through
-    ``DeviceMesh.from_spec`` -- this only sizes the group's ranks. The
-    default is the single-dim form: one engine spanning every card.
+    Reads the ``tp`` token of the native DeviceMesh grammar; default is one engine spanning
+    every card. Only sizes the group's ranks -- the mesh is built by the component.
     """
     text = str(spec or '').strip().lower()
     while text:
@@ -101,10 +84,8 @@ def sampler_tp(spec: str, cards: int) -> int:
 def plan_device_groups(graph: Graph) -> DevicePlan:
     """Plan every GPU component's disjoint card segment, in graph order."""
     if graph.resource.mode == 'remote':
-        # mode='remote': every model / sampler engine is a served object on the twinkle-server
-        # the resource page names, so no GPU component of this graph owns a local card. The plan
-        # stays the CPU-only runtime the session boots (one local process driving the client
-        # handles) instead of failing the card planning below against an empty allocation.
+        # mode='remote': engines are served objects on the twinkle-server; no local card is owned.
+        # The plan stays the CPU-only runtime the session boots.
         return DevicePlan((), {}, {}, 1)
     slot_count, slot_of_card = _slots(graph)
     gpu_nodes = [node for node in graph.nodes if _declares_gpu(graph, node.id)]
@@ -160,12 +141,8 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
         else:
             width, rank_count = 1, len(segment)
         groups.append(GroupSpec(group_name(node.id), tuple(segment), width))
-    # twinkle reads nproc_per_node as the GPU placement-group bundle's reserved
-    # size ({GPU: nproc}): passing slot_count (the resource page's full card
-    # count) reserves every card the page owns even when no GPU component
-    # occupies them, and a co-located deploy (its sampler allocates from the
-    # same cluster) can then never fit. Reserve what the GPU groups actually
-    # take; a GPU-free graph keeps the legacy slot_count fallback.
+    # nproc_per_node is the GPU bundle's reserved size: reserve what the GPU groups actually take
+    # (not the page's full card count) so a co-located deploy fits; GPU-free graphs keep slot_count.
     gpu_ranks = sum(len(segment) for segment in cards.values())
     return DevicePlan(tuple(groups), remote_groups, cards, gpu_ranks or slot_count)
 

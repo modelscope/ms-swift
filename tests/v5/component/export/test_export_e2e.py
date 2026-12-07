@@ -1,18 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""S12 — export e2e halves that run a real artifact end to end (TinyModel, no network).
-
-Covered here:
-  * merge_lora (S12-10/11): the streaming merge's output, reloaded from disk, matches the online
-    peft forward AND a hand-computed weight-level oracle ``W' = W + scaling * B @ A``.
-  * quant_n_samples truncation (S12-05): exactly n encoded rows feed the calibration blocks.
-  * export_cached_dataset (S12-15/16): a real cache is written, reloaded with load_from_disk, and
-    its encoded features match the in-memory template.encode row by row.
-
-The calibration backends themselves (gptq / awq) cannot run in this environment at all: gptqmodel
-and autoawq both require transformers versions that conflict with ms-swift's pin, so their e2e rows
-(S12-01/02) are N/A here and only the method-independent mechanics are tested. bnb load-time
-quantization needs a GPU and lives below with @pytest.mark.slow + accel(1).
-"""
+# gptq/awq calibration backends cannot run here: gptqmodel/autoawq conflict with ms-swift's
+# transformers pin; bnb load-time quantization needs a GPU (slow + accel(1) below).
 import json
 import os
 
@@ -32,7 +20,7 @@ def _model_config(base_dir, **overrides):
     return ModelConfig(model=base_dir, model_type='qwen2', **overrides)
 
 
-# --- S12-10/11: merge_lora against a weight-level and a forward-level oracle ----------------
+# --- merge_lora against a weight-level and a forward-level oracle --------------------------------
 
 
 @pytest.fixture()
@@ -134,7 +122,7 @@ def test_merge_lora_directory_semantics(tmp_path, tiny_base, lora_adapter):
     assert os.path.isfile(marker)
 
 
-# --- S12-05: quant_n_samples caps the encoded calibration rows ------------------------------
+# --- quant_n_samples caps the encoded calibration rows -------------------------------------------
 
 
 def test_quant_n_samples_truncates_the_calibration_set(tmp_path, tiny_base):
@@ -154,8 +142,7 @@ def test_quant_n_samples_truncates_the_calibration_set(tmp_path, tiny_base):
         max_length=16, n_samples=1, is_multimodal=False)
 
     # The blocks carry exactly ONE encoded row's tokens, truncated to whole block_size units
-    # (the tail beyond the last full block is dropped by design). An ignored n_samples would
-    # produce the four rows' sum instead.
+    # (the tail beyond the last full block is dropped by design).
     per_row_lengths = []
     for row in (json.loads(line) for line in open(dataset_path)):
         inputs = template.encode(row)
@@ -165,14 +152,13 @@ def test_quant_n_samples_truncates_the_calibration_set(tmp_path, tiny_base):
     assert all(block['input_ids'].shape[-1] <= 16 for block in blocks)  # block_size = max_length
 
 
-# --- S12-15/16: export_cached_dataset writes a reloadable, faithful cache -------------------
+# --- export_cached_dataset writes a reloadable, faithful cache -----------------------------------
 
 
 @pytest.mark.slow
 def test_export_cached_dataset_roundtrip(tmp_path, tiny_base):
     """The cache is a standalone load_from_disk target whose encoded features match the in-memory
-    template.encode output row by row (the read-back oracle: a cache that drifts from live
-    encoding silently trains on the wrong tokens)."""
+    template.encode output row by row."""
     from datasets import load_from_disk
     from swift.dev.builder import build_template, load_model_processor
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
@@ -197,9 +183,8 @@ def test_export_cached_dataset_roundtrip(tmp_path, tiny_base):
     rows = [json.loads(line) for line in open(dataset_path)]
     expected = [template.encode(row) for row in rows]
     got = [dict(cached[i]) for i in range(cached.num_rows)]
-    # The cache carries every encoded feature verbatim plus the packing-side columns ('length'
-    # / 'lengths'), which training-time packing needs and live encoding computes downstream.
-    # Order-insensitive: the loader may shuffle rows, the encoding itself must not drift.
+    # The cache carries every encoded feature plus the packing-side length columns; comparison
+    # is order-insensitive (the loader may shuffle rows, the encoding must not drift).
     got_by_ids = {tuple(g['input_ids']): g for g in got}
     assert len(got_by_ids) == len(expected)  # no row was dropped or duplicated
     for e in expected:
@@ -210,15 +195,14 @@ def test_export_cached_dataset_roundtrip(tmp_path, tiny_base):
         assert g['length'] == len(g['input_ids'])
 
 
-# --- S12-03 (bnb) + S12-21: a load-time quantized artifact that infer can consume ------------
+# --- a load-time quantized artifact that infer can consume ---------------------------------------
 
 
 @pytest.mark.slow
 @pytest.mark.accel(1)
 def test_bnb_quantize_e2e_produces_a_loadable_4bit_model(tmp_path, tiny_base):
-    """bnb 4-bit load-time quantization end to end: the artifact's config declares the scheme,
-    reloading materializes packed 4-bit weights, and generation runs on the result (S12-21: the
-    exported model is consumed by real inference, not a dead format)."""
+    """bnb 4-bit load-time quantization: the config declares the scheme, reloading materializes
+    packed 4-bit weights, and generation runs on the result."""
     import torch
     from swift.dev.config import QuantizeConfig, TemplateConfig
     from swift.dev.recipe.export import run_quantize

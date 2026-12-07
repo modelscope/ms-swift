@@ -1,23 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""AUDIT-1203 A8 / PPO-CRITIC-GROUP: the critic's data preprocessing must use the CRITIC's own
-parallel width, not the policy's.
-
-`build_critic` copies DistributedConfig and re-spells the per-axis knobs from
-`rl.critic_parallel_spec` (recipe/policy/assembly.py:164-178). Readers other than the mesh builder
-consult those knobs: `processor_cp_size` -> `input_processor_kwargs` decides `padding_free`, which
-is what the collator actually does to every micro-batch. A policy with `context_parallel_size=2`
-and a spec-less (single-rank) critic must therefore preprocess single-path -- `padding_free=False`
--- while the policy itself stays packing/CP.
-
-Oracle: the real `swift.dev.processor.base.processor_cp_size` / `input_processor_kwargs`, run on the
-DistributedConfig that `build_critic` hands to `build_model`. The construction boundary is captured
-(the same seam test_attn_backend.py uses for MegatronModel kwargs) so no GPU / checkpoint is needed;
-nothing about the derivation itself is stubbed.
-
-Reverse-verify: drop the five `value_dist.<axis> = ...` lines in assembly.py (let the policy's sizes
-leak) -> case `policy-cp2 / critic-spec-less` goes RED on both padding_free and cp width.
-CPU-only.
-"""
+"""The critic's preprocessing must use the critic's own parallel width from rl.critic_parallel_spec,
+not the policy's (processor_cp_size decides padding_free); CPU-only."""
 import pytest
 
 from swift.dev.config import (

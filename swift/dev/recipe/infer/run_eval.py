@@ -53,15 +53,13 @@ def run_eval(model_config, template_config, eval_config, *, backend: str = 'vllm
         extra_eval_args=eval_config.extra_eval_args)
 
     if eval_config.eval_url:
-        # api mode: the model already lives behind an OpenAI-compatible endpoint (e.g. a swift
-        # deploy serving a checkpoint), so no local engine, template or adapters are involved --
-        # ``--model`` is the served model name the endpoint routes on.
+        # api mode: the model lives behind an OpenAI-compatible endpoint; no local engine, template
+        # or adapters -- ``--model`` is the served model name the endpoint routes on.
         if adapters:
             logger.warning(f'eval_url scores the served model as-is; ignoring adapters={adapters!r}.')
         from twinkle_agentic.protocol.openai import OpenAI
-        # Local OpenAI-compatible servers (vLLM/Ray Serve) ignore the key value but the
-        # client library refuses to construct without one -- fall back to the community
-        # placeholder so that scoring a local endpoint needs no --eval_api_key.
+        # Local OpenAI-compatible servers ignore the key value but the client library refuses to
+        # construct without one -- fall back to the community placeholder.
         api = OpenAI(
             model=model_config.model,
             api_key=eval_config.eval_api_key or 'EMPTY',

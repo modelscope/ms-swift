@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# Reward rule plugins (selected through ``--orm`` / ``--prm``) over trajectory rows; comparators shared
-# with twinkle/reward.
 
 import json
 import re
@@ -256,10 +254,7 @@ reward_rules = {
     'code_execution': CodeExecutionReward,
 }
 
-#: The 'reward' extension point adopts ``reward_rules`` *itself* as its registry, so
-#: ``@PluginRegistry.register('reward', ...)`` and ``reward_rules['my'] = MyReward`` write to one
-#: dict -- no consumer has to know which form a plugin arrived in, and there is no second roster to
-#: keep in sync. The kind's base is the ``RewardRule`` rule itself (the twinkle ``Reward`` protocol plus
-#: plugin construction contract); an async reward is just a ``RewardRule`` with ``async def __call__``.
+#: The 'reward' extension point adopts ``reward_rules`` itself as its registry, so decorator
+#: registration and dict assignment write to one dict.
 REWARD = PluginRegistry.register_kind(
     'reward', RewardRule, config_field='orm', entries=reward_rules)

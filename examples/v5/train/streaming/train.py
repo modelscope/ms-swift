@@ -1,21 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# STATUS: REFERENCE-ONLY -- assembly seams signature-verified against the live code;
-# not smoke-run. Config values mirror the sibling .sh.
-# v5 STREAMING SFT at the COMPONENT level -- the code twin of train.sh.
-#
-# streaming=True reads the (large, 110k-row) dataset lazily row-by-row instead of materializing
-# it: no full-dataset encode pass, bounded memory, starts training immediately. shuffle_buffer_size
-# is the reservoir that approximates shuffling. With no materialized length there is no epoch
-# boundary, so the run is bounded by max_steps=50 instead of num_train_epochs; truncation_strategy
-# ='delete' drops over-long rows rather than cutting them. The loop below is the standard one --
-# state.reached_max() ends it at the step budget.
-#
-# RAY MODE: mode='ray', nproc_per_node=1 mirrors train.sh. SIMPLIFIED vs the recipe: no resume /
-# eval / best-model tracking -- full scaffolding in swift/dev/recipe/supervised.py::run_supervised.
-#
-# Run: CUDA_VISIBLE_DEVICES=<free card> /usr/local/bin/python examples/v5/train/streaming/train.py
-# Convergence signal: the loss falling over the 50 steps.
-
 import math
 from swift.dev.loss import configure_loss
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -38,7 +21,6 @@ from swift.dev.recipe.utils import (
     StepState,
     write_ckpt_args_json,
 )
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 
 
 def build_configs() -> dict:

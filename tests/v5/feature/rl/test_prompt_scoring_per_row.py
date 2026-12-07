@@ -1,23 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""H-UT3 ① — HF prompt scoring: a variable-length batch scores each row exactly as an
-independent per-row NO-PADDING forward (twinkle 45cefb4e, runs/H07/g41, G41).
-
-Oracle (independent of the code under test): a plain ``AutoModelForCausalLM`` loaded from the
-same tiny checkpoint dir, one forward per prompt with NO padding and NO batch neighbours,
-fp32, ``log_softmax`` over the real tokens only. The engine's ``prompt_logprobs`` /
-``topk_prompt_logprobs`` must match that oracle position-for-position (tiny dense fp32 model:
-bit-exact up to fp32 reduction noise, band 1e-6), and a prompt's score must not depend on
-which OTHER prompts share the batch (score-alone == score-in-mixed-batch).
-
-Reverse (single point, in-process): rebind ``TransformersEngine._prompt_logprobs`` to the
-verbatim pre-a4be8355 batched body (``git show a4be8355^:.../transformers_engine.py``). The
-engine LEFT-pads, so the old ``attention_mask[row, 1:]`` mask scores ONE EXTRA position on
-every short row (pad->first-real-token "prediction"): lengths go red deterministically on
-any model, independent of kernel numerics (G41 old_mask RED signature, len L+1 vs L).
-
-Placement: tests/v5/feature/rl/test_prompt_scoring_per_row.py (uses ``tiny_qwen2_5``).
-Markers: slow + accel(1). Estimated runtime: ~60-90 s (one tiny model load + a few forwards).
-"""
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -85,7 +66,7 @@ def test_variable_length_batch_matches_per_row_no_padding_oracle(tiny_qwen2_5):
 
     engine, template = _engine_and_template(tiny_qwen2_5)
     try:
-        # Distinct real lengths (the G41 contract: short rows must not inherit the long row's width).
+        # Distinct real lengths: short rows must not inherit the long row's width.
         texts = ['Hi.', 'Count to three please.', 'What is the capital of France? Answer briefly.']
         prompts = [_prompt_ids(template, t) for t in texts]
         assert len({len(p) for p in prompts}) == 3, 'fixture must have three distinct lengths'
@@ -109,14 +90,14 @@ def test_variable_length_batch_matches_per_row_no_padding_oracle(tiny_qwen2_5):
 
 
 def test_reverse_old_batched_mask_scores_an_extra_position(tiny_qwen2_5, monkeypatch):
-    """Single-point reverse: the pre-a4be8355 batched body (left-pad + ``attention[row, 1:]``)
-    must be DETECTED -- every short row gains one bogus scored position. Red without the fix."""
+    """Reverse control: the old left-pad batched mask (``attention[row, 1:]``) scores one extra
+    position on every short row and must be detected by the length contract."""
     import torch
     from twinkle.data_format.sampling import SamplingParams
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     def _old_prompt_logprobs(self, inputs, topk):
-        # verbatim pre-a4be8355 body (git show a4be8355^), test-boundary injection only
+        # old left-pad batched body, injected at the test boundary only
         with torch.inference_mode():
             logits = self.model(input_ids=inputs['input_ids'],
                                 attention_mask=inputs['attention_mask']).logits

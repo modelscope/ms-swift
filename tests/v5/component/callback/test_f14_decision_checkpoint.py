@@ -1,16 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""F14 (gap_20261129) — 14-F-1 / 14-F-2 / R-13 (U5_report.md:19): DecisionCheckpointCallback.
-
-The report's three cases against the REAL callback (swift/dev/callback/decision_checkpoint.py):
-  14-F-1: ``checkpoint_dir`` reaches ``save_scoring_head_sidecar`` as the ORIGINAL str (an
-          oss:// URL included — no driver-side staging dir);
-  14-F-2: a per-worker answer list ``[False, True]`` counts as saved (continue to the saved-log),
-          ``[False, False]`` does NOT (no worker wrote the head);
-  R-13:   an OSError from the sidecar write propagates to the caller AND is logged at ERROR.
-
-Oracle: the save/no-save decision table from the input answer list (any()), and the dir identity —
-not another product path. The model double is the report's specified input shape (a sidecar face),
-not a mock of the code under test. CPU-only, unmarked L1.
+"""DecisionCheckpointCallback against the real callback: ``checkpoint_dir`` reaches
+``save_scoring_head_sidecar`` as the ORIGINAL str (oss:// included); a per-worker answer list
+counts as saved via any(); an OSError from the sidecar write propagates AND is logged at ERROR.
+CPU-only L1.
 """
 import logging
 

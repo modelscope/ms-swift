@@ -116,20 +116,10 @@ def resolve_reward_model(value: Optional[str], adapter: Optional[str], sampler_m
                          task_type: Optional[str] = None) -> Optional[RewardSpec]:
     """Decide HOW a model reward is served, from its value plus the sampling backend.
 
-    An http(s) URL is an API judge (checked FIRST -- get_model_info_meta would try to download it);
-    otherwise the checkpoint's real ``task_type`` decides scalar vs generative; ``value=None`` with an
-    ``adapter`` reuses the sampler's own model as a generative judge wearing that LoRA (only when its
-    base IS the sampler's model and the sampler is local); a scalar RM always builds locally.
-
-    ``model_type`` is the caller's explicit ``--orm_model_type`` / ``--prm_model_type`` for this slot: it
-    is threaded INTO ``resolve_model_info`` because that resolution auto-matches the family from the
-    checkpoint and raises on an ambiguous id (a shrunk/tiny checkpoint can match BOTH ``qwen2`` and
-    ``qwen2_gte``) -- attaching the type only onto the returned spec afterwards would be too late.
-
-    ``task_type`` is the caller's explicit ``--orm_task_type`` / ``--prm_task_type`` for this slot, also
-    threaded INTO ``resolve_model_info``: it overrides the checkpoint's inferred head so a plain causal-LM
-    id forced to ``'seq_cls'`` resolves as a SCALAR reward model instead of falling through to the
-    generative-judge branch below (which is what a causal_lm task_type selects).
+    An http(s) URL is an API judge (checked FIRST); otherwise the checkpoint's task_type decides
+    scalar vs generative; ``value=None`` with an ``adapter`` reuses the sampler's model as a
+    generative judge. ``model_type``/``task_type`` are threaded INTO ``resolve_model_info``
+    (family auto-matching can be ambiguous, and the head decides scalar-vs-generative).
     """
     local_backend = backend not in {'client', 'no'}
     if value is None:
@@ -145,10 +135,8 @@ def resolve_reward_model(value: Optional[str], adapter: Optional[str], sampler_m
         return RewardSpec('api', model_id=value, adapter=adapter)
     from swift.dev.model.loader import resolve_model_info
 
-    # A scalar reward model's head emits ONE score, so an explicitly forced seq_cls carries num_labels=1
-    # by definition: resolve_model_info requires num_labels to size a seq_cls head and a plain checkpoint
-    # (e.g. a causal LM reused as an RM) bears none, so supply it here -- the layer that knows this model
-    # is a reward model.
+    # A forced seq_cls carries num_labels=1 by definition (one score head); resolve_model_info
+    # requires num_labels to size the head and a plain checkpoint bears none.
     info_num_labels = 1 if task_type == 'seq_cls' else None
     model_info = resolve_model_info(
         value, model_type=model_type, task_type=task_type, num_labels=info_num_labels)
@@ -168,10 +156,9 @@ def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel:
                     sampler_model: Optional[str], backend: str) -> ChannelPlan:
     """Resolve one merged ``--orm`` / ``--prm`` list into an ordered :class:`ChannelPlan`.
 
-    Registered-name-first: an item naming a registered rule (or a class/callable) is a rule entry; any
-    other item is a reward-model id resolved through :func:`resolve_reward_model`. A channel carries
-    at most ONE reward model; the companion lists align positionally with that model subsequence. The
-    legacy exception: ``adapters`` with one entry and NO model id reuses the sampler as a judge.
+    Registered-name-first; a channel carries at most ONE reward model and the companion lists
+    align positionally with that model subsequence. A lone ``adapters`` entry with no model id
+    reuses the sampler as a judge.
     """
     rules, model_ids = split_channel(list(items))
     if len(model_ids) > 1:
@@ -199,10 +186,8 @@ def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel:
 
     def model_spec(model_id: str, adapter: Optional[str]) -> Optional[RewardSpec]:
         index = model_ids.index(model_id) if model_id in model_ids else None
-        # Resolve the slot's explicit model_type/task_type/revision/template BEFORE the call:
-        # resolve_reward_model needs model_type + task_type up front (resolve_model_info auto-matches the
-        # family and raises on an ambiguous id, and infers the head that decides scalar-vs-generative), so
-        # they cannot wait until the spec is built.
+        # Explicit model_type/task_type must be resolved BEFORE the call: resolve_model_info needs
+        # them up front (family matching and the head that decides scalar-vs-generative).
         model_type = model_type_list[index] if (model_type_list and index is not None) else None
         task_type = task_type_list[index] if (task_type_list and index is not None) else None
         spec = resolve_reward_model(
@@ -249,35 +234,27 @@ class RewardModel:
     def score(self, rows: List[Dict[str, Any]]) -> List[float]:
         """Score message rows with the scalar head -> one float per row.
 
-        task='seq_cls' routes both backends through the score head: forwarding the default
-        'causal_lm' would gather label logps out of a pooled [B, 1] score (a shape error on
-        transformers, and megatron would miss the seq_cls pooling branch entirely). A row is
-        re-encoded with this model's template from its conversation alone (``conversation``
-        drops the policy's token fields).
+        task='seq_cls' routes both backends through the score head; a row is re-encoded with this
+        model's template from its conversation alone.
         """
         from swift.dev.utils.scoring import collect
         from twinkle.data_format import conversation
 
         features = [self.template.encode(copy.deepcopy(conversation(row))) for row in rows]
         outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls')
-        # Under ray, forward_only hands back a LazyCollect Future and ``.get`` projects a nested
-        # handle; materialise it BEFORE any tensor conversion. torch.as_tensor probes len() on its
-        # argument, which projects onto the remote 0-d collected tensor and raises
-        # "len() of a 0-d tensor" (the PRM/ORM scorer sibling of the KTO z_KL LazyCollect fix).
+        # Under ray, forward_only hands back a LazyCollect Future; materialise BEFORE any tensor
+        # conversion (torch.as_tensor probes len(), which fails on a remote 0-d tensor).
         logits = collect(outputs.get('logits'))
         if logits is None:
             raise RuntimeError('reward model forward returned no logits.')
         logits = torch.as_tensor(logits)
         if logits.dim() != 2:
-            # twinkle's seq_cls postprocess (_postprocess_seq_cls) pools the per-token [B, T, C]
-            # head at the last valid token before this runs, so a 3-d tensor here means that
-            # pooling never happened (a model that bypasses the processor). Pooling it again here
-            # would be a second owner of the last-valid-token rule; refuse instead.
+            # twinkle's seq_cls postprocess already pools at the last valid token; a 3-d tensor
+            # here means pooling never happened -- refuse instead of owning the rule twice.
             raise RuntimeError(f'reward model logits must be pooled [B, C], got shape {tuple(logits.shape)}')
         if logits.shape[-1] > 1:
-            # A multi-class head carries C logits per row; without this reduce, reshape(-1) leaks
-            # C scores per row and the FunctionWorker rejects the batch ("returned 2 scores for 1
-            # trajectories", the real PRM ray run). The positive-class probability is the score.
+            # A multi-class head carries C logits per row; take the positive-class probability,
+            # else reshape(-1) leaks C scores per row.
             logits = torch.softmax(logits.float(), dim=-1)[..., -1]
         return logits.reshape(-1).tolist()
 
@@ -353,10 +330,8 @@ def judge_trajectory(template: str, trajectory: Dict[str, Any]) -> Dict[str, Any
 class ApiJudgeReward:
     """LLM-as-judge reward served by a remote OpenAI-compatible endpoint.
 
-    Same judge prompt (:func:`judge_trajectory`) and score parser as the local judge
-    (``GenerativeWorker``), but generation happens on a remote server. Chosen when the channel's
-    model id is an http(s) URL; the judge model name is taken from ``engine_args['model']``. The
-    client is opened on first use, so the reward pickles into the scorer worker that runs it.
+    Same judge prompt and score parser as the local judge; the client is opened on first use so
+    the reward pickles into the scorer worker that runs it.
     """
 
     def __init__(self,

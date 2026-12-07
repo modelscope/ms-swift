@@ -1,6 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""One policy assembly; value requirements, not algorithm names, select the critic."""
-
 from __future__ import annotations
 import copy
 from typing import TYPE_CHECKING, Optional
@@ -136,6 +134,10 @@ def build_critic(
     value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
     value_config.task_type, value_config.num_labels = "seq_cls", 1
     value_dist = configs.distributed
+    # A LoRA policy gets a LoRA critic: the value head rides modules_to_save (fully trainable)
+    # while the frozen backbone needs no fp32 buffers; remote attaches its own adapter below.
+    value_tuner = None
+    critic_train = configs.train
     if configs.distributed.mode == "remote":
         from peft import LoraConfig
 
@@ -154,20 +156,14 @@ def build_critic(
         )
         configure_remote_processor(value, configs.template, value_config, configs.distributed)
     else:
-        # The critic owns its DeviceGroup (sized by critic_parallel_spec; None = single rank), so it
-        # builds with its OWN placement, not the policy's: the policy's nproc/parallel layout would
-        # hand a world-1 critic a dp=N mesh, and MegatronOptimizerGroup would then dist.new_group
-        # ranks outside the critic's process group ("new group's world size should be less or equal").
-        # Complements auxiliary_mesh's single-rank default (the MESH side): this is the CONFIG side,
-        # which build_model reads for nproc_per_node/parallel_spec. Keep the run's training knobs
-        # (distributed optimizer / overlap / recompute) -- the critic trains too.
+        # The critic builds with its OWN placement (critic_parallel_spec), not the policy's: a
+        # world-1 critic given the policy's dp=N mesh would create groups outside its process group.
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.nproc_per_node = critic_world
         value_dist.parallel_spec = rl.critic_parallel_spec or f"dp{critic_world}"
-        # The per-axis knobs still describe the POLICY; readers other than the mesh builder (the
-        # processor's padding width, DeepSpeed's batch size) consult them, so spell the critic's
-        # layout there too instead of letting the policy's sizes leak into the critic.
+        # The per-axis knobs still describe the policy; other readers (processor padding width,
+        # DeepSpeed batch size) consult them, so spell the critic's layout there too.
         from twinkle import DeviceMesh
 
         axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
@@ -176,17 +172,41 @@ def build_critic(
         value_dist.context_parallel_size = axes.get("cp_size", 1)
         value_dist.expert_model_parallel_size = axes.get("ep_size", 1)
         value_dist.sequence_parallel = bool(axes.get("sequence_parallel", False))
+        if has_adapter(configs.tuner) and configs.tuner.tuner == "lora":
+            value_tuner = configs.tuner
+        # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
+        # master params + bf16 grads + precision-aware Adam state, halving the optimizer buffer.
+        from swift.dev.builder.model import is_megatron_backend
+
+        actor_dtype = getattr(rl, "actor_param_dtype", "float32")
+        critic_train = configs.train
+        if actor_dtype != "float32" and is_megatron_backend(value_dist):
+            critic_train = copy.copy(configs.train)
+            critic_train.main_params_dtype = "fp16"
+            critic_train.main_grads_dtype = "bf16"
+            critic_train.use_precision_aware_optimizer = True
+            # exp_avg_dtype / exp_avg_sq_dtype keep what configs.train carries, so the caller
+            # controls the precision-aware Adam-state precision.
         value = build_model(
             value_config,
             value_dist,
-            configs.train,
+            critic_train,
+            value_tuner,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
             device_mesh=device_mesh,
             remote_group=CRITIC_GROUP,
             instance_id="value",
-            torch_dtype="float32",
+            torch_dtype=actor_dtype,
         )
+        if value_tuner is not None:
+            from swift.dev.builder.adapter import apply_tuner
+
+            # task_type is the critic's own seq_cls (not the policy template's causal_lm) so the
+            # value head lands in modules_to_save and trains whole alongside the LoRA backbone.
+            apply_tuner(
+                value, value_tuner, gradient_accumulation_steps=1, task_type="seq_cls", model_config=value_config
+            )
         value.set_processor(
             InputProcessor, **input_processor_kwargs(template, configs.template, value_dist, value_config)
         )
@@ -194,10 +214,10 @@ def build_critic(
     configure_ppo_value_loss(value, rl)
     configure_optimizer(
         value,
-        configs.train,
+        critic_train,
         num_training_steps=max_steps,
         distributed_config=value_dist,
-        tuner_config=None,
+        tuner_config=value_tuner,
         plugin_config=None,
     )
     configure_ppo_value_metric(value, rl)
@@ -310,6 +330,9 @@ def build_policy_objects(
             disable_adapter=has_adapter(configs.tuner) and not rl.ref_adapters and not rl.sync_ref_model,
             model_type=rl.ref_model_type,
             model_revision=rl.ref_model_revision,
+            megatron_config=configs.megatron,
+            moe_config=configs.moe,
+            train_config=configs.train,
         )
     teacher = build_ref_model(
         name=TEACHER_GROUP,
@@ -326,6 +349,9 @@ def build_policy_objects(
         model_type=rl.teacher_model_type,
         model_revision=rl.teacher_model_revision,
         deepspeed=rl.teacher_deepspeed,
+        megatron_config=configs.megatron,
+        moe_config=configs.moe,
+        train_config=configs.train,
     )
     worker_group = None if remote else CONTROL_GROUP
     scorer_kwargs = dict(

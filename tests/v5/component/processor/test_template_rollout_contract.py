@@ -1,9 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-"""The template's rollout contract and the field registry it splices by.
-
-Labels / masks are asserted in INPUT order (unrolled), where each appended role's effect is a plain
-slice; the stored next-token order is that rolled left by one.
-"""
+"""Labels/masks are asserted in INPUT (unrolled) order; stored next-token order is that rolled left by one."""
 
 from pathlib import Path
 
@@ -142,10 +138,8 @@ def test_sampled_turn_obeys_raise_max_length_strategy():
 
 @pytest.mark.parametrize("strategy", ["right", "left"])
 def test_post_pipeline_refuses_to_truncate_an_append(strategy):
-    """d0dbaee86: an appended completion is NEVER truncated -- the banked ids are what the sampler
-    produced and labels/logps align to them position by position. left/right therefore raise
-    MaxLengthError exactly like twinkle's base finalize (the rollout treats it as 'unfit'),
-    instead of silently cutting the rollout to max_length."""
+    """An appended completion is NEVER truncated: banked ids align with labels/logps position by
+    position, so left/right raise MaxLengthError instead of silently cutting the rollout."""
     contract = _Contract(max_length=4, truncation_strategy=strategy)
     with pytest.raises(MaxLengthError, match=r"row\(5\) is larger than the max_length\(4\)"):
         contract.finalize_appended_features(

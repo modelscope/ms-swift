@@ -132,6 +132,11 @@ def get_target_modules(args, model):
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            meta = getattr(args, 'megatron_model_meta', None)
+            excludes = getattr(meta, 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
+            target_modules += list(getattr(meta, 'lora_extra_modules', ()))
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
