@@ -1987,10 +1987,16 @@ def _sync_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, model_dir: str) -> N
 
 
 def _parse_qwen4_exp_ple_cpu_offload() -> Optional[bool]:
-    """The shared n-gram offload switch; None when unset (legacy alias is honoured)."""
-    for name in ('NGRAM_EMBEDDING_CPU_OFFLOAD', 'PLE_CPU_OFFLOAD'):
-        if name in os.environ:
-            return get_env_args(name, bool, None)
+    """The shared offload switch for the Engram/PLE table; None when unset.
+
+    `PLE_CPU_OFFLOAD` is still read, because dropping it would silently turn an explicit
+    `=0` into the default (offload + freeze).
+    """
+    if 'NGRAM_EMBEDDING_CPU_OFFLOAD' in os.environ:
+        return get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, None)
+    if 'PLE_CPU_OFFLOAD' in os.environ:
+        logger.warning_once('`PLE_CPU_OFFLOAD` is deprecated; use `NGRAM_EMBEDDING_CPU_OFFLOAD`.')
+        return get_env_args('PLE_CPU_OFFLOAD', bool, None)
     return None
 
 

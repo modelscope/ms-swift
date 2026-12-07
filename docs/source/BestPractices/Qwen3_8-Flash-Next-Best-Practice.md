@@ -48,7 +48,7 @@ LoRA 训练默认把它卸载到主机内存；Megatron 后端由 mcore-bridge �
 
 ```shell
 # 8*70G
-PLE_CPU_OFFLOAD=1 \
+NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
@@ -100,7 +100,7 @@ megatron sft \
 | **并行策略** | TP4/EP2/PP2 | 8192 | – | full | – | 105.7 | +39.8% | 2.58× |
 | | TP2/EP4/PP1 | 8192 | – | full | – | 142.5 | +88.5% | **0.80×** |
 
-<sub>PF = padding_free，RC = recompute_granularity，PLE offload = PLE 表卸载到主机内存（`PLE_CPU_OFFLOAD=1`）；“–” 表示当时未开启。**耗时列是单步时长的相对值，数值越大越慢**（如 1.32× = 每步耗时是基线的 1.32 倍）。</sub>
+<sub>PF = padding_free，RC = recompute_granularity，PLE offload = PLE 表卸载到主机内存（`NGRAM_EMBEDDING_CPU_OFFLOAD=1`）；“–” 表示当时未开启。**耗时列是单步时长的相对值，数值越大越慢**（如 1.32× = 每步耗时是基线的 1.32 倍）。</sub>
 
 
 ## 强化学习（GRPO）
@@ -111,7 +111,7 @@ megatron sft \
 # 8*135G
 SYSTEM_PROMPT="Please reason step by step, and put your final answer within \\boxed{}."
 
-PLE_CPU_OFFLOAD=1 \
+NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \

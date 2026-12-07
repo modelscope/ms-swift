@@ -44,10 +44,26 @@ def test_parse_ple_cpu_offload(monkeypatch):
     for raw, expected in (('1', True), ('true', True), ('0', False), ('false', False), ('off', False)):
         monkeypatch.setenv('NGRAM_EMBEDDING_CPU_OFFLOAD', raw)
         assert _parse_qwen4_exp_ple_cpu_offload() is expected, raw
-    # legacy alias still honoured when the shared switch is absent
+    # deprecated alias still honoured, so an explicit 0 is not flipped to the default
     monkeypatch.delenv('NGRAM_EMBEDDING_CPU_OFFLOAD')
+    monkeypatch.setenv('PLE_CPU_OFFLOAD', '0')
+    assert _parse_qwen4_exp_ple_cpu_offload() is False
     monkeypatch.setenv('PLE_CPU_OFFLOAD', '1')
     assert _parse_qwen4_exp_ple_cpu_offload() is True
+
+
+def _toy_model(frozen: bool):
+    model = nn.Module()
+    model.model = nn.Module()
+    model.model.language_model = nn.Module()
+    layer = nn.Module()
+    layer.ple = nn.Module()
+    layer.ple.ple_embedding = nn.Module()
+    embedding = nn.Embedding(8, 3)
+    embedding.requires_grad_(not frozen)
+    layer.ple.ple_embedding.ngram_embedding = embedding
+    model.model.language_model.layers = nn.ModuleList([layer])
+    return model, layer, embedding
 
 
 def test_build_ple_offload_device_map_is_exclusive_and_complete():
@@ -119,6 +135,7 @@ def test_proxy_matches_embedding_across_sequence_lengths():
 def test_cache_check_rejects_wrong_dtype(tmp_path):
     """A cache written under another dtype must fail validation so it is rebuilt."""
     from safetensors.torch import save_file
+
     from swift.model.models.qwen import _check_qwen4_exp_ple_ngram_cache
 
     path = str(tmp_path / 'ple.safetensors')

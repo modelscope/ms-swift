@@ -64,7 +64,7 @@ LoRA training offloads the table to host memory and freezes it by default (21.2 
 The Megatron backend is controlled by mcore-bridge's `NGRAM_EMBEDDING_CPU_OFFLOAD`; the script sets it explicitly, which works on both old and new versions.
 
 ```shell
-PLE_CPU_OFFLOAD=1 \
+NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
@@ -103,5 +103,5 @@ Measured under the same conditions:
 | 4096 | 1.36 s/it | 29.4 GiB |
 | 8192 | 1.66 s/it | 45.3 GiB |
 
-<sub>\* PLE offload is `PLE_CPU_OFFLOAD=1`, which moves the ~38 GiB PLE table to host memory; this row does not set it.<br>
+<sub>\* PLE offload is `NGRAM_EMBEDDING_CPU_OFFLOAD=1`, which moves the ~38 GiB PLE table to host memory; this row does not set it.<br>
 † MTP means training one extra layer, i.e. `--mtp_num_layers auto` (the default); the script above disables it with `--mtp_num_layers 0`.</sub>

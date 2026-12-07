@@ -437,15 +437,13 @@ class TunerMixin:
             from swift.model.models.qwen import _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host
             from swift.template import Template
             if is_deepspeed_zero3_enabled():
-                logger.warning(
-                    'The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
-                    'before it can be moved to host memory. Use `--fsdp fsdp2` to train this model with '
-                    'the table offloaded.')
+                logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
+                               'before it can be moved to host memory. Use `--fsdp fsdp2` to train this model with '
+                               'the table offloaded.')
             elif args.tuner_type == 'full' and _parse_qwen4_exp_ple_cpu_offload() is None:
                 # The loader left the table on CPU; dropping `hf_device_map` makes Trainer call
                 # `model.to(device)`, which moves it back. That round trip is intentional.
-                logger.warning(
-                    'Full fine-tuning keeps the PLE n-gram table on the accelerator and shards it like any '
-                    'other weight. Set NGRAM_EMBEDDING_CPU_OFFLOAD=1 to offload and freeze it.')
+                logger.warning('Full fine-tuning keeps the PLE n-gram table on the accelerator and shards it like any '
+                               'other weight. Set NGRAM_EMBEDDING_CPU_OFFLOAD=1 to offload and freeze it.')
             _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))
         return model

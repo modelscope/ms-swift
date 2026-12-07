@@ -5,7 +5,7 @@
 # Parallel shape for 8-GPU LoRA: TP1/EP8/PP1. At seq=2048 this measures 1.25 s/it;
 # TP2/EP4 measures 3.21 s/it.
 #
-# PLE_CPU_OFFLOAD=1 moves the ~20B n-gram table to host memory (it is only sharded along TP):
+# NGRAM_EMBEDDING_CPU_OFFLOAD=1 moves the ~20B n-gram table to host memory (it is only sharded along TP):
 # 59.9 -> 21.8 GiB per GPU at seq=2048, with step time unchanged. The table is frozen while
 # offloaded: LoRA is unaffected, full fine-tuning would leave it untrained. Newer mcore-bridge
 # versions default to this; setting it explicitly also covers 1.7.0.
@@ -14,7 +14,7 @@
 # seq=2048 measures 1.43 s/it / 23.9 GiB.
 
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
-PLE_CPU_OFFLOAD=1 \
+NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 NPROC_PER_NODE=8 \
 megatron sft \
