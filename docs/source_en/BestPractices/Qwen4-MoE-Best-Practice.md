@@ -57,9 +57,7 @@ Measured at different sequence lengths (8 GPUs, LoRA rank 8, `micro_batch_size=1
 
 <sub>\* `activation_checkpointing: false` in `swift/config/fsdp2.json` (the default is `true`).</sub>
 
-With FSDP2, LoRA training keeps the frozen PLE table in host memory automatically, so it does not occupy VRAM.
-
-Under full fine-tuning the table is sharded like any other weight; `NGRAM_EMBEDDING_CPU_OFFLOAD=1` offloads it to host memory instead, and the table is then frozen and not trained.
+The PLE table is offloaded to host memory and frozen by default; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
 
 ### Megatron backend
 
@@ -103,7 +101,5 @@ Measured under the same conditions:
 | 4096 | 1.36 s/it | 29.4 GiB |
 | 8192 | 1.66 s/it | 45.3 GiB |
 
-<sub>\* PLE offload is `NGRAM_EMBEDDING_CPU_OFFLOAD=1`, which moves the ~38 GiB PLE table to host memory; the script above sets it, this row does not.<br>
+<sub>\* PLE offload is `NGRAM_EMBEDDING_CPU_OFFLOAD=1`, which moves the ~38 GiB PLE table to host memory; this row does not set it.<br>
 † MTP means training one extra layer, i.e. `--mtp_num_layers auto` (the default); the script above disables it with `--mtp_num_layers 0`.</sub>
-
-With `NGRAM_EMBEDDING_CPU_OFFLOAD=1` the table is frozen and receives no gradient: LoRA is unaffected, while full fine-tuning would leave this part of the weights untrained.

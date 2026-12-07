@@ -430,9 +430,18 @@ class TunerMixin:
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
         model = apply_model_prepare_hooks(args, model)
-        if (args.model_type in {'qwen4_exp', 'qwen4_moe'} and args.fsdp
-                and args.fsdp_config.get('fsdp_version', 2) == 2):
-            from swift.model.models.qwen import _pin_qwen4_exp_ple_ngram_on_host
+        # Non-FSDP runs already placed the table at load time, making this an idempotent no-op;
+        # FSDP needs it here because the tuner decides trainability first, and a host-resident
+        # table cannot receive gradients.
+        if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
+            from swift.model.models.qwen import _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host
             from swift.template import Template
+            if is_deepspeed_zero3_enabled():
+                logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
+                               'before it can be moved to host memory. Use `--fsdp fsdp2` to train this model with '
+                               'the table offloaded.')
+            elif args.tuner_type == 'full' and _parse_qwen4_exp_ple_cpu_offload():
+                logger.warning('The PLE n-gram table is offloaded to host memory and frozen. '
+                               'Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to train it on the accelerator.')
             _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))
         return model
