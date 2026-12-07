@@ -40,9 +40,9 @@ The training backend uses Megatron. For environment preparation, please refer to
 
 The N-gram embedding table holds 51B parameters (~**95GiB** in bf16), and can only be sharded along TP.
 
-LoRA training offloads it to host memory by default; the Megatron backend is controlled by mcore-bridge's `NGRAM_EMBEDDING_CPU_OFFLOAD`, which the script sets explicitly.
+It is offloaded to host memory by default; the Megatron backend is controlled by mcore-bridge's `NGRAM_EMBEDDING_CPU_OFFLOAD`, which the script sets explicitly.
 
-An offloaded table is frozen and receives no gradient. Full-parameter training keeps it on the accelerator and shards it like any other weight.
+The offloaded table is frozen and not trained; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
 
 8-GPU LoRA fine-tuning:
 

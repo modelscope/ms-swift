@@ -40,9 +40,9 @@ pip install -U git+https://github.com/Dao-AILab/causal-conv1d --no-build-isolati
 
 N-gram 嵌入表占了 51B 参数、bf16 下约 **95GiB**，而且只能沿 TP 切分。
 
-LoRA 训练默认把它卸载到主机内存；Megatron 后端由 mcore-bridge 的 `NGRAM_EMBEDDING_CPU_OFFLOAD` 控制，脚本里显式设置。
+框架默认把它卸载到主机内存；Megatron 后端由 mcore-bridge 的 `NGRAM_EMBEDDING_CPU_OFFLOAD` 控制，脚本里显式设置。
 
-该表卸载后会被冻结、不参与训练。全参数训练默认不卸载，与其他权重一起分片。
+该表卸载后会被冻结、不参与训练，训练需设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0`。
 
 8 卡 LoRA 微调：
 

@@ -57,7 +57,7 @@ swift sft \
 
 <sub>\* 对应 `swift/config/fsdp2.json` 里的 `activation_checkpointing: false`（默认 `true`）。</sub>
 
-LoRA 训练默认把表卸载到主机内存并冻结，不占用显存（seq=2048 下 21.2 GiB）。全参数训练默认与其他权重一起分片，设 `NGRAM_EMBEDDING_CPU_OFFLOAD=1` 可改为卸载并冻结；`=0` 则连 LoRA 也留在加速器上。
+PLE 表默认卸载到主机内存并冻结，训练需设 `NGRAM_EMBEDDING_CPU_OFFLOAD=0`。
 
 ### Megatron 后端
 

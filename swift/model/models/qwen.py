@@ -1962,7 +1962,7 @@ def _sync_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, model_dir: str) -> N
     """Export the bf16 table once on rank 0, then load that cache on every rank."""
     if not is_dist() or get_dist_setting()[2] <= 1:
         return
-    if _parse_qwen4_exp_ple_cpu_offload() is False:
+    if not _parse_qwen4_exp_ple_cpu_offload():
         return  # the table stays on the accelerator; the cache would never be read
     import hashlib
     import torch.distributed as dist
@@ -1986,18 +1986,18 @@ def _sync_qwen4_exp_ple_ngram_cache(model: PreTrainedModel, model_dir: str) -> N
     logger.info(f'Loaded Qwen4Exp PLE n-gram embedding from cache: {cache_path}')
 
 
-def _parse_qwen4_exp_ple_cpu_offload() -> Optional[bool]:
-    """The shared offload switch for the Engram/PLE table; None when unset.
+def _parse_qwen4_exp_ple_cpu_offload() -> bool:
+    """Offload the Engram/PLE table to host memory; on by default.
 
-    `PLE_CPU_OFFLOAD` is still read, because dropping it would silently turn an explicit
-    `=0` into the default (offload + freeze).
+    A host-resident table cannot receive gradients, so offloading freezes it -- including
+    under full fine-tuning. Set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to keep the table trainable.
     """
     if 'NGRAM_EMBEDDING_CPU_OFFLOAD' in os.environ:
-        return get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, None)
+        return get_env_args('NGRAM_EMBEDDING_CPU_OFFLOAD', bool, True)
     if 'PLE_CPU_OFFLOAD' in os.environ:
         logger.warning_once('`PLE_CPU_OFFLOAD` is deprecated; use `NGRAM_EMBEDDING_CPU_OFFLOAD`.')
-        return get_env_args('PLE_CPU_OFFLOAD', bool, None)
-    return None
+        return get_env_args('PLE_CPU_OFFLOAD', bool, True)
+    return True
 
 
 def _build_qwen4_exp_ple_offload_device_map(model: nn.Module, target_device: str) -> Optional[Dict[str, str]]:
@@ -2035,17 +2035,13 @@ def _build_qwen4_exp_ple_offload_device_map(model: nn.Module, target_device: str
 def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
     """Move PLE tables to host memory so no sharder splits or all-gathers them.
 
-    `NGRAM_EMBEDDING_CPU_OFFLOAD` (legacy `PLE_CPU_OFFLOAD`) overrides the default:
-      * unset   -- offload only tables that need no gradient (LoRA); full FT keeps them.
-      * 1/true  -- always offload; a trainable table is frozen first.
-      * 0/false -- never offload, keeping the table on the accelerator.
+    On by default; `NGRAM_EMBEDDING_CPU_OFFLOAD=0` keeps the table on the accelerator.
     """
-    forced = _parse_qwen4_exp_ple_cpu_offload()
+    offload = _parse_qwen4_exp_ple_cpu_offload()
 
     pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
         weight = ngram_mod.weight
-        offload = forced if forced is not None else not weight.requires_grad
         if not offload:
             kept += 1
             continue
@@ -2068,7 +2064,7 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
     if pinned:
         logger.info('Pinned Qwen4Exp PLE n-gram embedding(s) on host CPU and excluded them from the '
                     'optimizer/sharding.')
-    if kept and forced is False:
+    if kept:
         logger.info('NGRAM_EMBEDDING_CPU_OFFLOAD is disabled: the PLE n-gram table stays on the accelerator.')
 
 
@@ -2183,7 +2179,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
             dev_map = model_kwargs.get('device_map')
             # On a 96 GiB card the table alone would OOM the load, so place it on CPU before the
             # weights are read. 'auto' means model parallelism; leave that placement alone.
-            if (not self.return_dummy_model and _parse_qwen4_exp_ple_cpu_offload() is not False
+            if (not self.return_dummy_model and _parse_qwen4_exp_ple_cpu_offload()
                     and isinstance(dev_map, str) and dev_map.split(':')[0] in {'cuda', 'npu', 'musa', 'mps', 'xpu'}
                     and getattr(config, 'text_config', config).ple_layer_ids):
                 from accelerate import init_empty_weights
@@ -2191,7 +2187,7 @@ class Qwen4ExpLoader(Qwen3VLLoader):
 
                 with init_empty_weights():
                     ple_device_map = _build_qwen4_exp_ple_offload_device_map(self.auto_model_cls(config), dev_map)
-            elif (dev_map == 'auto' and _parse_qwen4_exp_ple_cpu_offload() is not False
+            elif (dev_map == 'auto' and _parse_qwen4_exp_ple_cpu_offload()
                   and getattr(config, 'text_config', config).ple_layer_ids):
                 logger.info("device_map='auto' (model parallelism): PLE placement is left to accelerate.")
 

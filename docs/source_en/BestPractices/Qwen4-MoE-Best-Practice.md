@@ -57,7 +57,7 @@ Measured at different sequence lengths (8 GPUs, LoRA rank 8, `micro_batch_size=1
 
 <sub>\* `activation_checkpointing: false` in `swift/config/fsdp2.json` (the default is `true`).</sub>
 
-LoRA training offloads the table to host memory and freezes it by default (21.2 GiB at seq=2048). Full fine-tuning keeps it on the accelerator and shards it like any other weight; `NGRAM_EMBEDDING_CPU_OFFLOAD=1` switches to offload + freeze, `=0` keeps even LoRA on the accelerator.
+The PLE table is offloaded to host memory and frozen by default; set `NGRAM_EMBEDDING_CPU_OFFLOAD=0` to train it.
 
 ### Megatron backend
 

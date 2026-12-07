@@ -40,7 +40,7 @@ def _toy_model(frozen: bool):
 def test_parse_ple_cpu_offload(monkeypatch):
     for name in ('NGRAM_EMBEDDING_CPU_OFFLOAD', 'PLE_CPU_OFFLOAD'):
         monkeypatch.delenv(name, raising=False)
-    assert _parse_qwen4_exp_ple_cpu_offload() is None
+    assert _parse_qwen4_exp_ple_cpu_offload() is True  # on by default
     for raw, expected in (('1', True), ('true', True), ('0', False), ('false', False), ('off', False)):
         monkeypatch.setenv('NGRAM_EMBEDDING_CPU_OFFLOAD', raw)
         assert _parse_qwen4_exp_ple_cpu_offload() is expected, raw
@@ -82,11 +82,11 @@ def test_build_ple_offload_device_map_is_exclusive_and_complete():
 @pytest.mark.parametrize(
     'env,frozen,is_proxy,requires_grad',
     [
-        (None, False, False, True),  # unset: a trainable table (full FT) stays trainable
-        (None, True, True, False),  # unset: a frozen table (LoRA) is offloaded
+        (None, False, True, False),  # unset: offload even a trainable table, freezing it
+        (None, True, True, False),
         ('0', False, False, True),  # explicit opt-out keeps it on the accelerator
         ('0', True, False, False),
-        ('1', False, True, False),  # explicit offload freezes a trainable table
+        ('1', False, True, False),
         ('1', True, True, False),
     ])
 def test_pin_ple_semantics(monkeypatch, env, frozen, is_proxy, requires_grad):
