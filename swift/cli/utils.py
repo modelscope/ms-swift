@@ -30,15 +30,24 @@ def sync_musa_visible_devices():
         os.environ['MUSA_VISIBLE_DEVICES'] = visible_devices
 
 
-def try_use_single_device_mode():
-    if os.environ.get('SWIFT_SINGLE_DEVICE_MODE', '0') == '1':
+def try_use_single_device_mode(*, npu_only=False):
+    if os.environ.get('SWIFT_SINGLE_DEVICE_MODE', '0') != '1':
+        return
+    local_rank = os.environ.get('LOCAL_RANK')
+    if local_rank is None:
+        return
+
+    # select_device sets all three variables. The installed backend determines whether to use the Ascend list.
+    if (os.environ.get('ASCEND_RT_VISIBLE_DEVICES') and importlib.util.find_spec('torch_npu') is not None
+            and not (is_torch_musa_installed() and is_torchada_available())):
+        env_key = 'ASCEND_RT_VISIBLE_DEVICES'
+    elif npu_only:
+        return
+    else:
         # On MUSA the runtime reads MUSA_VISIBLE_DEVICES (see `sync_musa_visible_devices`).
         env_key = 'MUSA_VISIBLE_DEVICES' if 'MUSA_VISIBLE_DEVICES' in os.environ else 'CUDA_VISIBLE_DEVICES'
-        visible_devices = os.environ.get(env_key)
-        local_rank = os.environ.get('LOCAL_RANK')
-        if local_rank is None or not visible_devices:
-            return
-        visible_devices = visible_devices.split(',')
-        visible_device = visible_devices[int(local_rank)]
-        os.environ[env_key] = str(visible_device)
-        os.environ['LOCAL_RANK'] = '0'
+    visible_devices = os.environ.get(env_key)
+    if not visible_devices:
+        return
+    os.environ[env_key] = visible_devices.split(',')[int(local_rank)]
+    os.environ['LOCAL_RANK'] = '0'

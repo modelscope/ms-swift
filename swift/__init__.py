@@ -11,6 +11,9 @@ if is_torch_musa_installed() and is_torchada_available():
     try_use_single_device_mode()
     # torchada redirects the torch.cuda.* APIs to torch.musa, so it must be imported before anything uses them.
     import torchada  # noqa: F401
+else:
+    # PyTorch can load torch_npu on import, so set Ascend visibility before swift.utils imports TRL.
+    try_use_single_device_mode(npu_only=True)
 
 from .utils.import_utils import _LazyModule  # noqa: E402
 
