@@ -71,6 +71,7 @@ Swift DOCUMENTATION
    BestPractices/Qwen3_8-Flash-Next-Best-Practice.md
    BestPractices/Flexble-Quantization-With-Entropack.md
    BestPractices/deepseek-v4.md
+   BestPractices/Inkling2-Mini-Best-Practice.md
    BestPractices/MLLM-Registration.md
    BestPractices/Embedding.md
    BestPractices/Reranker.md
