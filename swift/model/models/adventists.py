@@ -47,7 +47,7 @@ register_model(
     ModelMeta(
         MLLMModelType.sophon_realtime,
         [ModelGroup([
-            Model('AdventistsAI/Sophon-Realtime-v1:base'),
+            Model('AdventistsAI/Sophon-Realtime-v1:base', 'adventists-ai/DuplexJev-32B-Para'),
         ])],
         SophonRealtimeLoader,
         template=TemplateType.sophon_realtime,
