@@ -17,6 +17,7 @@ from contextlib import contextmanager, nullcontext
 from copy import copy, deepcopy
 from dacite import from_dict
 from dataclasses import asdict, dataclass
+from datetime import timedelta
 from math import ceil
 from peft.utils.save_and_load import get_peft_model_state_dict
 from queue import Queue
@@ -225,6 +226,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             self.teacher_configs = parse_teacher_model_server(teacher_model_server)
             if self.accelerator.is_main_process:
                 self.teacher_clients = [VLLMInferClient(base_urls=[cfg.url]) for cfg in self.teacher_configs]
+            self._init_rollout_gloo_group()
 
         self.teacher_ds3_gather_for_generation = getattr(self.args, 'ds3_gather_for_generation', False)
         self.is_teacher_ds3 = None
@@ -263,6 +265,49 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         finally:
             self.offload_model(self.accelerator.unwrap_model(self.teacher_model))
 
+    def _init_rollout_gloo_group(self) -> None:
+        """Create a dedicated Gloo process group for server-side rollout object collectives.
+
+        Routing Python-object collectives through a Gloo group configured with
+        ``self.args.ddp_timeout`` keeps NCCL untouched for model training while preventing
+        long server-side rollouts from triggering the NCCL watchdog timeout.
+        """
+        if getattr(self, '_rollout_gloo_group', None) is not None:
+            return
+        if not (dist.is_available() and dist.is_initialized()):
+            self._rollout_gloo_group = None
+            return
+        if not dist.is_gloo_available():
+            logger.warning_once(
+                'Gloo backend is not available; falling back to the default process group for server rollout.')
+            self._rollout_gloo_group = None
+            return
+        ddp_timeout = getattr(self.args, 'ddp_timeout', None)
+        group_kwargs = {}
+        if ddp_timeout is not None:
+            timeout = ddp_timeout if isinstance(ddp_timeout, timedelta) else timedelta(seconds=ddp_timeout)
+            if timeout.total_seconds() > 0:
+                group_kwargs['timeout'] = timeout
+        self._rollout_gloo_group = dist.new_group(backend='gloo', **group_kwargs)
+
+    def _rollout_gather_object(self, obj: Any) -> Any:
+        """Gather objects across ranks via the dedicated rollout Gloo group when active."""
+        group = getattr(self, '_rollout_gloo_group', None)
+        if group is not None and dist.is_initialized():
+            output_objects = [None] * dist.get_world_size(group)
+            dist.all_gather_object(output_objects, obj, group=group)
+            return [item for sublist in output_objects for item in sublist]
+        return gather_object(obj)
+
+    def _rollout_broadcast_object_list(self, object_list: List[Any], from_process: int = 0) -> List[Any]:
+        """Broadcast an object list across ranks via the dedicated rollout Gloo group when active."""
+        group = getattr(self, '_rollout_gloo_group', None)
+        if group is not None and dist.is_initialized():
+            if object_list:
+                dist.broadcast_object_list(object_list, src=from_process, group=group)
+            return object_list
+        return broadcast_object_list(object_list, from_process=from_process)
+
     def _gather_teacher_requests(self, requests: List[Any]) -> Dict[str, Any]:
         """Phase 1 (all ranks, collective): gather this teacher's requests across DP.
 
@@ -272,8 +317,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         routing each rank's routed subset may differ in length, so equal-length slicing misaligns.
         """
         n_local = len(requests)
-        all_requests = gather_object(requests)
-        all_counts = gather_object([n_local])  # per-rank counts in rank order
+        all_requests = self._rollout_gather_object(requests)
+        all_counts = self._rollout_gather_object([n_local])  # per-rank counts in rank order
         return {'all_requests': all_requests, 'all_counts': all_counts, 'n_local': n_local}
 
     def _infer_teacher_requests(self, handle: Dict[str, Any], topk: int, teacher_client: Optional[Any] = None):
@@ -292,7 +337,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
     def _scatter_teacher_parsed(self, handle: Dict[str, Any], parsed_global):
         """Phase 3 (all ranks, collective): broadcast the parsed result and slice this rank's part."""
         container = [parsed_global]
-        broadcast_object_list(container, from_process=0)
+        self._rollout_broadcast_object_list(container, from_process=0)
         parsed_global = container[0]
         rank = self.accelerator.process_index
         offset = sum(handle['all_counts'][:rank])
@@ -386,6 +431,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         self.base_sync_done = False
         self._last_loaded_step = -1  # tag to avoid useless loading during grad accumulation
         self._cached_vllm_param_names = None
+        self._rollout_gloo_group = getattr(self, '_rollout_gloo_group', None)
         # split model parameters into batches for synchronized weight transfer / ref sync
         if not args.use_vllm:
             infer_template = copy(self.template)
@@ -412,6 +458,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             self.use_gym_env = bool(explicit_use_gym_env)
 
         if self.vllm_mode == 'server':
+            self._init_rollout_gloo_group()
             if self.accelerator.is_main_process:
                 from swift.rlhf_trainers.utils import check_rollout_truncation_config
                 check_rollout_truncation_config(self.template, self.vllm_client.get_engine_type())
@@ -426,10 +473,10 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 enable_multi_turn = [self.enable_server_multi_turn]
                 enable_lora = [False]
                 use_gym_env = [self.use_gym_env]
-            self.vllm_use_async_engine = broadcast_object_list(vllm_use_async_engine, from_process=0)[0]
-            self.use_gym_env = broadcast_object_list(use_gym_env, from_process=0)[0]
-            self.enable_server_multi_turn = broadcast_object_list(enable_multi_turn, from_process=0)[0]
-            self.rollout_enable_lora = broadcast_object_list(enable_lora, from_process=0)[0]
+            self.vllm_use_async_engine = self._rollout_broadcast_object_list(vllm_use_async_engine, from_process=0)[0]
+            self.use_gym_env = self._rollout_broadcast_object_list(use_gym_env, from_process=0)[0]
+            self.enable_server_multi_turn = self._rollout_broadcast_object_list(enable_multi_turn, from_process=0)[0]
+            self.rollout_enable_lora = self._rollout_broadcast_object_list(enable_lora, from_process=0)[0]
 
         elif self.vllm_mode == 'colocate':
             if not self.accelerator.num_processes % self.vllm_tensor_parallel_size == 0:
@@ -1157,7 +1204,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             rollout_fn=lambda reqs, cfg: self._rollout(reqs, cfg),
             request_config=request_config,
             max_turns=self.args.max_turns,
-            gather_fn=gather_object,
+            gather_fn=self._rollout_gather_object,
         )
         return self._postprocess_rollout_outputs(samples, rollout_outputs)
 
@@ -1283,8 +1330,8 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
             all_requests = infer_requests
             all_requests_lengths = [per_device_size] + [0] * (self.accelerator.num_processes - 1)
         else:
-            all_requests = gather_object(infer_requests)
-            all_requests_lengths = gather_object([len(infer_requests)])
+            all_requests = self._rollout_gather_object(infer_requests)
+            all_requests_lengths = self._rollout_gather_object([len(infer_requests)])
 
         if not any(requests for requests in all_requests):
             return []
@@ -1300,7 +1347,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
         if self.enable_server_multi_turn:
             self.dynamic_num_samples = False
             outputs_count = [len(all_outputs)] if self.accelerator.is_main_process else [0]
-            outputs_count = gather_object(outputs_count)[0]
+            outputs_count = self._rollout_gather_object(outputs_count)[0]
             if outputs_count != len(all_requests):
                 self.dynamic_num_samples = True
                 logger.warning(
@@ -1315,7 +1362,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 all_outputs = [None] * outputs_count
 
         if not is_global_inputs:
-            all_outputs = broadcast_object_list(all_outputs, from_process=0)
+            all_outputs = self._rollout_broadcast_object_list(all_outputs, from_process=0)
 
             if not self.enable_server_multi_turn or not self.dynamic_num_samples:
                 start_idx = sum(all_requests_lengths[:self.accelerator.process_index])
@@ -1414,7 +1461,7 @@ class RolloutTrainerMixin(BaseRolloutTrainerMixin, RLHFTrainerMixin):
                 results.append(sample)
             return results
 
-        global_samples = gather_object(samples)
+        global_samples = self._rollout_gather_object(samples)
         id2sample = {}
         for sample in global_samples:
             if sample.request_id not in id2sample:
