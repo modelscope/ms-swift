@@ -1,3 +1,4 @@
+export USE_SWIFT_V5=0
 # 8 * B200, EP=8, LoRA on attention + experts; measured 2.31 s/it, 21.9 GiB peak (L=1024).
 # Experts need EP>=2: 12288 tensors per optimizer apply at EP=1, above the TE limit.
 # `--target_modules all-linear` expands to the six attention projections plus `linear_fc1/2`.

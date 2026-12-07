@@ -35,7 +35,7 @@ swift sft \
     --attn_impl eager \
     --gradient_checkpointing true \
     --gradient_checkpointing_kwargs '{"use_reentrant": false}' \
-    --fsdp examples/models/inkling2_mini/fsdp2_inkling2.json \
+    --fsdp examples/v4/models/inkling2_mini/fsdp2_inkling2.json \
     --max_length 1024 \
     --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 1 \
@@ -54,7 +54,7 @@ swift sft \
 | FSDP2, seq 8192 | 9.60 s/it | 68.9 GiB |
 | 关闭 FSDP2, seq 1024 \* | 1.27 s/it | 59.4 GiB |
 
-<sub>\* 去掉 `--fsdp examples/models/inkling2_mini/fsdp2_inkling2.json`（8 卡 DDP），其余参数不变。</sub>
+<sub>\* 去掉 `--fsdp examples/v4/models/inkling2_mini/fsdp2_inkling2.json`（8 卡 DDP），其余参数不变。</sub>
 
 ### Megatron 后端（EP8）
 

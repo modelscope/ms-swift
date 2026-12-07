@@ -106,7 +106,7 @@ export USE_SWIFT_V5=0
 ## 🎉 新闻
 - 🔥 2026.12.01: **ms-swift 5.0** 正式发布：transformers / Megatron / unsloth 后端与 local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见 [Swift 5 与 Swift 4](#-swift-5-与-swift-4)。
 
-- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/models/qwen4_moe).
+- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/v4/models/qwen4_moe).
 
 - 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT示例](examples/models/hy4_flash)。
 - 🔥 2026.10.29: Day-0 支持 [NVIDIA-Nemotron-3.5-Transcribe](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)，训练示例参考 [SFT示例](examples/models/nemotron_transcribe)。

@@ -1,3 +1,4 @@
+export USE_SWIFT_V5=0
 # LoRA SFT for Qwen4-35B-A3B (qwen4_moe) on the Megatron backend.
 # The architecture is identical to qwen4_exp (Qwen3.8-Flash-Next); the mcore-bridge
 # weight mapping is reused through the qwen4_moe alias.

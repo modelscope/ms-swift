@@ -95,7 +95,7 @@ Any other value raises an error, so a misspelled switch never silently picks a C
 ## 🎉 News
 - 🔥 2026.12.01: **ms-swift 5.0** is released: one CLI for the transformers / Megatron / unsloth backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see [Swift 5 and Swift 4](#-swift-5-and-swift-4).
 
-- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B).  Refer to the [SFT examples](examples/models/qwen4_moe).
+- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B).  Refer to the [SFT examples](examples/v4/models/qwen4_moe).
 
 - 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples](examples/models/hy4_flash).
 - 🔥 2026.10.29: Day-0 Support for [NVIDIA-Nemotron-3.5-Transcribe](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B), Refer to the [SFT examples](examples/models/nemotron_transcribe).

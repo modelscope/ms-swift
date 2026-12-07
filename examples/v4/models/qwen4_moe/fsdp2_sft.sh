@@ -1,3 +1,4 @@
+export USE_SWIFT_V5=0
 # LoRA SFT for Qwen4-35B-A3B (qwen4_moe) on the transformers backend.
 #
 # `--fsdp fsdp2` expands to swift/config/fsdp2.json. With FSDP2 recomputation is driven by
