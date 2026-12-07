@@ -555,8 +555,8 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
 - 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'rft', 'real'. Default: 'dpo'.
 - ref_model: id or path of the reference model. Needs to be passed when using dpo, kto, ppo, grpo, etc. with full-parameter training. Default: None, set to `--model`.
 - ref_adapters: list of adapter paths of the reference model. When using LoRA weights produced by SFT for DPO/KTO/GRPO, set `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`. When resuming training in that scenario, set `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`. Default: `[]`.
-- ref_model_type: same as model_type, acting on the reference model. Default: None.
-- ref_model_revision: same as model_revision, acting on the reference model. Default: None.
+- ref_model_type: model type override for the reference model. A separate reference checkpoint defaults to automatic type detection.
+- ref_model_revision: revision override for the reference checkpoint. A separate reference checkpoint defaults to its own default revision.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it. With `--sync_ref_model` the reference has to share the policy's sharding: None then inherits the policy's layout, and a written one must describe the same layout.
 - offload_ref_model: [v5] move the frozen reference model of dpo/kto to the CPU between its logps forwards. With `--sampler_mode colocate` the reference shares the trainer's cards, so one card holds a full-parameter run: `--sampler_mode colocate --offload_ref_model true`. Needs a separately built reference (full-parameter tuning, or `--ref_adapters`); refused otherwise and under `--mode remote`. Default: False.
 - critic_parallel_spec: [v5] parallel spec of the critic (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it.
@@ -676,8 +676,8 @@ The teacher model arguments are used in gkd, rft, and grpo (OPD-RL, RLSD, SDAR).
 - teacher_backend: [v5] teacher scoring backend: 'sampler' or 'model'. Default: 'sampler'. Full-vocab GKD (gkd_logits_topk unset) must explicitly select 'model'.
 - teacher_model: list of teacher model ids or paths. Multiple teachers are routed per sample by teacher_tags; they are never mixed with weights. Default: None.
 - teacher_adapters: list of LoRA weight paths loaded by teacher_model. Default: `[]`. When specified explicitly together with teacher_model, an independent frozen teacher model is loaded even if teacher_model and model are the same, instead of reusing by disabling the adapter.
-- teacher_model_type: same as model_type, acting on the teacher model. Default: None.
-- teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
+- teacher_model_type: model type override for the teacher model. A separate teacher checkpoint defaults to automatic type detection.
+- teacher_model_revision: revision override for the teacher checkpoint. A separate teacher checkpoint defaults to its own default revision.
 - teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which uses the training model's deepspeed configuration.
 - offload_teacher_model: offload the model teacher to CPU between scoring forwards. Model backend only. Default: False.
 - teacher_tags: [v5] route tags positional with teacher_model, for example `'[["math"],["code"]]'`. Required only for multiple teachers; tags must be non-empty, unique, and non-overlapping.
