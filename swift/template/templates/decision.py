@@ -764,8 +764,7 @@ _STARTLUX_THINK_OFF_SUFFIX = '<think>\n\n</think>\n\n'
 
 
 class StartLuxTemplate(Qwen3_5Template):
-    # The AutoThink prompt is encoded bidirectionally (records packed together would attend to each other).
-    # The base ``Qwen3_5Template`` supports padding free; opt out explicitly. See Thx02Template.
+    # Enable padding-free collation explicitly in templates with a packed read-out.
     support_padding_free = False
 
     def _startlux_fields(self, inputs: StdTemplateInputs) -> Tuple[str, str, List[str], List[Optional[str]], bool, str]:
@@ -882,6 +881,20 @@ class StartLuxTemplate(Qwen3_5Template):
 
 
 register_template(QwenTemplateMeta(MLLMTemplateType.startlux, template_cls=StartLuxTemplate, default_system=None))
+
+
+class StartLuxInstantTemplate(StartLuxTemplate):
+    support_padding_free = True
+
+    def _decision_data_collator(self, batch: List[Dict[str, Any]], *, padding_to: Optional[int] = None):
+        inputs = super()._decision_data_collator(batch, padding_to=padding_to)
+        if self.padding_free:
+            inputs['decision_meta']['packed'] = True
+        return inputs
+
+
+register_template(
+    QwenTemplateMeta(MLLMTemplateType.startlux_instant, template_cls=StartLuxInstantTemplate, default_system=None))
 
 
 class LayaTemplate(DecisionTemplate, Template):

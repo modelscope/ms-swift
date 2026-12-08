@@ -44,18 +44,29 @@ class ScoringTrainer(Trainer):
                 logger.info(f'decision: saved scoring_head meta ({head.HEAD_META_NAME}) '
                             f'to {output_dir} (weights in model state_dict).')
 
+    def _get_num_items_in_batch(self, batch_samples, device):
+        if not self.template.padding_free or self.compute_loss_func is None:
+            return super()._get_num_items_in_batch(batch_samples, device)
+        if batch_samples and 'labels' in batch_samples[0]:
+            count = sum(batch['labels'].shape[0] for batch in batch_samples)
+            return self.accelerator.reduce(torch.tensor(count, device=device), reduction='sum')
+
     def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
         if self.compute_loss_func is not None:
             labels = inputs.pop('labels', None)
             outputs = model(**inputs)
+            packed_count = num_items_in_batch if self.template.padding_free else None
             if labels is not None:
-                loss = self.compute_loss_func(outputs, labels, num_items_in_batch=None, trainer=self)
+                loss = self.compute_loss_func(outputs, labels, num_items_in_batch=packed_count, trainer=self)
             else:
                 loss = outputs.loss
 
-            accumulation_steps = getattr(self, 'current_gradient_accumulation_steps',
-                                         self.args.gradient_accumulation_steps)
-            loss = loss / accumulation_steps
+            if packed_count is None:
+                accumulation_steps = getattr(self, 'current_gradient_accumulation_steps',
+                                             self.args.gradient_accumulation_steps)
+                loss = loss / accumulation_steps
+            else:
+                loss = loss * self.accelerator.num_processes
 
             if labels is not None:
                 self._compute_acc(outputs, labels)

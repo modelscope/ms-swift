@@ -11,8 +11,9 @@ from swift.model.decision_branch import (OPT_CLOSE, OPT_OPEN, add_option_tokens,
                                          is_hybrid, kev_branch_enabled, kev_forward_branch, prefix_inputs,
                                          rope_positions, rows_from_ids)
 from swift.model.decision_head import (ClefJointSchemaHead, H2OReadoutHead, JevVerbalizerHead, KevPointerHead, LayaHead,
-                                       OmniJevHead, ScoringHead, StartLuxLetterHead, Thx02ReadoutHead, load_h2o_labels,
-                                       load_thx02_decision_config, resolve_h2o_two_way)
+                                       OmniJevHead, ScoringHead, StartLuxInstantLetterHead, StartLuxLetterHead,
+                                       Thx02ReadoutHead, load_h2o_labels, load_thx02_decision_config,
+                                       resolve_h2o_two_way)
 from swift.model.patcher import get_original_forward, patch_module_forward
 from swift.template import TemplateType
 from swift.utils import Processor, get_logger
@@ -21,6 +22,7 @@ from ..model_arch import ModelArch
 from ..model_meta import Model, ModelGroup, ModelMeta
 from ..register import ModelLoader, register_model
 from .qwen import Qwen3_5Loader
+from .qwen_noncausal_attention import enable_noncausal_full_attention
 
 logger = get_logger()
 
@@ -413,52 +415,6 @@ register_model(
         requires=['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord'],
         tags=['decision']))
 
-
-def noncausal_full_attention_mask(padding_mask: torch.Tensor, seq_len: int, device_type: Optional[str] = None):
-    """2D padding mask -> the per-layer `full_attention` mask.
-
-    The broadcastable `[B, 1, 1, S]` view is enough on GPU, but Ascend FlashAttention only accepts
-    `[B, N, Sq, Skv]` / `[B, 1, Sq, Skv]` / `[1, 1, Sq, Skv]` / `[Sq, Skv]`, so on NPU the query axis
-    is materialised into `[B, 1, S, S]`.
-    """
-    device_type = device_type or padding_mask.device.type
-    full_mask = padding_mask[:, None, None, :].bool()
-    if device_type == 'npu':
-        full_mask = full_mask.expand(-1, -1, seq_len, -1).contiguous()
-    return full_mask
-
-
-def enable_noncausal_full_attention(language_model) -> None:
-    """Bidirectional full attention, causal gated-deltanet: THX-02 and H2O read their markers inside ONE
-    sequence, so the full-attention layers attend over the non-padding tokens in both directions while
-    the linear-attention layers stay causal. Installed as a forward pre-hook on the text model, converting
-    the 2D padding mask into the per-layer-type mask mapping that Qwen3.5 accepts."""
-    from transformers.masking_utils import create_recurrent_attention_mask
-
-    def mask_inputs(module, args, kwargs):
-        if any(kwargs.get(key) is not None for key in ('past_key_values', 'cache')) or kwargs.get('use_cache'):
-            raise ValueError('Noncausal decision forward does not support a KV cache.')
-        attention_mask = kwargs.get('attention_mask')
-        if isinstance(attention_mask, dict):
-            return args, kwargs
-        embeddings = kwargs.get('inputs_embeds')
-        if embeddings is None:
-            embeddings = module.embed_tokens(kwargs['input_ids'])
-        seq_len = embeddings.shape[1]
-        if attention_mask is None:
-            attention_mask = torch.ones(embeddings.shape[:2], device=embeddings.device, dtype=torch.bool)
-        kwargs['attention_mask'] = {
-            'full_attention':
-            noncausal_full_attention_mask(attention_mask, seq_len, embeddings.device.type),
-            'linear_attention':
-            create_recurrent_attention_mask(
-                config=module.config, inputs_embeds=embeddings, attention_mask=attention_mask),
-        }
-        return args, kwargs
-
-    language_model.register_forward_pre_hook(mask_inputs, with_kwargs=True)
-
-
 # THX-02's original entry point (kept as an alias for external plugins).
 enable_thx02_noncausal_attention = enable_noncausal_full_attention
 
@@ -654,6 +610,59 @@ register_model(
         task_type='decision',
         architectures=[],
         requires=['transformers>=5.2.0', 'qwen_vl_utils>=0.0.14', 'decord'],
+        tags=['vision', 'decision']))
+
+
+class StartLuxInstantModelLoader(StartLuxModelLoader):
+
+    head_cls = StartLuxInstantLetterHead
+
+    def get_model(self, model_dir: str, config: PretrainedConfig, processor: Processor,
+                  model_kwargs) -> PreTrainedModel:
+        model = super().get_model(model_dir, config, processor, model_kwargs)
+        if not self.return_dummy_model:
+            enable_noncausal_full_attention(model.model.language_model)
+        return model
+
+    def _forward_dispatch_state(self, model: PreTrainedModel, head: ScoringHead, origin_forward) -> Dict[str, Any]:
+        return {'head': head}
+
+    @staticmethod
+    def _instant_forward(self, *args, head: ScoringHead, **kwargs):
+        meta = kwargs.pop('decision_meta')
+        for key in ('labels', 'logits_to_keep', 'text_position_ids'):
+            kwargs.pop(key, None)
+        kwargs.update(use_cache=False, return_dict=True)
+        packed = meta.get('packed', False)
+        boundaries = kwargs.get('cu_seq_lens_q')
+        if packed and boundaries is None:
+            raise ValueError('Packed StartLux Instant requires FlashAttention sequence boundaries.')
+        hidden = self.model(*args, **kwargs).last_hidden_state
+        if packed:
+            readout = hidden[0, boundaries[1:].to(hidden.device) - 1]
+        else:
+            rows, cols = head._readout_positions(range(hidden.shape[0]), meta, hidden.shape[1], hidden.device)
+            readout = hidden[rows, cols]
+        logits = self.get_output_embeddings()(readout).unsqueeze(1)
+        return head(None, logits, {**meta, 'seq_lens': [1] * readout.shape[0]})
+
+    _scoring_dispatcher = staticmethod(_instant_forward)
+
+
+register_model(
+    ModelMeta(
+        MLLMModelType.startlux_instant, [
+            ModelGroup([
+                Model(hf_model_id=f'startlux-models/StartLux-Decision-v1.1-{size}-Instant')
+                for size in ('0.8B', '2B', '4B', '9B', '27B')
+            ], TemplateType.startlux_instant)
+        ],
+        StartLuxInstantModelLoader,
+        model_arch=ModelArch.qwen2_vl,
+        task_type='decision',
+        architectures=[],
+        additional_saved_files=['decision_config.json'],
+        requires=['transformers>=5.13.0', 'qwen_vl_utils>=0.0.14'],
         tags=['vision', 'decision']))
 
 

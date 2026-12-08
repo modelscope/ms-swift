@@ -596,21 +596,25 @@ class StartLuxLetterHead(JevVerbalizerHead):
     factory_artifacts = (('decision_config.json', 'STARTLUX_DECISION_CONFIG', None), )
 
     @classmethod
-    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, **kwargs) -> 'StartLuxLetterHead':
-        cls._check_prompt_attention(model_dir, os.path.join(model_dir, 'config.json'), {})
+    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, config=None, **kwargs) -> 'StartLuxLetterHead':
+        cls._check_prompt_attention(model_dir, cls._model_prompt_attention(model_dir, config), None)
         return cls(**meta)
 
     @staticmethod
-    def _check_prompt_attention(model_dir: str, config_file: str, head: Dict[str, Any]) -> None:
-        prompt_attention = head.get('prompt_attention')
-        if prompt_attention is None and os.path.isfile(config_file):
-            with open(config_file, 'r') as f:
-                prompt_attention = json.load(f).get('jev_prompt_attention')
-        if prompt_attention == 'bidirectional':
+    def _model_prompt_attention(model_dir: str, config) -> Optional[str]:
+        if config is not None:
+            return getattr(config, 'jev_prompt_attention', None)
+        config_file = os.path.join(model_dir, 'config.json')
+        if os.path.isfile(config_file):
+            with open(config_file, encoding='utf-8') as f:
+                return json.load(f).get('jev_prompt_attention')
+
+    @staticmethod
+    def _check_prompt_attention(model_dir: str, model_attention: Optional[str], head_attention: Optional[str]) -> None:
+        if 'bidirectional' in (model_attention, head_attention):
             raise ValueError(f'{model_dir!r} is an Instant (prompt-bidirectional) StartLux-Decision folder: its '
-                             'prompt is read with bidirectional attention in the full-attention layers, which this '
-                             'loader does not implement. Use an AutoThink checkpoint (causal) or the official '
-                             'startlux-decide package for Instant models.')
+                             'prompt is read with bidirectional attention in the full-attention layers. '
+                             'Use --model_type startlux_instant.')
 
     @classmethod
     def _from_factory(cls, model_dir: str, model=None, config=None, tokenizer=None) -> 'StartLuxLetterHead':
@@ -620,11 +624,12 @@ class StartLuxLetterHead(JevVerbalizerHead):
         if head_file is None:
             raise FileNotFoundError(
                 f'StartLux decision_config.json not found under {model_dir!r}. The letter token ids and the '
-                'per-kind read-out temperatures ship in the model folder beside the weights; point --model at a '
-                'StartLuxAI/StartLux-Decision-v1.1-*-AutoThink checkpoint (or set STARTLUX_DECISION_CONFIG).')
+                'per-kind read-out temperatures ship beside the weights. Use a StartLux checkpoint directory '
+                'or set STARTLUX_DECISION_CONFIG.')
         with open(head_file, 'r') as f:
             head = json.load(f)
-        cls._check_prompt_attention(model_dir, os.path.join(os.path.dirname(head_file), 'config.json'), head)
+        cls._check_prompt_attention(model_dir, cls._model_prompt_attention(model_dir, config),
+                                    head.get('prompt_attention'))
         temperatures = head.get('temperature_by_type') or {}
         if any(k not in KIND_NAMES or not isinstance(v, (int, float)) or v <= 0 for k, v in temperatures.items()):
             raise ValueError(f'{head_file}: temperature_by_type must map noul/choice/score to positive numbers.')
@@ -676,6 +681,14 @@ class StartLuxLetterHead(JevVerbalizerHead):
         with open(os.path.join(output_dir, 'decision_config.json'), 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
         get_logger().info('StartLux export requires a startlux-decide version that supports letter_bias.')
+
+
+class StartLuxInstantLetterHead(StartLuxLetterHead):
+
+    @staticmethod
+    def _check_prompt_attention(model_dir: str, model_attention: Optional[str], head_attention: Optional[str]) -> None:
+        if model_attention != 'bidirectional' or head_attention not in (None, model_attention):
+            raise ValueError(f'{model_dir!r} must declare bidirectional prompt attention for startlux_instant.')
 
 
 class EvidenceRoutingLayer(nn.Module):
