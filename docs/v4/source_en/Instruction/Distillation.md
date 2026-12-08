@@ -108,7 +108,7 @@ swift provides three distillation training methods. They share the same teacher 
 
 - `--teacher_model`: Load a separate frozen teacher model in the training process.
 - `--teacher_model_server`: Connect to an external teacher service (vLLM service started via `swift deploy`) without loading the teacher on training GPUs. When using the API with GKD, also set `--gkd_logits_topk`. Supports single URL and multi-teacher JSON config.
-- **Self-distillation**: Teacher and student share the same source. For LoRA training when `--teacher_model` equals `--model` and no `--teacher_adapters` are specified, the base model is used as a fixed teacher via `disable_adapter()` without extra loading. Explicit `--teacher_model` together with `--teacher_adapters` instead loads a separate frozen teacher with those adapters, adding another copy of the base weights in memory. Without `--teacher_model` or `teacher_model_server`, the student's current weights serve as a dynamic teacher (all batches in GKD; in GRPO only when data includes `teacher_prompt`—see [3.3](#33-opsd-on-policy-self-distillation)).
+- **Self-distillation**: Teacher and student share the same source. For LoRA training when `--teacher_model` equals `--model` and no `--teacher_adapters` are specified, the base model is used as a fixed teacher via `disable_adapter()` without extra loading. Explicit `--teacher_model` together with `--teacher_adapters` instead loads a separate frozen teacher with those adapters, adding another copy of the base weights in memory. Without `--teacher_model` or `teacher_model_server`, the student's current weights serve as a dynamic teacher (all batches in GKD; in GRPO only when data includes `teacher_prompt`—see [3.3](#opsd-on-policy-self-distillation)).
 
 | Parameter | Default | Description |
 |------|--------|------|
@@ -118,14 +118,14 @@ swift provides three distillation training methods. They share the same teacher 
 | `--teacher_deepspeed` | None | DeepSpeed config for teacher model (e.g. `zero3`) |
 | `--offload_teacher_model` | False | Offload teacher to CPU when not in forward pass (only with `teacher_model`) |
 
-Full parameter details: [command-line parameters](./Command-line-parameters.md#rewardteacher-model-parameters).
+Full parameter details: [command-line parameters](./Command-line-parameters.md#reward-teacher-model-parameters).
 
 #### External Teacher API
 
 Deploy the teacher via `swift deploy --model xxx --infer_backend vllm`; the training process requests logprobs by prompt without loading teacher weights on training GPUs.
 
 - **GKD**: Requires `--gkd_logits_topk` (API returns only top-k logprobs) for JSD divergence loss.
-- **OPD-RL**: Uses sampled-token logp (`prompt_logprobs=0`) injected into advantage; coefficient is global `--teacher_kl_coef` (see [3.2](#32-opd-rl-kl-as-rl-advantage)).
+- **OPD-RL**: Uses sampled-token logp (`prompt_logprobs=0`) injected into advantage; coefficient is global `--teacher_kl_coef` (see [3.2](#opd-rl-kl-as-rl-advantage)).
 
 #### Multi-Teacher Routing
 
