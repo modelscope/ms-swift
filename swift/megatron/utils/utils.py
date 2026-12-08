@@ -227,20 +227,35 @@ def prepare_mcore_model(args, model):
     return model
 
 
+def _communicate_pipeline_tensor(tensor, *, send):
+    if not is_torch_npu_available():
+        communicate = send_to_next_pipeline_rank if send else recv_from_prev_pipeline_rank_
+        return communicate(tensor)
+
+    # MCore's inference helpers use the default world group even when a PP
+    # group exists. Keep HCCL inference traffic on the same PP group as the
+    # training pipeline, including the shape message preceding activations.
+    peer = (mpu.get_pipeline_model_parallel_next_rank() if send else mpu.get_pipeline_model_parallel_prev_rank())
+    op = dist.P2POp(dist.isend if send else dist.irecv, tensor, peer, group=mpu.get_pipeline_model_parallel_group())
+    for request in dist.batch_isend_irecv([op]):
+        request.wait()
+    torch.cuda.synchronize()
+
+
 def forward_step_helper(model, inputs, dtype=None):
     config = model.config
     dtype = dtype or config.params_dtype
     if not mpu.is_pipeline_first_stage():
         recv_shape_buffer = torch.empty((3, ), device=torch.cuda.current_device(), dtype=torch.int64)
-        recv_from_prev_pipeline_rank_(recv_shape_buffer)
+        _communicate_pipeline_tensor(recv_shape_buffer, send=False)
         recv_buffer = torch.empty(recv_shape_buffer.tolist(), device=torch.cuda.current_device(), dtype=dtype)
-        recv_from_prev_pipeline_rank_(recv_buffer)
+        _communicate_pipeline_tensor(recv_buffer, send=False)
         model.set_input_tensor(recv_buffer)
     output_tensor = model(**inputs)
     if not mpu.is_pipeline_last_stage():
         recv_shape_buffer = torch.tensor(output_tensor.shape, device=torch.cuda.current_device(), dtype=torch.int64)
-        send_to_next_pipeline_rank(recv_shape_buffer)
-        send_to_next_pipeline_rank(output_tensor)
+        _communicate_pipeline_tensor(recv_shape_buffer, send=True)
+        _communicate_pipeline_tensor(output_tensor, send=True)
         output_tensor = None
 
     return output_tensor

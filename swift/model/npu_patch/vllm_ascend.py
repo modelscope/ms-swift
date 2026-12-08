@@ -4,7 +4,7 @@
 Keep this file thin.  The real patches are split by responsibility:
 
 * ``vllm_ascend_moe``: MoE routing and GRPO weight-sync layout handling.
-* ``vllm_ascend_lora``: LoRA packed-projection layout compatibility.
+* ``vllm_ascend_lora``: native expert LoRA checkpoint reload compatibility.
 * ``vllm_ascend_memory``: small torch-npu/vLLM-Ascend memory API compatibility.
 Callers should import from this module so the public entrypoints stay stable,
 while reviewers can audit each patch family in its own file.  The caller is
@@ -15,8 +15,7 @@ from __future__ import annotations
 import inspect
 import sys
 
-from swift.model.npu_patch.vllm_ascend_lora import (patch_vllm_ascend_lora_runtime, validate_vllm_ascend_lora_training,
-                                                    validate_vllm_ascend_megatron_lora_training)
+from swift.model.npu_patch.vllm_ascend_lora import patch_vllm_ascend_lora_runtime
 from swift.model.npu_patch.vllm_ascend_memory import patch_vllm_ascend_memory_runtime
 from swift.model.npu_patch.vllm_ascend_moe import (patch_vllm_ascend_moe_expert_weight_loader,
                                                    patch_vllm_ascend_moe_runtime)
@@ -94,6 +93,4 @@ __all__ = [
     'get_vllm_ascend_reload_runner',
     'patch_vllm_ascend_moe_expert_weight_loader',
     'patch_vllm_ascend_runtime',
-    'validate_vllm_ascend_lora_training',
-    'validate_vllm_ascend_megatron_lora_training',
 ]

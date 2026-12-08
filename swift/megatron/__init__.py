@@ -4,6 +4,9 @@ try:
     from transformers.utils import is_torch_npu_available
 
     if is_torch_npu_available():
+        # Adaptor imports can initialize CANN before swift.model is loaded.
+        from swift.utils.import_utils import _bootstrap_vllm_ascend_custom_opp_env
+        _bootstrap_vllm_ascend_custom_opp_env()
         try:
             # MegatronAdaptor must patch MCore before mcore-bridge or any TE
             # wrapper caches the original callables.
