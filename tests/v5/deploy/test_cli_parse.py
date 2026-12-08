@@ -100,7 +100,7 @@ def test_deploy_identity_and_address(fake_model):
 
 def test_deploy_defaults(fake_model):
     d = parse_deploy_configs(['--model', fake_model])['deploy_config']
-    assert d.route_prefix == '/v1' and d.owned_by == 'swift' and d.host == '0.0.0.0' and d.port == 8000
+    assert d.route_prefix == '/v1' and d.owned_by == 'swift' and d.host == '127.0.0.1' and d.port == 8000
     assert d.api_key is None and d.served_model_name is None
     assert d.max_logprobs == 20 and d.max_concurrency == 64
     assert d.enable_data_plane is False and d.merge_lora is False and d.autoscaling is False
