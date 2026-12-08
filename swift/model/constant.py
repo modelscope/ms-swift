@@ -178,6 +178,7 @@ class MLLMModelType:
     kev = 'kev'
     thx02 = 'thx02'
     startlux = 'startlux'
+    startlux_instant = 'startlux_instant'
     h2o = 'h2o'
     d3 = 'd3'
 

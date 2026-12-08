@@ -43,3 +43,27 @@ def test_empty_option_row_has_finite_zero_loss_and_gradient():
     assert torch.isfinite(loss).all()
     assert torch.isfinite(logits.grad).all()
     torch.testing.assert_close(logits.grad[0], torch.zeros(2))
+
+
+def test_packed_step_weights_questions_equally():
+    from swift.trainers.decision_trainer import ScoringTrainer
+
+    trainer = SimpleNamespace(
+        template=SimpleNamespace(padding_free=True),
+        compute_loss_func=ScoringLoss(None, None),
+        accelerator=SimpleNamespace(reduce=lambda count, reduction: count, num_processes=1),
+        _compute_acc=lambda *_: None)
+    logits = torch.tensor([[2., 1.], [0., 2.], [3., 0.]], requires_grad=True)
+    labels = torch.tensor([[1., 0.], [1., 0.], [0., 1.]])
+    batches = [{'logits': x, 'labels': y} for x, y in zip(logits.split([1, 2]), labels.split([1, 2]))]
+    count = ScoringTrainer._get_num_items_in_batch(trainer, batches, logits.device)
+    loss = sum(
+        ScoringTrainer.compute_loss(
+            trainer, lambda logits: SimpleNamespace(logits=logits), batch, num_items_in_batch=count)
+        for batch in batches)
+    reference = logits.detach().clone().requires_grad_(True)
+    expected = F.cross_entropy(reference, labels)
+    loss.backward()
+    expected.backward()
+    torch.testing.assert_close(loss, expected)
+    torch.testing.assert_close(logits.grad, reference.grad)
