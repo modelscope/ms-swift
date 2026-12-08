@@ -103,6 +103,8 @@ class BaseMegatronTrainer(ABC):
         if args.mcore_model is not None:
             self.state.iteration = load_mcore_checkpoint(
                 args, self.wrapped_models, self.optimizer, self.opt_param_scheduler, load_arg='mcore_model')
+            if getattr(args, 'model_dir', None) and hasattr(self.bridge, 'load_offloaded_ple_tables'):
+                self.bridge.load_offloaded_ple_tables(self.unwrapped_models, args.model_dir)
         if args.mcore_adapter is not None:
             self.state.iteration = load_mcore_checkpoint(
                 args, self.wrapped_models, self.optimizer, self.opt_param_scheduler, load_arg='mcore_adapter')
