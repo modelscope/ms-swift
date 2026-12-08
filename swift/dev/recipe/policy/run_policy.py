@@ -370,25 +370,40 @@ def _spec_decode_metrics(sampler, rollout_config) -> dict:
     }
 
 
-def _policy_log_line(record: dict, loss: float) -> str:
-    line = _log_line(record, loss)
-    for key, label, spec in (
-        ("advantage/absmean", "adv", ".4g"),
-        ("advantage/zero_rows", "zero_adv", ".0%"),
-        ("value_loss", "value_loss", ".4f"),
-        ("train/total_reward", "reward", ".4f"),
-        ("train/explained_variance", "explained_variance", ".4f"),
-        ("rollout/spec_accept_rate", "spec_accept", ".1%"),
-        ("rollout/spec_accept_length", "spec_len", ".2f"),
-    ):
+#: The policy head signals with the console label and format spec of each.
+_POLICY_HEAD_FIELDS = (
+    ("advantage/absmean", "adv", ".4g"),
+    ("advantage/zero_rows", "zero_adv", ".0%"),
+    ("value_loss", "value_loss", ".4f"),
+    ("train/total_reward", "reward", ".4f"),
+    ("train/explained_variance", "explained_variance", ".4f"),
+    ("rollout/spec_accept_rate", "spec_accept", ".1%"),
+    ("rollout/spec_accept_length", "spec_len", ".2f"),
+)
+
+
+def _head_fields(record: dict, fields) -> str:
+    parts = []
+    for key, label, spec in fields:
         value = record.get(key)
-        if value is not None:
-            try:
-                value = format(float(value), spec)
-            except (TypeError, ValueError):
-                value = str(value)
-            line += f"  {label}={value}"
-    return line
+        if value is None:
+            continue
+        try:
+            value = format(float(value), spec)
+        except (TypeError, ValueError):
+            value = str(value)
+        parts.append(f"  {label}={value}")
+    return "".join(parts)
+
+
+def _policy_log_line(record: dict, loss: float) -> str:
+    # Rollout aggregates stay constant across an iteration's steps, so the step line keeps only the
+    # step-level fields; PolicyMetrics.log_iteration prints the rest once per iteration.
+    granularity = record.get("metric_granularity")
+    fields = _POLICY_HEAD_FIELDS
+    if granularity is not None:
+        fields = tuple(field for field in fields if granularity.get(field[0], "step") == "step")
+    return _log_line(record, loss) + _head_fields(record, fields)
 
 
 class PolicyMetrics:
@@ -409,10 +424,15 @@ class PolicyMetrics:
         self.advantage_summary: dict = {}
         #: The rollout-side importance-sampling correction, logged under ``rollout_correction/``.
         self.correction: dict = {}
+        #: How many prepared batches (rollout iterations) this run has folded.
+        self.iteration = 0
+        #: The iteration whose head signals the console already printed.
+        self._logged_iteration = 0
 
     def fold(self, summary: dict, kept: dict, version_spans=()) -> None:
         """Merge one prepared batch's ``summary`` and the rows it kept into the metric records."""
         self.versions[:] = list(version_spans)
+        self.iteration += 1
         self.advantage_summary.clear()
         for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
             if source in summary:
@@ -458,6 +478,13 @@ class PolicyMetrics:
                 no_slot_dropped=stats["no_slot_dropped"],
             )
         return extra
+
+    def log_iteration(self, extra: dict) -> None:
+        """Print the iteration-level head signals once per rollout iteration, before its steps."""
+        if self.iteration == self._logged_iteration:
+            return
+        self._logged_iteration = self.iteration
+        logger.info(f"iteration {self.iteration}{_head_fields(extra, _POLICY_HEAD_FIELDS)}")
 
 
 def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_final: bool = True) -> list[dict]:
@@ -525,6 +552,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
             f"rollout/{key}": value
             for key, value in _spec_decode_metrics(resources.sampler, rollout).items()
         })
+        # A critic run reports these per step (its value head trains every step); a critic-free run
+        # aggregates them per iteration, so the step line drops them and this line carries them.
+        if resources.critic is None:
+            metrics.log_iteration(extra)
         return extra
 
     state = RolloutStepState(
