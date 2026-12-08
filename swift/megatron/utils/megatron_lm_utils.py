@@ -29,7 +29,7 @@ from megatron.core.utils import get_torch_version, is_te_min_version, is_torch_m
 from transformers.utils import is_torch_npu_available
 from typing import Any, Callable, Dict, Optional
 
-from swift.utils import check_json_format, get_logger, init_process_group, is_master, set_device
+from swift.utils import check_json_format, get_logger, init_process_group, is_master, safe_snapshot_download, set_device
 from . import megatron_fsdp_checkpoint as fsdp_checkpoint
 from .patcher import patch_merge_fn
 
@@ -588,6 +588,26 @@ def load_mcore_checkpoint(args,
             if f'model{i}' not in state_dict:
                 continue
             m.load_state_dict(state_dict[f'model{i}'])
+
+    if not peft_format and models:
+        bridge = getattr(getattr(models[0], 'config', None), 'bridge', None)
+        if hasattr(bridge, 'load_offloaded_ple_tables'):
+            model_dir = getattr(args, 'model_dir', None)
+            if not model_dir:
+                model_info = getattr(args, 'model_info', None)
+                model_dir = getattr(model_info, 'model_dir', None)
+            if load_arg == 'mcore_ref_model' and getattr(args, 'ref_model', None):
+                ref_model = args.ref_model
+                if os.path.isdir(ref_model):
+                    model_dir = ref_model
+                elif ref_model != getattr(args, 'model', None):
+                    model_dir = safe_snapshot_download(
+                        ref_model,
+                        use_hf=getattr(args, 'use_hf', None),
+                        hub_token=getattr(args, 'hub_token', None),
+                    )
+            if model_dir:
+                bridge.load_offloaded_ple_tables(models, model_dir)
 
     if not finetune and not no_load_optim:
         if optimizer is not None:
