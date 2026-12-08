@@ -52,7 +52,10 @@ def _try_import_flash_linear_attention_kernels() -> None:
     global causal_conv1d, chunk_gated_delta_rule
     if causal_conv1d is None:
         try:
-            from fla.modules.convolution import causal_conv1d as _causal_conv1d
+            try:
+                from fla.modules.causal_conv1d import causal_conv1d as _causal_conv1d
+            except ImportError:
+                from fla.modules.convolution import causal_conv1d as _causal_conv1d
             causal_conv1d = _causal_conv1d
         except Exception:
             pass
