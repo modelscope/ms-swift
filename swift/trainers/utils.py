@@ -471,3 +471,41 @@ def patch_modelscope_hub_timeout():
         yield
     finally:
         HubApi.__init__ = __init__
+
+
+def align_state_dict_keys_to_model(state_dict, model):
+    """Strip a constant wrapper prefix from ``state_dict`` keys so they match ``model``.
+
+    Wrappers (e.g. distributed / patched modules) can expose a ``state_dict`` whose keys
+    carry an extra constant prefix (``model.language_model.``, see issue #10702) relative
+    to the unwrapped ``PreTrainedModel``. Saving those keys makes the checkpoint unloadable
+    by native transformers / vLLM, which expect the unwrapped architecture's key names.
+
+    Only renames when removing a single constant prefix from every key reproduces the
+    model's key set exactly; otherwise returns ``state_dict`` unchanged.
+    """
+    if not state_dict:
+        return state_dict
+    try:
+        target = set(model.state_dict().keys())
+    except Exception:
+        return state_dict
+    src = set(state_dict.keys())
+    if src == target or not target:
+        return state_dict
+    # Derive a candidate prefix from one (src, target) pair sharing a suffix.
+    prefix = None
+    for t in target:
+        for s in src:
+            if len(s) > len(t) and s.endswith(t):
+                prefix = s[:len(s) - len(t)]
+                break
+        if prefix is not None:
+            break
+    if not prefix:
+        return state_dict
+    if not all(s.startswith(prefix) for s in src):
+        return state_dict
+    if {s[len(prefix):] for s in src} != target:
+        return state_dict
+    return {s[len(prefix):]: v for s, v in state_dict.items()}

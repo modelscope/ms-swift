@@ -59,8 +59,9 @@ from swift.utils import (HfConfigFactory, copy_files_by_pattern, deep_getattr, g
                          get_current_device, get_logger, get_packed_seq_params, is_dist, is_mp, is_mp_ddp,
                          ms_logger_context, seed_worker, update_last_checkpoint_symlink)
 from .arguments import TrainingArguments
-from .utils import (accepts_parameter, can_return_loss, dynamic_gradient_checkpointing, find_labels, get_function,
-                    get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout, replace_index_file)
+from .utils import (accepts_parameter, align_state_dict_keys_to_model, can_return_loss, dynamic_gradient_checkpointing,
+                    find_labels, get_function, get_resume_dir, is_instance_of_ms_model, patch_modelscope_hub_timeout,
+                    replace_index_file)
 
 logger = get_logger()
 
@@ -357,6 +358,7 @@ class SwiftMixin:
 
             _unwrap_model = unwrap_model(self.model)
             if isinstance(_unwrap_model, supported_classes):
+                state_dict = align_state_dict_keys_to_model(state_dict, _unwrap_model)
                 save_kwargs = {'state_dict': state_dict, 'max_shard_size': self.args.max_shard_size}
                 if isinstance(_unwrap_model, PeftModel):
                     save_kwargs['selected_adapters'] = ['default']
