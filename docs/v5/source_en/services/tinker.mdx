@@ -1,11 +1,11 @@
 ---
-title: 📡 Tinker Training Service
+title: Tinker Training Service
 description: The Train-as-a-Service mechanism, the Tinker API from Thinking Machines, and the compatibility scope when connecting to twinkle-server through the same set of interfaces.
 ---
 
 [Tinker](https://tinker-docs.thinkingmachines.ai/) is a hosted training service from Thinking Machines Lab. The base model stays resident on server-side GPUs, developers write the training loop in a local process, and forward/backward, parameter update and save requests are submitted over HTTP. The ms-swift documentation covers it for two reasons: the hosted service can be used directly, and twinkle-server implements the same set of training primitives, so existing Tinker training code only needs one initialization call to connect to a self-hosted service.
 
-## 📐 The Train-as-a-Service mechanism
+## The Train-as-a-Service mechanism
 
 Traditional fine-tuning requires the training process to own the GPU that hosts the model exclusively. Training as a service splits model hosting and training logic into two ends. The server holds the base weights, optimizer state and sampling engine, and allows the LoRA adapters of several users to stay resident at the same time. The client completes data reading, template encoding and training loop orchestration on a local CPU, and sends only the encoded tokens and commands to the server. This brings three properties: the client does not need to download the base weights and does not need a local GPU; several users share the same base weights and each holds only a low-rank adapter; billing and quota are settled by the token count of requests and model capacity, with rate limiting enforced uniformly by the server.
 
@@ -25,7 +25,7 @@ ServiceClient
 
 Every primitive returns a future, and calling `result()` blocks until the execution result is available. This is the client-side projection of asynchronous server-side execution. `save_state` saves the optimizer state and training progress and is used to resume training. `save_weights` exports the weights only and is used for sampling or merging. Both paths return a server-managed checkpoint URI, not a local file.
 
-## 📖 Using the Tinker API
+## Using the Tinker API
 
 The Tinker service provides LoRA training only for open-weight models. The workflow has four steps: apply for service access on the official platform and obtain an API key; install `tinker` and `tinker-cookbook` (`pip install tinker tinker-cookbook`); query the currently open model list; write the training loop. The loop below uses only the Tinker SDK, and the data is encoded locally with the tokenizer bundled with the base model:
 
@@ -65,7 +65,7 @@ print(checkpoint.path)
 
 The Tinker SDK also provides `ppo`, `cispo`, `dro` and other losses for reinforcement learning and distillation, as well as variants of `importance_sampling`. See the [Tinker documentation](https://tinker-docs.thinkingmachines.ai/) for the full description. Model capacity, the LoRA rank limit, the number of simultaneously resident adapters and the token count per request are decided by the service configuration; follow the capability query and the platform rules.
 
-## 📡 From the hosted service to twinkle-server
+## From the hosted service to twinkle-server
 
 The only difference between hosted Tinker and a self-hosted twinkle-server is who owns the GPUs. Tinker is operated by Thinking Machines Lab and billed per request. twinkle-server is deployed on your own cluster, and accounts, models and checkpoints are managed by the deployer. The training contract of the two is the same, and twinkle-server implements three classes of Tinker protocol handlers for it: `forward_backward`, `optim_step` and `save_state` / `load_state` on the model application; `sample` on the sampler application; and capability query, health check and session management on the gateway. For the server architecture and deployment configuration see [Server and client](../interfaces/server-client.mdx).
 
@@ -88,7 +88,7 @@ for item in service.get_server_capabilities().supported_models:
 
 Do not use twinkle's initialization patch to connect to hosted Tinker, and do not treat a ModelScope token as Tinker account credentials. The account systems of the two services are not interchangeable.
 
-## 🔁 Loss compatibility scope
+## Loss compatibility scope
 
 The compatibility layer accepts `cross_entropy` and `importance_sampling`. `ppo`, `cispo` and `dro` return HTTP 400 before the task is queued and before any gradient is modified; they are not silently replaced with cross entropy.
 
@@ -96,7 +96,7 @@ The compatibility layer accepts `cross_entropy` and `importance_sampling`. `ppo`
 
 twinkle's DPO extension also uses `importance_sampling`. It requires each Datum to carry `ref_logps`, chosen and rejected to be interleaved, and each data-parallel shard to receive complete pairs. Ordinary RL samples do not require pairing. With a data-parallel degree of 1, batch sizes of 1 or 3 are both valid, but the token count and rate limits still apply.
 
-## 💡 Complete training and sampling example
+## Complete training and sampling example
 
 Data preparation can use twinkle's `Dataset` and `DataLoader`; the encoded `InputFeature` is converted into Tinker's `Datum` through `input_feature_to_datum`. With the Transformers backend, the current gradient accumulation, optimizer update and gradient clearing must complete before calling `save_state`. Exporting model weights only is not subject to this restriction.
 

@@ -1,11 +1,11 @@
 ---
-title: 📡 Tinker 训练服务
+title: Tinker 训练服务
 description: 训练即服务的机制，Thinking Machines 的 Tinker API，以及用同一组接口连接 twinkle-server 时的兼容范围。
 ---
 
 [Tinker](https://tinker-docs.thinkingmachines.ai/) 是 Thinking Machines Lab 提供的托管训练服务：基座模型常驻在服务端 GPU 上，开发者在本地进程里编写训练循环，通过 HTTP 提交前向反向，参数更新和保存请求。ms-swift 文档介绍它有两个原因：一是托管服务本身可以直接使用；二是 twinkle-server 实现了同一组训练原语，已有 Tinker 训练代码只需一处初始化即可改为连接自建服务。
 
-## 📐 训练即服务的机制
+## 训练即服务的机制
 
 传统微调要求训练进程独占承载模型的 GPU。训练即服务把模型承载与训练逻辑拆成两端：服务端持有基座权重，optimizer 状态与采样引擎，并允许多个用户的 LoRA adapter 同时驻留；客户端在本地 CPU 上完成数据读取，模板编码与训练循环编排，只把编码后的 token 与指令发往服务端。带来的性质有三条：客户端不需要下载基座权重，也不需要本地 GPU；多个用户共享同一份基座权重，各自只持有 rank 很低的 adapter；计费与配额按请求的 token 数与模型容量结算，由服务端统一执行限流。
 
@@ -25,7 +25,7 @@ ServiceClient
 
 每个原语返回 future，调用 `result()` 阻塞等待执行结果，这是服务端异步执行在客户端的投影。`save_state` 保存 optimizer 状态与训练进度，用于恢复训练；`save_weights` 只导出权重，用于采样或合并。两条路径都返回服务端管理的 checkpoint URI，不是本地文件。
 
-## 📖 Tinker API 的使用方式
+## Tinker API 的使用方式
 
 Tinker 服务只对开放权重模型提供 LoRA 训练。使用流程分四步：在官方平台申请服务访问并获取 API key；安装 `tinker` 与 `tinker-cookbook`（`pip install tinker tinker-cookbook`）；查询当前开放的模型列表；编写训练循环。下面的循环只使用 Tinker SDK，数据用基座模型自带的 tokenizer 在本地编码：
 
@@ -65,11 +65,11 @@ print(checkpoint.path)
 
 Tinker SDK 还提供 `ppo`，`cispo`，`dro` 等 loss，用于强化学习与蒸馏，以及 `importance_sampling` 的变体；完整说明见 [Tinker 文档](https://tinker-docs.thinkingmachines.ai/)。模型容量，LoRA rank 上限，同时驻留的 adapter 数与每请求 token 数由服务配置决定，以能力查询与平台规则为准。
 
-## 📡 从托管服务到 twinkle-server
+## 从托管服务到 twinkle-server
 
-托管 Tinker 与自建 twinkle-server 的差别只在谁持有 GPU：Tinker 由 Thinking Machines Lab 运营，按请求计费；twinkle-server 部署在自己的集群上，账号，模型与 checkpoint 由部署者管理。两者的训练契约相同，twinkle-server 为此实现了三类 Tinker 协议 handler：model 应用上的 `forward_backward`，`optim_step`，`save_state` / `load_state`；sampler 应用上的 `sample`；gateway 上的能力查询，健康检查与会话管理。服务端架构与部署配置见[服务端与客户端](../interfaces/server-client.mdx)。
+托管 Tinker 与自建 twinkle-server 的差别只在谁持有 GPU：Tinker 由 Thinking Machines Lab 运营，按请求计费；twinkle-server 部署在自己的集群上，账号，模型与 checkpoint 由部署者管理。两者的训练契约相同，twinkle-server 为此实现了三类 Tinker 协议 handler：model 应用上的 `forward_backward`，`optim_step`，`save_state` / `load_state`；sampler 应用上的 `sample`；gateway 上的能力查询，健康检查与会话管理。服务端架构与部署配置见 [服务端与客户端](../interfaces/server-client.mdx)。
 
-已有 Tinker 训练代码连接 twinkle-server 时，在导入 `tinker` 之前调用 `init_tinker_client()`。该初始化对 Tinker SDK 做两处适配：接受 twinkle-server 的认证头与 API token，接受 `twinkle://` 前缀的 checkpoint 路径。初始化不启动服务，不分配 GPU，也不部署模型。客户端安装与服务端部署方式见[服务端与客户端](../interfaces/server-client.mdx)的安装一节：
+已有 Tinker 训练代码连接 twinkle-server 时，在导入 `tinker` 之前调用 `init_tinker_client()`。该初始化对 Tinker SDK 做两处适配：接受 twinkle-server 的认证头与 API token，接受 `twinkle://` 前缀的 checkpoint 路径。初始化不启动服务，不分配 GPU，也不部署模型。客户端安装与服务端部署方式见 [服务端与客户端](../interfaces/server-client.mdx) 的安装一节：
 
 ```python
 import os
@@ -88,7 +88,7 @@ for item in service.get_server_capabilities().supported_models:
 
 不要用 twinkle 的初始化补丁连接托管 Tinker，也不要把 ModelScope token 当作 Tinker 账号凭据；两种服务的账号体系互不相通。
 
-## 🔁 Loss 兼容范围
+## Loss 兼容范围
 
 兼容层接受 `cross_entropy` 与 `importance_sampling`。`ppo`，`cispo`，`dro` 在任务入队与修改梯度之前返回 HTTP 400，不会被静默替换为交叉熵。
 
@@ -96,7 +96,7 @@ for item in service.get_server_capabilities().supported_models:
 
 twinkle 的 DPO 扩展同样使用 `importance_sampling`，要求每条 Datum 携带 `ref_logps`，chosen 与 rejected 交错排列，且每个数据并行分片收到完整配对。普通 RL 样本不要求配对，数据并行数为 1 时 batch 大小为 1 或 3 均有效，但仍受 token 数与速率限制。
 
-## 💡 完整训练与采样示例
+## 完整训练与采样示例
 
 数据准备可以使用 twinkle 的 `Dataset` 与 `DataLoader`，编码后的 `InputFeature` 经 `input_feature_to_datum` 转为 Tinker 的 `Datum`。Transformers 后端在调用 `save_state` 前需完成当前梯度累积，optimizer 更新与梯度清除；仅导出模型权重不受此限制。
 

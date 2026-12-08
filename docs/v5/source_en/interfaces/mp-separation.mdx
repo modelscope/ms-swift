@@ -1,5 +1,5 @@
 ---
-title: 🧩 Components and M/P Separation
+title: Components and M/P Separation
 description: Understand Mechanism / Policy separation, the roles and inputs/outputs of code components versus TrainBench drag-and-drop components, assemble a GRPO training run from components and replace loss and advantage, and switch between the local, ray and training service execution modes by changing one setting.
 ---
 
@@ -11,7 +11,7 @@ This page introduces Mechanism / Policy separation (M/P separation): algorithm d
 
 Blue stands for configuration and control, green for the training data flow, and dashed lines for weight sync. The command line, Python and the TrainBench canvas share ms-swift's Config, builders and recipes; twinkle components hand computation to infra. infra has three forms: local, ray and the training service. Switching forms only changes the execution config; component code stays the same.
 
-## 📐 Principles and boundaries
+## Principles and boundaries
 
 A single training loop contains two different kinds of questions:
 
@@ -44,7 +44,7 @@ twinkle uses `@remote_class` and `@remote_function` to declare remote execution,
 
 The point of the separation is not to spare algorithm authors from understanding distributed constraints, but to avoid reimplementing Ray actors, GPU placement and weight transport in every algorithm.
 
-## 🧩 Components
+## Components
 
 Components come in two kinds. Code components are Python objects that are built and called directly in a script. TrainBench drag-and-drop components are nodes on the canvas; each node corresponds to one code component or a piece of recipe logic, and connections wire output ports to the input ports of downstream nodes. Both kinds have the same inputs and outputs, and a saved canvas can also be exported as code.
 
@@ -64,7 +64,7 @@ The data structures passed between components are listed in the table below, and
 | `dataset_meta` | [DatasetMeta](https://github.com/modelscope/twinkle/blob/main/src/twinkle/dataset/base.py), dataclass | `dataset_id` (`ms://`, `hf://` identifier or local path), `subset_name`, `split`, `data_slice`, `data` (in-memory list of rows or column dict) | Dataset description; constructor arguments of `Dataset` |
 | `then` / `after` / `source` | No payload | None | TrainBench control ports: indicate that a preceding node has finished; `source` is the control handle of a resident cursor, and connecting to this port does not trigger a fetch |
 
-### 🧩 Code components
+### Code components
 
 | Category | Component | Interface | Role | Input | Output |
 |---|---|---|---|---|---|
@@ -91,7 +91,7 @@ The data structures passed between components are listed in the table below, and
 | Algorithm | Reward | `__call__(trajectories, **kwargs)` | Rule-based scoring function; math, format, gsm8k and others are built in; subclass `RewardRule` to customize. | `list[trajectory]`, reading `messages` and the label columns | `list[float]`; the driver writes it into `rewards.orm[scorer name]` of `score` |
 | Algorithm | Advantage | `__call__(trajs, scores=..., ref_out=..., value_out=...)` | Advantage estimation: grpo, gae, rloo, remax, gpg and others; subclass `GRPOAdvantage` and override `_per_sequence` to customize. | `trajs`: `list[trajectory]`; `scores`: `list[score]` delivered by the driver; `ref_out` (reference logps for KL), `teacher_out`, `old_out` (logps of the policy before the update), `value_out` (critic values for gae): all `model_output` with `output_frame='response'`, optional | A copy of `list[trajectory]` with `advantages` written (gae also writes `returns`); plus a logging dict |
 
-### 🧩 TrainBench drag-and-drop components
+### TrainBench drag-and-drop components
 
 The canvas registers the components in the table above as draggable nodes. Each node declares fixed input ports and output ports. While dragging a wire, the frontend only suggests valid ports, and the backend validates with the same registry, so every graph that can be built on the canvas can run. The names in the input/output columns of the table below are the port names shown on the canvas, and they match the data structures above: the trajectory port shows `list[trajectory]`, the score port shows `list[score]`, the metric port shows `metric`, and the forward port shows `model_output`, `reference_output`, `teacher_output`, `old_policy_output` or `value_output` by role. The payload contract is in `CHANNEL_SCHEMAS` of [swift/dev/webui/schema.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/webui/schema.py). Nodes fall into four groups:
 
@@ -385,7 +385,7 @@ The four customization points correspond to four common kinds of changes:
 
 The script does not include the DP load balancing, dynamic sampling, trajectory filtering, periodic logging, or save and resume found in the recipe. When those capabilities are needed, reuse the corresponding functions in `swift/dev/recipe/policy/run_policy.py`, or call `run_policy(configs)`.
 
-## 🌍 local, ray, training service: one config change for the same code
+## local, ray, training service: one config change for the same code
 
 Only one place in the script above depends on the execution mode: `DistributedConfig(mode=...)`. The rest of the code is identical across the three forms:
 
@@ -412,7 +412,7 @@ Change list when running directly:
 
 The three ends stay consistent because component interfaces are independent of the execution mode: `forward_backward`, `sample` and `sync_weights` have the same signature in all three forms, and the only difference is how the component distributes work internally. Custom components must therefore follow the same rule: component configuration that crosses a process or service boundary should only pass serializable specs, registered names or importable class names, and must not rely on direct client access to objects inside the remote model. Custom plugins must be loadable on the execution side; a monkey patch inside the client process does not constitute a remote component implementation. The remote interface has its own capability boundary: an argument combination that works locally does not mean the server supports it, and invalid combinations are rejected by config validation.
 
-## 🌍 Where to implement each kind of extension
+## Where to implement each kind of extension
 
 - **Only changing experiment arguments**: use the CLI or Config; do not modify low-level components.
 - **Composing existing components**: wire components on the TrainBench canvas, or connect a piece of custom computation through a `code_component` node.

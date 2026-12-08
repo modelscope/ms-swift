@@ -1,9 +1,9 @@
 ---
-title: ⚗️ 离线蒸馏技术讲解
+title: 离线蒸馏技术讲解
 description: 从 one-hot 标签到教师分布的蒸馏原理，输出蒸馏与 logits 蒸馏的取舍，离线蒸馏数据流水线各环节的工程约束，以及一组训练回归曲线的分析。
 ---
 
-## 📖 背景
+## 背景
 
 知识蒸馏将教师模型的输出分布作为监督信号训练学生模型，由 Hinton 等人在 [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531) 中提出：教师分布比 one-hot 标签包含更多信息，既指示正确答案，也指示各错误答案与正确答案的接近程度。Kim 与 Rush 在 [Sequence-Level Knowledge Distillation](https://arxiv.org/abs/1606.07947) 中将该方法应用于序列生成，用教师生成的序列替代参考翻译训练学生模型，在机器翻译任务上取得更低的误差。
 
@@ -11,7 +11,7 @@ description: 从 one-hot 标签到教师分布的蒸馏原理，输出蒸馏与 
 
 离线蒸馏的成本集中在数据：prompt 集合的覆盖面决定能力上限，教师生成与过滤决定数据质量，学生训练与评估决定能否验证效果。本文按流水线顺序说明各环节的工程约束，并给出一组训练回归的实测曲线。
 
-## ⚗️ SFT 与蒸馏的关系
+## SFT 与蒸馏的关系
 
 对单条标注序列，SFT 的交叉熵损失为
 
@@ -30,7 +30,7 @@ L_SFT = -Σ_t log P_S(y*_t | x, y*_<t)
 
 离线蒸馏的数据固定，信号稠密，训练稳定。局限在于学生训练时只接触教师轨迹上的状态，推理早期出现教师不会出现的错误后，后续位置均处于训练分布之外，该问题称为 exposure bias，需要在线蒸馏处理。
 
-## ⚗️ 输出蒸馏与 logits 蒸馏
+## 输出蒸馏与 logits 蒸馏
 
 按信息量，logits 蒸馏优于仅使用文本的输出蒸馏。实际工程中输出蒸馏更常见，原因有三：
 
@@ -40,21 +40,21 @@ L_SFT = -Σ_t log P_S(y*_t | x, y*_<t)
 
 [DeepSeek-V4](https://arxiv.org/abs/2606.19348) 技术报告指出，仅用学生采样 token 上的 log-ratio 作为 advantage 时梯度估计方差较大，其全词表在线蒸馏使用完整 logits。有教师权重且显存允许时，logits 蒸馏的上限更高；只有文本可用时，输出蒸馏仍是有效的基线方法。
 
-## 📚 数据流水线
+## 数据流水线
 
-### 💬 prompt 集合
+### prompt 集合
 
 prompt 集合先于教师选择确定。单一来源的数据会把学生能力带偏：仅在 GSM8K 上生成的数据在 GSM8K 上有效，在 MMLU 上可能低于原模型。
 
 工程上先确定能力矩阵（数学，代码，指令遵循，多轮对话，领域知识的比例与难度分布），再按矩阵组织 prompt。难度分布决定教师正确率：仅含简单题时教师全部正确，学生学到的都是顺利的推理路径；仅含难题时教师错误率高，错误数据进入训练集。实测中教师正确率控制在 60% 到 85% 之间，再由验证器过滤错误样本。
 
-### ⚗️ 教师生成
+### 教师生成
 
 可控变量为温度，每个 prompt 的采样数，system prompt，最大输出长度。推理任务使用温度 0.7 到 1.0，每个 prompt 采样 4 到 8 条，经验证器筛选后保留，该过程等价于拒绝采样；开放对话任务每个 prompt 保留单个回答通常足够。
 
 system prompt 与对话模板需在教师生成与学生推理之间保持一致。教师生成时被要求将答案写入 `\boxed{}`，学生训练数据全部为带 `\boxed{}` 的回答，推理时 system 中不含该要求，则训练与推理分布不一致。对话模板的 special token 同样需要一致。
 
-### 🧹 过滤与验证
+### 过滤与验证
 
 过滤分为两层。格式与完整性：长度达到上限的回答大概率被截断，不含 `\boxed{}` 的回答大概率未给出结论，两类直接丢弃。正确性：有标准答案的任务用验证器比对，数学任务使用 [math-verify](https://github.com/huggingface/Math-Verify)（对等价形式的容忍度高于字符串匹配），代码任务运行单元测试，无标准答案的任务用教师自评或 reward model 评分。
 
@@ -62,11 +62,11 @@ system prompt 与对话模板需在教师生成与学生推理之间保持一致
 
 过滤后按 prompt 原始难度分桶，统计过滤前后的保留率。某一难度桶的保留率异常低，说明教师在该难度上正确率不足，应更换教师或降低难度。
 
-### 📚 数据格式与 loss mask
+### 数据格式与 loss mask
 
 离线蒸馏数据通常存为 messages 格式的 JSONL，末尾的 assistant 消息为教师输出。数据集中的 `solution` 列只提供给验证器，不出现在学生可见的输入中；prompt 末尾含参考答案的数据会使学生在推理时依赖不存在的提示。多轮工具调用轨迹中，工具返回的观察不由模型生成，对应位置的 label 应为 `-100`。
 
-### 🧑‍🎓 学生训练
+### 学生训练
 
 训练参数与 SFT 一致，与蒸馏相关的参数如下：
 
@@ -74,11 +74,11 @@ system prompt 与对话模板需在教师生成与学生推理之间保持一致
 - 学习率与 epoch：LoRA 常用 1e-4，全参 1e-5 量级。蒸馏数据在 2 到 3 个 epoch 后学生开始记忆教师措辞，held-out 分数不再上升。
 - `max_length`：需覆盖教师的最长输出。长思维链可达 8000 token，按 4096 截断时被截掉的恰好是末尾的结论部分，学生学到的是在推理中途停止；应提高 `max_length` 或过滤超长样本。
 
-### 📏 评估
+### 评估
 
 训练 loss 只反映学生与教师数据的拟合程度。评估至少包含：held-out 任务分数，与原学生在同一采样设置下的对比，平均输出长度（推理成本）。第三项常被忽略：教师回答平均 8000 token 时，学生学到的回答长度相近，推理成本相应增加。
 
-## 📈 训练曲线分析
+## 训练曲线分析
 
 以下数据来自最近一轮训练回归中的 SFT 路径，对判断蒸馏效果同样适用。
 
@@ -92,7 +92,7 @@ loss 上升需要解释后再判定。seq_cls 任务 4 步 loss 从 0.95 升到 
 
 decision 模型训练从 1.1 收敛到 1e-4 以下（30 步，有效 batch 16）。数据量小，任务目标是让模型记住一个评分头，该形态为预期结果。
 
-## ⚗️ 在线蒸馏方法
+## 在线蒸馏方法
 
 离线蒸馏的上限由两项决定：教师在数据分布上的能力，学生在教师轨迹之外的自恢复能力。第二项离线方法无法提供。学生推理时进入教师数据中未出现的状态，后续处理方式离线数据未覆盖；该类错误对任务关键时，使用在线蒸馏：
 
@@ -103,11 +103,11 @@ decision 模型训练从 1.1 收敛到 1e-4 以下（30 步，有效 batch 16）
 
 在线方法的工程代价高于离线：需要在线采样引擎，教师在训练循环中持续参与，采样与训练分卡或共卡。选型时比较三项：数据质量是否满足离线训练要求，学生自身错误是否关键到需要 on-policy，总预算中教师生成与学生训练的占比。
 
-## 🧩 组件级实现
+## 组件级实现
 
 以下代码来自 [examples/v5/train/lora/train.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/lora/train.py) 与 [examples/v5/rl/gkd/gkd.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/gkd/gkd.py)，按本文的参数裁剪。训练循环写在脚本内，由 Config 对象构造组件后直接驱动，对应上文学生训练与在线蒸馏方法两节。
 
-### 📚 数据
+### 数据
 
 messages 格式的 JSONL，每行单个样本。`solution` 列在过滤阶段由验证器读取，训练时只有 `messages` 参与编码：
 
@@ -115,7 +115,7 @@ messages 格式的 JSONL，每行单个样本。`solution` 列在过滤阶段由
 {"messages": [{"role": "user", "content": "计算 17×23，把最终答案放在 \\boxed{} 中。"}, {"role": "assistant", "content": "17×23 = 17×20 + 17×3 = 340 + 51 = \\boxed{391}"}], "solution": "391"}
 ```
 
-### 🧑‍🎓 学生 SFT
+### 学生 SFT
 
 ```python
 import math
@@ -211,7 +211,7 @@ def main() -> None:
 
 循环中与训练经验对应的几处：`attn_impl='flash_attention_2'` 对应 cuDNN SDPA 反向 NaN 的规避；`TemplateConfig(max_length=8192)` 覆盖教师最长输出；`lr_scheduler='cosine'` 配合 `warmup_ratio=0.05` 与 2 个 epoch 对应学生开始记忆教师措辞前的停止点；`forward_backward` 内只对 label 不为 `-100` 的位置计 loss，工具调用轨迹中的观察位置由此排除在梯度之外。需要 logits 蒸馏时不改这个循环，改走下文的 GKD 并设 `lmbda=0`，教师分布替代 one-hot 作为目标。
 
-### ⚗️ 在线蒸馏
+### 在线蒸馏
 
 GKD 在同一组组件上增加教师。教师是独立的冻结 Ray actor，独占一组 DeviceGroup，与学生共享 tokenizer；学生的每条轨迹由教师 `forward_only(return_logits=True)` 重新打分；这次前向由 driver 经 `teacher_signal` 发起，返回的全词表 logits 以引用形式随训练 kwargs 传到训练 rank，driver 不持有教师张量：
 
@@ -253,6 +253,6 @@ OPSD 复用同一循环与 `teacher_signal`，差别在教师侧输入与 loss�
 
 该路径没有奖励通道，loss 本身即教师与学生的分歧，loss 下降是收敛信号。k3 形式的代理梯度为 `exp(teacher_logp - student_logp) - 1`，教师与学生在个别 token 上分歧大时指数项放大梯度：lr 1e-4 时第 2 步 grad_norm 为 13323，示例脚本据此取 2e-5。
 
-## 🔗 参考
+## 参考
 
-示例脚本与数据格式见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与[自定义数据集](../interfaces/custom-dataset.mdx)，在线路径的工程结构见[在线 RL](./online-rl.mdx)。
+示例脚本与数据格式见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [自定义数据集](../interfaces/custom-dataset.mdx)，在线路径的工程结构见 [在线 RL](./online-rl.mdx)。

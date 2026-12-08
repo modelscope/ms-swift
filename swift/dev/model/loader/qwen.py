@@ -460,11 +460,12 @@ class Qwen4MoeLoader(Qwen4ExpLoader):
     model_cls = "transformers:Qwen4MoeForConditionalGeneration"
     architectures = ["Qwen4MoeForConditionalGeneration"]
     template = "qwen4_moe"
-    requires = ["transformers>=5.26.0", "qwen_vl_utils>=0.0.14", "decord"]
+    requires = ["transformers>=5.26.0", "qwen_vl_utils>=0.0.14", "decord", "tiktoken", "xgrammar"]
+    additional_saved_files = ["qwen4_detector.py", "tokenizer-compat", "video_preprocessor_config.json"]
     # No bridge conversion declared yet (main ships no megatron support either); do not inherit
     # qwen4_exp's mapping.
     mcore_model_type = None
-    models = ["Qwen/Qwen4-35B-A3B"]
+    models = ["Qwen/Qwen4-35B-A3B", "Qwen/Qwen4-35B-A3B-FP8"]
 
 
 @register_model

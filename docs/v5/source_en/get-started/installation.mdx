@@ -1,11 +1,11 @@
 ---
-title: 📦 Installation and Hardware Support
+title: Installation and Hardware Support
 description: Install ms-swift for training, server, and client scenarios. Images, supported hardware, and runtime versions.
 ---
 
-## 📦 Wheel installation
+## Wheel installation
 
-### 🏋️ Local training
+### Local training
 
 ```bash
 pip install 'ms-swift>=5.0.0'
@@ -19,7 +19,7 @@ pip install uv
 uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 ```
 
-### 🌐 Deploying the SaaS training service
+### Deploying the SaaS training service
 
 ![Dependencies of ms-swift and twinkle](../../assets/package-dependencies.en.svg)
 
@@ -31,7 +31,7 @@ pip install twinkle-server ms-swift>=5.0.0
 
 For the full deployment steps see [Training service (twinkle-server)](../interfaces/server-client.mdx).
 
-### 📡 Client for remote training
+### Client for remote training
 
 Install on the machine that submits training jobs. The client does not need a local GPU:
 
@@ -53,7 +53,7 @@ pip install -e .
 uv pip install -e . --torch-backend=auto  # with uv
 ```
 
-## 🧰 Supported hardware
+## Supported hardware
 
 | Hardware | Notes | Reference |
 |---|---|---|
@@ -67,7 +67,7 @@ uv pip install -e . --torch-backend=auto  # with uv
 | CPU | Usable for local inference or small-scale training of compatible models | — |
 
 
-## ✅ Supported model frameworks
+## Supported model frameworks
 
 The first three are selected by `--backend`, which defaults to transformers when left empty. sentence_transformers has no switch and is selected automatically only under the `embedding` task.
 
@@ -83,11 +83,11 @@ The first three are selected by `--backend`, which defaults to transformers when
 
 unsloth does not support evaluation during training.
 
-## ✅ Supported samplers
+## Supported samplers
 
 The sampler backend has three options: `vllm`, `sglang`, and `transformers`. The tables below list only the limits on the ms-swift side. Whether a model can run also depends on whether the engine itself supports it.
 
-### ✅ Task types
+### Task types
 
 | Task type | vllm | sglang | transformers |
 |---|---|---|---|
@@ -96,7 +96,7 @@ The sampler backend has three options: `vllm`, `sglang`, and `transformers`. The
 | `embedding`, `seq_cls`, `reranker` | Supported | Supported | Not supported |
 | `decision` | Not supported | `kev` and `clef` only. `--adapters` not supported | Not supported |
 
-### ✅ Training support
+### Training support
 
 | Capability | vllm | sglang | transformers |
 |---|---|---|---|

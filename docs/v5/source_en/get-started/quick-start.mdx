@@ -1,5 +1,5 @@
 ---
-title: ⚡ Quick Start
+title: Quick Start
 description: Learn the basic usage of ms-swift
 ---
 
@@ -25,7 +25,7 @@ So far, ms-swift supports more than a thousand text-only and multimodal LLMs. It
 
 The four ways above share the same set of components. All support local training and the [remote training service](../interfaces/server-client.mdx) with the same API, so choose by your hardware. [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) is also provided for AI coding assistants to read. It covers CLI arguments, components, custom data, plugins, Ray, server and client, and recipe entry points.
 
-## 📦 Environment setup and examples
+## Environment setup and examples
 
 The architecture of ms-swift involves the following Python packages:
 
@@ -37,7 +37,7 @@ SaaS features:
 - twinkle-server: the serving framework for training. It turns every training type and model that ms-swift supports into a remote HTTP training mode.
 - twinkle-client: the remote training SDK. Natively and fully supports PT, SFT, GRPO, PPO, OPD, MOPD, OPSD, and other training methods.
 
-### 🏋️ Local training
+### Local training
 
 Install ms-swift on the training machine:
 
@@ -215,7 +215,7 @@ if __name__ == '__main__':
     main()
 ```
 
-### 🌐 Deploying the training service
+### Deploying the training service
 
 ```bash
 pip install twinkle-server ms-swift
@@ -284,7 +284,7 @@ CUDA_VISIBLE_DEVICES=0,1 ray start --head --num-gpus=2
 TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-server launch --config server_config.yaml
 ```
 
-### 📡 Client for remote training
+### Client for remote training
 
 The client needs `twinkle-client` to connect to the service, and `ms-swift` for its dataset, template configuration, and reward functions:
 
@@ -380,7 +380,7 @@ python client_grpo.py
 
 twinkle-server also supports the tinker syntax. See the [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook).
 
-## 🚀 Learn more
+## Learn more
 
 - [Online RL](../algorithms/online-rl.mdx): the GRPO principle, rewards, and sampling scheduling.
 - [Components and MP separation](../interfaces/mp-separation.mdx): reusing components and modifying the training loop.
