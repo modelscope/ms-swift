@@ -405,7 +405,7 @@ Key parameters:
 - `--task_type decision` — routes to `ScoringTrainer` + decision data collator
 - `--adapters` — for models shipped as adapters, pass the adapter path to continue-train it (is_trainable=True)
 - models whose head artifacts are not in the base directory (adapter-only repos) must export environment variables pointing at the head artifacts first — see [Head Artifact Env Overrides](#head-artifact-env-overrides)
-- models using the branch-cache mechanism additionally need `export MSO_BRANCH_CKPT=1` and `--gradient_checkpointing false` — see [the notes below](#omnijev-msol_branch_ckpt-and-gradient_checkpointing)
+- models using the branch-cache mechanism additionally need `export MSO_BRANCH_CKPT=1` and `--gradient_checkpointing false` — see [the notes below](#omnijev-mso-branch-ckpt-and-gradient-checkpointing)
 - `--split_dataset_ratio 0` — example scripts disable the eval split by default; for post-training temperature calibration, change it to `0.1` or pass `--val_dataset` explicitly
 
 ### THX-02
@@ -800,7 +800,7 @@ swift infer \
 ```
 
 - models whose head artifacts are not in the base directory (adapter-only repos) must export environment variables pointing at the head artifacts first — see [Head Artifact Env Overrides](#head-artifact-env-overrides);
-- models using the branch-cache mechanism additionally need `export MSO_BRANCH_CKPT=1` — see [the notes below](#omnijev-msol_branch_ckpt-and-gradient_checkpointing);
+- models using the branch-cache mechanism additionally need `export MSO_BRANCH_CKPT=1` — see [the notes below](#omnijev-mso-branch-ckpt-and-gradient-checkpointing);
 - each model's training command is at `examples/train/decision/<model_type>.sh`.
 
 The model returns per-option probabilities (softmaxed within each question's option set) rather than generated text. Each record's inference output is a list with one entry per question:
