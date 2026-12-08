@@ -24,12 +24,32 @@ class TestTemplateTruncateMultimodalBoundaries(unittest.TestCase):
         vs, img, ve = 151652, 151655, 151653
         # 3 images separated by text; max_length cuts inside text between image 1 and image 2.
         input_ids = [
-            10, 11, vs, img, img, ve,
-            20, 21, 22, 23, 24, 25,
-            vs, img, img, img, ve,
-            30, 31, 32,
-            vs, img, img, ve,
-            40, 41,
+            10,
+            11,
+            vs,
+            img,
+            img,
+            ve,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            vs,
+            img,
+            img,
+            img,
+            ve,
+            30,
+            31,
+            32,
+            vs,
+            img,
+            img,
+            ve,
+            40,
+            41,
         ]
         labels = list(input_ids)
         mm_types = torch.tensor([1 if t == img else 0 for t in input_ids], dtype=torch.long)
@@ -51,9 +71,24 @@ class TestTemplateTruncateMultimodalBoundaries(unittest.TestCase):
     def test_left_truncation_keeps_vision_delimiters_and_separate_mm_runs(self):
         vs, img, ve = 151652, 151655, 151653
         input_ids = [
-            10, 11, vs, img, img, ve,
-            20, 21, vs, img, img, ve,
-            30, 31, 32, 33, 34, 35,
+            10,
+            11,
+            vs,
+            img,
+            img,
+            ve,
+            20,
+            21,
+            vs,
+            img,
+            img,
+            ve,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
         ]
         labels = list(input_ids)
         mm_types = torch.tensor([1 if t == img else 0 for t in input_ids], dtype=torch.long)
