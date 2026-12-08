@@ -68,8 +68,7 @@ class TestMegatronPatchedGetParamGroups(unittest.TestCase):
 
         for call in (
                 lambda: BaseMegatronTrainer._patched_get_param_groups(trainer, chunks, config, None, pg),
-                lambda: BaseMegatronTrainer._patched_get_param_groups(
-                    trainer, chunks, config, None, process_group=pg),
+                lambda: BaseMegatronTrainer._patched_get_param_groups(trainer, chunks, config, None, process_group=pg),
                 lambda: BaseMegatronTrainer._patched_get_param_groups(
                     trainer, chunks, config, None, pg, extra_future_kwarg=True),
         ):
