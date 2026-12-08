@@ -113,6 +113,21 @@ def test_deploy_tls_fields(fake_model):
     assert d.ssl_keyfile == '/tmp/k.pem' and d.ssl_certfile == '/tmp/c.pem'
 
 
+@pytest.mark.parametrize('host', ['0.0.0.0', '10.0.0.1'])
+def test_run_deploy_refuses_non_loopback_without_api_key(fake_model, monkeypatch, host):
+    # The refusal must land before any Ray activity: an unauthenticated non-loopback listener
+    # would serve every route to anyone who can reach the port.
+    from dataclasses import replace
+
+    from swift.dev.recipe.infer.run_deploy import run_deploy
+
+    monkeypatch.delenv('TWINKLE_WORKER_SETUP_HOOK', raising=False)
+    configs = parse_deploy_configs(['--model', fake_model])
+    deploy_config = replace(configs['deploy_config'], host=host, api_key=None)
+    with pytest.raises(ValueError, match='refuses to listen'):
+        run_deploy(configs['model_config'], configs['template_config'], deploy_config=deploy_config)
+
+
 def test_deploy_response_scaling_data_plane_ray(fake_model):
     d = parse_deploy_configs([
         '--model', fake_model, '--max_logprobs', '30', '--max_concurrency', '16', '--enable_data_plane', 'true',
