@@ -1,5 +1,5 @@
 ---
-title: 🧰 Feature Scaffolds
+title: Feature Scaffolds
 description: Pick a command, a model, and a dataset, and assemble a swift command that runs as is.
 ---
 
@@ -18,7 +18,7 @@ For the task types of a model see the Task Type column of the model table in [Mo
 
 When a general generative model is given `--task_type seq_cls`, `--num_labels` must be given as well. When `embedding`, `reranker`, or `generative_reranker` is specified, the data must use the input format of that task. See [Custom datasets](../interfaces/custom-dataset.mdx).
 
-## 🧰 Assembling commands
+## Assembling commands
 
 {/* BEGIN SCAFFOLD BOARD */}
 The table below lists all scaffold commands. The variant column is the sub-command selected within that feature through `--task_type` or `--rl_type`. The dataset column gives the tags of usable datasets, and an empty cell means no restriction. The remote column means that the command supports `--mode remote`, where the training service holds the model and the client runs as a single process without torchrun. See [Training service (twinkle-server)](../interfaces/server-client.mdx).

@@ -1,5 +1,5 @@
 ---
-title: 🏔️ Ascend NPU Support
+title: Ascend NPU Support
 description: Environment preparation, images, training and inference, Megatron and inference engine extensions, and FAQ for Ascend NPUs.
 ---
 
@@ -15,7 +15,7 @@ When using ms-swift on an NPU for the first time, reading in the following order
 4. Follow "Quick verification" to complete one round of ModelScope model LoRA training, merging, inference and deployment.
 5. Read the DDP, DeepSpeed and Megatron sections when larger-scale training is needed.
 
-## 🧰 Hardware and supported operating systems
+## Hardware and supported operating systems
 
 **Table 1** Product hardware support list
 
@@ -35,7 +35,7 @@ When using ms-swift on an NPU for the first time, reading in the following order
 - For the operating systems supported by each hardware product in bare-metal deployment scenarios, see the [compatibility query assistant](https://www.hiascend.com/hardware/compatibility).
 - For the operating systems supported by each hardware product in virtual machine and container deployment scenarios, see the "[Operating system compatibility](https://www.hiascend.com/document/detail/zh/canncommercial/900/softwareinst/instg/instg_0101.html?OS=openEuler&InstallType=netyum)" section of *CANN Software Installation* (commercial edition) or the "[Operating system compatibility](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/900/softwareinst/instg/instg_0101.html?OS=openEuler&InstallType=netyum)" section (community edition).
 
-## ✅ Support at a glance
+## Support at a glance
 
 Recommended base environment versions:
 
@@ -71,7 +71,7 @@ vLLM-Ascend must be installed together with CANN, torch and torch_npu according 
 |          | vLLM | Supported |
 |          | SGLang | Not yet supported |
 
-### ✅ Verified SFT combinations
+### Verified SFT combinations
 
 | algorithm | model families              | strategy              | hardware          |
 | --------- | --------------------------- | --------------------- | ----------------- |
@@ -91,7 +91,7 @@ vLLM-Ascend must be installed together with CANN, torch and torch_npu according 
 | SFT       | Qwen3.5-27B                 | FSDP1/FSDP2/deepspeed/Megatron | Atlas 900 A2 PODc/A3 SuperPoD |
 | SFT       | Qwen3.5-35B-A3B             | FSDP1/FSDP2/deepspeed/Megatron | Atlas 900 A2 PODc/A3 SuperPoD |
 
-### ✅ Verified RL combinations
+### Verified RL combinations
 
 | algorithm | model families      | strategy  | rollout engine | hardware          |
 | --------- | ------------------- | --------- | -------------- | ----------------- |
@@ -102,7 +102,7 @@ vLLM-Ascend must be installed together with CANN, torch and torch_npu according 
 | **PPO**   | Qwen2.5-7B-Instruct | deepspeed | vllm-ascend    | Atlas 900 A2 PODc |
 | **PPO**   | Qwen3-8B            | deepspeed | vllm-ascend    | Atlas 900 A2 PODc |
 
-### ⚠️ Not yet supported or not fully verified
+### Not yet supported or not fully verified
 
 | item                              |
 | --------------------------------- |
@@ -111,7 +111,7 @@ vLLM-Ascend must be installed together with CANN, torch and torch_npu according 
 | Using sglang as the inference engine |
 | LoRA training with ETP enabled under Megatron |
 
-### ⚠️ PEFT Transformers 5 MoE fused expert LoRA limitation
+### PEFT Transformers 5 MoE fused expert LoRA limitation
 
 When running LoRA training on Transformers 5 MoE models such as Qwen3.5-MoE and Qwen3-Omni-MoE, some expert weights may not be plain `nn.Linear` modules but fused `nn.Parameter`s. These parameters need PEFT's `target_parameters` path to inject LoRA.
 
@@ -124,7 +124,7 @@ This path is not yet fully stable in combinations such as `lora_dropout`, ZeRO-3
 
 For ordinary Qwen3.5 GRPO/SFT LoRA training, avoid additionally specifying `--model_type` to widen the trigger range. If the model configuration already triggers this path, prefer full-parameter training or disable the corresponding LoRA combination. If training the fused expert parameters is really needed, wait for the upstream PEFT capability to stabilize, or use it only when `lora_dropout=0` and the target model and training backend have been verified separately.
 
-## 📄 Choose a route
+## Choose a route
 
 | Scenario | Recommended route | MegatronAdaptor needed |
 | ---------------------------- | --------------------------------------------- | ------------------------ |
@@ -133,9 +133,9 @@ For ordinary Qwen3.5 GRPO/SFT LoRA training, avoid additionally specifying `--mo
 | GRPO/PPO/DPO and other RLHF | Base training environment + vLLM-Ascend rollout/deploy | Usually not needed |
 | Only checking whether the NPU is available | Run the NPU availability check script | No |
 
-## 🧰 Environment preparation
+## Environment preparation
 
-### 📦 Image/container environment installation
+### Image/container environment installation
 
 The official NPU image is published at [quay.io/ascend/ms-swift](https://quay.io/repository/ascend/ms-swift?tab=tags). Picking a matching image tag by device generation, Python, CANN and system version is recommended first. To pin a branch or customize dependencies, build the image yourself with the Dockerfile provided by the project. The advantage of the container approach is that dependency versions are easier to pin, and the experimental environment is easier to reproduce across several Ascend machines.
 
@@ -196,7 +196,7 @@ docker run -it \
 
 After entering the container, run `source /usr/local/Ascend/ascend-toolkit/set_env.sh` first, then run the NPU availability check script below to confirm that the Ascend devices can be accessed correctly inside the container. If the NPU is not recognized inside the container, check first whether `/dev/davinci*`, `/dev/davinci_manager`, the driver directory and `npu-smi` are mounted correctly.
 
-### 📦 Local environment installation
+### Local environment installation
 
 **Step 1: prepare the environment**
 
@@ -250,7 +250,7 @@ pip install vllm-ascend==0.23.0 \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
 ```
 
-### 🔍 Environment self-check
+### Environment self-check
 
 Before training, run the following from the repository root with the Python environment used for training:
 
@@ -264,7 +264,7 @@ The script prints tables in four groups: base environment, software components, 
 
 `triton-ascend` is queried by its distribution metadata; the version of plain `triton` is not used as a substitute.
 
-### 🔍 NPU availability check
+### NPU availability check
 
 Check that the environment is installed correctly and the NPU can be loaded:
 
@@ -277,7 +277,7 @@ print(torch.npu.device_count())  # 8
 print(torch.randn(10, device='npu:0'))
 ```
 
-### 📦 Optional installation of MegatronAdaptor + TransformerEngineNPU
+### Optional installation of MegatronAdaptor + TransformerEngineNPU
 
 The NPU Megatron path uses MCore 0.18, MegatronAdaptor, TransformerEngineNPU and mcore-bridge, and does not install or import MindSpeed. The installation example below uses Python 3.12, CANN 9.1 beta and torch/torch_npu 2.10.
 
@@ -351,13 +351,13 @@ print('NPU MegatronAdaptor/MCore 0.18 environment verified')
 PY
 ```
 
-### 📄 Qwen3.5 MCore GDN notes
+### Qwen3.5 MCore GDN notes
 
 The Megatron NPU path of Qwen3.5 uses the `GatedDeltaNet` (GDN, gated DeltaNet state space layer) of MCore 0.18 by default. MegatronAdaptor provides the Torch-native causal-conv, GDN and normalization replacements required on NPU. `USE_MCORE_GDN` still takes effect: set it to `1` to use MCore GDN and to `0` to select transformers GDN. It is a model implementation choice and is unrelated to the 0.18 dependency migration.
 
 Mcore-bridge connects the model parameters and packed/padding-free metadata of Qwen3.5/Omni to MCore. CP (context parallel, parallelism that splits along the sequence dimension) uses the MCore 0.18 implementation. The forward/backward, optimizer, packing, CP and save/resume of dense, GDN and MoE need to be verified separately. A successful environment installation here does not mean long training or performance has been accepted.
 
-#### ⚡ Optional acceleration for GDN models: FLA and Triton-Ascend
+#### Optional acceleration for GDN models: FLA and Triton-Ascend
 
 When training models that contain GDN, such as Qwen3.5, FLA (Flash Linear Attention) and Triton-Ascend can be installed optionally to accelerate GDN operators on supported devices and backends. The Triton-Ascend version must match the existing CANN, PyTorch and TorchNPU environment. If a compatible version is already installed, its installation command can be skipped. For version matching and NPU backend notes see the [FLA official installation guide](https://github.com/fla-org/flash-linear-attention/blob/main/INSTALL.md#ascend-npu).
 
@@ -374,7 +374,7 @@ cd ..
 
 > **Ascend 950 note:** FLA has not yet been adapted to Ascend 950, and compatibility or runtime problems may occur. Verify on the target hardware with the actual training configuration.
 
-### 🔍 Viewing the environment
+### Viewing the environment
 
 View the P2P connections of the NPUs. The output shows that each NPU is connected to the other NPUs through 7 HCCS links
 
@@ -437,7 +437,7 @@ To view the NPU status, run the command below. For a detailed explanation of the
 +===========================+===============+====================================================+
 ```
 
-## 📚 Quick verification: ModelScope model + dataset
+## Quick verification: ModelScope model + dataset
 
 To verify the environment with a model and dataset from ModelScope, follow this section to complete one full workflow: train a LoRA, find the latest checkpoint, merge the LoRA, run command-line inference, start a service, and verify with curl. The example uses a small model and a small sample to shorten verification time. To use your own model or dataset, only change the ID variables at the top.
 
@@ -530,9 +530,9 @@ curl http://localhost:8000/v1/chat/completions \
 }'
 ```
 
-## 🏋️ Training
+## Training
 
-The following covers LoRA fine-tuning. For full-parameter fine-tuning, set `--tuner full`. For **more training scripts** see [here](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train). For general capabilities such as pre-training, SFT, LoRA, full-parameter training and custom datasets, see [Quick start](../get-started/quick-start.mdx) and [Custom datasets](../interfaces/custom-dataset.mdx).
+The following covers LoRA fine-tuning. For full-parameter fine-tuning, set `--tuner full`. For **more training scripts** see [examples/v5/train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train). For general capabilities such as pre-training, SFT, LoRA, full-parameter training and custom datasets, see [Quick start](../get-started/quick-start.mdx) and [Custom datasets](../interfaces/custom-dataset.mdx).
 
 
 | Model size | NPU count | deepspeed type | Maximum memory usage |
@@ -547,7 +547,7 @@ The following covers LoRA fine-tuning. For full-parameter fine-tuning, set `--tu
 | 14B      | 8       | zero2         | 8 * 49 GB      |
 | 14B      | 8       | zero3         | 8 * 31 GB      |
 
-### 🏋️ Single-card training
+### Single-card training
 
 Start single-card fine-tuning with the following command:
 
@@ -571,7 +571,7 @@ swift sft \
 ```
 
 
-### 🏋️ Data-parallel training
+### Data-parallel training
 
 We use 4 of the cards for ddp training
 
@@ -592,7 +592,7 @@ swift sft \
 ```
 
 
-### 🏋️ DeepSpeed training
+### DeepSpeed training
 
 ZeRO2:
 
@@ -632,7 +632,7 @@ swift sft \
     ...
 ```
 
-### 💡 Qwen3.5 single-node multi-card LoRA example
+### Qwen3.5 single-node multi-card LoRA example
 
 The following is an NPU LoRA example with a more recent model. The example uses Qwen3.5-4B; 4-card data parallelism is usually faster than a single card. If the model and dataset have been downloaded locally, `--model` and `--dataset` can be replaced with local paths.
 
@@ -713,7 +713,7 @@ swift sft \
 
 `--resume_from_checkpoint` restores the model weights, optimizer state, random seed and training progress. To load only the model weights without restoring the optimizer and data-skipping state, additionally set `--resume_only_model true`. For the related arguments see `resume_from_checkpoint`, `resume_only_model`, `save_steps` and `save_total_limit` in the [command-line arguments documentation](../interfaces/cli.mdx).
 
-## 🚀 Inference
+## Inference
 
 Original model:
 
@@ -740,9 +740,9 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 ```
 
 
-## 🌐 Deployment
+## Deployment
 
-### 🌐 Deploy with native transformers
+### Deploy with native transformers
 
 Original model:
 
@@ -760,7 +760,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift merge --adapters xx/checkpoint-xxx
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
 ```
 
-### 🌐 Deploy with vLLM-ascend
+### Deploy with vLLM-ascend
 Install from pypi:
 ```shell
 # follow the official vLLM-Ascend compatibility matrix; the following are the versions recommended in this page.
@@ -795,34 +795,34 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --max_new_tokens 2048
 ```
 
-## 📏 Evaluation
+## Evaluation
 
 After training, inference or deployment, the built-in EvalScope capability of ms-swift can evaluate the original model or the fine-tuned checkpoint. For the arguments of `swift eval` see [Command-line arguments](../interfaces/cli.mdx).
 
-## 📄 Publishing
+## Publishing
 
 To publish an NPU-trained checkpoint, a merged model or a quantized model to ModelScope/HuggingFace, add `--push_to_hub true --hub_model_id <model id>` to `swift export` to push directly (`swift merge` only merges weights and rejects the publishing arguments). For the arguments see [Command-line arguments](../interfaces/cli.mdx).
 
-## ⚠️ FAQ
+## FAQ
 
 The following records problems that are more common in NPU scenarios and how to handle them.
 
-### ❓ Q1: How do I confirm that the current environment has recognized the NPU correctly?
+### Q1: How do I confirm that the current environment has recognized the NPU correctly?
 
 First confirm that `source /usr/local/Ascend/ascend-toolkit/set_env.sh` has been run, then run the environment check script from the installation section of this page. In a normal environment, `is_torch_npu_available()` should return `True`, `torch.npu.device_count()` should return the number of available NPUs, and a tensor can be created on `npu:0`. If this fails, check first whether the CANN, `torch` and `torch_npu` versions match the versions recommended in this page.
 
-### ❓ Q2: Should I choose FSDP, DeepSpeed or Megatron-ms-swift for training?
+### Q2: Should I choose FSDP, DeepSpeed or Megatron-ms-swift for training?
 
 For ordinary SFT, refer first to the `FSDP1/FSDP2/deepspeed` combinations in the compatibility table of this page. If the model is large and higher parallel capability is needed, use Megatron and additionally install MCore 0.18, MegatronAdaptor, TransformerEngineNPU and mcore-bridge as described in the installation section. DeepSpeed lowers memory pressure but may reduce speed. When performance problems appear, compare against the FSDP option.
 
-### ❓ Q3: Does the NPU model patch need to be turned off manually?
+### Q3: Does the NPU model patch need to be turned off manually?
 
 No, and there is no corresponding command-line argument: the switch is decided automatically by the platform (the old `--enable_npu_model_patch` has been removed). When troubleshooting an abnormal loss or a forward error, the patch cannot be turned off to compare against the native Transformers behavior.
 ### Q4: What should be noted when deploying or running RL rollout with vLLM-Ascend?
 
 Install the `vllm` and `vllm-ascend` versions recommended in this page, and prefer the model and algorithm combinations already verified in the compatibility table. The `sglang` inference engine has not completed support verification in NPU scenarios. If high-performance inference or RL rollout on NPU is needed, prefer `vllm-ascend`.
 
-### ❓ Q5: What happens if I forget to run `source set_env.sh`?
+### Q5: What happens if I forget to run `source set_env.sh`?
 
 Common symptoms are `is_torch_npu_available()` returning `False`, `torch.npu.device_count()` being 0, or CANN/HCCL dynamic libraries not being found at runtime. After entering a new shell or a new container, run first:
 
@@ -832,7 +832,7 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 
 If components such as NNAL/ATB are installed on the system, the corresponding `set_env.sh` also needs to be sourced according to the actual environment.
 
-### ❓ Q6: How do I tell whether the `torch` and `torch_npu` versions do not match?
+### Q6: How do I tell whether the `torch` and `torch_npu` versions do not match?
 
 Install according to the versions recommended in this page first. When versions do not match, common symptoms include `import torch_npu` failing, NPU devices being invisible, operator registration failing, and C++/symbol-not-found errors at runtime. Confirm the versions with the following command first:
 
@@ -842,11 +842,11 @@ python -c "import torch, torch_npu; print(torch.__version__); print(torch_npu.__
 
 If the versions are inconsistent, uninstall and reinstall with the same set of CANN/PyTorch/torch_npu versions. Upgrading only one of the packages is not recommended.
 
-### ❓ Q7: What happens if `ASCEND_RT_VISIBLE_DEVICES` and `NPROC_PER_NODE` are inconsistent?
+### Q7: What happens if `ASCEND_RT_VISIBLE_DEVICES` and `NPROC_PER_NODE` are inconsistent?
 
 The two should match in distributed training. For example, `ASCEND_RT_VISIBLE_DEVICES=0,1,2,3` usually corresponds to `NPROC_PER_NODE=4`. If the process count is greater than the number of visible devices, rank-to-device binding may fail, several processes may contend for the same device, initialization may block, or HCCL errors may appear. If the process count is smaller than the number of visible devices, only some NPUs are used.
 
-### ❓ Q8: What should be checked first when multi-card training hangs?
+### Q8: What should be checked first when multi-card training hangs?
 
 First confirm whether every rank has started and whether `ASCEND_RT_VISIBLE_DEVICES` and `NPROC_PER_NODE` match, then check whether the log stops at data preprocessing, model construction, weight loading or HCCL initialization. For low-level NPU/HCCL logs, look at:
 
@@ -856,19 +856,19 @@ ls ~/ascend/log/debug/plog
 
 If the Python process has not exited but produces no output for a long time, use `pystack` to view the current stack of each rank and first determine whether it is stuck in data, communication or model forward/backward.
 
-### ❓ Q9: How do I start troubleshooting HCCL connection or timeout problems?
+### Q9: How do I start troubleshooting HCCL connection or timeout problems?
 
 First use `npu-smi info` and `npu-smi info -t topo` to confirm device health and topology, then check whether other jobs are occupying the same group of NPUs. For single-node training, confirm first that the card indices, process count and visible devices are consistent. Multi-node training also requires confirming that the network, rank configuration, communication ports and environment variables on each node are consistent. If old training processes remain on the same machine, clean up the corresponding user's training processes first and then retry.
 
-### ❓ Q10: What usually causes `npu-smi` to be unavailable inside a container?
+### Q10: What usually causes `npu-smi` to be unavailable inside a container?
 
 Usually the device or driver files are not mounted completely. Check first whether `docker run` includes `/dev/davinci*`, `/dev/davinci_manager`, `/dev/devmm_svm`, `/dev/hisi_hdc`, as well as `/usr/local/Ascend/driver`, `/usr/local/Ascend/firmware`, `/usr/local/sbin/npu-smi` and `/etc/ascend_install.info`. If `npu-smi info` fails on the host itself, fix the host driver environment first.
 
-### ❓ Q11: How do I choose between native transformers deployment and vLLM-Ascend deployment?
+### Q11: How do I choose between native transformers deployment and vLLM-Ascend deployment?
 
 Native transformers deployment has better compatibility and is suited to first verifying that the model, adapter, template and output are correct. vLLM-Ascend suits high-throughput services, RL rollout, or performance scenarios that need an OpenAI-compatible interface. When vLLM-Ascend version or operator problems appear, confirm first that the model itself works with the transformers backend, then switch to vLLM-Ascend to troubleshoot the performance backend.
 
-### ❓ Q12: How do I handle device type mismatch or undefined symbol errors from vLLM-Ascend?
+### Q12: How do I handle device type mismatch or undefined symbol errors from vLLM-Ascend?
 
 These problems are usually not caused by training script arguments but by a mismatch between the `vllm-ascend` wheel and the current hardware, PyTorch or C++ ABI. Check the build information inside the package and the current version first:
 
@@ -878,11 +878,11 @@ python -c "import torch, vllm_ascend; print(torch.__version__); print(vllm_ascen
 
 If the error message contains `Current device type ... does not match the installed version's device type ...`, `undefined symbol` or similar, reinstall `torch`, `torch_npu`, `vllm` and `vllm-ascend` by device type (A2/A3/other) according to the official compatibility matrix. Do not replace only one package.
 
-### ❓ Q13: Can FP8 or quantized models be trained on NPU directly?
+### Q13: Can FP8 or quantized models be trained on NPU directly?
 
 Do not assume so. Before downloading or loading a large model, check whether `config.json` contains `quantization_config`, then check the actual dtype of the safetensors. Quantization/QLoRA is still a not-yet-supported or not-fully-verified capability in the current NPU support scope. If the model weights are FP8 block quantized and the current NPU software stack does not support the corresponding FP8 path, switch to BF16 weights first, or convert to BF16 offline before training/loading.
 
-### ❓ Q14: How do I troubleshoot Megatron importing the wrong MCore/Adaptor?
+### Q14: How do I troubleshoot Megatron importing the wrong MCore/Adaptor?
 
 Before running Megatron, `PYTHONPATH`, `MEGATRON_LM_PATH` and the local MegatronAdaptor/TransformerEngineNPU paths must point to the same set of sources under the installation directories above. Otherwise Python may start normally but actually import another MCore/Adaptor combination, and the subsequent errors look similar to model or argument problems.
 
@@ -895,6 +895,6 @@ python -c "import importlib.util, megatron_adaptor, megatron.core, transformer_e
 If the two are inconsistent, fix the environment variables first, then continue troubleshooting model construction, weight loading or parallel configuration.
 
 
-## 💬 NPU WeChat group
+## NPU WeChat group
 
 <img src="https://raw.githubusercontent.com/modelscope/ms-swift/main/docs/resources/wechat/npu.png" width="250"/>

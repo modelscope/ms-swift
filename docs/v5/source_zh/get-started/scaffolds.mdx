@@ -1,11 +1,11 @@
 ---
-title: 🧰 功能脚手架
+title: 功能脚手架
 description: 选择命令、模型与数据集，拼接出可以直接运行的 swift 命令。
 ---
 
 每条 `swift` 命令对应一类功能。先选功能，再按模型支持的任务类型选择模型，最后选择数据集，即得到一条可以直接运行的命令。命令中的 `<model>` 与 `<dataset>` 是待填项，合并命令的 `<adapter_dir>` 为训练输出目录，其余参数取自对应的示例脚本。
 
-模型的任务类型见[模型与数据集](./models-and-datasets.mdx)中模型表的 Task Type 列，它决定该模型可以用于哪些命令：
+模型的任务类型见 [模型与数据集](./models-and-datasets.mdx) 中模型表的 Task Type 列，它决定该模型可以用于哪些命令：
 
 | Task Type | 含义 | 可用命令 |
 |---|---|---|
@@ -16,12 +16,12 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 | `reranker` | 任务专用 reranker 模型 | `swift sft --task_type reranker`，推理与部署 |
 | `decision` | 任务专用决策打分模型 | `swift sft --task_type decision`，推理与部署 |
 
-通用生成模型指定 `--task_type seq_cls` 时须同时给出 `--num_labels`；指定 `embedding`，`reranker` 或 `generative_reranker` 时数据须使用对应任务的输入格式，见[自定义数据集](../interfaces/custom-dataset.mdx)。
+通用生成模型指定 `--task_type seq_cls` 时须同时给出 `--num_labels`；指定 `embedding`，`reranker` 或 `generative_reranker` 时数据须使用对应任务的输入格式，见 [自定义数据集](../interfaces/custom-dataset.mdx)。
 
-## 🧰 拼接命令
+## 拼接命令
 
 {/* BEGIN SCAFFOLD BOARD */}
-下表列出全部脚手架命令。变体列是该功能下通过 `--task_type` 或 `--rl_type` 选择的子命令；数据集列给出可用数据集的 tag，留空表示不限；远端列表示该命令支持 `--mode remote`，由训练服务持有模型，客户端单进程运行，不使用 torchrun，见[训练服务（twinkle-server）](../interfaces/server-client.mdx)。
+下表列出全部脚手架命令。变体列是该功能下通过 `--task_type` 或 `--rl_type` 选择的子命令；数据集列给出可用数据集的 tag，留空表示不限；远端列表示该命令支持 `--mode remote`，由训练服务持有模型，客户端单进程运行，不使用 torchrun，见 [训练服务（twinkle-server）](../interfaces/server-client.mdx)。
 
 | 功能 | 命令 | 变体 | 任务类型 | 数据集 | 默认数据集 | 远端 | 示例 |
 |---|---|---|---|---|---|---|---|

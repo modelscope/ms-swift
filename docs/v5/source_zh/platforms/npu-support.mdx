@@ -1,5 +1,5 @@
 ---
-title: 🏔️ 昇腾 NPU 支持
+title: 昇腾 NPU 支持
 description: 昇腾 NPU 的环境准备，镜像，训练与推理，Megatron 与推理引擎扩展，以及常见问题。
 ---
 
@@ -15,7 +15,7 @@ description: 昇腾 NPU 的环境准备，镜像，训练与推理，Megatron �
 4. 按"快速验证"一节完成一次 ModelScope 模型 LoRA 训练，合并，推理和部署。
 5. 需要更大规模训练时，再阅读 DDP，DeepSpeed 和 Megatron 相关章节。
 
-## 🧰 硬件配套和支持的操作系统
+## 硬件配套和支持的操作系统
 
 **表 1**  产品硬件支持列表
 
@@ -32,10 +32,10 @@ description: 昇腾 NPU 的环境准备，镜像，训练与推理，Megatron �
 
 > 注：本节表格中"√"代表支持，"x"代表不支持。
 
-- 各硬件产品对应物理机部署场景支持的操作系统请参考[兼容性查询助手](https://www.hiascend.com/hardware/compatibility)。
+- 各硬件产品对应物理机部署场景支持的操作系统请参考 [兼容性查询助手](https://www.hiascend.com/hardware/compatibility)。
 - 各硬件产品对应虚拟机及容器部署场景支持的操作系统请参考《CANN 软件安装》的"[操作系统兼容性说明](https://www.hiascend.com/document/detail/zh/canncommercial/900/softwareinst/instg/instg_0101.html?OS=openEuler&InstallType=netyum)"章节（商用版）或"[操作系统兼容性说明](https://www.hiascend.com/document/detail/zh/CANNCommunityEdition/900/softwareinst/instg/instg_0101.html?OS=openEuler&InstallType=netyum)"章节（社区版）。
 
-## ✅ 支持范围速览
+## 支持范围速览
 
 推荐基础环境版本：
 
@@ -46,7 +46,7 @@ description: 昇腾 NPU 的环境准备，镜像，训练与推理，Megatron �
 | torch     | >= 2.7.1        |
 | torch_npu | >= 2.7.1.post4  |
 
-基础环境准备请参照 [Ascend PyTorch 安装文档](https://gitcode.com/Ascend/pytorch)。本文示例实验环境为 8 * 昇腾910B3 64G。
+基础环境准备请参照 [Ascend PyTorch 安装文档](https://gitcode.com/Ascend/pytorch)。本文示例实验环境为 8 * 昇腾 910B3 64G。
 vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，详情请参阅 [vLLM-Ascend 0.23.0 安装文档](https://docs.vllm.ai/projects/ascend/en/v0.23.0/installation.html)。
 
 | 一级特性 | 特性                | 进展     |
@@ -71,7 +71,7 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 |          | vLLM                | 已支持   |
 |          | SGLang              | 暂不支持 |
 
-### ✅ 已验证 SFT 组合
+### 已验证 SFT 组合
 
 | algorithm | model families              | strategy              | hardware          |
 | --------- | --------------------------- | --------------------- | ----------------- |
@@ -91,7 +91,7 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 | SFT       | Qwen3.5-27B                 | FSDP1/FSDP2/deepspeed/Megatron | Atlas 900 A2 PODc/A3 SuperPoD |
 | SFT       | Qwen3.5-35B-A3B             | FSDP1/FSDP2/deepspeed/Megatron | Atlas 900 A2 PODc/A3 SuperPoD |
 
-### ✅ 已验证 RL 组合
+### 已验证 RL 组合
 
 | algorithm | model families      | strategy  | rollout engine | hardware          |
 | --------- | ------------------- | --------- | -------------- | ----------------- |
@@ -102,16 +102,16 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 | **PPO**   | Qwen2.5-7B-Instruct | deepspeed | vllm-ascend    | Atlas 900 A2 PODc |
 | **PPO**   | Qwen3-8B            | deepspeed | vllm-ascend    | Atlas 900 A2 PODc |
 
-### ⚠️ 暂不支持或未完全验证
+### 暂不支持或未完全验证
 
 | item                              |
 | --------------------------------- |
 | Liger-kernel                      |
-| 量化/QLoRA相关                    |
-| 使用sglang作为推理引擎            |
-| 使用megatron时开启ETP进行lora训练 |
+| 量化/QLoRA 相关                    |
+| 使用 sglang 作为推理引擎            |
+| 使用 megatron 时开启 ETP 进行 lora 训练 |
 
-### ⚠️ PEFT Transformers 5 MoE fused expert LoRA 限制
+### PEFT Transformers 5 MoE fused expert LoRA 限制
 
 在使用 Qwen3.5-MoE，Qwen3-Omni-MoE 等 Transformers 5 MoE 结构模型进行 LoRA 训练时，部分 expert 权重可能不是普通 `nn.Linear` 模块，而是 fused `nn.Parameter`。这类参数需要依赖 PEFT 的 `target_parameters` 路径注入 LoRA。
 
@@ -124,7 +124,7 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 
 如果只是进行常规 Qwen3.5 GRPO/SFT LoRA 训练，建议避免额外指定 `--model_type` 去扩大触发范围；若模型配置本身已经触发该路径，则优先使用 full 参数训练或关闭对应 LoRA 组合。若确实需要训练 fused expert 参数，建议等待 PEFT 上游能力稳定，或在 `lora_dropout=0` 且目标模型，训练后端已单独验证的前提下使用。
 
-## 📄 选择使用路线
+## 选择使用路线
 
 | 场景                         | 推荐路线                                      | 是否需要 MegatronAdaptor |
 | ---------------------------- | --------------------------------------------- | ------------------------ |
@@ -133,9 +133,9 @@ vLLM-Ascend 需要与 CANN，torch 和 torch_npu 按整套兼容矩阵安装，�
 | 需要 GRPO/PPO/DPO 等 RLHF    | 基础训练环境 + vLLM-Ascend rollout/deploy     | 通常不需要              |
 | 仅验证 NPU 是否可用          | 运行 NPU 可用性检查脚本                         | 不需要                  |
 
-## 🧰 环境准备
+## 环境准备
 
-### 📦 镜像/容器环境安装
+### 镜像/容器环境安装
 官方 NPU 镜像已发布在 [quay.io/ascend/ms-swift](https://quay.io/repository/ascend/ms-swift?tab=tags)。推荐优先根据设备代际，Python，CANN 和系统版本选择匹配的镜像标签；如需锁定分支或定制依赖，再使用项目提供的 Dockerfile 自行构建。容器方式的优势是依赖版本更容易固化，也便于在多台昇腾机器之间复现实验环境。
 
 下面以 A2，Python 3.11，CANN 9.0.0，Ubuntu 22.04 标签为例，实际使用时请以 Quay 标签页中适配当前机器和软件栈的最新标签为准：
@@ -195,7 +195,7 @@ docker run -it \
 
 进入容器后，建议先执行 `source /usr/local/Ascend/ascend-toolkit/set_env.sh`，再运行后文的 NPU 可用性检查脚本，确认容器内可以正确访问昇腾设备。如果容器内无法识别 NPU，请优先检查 `/dev/davinci*`，`/dev/davinci_manager`，驱动目录和 `npu-smi` 是否正确挂载。
 
-### 📦 本地环境安装
+### 本地环境安装
 
 **第 1 步：准备环境**
 
@@ -249,7 +249,7 @@ pip install vllm-ascend==0.23.0 \
   --extra-index-url https://mirrors.huaweicloud.com/ascend/repos/pypi
 ```
 
-### 🔍 环境信息自查
+### 环境信息自查
 
 训练前，在仓库根目录使用训练所用的 Python 环境运行：
 
@@ -263,7 +263,7 @@ python examples/v4/ascend/check_env.py
 
 `triton-ascend` 按其分发元数据查询版本，不用普通 `triton` 的版本代替。
 
-### 🔍 NPU 可用性检查
+### NPU 可用性检查
 
 检查环境是否安装正确，NPU 能否正常加载：
 
@@ -276,7 +276,7 @@ print(torch.npu.device_count())  # 8
 print(torch.randn(10, device='npu:0'))
 ```
 
-### 📦 MegatronAdaptor + TransformerEngineNPU 可选安装
+### MegatronAdaptor + TransformerEngineNPU 可选安装
 
 NPU Megatron 路径使用 MCore 0.18，MegatronAdaptor，TransformerEngineNPU 和 mcore-bridge，不安装或导入 MindSpeed。以下安装示例使用：Python 3.12，CANN 9.1 beta，torch/torch_npu 2.10。
 
@@ -317,7 +317,7 @@ export MEGATRON_LM_PATH="$(pwd)/Megatron-LM"
 export PYTHONPATH="$MEGATRON_LM_PATH:$PYTHONPATH"
 ```
 
-安装命令分别参考 [mcore-bridge 源码安装](https://github.com/modelscope/mcore-bridge/blob/main/README.md#%EF%B8%8F-installation)，[MegatronAdaptor 安装指导](https://gitcode.com/Ascend/MegatronAdaptor/blob/core_r0.18.0/docs/zh/install_guide.md)和 [TENPU 安装指导](https://gitcode.com/Ascend/TransformerEngineNPU/blob/main/docs/zh/install_guide.md)。其中仅 TENPU 按官方命令使用 `--no-build-isolation`；其余前置依赖及版本配套参见 TENPU 官方安装指导。
+安装命令分别参考 [mcore-bridge 源码安装](https://github.com/modelscope/mcore-bridge/blob/main/README.md#%EF%B8%8F-installation)，[MegatronAdaptor 安装指导](https://gitcode.com/Ascend/MegatronAdaptor/blob/core_r0.18.0/docs/zh/install_guide.md) 和 [TENPU 安装指导](https://gitcode.com/Ascend/TransformerEngineNPU/blob/main/docs/zh/install_guide.md)。其中仅 TENPU 按官方命令使用 `--no-build-isolation`；其余前置依赖及版本配套参见 TENPU 官方安装指导。
 
 配套适配合入后，官方 `mcore-bridge` 的 `main` 分支提供 TransformerEngineNPU main 的 NPU LoRA `LayerNormLinear`，GroupedLinear/expert 和 checkpoint 映射适配，不依赖未提交的 working-tree patch。
 
@@ -350,13 +350,13 @@ print('NPU MegatronAdaptor/MCore 0.18 environment verified')
 PY
 ```
 
-### 📄 Qwen3.5 MCore GDN 说明
+### Qwen3.5 MCore GDN 说明
 
 Qwen3.5 的 Megatron NPU 路径默认使用 MCore 0.18 的 `GatedDeltaNet`（GDN，门控 DeltaNet 状态空间层），由 MegatronAdaptor 提供 NPU 所需的 Torch-native causal-conv，GDN 和归一化替换。`USE_MCORE_GDN` 仍然有效：设为 `1` 使用 MCore GDN，设为 `0` 选择 transformers GDN；它是模型实现选择项，与本次 0.18 依赖迁移无关。
 
 MCore-bridge 将 Qwen3.5/Omni 的模型参数和 packed/padding-free 元数据接入 MCore；CP（context parallel，沿序列维度切分的并行）使用 MCore 0.18 的实现。需要分别验证 dense，GDN，MoE 的 forward/backward，optimizer，packing，CP 和 save/resume；这里的环境安装成功不等于长训练或性能已经验收。
 
-#### ⚡ GDN 模型的可选加速：FLA 和 Triton-Ascend
+#### GDN 模型的可选加速：FLA 和 Triton-Ascend
 
 训练 Qwen3.5 等包含 GDN 的模型时，可以选装 FLA（Flash Linear Attention）和 Triton-Ascend，在支持的设备和后端上加速 GDN 算子。Triton-Ascend 版本需与现有 CANN，PyTorch 和 TorchNPU 环境匹配；如已安装兼容版本，可跳过其安装命令。版本配套与 NPU 后端说明参见 [FLA 官方安装指南](https://github.com/fla-org/flash-linear-attention/blob/main/INSTALL.md#ascend-npu)。
 
@@ -373,7 +373,7 @@ cd ..
 
 > **Ascend 950 注意事项：**目前 FLA 暂未适配 Ascend 950，使用时可能出现兼容性或运行问题。请在目标硬件和实际训练配置上验证。
 
-### 🔍 环境查看
+### 环境查看
 
 查看 NPU 的 P2P 连接；输出显示每个 NPU 通过 7 条 HCCS 与其他 NPU 互联
 
@@ -400,7 +400,7 @@ Legend:
   NA   = Unknown relationship.
 ```
 
-查看NPU状态, npu-smi命令详解可以查看[官方文档](https://support.huawei.com/enterprise/zh/doc/EDOC1100079287/10dcd668)
+查看 NPU 状态, npu-smi 命令详解可以查看 [官方文档](https://support.huawei.com/enterprise/zh/doc/EDOC1100079287/10dcd668)
 
 ```shell
 (valle) root@valle:~/src# npu-smi info
@@ -436,7 +436,7 @@ Legend:
 +===========================+===============+====================================================+
 ```
 
-## 📚 快速验证：ModelScope 模型 + 数据集
+## 快速验证：ModelScope 模型 + 数据集
 
 先用 ModelScope 上的模型和数据集验证环境时，可直接执行本节完成一次完整流程：训练 LoRA，找到最新 checkpoint，Merge LoRA，命令行推理，启动服务，curl 验证。示例使用小模型和小规模采样，以缩短验证时间；替换为自己的模型或数据集时，只需修改前面的 ID 变量。
 
@@ -529,12 +529,12 @@ curl http://localhost:8000/v1/chat/completions \
 }'
 ```
 
-## 🏋️ 训练
+## 训练
 
-以下介绍 LoRA 微调；全参数微调设置参数 `--tuner full`。**更多训练脚本**参考[这里](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train)。预训练，SFT，LoRA，全参数训练，自定义数据集等通用能力见[快速开始](../get-started/quick-start.mdx)与[自定义数据集](../interfaces/custom-dataset.mdx)。
+以下介绍 LoRA 微调；全参数微调设置参数 `--tuner full`。**更多训练脚本**参考 [examples/v5/train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train)。预训练，SFT，LoRA，全参数训练，自定义数据集等通用能力见 [快速开始](../get-started/quick-start.mdx) 与 [自定义数据集](../interfaces/custom-dataset.mdx)。
 
 
-| 模型大小 | NPU数量 | deepspeed类型 | 最大显存占用量 |
+| 模型大小 | NPU 数量 | deepspeed 类型 | 最大显存占用量 |
 | -------- | ------- | ------------- | -------------- |
 | 7B       | 1       | None          | 1 * 28 GB      |
 | 7B       | 4       | None          | 4 * 22 GB      |
@@ -546,7 +546,7 @@ curl http://localhost:8000/v1/chat/completions \
 | 14B      | 8       | zero2         | 8 * 49 GB      |
 | 14B      | 8       | zero3         | 8 * 31 GB      |
 
-### 🏋️ 单卡训练
+### 单卡训练
 
 通过如下命令启动单卡微调:
 
@@ -570,9 +570,9 @@ swift sft \
 ```
 
 
-### 🏋️ 数据并行训练
+### 数据并行训练
 
-我们使用其中的4卡进行ddp训练
+我们使用其中的 4 卡进行 ddp 训练
 
 ```shell
 # 实验环境: 4 * 昇腾910B3
@@ -591,7 +591,7 @@ swift sft \
 ```
 
 
-### 🏋️ Deepspeed训练
+### Deepspeed训练
 
 ZeRO2:
 
@@ -631,7 +631,7 @@ swift sft \
     ...
 ```
 
-### 💡 Qwen3.5 单机多卡 LoRA 示例
+### Qwen3.5 单机多卡 LoRA 示例
 
 下面给出一个更新模型的 NPU LoRA 示例。示例使用 Qwen3.5-4B，4 卡数据并行通常比单卡更快；本地已下载模型和数据集时，可将 `--model`，`--dataset` 替换为本地路径。
 
@@ -670,7 +670,7 @@ swift sft \
 - 控制保存成本：`--save_steps` 不宜过小，否则频繁保存会降低训练速度；`--save_total_limit 2` 通常足以保留 best checkpoint 和 last checkpoint。
 - 提高稳定性：NPU 上建议优先使用 `bfloat16`；如果遇到 loss 异常或 NaN，可以先缩小学习率，降低 batch，必要时再临时切到 `float32` 做对照定位。
 
-更多参数含义可以在[命令行参数文档](../interfaces/cli.mdx)中查询。
+更多参数含义可以在 [命令行参数文档](../interfaces/cli.mdx) 中查询。
 
 ### NPU模型Patch
 
@@ -710,9 +710,9 @@ swift sft \
     ...
 ```
 
-`--resume_from_checkpoint` 会恢复模型权重，优化器状态，随机种子和训练进度。如果只想加载模型权重而不恢复优化器和数据跳过状态，可以额外设置 `--resume_only_model true`。相关参数可参考[命令行参数文档](../interfaces/cli.mdx)中的 `resume_from_checkpoint`，`resume_only_model`，`save_steps` 和 `save_total_limit`。
+`--resume_from_checkpoint` 会恢复模型权重，优化器状态，随机种子和训练进度。如果只想加载模型权重而不恢复优化器和数据跳过状态，可以额外设置 `--resume_only_model true`。相关参数可参考 [命令行参数文档](../interfaces/cli.mdx) 中的 `resume_from_checkpoint`，`resume_only_model`，`save_steps` 和 `save_total_limit`。
 
-## 🚀 推理
+## 推理
 
 原始模型:
 
@@ -722,7 +722,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
     --stream true --max_new_tokens 2048
 ```
 
-LoRA微调后:
+LoRA 微调后:
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
@@ -739,9 +739,9 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 ```
 
 
-## 🌐 部署
+## 部署
 
-### 🌐 使用原生transformers进行部署
+### 使用原生transformers进行部署
 
 原始模型:
 
@@ -749,7 +749,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model Qwen/Qwen2-7B-Instruct --max_new_tokens 2048
 ```
 
-LoRA微调后:
+LoRA 微调后:
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
@@ -759,8 +759,8 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift merge --adapters xx/checkpoint-xxx
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
 ```
 
-### 🌐 使用vLLM-ascend进行部署
-使用pypi进行安装：
+### 使用vLLM-ascend进行部署
+使用 pypi 进行安装：
 ```shell
 # 请以 vLLM-Ascend 官方兼容矩阵为准；以下为本文推荐版本。
 pip install vllm==0.23.0
@@ -776,7 +776,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --max_new_tokens 2048
 ```
 
-LoRA微调后:
+LoRA 微调后:
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
@@ -794,32 +794,32 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
     --max_new_tokens 2048
 ```
 
-## 📏 评测
-完成训练，推理或部署后，可以使用 ms-swift 内置的 EvalScope 能力对原始模型或微调后的 checkpoint 进行评测，`swift eval` 的参数见[命令行参数](../interfaces/cli.mdx)。
+## 评测
+完成训练，推理或部署后，可以使用 ms-swift 内置的 EvalScope 能力对原始模型或微调后的 checkpoint 进行评测，`swift eval` 的参数见 [命令行参数](../interfaces/cli.mdx)。
 
-## 📄 发布
-如果需要将NPU训练后的checkpoint，合并后的模型或量化后的模型发布到ModelScope/HuggingFace，可以在 `swift export` 时加 `--push_to_hub true --hub_model_id <模型 id>` 直接推送（`swift merge` 只做权重合并，不接受推送参数），参数见[命令行参数](../interfaces/cli.mdx)。
+## 发布
+如果需要将 NPU 训练后的 checkpoint，合并后的模型或量化后的模型发布到 ModelScope/HuggingFace，可以在 `swift export` 时加 `--push_to_hub true --hub_model_id <模型 id>` 直接推送（`swift merge` 只做权重合并，不接受推送参数），参数见 [命令行参数](../interfaces/cli.mdx)。
 
-## ⚠️ FAQ
+## FAQ
 
 下面记录 NPU 场景下更常遇到的问题和处理方式。
 
-### ❓ Q1: 如何确认当前环境已经正确识别 NPU？
+### Q1: 如何确认当前环境已经正确识别 NPU？
 
 先确认已经 `source /usr/local/Ascend/ascend-toolkit/set_env.sh`，再执行本文安装章节中的环境检查脚本。正常情况下，`is_torch_npu_available()` 应返回 `True`，`torch.npu.device_count()` 应返回可用 NPU 数量，且可以在 `npu:0` 上创建 tensor。如果这里失败，优先检查 CANN，`torch`，`torch_npu` 版本是否和本文推荐版本一致。
 
-### ❓ Q2: 训练时应该选择 FSDP，DeepSpeed 还是 Megatron-ms-swift？
+### Q2: 训练时应该选择 FSDP，DeepSpeed 还是 Megatron-ms-swift？
 
 普通 SFT 优先参考本文兼容性表中的 `FSDP1/FSDP2/deepspeed` 组合；如果模型规模较大，需要更高并行能力，再使用 Megatron，并按安装章节额外安装 MCore 0.18，MegatronAdaptor，TransformerEngineNPU 和 mcore-bridge。DeepSpeed 可以降低显存压力，但速度可能下降，遇到性能问题时可以对比 FSDP 方案。
 
-### ❓ Q3: NPU 模型 Patch 需要手动关闭吗？
+### Q3: NPU 模型 Patch 需要手动关闭吗？
 
 不需要，也没有对应的命令行参数：开关由平台自动决定（旧版 `--enable_npu_model_patch` 已移除）。排查 loss 异常或 forward 报错时，不能通过关闭 patch 与 Transformers 原生行为做对比。
 ### Q4: 使用 vLLM-Ascend 部署或 RL rollout 时需要注意什么？
 
 请安装本文推荐的 `vllm` 与 `vllm-ascend` 版本，并优先使用兼容性表中已经验证过的模型和算法组合。当前 `sglang` 推理引擎未在 NPU 场景下完成支持验证，如果需要 NPU 上的高性能推理或 RL rollout，建议优先使用 `vllm-ascend`。
 
-### ❓ Q5: 忘记执行 `source set_env.sh` 会出现什么现象？
+### Q5: 忘记执行 `source set_env.sh` 会出现什么现象？
 
 常见表现是 `is_torch_npu_available()` 返回 `False`，`torch.npu.device_count()` 为 0，或者运行时找不到 CANN/HCCL 相关动态库。进入新 shell 或新容器后，先执行：
 
@@ -829,7 +829,7 @@ source /usr/local/Ascend/ascend-toolkit/set_env.sh
 
 如果系统安装了 NNAL/ATB 等组件，也需要按实际环境 source 对应的 `set_env.sh`。
 
-### ❓ Q6: `torch` 和 `torch_npu` 版本不匹配如何判断？
+### Q6: `torch` 和 `torch_npu` 版本不匹配如何判断？
 
 优先对照本文推荐版本安装。版本不匹配时，常见现象包括 `import torch_npu` 失败，NPU 设备不可见，算子注册失败，运行时报 C++/符号找不到等。可以先用下面的命令确认版本：
 
@@ -839,11 +839,11 @@ python -c "import torch, torch_npu; print(torch.__version__); print(torch_npu.__
 
 如果版本不一致，先卸载后按同一套 CANN/PyTorch/torch_npu 版本重新安装，不建议只升级其中一个包。
 
-### ❓ Q7: `ASCEND_RT_VISIBLE_DEVICES` 和 `NPROC_PER_NODE` 不一致会怎样？
+### Q7: `ASCEND_RT_VISIBLE_DEVICES` 和 `NPROC_PER_NODE` 不一致会怎样？
 
 分布式训练时二者应该匹配。例如 `ASCEND_RT_VISIBLE_DEVICES=0,1,2,3` 通常对应 `NPROC_PER_NODE=4`。如果进程数大于可见设备数，可能出现 rank 绑卡失败，多个进程争用同一设备，初始化阻塞或 HCCL 报错；如果进程数小于可见设备数，则只有部分 NPU 会被使用。
 
-### ❓ Q8: 多卡训练阻塞时先检查什么？
+### Q8: 多卡训练阻塞时先检查什么？
 
 先确认每个 rank 是否都已经启动，`ASCEND_RT_VISIBLE_DEVICES` 和 `NPROC_PER_NODE` 是否匹配，再看日志停在数据预处理，模型构建，权重加载还是 HCCL 初始化阶段。NPU/HCCL 相关底层日志可以重点查看：
 
@@ -853,19 +853,19 @@ ls ~/ascend/log/debug/plog
 
 如果 Python 进程没有退出但长时间无输出，可以用 `pystack` 查看各 rank 当前栈，先判断是卡在数据，通信还是模型 forward/backward。
 
-### ❓ Q9: HCCL 连接或超时问题如何初步排查？
+### Q9: HCCL 连接或超时问题如何初步排查？
 
 先用 `npu-smi info` 和 `npu-smi info -t topo` 确认设备健康和拓扑，再检查是否有其他任务占用同一组 NPU。单机训练优先确认卡号，进程数和可见设备一致；多机训练还需要确认网络，rank 配置，通信端口和各节点环境变量一致。若同一机器上残留旧训练进程，先清理对应用户的训练进程后再重试。
 
-### ❓ Q10: 容器里 `npu-smi` 不可用通常由什么原因导致？
+### Q10: 容器里 `npu-smi` 不可用通常由什么原因导致？
 
 通常是设备或驱动文件没有挂载完整。优先检查 `docker run` 是否包含 `/dev/davinci*`，`/dev/davinci_manager`，`/dev/devmm_svm`，`/dev/hisi_hdc`，以及 `/usr/local/Ascend/driver`，`/usr/local/Ascend/firmware`，`/usr/local/sbin/npu-smi` 和 `/etc/ascend_install.info`。如果宿主机本身 `npu-smi info` 失败，先修宿主机驱动环境。
 
-### ❓ Q11: 原生 transformers 部署和 vLLM-Ascend 部署如何选择？
+### Q11: 原生 transformers 部署和 vLLM-Ascend 部署如何选择？
 
 原生 transformers 部署兼容性更好，适合先验证模型，adapter，模板和输出是否正确；vLLM-Ascend 更适合高吞吐服务，RL rollout 或需要 OpenAI 兼容接口的性能场景。遇到 vLLM-Ascend 版本或算子问题时，建议先用 transformers 后端确认模型本身可用，再切换到 vLLM-Ascend 排查性能后端问题。
 
-### ❓ Q12: vLLM-Ascend 报 device type 不匹配或 undefined symbol 如何处理？
+### Q12: vLLM-Ascend 报 device type 不匹配或 undefined symbol 如何处理？
 
 这类问题通常不是训练脚本参数导致的，而是 `vllm-ascend` 轮子与当前硬件，PyTorch 或 C++ ABI 不匹配。可以先检查包内构建信息和当前版本：
 
@@ -875,11 +875,11 @@ python -c "import torch, vllm_ascend; print(torch.__version__); print(vllm_ascen
 
 如果报错信息包含 `Current device type ... does not match the installed version's device type ...`，`undefined symbol` 等，建议按设备类型（A2/A3/其他）和官方兼容矩阵重装 `torch`，`torch_npu`，`vllm`，`vllm-ascend`，不要只单独替换一个包。
 
-### ❓ Q13: FP8 或量化模型可以直接在 NPU 上训练吗？
+### Q13: FP8 或量化模型可以直接在 NPU 上训练吗？
 
 不要默认可以。下载或加载大模型前，先检查 `config.json` 是否包含 `quantization_config`，再检查 safetensors 的真实 dtype。当前 NPU 支持范围中量化/QLoRA 仍属于暂不支持或未完全验证能力；如果模型权重是 FP8 block quantized，而当前 NPU 软件栈不支持对应 FP8 路径，应先换用 BF16 权重，或离线转换为 BF16 后再训练/加载。
 
-### ❓ Q14: Megatron 导入到错误的 MCore/Adaptor 如何排查？
+### Q14: Megatron 导入到错误的 MCore/Adaptor 如何排查？
 
 运行 Megatron 前，`PYTHONPATH`，`MEGATRON_LM_PATH` 和本地 MegatronAdaptor/TransformerEngineNPU 路径必须指向上述安装目录下同一套源码。否则 Python 可能正常启动，但实际导入的是另一套 MCore/Adaptor 组合，后续报错表现与模型或参数问题相似。
 
@@ -892,6 +892,6 @@ python -c "import importlib.util, megatron_adaptor, megatron.core, transformer_e
 如果二者不一致，先修环境变量，再继续排查模型构建，权重加载或并行配置。
 
 
-## 💬 NPU微信群
+## NPU微信群
 
 <img src="https://raw.githubusercontent.com/modelscope/ms-swift/main/docs/resources/wechat/npu.png" width="250"/>

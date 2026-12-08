@@ -1,9 +1,9 @@
 ---
-title: 🤖 Supported Models and Datasets
+title: Supported Models and Datasets
 description: Choose models and data sources, and understand how model types, templates, and tasks map to each other.
 ---
 
-## 🤖 Models
+## Models
 
 ms-swift supports the training, inference, and deployment of text-only LLMs, multimodal LLMs, and task-dedicated models. Model families include Qwen, DeepSeek, Llama, InternLM, GLM, and others. Multimodal models can process text, images, video, or audio, and the exact inputs depend on the capability of the model itself.
 
@@ -17,7 +17,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     --output_dir output/sft
 ```
 
-### 🤖 Models / tasks and templates
+### Models / tasks and templates
 
 - `model`: the ID or local path of the model weights.
 - `model_type`: the model family identifier of ms-swift. It decides how the model is loaded and adapted. It is usually recognized automatically from the model ID. A local custom directory or an ambiguous model can be specified explicitly.
@@ -26,7 +26,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 When an explicit choice is needed, append `--model_type qwen3_5 --template qwen3_5` to the command above. The model name, the `model_type` in the Transformers config, and the registered name of ms-swift should not be mixed up. For the model in this page, the ms-swift registered name and the template name are both `qwen3_5`. Task-dedicated models must be used with the matching task and input format. Changing only the name does not make them usable as plain chat models.
 
-### 🤖 Download sources
+### Download sources
 
 By default, models and datasets are downloaded from ModelScope. There are two ways to use Hugging Face: add an `hf://` prefix to the ID (for example `--model hf://Qwen/Qwen3.5-4B`), which affects only that ID, or specify `--use_hf true` on the same training command, and model IDs and dataset IDs are then resolved against Hugging Face:
 
@@ -1063,7 +1063,7 @@ The table below lists the models supported by ms-swift:
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
 {/* END AUTO-GENERATED: models */}
 
-## 📚 Datasets
+## Datasets
 
 ms-swift ships with pretraining, instruction fine-tuning, preference alignment, multimodal, and task-dedicated datasets. For the built-in IDs and preprocessing definitions see the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset).
 
@@ -1079,7 +1079,7 @@ ms-swift ships with pretraining, instruction fine-tuning, preference alignment, 
 
 `#600` means sampling 600 rows, not the number of training steps. `--val_dataset` specifies the validation data. When there is no separate validation set, `--split_dataset_ratio` can split one out of the training data.
 
-### 📚 Example data
+### Example data
 
 | Data | Purpose | Input and target |
 | --- | --- | --- |
@@ -1330,7 +1330,7 @@ The table below lists the datasets supported by ms-swift:
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
 
-## 📚 Custom formats
+## Custom formats
 
 There are three ways to bring in a custom dataset. Control over the preprocessing function increases step by step, and so does the difficulty of bringing it in:
 
@@ -1354,7 +1354,7 @@ Preprocessing, encoding, and sampling are different steps. In SFT the assistant 
 
 For the full format, column mapping, and registration examples see [Custom datasets](../interfaces/custom-dataset.mdx). For template arguments see [Template](../interfaces/template.mdx).
 
-## 📖 Usage tips
+## Usage tips
 
 - The model must have the input modalities and output head that the task needs. A model supporting vision does not mean that text-only training needs a placeholder image inserted.
 - Fix the model, the template, and the data preprocessing first, then change the sampler or the parallel strategy. They are different configuration dimensions.

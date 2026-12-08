@@ -1,9 +1,9 @@
 ---
-title: 🤖 支持的模型和数据集
+title: 支持的模型和数据集
 description: 选择模型与数据来源，理解模型类型，模板和任务的对应关系。
 ---
 
-## 🤖 模型
+## 模型
 
 ms-swift 支持纯文本大模型，多模态大模型和任务专用模型的训练，推理与部署。模型家族包括 Qwen，DeepSeek，Llama，InternLM，GLM 等；多模态模型可以处理文本，图像，视频或音频，具体输入取决于模型自身的能力。
 
@@ -17,7 +17,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     --output_dir output/sft
 ```
 
-### 🤖 模型 / 任务与模板
+### 模型 / 任务与模板
 
 - `model`：模型权重的 ID 或本地路径。
 - `model_type`：ms-swift 的模型家族标识，决定加载和适配方式。通常按模型 ID 自动识别；本地自定义目录或歧义模型可以显式指定。
@@ -26,7 +26,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 需要显式指定时，在上面的命令中追加 `--model_type qwen3_5 --template qwen3_5`。模型名称，Transformers config 的 `model_type` 和 ms-swift 注册名不应混用，例如本文模型的 ms-swift 注册名与模板名均为 `qwen3_5`。任务专用模型须使用相应任务及输入格式，不能仅改名称就当作普通对话模型使用。
 
-### 🤖 下载来源
+### 下载来源
 
 默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 有两种方式：给 ID 加 `hf://` 前缀（如 `--model hf://Qwen/Qwen3.5-4B`），只影响这一个 ID；或在同一条训练命令上指定 `--use_hf true`，模型 ID 与数据集 ID 随之按 Hugging Face 解析：
 
@@ -49,7 +49,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 - Model Type: 模型类型
 - Default Template: 默认对话模板
 - Task Type: 模型家族绑定的训练任务（`--task_type`）。`causal_lm` 为通用生成模型，可按需改用 `seq_cls`、`embedding`、`reranker` 或 `generative_reranker` 任务头；`seq_cls` 为奖励模型家族；`seq_cls / embedding` 为裸编码器 backbone（不能生成）；其余取值为任务专用模型（含多模态 embedding / reranker），只能用于对应任务
-- Requires: 使用该模型的额外依赖（**如果训练时遇到 transformers 版本不 匹配的问题，可以查看模型 `config.json` 中的 `transformers_version` 字段**）
+- Requires: 使用该模型的额外依赖（**如果训练时遇到 transformers 版本不匹配的问题，可以查看模型 `config.json` 中的 `transformers_version` 字段**）
 - Support Megatron: 是否支持 Megatron 训练
 - Tags: 模型的 tags（取值见文末的 Tags 说明）
 - HF Model ID: HuggingFace 模型 id（链接）
@@ -1063,9 +1063,9 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
 {/* END AUTO-GENERATED: models */}
 
-## 📚 数据集
+## 数据集
 
-ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专用数据集。内置 ID 和预处理定义见[数据集注册表](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset)。
+ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专用数据集。内置 ID 和预处理定义见 [数据集注册表](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset)。
 
 `--dataset` 可以传入内置数据集，hub 数据集或本地文件，并且支持混合多个数据集：
 
@@ -1079,7 +1079,7 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 
 `#600` 表示采样 600 条数据，不是训练步数。`--val_dataset` 指定验证数据；没有单独验证集时可用 `--split_dataset_ratio` 从训练数据中划分。
 
-### 📚 示例数据
+### 示例数据
 
 | 数据 | 用途 | 输入与目标 |
 | --- | --- | --- |
@@ -1330,7 +1330,7 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
 
-## 📚 自定义格式
+## 自定义格式
 
 自定义数据集的接入方法有三种，对预处理函数的控制能力逐渐加强，但接入难度逐步增加：
 
@@ -1352,11 +1352,11 @@ ms-swift 内置预训练，指令微调，偏好对齐，多模态及任务专�
 
 预处理，编码和采样是不同步骤。SFT 的 assistant 内容是训练目标；在线学习的回答由采样器生成，`solution` 等字段供奖励函数使用。不要把参考答案放进在线生成 prompt 中。
 
-完整格式，列映射与注册示例见[自定义数据集](../interfaces/custom-dataset.mdx)，模板参数见[模板](../interfaces/template.mdx)。
+完整格式，列映射与注册示例见 [自定义数据集](../interfaces/custom-dataset.mdx)，模板参数见 [模板](../interfaces/template.mdx)。
 
-## 📖 使用建议
+## 使用建议
 
 - 模型必须具有任务需要的输入模态和输出头；模型支持视觉不意味着纯文本训练需要插入占位图片。
 - 先固定模型，模板与数据预处理，再改变采样器或并行策略；它们属于不同配置维度。
 - 多模态媒体路径必须能被实际读取数据的进程访问；客户端机器可见的文件不一定能被远程 worker 访问。
-- 比较实验时保持数据切分，采样数量和有效 batch 一致。速度与曲线的比较方法见[性能测试与榜单](./performance.mdx)。
+- 比较实验时保持数据切分，采样数量和有效 batch 一致。速度与曲线的比较方法见 [性能测试与榜单](./performance.mdx)。
