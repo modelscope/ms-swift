@@ -108,6 +108,8 @@ trainbench
 
 [![AutoResearch 流程演示](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
 
+支持大模型 AutoResearch 能力，我们提供了适配 ms-swift 和大模型 research 的工具，训练耗时更短。
+
 使用 AutoResearch 时，你设定目标和指标，agent 迭代数据与训练方案，并记录每次实验。演示视频省略了等待训练的时间，评测条件见[基准测试协议](https://modelscope.github.io/ms-swift-space/zh/webui/benchmarks/)。
 
 ### 使用 Python
@@ -336,7 +338,7 @@ top-k sampler teacher、privileged view、多教师路由和 GRPO teacher 变式
 | 性能 | [基准测试与训练回归](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/performance/) |
 
 ## 🎉 新闻
-- 🔥 2026.12.01: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
+- 🔥 2026.12.09: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
 - 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/v4/models/qwen4_moe)。
 - 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT示例](examples/v4/models/hy4_flash)。
 
@@ -528,6 +530,22 @@ swift sft \
 ```
 
 自建服务和托管服务接入见[服务端与客户端](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/server-client/)。
+
+ModelScope 托管服务当前部署的基座模型如下：训练后端为 **Megatron** 或 **Transformers**（逐行标注），采样后端为 **vLLM**，长度单位为 token；列表以能力查询返回的为准。
+
+| 模型 | 训练 | 训练最大长度 | 采样 | 采样最大长度 | 支持的任务类型 |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · 常驻 | 32,768 | vLLM · 常驻 | 32,768 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · 常驻 | 16,384 | vLLM · 常驻 | 16,384 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · 按需 | 4,096 | vLLM · 常驻 | 8,192 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · 按需 | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · 按需 | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-E4B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-12B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+
+常驻副本一直在线，按需副本在收到请求后加载；采样列为 `—` 的模型不提供采样服务，不能用于需要服务端采样的训练。`Qwen/Qwen3-Reranker-0.6B` 按 `causal_lm` 部署，该模型是带 yes/no 打分的 causal LM。完整说明见 [ModelScope 服务](https://modelscope.github.io/ms-swift-space/zh/services/modelscope/)。
 
 ### 推理
 ```shell

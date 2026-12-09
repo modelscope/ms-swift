@@ -10,9 +10,9 @@ description: ModelScope 托管的一组 twinkle-server 实例：用平台 access
 | 项目 | 内容 |
 | --- | --- |
 | 输入：凭据 | ModelScope 平台 access token，经环境变量 `MODELSCOPE_TOKEN` 传入，等同账号凭据 |
-| 输入：模型 | 能力查询返回的开放模型，当前为 `Qwen/Qwen3.8-27B`，纯文本；自建 twinkle-server 可部署任意模型 |
+| 输入：模型 | 能力查询返回的开放模型，见下文「开放模型」；自建 twinkle-server 可部署任意模型 |
 | 输入：数据 | 数据在客户端读取与编码，只有编码后的 token 发往服务端。twinkle `Dataset` 支持 `ms://`、`hf://` 标识与本地路径，含 `swift/*` 数据集名；用 Tinker SDK 时由调用方自行编码 |
-| 输入：任务 | 当前开放模型为 `causal_lm` 宿主，可做 PT、SFT、Agentic 训练，GRPO / RLOO 等自采样 RL，以及 GKD / On-policy 蒸馏；`seq_cls`、`reranker`、`decision` 等带读出头的任务需要服务端按该任务部署宿主，是否开放以能力查询为准 |
+| 输入：任务 | 按模型开放：`causal_lm` 基座可做 PT、SFT、Agentic 训练，GRPO / RLOO 等自采样 RL，以及 GKD / On-policy 蒸馏，并可作为 `decision`、`seq_cls`、`reranker`、`embedding` 任务的宿主；`Qwen/Qwen3-Embedding-0.6B` 只支持 `embedding`，`Qwen/Qwen3-Reranker-0.6B` 按 `causal_lm` 部署。是否开放以能力查询为准 |
 | 输入：训练规模 | 训练步数，LoRA rank（上限 32），采样参数 |
 | 输出：checkpoint | 服务端存储的 LoRA checkpoint，`save_state` / `save` 返回 `twinkle://` URI |
 | 输出：采样结果 | 服务端加载基座并应用 adapter 后生成的 `sequences`，含 `tokens`、`logprobs`、`decoded` |
@@ -170,11 +170,32 @@ swift sft \
 
 `server_base_url` 是 gateway 根地址，不带 `/api/v1`。`--model` 填能力查询返回的模型名，`--lora_rank` 不超过 32。`--mode remote` 下数据集与模板留在客户端进程，swift 支持的数据集与模板都能直接用；`--modules_to_save` 不可用。带读出头的 `--task_type` 要求服务端已按同一任务部署宿主，任务与宿主的对应关系见 [服务端与客户端](../interfaces/server-client.mdx)。
 
+## 开放模型
+
+托管服务当前部署的基座模型如下：训练后端为 **Megatron** 或 **Transformers**（逐行标注），采样后端为 **vLLM**，长度单位为 token。列表以能力查询返回的为准，平台调整资源时以官方公告为准。
+
+| 模型 | 训练 | 训练最大长度 | 采样 | 采样最大长度 | 支持的任务类型 |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · 常驻 | 32,768 | vLLM · 常驻 | 32,768 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · 常驻 | 16,384 | vLLM · 常驻 | 16,384 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · 按需 | 4,096 | vLLM · 常驻 | 8,192 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · 按需 | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · 按需 | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-E4B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-12B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+
+- **训练与采样后端**：训练后端为 Megatron 或 Transformers，采样后端为 vLLM，逐行标注在表里。
+- **常驻与按需**：常驻副本一直在线；按需副本在收到请求后加载，首次请求需要等待模型就绪。
+- **采样**：采样列为 `—` 的模型不提供采样服务，不能用于需要服务端采样的训练，例如 GRPO / RLOO 等自采样 RL。
+- **任务类型**：`causal_lm` 基座可作为 `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` 五类任务的宿主；`Qwen/Qwen3-Embedding-0.6B` 只支持 `embedding`，`Qwen/Qwen3-Reranker-0.6B` 按 `causal_lm` 部署，该模型是带 yes/no 打分的 causal LM。
+
 ## 开放范围
 
 托管服务由平台决定开放范围，与自建部署的差别如下：
 
-- **模型**：以能力查询返回的列表为准，当前为 `Qwen/Qwen3.8-27B`，纯文本，不支持多模态任务。
+- **模型**：以能力查询返回的列表为准，当前部署的基座与各自支持的任务类型见上文「开放模型」。
 - **训练方式**：仅 LoRA，rank 上限 32，不支持 `modules_to_save`。
 - **算法**：PT、SFT（含 Agentic 训练），GRPO / RLOO 等自采样 RL，GKD / On-policy 蒸馏；蒸馏需要教师与学生两个模型时，教师由开发者自行准备。
 - **loss**：在服务端执行，不接受客户端自定义；需要的 loss 组件可上传到 ModelScope 并联系维护者加入白名单。

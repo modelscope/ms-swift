@@ -10,9 +10,9 @@ description: "A group of twinkle-server instances hosted by ModelScope: train Lo
 | Item | Content |
 | --- | --- |
 | Input: credentials | ModelScope platform access token, passed through the environment variable `MODELSCOPE_TOKEN`; equivalent to account credentials |
-| Input: model | The open models returned by the capability query, currently `Qwen/Qwen3.8-27B`, text only. A self-hosted twinkle-server can deploy any model |
+| Input: model | The open models returned by the capability query, see "Open models" below. A self-hosted twinkle-server can deploy any model |
 | Input: data | Data is read and encoded on the client; only the encoded tokens are sent to the server. The twinkle `Dataset` supports `ms://`, `hf://` identifiers and local paths, including `swift/*` dataset names. With the Tinker SDK the caller encodes the data |
-| Input: task | The current open model is a `causal_lm` host, which supports PT, SFT, Agentic training, self-sampling RL such as GRPO / RLOO, and GKD / On-policy distillation. Tasks with a readout head such as `seq_cls`, `reranker` and `decision` require the server to deploy the host for that task; whether they are open is decided by the capability query |
+| Input: task | Opened per model: a `causal_lm` base supports PT, SFT, Agentic training, self-sampling RL such as GRPO / RLOO, and GKD / On-policy distillation, and can host the `decision`, `seq_cls`, `reranker` and `embedding` tasks; `Qwen/Qwen3-Embedding-0.6B` supports only `embedding`, and `Qwen/Qwen3-Reranker-0.6B` is deployed as `causal_lm`. Whether a task is open is decided by the capability query |
 | Input: training scale | Training steps, LoRA rank (upper limit 32), sampling parameters |
 | Output: checkpoint | LoRA checkpoint stored on the server; `save_state` / `save` returns a `twinkle://` URI |
 | Output: sampling result | The `sequences` generated after the server loads the base model and applies the adapter, containing `tokens`, `logprobs` and `decoded` |
@@ -170,11 +170,32 @@ swift sft \
 
 `server_base_url` is the gateway root address without `/api/v1`. Fill `--model` with a model name returned by the capability query, and keep `--lora_rank` within 32. Under `--mode remote` the dataset and template stay in the client process, so the datasets and templates that swift supports can all be used directly; `--modules_to_save` is not available. A `--task_type` with a readout head requires the server to have deployed the host for the same task. See [Server and client](../interfaces/server-client.mdx) for the mapping between tasks and hosts.
 
+## Open models
+
+The base models currently deployed by the hosted service are listed below: the training backend is **Megatron** or **Transformers** (marked per row) and the sampling backend is **vLLM**; lengths are in tokens. The list returned by the capability query is authoritative, and platform announcements take precedence when resources are adjusted.
+
+| Model | Training | Max training length | Sampling | Max sampling length | Supported task types |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · resident | 32,768 | vLLM · resident | 32,768 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · resident | 16,384 | vLLM · resident | 16,384 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · on demand | 4,096 | vLLM · resident | 8,192 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · on demand | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · on demand | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-E4B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-12B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+
+- **Training and sampling backends**: the training backend is Megatron or Transformers and the sampling backend is vLLM, marked per row in the table.
+- **Resident and on demand**: a resident replica is always online; an on-demand replica is loaded when a request arrives, so the first request waits for the model to become ready.
+- **Sampling**: a model whose sampling column is `—` provides no sampling service and cannot be used for training that samples on the server, such as self-sampling RL like GRPO / RLOO.
+- **Task types**: a `causal_lm` base can host the five task types `causal_lm` (generative), `decision`, `seq_cls`, `reranker` and `embedding`; `Qwen/Qwen3-Embedding-0.6B` supports only `embedding`, and `Qwen/Qwen3-Reranker-0.6B` is deployed as `causal_lm` because that model is a causal LM with yes/no scoring.
+
 ## Open scope
 
 The platform decides what the hosted service exposes. The differences from a self-hosted deployment are:
 
-- **Model**: follow the list returned by the capability query; currently `Qwen/Qwen3.8-27B`, text only, with no support for multimodal tasks.
+- **Model**: follow the list returned by the capability query; see "Open models" above for the deployed bases and the task types each of them supports.
 - **Training method**: LoRA only, with a rank upper limit of 32 and no support for `modules_to_save`.
 - **Algorithms**: PT, SFT (including Agentic training), self-sampling RL such as GRPO / RLOO, and GKD / On-policy distillation. When distillation needs both a teacher and a student model, the developer prepares the teacher.
 - **loss**: executed on the server; custom client-side losses are not accepted. A needed loss component can be uploaded to ModelScope, and maintainers can be contacted to add it to the allowlist.
