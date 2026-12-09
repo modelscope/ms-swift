@@ -16,7 +16,9 @@ def normalize_openai_tool_calls(messages: Messages) -> Messages:
     normalized = []
     messages = list(messages)
     for index, message in enumerate(messages):
-        tool_calls = message.get('tool_calls') if message.get('role') == 'assistant' else None
+        tool_calls = message.get('tool_calls')
+        if tool_calls and message.get('role') != 'assistant':
+            raise ValueError(f'Non-empty tool_calls require an assistant role (message index {index}).')
         if not tool_calls:
             normalized.append(message)
             continue
