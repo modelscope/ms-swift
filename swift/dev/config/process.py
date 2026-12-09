@@ -13,6 +13,7 @@ if TYPE_CHECKING:
         CheckpointConfig,
         DatasetConfig,
         DistributedConfig,
+        GenerationConfig,
         MegatronConfig,
         ModelConfig,
         PluginConfig,
@@ -25,6 +26,17 @@ if TYPE_CHECKING:
     )
 
 logger = get_logger()
+
+
+def effective_temperature(generation_config: Optional["GenerationConfig"]) -> float:
+    """Resolve the one generation temperature, defaulting to 1.0."""
+    temperature = generation_config.temperature if generation_config is not None else None
+    if temperature is None:
+        return 1.0
+    temperature = float(temperature)
+    if not (temperature > 0):
+        raise ValueError(f"temperature must be > 0, got {temperature}")
+    return temperature
 
 
 def normalize_rl_type(rl_config: Optional["RLConfig"]) -> None:

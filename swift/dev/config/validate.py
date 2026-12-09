@@ -588,8 +588,6 @@ _DISTILL_ONLY_KNOBS = (
     "lmbda",
     "sft_alpha",
     "gkd_logits_topk",
-    "distill_temperature",
-    "sampling_temperature",
 )
 
 
@@ -1701,8 +1699,6 @@ def _check_distillation(cfg: "RLConfig", model_config: Optional["ModelConfig"] =
         raise ValueError("gkd lmbda must be in [0, 1].")
     if cfg.sft_alpha < 0:
         raise ValueError("GKD sft_alpha must be >= 0.")
-    if cfg.distill_temperature <= 0:
-        raise ValueError("GKD distill_temperature must be > 0.")
     if cfg.gkd_logits_topk is not None and cfg.gkd_logits_topk < 1:
         raise ValueError("GKD gkd_logits_topk must be >= 1 when set.")
 

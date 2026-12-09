@@ -609,8 +609,7 @@ ENV:
 - lmbda: 控制学生数据比例的参数（即策略内学生生成输出所占的比例）。若为 0，则不使用学生生成数据。默认为 0.5。
 - sft_alpha: GKD 中加入 sft_loss 的权重，最后的 loss 为 `gkd_loss + sft_alpha * sft_loss`。默认为 0。
 - gkd_logits_topk: 使用 Top-K logits 计算 KL 散度，可有效降低训练显存峰值。默认为 None，使用完整词表计算。
-- distill_temperature: [v5] 蒸馏温度，默认为 0.9。
-- sampling_temperature: [v5] 学生采样的温度。默认为 None。
+- temperature: GKD 学生采样与教师 logprobs、JSD loss 共用的温度，保证行为策略与目标分布一致。未设置时默认为 1.0，且必须大于 0。
 
 ### 教师模型参数
 

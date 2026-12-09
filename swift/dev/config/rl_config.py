@@ -171,12 +171,6 @@ class RLConfig(Config):
     sft_alpha: float = 0
     lmbda: float = 0.5
     gkd_logits_topk: Optional[int] = None
-    # DISTILLATION temperature: softens teacher/student distributions and scales logits before
-    # sampled-token log-probs; NOT the rollout temperature (see sampling_temperature).
-    distill_temperature: float = 0.9
-    # SAMPLING temperature for the student's on-policy generation; None falls back to
-    # distill_temperature.
-    sampling_temperature: Optional[float] = None
 
     # === RM ===
     center_rewards_coefficient: Optional[float] = None

@@ -11,6 +11,7 @@ from swift.dev.builder.teacher import (
 )
 from swift.dev.config import (
     DistributedConfig,
+    GenerationConfig,
     ModelConfig,
     RLConfig,
     RolloutConfig,
@@ -358,6 +359,53 @@ def test_distill_objective_knobs_are_refused_outside_gkd():
     with pytest.raises(ValueError, match='only by the distillation family'):
         _check_distill_only_knobs(cfg)
     _check_distill_only_knobs(RLConfig(rl_type='gkd', lmbda=0.5))
+
+
+def test_gkd_uses_the_single_generation_temperature():
+    from swift.dev.builder.teacher import _teacher_logps_temperature
+    from swift.dev.cli.rl import parse_rl_configs
+    from swift.dev.recipe.distill.assembly import distill_sampling_params
+
+    configs = parse_rl_configs([
+        '--model', 'm', '--load_args', 'false', '--rlhf_type', 'gkd', '--temperature', '0.7',
+    ])
+    generation = configs['generation_config']
+    assert generation.temperature == 0.7
+    assert not hasattr(configs['rl_config'], 'distill_temperature')
+    assert not hasattr(configs['rl_config'], 'sampling_temperature')
+    assert distill_sampling_params(configs['rl_config'], generation)['temperature'] == 0.7
+    assert _teacher_logps_temperature(SimpleNamespace(generation=generation)) == 0.7
+
+
+def test_grpo_temperature_stays_on_generation_config():
+    from swift.dev.cli.rl import parse_rl_configs
+
+    configs = parse_rl_configs([
+        '--model', 'm', '--load_args', 'false', '--rlhf_type', 'grpo', '--temperature', '0.7',
+    ])
+    assert configs['generation_config'].temperature == 0.7
+    assert not hasattr(configs['rl_config'], 'distill_temperature')
+    assert not hasattr(configs['rl_config'], 'sampling_temperature')
+
+
+def test_gkd_defaults_to_unit_temperature():
+    from swift.dev.builder.teacher import _teacher_logps_temperature
+    from swift.dev.recipe.distill.assembly import distill_sampling_params
+
+    rl = RLConfig(rl_type='gkd')
+    configs = SimpleNamespace(rl=rl, generation=GenerationConfig())
+    assert distill_sampling_params(rl, configs.generation)['temperature'] == 1.0
+    assert _teacher_logps_temperature(configs) == 1.0
+    configs.generation = None
+    assert _teacher_logps_temperature(configs) == 1.0
+
+
+@pytest.mark.parametrize('flag', ['--distill_temperature', '--sampling_temperature'])
+def test_gkd_rejects_split_temperature_flags(flag):
+    from swift.dev.cli.rl import parse_rl_configs
+
+    with pytest.raises(ValueError, match='Unrecognized arguments'):
+        parse_rl_configs(['--model', 'm', '--load_args', 'false', '--rlhf_type', 'gkd', flag, '0.7'])
 
 
 def test_teacher_tags_nested_list_parses_from_cli_json():

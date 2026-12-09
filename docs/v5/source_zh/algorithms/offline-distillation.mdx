@@ -222,7 +222,8 @@ GKD 复用同一套共享 teacher 组件。`teacher_backend` 缺省为 `sampler`
     gkd_logits_topk=None,     # None 为 full-vocab，正整数为 teacher top-K support
     lmbda=0.5,                # 每轮以该概率用学生自身采样，否则用数据集自带的 completion
     beta=0.5,                 # 0 为 forward KL，1 为 reverse KL，0.5 为对称 JSD
-    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
+    num_generations=1, max_completion_length=2048),
+'generation_config': GenerationConfig(temperature=1.0),
 'reward_config': RewardConfig(),  # 蒸馏不使用奖励通道
 ```
 

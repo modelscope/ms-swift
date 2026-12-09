@@ -5,6 +5,7 @@ import copy
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.process import effective_temperature
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import DistillResources
@@ -57,13 +58,11 @@ def distill_encode_row(template: Any, tag_key: str = 'dataset') -> Callable[...,
 
 
 def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str, Any]:
-    """SamplingParams for on-policy GKD; the student never uses GenerationConfig.temperature."""
+    """SamplingParams for on-policy GKD, sharing the loss's generation temperature."""
     from swift.dev.builder.streaming import rollout_sampling_params
 
-    sampling_temperature = rl_config.sampling_temperature
-    if sampling_temperature is None:
-        sampling_temperature = rl_config.distill_temperature
-    return rollout_sampling_params(rl_config.max_completion_length, generation_config, temperature=sampling_temperature)
+    return rollout_sampling_params(
+        rl_config.max_completion_length, generation_config, temperature=effective_temperature(generation_config))
 
 
 def distill_group_requests(configs: RecipeConfigs) -> List[tuple]:
@@ -111,7 +110,7 @@ def initialize_distill_cluster(
         num_training_steps=max_steps,
         device_mesh=sp_mesh,
         parameter_dtype=rl_config.actor_param_dtype,
-        configure_loss=lambda model: configure_rl_loss(model, rl_config),
+        configure_loss=lambda model: configure_rl_loss(model, rl_config, generation_config),
         build_config=build_config,
     )
     colocate = effective_colocate(rollout_config, resource_plan)

@@ -453,24 +453,28 @@ def test_rollout_sampling_params_takes_the_overrides_a_role_passes():
     assert params['temperature'] == 0.3 and params['top_p'] == 0.9 and params['max_tokens'] == 32
 
 
-def test_distill_sampling_params_reads_its_own_temperature():
-    """``distill_sampling_params`` decides the distillation sampling temperature
-    (``sampling_temperature``, else ``distill_temperature``; never ``GenerationConfig.temperature``)
-    and reaches the sampler through the shared rollout mapping."""
+def test_distill_sampling_params_reads_generation_temperature():
+    """GKD rollout and loss share GenerationConfig.temperature; unset means v4's default 1.0."""
     from types import SimpleNamespace
 
-    from swift.dev.builder.sampler import sampling_params_dict
     from swift.dev.config import GenerationConfig
     from swift.dev.recipe.distill.assembly import distill_sampling_params
 
+    rl = SimpleNamespace(max_completion_length=64)
     gen = GenerationConfig(temperature=0.7, top_k=0)
-    explicit = distill_sampling_params(
-        SimpleNamespace(sampling_temperature=0.3, distill_temperature=1.0, max_completion_length=64), gen)
-    assert explicit['temperature'] == 0.3 and explicit['top_k'] == -1 and explicit['max_tokens'] == 64
-    fallback = distill_sampling_params(
-        SimpleNamespace(sampling_temperature=None, distill_temperature=1.0, max_completion_length=64), gen)
-    assert fallback['temperature'] == 1.0
-    assert fallback == sampling_params_dict(gen, max_tokens=64, temperature=1.0)
+    params = distill_sampling_params(rl, gen)
+    assert params['temperature'] == 0.7 and params['top_k'] == -1 and params['max_tokens'] == 64
+    assert distill_sampling_params(rl, GenerationConfig())['temperature'] == 1.0
+    assert distill_sampling_params(rl, None)['temperature'] == 1.0
+
+
+@pytest.mark.parametrize('temperature', [0, -0.1, float('nan')])
+def test_effective_temperature_rejects_non_positive_or_nan(temperature):
+    from swift.dev.config import GenerationConfig
+    from swift.dev.config.process import effective_temperature
+
+    with pytest.raises(ValueError, match='temperature must be > 0'):
+        effective_temperature(GenerationConfig(temperature=temperature))
 
 
 def test_engine_args_for_a_command_without_an_infer_config():

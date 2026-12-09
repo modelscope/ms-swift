@@ -4,7 +4,7 @@ import copy
 from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config.adapter_config import has_adapter
-from swift.dev.config.process import normalize_advantage_estimator, normalize_rl_type
+from swift.dev.config.process import effective_temperature, normalize_advantage_estimator, normalize_rl_type
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import build_policy_stream
 from swift.dev.recipe.preparation import prepare_training_model
@@ -261,8 +261,8 @@ def build_policy_objects(
         build_config.model = resume
 
     def metric(model):
-        temperature = configs.generation.temperature if configs.generation is not None else None
-        configure_rl_metrics(model, rl, sampling_temperature=1.0 if temperature is None else float(temperature))
+        temperature = effective_temperature(configs.generation)
+        configure_rl_metrics(model, rl, temperature=temperature)
 
     model = prepare_training_model(
         configs,
@@ -271,7 +271,7 @@ def build_policy_objects(
         device_mesh=mesh,
         build_config=build_config,
         parameter_dtype=rl.actor_param_dtype,
-        configure_loss=lambda model: configure_rl_loss(model, rl),
+        configure_loss=lambda model: configure_rl_loss(model, rl, configs.generation),
         configure_metric=metric,
     )
     critic = (

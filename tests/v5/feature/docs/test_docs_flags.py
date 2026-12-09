@@ -6,7 +6,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 
 #: Retired spellings. A line may still carry one when it says the flag was removed.
-RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm', '--vllm_mode')
+RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm', '--vllm_mode',
+           '--distill_temperature', '--sampling_temperature')
 _REMOVAL_NOTE = re.compile(
     r'已移除|被移除|已退役|退役|已删除|被删除|不再支持|不再提供|已废弃|废弃'
     r'|[Rr]emoved|[Rr]etired|[Dd]eprecated|no longer|there is no')
@@ -53,13 +54,15 @@ def test_removal_note_vocabulary_does_not_hide_a_taught_flag():
 
 def test_documented_replacements_exist_in_the_code():
     """Documented replacement names must be real Config fields / recipe entry points."""
-    from swift.dev.config import RLConfig, RolloutConfig
+    from swift.dev.config import GenerationConfig, RLConfig, RolloutConfig
     from swift.dev.recipe.configs import RecipeConfigs  # noqa: F401
     from swift.dev.recipe.offline import build_offline_objects  # noqa: F401
 
     rl_fields = {f.name for f in dataclasses.fields(RLConfig)}
+    generation_fields = {f.name for f in dataclasses.fields(GenerationConfig)}
     rollout_fields = {f.name: f.default for f in dataclasses.fields(RolloutConfig)}
-    assert 'distill_temperature' in rl_fields
+    assert 'distill_temperature' not in rl_fields and 'sampling_temperature' not in rl_fields
+    assert 'temperature' in generation_fields
     assert rollout_fields['rollout_sampler'] == 'vllm'
     # ray-infra.md says the default placement is disaggregated: the field is unset (None) and the applied
     # placement follows it -- pin both halves of that sentence

@@ -11,6 +11,7 @@ from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherClu
 
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.sampler import build_engine_args, build_sampler
+from swift.dev.config.process import effective_temperature
 from swift.dev.config.validate import _effective_model_axes
 from swift.dev.utils import safe_snapshot_download
 
@@ -118,13 +119,7 @@ def teacher_group_requests(configs: Any) -> List[Tuple[str, Optional[str], int]]
 
 
 def _teacher_logps_temperature(configs: Any) -> float:
-    rl = configs.rl
-    if rl.rl_type == 'gkd':
-        return rl.distill_temperature
-    generation = configs.generation
-    if generation is not None and generation.temperature is not None:
-        return float(generation.temperature)
-    return 1.0
+    return effective_temperature(configs.generation)
 
 
 def _template_max_model_len(template: Any) -> Optional[int]:

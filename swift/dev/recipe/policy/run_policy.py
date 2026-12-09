@@ -631,7 +631,8 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         if not remote:
             write_ckpt_args_json(
                 path, None, configs.model, configs.template, configs.tuner, configs.quantize,
-                dataset_config=configs.dataset, task_type=configs.model.task_type, rl_config=rl)
+                dataset_config=configs.dataset, task_type=configs.model.task_type, rl_config=rl,
+                generation_config=configs.generation)
         return path
 
     ema = None

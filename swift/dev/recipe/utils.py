@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         CheckpointConfig,
         DatasetConfig,
         DistributedConfig,
+        GenerationConfig,
         LoggingConfig,
         MegatronConfig,
         ModelConfig,
@@ -340,6 +341,7 @@ def write_ckpt_args_json(
     *,
     task_type: Optional[str] = None,
     rl_config: Optional["RLConfig"] = None,
+    generation_config: Optional["GenerationConfig"] = None,
 ) -> None:
     """Write the self-describing args.json ``swift infer`` reads back from the checkpoint.
 
@@ -370,6 +372,7 @@ def write_ckpt_args_json(
         "tuner_config": tuner_config,
         "template_config": template_config,
         "rl_config": rl_config,
+        "generation_config": generation_config,
     }
     args: Dict[str, Any] = {
         # swift_version gates model_type loading in BaseArguments.load_args_from_ckpt

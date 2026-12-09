@@ -45,6 +45,7 @@ def prepare_template(
         dataset_config=configs.dataset,
         task_type=task_type,
         rl_config=configs.rl,
+        generation_config=configs.generation,
     )
     return processor, template
 

@@ -246,7 +246,8 @@ def run_distill(
         },
         args_writer=lambda path: write_ckpt_args_json(
             path, None, model_config, template_config, tuner_config, quantize_config,
-            dataset_config=dataset_config, task_type=model_config.task_type, rl_config=rl_config),
+            dataset_config=dataset_config, task_type=model_config.task_type, rl_config=rl_config,
+            generation_config=generation_config),
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
     ckpts.snapshot_initial_adapter()

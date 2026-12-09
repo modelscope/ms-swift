@@ -6,10 +6,10 @@ from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Type
 
 from twinkle.loss import GRPOLoss
 
-from swift.dev.config.process import policy_clip_range
+from swift.dev.config.process import effective_temperature, policy_clip_range
 
 if TYPE_CHECKING:
-    from swift.dev.config import RLConfig, TrainConfig
+    from swift.dev.config import GenerationConfig, RLConfig, TrainConfig
     from swift.dev.model import TrainableModel
 
 # Losses that read ``outputs['embeddings']`` (the pooled, L2-normalized sentence vector) rather
@@ -169,7 +169,9 @@ _RL_LOSS_NAME = {
 }
 
 
-def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
+def configure_rl_loss(
+    model: TrainableModel, rl_config: "RLConfig", generation_config: Optional["GenerationConfig"] = None
+) -> None:
     """Set the RL loss on ``model`` from ``rl_config.rl_type`` and its hyperparameters.
 
     Maps the dev Config onto the twinkle loss constructor, forwarding only the fields each
@@ -184,6 +186,7 @@ def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
         raise ValueError(f"Unknown rl_type={rl_type!r}; expected one of {sorted(_RL_LOSS_NAME)}.")
 
     loss_name = _RL_LOSS_NAME[rl_type]
+    temperature = effective_temperature(generation_config) if rl_type == "gkd" else None
     grpo_loss_type = "real" if rl_config.rl_type == "real" else "grpo"
     if rl_type in ("grpo", "ppo") and (rl_config.loss_type or rl_config.rl_type == "real"):
         if rl_config.loss_type:
@@ -197,7 +200,8 @@ def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
         # their loss_keys, or the mixture silently degrades to plain GRPO.
         from twinkle.loss import CrossEntropyLoss
 
-        model.set_loss(loss_cls.__name__, loss_key="grpo", **_rl_loss_kwargs(rl_type, rl_config, grpo_loss_type))
+        model.set_loss(loss_cls.__name__, loss_key="grpo", **_rl_loss_kwargs(
+            rl_type, rl_config, grpo_loss_type, temperature=temperature))
         model.set_loss(
             CrossEntropyLoss.__name__,
             loss_key="sft",
@@ -205,7 +209,7 @@ def configure_rl_loss(model: TrainableModel, rl_config: "RLConfig") -> None:
             probability_weight=("p_one_minus_p" if rl_config.chord_enable_phi_function else None),
         )
         return
-    model.set_loss(loss_cls.__name__, **_rl_loss_kwargs(rl_type, rl_config, grpo_loss_type))
+    model.set_loss(loss_cls.__name__, **_rl_loss_kwargs(rl_type, rl_config, grpo_loss_type, temperature=temperature))
 
 
 def configure_ppo_value_loss(value_model: TrainableModel, rl_config: "RLConfig") -> None:
@@ -220,7 +224,7 @@ def configure_ppo_value_loss(value_model: TrainableModel, rl_config: "RLConfig")
     value_model.set_loss(loss_cls.__name__, cliprange_value=rl_config.cliprange_value, vf_coef=rl_config.vf_coef)
 
 
-def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_temperature: float = 1.0) -> None:
+def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", temperature: float = 1.0) -> None:
     """Register the algorithm-specific twinkle.metric component on ``model`` for this rl_type.
 
     Adds ONLY what the default ``LossMetric`` cannot express. MUST be called AFTER
@@ -238,9 +242,9 @@ def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_
         # loss's (GSPO clips a per-sequence geometric-mean ratio; CISPO/DIS count unconditionally).
         grpo_loss_type = rl_config.loss_type[0] if rl_config.loss_type else "grpo"
         metric_cls = {"gspo": GSPOMetric, "cispo": CISPOMetric, "dis": DISMetric}.get(grpo_loss_type, GRPOMetric)
-        # ``temperature`` recovers the T=1 report scale from sampler-temperature logps, so it must be
-        # the SAMPLING temperature -- NOT RLConfig.distill_temperature, which is the GKD-only knob.
-        kwargs: Dict[str, Any] = {"epsilon": policy_clip_range(rl_config), "temperature": sampling_temperature}
+        # ``temperature`` recovers the T=1 report scale from sampler-temperature logps, so it must
+        # match the generation temperature used by rollout.
+        kwargs: Dict[str, Any] = {"epsilon": policy_clip_range(rl_config), "temperature": temperature}
         if rl_config.epsilon_high is not None:
             kwargs["epsilon_high"] = rl_config.epsilon_high
         if rl_config.chord_sft_dataset:
@@ -253,7 +257,7 @@ def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_
             PPOMetric.__name__,
             is_training=True,
             epsilon=policy_clip_range(rl_config),
-            temperature=sampling_temperature,
+            temperature=temperature,
             **({"loss_key": "grpo"} if rl_config.chord_sft_dataset else {}),
         )
     elif rl_type in ("dpo", "cpo", "orpo", "simpo"):
@@ -286,24 +290,29 @@ def configure_embedding_metric(model: TrainableModel) -> None:
     model.add_metric(EmbeddingMetric, is_training=True)
 
 
-def _rl_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo") -> Dict[str, Any]:
+def _rl_loss_kwargs(
+    rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo", temperature: Optional[float] = None
+) -> Dict[str, Any]:
     """The constructor kwargs for one rl_type's loss, forwarding only the fields it reads.
 
     ``grpo_loss_type`` is the resolved GRPO variant, whose own hyperparameters are read only by its
     loss subclass.
     """
     if rl_type in ("grpo", "gkd", "ppo"):
-        return _online_loss_kwargs(rl_type, rl_config, grpo_loss_type)
+        return _online_loss_kwargs(rl_type, rl_config, grpo_loss_type, temperature=temperature)
     return _preference_loss_kwargs(rl_type, rl_config)
 
 
-def _online_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo") -> Dict[str, Any]:
+def _online_loss_kwargs(
+    rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo", temperature: Optional[float] = None
+) -> Dict[str, Any]:
     """kwargs for the on-policy losses (GRPO/PPO clip params, GKD's temperature); grpo/gkd read beta."""
     kwargs: Dict[str, Any] = {}
     if rl_type == "gkd":
         if rl_config.beta is not None:
             kwargs["beta"] = rl_config.beta
-        kwargs["temperature"] = rl_config.distill_temperature
+        assert temperature is not None
+        kwargs["temperature"] = temperature
         # Auxiliary supervised CE mixed into the distillation loss on dataset-sourced rounds; 0
         # (default) keeps pure distillation (enabled per round via apply_sft_loss=True).
         kwargs["sft_alpha"] = rl_config.sft_alpha

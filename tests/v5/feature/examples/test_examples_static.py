@@ -146,24 +146,16 @@ def test_v5_examples_survive_the_legacy_flag_gate():
         f'first training step): {failures}')
 
 
-def test_rl_examples_pass_no_dead_sampling_temperature():
-    """``--temperature`` is dead on the distill family (assembly overrides it with
-    ``rl_config.sampling_temperature``); on policy/rft paths it IS the live rollout knob, so the
-    dead-knob scan keys on the product's own DISTILL_RL_TYPES."""
-    from swift.dev.config.rl_config import DISTILL_RL_TYPES
+def test_rl_examples_use_the_single_temperature():
+    """GKD examples use --temperature and no removed split-temperature flag is taught."""
     failures = []
-    for sh in sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')):
-        for line in _logical_lines(sh.read_text(encoding='utf-8', errors='replace')):
-            for sub, argv in _swift_invocations(line):
-                if sub != 'rl':
-                    continue
-                rl_type = next((argv[i + 1] for i, t in enumerate(argv[:-1]) if t == '--rlhf_type'), None)
-                if rl_type in DISTILL_RL_TYPES and any(t.startswith('--temperature') for t in argv):
-                    failures.append(
-                        f'{sh.relative_to(EXAMPLES)}: --temperature is not read by swift rl --rlhf_type {rl_type}')
+    examples = sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')) + sorted((EXAMPLES / 'v5' / 'rl').rglob('*.py'))
+    for example in examples:
+        for line in _logical_lines(example.read_text(encoding='utf-8', errors='replace')):
+            if 'distill_temperature' in line or 'sampling_temperature' in line:
+                failures.append(f'{example.relative_to(EXAMPLES)}: {line.strip()}')
     assert not failures, failures
-    # the knob the distillation path DOES read is the one the example passes
-    assert '--distill_temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
+    assert '--temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
 
 
 def test_v4_examples_reference_existing_example_paths():

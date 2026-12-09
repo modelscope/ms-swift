@@ -285,9 +285,7 @@ def test_math_prm_orm_ray_flags(fake_model):
 
 
 def test_temperature_owner_is_generation_config(fake_model):
-    """``--temperature`` binds GenerationConfig's sampling knob, its only declarer. The RL distillation
-    temperature is a separate field (``RLConfig.distill_temperature``), so --temperature leaves it at
-    its own default."""
+    """``--temperature`` has one owner: GenerationConfig, shared by inference and RL rollout."""
     r = parse_infer_configs(['--model', fake_model, '--temperature', '0.7'])
     assert r['generation_config'].temperature == 0.7
 

@@ -71,8 +71,7 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         MoEConfig,
     ]
     classes.append(RlCliCompatConfig)
-    # Every field name is unique across these Configs (``distill_temperature`` is the RL objective's,
-    # ``max_new_tokens``/``temperature`` only on GenerationConfig), so no owner disambiguation is needed.
+    # Every field name is unique across these Configs, so no owner disambiguation is needed.
     configs = parse_configs_strict(classes, effective_argv, command="swift rl")
     common = configs[: len(classes) - 1]
     (

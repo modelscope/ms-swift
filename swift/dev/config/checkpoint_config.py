@@ -74,7 +74,7 @@ CHECKPOINT_FORCE_LOAD_FIELDS = {
         'rl_type', 'teacher_model', 'teacher_adapters', 'teacher_model_type', 'teacher_model_revision',
         'teacher_backend', 'teacher_deepspeed', 'offload_teacher_model', 'teacher_model_parallel_spec',
         'teacher_sampler_parallel_spec', 'teacher_tags',
-        'teacher_tag_key', 'gkd_logits_topk', 'lmbda', 'sft_alpha', 'distill_temperature',
+        'teacher_tag_key', 'gkd_logits_topk', 'lmbda', 'sft_alpha',
         '_teacher_dynamic_self', '_teacher_use_disable_adapter',
     ),
 }
@@ -99,4 +99,5 @@ CHECKPOINT_LOAD_FIELDS = {
         'quant_method', 'quant_bits', 'hqq_axis', 'bnb_4bit_compute_dtype', 'bnb_4bit_quant_storage'),
     'template_config': (
         'template', 'system', 'truncation_strategy', 'use_chat_template', 'response_prefix'),
+    'generation_config': ('temperature',),
 }

@@ -295,7 +295,7 @@ def test_distillation_family_and_self_distill():
         _check_distillation(RLConfig(rl_type='gkd', lmbda=1.5))
     with pytest.raises(ValueError, match='sft_alpha'):
         _check_distillation(RLConfig(rl_type='gkd', sft_alpha=-1))
-    _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1, distill_temperature=1.0))
+    _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1))
 
     from swift.dev.config.validate import _check_rlsd, _check_sdar, _check_self_distillation
     with pytest.raises(ValueError, match='orm channel'):

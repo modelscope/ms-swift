@@ -2566,8 +2566,8 @@ def build_configs() -> RecipeConfigs:
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         rl=RLConfig(
             rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
-            lmbda=1.0, beta=0.5, num_generations=1, sampling_temperature=1.0,
-            max_completion_length=2048),
+            lmbda=1.0, beta=0.5, num_generations=1, max_completion_length=2048),
+        generation=GenerationConfig(temperature=1.0),
         rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
         reward=RewardConfig(),
     )

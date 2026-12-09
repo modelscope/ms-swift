@@ -11,7 +11,7 @@ import pytest
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.remote import RemoteWeightSync, _cp_needs_packing
 from swift.dev.builder.reward import _build_frozen_reward_model
-from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
+from swift.dev.config import DistributedConfig, GenerationConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
 from swift.dev.loss.configure import (
     configure_ppo_value_loss,
     configure_ppo_value_metric,
@@ -369,8 +369,12 @@ def test_remote_rl_loss_kto_gkd_rm_forward_their_own_knobs():
 
     model = _RecordingModel()
     configure_rl_loss(
-        model, RLConfig(rl_type='gkd', beta=0.1, distill_temperature=2.0, sft_alpha=0.3))
+        model, RLConfig(rl_type='gkd', beta=0.1, sft_alpha=0.3), GenerationConfig(temperature=2.0))
     assert model.losses == [('GKDLoss', {'beta': 0.1, 'temperature': 2.0, 'sft_alpha': 0.3})]
+
+    model = _RecordingModel()
+    configure_rl_loss(model, RLConfig(rl_type='gkd', beta=0.1, sft_alpha=0.3))
+    assert model.losses == [('GKDLoss', {'beta': 0.1, 'temperature': 1.0, 'sft_alpha': 0.3})]
 
     model = _RecordingModel()
     configure_rl_loss(model, RLConfig(rl_type='rm'))

@@ -16,7 +16,7 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --torch_dtype bfloat16 \
     --lmbda 0.5 \
     --beta 0.5 \
-    --distill_temperature 1.0 \
+    --temperature 1.0 \
     --num_generations 1 \
     --nproc_per_node 2 \
     --sampler_mode colocate \

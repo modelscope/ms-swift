@@ -5,7 +5,7 @@ import json
 import os
 
 from swift.dev.cli.parser import _restore_checkpoint_args, select_tuner
-from swift.dev.config import CheckpointConfig, ModelConfig, RLConfig, TemplateConfig, TunerConfig
+from swift.dev.config import CheckpointConfig, GenerationConfig, ModelConfig, RLConfig, TemplateConfig, TunerConfig
 from swift.dev.recipe.utils import write_ckpt_args_json
 
 FREEZE_KEYS = ('freeze_llm', 'freeze_vit', 'freeze_aligner')
@@ -98,6 +98,28 @@ def test_teacher_config_roundtrip_through_restore(tmp_path):
     assert reader_rl.lmbda == 0.5
     assert reader_rl.teacher_deepspeed == 'zero2'
     assert reader_rl.offload_teacher_model is True
+
+
+def test_gkd_temperature_roundtrip_through_restore(tmp_path):
+    ckpt = str(tmp_path)
+    writer_rl = RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model')
+    write_ckpt_args_json(
+        ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl,
+        generation_config=GenerationConfig(temperature=0.7))
+    with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
+        args = json.load(f)
+    assert args['temperature'] == 0.7
+    assert 'distill_temperature' not in args and 'sampling_temperature' not in args
+
+    reader_generation = GenerationConfig()
+    configs = [ModelConfig(model=ckpt), RLConfig(rl_type='gkd'), reader_generation, CheckpointConfig()]
+    _restore_checkpoint_args(configs, default_load_args=True)
+    assert reader_generation.temperature == 0.7
+
+    explicit_generation = GenerationConfig(temperature=0.4)
+    configs = [ModelConfig(model=ckpt), RLConfig(rl_type='gkd'), explicit_generation, CheckpointConfig()]
+    _restore_checkpoint_args(configs, default_load_args=True)
+    assert explicit_generation.temperature == 0.4
 
 
 def test_dynamic_self_teacher_flags_roundtrip_through_restore(tmp_path):

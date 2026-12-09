@@ -3,6 +3,7 @@ from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
+    GenerationConfig,
     LoggingConfig,
     ModelConfig,
     RewardConfig,
@@ -36,9 +37,9 @@ def build_configs() -> RecipeConfigs:
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         rl=RLConfig(
             rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
-            lmbda=0.5, beta=0.5, num_generations=1, sampling_temperature=1.0,
-            max_completion_length=2048,
+            lmbda=0.5, beta=0.5, num_generations=1, max_completion_length=2048,
         ),
+        generation=GenerationConfig(temperature=1.0),
         rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
         reward=RewardConfig(),
     )
@@ -49,7 +50,8 @@ def main() -> None:
     run_gkd(
         configs.model, configs.template, configs.dataset, configs.train, configs.distributed,
         configs.checkpoint, configs.rollout, configs.rl, reward_config=configs.reward,
-        tuner_config=configs.tuner, logging_config=configs.logging, output_dir=OUTPUT_DIR,
+        tuner_config=configs.tuner, generation_config=configs.generation,
+        logging_config=configs.logging, output_dir=OUTPUT_DIR,
     )
 
 
