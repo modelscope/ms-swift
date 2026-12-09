@@ -375,6 +375,26 @@ def test_build_engine_args_prefix_stripping():
     assert args['override_me'] == 1 and 'engine_kwargs' not in args
 
 
+def test_template_engine_kwargs_fill_only_missing_vllm_keys():
+    from types import SimpleNamespace
+
+    from swift.dev.builder.sampler import _template_engine_kwargs
+
+    template = SimpleNamespace(prepare_engine_kwargs=lambda: {'chat_template_kwargs': {'enable_thinking': False}})
+    kwargs = {}
+    _template_engine_kwargs(template, 'vllm', kwargs)
+    assert kwargs == {'chat_template_kwargs': {'enable_thinking': False}}
+    # An explicit engine kwarg is the user's: the template only fills what is absent.
+    explicit = {'chat_template_kwargs': {'enable_thinking': True}}
+    _template_engine_kwargs(template, 'vllm', explicit)
+    assert explicit == {'chat_template_kwargs': {'enable_thinking': True}}
+    # Other engines and a missing template leave the kwargs untouched.
+    other = {}
+    _template_engine_kwargs(template, 'sglang', other)
+    _template_engine_kwargs(None, 'vllm', other)
+    assert other == {}
+
+
 def test_to_sampling_params_maps_and_rejects():
     from swift.dev.builder.sampler import to_sampling_params
     from swift.dev.config import GenerationConfig
