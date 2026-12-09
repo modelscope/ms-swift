@@ -2028,8 +2028,8 @@ class Template(ProcessorMixin):
             task_type = getattr(self, 'task_type', 'causal_lm')
             if mode != 'train' or not is_training or task_type != 'causal_lm':
                 raise ValueError("truncation_strategy='message_right' is only supported for causal_lm SFT training "
-                                 f"(mode='train', is_training=True, task_type='causal_lm'), got "
-                                 f"mode={mode!r}, is_training={is_training!r}, task_type={task_type!r}.")
+                                 "(mode='train', is_training=True, task_type='causal_lm'), got "
+                                 f'mode={mode!r}, is_training={is_training!r}, task_type={task_type!r}.')
         self._preprocess_inputs(inputs)
         if self.max_length is not None and self.truncation_strategy == 'message_right':
             orig_messages = deepcopy(inputs.messages)
