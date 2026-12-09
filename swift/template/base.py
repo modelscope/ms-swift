@@ -1662,8 +1662,12 @@ class Template(ProcessorMixin):
                 token_types_tensor = torch.as_tensor(token_types)
                 if token_types_tensor.ndim == 2 and token_types_tensor.shape[0] == 1:
                     token_types_tensor = token_types_tensor[0]
-                if token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
-                    protected = protected | (token_types_tensor > 0)
+                elif token_types_tensor.ndim != 1:
+                    raise ValueError(f'{key} must be 1D (L,) or 2D (1, L), got shape {tuple(token_types_tensor.shape)}')
+                if token_types_tensor.shape[0] != protected.shape[0]:
+                    raise ValueError(f'{key} length ({token_types_tensor.shape[0]}) does not match '
+                                     f'input_ids length ({protected.shape[0]})')
+                protected = protected | (token_types_tensor > 0)
         if protected.any() and len(input_ids) > 1:
             # Preserve one boundary token on each side of every protected media span
             # (e.g. <|vision_start|> / <|vision_end|>) so right/left truncation does not
@@ -1699,10 +1703,19 @@ class Template(ProcessorMixin):
                         encoded[key] = token_types[:, protected]
                     elif token_types.ndim == 1 and token_types.shape[0] == protected.shape[0]:
                         encoded[key] = token_types[protected]
+                    else:
+                        raise ValueError(f'{key} shape {tuple(token_types.shape)} does not match '
+                                         f'input_ids length ({protected.shape[0]})')
                 else:
                     token_types_tensor = torch.as_tensor(token_types)
-                    if token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
+                    if (token_types_tensor.ndim == 2 and token_types_tensor.shape[0] == 1
+                            and token_types_tensor.shape[1] == protected.shape[0]):
+                        encoded[key] = token_types_tensor[:, protected].tolist()
+                    elif token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
                         encoded[key] = token_types_tensor[protected].tolist()
+                    else:
+                        raise ValueError(f'{key} shape {tuple(token_types_tensor.shape)} does not match '
+                                         f'input_ids length ({protected.shape[0]})')
         return input_ids, labels
 
     @staticmethod
