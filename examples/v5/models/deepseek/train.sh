@@ -1,4 +1,6 @@
 # v5 models / deepseek: MoE LoRA SFT of DeepSeek-V4 on the Megatron backend.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `deepseek_v4` (swift/dev/model/loader/deepseek.py:296; DeepseekV4ForCausalLM, template
 # `deepseek_v4`, is_moe). DeepSeek-V4 is Megatron-primary: the real training path lives under the

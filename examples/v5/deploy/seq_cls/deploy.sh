@@ -1,4 +1,6 @@
 # v5 deploy: serve a text classifier behind the sampler's classify (pooling) forward.
+export USE_SWIFT_V5=1
+
 #
 # REFERENCE-ONLY. This is the single-text sibling of examples/v5/deploy/reranker: same twinkle-server, same
 # classify pooling head, same direct-to-sampler client path -- but the input is one text and the output is

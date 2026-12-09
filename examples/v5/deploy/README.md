@@ -5,7 +5,7 @@ For legacy deployment, refer to [examples/infer](../infer/), change `swift infer
 `swift deploy` serves a model as an OpenAI-compatible endpoint. It no longer hand-rolls a FastAPI app: it
 builds a twinkle-server `ServerConfig` (a gateway app + a sampler app, plus a data-plane app for
 token-in-token-out) and launches it on Ray Serve. With no cluster running, dev starts an in-process local
-Ray head, so a single command serves. v5 is the default CLI (the v4 examples live under `examples/v4/`).
+Ray head, so a single command serves. Set `USE_SWIFT_V5=1` to select the v5 CLI (the v4 examples live under `examples/v4/`).
 
 Each server directory ships a `deploy.sh` (start the service) and a `client.py` (drive it):
 

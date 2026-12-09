@@ -1,4 +1,6 @@
 # v5 export: AWQ calibration-based quantization (4-bit).
+export USE_SWIFT_V5=1
+
 #
 # awq is a CALIBRATION method (unlike bnb/fp8): dev loads the model in full precision, builds calibration
 # batches from --dataset, fits the activation-aware scales, packs the weights and saves a full loadable

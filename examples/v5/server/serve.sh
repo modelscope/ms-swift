@@ -1,5 +1,7 @@
 # v5 server: start the twinkle-server that hosts a swift-loaded, multi-LoRA trainable
 # model + a vLLM sampler, driven directly (v5 has no `swift server` command).
+export USE_SWIFT_V5=1
+
 #
 # KEY GOTCHA: twinkle-server's launcher does ray.init(address='auto'), which only ATTACHES
 # to an existing Ray cluster and never starts one. So we must `ray start --head` first.

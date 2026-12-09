@@ -1,4 +1,6 @@
 # v5 multi-turn tool-calling rollout over a DATASET with an EXTERNAL tool plugin, no reward scoring.
+export USE_SWIFT_V5=1
+
 #
 # Tools are a plugin kind, selected by registered name via --tools. Instead of the built-in `sandbox`
 # (run_command/write_file/read_file), this loads examples/v5/infer/plugin/custom_tools.py through --external_plugins

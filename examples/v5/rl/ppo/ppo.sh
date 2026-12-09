@@ -1,6 +1,8 @@
 # v5 Proximal Policy Optimization (PPO) with LoRA, on 3 GPUs through Ray + vLLM.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type ppo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type ppo` dispatches to
 # swift.dev.recipe.ppo.run_ppo.
 #
 # What PPO does: it is the online RL method WITH a learned value function -- the piece GRPO drops. Each step:

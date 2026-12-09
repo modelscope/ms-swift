@@ -1,6 +1,8 @@
 # v5 GROUNDING (visual object detection) inference with a vision-language model.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. Grounding is plain causal_lm GENERATION over an
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. Grounding is plain causal_lm GENERATION over an
 # image: the VL model reads the picture plus a detection prompt and emits bounding boxes as text. There is
 # no special task_type -- it is the multimodal generation path.
 #

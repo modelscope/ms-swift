@@ -1,4 +1,6 @@
 # v5 SFT under torchrun: data parallel (dp2), with the sequence-parallel (Ulysses) variant noted.
+export USE_SWIFT_V5=1
+
 #
 # Training defaults to mode='ray'; this example opts into torchrun with an explicit `--mode local`.
 # With it, NPROC_PER_NODE makes swift/cli/main.py relaunch the dev CLI under `torch.distributed.run`:

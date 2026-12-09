@@ -1,10 +1,12 @@
 # v5 batch inference on the SGLang engine (tensor-parallel).
+export USE_SWIFT_V5=1
+
 #
 # REFERENCE-ONLY: this machine has no SGLang kernel installed (`import sglang` -> ModuleNotFoundError), so
 # this script is flag-validated against the v5 CLI but NOT smoke-run here. To run it, install SGLang first
 # (`pip install "sglang[all]"`); the command below is otherwise identical in shape to ../vllm/infer.sh.
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. `--sampler sglang` picks the SGLang engine
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. `--sampler sglang` picks the SGLang engine
 # (`--infer_backend sglang` is the folded legacy alias). Engine knobs take the `sglang_` prefix and live on
 # RolloutConfig: `--sglang_tp_size` (tensor parallel), `--sglang_mem_fraction_static` (SGLang's analogue of
 # vLLM's gpu_memory_utilization), `--sglang_context_length`, `--sglang_dp_size`/`--sglang_ep_size` for

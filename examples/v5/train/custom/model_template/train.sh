@@ -1,4 +1,6 @@
 # v5 custom model + template: register a model family and a chat template from a plugin file.
+export USE_SWIFT_V5=1
+
 #
 # --external_plugins imports model.py before anything is built, so its registrations are live: a dev
 # ModelLoader subclass (@register_model) for the model_type build_model resolves, a legacy

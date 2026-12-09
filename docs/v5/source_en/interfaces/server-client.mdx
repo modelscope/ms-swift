@@ -360,7 +360,7 @@ training_client = service_client.create_lora_training_client(base_model='Qwen/Qw
 Without writing client code, the `swift` command line connects to the same server with `--mode remote`: the command line and recipe run on the client, data reading and template encoding stay in the client process, and model computation is sent to the server. This is the third entry point besides the Twinkle client and the Tinker SDK, and the server needs no extra configuration for it.
 
 ```bash
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
     --model Qwen/Qwen3.5-4B \

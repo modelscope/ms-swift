@@ -1,4 +1,6 @@
 # v5 models / gemma4: multimodal LoRA SFT of Google Gemma-4.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `gemma4` (swift/dev/model/loader/gemma.py:213; Gemma4ForConditionalGeneration, template
 # `gemma4_nothinking`, tags vision+audio). Siblings: `gemma4_thinking` (gemma-4-31B / 26B-A4B) and

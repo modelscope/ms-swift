@@ -1,4 +1,6 @@
 # v5 plugins: load a custom training callback with --external_plugins and select it with --callbacks.
+export USE_SWIFT_V5=1
+
 #
 # --external_plugins imports my_plugin.py before anything is built, running its
 # @PluginRegistry.register('callback', 'progress_printer') so the name resolves. --callbacks then names

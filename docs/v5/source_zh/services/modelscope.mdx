@@ -156,7 +156,7 @@ Tinker 语法的兼容范围见 [Tinker 训练服务](./tinker.mdx)。Twinkle �
 
 ```bash
 export MODELSCOPE_TOKEN=<平台 access token>
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --mode remote \
     --server_base_url https://www.modelscope.cn/twinkle \
     --server_api_key $MODELSCOPE_TOKEN \

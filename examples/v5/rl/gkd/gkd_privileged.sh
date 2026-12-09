@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Privileged GKD: teacher_prompt changes only the teacher view; response token ids stay pinned.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \

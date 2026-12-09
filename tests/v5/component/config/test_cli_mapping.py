@@ -209,11 +209,11 @@ def test_bootstrap_versions_output_and_abspaths_resume(tmp_path):
     assert model.model_kwargs == {'cli_runtime_test': 'yes'}
 
 
-def test_dev_route_switch_defaults_to_v5_with_v4_opt_out(monkeypatch):
-    # v5 is the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v5, and '0' opts into v4.
+def test_dev_route_switch_defaults_to_v4_with_v5_opt_in(monkeypatch):
+    # v4 is the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v4, and '1' opts into v5.
     monkeypatch.delenv('USE_SWIFT_V5', raising=False)
-    assert resolve_route('sft', ROUTE_MAPPING) == 'swift.dev.cli.sft'
-    assert resolve_route('export', ROUTE_MAPPING) == 'swift.dev.cli.export'
+    assert resolve_route('sft', ROUTE_MAPPING) == 'swift.cli.sft'
+    assert resolve_route('export', ROUTE_MAPPING) == 'swift.cli.export'
 
     monkeypatch.setenv('USE_SWIFT_V5', '0')
     assert resolve_route('sft', ROUTE_MAPPING) == 'swift.cli.sft'
@@ -266,6 +266,29 @@ def test_export_parses_actions_into_existing_configs():
     assert configs['quantize_config'].quant_n_samples == 12
     assert configs['tuner_config'].adapters == ['a']
     assert configs['checkpoint_config'].output_dir == 'out'
+
+
+@pytest.mark.parametrize('value', [None, '', '0', 'false', 'no', 'off'])
+def test_v4_route_is_the_default(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('USE_SWIFT_V5', raising=False)
+    else:
+        monkeypatch.setenv('USE_SWIFT_V5', value)
+    assert resolve_route('sft', ROUTE_MAPPING) == ROUTE_MAPPING['sft']
+
+
+@pytest.mark.parametrize('value', ['1', 'true', 'yes', 'on'])
+def test_v5_route_requires_an_explicit_opt_in(monkeypatch, value):
+    from swift.cli.main import DEV_ROUTE_MAPPING
+
+    monkeypatch.setenv('USE_SWIFT_V5', value)
+    assert resolve_route('sft', ROUTE_MAPPING) == DEV_ROUTE_MAPPING['sft']
+
+
+def test_invalid_v5_switch_is_rejected(monkeypatch):
+    monkeypatch.setenv('USE_SWIFT_V5', 'maybe')
+    with pytest.raises(ValueError, match='USE_SWIFT_V5'):
+        resolve_route('sft', ROUTE_MAPPING)
 
 
 def test_all_v5_routes_are_complete(monkeypatch):

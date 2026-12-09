@@ -1,4 +1,6 @@
 # v5 export: bitsandbytes load-time quantization (4-bit NF4).
+export USE_SWIFT_V5=1
+
 #
 # bnb is a LOAD-TIME scheme: its scales are fitted by transformers WHILE it materializes the weights,
 # so there is nothing to rewrite on an already-loaded model. dev therefore loads the model WITH the bnb

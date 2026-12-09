@@ -21,7 +21,7 @@ description: 直接传入文件，声明 dataset_info.json 或自定义预处理
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
@@ -442,7 +442,7 @@ InfoNCE 等对比损失会把 batch 内其他样本作为额外负例，因此�
 列名映射通过 `--columns` 显式指定，方向始终是"原始列名 → 标准列名"：
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset ./data.jsonl \
     --columns '{"question_text":"query","answer_text":"response"}' \
@@ -473,7 +473,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 ```
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --custom_dataset_info ./dataset_info.json \
     --dataset my_qa \
@@ -528,7 +528,7 @@ class MyQALoader(DatasetLoader):
 将 `dataset_paths` 改为实际文件，再执行：
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --external_plugins ./custom_data.py \
     --dataset my_custom_qa \

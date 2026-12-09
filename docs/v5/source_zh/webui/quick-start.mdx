@@ -81,7 +81,7 @@ npm run dev
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --task_type causal_lm \

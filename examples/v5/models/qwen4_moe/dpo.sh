@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # qwen4_moe LoRA DPO: offline preference training through Ray (no sampler). Reference-only.
 # Under LoRA the frozen reference is the policy's own base weights with the adapter disabled -- no
 # second model, no extra GPUs. The PLE n-gram table stays frozen on host memory for both passes.

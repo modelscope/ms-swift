@@ -49,6 +49,8 @@ When using the development branch, install from the respective repositories as d
 
 For the full environment requirements see [Installation](./installation.mdx). For starting containers see [Docker](./docker.mdx). For choosing models and data sources see [Models and datasets](./models-and-datasets.mdx).
 
+The commands on this page use the v5 CLI. Set `USE_SWIFT_V5=1` before running them; without it, the CLI remains on v4 for compatibility.
+
 The training algorithms that ms-swift supports:
 
 | Training mode | Command | Paper | Example |
@@ -80,7 +82,7 @@ SFT example:
 ```bash
 # A simple sft example
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset 'swift/self-cognition#600' \
     --model_name swift-robot \
@@ -98,7 +100,7 @@ GRPO example:
 # A simple grpo example
 # pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
@@ -119,6 +121,12 @@ swift rl \
 ```
 
 ### Code-based GKD: assemble the components and write the on-policy training loop
+
+Direct `swift.dev` imports always use v5, so no `USE_SWIFT_V5` environment variable is needed. Expand the complete example:
+
+<details>
+<summary>Complete GKD Python example</summary>
+
 ```python
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -126,6 +134,7 @@ from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
+    GenerationConfig,
     LoggingConfig,
     ModelConfig,
     RewardConfig,
@@ -183,6 +192,7 @@ def build_configs() -> RecipeConfigs:
             max_completion_length=1024,
         ),
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+        generation=GenerationConfig(temperature=1.0),
         reward=RewardConfig(),
     )
 
@@ -269,6 +279,7 @@ def main() -> None:
             dataset_config=configs.dataset,
             task_type=configs.model.task_type,
             rl_config=configs.rl,
+            generation_config=configs.generation,
         ),
     )
     checkpointer.snapshot_initial_adapter()
@@ -319,6 +330,8 @@ def main() -> None:
 if __name__ == '__main__':
     main()
 ```
+
+</details>
 
 ### Deploying the training service
 
@@ -399,6 +412,9 @@ pip install twinkle-client ms-swift
 
 Save the following code as `client_grpo.py`. The dataset, template, and reward all come from ms-swift: `prompt_rows_from_dataset` reads the `grpo` view of GSM8K (answers kept in the `solution` column) and packs it into `user_data`. `configure_remote_processor` sends the `TemplateSpec` of ms-swift to the model service. `set_template` pins the same spec to the sampler, so training and sampling encode identically. `MathAccuracy` scores against `solution`. On every turn, the current weights are first published to the sampler, then sampling and scoring run, the advantage is obtained by group normalization, and finally the update runs:
 
+<details>
+<summary>Complete remote client example</summary>
+
 ```python
 import os
 from peft import LoraConfig
@@ -476,6 +492,8 @@ with init_twinkle_client(
     finally:
         model.close()
 ```
+
+</details>
 
 Run:
 

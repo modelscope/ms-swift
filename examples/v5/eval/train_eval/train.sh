@@ -1,4 +1,6 @@
 # v5 SFT with generative evaluation (predict_with_generate) on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # `--predict_with_generate true` switches the in-training eval from validation-loss to GENERATIVE: at
 # every --eval_steps the loop runs an EvalScope benchmark through a resident sampler and folds the report

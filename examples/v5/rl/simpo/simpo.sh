@@ -1,6 +1,8 @@
 # v5 Simple Preference Optimization (SimPO) with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type simpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type simpo` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What SimPO does: a reference-free preference loss whose implicit reward is the LENGTH-NORMALIZED log-prob of

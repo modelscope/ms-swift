@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # qwen4_moe LoRA SFT: transformers backend + FSDP2, 8 GPUs through Ray (run once on the head node).
 # Reference-only (35B-A3B not smoke-run). The frozen PLE n-gram table stays on host memory; the QSA
 # indexer is auto-excluded from all-linear; recomputation is --gradient_checkpointing (twinkle drives it).

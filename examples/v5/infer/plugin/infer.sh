@@ -1,4 +1,6 @@
 # v5 infer wiring EVERY hand-writable plugin kind from examples/v5/infer/plugin/custom_plugins.py at once.
+export USE_SWIFT_V5=1
+
 #
 # --external_plugins imports custom_plugins.py before anything is built, so all five name-selected kinds
 # registered there are available; --sampler points at a SECOND file (custom_sampler.py) because a custom

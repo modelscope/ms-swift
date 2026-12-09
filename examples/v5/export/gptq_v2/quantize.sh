@@ -1,4 +1,6 @@
 # v5 export: GPTQ-v2 calibration-based quantization (4-bit).
+export USE_SWIFT_V5=1
+
 #
 # gptq_v2 is the newer GPTQ checkpoint format: same calibration flow as ../gptq/ (dev loads the model,
 # fits per-group scales on --dataset, packs and saves a full loadable directory), but it writes the v2

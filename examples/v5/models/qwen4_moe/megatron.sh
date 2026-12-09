@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # qwen4_moe LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node).
 # Reference-only. Requires an mcore-bridge build registering the qwen4_moe -> qwen4_exp alias (the
 # current bridge main lacks it; same prerequisite as examples/v4/models/qwen4_moe/megatron_sft.sh).

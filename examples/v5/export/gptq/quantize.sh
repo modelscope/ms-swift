@@ -1,4 +1,6 @@
 # v5 export: GPTQ calibration-based quantization (4-bit).
+export USE_SWIFT_V5=1
+
 #
 # gptq is a CALIBRATION method: dev loads the model, fits per-group scales on --dataset, packs to the
 # GPTQ checkpoint format and saves a full loadable directory. twinkle's GptqQuantizer owns the details

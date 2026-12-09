@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Full-parameter self-teacher: load a frozen copy so the teacher does not change with every policy update.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \

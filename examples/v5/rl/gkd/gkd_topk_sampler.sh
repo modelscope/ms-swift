@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Top-k GKD with the default sampler teacher. The teacher engine is started by the same command.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \

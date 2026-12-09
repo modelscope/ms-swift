@@ -1,4 +1,6 @@
 # v5 models / qwen3_5: multimodal inference with the Qwen3.5 flagship (Qwen/Qwen3.5-4B).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_5` (resolved from --model). `--sampler vllm` serves generation through vLLM; use
 # `--sampler transformers` for the plain HF engine (see ../../../infer/transformers/). This runs the

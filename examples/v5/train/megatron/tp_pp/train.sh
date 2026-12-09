@@ -1,4 +1,6 @@
 # v5 Megatron-backend SFT with tensor parallelism (tp2) on 2 GPUs.
+export USE_SWIFT_V5=1
+
 #
 # v5 has NO separate `megatron` command: twinkle unifies both stacks, so the Megatron path is selected by
 # `--backend megatron` on `swift sft`. NPROC_PER_NODE relaunches under torch.distributed.run, and the

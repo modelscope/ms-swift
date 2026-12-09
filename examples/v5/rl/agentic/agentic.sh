@@ -1,6 +1,8 @@
 # v5 AGENTIC GRPO: multi-turn rollout with TOOL CALLING, LoRA, on 2 GPUs through Ray + vLLM.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
 # swift.dev.recipe.grpo.run_grpo. This builds on ../grpo/grpo.sh (read it first for the GRPO objective); what
 # makes it AGENTIC is `--max_turns` (a multi-turn rollout) + `--tools` (the model can call tools mid-episode).
 #

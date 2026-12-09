@@ -15,10 +15,8 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      # Keep in sync with the ruff rev in .pre-commit-config.yaml and requirements/tests.txt.
-      - name: Install ruff
-        run: pip install ruff==0.13.0
-      - name: Linting
+      - name: Install pre-commit hook
         run: |
-          ruff check .
-          ruff format --check .
+          pip install pre-commit
+      - name: Linting
+        run: pre-commit run --all-files

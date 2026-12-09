@@ -1,4 +1,6 @@
 # v5 export: EETQ load-time quantization (INT8).
+export USE_SWIFT_V5=1
+
 #
 # eetq is a LOAD-TIME scheme like bnb/fp8/hqq: no calibration dataset, dev loads the model with the eetq
 # quantization_config and saves a full, directly loadable directory. EETQ only supports INT8, so

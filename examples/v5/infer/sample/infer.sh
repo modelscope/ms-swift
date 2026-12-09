@@ -1,4 +1,6 @@
 # v5 best-of-n scoring over a math dataset with TWO heterogeneous reward channels.
+export USE_SWIFT_V5=1
+
 #
 #   PRM channel -- a separate process-reward MODEL (Qwen/Qwen2.5-Math-PRM-7B) passed as an item of --prm.
 #                  It keeps its own weights resident on GPU.

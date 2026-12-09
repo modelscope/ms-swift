@@ -1,6 +1,8 @@
 # v5 Kahneman-Tversky Optimization (KTO) with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type kto` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type kto` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What KTO does: it is the UNPAIRED cousin of DPO. Where DPO needs a (chosen, rejected) pair per prompt, KTO

@@ -1,4 +1,6 @@
 # v5 models / qwen3_5: multimodal LoRA SFT of the Qwen3.5 flagship (Qwen/Qwen3.5-4B).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_5` (swift/dev/model/loader/qwen.py:281; class Qwen3_5ForConditionalGeneration,
 # template `qwen3_5`). swift resolves it from --model, so no explicit --model_type/--template is needed.

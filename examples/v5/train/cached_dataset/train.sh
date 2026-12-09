@@ -1,4 +1,6 @@
 # v5 cached_dataset: tokenize a dataset ONCE, save it to disk, then train straight from the cache.
+export USE_SWIFT_V5=1
+
 #
 # Two stages. Stage 1 runs `swift export --to_cached_dataset`, which drives the load + encode chain a
 # single time and save_to_disk's the result under <output_dir>/train (plus /val when

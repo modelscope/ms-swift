@@ -1,4 +1,6 @@
 # v5 image-text multimodal embedding (task_type=embedding) with the InfoNCE objective on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # The multimodal sibling of embedding.sh: `--task_type embedding` dispatches to run_embedding, which
 # pools each candidate into a sentence vector, and `--loss infonce` contrasts the anchor against its

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Per-sample multi-teacher routing. Tags map positionally to teacher_model; there is no mixture.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \

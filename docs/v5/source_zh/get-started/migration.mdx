@@ -14,9 +14,9 @@ pip install 'ms-swift>=5.0.0'
 
 注意：
 
-1. 安装 ms-swift >= 5.0.0 后，依然可以使用 v4 的代码，只需要设置 `USE_SWIFT_V5=0` 即可
-2. 新模型和新特性会基于 v5 持续开发，v4 的代码会转为维护态。在几个迭代后，v4 的代码可能会被移除，由于 v5 对比 v4 的功能是整体增强的，因此我们建议用户使用 v5
-3. 如果您的线上环境使用了 v4，且担心 v5 发布后有不兼容问题，可以使用 `USE_SWIFT_V5=0`，或直接安装 `pip install 'ms-swift<5.0'`
+1. 安装 ms-swift >= 5.0.0 后，CLI 默认仍使用 v4。设置 `USE_SWIFT_V5=1` 才会切换到 v5；`USE_SWIFT_V5=0` 可显式选择 v4。
+2. 新特性以 v5 为主要开发线，v4 的代码会转为维护态。新模型示例可能同时出现在两套目录中，建议入口以后续发布说明为准。在几个迭代后，v4 的代码可能会被移除，由于 v5 对比 v4 的功能是整体增强的，因此我们建议用户使用 v5。
+3. 如果您的线上环境使用 v4，默认路由会保持现有行为；也可以显式设置 `USE_SWIFT_V5=0`，或直接安装 `pip install 'ms-swift<5.0'`。
 
 ## ms-swift 5 新特性
 
@@ -55,7 +55,7 @@ pip install 'ms-swift>=5.0.0'
 v5 还新增了复用当前 policy 权重的 dynamic self-teacher。TrainBench 提供相同的 teacher backend 与 top-k 选项，默认使用 sampler + top-k 8。
 
 ```bash
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
@@ -65,7 +65,7 @@ swift rl \
 使用 top-k sampler teacher 时，沿用默认 backend，并显式设置 engine 的 logprobs 上限：
 
 ```bash
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
@@ -121,7 +121,7 @@ swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler_engine lm
 ms-swift 5 写法：
 
 ```bash
-swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
+USE_SWIFT_V5=1 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
     --num_samples 5 --n_best_to_keep 2 --output_format dpo --dataset tastelikefeet/competition_math#5 \
     --prm AI-ModelScope/GRM-llama3.2-3B-rewardmodel-ft --orm math
 ```
@@ -134,7 +134,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 | --- | --- |
 | `--rlhf_type` | `--rl_type` |
 | `--loss_type`（pt/sft 等监督任务） | `--loss`（`swift rl` 仍用 `--loss_type`） |
-| `--tuner_type`，`--train_type` | `--tuner`（`--train_type` 不在别名表内，会被拒绝） |
+| `--tuner_type` | `--tuner` |
 | `--tuner_backend` | `--backend`（会被拒绝，提示新参数） |
 | `--infer_backend`，`--sampler_engine` | `--sampler` |
 | `--vllm_mode` | `--sampler_mode` |
@@ -173,7 +173,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 | `--seq_kd` | 用 GKD（`--rl_type gkd`）表达序列级蒸馏 |
 | `--num_generations_eval` | `--eval_generation_config` |
 | `--generation_config`，`--temperature`，`--max_new_tokens`，`--top_p` 等生成参数 | 训练命令不再接受；训练中评估的解码放在 `--eval_generation_config` |
-| `--train_type`，`--tuner_backend`，`--custom_register_path` | `--tuner`，`--backend`，`--external_plugins` |
+| `--tuner_backend`，`--custom_register_path` | `--backend`，`--external_plugins` |
 | `--device_map` | 运行时按并行策略放置模型 |
 | `--adalora_*`，`--lisa_*`，`--lora_ga_*`，`--fourier_*`，`--boft_*`，`--vera_*`，`--reft_*`，`--llamapro_*` | 这些 tuner 已退役；`--tuner` 只提供 `lora`，`full`，`trainable_tokens` |
 | `--torch_compile*`，`--accelerator_config`，`--auto_find_batch_size`，`--ds3_gather_for_generation`，`--use_cpu`，`--debug`，`--ddp_backend`，`--device_groups` | 无对应 |
@@ -223,7 +223,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 保留模型，数据，优化参数与有效 batch，只改接口与执行配置：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
@@ -247,6 +247,9 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 ## 从命令行转成 Python
 
 MS-SWIFT 5 希望解决训练过程不好更改、不好理解的问题，因此我们将训练流程设计成非常简单的 API 语法，算法开发者无需理解分布式原理即可使用：
+
+<details>
+<summary>完整 Python 迁移示例</summary>
 
 ```python
 import math
@@ -315,6 +318,8 @@ for epoch in range(math.ceil(train_config.num_train_epochs)):
 state.handler.on_train_end()
 save_final_checkpoint(model, save, enabled=True)
 ```
+
+</details>
 
 `swift sft` 在此之上还有恢复训练，训练中评测，最优 checkpoint 跟踪等逻辑，见 `swift/dev/recipe/supervised.py`。
 

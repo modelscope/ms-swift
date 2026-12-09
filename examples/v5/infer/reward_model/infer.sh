@@ -1,6 +1,8 @@
 # v5 REWARD MODEL inference: score a whole conversation with one scalar reward.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. A reward model is NOT a distinct task_type -- it is
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. A reward model is NOT a distinct task_type -- it is
 # a sequence classifier with a single output: `--task_type seq_cls --num_labels 1`. (`swift rl --rlhf_type rm`
 # derives exactly these two when it TRAINS a reward head; at inference there is no rlhf_config, so you state
 # them yourself.) `--sampler transformers` forwards each conversation through HF's classification head; on a

@@ -1,4 +1,6 @@
 # v5 export: precompute (tokenize) a dataset once and cache it to disk.
+export USE_SWIFT_V5=1
+
 #
 # This is the write half of `--cached_dataset`: it runs the dataset load + encode chain ONCE and saves it
 # with save_to_disk under <output_dir>/train (+ /val when --split_dataset_ratio > 0). Later training points
