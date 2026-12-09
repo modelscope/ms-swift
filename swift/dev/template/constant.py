@@ -147,6 +147,7 @@ class LLMTemplateType:
     spark2_5 = "spark2_5"
     flint = "flint"
     xing4_0 = "xing4_0"
+    nanbeige = "nanbeige"
 
     generic_decision = "generic_decision"
     laya = "laya"

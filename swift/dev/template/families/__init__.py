@@ -30,6 +30,7 @@ from . import (
     moonshot,
     mplug,
     museglimmer,
+    nanbeige,
     nvidia,
     openbuddy,
     pixtral,

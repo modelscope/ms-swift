@@ -1,14 +1,17 @@
-# Nanbeige4.3-3B: text-only looped decoder (22 layers x num_loops=2).
-# Transformers backend only (no Megatron/mcore path). SDPA is used and the KV cache is
-# disabled because both loops share the same decoder layers (released config: use_cache=false).
-# Single-GPU LoRA: ~13.4GiB at max_length=512, batch=1 (measured).
-
+#!/usr/bin/env bash
+# Nanbeige4.3-3B LoRA SFT: transformers backend, single GPU. Text-only looped decoder
+# (22 layers x num_loops=2). SDPA; the KV cache stays disabled because both loops reuse the
+# same decoder layers (the released config sets use_cache=false; the loader restores the RoPE
+# buffers and re-pins use_cache after load). No Megatron/mcore path. Reference-only.
+# Single-GPU LoRA is ~13.4GiB at max_length=512; raise max_length only on a card with the room.
+NPROC_PER_NODE=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model nanbeige/Nanbeige4.3-3B \
-    --tuner_type lora \
+    --tuner lora \
     --dataset 'swift/self-cognition#1000' \
     --torch_dtype bfloat16 \
+    --attn_impl sdpa \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \
     --per_device_eval_batch_size 1 \
@@ -22,8 +25,8 @@ swift sft \
     --save_total_limit 2 \
     --logging_steps 5 \
     --max_length 2048 \
-    --output_dir output \
     --warmup_ratio 0.05 \
     --dataloader_num_workers 4 \
+    --output_dir output/nanbeige4.3-3b-lora \
     --model_author swift \
     --model_name swift-robot
