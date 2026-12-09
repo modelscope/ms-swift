@@ -1733,6 +1733,7 @@ def build_rl_sampler(
     resource_plan: Any = None,
     colocate: bool = False,
     enable_sampling_replay: bool = False,
+    router_replay_mode: str = "disabled",
     distributed_config: Optional["DistributedConfig"] = None,
     template_config: Optional["TemplateConfig"] = None,
 ) -> Any:
@@ -1763,13 +1764,17 @@ def build_rl_sampler(
         sampler.set_template("SwiftTemplate", template_spec=spec)
         # The HTTPSampler carries the episode's complete Trajectory, stamps the synced adapter per
         # call, and returns the twinkle SampleResponse the rollout's type guards require.
-        return HTTPSampler(sampler, template)
+        # R3 replays the routing the served engine reports, so ask for it per request.
+        return HTTPSampler(sampler, template, return_routed_experts=router_replay_mode == "R3")
     from twinkle import DeviceMesh
 
     from swift.dev.builder import build_engine_args, build_sampler
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
+    if router_replay_mode == "R3" and backend == "vllm":
+        # R3 replays the sampler-reported MoE routing, which the engine exports only on request.
+        sampler_engine_args.setdefault("enable_return_routed_experts", True)
     if backend == "vllm":
         # RL implements DP with independently dispatched sampler actors; forwarding the outer DP
         # size would make every vLLM engine launch that many replicas again outside its device range.

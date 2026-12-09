@@ -290,6 +290,7 @@ def build_policy_objects(
         resource_plan=resource_plan,
         colocate=colocate,
         enable_sampling_replay=rl.enable_sampling_replay,
+        router_replay_mode=rl.router_replay_mode,
         distributed_config=configs.distributed,
         template_config=configs.template,
     )

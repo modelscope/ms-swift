@@ -122,6 +122,7 @@ def initialize_distill_cluster(
         resource_plan=resource_plan,
         colocate=colocate,
         enable_sampling_replay=rl_config.enable_sampling_replay,
+        router_replay_mode=rl_config.router_replay_mode,
         distributed_config=distributed_config,
         template_config=template_config,
     )

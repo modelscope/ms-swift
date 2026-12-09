@@ -10,6 +10,7 @@ import json
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.naming import resolve_plugin_class
 from swift.dev.utils.plugin import PluginKind, PluginRegistry
+from swift.dev.template.base import _rendering
 
 if TYPE_CHECKING:
     from swift.dev.config import (
@@ -193,6 +194,16 @@ def _derive_sampler_type(backend: str, enable_data_plane: bool = False) -> str:
     )
 
 
+def _template_engine_kwargs(template: Any, engine: str, kwargs: Dict[str, Any]) -> None:
+    """Fill in the engine kwargs a template asks for; ``prepare_engine_kwargs`` reads ``Template.mode``,
+    the render mode of the enclosing encode call."""
+    if engine != "vllm" or template is None:
+        return
+    with _rendering(engine):
+        for name, value in template.prepare_engine_kwargs().items():
+            kwargs.setdefault(name, value)
+
+
 def build_sampler(
     model_config: ModelConfig,
     *,
@@ -311,6 +322,8 @@ def build_sampler(
         elif engine == "vllm":
             required.append(TemplateCapability.ENGINE_KWARGS)
         validate_capabilities(*required)
+
+    _template_engine_kwargs(template, engine, kwargs)
 
     logger.info(f"Building {engine or sampler_cls.__name__} sampler for {model_config.model} with engine_args={kwargs}")
     extra: Dict[str, Any] = {"remote_group": remote_group} if remote_group else {}
