@@ -62,7 +62,7 @@
 
 请基于仓库源码而不是发布包进行开发：在仓库根目录执行 `pip install -e .`，再安装测试依赖 `pip install -r requirements/tests.txt`。依赖版本统一声明在 `pyproject.toml`；如需基于本地 twinkle 源码开发，再执行 `pip install -e <twinkle根目录> -e <twinkle根目录>/twinkle_cs/client -e <twinkle根目录>/twinkle_cs/server`。
 
-v5 是默认的 CLI（设置 `USE_SWIFT_V5=0` 可切回 v4）：v5 代码位于 `swift/dev`，训练与推理委托给 twinkle-kit，测试位于 `tests/v5`；其余 `swift/` 与 `tests/` 目录属于 v4。向 v5 迁移功能时，请保持 v5 与 v4 的 CLI 参数一致。
+v4 是默认的 CLI（设置 `USE_SWIFT_V5=1` 可切换到 v5）：v5 代码位于 `swift/dev`，训练与推理委托给 twinkle-kit，测试位于 `tests/v5`；其余 `swift/` 与 `tests/` 目录属于 v4。向 v5 迁移功能时，请保持 v5 与 v4 的 CLI 参数一致。
 
 ### 代码规范和开发方式
 
@@ -71,10 +71,11 @@ SWIFT有约定俗成的变量命名方式和开发方式。在开发中请尽量
 1. 变量命名以下划线分割，类名以所有单词首字母大写方式命名
 2. 所有的python缩进都是四个空格取代一个tab
 3. 选用知名的开源库，避免使用闭源库或不稳定的开源库，避免重复造轮子
+4. News 中的示例链接必须指向实际验证过的一侧，并注明 v4 或 v5；另一侧若仅供参考，必须明确说明。
 
 SWIFT在PR提交后会进行两类测试：
 
-- Code Lint测试 对代码进行静态规范走查的测试，使用 [ruff](https://docs.astral.sh/ruff/)。为保证该测试通过，请保证本地预先进行了Code lint。方法是：
+- Code Lint测试对代码进行静态规范走查的测试，使用 [ruff](https://docs.astral.sh/ruff/)。为保证该测试通过，请保证本地预先进行了Code lint。方法是：
 
   ```shell
   pip install pre-commit ruff==0.13.0  # ruff 钉到 CI / pre-commit 使用的版本

@@ -13,9 +13,9 @@ pip install 'ms-swift>=5.0.0'
 
 Notes:
 
-1. After installing ms-swift >= 5.0.0, the v4 code can still be used by setting `USE_SWIFT_V5=0`.
-2. New models and new features are developed on v5, and the v4 code moves to maintenance mode. After a few iterations the v4 code may be removed. Since v5 is an overall improvement over v4, we recommend that users use v5.
-3. If your production environment uses v4 and you are concerned about incompatibilities after v5 is released, use `USE_SWIFT_V5=0`, or install `pip install 'ms-swift<5.0'` directly.
+1. After installing ms-swift >= 5.0.0, the CLI remains on v4 by default. Set `USE_SWIFT_V5=1` to opt into v5; `USE_SWIFT_V5=0` explicitly selects v4.
+2. New features are developed primarily on v5, while v4 moves to maintenance mode. New model examples may appear in both trees; follow the release notes for the recommended entry point. After a few iterations the v4 code may be removed. Since v5 is an overall improvement over v4, we recommend that users use v5.
+3. If your production environment uses v4, the default routing preserves the current behavior. You can also set `USE_SWIFT_V5=0` explicitly, or install `pip install 'ms-swift<5.0'` directly.
 
 ## New features in ms-swift 5
 
@@ -54,7 +54,7 @@ For distillation and teacher-based RL, the v4 workflows map to v5 as follows:
 v5 also adds dynamic self-teachers that reuse the current policy weights. TrainBench exposes the same teacher backend and top-k options, with sampler + top-k 8 as the default.
 
 ```bash
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
@@ -64,7 +64,7 @@ swift rl \
 For a top-k sampler teacher, use the default backend and set the engine limit explicitly:
 
 ```bash
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
@@ -120,7 +120,7 @@ swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler_engine lm
 The ms-swift 5 form:
 
 ```bash
-swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
+USE_SWIFT_V5=1 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
     --num_samples 5 --n_best_to_keep 2 --output_format dpo --dataset tastelikefeet/competition_math#5 \
     --prm AI-ModelScope/GRM-llama3.2-3B-rewardmodel-ft --orm math
 ```
@@ -133,7 +133,7 @@ The left column is folded into the right column at parse time. Use the right col
 | --- | --- |
 | `--rlhf_type` | `--rl_type` |
 | `--loss_type` (supervised tasks such as pt/sft) | `--loss` (`swift rl` still uses `--loss_type`) |
-| `--tuner_type`, `--train_type` | `--tuner` (`--train_type` is not in the alias table and is rejected) |
+| `--tuner_type` | `--tuner` |
 | `--tuner_backend` | `--backend` (rejected, with a hint to the new argument) |
 | `--infer_backend`, `--sampler_engine` | `--sampler` |
 | `--vllm_mode` | `--sampler_mode` |
@@ -172,7 +172,7 @@ Passing these arguments raises an error directly with the replacement. The full 
 | `--seq_kd` | Express sequence-level distillation with GKD (`--rl_type gkd`) |
 | `--num_generations_eval` | `--eval_generation_config` |
 | `--generation_config`, `--temperature`, `--max_new_tokens`, `--top_p`, and other generation arguments | No longer accepted by training commands. Decoding for evaluation during training goes into `--eval_generation_config` |
-| `--train_type`, `--tuner_backend`, `--custom_register_path` | `--tuner`, `--backend`, `--external_plugins` |
+| `--tuner_backend`, `--custom_register_path` | `--backend`, `--external_plugins` |
 | `--device_map` | The model is placed by the parallel strategy at run time |
 | `--adalora_*`, `--lisa_*`, `--lora_ga_*`, `--fourier_*`, `--boft_*`, `--vera_*`, `--reft_*`, `--llamapro_*` | These tuners are retired. `--tuner` only offers `lora`, `full`, and `trainable_tokens` |
 | `--torch_compile*`, `--accelerator_config`, `--auto_find_batch_size`, `--ds3_gather_for_generation`, `--use_cpu`, `--debug`, `--ddp_backend`, `--device_groups` | No equivalent |
@@ -222,7 +222,7 @@ For details and examples see [Custom datasets](../interfaces/custom-dataset.mdx)
 Keep the model, data, optimization arguments, and effective batch. Change only the interface and execution configuration:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
@@ -246,6 +246,9 @@ The effective batch of data-parallel training is the product of the per-GPU batc
 ## From the command line to Python
 
 MS-SWIFT 5 aims to fix the problem that the training process is hard to change and hard to understand, so we designed the training pipeline as a very simple API. Algorithm developers can use it without understanding distributed principles:
+
+<details>
+<summary>Complete Python migration example</summary>
 
 ```python
 import math
@@ -314,6 +317,8 @@ for epoch in range(math.ceil(train_config.num_train_epochs)):
 state.handler.on_train_end()
 save_final_checkpoint(model, save, enabled=True)
 ```
+
+</details>
 
 On top of this, `swift sft` also has resume, evaluation during training, best-checkpoint tracking, and other logic. See `swift/dev/recipe/supervised.py`.
 

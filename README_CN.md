@@ -59,22 +59,27 @@
 pip install 'ms-swift>=5.0.0'
 ```
 
-按任务选择入口：
+### 我该用哪套 CLI？
 
-| 方式 | 入口 | 适用场景 |
+ms-swift 5 在同一个安装包中提供两套 CLI。v4 仍是已有训练脚本的稳定选择，v5 是新特性的主要开发线。未设置 `USE_SWIFT_V5=1` 时，`swift` 仍运行 v4，因此既有 4.x 脚本和 CI 无需修改即可继续使用。
+
+| 如果你的情况是 … | CLI | 操作 |
 | --- | --- | --- |
-| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数对应配置字段 |
-| Python API | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward |
-| [TrainBench](#trainbenchwebui) | `trainbench` | 查看训练日志与曲线、运行 AutoResearch 实验，或在画布上连接工作流任务 |
-| [远程训练](#远程训练) | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
+| 已有可正常运行的 4.x 脚本或 CI，不想改动参数 | v4 | 无需操作（默认） |
+| 依赖 `swift rollout`、v4 的 server 模式 RL（v5 已移除），或独立的 `megatron pt/sft/rl` 入口 | v4 | 无需操作（默认） |
+| 需要一套 CLI 覆盖 transformers / Megatron 与 local / Ray / remote，或需要 Agentic RL、`swift.dev`、TrainBench | v5 | `USE_SWIFT_V5=1` |
+| 正在编写没有 4.x 约束的新脚本 | v5 | `USE_SWIFT_V5=1` |
 
-本地没有 GPU 时，可通过[远程训练](#远程训练)连接已配置的服务端或服务账号。
+没有 4.x 包袱就用 v5；已有可正常运行的 4.x 脚本就留在 v4（示例见 [examples/v4](examples/v4/README.md)），需要新特性时再按迁移指南切换。
+
+命令与参数对应关系：[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/) ｜ v5 文档：[Swift 5](https://modelscope.github.io/ms-swift-space/zh/) ｜ v4 文档：[Swift 4](https://swift.readthedocs.io/zh-cn/latest/)
 
 ### 命令行（推荐）
 
 使用内置自我认知数据集，对 Qwen3.5-4B 做 LoRA 微调：
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
@@ -91,11 +96,38 @@ swift sft \
 训练完成后，将 `<run_name>` 替换为日志中的实验名，使用保存的 adapter 对话：
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift infer \
     --adapters 'output/sft/<run_name>/checkpoint-final' \
     --eval_human true
 ```
+
+<details>
+<summary>仍在使用 4.x？</summary>
+
+既有脚本请使用 [v4 示例](examples/v4/README.md)，命令与参数迁移请参考[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。这条命令需要显式选择 v4：
+
+```shell
+USE_SWIFT_V5=0 \
+swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --tuner_type lora \
+    --output_dir output/sft
+```
+
+</details>
+
+按任务选择入口：
+
+| 方式 | 入口 | 适用场景 |
+| --- | --- | --- |
+| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数对应配置字段 |
+| Python API（v5） | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward |
+| [TrainBench](#trainbenchwebui)（v5） | `trainbench` | 查看训练日志与曲线、运行 AutoResearch 实验，或在画布上连接工作流任务 |
+| [远程训练](#远程训练)（v5） | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
+
+本地没有 GPU 时，可通过[远程训练](#远程训练)连接已配置的服务端或服务账号。
 
 ### TrainBench（WebUI）
 
@@ -114,210 +146,37 @@ trainbench
 
 ### 使用 Python
 
-使用 `swift.dev` 的 Config 对象和 recipe 组件直接编写训练循环。下面的示例组装了一个完整的 on-policy GKD 流程：加载数据、构建 model/sampler/teacher cluster、rollout、teacher 打分、更新策略、发布权重并保存 checkpoint。
+使用 `swift.dev` 的 Config 对象和 recipe 入口在 Python 中组织训练。直接 import `swift.dev` 始终使用 v5，无需设置 `USE_SWIFT_V5` 环境变量。GKD、GRPO 等变体见[功能脚手架](docs/v5/source_zh/get-started/scaffolds.mdx)。
 
 ```python
-from swift.dev.builder import build_prompt_dataloader
-from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
-    LoggingConfig,
     ModelConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
     TemplateConfig,
     TrainConfig,
     TunerConfig,
 )
-from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.assembly import (
-    build_distill_driver,
-    distill_group_requests,
-    initialize_distill_cluster,
+from swift.dev.recipe.sft import run_sft
+
+run_sft(
+    model_config=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+    template_config=TemplateConfig(max_length=2048),
+    dataset_config=DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0),
+    train_config=TrainConfig(
+        num_train_epochs=3,
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=8,
+        learning_rate=1e-4,
+    ),
+    distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+    checkpoint_config=CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
+    tuner_config=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
 )
-from swift.dev.recipe.distill.run_distill import train_distill_rows
-from swift.dev.recipe.online import fit_rollout
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    RolloutStepState,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    load_prompt_rows,
-    resolve_driver_batch_budget,
-    rollout_batch_geometry,
-    rollout_component_states,
-    write_ckpt_args_json,
-)
-
-OUTPUT_DIR = 'output/gkd'
-
-
-def build_configs() -> RecipeConfigs:
-    return RecipeConfigs(
-        model=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
-        template=TemplateConfig(max_length=8192),
-        dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
-        train=TrainConfig(
-            max_steps=2,
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=1,
-            learning_rate=2e-5,
-        ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
-        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=1, save_only_model=True),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        rl=RLConfig(
-            rl_type='gkd',
-            teacher_model=['Qwen/Qwen3.5-9B'],
-            teacher_backend='model',
-            lmbda=1.0,
-            beta=0.5,
-            num_generations=1,
-            max_completion_length=1024,
-        ),
-        rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
-        reward=RewardConfig(),
-    )
-
-
-def main() -> None:
-    configs = build_configs()
-    output_dir = configs.checkpoint.output_dir
-    prompt_rows = load_prompt_rows(configs.dataset)
-    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        configs,
-        output_dir=output_dir,
-        prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(configs),
-    )
-    geometry = rollout_batch_geometry(
-        configs,
-        resource_plan=resource_plan,
-        num_prompts=len(prompt_rows),
-        num_generations=configs.rl.num_generations,
-        num_iterations=1,
-        recipe='gkd',
-    )
-    cluster = initialize_distill_cluster(
-        configs,
-        template=template,
-        max_steps=geometry.max_steps,
-        batch_size=geometry.batch_size,
-        resource_plan=resource_plan,
-        auxiliary_meshes=auxiliary_meshes,
-    )
-    dataloader = build_prompt_dataloader(
-        prompt_rows,
-        system=configs.template.system,
-        seed=configs.dataset.data_seed,
-        shuffle=configs.dataset.train_dataloader_shuffle,
-        batch_size=geometry.generation_batch_size,
-    )
-    state = RolloutStepState(
-        cluster.model,
-        configs.train,
-        padding_free=configs.template.padding_free,
-        dp_balance=configs.train.dp_balance,
-        gradient_accumulation_steps=configs.train.gradient_accumulation_steps,
-        max_steps=geometry.max_steps,
-        max_grad_norm=resolve_max_grad_norm(configs.train),
-        logging_config=configs.logging,
-        output_dir=output_dir,
-        save_steps=configs.checkpoint.save_steps,
-    )
-    driver = build_distill_driver(
-        configs,
-        cluster=cluster,
-        prompt_dataloader=dataloader,
-        batch_size=geometry.batch_size,
-        num_train_epochs=geometry.epochs,
-        max_steps=resolve_driver_batch_budget(
-            geometry.max_steps,
-            geometry.steps_per_batch,
-            resume_driver_state=None,
-            global_step=0,
-            batch_size=geometry.batch_size,
-        ),
-    )
-    checkpointer = Checkpointer(
-        cluster.model,
-        state,
-        configs.checkpoint,
-        configs.dataset,
-        configs.distributed,
-        configs.tuner,
-        output_dir=output_dir,
-        component_states=lambda: rollout_component_states(
-            driver,
-            cluster.engine,
-            trained_rows=geometry.trained_rows(state.global_step),
-            final_driver_state=state.final_driver_state,
-        ),
-        args_writer=lambda path: write_ckpt_args_json(
-            path,
-            None,
-            configs.model,
-            configs.template,
-            configs.tuner,
-            dataset_config=configs.dataset,
-            task_type=configs.model.task_type,
-            rl_config=configs.rl,
-        ),
-    )
-    checkpointer.snapshot_initial_adapter()
-
-    def train_batch(rows, facts):
-        lengths = [
-            prompt + response
-            for prompt, response in zip(
-                facts.get('prompt_lengths') or (), facts.get('response_lengths') or ()
-            )
-        ]
-        train_distill_rows(
-            cluster,
-            state,
-            rows,
-            lengths,
-            True,
-            train_batch_size=geometry.train_batch_size,
-            topk=configs.rl.gkd_logits_topk,
-            sft_alpha=configs.rl.sft_alpha,
-            save=checkpointer.save,
-        )
-
-    state.handler.on_train_begin()
-    try:
-        fit_rollout(
-            state,
-            driver,
-            cluster.sampler,
-            cluster.engine,
-            configs.rollout,
-            colocate=cluster.colocate,
-            train_batch=train_batch,
-        )
-        state.handler.on_train_end()
-        checkpointer.final()
-    finally:
-        finalize_rl_resources(
-            state,
-            resources=cluster,
-            remote_run=False,
-            driver=driver,
-            recipe='GKD',
-        )
-    print(f'GKD finished: {state.global_step} optimizer steps')
-
-
-if __name__ == '__main__':
-    main()
 ```
 
-top-k sampler teacher、privileged view、多教师路由和 GRPO teacher 变式见 `examples/v5/rl/gkd/` 与 `examples/v5/rl/grpo/teacher/`。
+更多 recipe（GKD / GRPO teacher / RFT）见 `examples/v5/rl/`。
 
 ---
 
@@ -338,9 +197,9 @@ top-k sampler teacher、privileged view、多教师路由和 GRPO teacher 变式
 | 性能 | [基准测试与训练回归](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/performance/) |
 
 ## 🎉 新闻
-- 🔥 2026.12.09: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
-- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/v4/models/qwen4_moe)。
-- 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT示例](examples/v4/models/hy4_flash)。
+- 🔥 2026.12.09: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
+- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例（v4）](examples/v4/models/qwen4_moe)；[v5 示例](examples/v5/models/qwen4_moe) 仅供参考，尚未完成端到端验证。
+- 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT 示例（v4）](examples/v4/models/hy4_flash)；[v5 示例](examples/v5/models/hy4_flash) 从 v4 迁移，尚未在 v5 完成端到端验证。
 
 <details><summary>更多版本</summary>
 
@@ -399,7 +258,7 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 
 ## ✨ 如何使用
 
-下面的表格与命令模板涵盖训练、推理、部署和导出。将模型与数据集 ID 替换为受支持的资源，并在 `...` 处补充任务参数。完整脚本见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
+下面的表格与命令模板涵盖训练、推理、部署和导出。每条命令都以 `USE_SWIFT_V5=1` 开头，无需执行 `export`。将模型与数据集 ID 替换为受支持的资源，并在 `...` 处补充任务参数。完整脚本见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
 
 ### 训练
 
@@ -434,6 +293,7 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 使用 Ray 在 8 张 GPU 上预训练：
 ```shell
 # 8*A100
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift pt \
     --mode ray \
@@ -449,7 +309,9 @@ swift pt \
 
 使用 torchrun 做数据并行 SFT：
 ```shell
-NPROC_PER_NODE=8 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
+USE_SWIFT_V5=1 \
+NPROC_PER_NODE=8 \
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \
     --mode local \
     --parallel_spec dp8 \
@@ -463,6 +325,7 @@ swift sft \
 
 使用 Megatron 在 2 张 GPU 上做张量并行 SFT：
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode ray \
@@ -481,6 +344,7 @@ swift sft \
 GRPO，分离式 vLLM 采样（GPU 0 训练，GPU 1 采样）：
 ```shell
 # pip install vllm math-verify
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift rl \
     --rl_type grpo \
@@ -506,7 +370,9 @@ GPU 0 运行训练器，GPU 1 运行 vLLM 采样器（`--sampler_mode colocate` 
 
 偏好对齐：
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift rl \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift rl \
     --rl_type dpo \
     --model Qwen/Qwen3.5-4B \
     --dataset hjh0119/shareAI-Llama3-DPO-zh-en-emoji \
@@ -520,6 +386,7 @@ CUDA_VISIBLE_DEVICES=0 swift rl \
 连接已配置的 twinkle-server，并将 `--server_base_url` 替换为服务地址。客户端无需 GPU。
 
 ```shell
+USE_SWIFT_V5=1 \
 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
@@ -550,7 +417,9 @@ ModelScope 托管服务当前部署的基座模型如下：训练后端为 **Meg
 ### 推理
 ```shell
 # --eval_human true 进入交互式对话；批量推理时改用 --dataset
-CUDA_VISIBLE_DEVICES=0 swift infer \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift infer \
     --model Qwen/Qwen3.5-4B \
     --eval_human true \
     --sampler transformers \
@@ -559,14 +428,18 @@ CUDA_VISIBLE_DEVICES=0 swift infer \
 
 ### 部署
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift deploy \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift deploy \
     --model Qwen/Qwen3.5-4B \
     --sampler vllm
 ```
 
 ### 评测
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift eval \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift eval \
     --model Qwen/Qwen3.5-4B \
     --sampler sglang \
     --eval_dataset ARC_c
@@ -574,7 +447,9 @@ CUDA_VISIBLE_DEVICES=0 swift eval \
 
 ### 量化
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift export \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift export \
     --model Qwen/Qwen3.5-4B \
     --quant_method fp8 \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh \
@@ -583,6 +458,7 @@ CUDA_VISIBLE_DEVICES=0 swift export \
 
 ### 推送模型
 ```shell
+USE_SWIFT_V5=1 \
 swift export \
     --model <model-path> \
     --push_to_hub true \

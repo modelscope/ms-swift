@@ -206,7 +206,7 @@ At the resource level there are three `--resource_mode` levels:
 The task: the model reads files, writes code, and runs tests inside a microVM. `checks` runs `pytest` in the same microVM, and the pass ratio is the reward. First prepare the data `swe_tasks.jsonl` (format as in the `checks` example above), deploy AgentENV, and build a template (dependencies are preinstalled in the template, and no `pip install` runs at run time). Then:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0,1 swift rl \
+CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset ./swe_tasks.jsonl \
@@ -443,7 +443,7 @@ The tool-call format and a basic policy can first be learned by SFT on high-qual
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --torch_dtype bfloat16 \

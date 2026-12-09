@@ -5,9 +5,9 @@ scaffold (a genuine training / inference / export run you can shrink for a smoke
 
 ## The v5 command surface
 
-v5 is the **default** CLI: `swift <cmd>` routes to the dev CLI (`swift.dev.cli.*`) with no environment
-setup. Setting `USE_SWIFT_V5=0` opts back into the v4 CLI; the v4 examples live under `examples/v4/`.
-Scripts in this tree run as-is:
+v4 remains the **default** CLI. Set `USE_SWIFT_V5=1` to route `swift <cmd>` to the dev CLI
+(`swift.dev.cli.*`); `USE_SWIFT_V5=0` explicitly selects the v4 CLI. The v4 examples live under `examples/v4/`.
+Every shell script in this tree sets `USE_SWIFT_V5=1`, so scripts run as-is:
 
 ```shell
 bash examples/v5/train/lora/train.sh
@@ -113,8 +113,8 @@ signature-verified, not run). Start with [train/lora/train.py](train/lora/train.
 - **server**: the twinkle server-client multi-LoRA cookbook *(e2e-verified: two named adapters trained and
   sampled off one base)*. See [server/README.md](server/README.md).
 
-The v4 (legacy) examples live under `examples/v4/`, migrated from the `main` branch with
-`USE_SWIFT_V5=0` added to every script so they keep routing to the v4 CLI now that v5 is the default.
+The v4 (legacy) examples live under `examples/v4/`, migrated from the `main` branch. They keep the
+explicit `USE_SWIFT_V5=0` setting so their routing remains clear even though v4 is now the default.
 
 ### device (NPU / XPU)
 

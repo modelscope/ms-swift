@@ -1,4 +1,6 @@
 # v5 SFT launched through Ray on the transformers backend (mode=ray, 2 data-parallel workers).
+export USE_SWIFT_V5=1
+
 #
 # Unlike the torchrun path there is no torch.distributed.run: ray is the training default, and
 # initialize_twinkle builds a 'model' DeviceGroup that 2 Ray workers join while the driver process only

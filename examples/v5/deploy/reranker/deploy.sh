@@ -1,4 +1,6 @@
 # v5 deploy: serve a cross-encoder reranker behind the sampler's classify (pooling) forward.
+export USE_SWIFT_V5=1
+
 #
 # A reranker is a sequence-classification model with a single output logit: it scores a (query, passage)
 # pair, not a lone string. `swift deploy` builds the same twinkle-server as examples/v5/deploy/embedding (a

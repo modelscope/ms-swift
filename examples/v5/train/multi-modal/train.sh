@@ -1,4 +1,6 @@
 # v5 image-text multimodal SFT (Qwen3.5, multimodal) with LoRA on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # The template/model_type are resolved from the checkpoint, so no explicit --template is needed. Dataset:
 # `OK-VQA_train#2000` is a REAL hub VL corpus (the OK-VQA train split, registered in

@@ -1,4 +1,6 @@
 # v5 trainable_tokens tuner: train ONLY chosen embedding rows, freezing the rest of the model.
+export USE_SWIFT_V5=1
+
 #
 # `--tuner trainable_tokens` builds a peft TrainableTokens adapter that unfreezes just the embedding rows
 # listed in `--trainable_token_indices` (int token ids) and trains nothing else. It is the standard way to

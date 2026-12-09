@@ -1,4 +1,6 @@
 # v5 deploy: serve a reward model (scalar score for a whole conversation) via the classify pooling forward.
+export USE_SWIFT_V5=1
+
 #
 # REFERENCE-ONLY. A reward model is architecturally a `seq_cls` task with `num_labels=1` built on a *causal*
 # backbone: swift derives exactly that pairing (see swift/dev/config/process.py:687). Two consequences shape

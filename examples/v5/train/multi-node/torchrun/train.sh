@@ -1,6 +1,8 @@
 # v5 multi-node SFT under torchrun: run THIS SAME command on every node, only NODE_RANK differs.
 # Training defaults to mode='ray' (one driver on a Ray cluster, see multi-node/ray); this example
 # opts into torchrun with an explicit `--mode local`.
+export USE_SWIFT_V5=1
+
 #
 # Launch model. Unlike the legacy form (hand-writing `torchrun ... swift/cli/sft.py`), v5 drives the
 # launcher through environment variables: with --mode local, setting NNODES (or NPROC_PER_NODE) makes swift/cli/main.py

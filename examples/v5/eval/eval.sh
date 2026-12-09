@@ -1,4 +1,6 @@
 # v5 eval: score a model on an EvalScope Native benchmark.
+export USE_SWIFT_V5=1
+
 #
 # `swift eval` builds a twinkle sampler in THIS process and hands it to EvalScope's Native runner -- there
 # is no HTTP deployment and no remote service to point at. The model under test is the local sampler, so

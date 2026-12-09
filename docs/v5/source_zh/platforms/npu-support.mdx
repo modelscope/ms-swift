@@ -450,7 +450,7 @@ export WORK_DIR=output/npu-modelscope-qwen3-0_6b-lora
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model $MODEL_ID \
     --dataset $DATASET_ID#1000 \
     --split_dataset_ratio 0.01 \
@@ -478,7 +478,7 @@ swift sft \
 export CKPT_DIR=$(ls -dt $WORK_DIR/*/checkpoint-* | head -n 1)
 
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift merge \
+USE_SWIFT_V5=1 swift merge \
     --adapters $CKPT_DIR
 
 export MERGED_DIR=${CKPT_DIR}-merged
@@ -489,7 +489,7 @@ export MERGED_DIR=${CKPT_DIR}-merged
 ```shell
 # 直接加载 LoRA checkpoint
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --adapters $CKPT_DIR \
     --stream true \
     --temperature 0 \
@@ -497,7 +497,7 @@ swift infer \
 
 # 加载 Merge 后的完整权重
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model $MERGED_DIR \
     --stream true \
     --temperature 0 \
@@ -508,7 +508,7 @@ swift infer \
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model $MERGED_DIR \
     --host 0.0.0.0 \
     --port 8000 \
@@ -555,7 +555,7 @@ curl http://localhost:8000/v1/chat/completions \
 # 显存需求: 28 GB
 # 运行时长: 8小时
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -580,7 +580,7 @@ swift sft \
 # 运行时长: 2小时
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -601,7 +601,7 @@ ZeRO2:
 # 运行时长: 3.5小时
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -620,7 +620,7 @@ ZeRO3:
 # 运行时长: 8.5小时
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -639,7 +639,7 @@ swift sft \
 # 实验环境: 4 * 昇腾910B3
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh#2000 \
     --split_dataset_ratio 0.01 \
@@ -690,7 +690,7 @@ output/Qwen3.5-4B-NPU/vx-xxx/
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift merge \
+USE_SWIFT_V5=1 swift merge \
     --adapters output/Qwen3.5-4B-NPU/vx-xxx/checkpoint-xxx
 ```
 
@@ -701,7 +701,7 @@ swift merge \
 ```shell
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh#2000 \
     --tuner lora \
@@ -717,7 +717,7 @@ swift sft \
 原始模型:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --model Qwen/Qwen2-7B-Instruct \
     --stream true --max_new_tokens 2048
 ```
@@ -725,7 +725,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 LoRA 微调后:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --adapters xxx/checkpoint-xxx --load_data_args true \
     --stream true --max_new_tokens 2048
 ```
@@ -733,7 +733,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 全参数训练或 Merge LoRA 后的模型，可以通过 `--model` 指向对应的完整权重目录：
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --model xxx/checkpoint-xxx-merged \
     --stream true --max_new_tokens 2048
 ```
@@ -746,17 +746,17 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 原始模型:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model Qwen/Qwen2-7B-Instruct --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --model Qwen/Qwen2-7B-Instruct --max_new_tokens 2048
 ```
 
 LoRA 微调后:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
 
 # Merge LoRA 后部署完整权重
-ASCEND_RT_VISIBLE_DEVICES=0 swift merge --adapters xx/checkpoint-xxx
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift merge --adapters xx/checkpoint-xxx
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
 ```
 
 ### 使用vLLM-ascend进行部署
@@ -770,7 +770,7 @@ pip install vllm-ascend==0.23.0 \
 ```
 原始模型：
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --model Qwen/Qwen2.5-7B-Instruct \
     --sampler_type vllm \
     --max_new_tokens 2048
@@ -779,16 +779,16 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
 LoRA 微调后:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --adapters xxx/checkpoint-xxx \
     --sampler_type vllm \
     --max_new_tokens 2048
 
 # Merge LoRA 后部署完整权重
-ASCEND_RT_VISIBLE_DEVICES=0 swift merge \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift merge \
     --adapters xx/checkpoint-xxx
 
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --model xxx/checkpoint-xxx-merged \
     --sampler_type vllm \
     --max_new_tokens 2048

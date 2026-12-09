@@ -1,4 +1,6 @@
 # v5 embedding training (task_type=embedding) with the InfoNCE objective on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # `--task_type embedding` dispatches to run_embedding, which pools the last token into a sentence
 # vector; `--loss infonce` selects the contrastive InfoNCE objective (others: cosine_similarity,

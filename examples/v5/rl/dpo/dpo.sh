@@ -1,6 +1,8 @@
 # v5 Direct Preference Optimization (DPO) with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type dpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type dpo` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What DPO does: it turns a preference dataset into a policy update WITHOUT a reward model and WITHOUT

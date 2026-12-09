@@ -1,4 +1,6 @@
 # v5 models / qwen3_omni: multimodal inference with Qwen3-Omni (Qwen/Qwen3-Omni-30B-A3B-Instruct).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_omni_moe` (resolved from --model; template `qwen3_omni`). `--sampler vllm` serves
 # the thinker through vLLM (Qwen3OmniMoeForConditionalGeneration is in vLLM's supported archs; text

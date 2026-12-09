@@ -1,4 +1,6 @@
 # v5 deploy: serve a swift-trained LoRA checkpoint as an OpenAI endpoint.
+export USE_SWIFT_V5=1
+
 #
 # `swift deploy` reads the checkpoint's `args.json`, so `--adapters <path>` alone is enough: the base model,
 # template and dtype are restored from the checkpoint and need not be repeated here.

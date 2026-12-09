@@ -1,4 +1,6 @@
 # v5 FlashAttention-3 (--attn_impl flash_attention_3).  *** REFERENCE-ONLY -- see the hardware note below. ***
+export USE_SWIFT_V5=1
+
 #
 # FA3 is the Hopper-generation rewrite of flash-attention: it exploits the H100/H800 tensor-memory + warp
 # specialisation (and FP8 attention) for a large throughput jump over FA2 on long sequences. In v5 the attention

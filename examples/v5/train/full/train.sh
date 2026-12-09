@@ -1,6 +1,8 @@
 # v5 text SFT (causal_lm), FULL-PARAMETER, on a single GPU.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift sft` to the v5 dev CLI (swift.dev.cli.sft). `--tuner full` maps to a None
+# With USE_SWIFT_V5=1, the CLI routes `swift sft` to the v5 dev CLI (swift.dev.cli.sft). `--tuner full` maps to a None
 # TunerConfig -- no adapter is built and every weight trains (swift/dev/cli/parser.py:select_tuner). This
 # is the only difference from examples/v5/train/lora/train.sh: drop the LoRA knobs, train the whole model.
 # Full-parameter needs a SMALLER learning rate than LoRA (1e-5 here vs 1e-4 for the adapter), otherwise the

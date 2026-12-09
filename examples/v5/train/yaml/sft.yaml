@@ -10,7 +10,7 @@
 #
 # An optional top-level `ENV:` mapping is popped and written into os.environ (existing vars win). NOTE the one
 # thing it CANNOT do: change the CLI version. resolve_route() decides v4-vs-v5 BEFORE parse_yaml_args runs,
-# so putting the version switch under ENV here is too late -- v5 is the default; train.sh sets
+# so putting the version switch under ENV here is too late -- train.sh sets USE_SWIFT_V5=1 before launch.
 # CUDA_VISIBLE_DEVICES in the shell, and this file stays pure config.
 model: Qwen/Qwen3.5-4B
 attn_impl: flash_attention_2

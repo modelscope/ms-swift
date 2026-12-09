@@ -1,4 +1,6 @@
 # v5 sequence-classification SFT (task_type=seq_cls) on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # `--task_type seq_cls` dispatches swift.dev.cli.sft to run_seq_cls, which builds a num_labels-wide
 # classification head on the causal LM. `--problem_type single_label_classification` selects the

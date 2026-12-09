@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Privileged full-parameter self-teacher: a frozen policy copy scores teacher_prompt views; no reward is required.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \

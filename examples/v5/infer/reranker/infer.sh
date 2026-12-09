@@ -1,6 +1,8 @@
 # v5 RERANKER inference: score query/passage relevance with a cross-encoder.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. A reranker is a cross-encoder
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. A reranker is a cross-encoder
 # (AutoModelForSequenceClassification, num_labels=1): it reads a (query, passage) PAIR and emits one
 # relevance score, not text. `--task_type reranker` selects that head (bge_reranker pins it, so the flag
 # is optional here but kept explicit); `--sampler transformers` forwards each pair through HF

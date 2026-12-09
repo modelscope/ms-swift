@@ -60,13 +60,14 @@ We welcome AI-assisted contributions — AI tools can help you write better code
 ### Development Environment
 Develop against the repository checkout rather than the released package: from the repo root run `pip install -e .`, then install the test dependencies with `pip install -r requirements/tests.txt`. All dependency bounds are declared in `pyproject.toml`; to develop against a local twinkle checkout, additionally run `pip install -e <twinkle-root> -e <twinkle-root>/twinkle_cs/client -e <twinkle-root>/twinkle_cs/server`.
 
-v5 is the default CLI (set `USE_SWIFT_V5=0` to opt back into v4): v5 code lives in `swift/dev` and delegates training and inference to twinkle-kit, with tests under `tests/v5`; the rest of `swift/` and `tests/` is v4. When porting a feature to v5, keep the v5 and v4 CLI arguments in sync.
+v4 is the default CLI (set `USE_SWIFT_V5=1` to opt into v5): v5 code lives in `swift/dev` and delegates training and inference to twinkle-kit, with tests under `tests/v5`; the rest of `swift/` and `tests/` is v4. When porting a feature to v5, keep the v5 and v4 CLI arguments in sync.
 
 ### Code Standards and Development Approach
 SWIFT has conventional variable naming conventions and development approaches. Please follow these approaches as much as possible during development.
 1. Variable names are separated by underscores, and class names are named with the first letter of each word capitalized.
 2. All Python indentation uses four spaces instead of a tab.
 3. Choose well-known open-source libraries, avoid using closed-source libraries or unstable open-source libraries, and avoid repeating the existing code.
+4. News entries must link to the example side that was actually validated and label it as v4 or v5. If the other side is reference-only, say so explicitly.
 
 After the PR is submitted, SWIFT will perform two types of tests:
 - Code Lint Test: A static code compliance check test using [ruff](https://docs.astral.sh/ruff/). Please make sure that you have performed code lint locally in advance.

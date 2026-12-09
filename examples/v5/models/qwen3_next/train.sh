@@ -1,4 +1,6 @@
 # v5 models / qwen3_next: MoE LoRA SFT of Qwen3-Next-80B-A3B on the Megatron backend.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_next` (swift/dev/model/loader/qwen.py:762; Qwen3NextForCausalLM, template
 # `qwen3_nothinking`, is_moe). Siblings: `qwen3_next_thinking` (Qwen3-Next-80B-A3B-Thinking, template

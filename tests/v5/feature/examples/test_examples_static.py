@@ -61,6 +61,15 @@ def _swift_invocations(text):
     return out
 
 
+def test_v5_shell_examples_opt_in_explicitly():
+    """Every v5 shell scaffold must select the v5 CLI now that v4 is the default."""
+    invalid = [
+        path for path in sorted((EXAMPLES / 'v5').rglob('*.sh'))
+        if path.read_text(encoding='utf-8', errors='replace').count('export USE_SWIFT_V5=1') != 1
+    ]
+    assert not invalid, [str(path.relative_to(EXAMPLES)) for path in invalid]
+
+
 def test_v5_examples_only_call_routed_subcommands():
     """A USE_SWIFT_V5=1 script must call only subcommands with a dev route -- anything else dies
     at resolve_route before the first training step."""
@@ -119,7 +128,8 @@ def test_v5_examples_declare_their_routing_in_the_header():
         if 'USE_SWIFT_V5=1' not in text:
             continue
         header = '\n'.join(line for line in text.splitlines()[:30] if _is_comment(line))
-        if not re.search(r'USE_SWIFT_V5|swift\.dev|dev CLI|v5', header):
+        header_text = '\n'.join(text.splitlines()[:30])
+        if not re.search(r'USE_SWIFT_V5|swift\.dev|dev CLI|v5', header) and 'export USE_SWIFT_V5=1' not in header_text:
             silent.append(str(sh.relative_to(EXAMPLES)))
     assert not silent, f'v5-flagged scripts whose header never mentions the routing: {silent}'
 

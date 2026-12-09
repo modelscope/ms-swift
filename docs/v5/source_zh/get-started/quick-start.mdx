@@ -49,6 +49,8 @@ pip install 'ms-swift>=5.0.0'
 
 完整环境要求见 [安装](./installation.mdx)，容器启动见 [Docker](./docker.mdx)，模型选择和数据来源见 [模型与数据集](./models-and-datasets.mdx)。
 
+本页命令使用 v5 CLI，运行前请设置 `USE_SWIFT_V5=1`；未设置时 CLI 保持 v4 路由以兼容现有用户。
+
 ms-swift 支持的训练算法包括：
 
 | 训练模式 | 命令 | 论文 | 示例 |
@@ -80,7 +82,7 @@ SFT 例子：
 ```bash
 # A simple sft example
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset 'swift/self-cognition#600' \
     --model_name swift-robot \
@@ -98,7 +100,7 @@ GRPO 例子：
 # A simple grpo example
 # pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
@@ -119,6 +121,12 @@ swift rl \
 ```
 
 ### 代码式 GKD：组装组件并编写 on-policy 训练循环
+
+直接 import `swift.dev` 始终使用 v5，无需设置 `USE_SWIFT_V5` 环境变量。展开查看完整示例：
+
+<details>
+<summary>完整 GKD Python 示例</summary>
+
 ```python
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -126,6 +134,7 @@ from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
+    GenerationConfig,
     LoggingConfig,
     ModelConfig,
     RewardConfig,
@@ -183,6 +192,7 @@ def build_configs() -> RecipeConfigs:
             max_completion_length=1024,
         ),
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+        generation=GenerationConfig(temperature=1.0),
         reward=RewardConfig(),
     )
 
@@ -269,6 +279,7 @@ def main() -> None:
             dataset_config=configs.dataset,
             task_type=configs.model.task_type,
             rl_config=configs.rl,
+            generation_config=configs.generation,
         ),
     )
     checkpointer.snapshot_initial_adapter()
@@ -319,6 +330,8 @@ def main() -> None:
 if __name__ == '__main__':
     main()
 ```
+
+</details>
 
 ### 部署训练服务
 
@@ -399,6 +412,9 @@ pip install twinkle-client ms-swift
 
 将以下代码保存为 `client_grpo.py`。数据集，模板和奖励都来自 ms-swift：`prompt_rows_from_dataset` 读取 GSM8K 的 `grpo` 视图（答案保留在 `solution` 列）并把它打包进 `user_data`，`configure_remote_processor` 把 ms-swift 的 `TemplateSpec` 发给模型服务，`set_template` 把同一份 spec 钉到 sampler，训练和采样编码一致，`MathAccuracy` 按 `solution` 打分。每一轮先把当前权重发布给 sampler，再采样，打分，按组归一化得到 advantage，最后更新：
 
+<details>
+<summary>完整远程客户端示例</summary>
+
 ```python
 import os
 from peft import LoraConfig
@@ -475,6 +491,8 @@ with init_twinkle_client(
     finally:
         model.close()
 ```
+
+</details>
 
 运行：
 

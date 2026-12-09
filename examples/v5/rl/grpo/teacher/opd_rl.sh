@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # GRPO OPD-RL: the teacher-student logp gap is injected into the advantage.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \

@@ -1,4 +1,6 @@
 # v5 models / qwen3_next: inference for Qwen3-Next-80B-A3B (qwen3_next model_type).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_next` (resolved from --model). `--sampler vllm` serves the 80B-A3B sparse MoE with
 # tensor + expert parallelism across the local GPUs; --vllm_enable_expert_parallel shards the experts.

@@ -1,4 +1,6 @@
 # v5 models / qwen3_omni: multimodal LoRA SFT of Qwen3-Omni (Qwen/Qwen3-Omni-30B-A3B-Instruct).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_omni_moe` (swift/dev/model/loader/qwen.py, Qwen3OmniMoeLoader; template
 # `qwen3_omni`). swift resolves it from --model, so no explicit --model_type/--template is needed.

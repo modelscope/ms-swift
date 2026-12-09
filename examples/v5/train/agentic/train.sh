@@ -1,4 +1,6 @@
 # v5 agentic SFT: fine-tune tool use on an agent dataset, weighted by --loss_scale.
+export USE_SWIFT_V5=1
+
 #
 # There is NO --agent_template flag in v5 (it was removed). The agent surface is expressed two ways:
 #   - the chat TEMPLATE renders the conversation into the model's own format; it comes from the model's

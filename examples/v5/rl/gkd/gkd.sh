@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Full-vocab GKD: the model teacher is mandatory when gkd_logits_topk is unset.
 # Student sampler colocates with training; the frozen teacher uses two additional GPUs.
 set -euo pipefail

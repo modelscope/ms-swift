@@ -1,4 +1,6 @@
 # v5 multi-node SFT through Ray: ONE driver command over a pre-started, cluster-wide Ray pool.
+export USE_SWIFT_V5=1
+
 #
 # Why Ray differs from the torchrun path. There is no per-node command and no NNODES / NODE_RANK /
 # MASTER_ADDR: you first bring up a Ray cluster spanning the nodes, then run a single `swift sft

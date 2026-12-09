@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # inkling2_mini LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node).
 # Reference-only. Requires an mcore-bridge build registering inkling2_loop (the current bridge main lacks
 # it; same prerequisite as examples/v4/models/inkling2_mini/megatron_sft.sh). Experts need EP>=2 (12288

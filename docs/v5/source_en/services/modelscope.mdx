@@ -156,7 +156,7 @@ For the compatibility scope of the Tinker syntax see [Tinker training service](.
 
 ```bash
 export MODELSCOPE_TOKEN=<platform access token>
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --mode remote \
     --server_base_url https://www.modelscope.cn/twinkle \
     --server_api_key $MODELSCOPE_TOKEN \

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # Teacher-only GRPO: no ORM/PRM reward channel; the sampler teacher supplies the learning signal.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \

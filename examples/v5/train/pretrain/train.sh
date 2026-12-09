@@ -1,6 +1,8 @@
 # v5 continued PRETRAINING (causal_lm on raw text), full-parameter, on a single GPU.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift pt` to the v5 dev CLI (swift.dev.cli.pt). PT is SFT with the non-chat loss
+# With USE_SWIFT_V5=1, the CLI routes `swift pt` to the v5 dev CLI (swift.dev.cli.pt). PT is SFT with the non-chat loss
 # contract enforced: pt_main pins task_type='causal_lm', use_chat_template=false and loss_scale='all', so
 # EVERY token of each document is a training target and no chat markup is added (it rejects any other value).
 # The dataset is therefore plain raw text, one document per row.

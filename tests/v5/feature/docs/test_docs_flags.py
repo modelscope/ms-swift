@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import dataclasses
 import re
+import shlex
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -26,6 +27,75 @@ def _offenders_in_line(line: str):
 def _pages():  # skip migration.mdx: it lists the old names next to their replacements by design
     pages = [p for p in (ROOT / 'docs' / 'v5').rglob('*.mdx') if p.name != 'migration.mdx']
     return pages + sorted((ROOT / 'skills' / 'swift-usage').glob('*.md'))
+
+
+def _v5_routing_violations(
+    text: str, allow_v4_sample: bool = False, allow_v4_details: bool = False, require_v5_first: bool = False
+):
+    """Shell commands that do not carry exactly one explicit v5 opt-in."""
+    if allow_v4_details:
+        text = re.sub(r'<details>\s*<summary>[^<]*4\.x[^<]*</summary>.*?</details>', '', text, flags=re.S)
+    violations = []
+    for match in re.finditer(r'^```([\w-]*)[^\n]*\n(.*?)^```$', text, re.M | re.S):
+        lang, body = match.group(1).lower(), match.group(2)
+        if lang not in ('', 'shell', 'bash', 'sh', 'console'):
+            continue
+        pending = ''
+        for raw in body.splitlines():
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            pending += line[:-1] + ' ' if line.endswith('\\') else line
+            if line.endswith('\\'):
+                continue
+            logical, pending = pending, ''
+            try:
+                tokens = shlex.split(logical)
+            except ValueError:
+                continue
+            for index, token in enumerate(tokens):
+                if token != 'swift' or index + 1 >= len(tokens):
+                    continue
+                if allow_v4_sample and tokens[index + 1] == 'sample':
+                    continue
+                prefixes = tokens[:index]
+                if (prefixes.count('USE_SWIFT_V5=1') != 1 or 'USE_SWIFT_V5=0' in prefixes
+                        or (require_v5_first and prefixes[0] != 'USE_SWIFT_V5=1')):
+                    violations.append(logical)
+    return violations
+
+
+def test_v5_docs_prefix_every_swift_command_with_opt_in():
+    """Copying a v5 documentation command must not silently select the v4 CLI."""
+    pages = [ROOT / 'README.md', ROOT / 'README_CN.md'] + sorted((ROOT / 'docs' / 'v5').rglob('*.mdx'))
+    offenders = []
+    for page in pages:
+        for command in _v5_routing_violations(
+                page.read_text(encoding='utf-8'),
+                allow_v4_sample=page.name == 'migration.mdx',
+                allow_v4_details=page.name in {'README.md', 'README_CN.md'},
+                require_v5_first=page.name in {'README.md', 'README_CN.md'}):
+            offenders.append(f'{page.relative_to(ROOT)}: {command}')
+    assert not offenders, offenders
+
+
+def test_v5_doc_routing_guard_reverse_cases():
+    good = '```bash\nUSE_SWIFT_V5=1 swift sft --model x\n```'
+    missing = '```bash\nswift sft --model x\n```'
+    duplicate = '```bash\nUSE_SWIFT_V5=1 USE_SWIFT_V5=1 swift sft --model x\n```'
+    assert _v5_routing_violations(good) == []
+    assert _v5_routing_violations(missing)
+    assert _v5_routing_violations(duplicate)
+    assert _v5_routing_violations(missing.replace('sft', 'sample'), allow_v4_sample=True) == []
+    v4_details = '<details><summary>Still on 4.x?</summary>\n```bash\nswift sft --model x\n```\n</details>'
+    assert _v5_routing_violations(v4_details, allow_v4_details=True) == []
+    assert _v5_routing_violations(v4_details)
+    assert _v5_routing_violations(v4_details + '\n```bash\nswift sft --model y\n```', allow_v4_details=True)
+    first = '```bash\nUSE_SWIFT_V5=1 \\\nCUDA_VISIBLE_DEVICES=0 \\\nswift sft --model x\n```'
+    wrong_order = '```bash\nCUDA_VISIBLE_DEVICES=0 \\\nUSE_SWIFT_V5=1 \\\nswift sft --model x\n```'
+    assert _v5_routing_violations(first, require_v5_first=True) == []
+    assert _v5_routing_violations(wrong_order, require_v5_first=True)
+    assert _v5_routing_violations('export USE_SWIFT_V5=1\n```bash\nswift sft --model x\n```')
 
 
 def test_v5_docs_do_not_teach_retired_flags():

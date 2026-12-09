@@ -1,4 +1,6 @@
 # v5 deploy: serve a generation model on the SGLang engine behind the OpenAI /chat/completions route.
+export USE_SWIFT_V5=1
+
 #
 # REFERENCE-ONLY: this machine has no SGLang kernel installed (`import sglang` -> ModuleNotFoundError), so
 # this script is flag-validated against the v5 CLI but NOT smoke-run here. Install SGLang first

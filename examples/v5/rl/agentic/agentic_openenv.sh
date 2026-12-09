@@ -1,6 +1,8 @@
 # v5 AGENTIC GRPO with a CUSTOM OpenEnv environment: the same run as agentic.sh, but the sandbox is
 # the bundled `coding_env` package instead of the built-in LocalEnv. Read agentic.sh first -- the GRPO
 # objective, tools, length budgets and placement are identical; only the environment backend changes.
+export USE_SWIFT_V5=1
+
 #
 # What coding_env is: a minimal OpenEnv-spec environment package living right next to this script
 # (coding_env/__init__.py exports the Action class, coding_env/server/terminal_environment.py carries

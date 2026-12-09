@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # qwen4_moe LoRA GRPO: Ray + vLLM colocate on 8 GPUs. Reference-only, two unverified prerequisites:
 # (1) the installed vLLM must register the Qwen4Moe architecture (rollout decodes inside vLLM);
 # (2) weight sync of the host-offloaded PLE n-gram table -- it is frozen and excluded from the

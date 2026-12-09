@@ -1,4 +1,6 @@
 # v5 Megatron-backend MoE SFT: expert parallelism (ep4) on 4 GPUs, Qwen3-30B-A3B (128 experts, top-8, 3B active).
+export USE_SWIFT_V5=1
+
 #
 # Same launcher as the dense tp_pp example -- `swift sft --backend megatron`, NPROC_PER_NODE relaunches under
 # torch.distributed.run -- the only thing that changes is the parallel axis. tp_pp splits every weight matrix

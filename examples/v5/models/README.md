@@ -2,7 +2,7 @@
 
 Per-family `train.sh` + `infer.sh` scaffolds for the SWIFT **v5** command surface. Each family's
 `model_type` is resolved by swift from `--model` (no explicit `--model_type`/`--template` needed) and was
-verified against the loader registry in `swift/dev/model/loader/`. v5 is the default CLI.
+verified against the loader registry in `swift/dev/model/loader/`. Set `USE_SWIFT_V5=1` to use the v5 CLI.
 
 The six v5 target families:
 

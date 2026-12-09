@@ -1,4 +1,6 @@
 # v5 export: FP8 load-time quantization.
+export USE_SWIFT_V5=1
+
 #
 # Like bnb, fp8 is a LOAD-TIME scheme (compressed_tensors fits the scales as transformers materializes
 # the weights), so dev loads the model with the fp8 quantization_config and saves a full, directly

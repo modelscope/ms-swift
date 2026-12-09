@@ -1,4 +1,6 @@
 # v5 export (megatron backend): convert weights between HF safetensors and Megatron-core (mcore) torch_dist.
+export USE_SWIFT_V5=1
+
 #
 # This is `swift export --backend megatron`: v5 has no separate `megatron export` command, the backend is
 # a single flag that pins DistributedConfig.backend='megatron' and reuses the same export pipeline.

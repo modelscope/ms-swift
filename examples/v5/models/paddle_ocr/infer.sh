@@ -1,4 +1,6 @@
 # v5 models / paddle_ocr: OCR inference with PaddleOCR-VL (PaddlePaddle/PaddleOCR-VL-1.6).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `paddleocr_vl` (resolved from --model; template `paddle_ocr_1_5`). `--sampler vllm`
 # serves generation through vLLM (PaddleOCRVLForConditionalGeneration is in vLLM's supported archs);

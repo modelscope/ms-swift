@@ -1,6 +1,8 @@
 # v5 Group-Relative Policy Optimization (GRPO) with LoRA, on 2 GPUs through Ray + vLLM.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
 # swift.dev.recipe.grpo.run_grpo.
 #
 # What GRPO does: it is a policy-gradient method with NO critic/value model. Each step: sample

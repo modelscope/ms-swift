@@ -1,4 +1,6 @@
 # v5 early stopping (--early_stop_interval N): stop as soon as the eval metric stalls, instead of running all epochs.
+export USE_SWIFT_V5=1
+
 #
 # SFT on a small set keeps improving for a while, then the eval loss flattens (or turns up = overfitting). Early
 # stopping watches the eval metric every evaluation and halts training once it has failed to improve for

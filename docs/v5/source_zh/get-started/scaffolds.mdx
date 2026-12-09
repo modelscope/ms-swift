@@ -3,7 +3,7 @@ title: 功能脚手架
 description: 选择命令、模型与数据集，拼接出可以直接运行的 swift 命令。
 ---
 
-每条 `swift` 命令对应一类功能。先选功能，再按模型支持的任务类型选择模型，最后选择数据集，即得到一条可以直接运行的命令。命令中的 `<model>` 与 `<dataset>` 是待填项，合并命令的 `<adapter_dir>` 为训练输出目录，其余参数取自对应的示例脚本。
+每条 `swift` 命令对应一类功能。先选功能，再按模型支持的任务类型选择模型，最后选择数据集，即得到一条可以直接运行的命令。命令中的 `<model>` 与 `<dataset>` 是待填项，合并命令的 `<adapter_dir>` 为训练输出目录，其余参数取自对应的示例脚本。以下命令使用 v5 CLI，运行前请设置 `USE_SWIFT_V5=1`。
 
 模型的任务类型见 [模型与数据集](./models-and-datasets.mdx) 中模型表的 Task Type 列，它决定该模型可以用于哪些命令：
 
@@ -60,7 +60,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift pt \
+USE_SWIFT_V5=1 swift pt \
     --model <model> \
     --dataset '<dataset>' \
     --tuner full \
@@ -198,7 +198,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type causal_lm \
@@ -341,7 +341,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type seq_cls \
@@ -483,7 +483,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type embedding \
@@ -623,7 +623,7 @@ if __name__ == '__main__':
 ```bash
 # 打分头是新初始化的，故全参训练（与 examples/v5/train/reranker/train.sh 一致）。
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type reranker \
@@ -765,7 +765,7 @@ if __name__ == '__main__':
 # 例如注册数据集 `scidocs-reranking`——纯 messages 的 SFT 数据集（如 swift/self-cognition）
 # 会编码出零个候选，无法训练 reranker。
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type generative_reranker \
@@ -904,7 +904,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model <model> \
     --dataset '<dataset>' \
     --task_type decision \
@@ -1045,7 +1045,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type dpo \
     --model <model> \
     --dataset '<dataset>' \
@@ -1190,7 +1190,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type orpo \
     --model <model> \
     --dataset '<dataset>' \
@@ -1335,7 +1335,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type simpo \
     --model <model> \
     --dataset '<dataset>' \
@@ -1480,7 +1480,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type kto \
     --model <model> \
     --dataset '<dataset>' \
@@ -1625,7 +1625,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type cpo \
     --model <model> \
     --dataset '<dataset>' \
@@ -1770,7 +1770,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type rm \
     --model <model> \
     --dataset '<dataset>' \
@@ -1915,7 +1915,7 @@ if __name__ == '__main__':
 ```bash
 # pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type ppo \
     --model <model> \
     --dataset '<dataset>' \
@@ -2153,7 +2153,7 @@ if __name__ == '__main__':
 ```bash
 # pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model <model> \
     --dataset '<dataset>' \
@@ -2395,7 +2395,7 @@ if __name__ == '__main__':
 ```bash
 # pip install vllm math-verify
 CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type rft \
     --model <model> \
     --dataset '<dataset>' \
@@ -2576,7 +2576,7 @@ if __name__ == '__main__':
 # pip install vllm
 # Model teacher needs two additional cards for the two-rank training group.
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
-swift rl \
+USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <model> \
     --teacher_model Qwen/Qwen3.5-9B \
@@ -2605,6 +2605,7 @@ from swift.dev.config import (
     CheckpointConfig,
     DatasetConfig,
     DistributedConfig,
+    GenerationConfig,
     LoggingConfig,
     ModelConfig,
     RewardConfig,
@@ -2737,6 +2738,7 @@ def main() -> None:
             dataset_config=configs.dataset,
             task_type=configs.model.task_type,
             rl_config=configs.rl,
+            generation_config=configs.generation,
         ),
     )
     checkpointer.snapshot_initial_adapter()
@@ -2793,7 +2795,7 @@ if __name__ == '__main__':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model <model> \
     --sampler transformers \
     --dataset '<dataset>' \
@@ -2825,7 +2827,7 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model <model> \
     --task_type seq_cls \
     --num_labels 1 \
@@ -2858,7 +2860,7 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model <model> \
     --task_type embedding \
     --sampler transformers \
@@ -2890,7 +2892,7 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model <model> \
     --task_type reranker \
     --sampler transformers \
@@ -2921,7 +2923,7 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
 #### swift merge
 
 ```bash
-swift merge \
+USE_SWIFT_V5=1 swift merge \
     --adapters <adapter_dir> \
     --replace_if_exists false
 ```
@@ -2943,7 +2945,7 @@ run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model <model> \
     --sampler vllm \
     --host 0.0.0.0 \
@@ -2970,7 +2972,7 @@ run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_c
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model <model> \
     --task_type seq_cls \
     --num_labels 1 \
@@ -3001,7 +3003,7 @@ run_deploy(model_config, template_config, backend='vllm', engine_args={'runner':
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model <model> \
     --task_type embedding \
     --sampler vllm \
@@ -3030,7 +3032,7 @@ run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_c
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model <model> \
     --task_type reranker \
     --sampler vllm \
@@ -3059,7 +3061,7 @@ run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_c
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift export \
+USE_SWIFT_V5=1 swift export \
     --model <model> \
     --dataset '<dataset>' \
     --quant_method gptq \
@@ -3090,7 +3092,7 @@ run_quantize(model_config, template_config, quantize_config, dataset_config, out
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 \
-swift eval \
+USE_SWIFT_V5=1 swift eval \
     --model <model> \
     --sampler vllm \
     --eval_dataset gsm8k \

@@ -451,7 +451,7 @@ Train and save a LoRA checkpoint:
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model $MODEL_ID \
     --dataset $DATASET_ID#1000 \
     --split_dataset_ratio 0.01 \
@@ -479,7 +479,7 @@ After training, the checkpoint is saved under `$WORK_DIR/*/checkpoint-*`. The fo
 export CKPT_DIR=$(ls -dt $WORK_DIR/*/checkpoint-* | head -n 1)
 
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift merge \
+USE_SWIFT_V5=1 swift merge \
     --adapters $CKPT_DIR
 
 export MERGED_DIR=${CKPT_DIR}-merged
@@ -490,7 +490,7 @@ Inference verification can load the LoRA checkpoint directly or the merged compl
 ```shell
 # load the LoRA checkpoint directly
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --adapters $CKPT_DIR \
     --stream true \
     --temperature 0 \
@@ -498,7 +498,7 @@ swift infer \
 
 # load the merged complete weights
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift infer \
+USE_SWIFT_V5=1 swift infer \
     --model $MERGED_DIR \
     --stream true \
     --temperature 0 \
@@ -509,7 +509,7 @@ To start an OpenAI-compatible deployment service, the merged complete weights ca
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift deploy \
+USE_SWIFT_V5=1 swift deploy \
     --model $MERGED_DIR \
     --host 0.0.0.0 \
     --port 8000 \
@@ -556,7 +556,7 @@ Start single-card fine-tuning with the following command:
 # memory requirement: 28 GB
 # run time: 8 hours
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -581,7 +581,7 @@ We use 4 of the cards for ddp training
 # run time: 2 hours
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -602,7 +602,7 @@ ZeRO2:
 # run time: 3.5 hours
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -621,7 +621,7 @@ ZeRO3:
 # run time: 8.5 hours
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen2-7B-Instruct \
     --dataset AI-ModelScope/blossom-math-v2 \
     --split_dataset_ratio 0.01 \
@@ -640,7 +640,7 @@ The following is an NPU LoRA example with a more recent model. The example uses 
 # experiment environment: 4 * Ascend 910B3
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh#2000 \
     --split_dataset_ratio 0.01 \
@@ -691,7 +691,7 @@ If you only run inference or continue LoRA training, the checkpoint directory ca
 
 ```shell
 ASCEND_RT_VISIBLE_DEVICES=0 \
-swift merge \
+USE_SWIFT_V5=1 swift merge \
     --adapters output/Qwen3.5-4B-NPU/vx-xxx/checkpoint-xxx
 ```
 
@@ -702,7 +702,7 @@ If training is interrupted and needs to resume from a checkpoint, keep the origi
 ```shell
 NPROC_PER_NODE=4 \
 ASCEND_RT_VISIBLE_DEVICES=0,1,2,3 \
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh#2000 \
     --tuner lora \
@@ -718,7 +718,7 @@ swift sft \
 Original model:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --model Qwen/Qwen2-7B-Instruct \
     --stream true --max_new_tokens 2048
 ```
@@ -726,7 +726,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 After LoRA fine-tuning:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --adapters xxx/checkpoint-xxx --load_data_args true \
     --stream true --max_new_tokens 2048
 ```
@@ -734,7 +734,7 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 For a model after full-parameter training or Merge LoRA, point `--model` to the corresponding complete weights directory:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift infer \
     --model xxx/checkpoint-xxx-merged \
     --stream true --max_new_tokens 2048
 ```
@@ -747,17 +747,17 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift infer \
 Original model:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model Qwen/Qwen2-7B-Instruct --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --model Qwen/Qwen2-7B-Instruct --max_new_tokens 2048
 ```
 
 After LoRA fine-tuning:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --adapters xxx/checkpoint-xxx --max_new_tokens 2048
 
 # deploy the complete weights after Merge LoRA
-ASCEND_RT_VISIBLE_DEVICES=0 swift merge --adapters xx/checkpoint-xxx
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift merge --adapters xx/checkpoint-xxx
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy --model xxx/checkpoint-xxx-merged --max_new_tokens 2048
 ```
 
 ### Deploy with vLLM-ascend
@@ -771,7 +771,7 @@ pip install vllm-ascend==0.23.0 \
 ```
 Original model:
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --model Qwen/Qwen2.5-7B-Instruct \
     --sampler_type vllm \
     --max_new_tokens 2048
@@ -780,16 +780,16 @@ ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
 After LoRA fine-tuning:
 
 ```shell
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --adapters xxx/checkpoint-xxx \
     --sampler_type vllm \
     --max_new_tokens 2048
 
 # deploy the complete weights after Merge LoRA
-ASCEND_RT_VISIBLE_DEVICES=0 swift merge \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift merge \
     --adapters xx/checkpoint-xxx
 
-ASCEND_RT_VISIBLE_DEVICES=0 swift deploy \
+ASCEND_RT_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift deploy \
     --model xxx/checkpoint-xxx-merged \
     --sampler_type vllm \
     --max_new_tokens 2048

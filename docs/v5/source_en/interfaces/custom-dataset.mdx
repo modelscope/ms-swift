@@ -21,7 +21,7 @@ Save the following two lines as `train.jsonl`. Each line of a JSONL file is an i
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
@@ -442,7 +442,7 @@ Built-in datasets and most examples still use this form. base64 also uses data U
 Column name mapping is specified explicitly with `--columns`; the direction is always "original column name → standard column name":
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset ./data.jsonl \
     --columns '{"question_text":"query","answer_text":"response"}' \
@@ -473,7 +473,7 @@ Save `data.jsonl` and `dataset_info.json` in the same directory:
 ```
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --custom_dataset_info ./dataset_info.json \
     --dataset my_qa \
@@ -528,7 +528,7 @@ class MyQALoader(DatasetLoader):
 Change `dataset_paths` to the actual file, then run:
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --external_plugins ./custom_data.py \
     --dataset my_custom_qa \

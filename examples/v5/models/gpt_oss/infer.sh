@@ -1,4 +1,6 @@
 # v5 models / gpt_oss: inference for OpenAI gpt-oss-20b (gpt_oss model_type).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `gpt_oss` (resolved from --model). `--sampler vllm` serves the 20B MoE through vLLM; use
 # `--sampler transformers` for the HF engine. Interactive REPL by default (no --dataset); add --dataset +

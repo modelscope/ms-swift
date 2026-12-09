@@ -1,4 +1,6 @@
 # v5 models / gpt_oss: MoE LoRA SFT of OpenAI gpt-oss-20b.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `gpt_oss` (swift/dev/model/loader/llm.py:394; GptOssForCausalLM, template `gpt_oss`,
 # is_moe; requires transformers>=4.55; the loader's ignore_patterns skips the non-HF metal/ and original/
