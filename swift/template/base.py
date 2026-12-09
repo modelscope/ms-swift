@@ -4,6 +4,7 @@ import copy
 import hashlib
 import inspect
 import itertools
+import json
 import math
 import numpy as np
 import os
@@ -1714,7 +1715,26 @@ class Template(ProcessorMixin):
 
     @staticmethod
     def _count_content_tag(content: Any, tag: str) -> int:
-        return content.count(tag) if isinstance(content, str) else 0
+        if isinstance(content, str):
+            return content.count(tag)
+        if isinstance(content, list):
+            tag_types = {
+                '<image>': {'image', 'image_url'},
+                '<video>': {'video', 'video_url'},
+                '<audio>': {'audio', 'audio_url'},
+            }.get(tag, set())
+            total = 0
+            for part in content:
+                if isinstance(part, str):
+                    total += part.count(tag)
+                elif isinstance(part, dict):
+                    ptype = part.get('type')
+                    if ptype in tag_types:
+                        total += 1
+                    elif ptype in (None, 'text') and isinstance(part.get('text'), str):
+                        total += part['text'].count(tag)
+            return total
+        return 0
 
     @classmethod
     def _slice_inputs_for_message_prefix(
@@ -1799,9 +1819,11 @@ class Template(ProcessorMixin):
         self,
         orig_messages: List[Dict[str, Any]],
         system: Optional[str],
-        full_input_ids: Optional[List[int]],
+        full_encoded: Dict[str, Any],
+        full_length: int,
+        tools: Any = None,
     ) -> List[int]:
-        """Estimate per-message token count (text + expanded media tokens) for O(1) prefix guess."""
+        """Estimate per-message token count (scaled text/reasoning/tools + exact media runs) for O(1) prefix guess."""
         media_tags = ('<image>', '<video>', '<audio>')
         sys_text = system if isinstance(system, str) else ''
         sys_media_count = sum(self._count_content_tag(sys_text, t) for t in media_tags)
@@ -1810,42 +1832,102 @@ class Template(ProcessorMixin):
         ]
         total_media_tags = sys_media_count + sum(msg_media_counts)
 
-        # Extract per-media expanded token counts from placeholder runs in full_input_ids when available.
+        # Extract per-media expanded token counts from mm_token_type_ids or placeholder runs.
         media_run_lens: List[int] = []
-        placeholder_set = set(getattr(self, 'placeholder_tokens', None) or ())
-        if total_media_tags > 0 and placeholder_set and full_input_ids:
-            for is_mm, grp in itertools.groupby(full_input_ids, key=lambda tid: tid in placeholder_set):
-                if is_mm:
-                    media_run_lens.append(sum(1 for _ in grp))
+        if total_media_tags > 0:
+            mm_types = full_encoded.get('mm_token_type_ids')
+            if mm_types is not None:
+                mm_t = torch.as_tensor(mm_types)
+                if mm_t.ndim == 2 and mm_t.shape[0] == 1:
+                    mm_t = mm_t[0]
+                if mm_t.ndim == 1:
+                    for val, grp in itertools.groupby(mm_t.tolist()):
+                        if val > 0:
+                            media_run_lens.append(sum(1 for _ in grp))
+            if len(media_run_lens) != total_media_tags:
+                media_run_lens = []
+                placeholder_set = set(getattr(self, 'placeholder_tokens', None) or ())
+                for attr in ('image_token_id', 'video_token_id', 'audio_token_id'):
+                    tid = getattr(self, attr, None)
+                    if tid is not None:
+                        placeholder_set.add(tid)
+                full_input_ids = full_encoded.get('input_ids')
+                if placeholder_set and full_input_ids:
+                    for is_mm, grp in itertools.groupby(full_input_ids, key=lambda tid: tid in placeholder_set):
+                        if is_mm:
+                            media_run_lens.append(sum(1 for _ in grp))
 
         use_exact_runs = (len(media_run_lens) == total_media_tags and total_media_tags > 0)
         avg_media_tokens = (sum(media_run_lens) // total_media_tags) if (total_media_tags > 0 and media_run_lens) else 0
 
         tokenizer = getattr(self, 'tokenizer',
                             None) if hasattr(self, 'processor') and self.processor is not None else None
-        costs: List[int] = []
+
+        def _est_str(val: Any) -> int:
+            if not isinstance(val, str) or not val:
+                return 0
+            if tokenizer is not None:
+                return len(self._tokenize(val))
+            return max(1, len(val) // 4)
+
+        def _est_content(val: Any) -> int:
+            if isinstance(val, str):
+                return _est_str(val)
+            if isinstance(val, list):
+                total = 0
+                for part in val:
+                    if isinstance(part, str):
+                        total += _est_str(part)
+                    elif isinstance(part, dict) and isinstance(part.get('text'), str):
+                        total += _est_str(part['text'])
+                    else:
+                        total += 1
+                return total
+            if isinstance(val, dict) and 'token_ids' in val:
+                return len(val['token_ids'])
+            return 0
+
+        text_costs: List[int] = []
+        mm_costs: List[int] = []
         media_cursor = sys_media_count
         for msg, n_mm in zip(orig_messages, msg_media_counts):
-            content = msg.get('content')
-            if isinstance(content, str):
-                if tokenizer is not None:
-                    text_toks = len(self._tokenize(content))
-                else:
-                    text_toks = max(1, len(content) // 4)
-            elif isinstance(content, list):
-                text_toks = len(content)
-            elif isinstance(content, dict) and 'token_ids' in content:
-                text_toks = len(content['token_ids'])
-            else:
-                text_toks = 0
+            role = msg.get('role')
+            text_toks = _est_content(msg.get('content'))
+
+            reasoning_text = msg.get('reasoning_content') or msg.get('reasoning')
+            if isinstance(reasoning_text, str) and reasoning_text:
+                text_toks += _est_str(reasoning_text) + 4
+
+            tool_calls = msg.get('tool_calls')
+            if isinstance(tool_calls, list) and tool_calls:
+                text_toks += _est_str(json.dumps(tool_calls, ensure_ascii=False)) + 8 * len(tool_calls)
+
+            name_val = msg.get('name')
+            if isinstance(name_val, str) and name_val:
+                text_toks += _est_str(name_val) + 2
+
+            wrapper_overhead = 12 if role in {'tool_call', 'tool_response', 'tool'} else 4
+            text_costs.append(text_toks + wrapper_overhead)
 
             if use_exact_runs:
                 mm_toks = sum(media_run_lens[media_cursor:media_cursor + n_mm])
             else:
                 mm_toks = n_mm * avg_media_tokens
             media_cursor += n_mm
-            costs.append(text_toks + mm_toks + 4)
-        return costs
+            mm_costs.append(mm_toks)
+
+        # Normalize non-media text costs proportionally to actual (full_length - total_mm - fixed_prefix)
+        # so systematic per-message framing differences never cause estimator drift.
+        sys_mm = sum(media_run_lens[:sys_media_count]) if use_exact_runs else sys_media_count * avg_media_tokens
+        fixed_text = _est_str(sys_text) + (4 if sys_text else 0)
+        if tools:
+            fixed_text += _est_str(tools if isinstance(tools, str) else json.dumps(tools, ensure_ascii=False))
+        total_mm = sys_mm + sum(mm_costs)
+        total_text = fixed_text + sum(text_costs)
+        if total_text > 0 and full_length > total_mm:
+            scale = (full_length - total_mm) / total_text
+            return [int(round(t * scale)) + m for t, m in zip(text_costs, mm_costs)]
+        return [t + m for t, m in zip(text_costs, mm_costs)]
 
     def _truncate_by_messages(
         self,
@@ -1871,7 +1953,8 @@ class Template(ProcessorMixin):
                                  'and no shorter valid message prefix exists.')
 
         # Fast O(M) reverse pop on estimated per-message token counts to jump near the true boundary.
-        msg_costs = self._estimate_message_token_costs(orig_messages, inputs.system, full_encoded.get('input_ids'))
+        msg_costs = self._estimate_message_token_costs(
+            orig_messages, inputs.system, full_encoded, full_length, tools=inputs.tools)
         est_tokens = full_length
         k_est = len(orig_messages)
         while k_est > 0 and est_tokens > self.max_length:
@@ -1931,9 +2014,22 @@ class Template(ProcessorMixin):
         if best_idx < 0:
             raise MaxLengthError(f'Current length of row({full_length}) exceeds max_length({self.max_length}) '
                                  'even after truncating to the shortest valid message prefix.')
-        return cache[best_idx][0]
+        best_encoded = cache[best_idx][0]
+        best_labels = best_encoded.get('labels')
+        if best_labels is not None and len(best_labels) > 0 and not any(lbl != -100 for lbl in best_labels):
+            raise MaxLengthError(f'Row({full_length}) truncated by message_right to length {cache[best_idx][1]} '
+                                 'has zero trainable tokens (all labels masked).')
+        return best_encoded
 
     def _encode_truncated(self, inputs: StdTemplateInputs):
+        if self.truncation_strategy == 'message_right':
+            mode = getattr(self, 'mode', 'train')
+            is_training = getattr(self, 'is_training', True)
+            task_type = getattr(self, 'task_type', 'causal_lm')
+            if mode != 'train' or not is_training or task_type != 'causal_lm':
+                raise ValueError("truncation_strategy='message_right' is only supported for causal_lm SFT training "
+                                 f"(mode='train', is_training=True, task_type='causal_lm'), got "
+                                 f"mode={mode!r}, is_training={is_training!r}, task_type={task_type!r}.")
         self._preprocess_inputs(inputs)
         if self.max_length is not None and self.truncation_strategy == 'message_right':
             orig_messages = deepcopy(inputs.messages)
