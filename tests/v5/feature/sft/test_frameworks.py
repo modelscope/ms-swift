@@ -1,0 +1,134 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
+import torch
+
+pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
+
+#: causal_lm cross-entropy over the ~151k Qwen vocab settles near ln(vocab) ~= 11.9, so 20.0 sits above
+#: a correctly mean-reduced run yet far below a sum-reduced (scales with sequence length) or diverged one.
+_CAUSAL_LM_MAX_LOSS = 20.0
+#: embedding InfoNCE over an anchor + 1 positive + 1 negative group settles near ln(group); 20.0 is the
+#: same divergence / wrong-reduction ceiling conftest.assert_trained applies to the text embedding run.
+_EMBEDDING_MAX_LOSS = 20.0
+
+#: Smallest real sentence-transformers checkpoint: its family loader declares
+#: model_framework='sentence_transformers' AND its dir ships the ST layout -- both routing signals.
+ST_MODEL = 'google/embeddinggemma-300m'
+ST_MODEL_TYPE = 'gemma_emb'
+
+
+def _tiny_sft_rows():
+    """Four plain causal_lm rows -- the framework is the variable under test, not the data."""
+    return [{
+        'messages': [{
+            'role': 'user',
+            'content': q
+        }, {
+            'role': 'assistant',
+            'content': a
+        }]
+    } for q, a in (('What is 2+2?', '2 + 2 equals 4.'), ('Say hello.', 'Hello! How can I help you?'),
+                   ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
+
+
+def _run_causal_lm(model_path, data_path, out_dir, train_config):
+    """Drive one real causal_lm run_sft on the shared 0.5B with a caller-supplied TrainConfig."""
+    from swift.dev.config import CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
+    from swift.dev.recipe.sft.run_sft import run_sft
+    return run_sft(
+        ModelConfig(model=model_path, task_type='causal_lm', torch_dtype='bfloat16'),
+        TemplateConfig(template='qwen2_5', max_length=256),
+        DatasetConfig(dataset=[data_path], dataset_shuffle=False),
+        train_config,
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
+        # nproc_per_node to size the Ray 'model' DeviceGroup.
+        DistributedConfig(mode='local'),
+        CheckpointConfig(),
+        output_dir=out_dir,
+    )
+
+
+def test_run_sft_liger_kernel_end_to_end(tmp_path, text_model_path, assert_trained, write_jsonl):
+    """use_liger_kernel: the per-layer Liger op kernels replace the eager HF ops and still train.
+
+    A finite, normalized loss over a few steps means the patched forward/backward is numerically
+    sound; a broken kernel substitution would NaN or diverge.
+    """
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA not available')
+    from swift.dev.config import TrainConfig
+
+    data = write_jsonl(tmp_path / 'liger_sft.jsonl', _tiny_sft_rows())
+    out_dir = str(tmp_path / 'out_liger')
+    history = _run_causal_lm(
+        text_model_path, data, out_dir,
+        TrainConfig(
+            use_liger_kernel=True,
+            learning_rate=1e-5,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3))
+    assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
+
+
+def test_run_sft_liger_fused_cross_entropy_end_to_end(tmp_path, text_model_path, assert_trained, write_jsonl):
+    """Liger fused-linear-cross-entropy: the loss path AND the forward's lm_head skip switch together.
+
+    Requires both ``use_liger_kernel`` and ``liger_kernel_config['fused_linear_cross_entropy']``;
+    the selected loss's ``fused_lm_head`` flag makes the forward skip the lm_head GEMM. The loss
+    falls back to materialised CE on an unpatched forward with the same value, so this proves the
+    loss was selected and nothing read hidden states as logits.
+    """
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA not available')
+    from swift.dev.config import TrainConfig
+
+    data = write_jsonl(tmp_path / 'liger_fused_sft.jsonl', _tiny_sft_rows())
+    out_dir = str(tmp_path / 'out_liger_fused')
+    history = _run_causal_lm(
+        text_model_path, data, out_dir,
+        TrainConfig(
+            use_liger_kernel=True,
+            liger_kernel_config={'fused_linear_cross_entropy': True},
+            learning_rate=1e-5,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3))
+    assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
+
+
+def test_run_embedding_sentence_transformers_end_to_end(tmp_path, tiny_data, assert_trained):
+    """sentence_transformers: an embedding checkpoint routes onto SentenceTransformerModel and trains.
+
+    The ST module pipeline performs its own pooling/normalization; a finite normalized InfoNCE loss
+    plus a ``task_type='embedding'`` checkpoint means it produced the ``[B, D]`` embeddings the loss
+    consumes.
+    """
+    if not torch.cuda.is_available():
+        pytest.skip('CUDA not available')
+    from modelscope import snapshot_download
+
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig)
+    from swift.dev.recipe.sft.run_sft import run_embedding
+
+    model_path = snapshot_download(ST_MODEL)
+    data = tiny_data.embedding()
+    out_dir = str(tmp_path / 'out_st_embedding')
+    history = run_embedding(
+        ModelConfig(model=model_path, model_type=ST_MODEL_TYPE, task_type='embedding', torch_dtype='bfloat16'),
+        # The ST family pins template='dummy' (its own tokenizer/pooling drive the encode); leave
+        # template unset so it resolves off the loaded processor's model_meta rather than hard-coding it.
+        TemplateConfig(max_length=256),
+        DatasetConfig(dataset=[data], dataset_shuffle=False),
+        TrainConfig(
+            loss='infonce',
+            learning_rate=1e-5,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3),
+        DistributedConfig(mode='local'),
+        CheckpointConfig(),
+        output_dir=out_dir,
+    )
+    assert_trained(history, out_dir, 'embedding', max_loss=_EMBEDDING_MAX_LOSS)

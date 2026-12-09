@@ -1,0 +1,24 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+from contextlib import nullcontext
+from twinkle.utils import to_device  # noqa: F401
+from typing import List, Tuple
+
+
+def get_n_params_grads(model) -> Tuple[List[int], List[int]]:
+    """Per-parameter element counts and trainable-element counts.
+
+    Under DeepSpeed ZeRO-3 each parameter is sharded, so it is gathered inside ``GatheredParameters``
+    before counting.
+    """
+    from transformers.integrations import is_deepspeed_zero3_enabled
+    n_params, n_grads = [], []
+    for p in model.parameters():
+        if is_deepspeed_zero3_enabled():
+            import deepspeed
+            context = deepspeed.zero.GatheredParameters(p)
+        else:
+            context = nullcontext()
+        with context:
+            n_params.append(p.numel())
+            n_grads.append(p.numel() if p.requires_grad else 0)
+    return n_params, n_grads

@@ -361,17 +361,16 @@ class JevPreprocessor(ScoringPreprocessor):
     gold}`. `gold` is the teacher's soft distribution over the question's OWN options (JEV
     distillation) or an option index; `to_target_dist` validates its length against the option count.
 
-    NOTE(schema): `SargeDev/jev-distill-corpus-v3`'s exact column names could not be verified offline
-    (HF page/API unreachable in this environment), so the field lookup below is intentionally
-    permissive (it tries the natural names plus common aliases). It MUST be re-checked
-    against the real dataset before a training run; a `columns={...}` remap can be passed to
-    `__init__` to rename the corpus columns onto the canonical names used here.
+    The published corpus (`ZefanCai/Open-Jev`, 12 configs) carries the state as `state_json`, a JSON
+    encoding that decodes to a string or a structured value, and `score` questions as ORDERED level
+    descriptions of varying arity (3 to 6; the corpus also holds a few 8-level rows the 6-slot score
+    range cannot score). The field lookup tries the natural names plus common aliases.
     """
 
     KIND_KEYS = ('kind', 'type', 'question_type')
     QUESTION_KEYS = ('question', 'prompt', 'query')
     OPTION_KEYS = ('options', 'opts', 'choices')
-    STATE_KEYS = ('state', 'context', 'passage', 'text')
+    STATE_KEYS = ('state', 'context', 'passage', 'text', 'state_json')
     GOLD_KEYS = ('target_probs', 'target', 'probs', 'dist', 'distribution', 'gold', 'label', 'answer')
     # Optional: a record that already packs a list of question dicts under one column.
     QUESTIONS_KEYS = ('questions', )
@@ -385,21 +384,51 @@ class JevPreprocessor(ScoringPreprocessor):
         return [self._build_row(row, state, [q]) for q in questions]
 
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
-        """Force the canonical option set for noul/score; only `choice` uses caller-supplied options.
+        """Resolve the option lines the way the JEV readout consumes them.
 
-        JEV's System-1 head scores a FIXED per-kind verbalizer: noul always reads the two tokens for
-        ['false','true'] and score always reads the six digit tokens ['0'..'5'], regardless of any
-        option text a record carries. The canonical names force
-        `['false','true']` / `[str(i) for i in range(6)]` and ignore caller options for those kinds
-        (only `choice` consumes them).
+        The head reads the first `n_options` verbalizer slots of the question's kind, so the option
+        list must keep the record's arity for the target distribution to line up with the slots:
+        `noul` always maps onto the two `['false','true']` tokens (the corpus spells them no/yes);
+        `score` keeps the record's ordered level descriptions (the n-th level reads the n-th digit
+        slot) and only defaults to `['0'..'5']` when the record carries none; `choice` consumes the
+        caller options as they are.
         """
-        canonical = self.default_options(question['kind'])
-        if canonical is not None:  # noul / score
-            return canonical
-        return super()._resolve_options(question)  # choice: caller options are required
+        kind = question['kind']
+        options = question.get('options')
+        if kind == 'noul':
+            return self.default_options(kind)
+        if kind == 'score' and not options:
+            return self.default_options(kind)
+        resolved = super()._resolve_options(question)
+        max_slots = len(self.default_options(kind) or [])
+        if max_slots and len(resolved) > max_slots:
+            raise ValueError(f'JEV {kind} supports at most {max_slots} ordered levels, got {len(resolved)}: '
+                             f'{resolved}')
+        return resolved
+
+    @staticmethod
+    def _decode_state(raw: Any) -> Any:
+        """`state_json` is a JSON encoding of the original state: decode it back (string or object)."""
+        if isinstance(raw, str):
+            try:
+                return json.loads(raw)
+            except json.JSONDecodeError:
+                return raw
+        return raw
+
+    @staticmethod
+    def _state_to_text(state: Any) -> str:
+        """JEV renders the state verbatim: a string as-is, a structured value as compact JSON. The base
+        class flattens a dict to its string values, which drops the structure JEV was trained to read."""
+        if isinstance(state, str):
+            return state
+        if state is None:
+            return ''
+        return json.dumps(state, ensure_ascii=False)
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default='')
+        raw_state = self._first(row, self.STATE_KEYS, default=None)
+        state = self._decode_state(raw_state) if raw_state is not None else ''
         return state, self._parse_questions(row)
 
     def _parse_questions(self, row: Dict[str, Any]) -> List[Dict[str, Any]]:

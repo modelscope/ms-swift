@@ -1,0 +1,11 @@
+{
+  "title": "🧩 接口与组件",
+  "pages": [
+    "cli",
+    "custom-dataset",
+    "template",
+    "plugins",
+    "mp-separation",
+    "server-client"
+  ]
+}

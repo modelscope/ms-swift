@@ -696,10 +696,17 @@ class LayaModelLoader(ScoringModelLoader):
             if cand and (os.path.isfile(os.path.join(cand, 'model.safetensors'))
                          or os.path.isfile(os.path.join(cand, 'model.safetensors.index.json'))):
                 return cand
+        # Processor-only loads (load_model=False) may see a config/tokenizer-only snapshot with no
+        # weights downloaded yet; the encoder config still identifies the checkpoint layout.
+        # Weight-backed candidates above keep priority, so get_model behaviour is unchanged.
+        for cand in candidates:
+            if cand and os.path.isfile(os.path.join(cand, 'encoder', 'config.json')):
+                return cand
         raise FileNotFoundError(
             f'Laya checkpoint not found under {model_dir!r} (checked the root and the typed-decisions / '
             'multilingual subfolders, plus the LAYA_CHECKPOINT env override). Expected model.safetensors '
-            'with encoder.*-prefixed backbone weights; see convaiinnovations/laya on ModelScope.')
+            'with encoder.*-prefixed backbone weights (or encoder/config.json for a processor-only load); '
+            'see convaiinnovations/laya on ModelScope.')
 
     @classmethod
     def _is_laya_stub_config(cls, path: str) -> bool:

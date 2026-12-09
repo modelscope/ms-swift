@@ -1,0 +1,13 @@
+---
+title: Hardware Platforms
+description: Install and run ms-swift on AMD GPUs, Ascend NPUs, MetaX GPUs and Moore Threads MUSA GPUs.
+---
+
+Each platform has its own driver, inference engine and image requirements. Select the matching page from the list below. For the common Python package installation see [Installation](../get-started/installation.mdx).
+
+- [AMD GPU support](./amd-support.mdx): ROCm builds of PyTorch / vLLM, images, and training, inference and deployment scripts.
+- [Ascend NPU support](./npu-support.mdx): CANN and torch-npu versions, images, Megatron and inference engine extensions, FAQ.
+- [MetaX GPU support](./metax-support.mdx): MACA environment, images and training scripts.
+- [Moore Threads MUSA GPU support](./musa-support.mdx): MUSA environment, images and training scripts.
+
+Besides the four platforms above, Kunlunxin XPU, T-Head, Apple MPS and CPU are also supported. These platforms are compatible with the CUDA GPU ecosystem. Install the corresponding PyTorch device backend and run them with the common workflow; no dedicated image or inference engine configuration is needed. There is no separate page for them at the moment, and the training and inference commands are the same as on NVIDIA GPUs.

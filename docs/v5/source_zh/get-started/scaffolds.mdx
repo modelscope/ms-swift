@@ -1,0 +1,3122 @@
+---
+title: 功能脚手架
+description: 选择命令、模型与数据集，拼接出可以直接运行的 swift 命令。
+---
+
+每条 `swift` 命令对应一类功能。先选功能，再按模型支持的任务类型选择模型，最后选择数据集，即得到一条可以直接运行的命令。命令中的 `<model>` 与 `<dataset>` 是待填项，合并命令的 `<adapter_dir>` 为训练输出目录，其余参数取自对应的示例脚本。以下命令使用 v5 CLI，运行前请设置 `USE_SWIFT_V5=1`。
+
+模型的任务类型见 [模型与数据集](./models-and-datasets.mdx) 中模型表的 Task Type 列，它决定该模型可以用于哪些命令：
+
+| Task Type | 含义 | 可用命令 |
+|---|---|---|
+| `causal_lm` | 通用生成模型 | `swift pt`，`swift sft` 的全部任务类型，`swift rl` 的全部算法，以及推理，合并，部署，导出与评测 |
+| `seq_cls` | 奖励模型家族（单 logit 打分头） | `swift rl --rl_type rm`，推理与部署 |
+| `embedding` | 任务专用 embedding 模型 | `swift sft --task_type embedding`，推理与部署 |
+| `seq_cls` / `embedding` | 裸编码器 backbone（BERT / ModernBERT 等，不能生成） | `swift sft --task_type seq_cls`（须同时给出 `--num_labels`）或 `--task_type embedding`，推理与部署 |
+| `reranker` | 任务专用 reranker 模型 | `swift sft --task_type reranker`，推理与部署 |
+| `decision` | 任务专用决策打分模型 | `swift sft --task_type decision`，推理与部署 |
+
+通用生成模型指定 `--task_type seq_cls` 时须同时给出 `--num_labels`；指定 `embedding`，`reranker` 或 `generative_reranker` 时数据须使用对应任务的输入格式，见 [自定义数据集](../interfaces/custom-dataset.mdx)。
+
+## 拼接命令
+
+{/* BEGIN SCAFFOLD BOARD */}
+下表列出全部脚手架命令。变体列是该功能下通过 `--task_type` 或 `--rl_type` 选择的子命令；数据集列给出可用数据集的 tag，留空表示不限；远端列表示该命令支持 `--mode remote`，由训练服务持有模型，客户端单进程运行，不使用 torchrun，见 [训练服务（twinkle-server）](../interfaces/server-client.mdx)。
+
+| 功能 | 命令 | 变体 | 任务类型 | 数据集 | 默认数据集 | 远端 | 示例 |
+|---|---|---|---|---|---|---|---|
+| 预训练 | `swift pt` | — | `causal_lm` | `pretrain` | `AI-ModelScope/ruozhiba#2000` | ✓ | [pretrain](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/pretrain) |
+| 监督微调 | `swift sft` | `--task_type causal_lm` | `causal_lm` | | `swift/self-cognition#600` | ✓ | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| 序列分类微调 | `swift sft` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `classification` `multilabel` | `simpleai/HC3:finance_cls#2000` | — | [seq_cls](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/seq_cls) |
+| embedding 微调 | `swift sft` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#2000` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/embedding) |
+| reranker 微调 | `swift sft` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#2000` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/reranker) |
+| 生成式 reranker 微调 | `swift sft` | `--task_type generative_reranker` | `causal_lm` | | `scidocs-reranking#2000` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| 决策打分微调 | `swift sft` | `--task_type decision` | `decision` | `decision` `jev` | `ZefanCai/Open-Jev#200` | — | [train](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train) |
+| DPO 直接偏好优化 | `swift rl` | `--rl_type dpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [dpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/dpo) |
+| ORPO 偏好对齐 | `swift rl` | `--rl_type orpo` | `causal_lm` | `orpo` `dpo` `rlhf` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [orpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/orpo) |
+| SimPO 偏好对齐 | `swift rl` | `--rl_type simpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [simpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/simpo) |
+| KTO 对齐 | `swift rl` | `--rl_type kto` | `causal_lm` | `kto` `rlhf` | `AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto#10000` | ✓ | [kto](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/kto) |
+| CPO 对比偏好优化 | `swift rl` | `--rl_type cpo` | `causal_lm` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [cpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/cpo) |
+| 奖励模型训练 | `swift rl` | `--rl_type rm` | `causal_lm` `seq_cls` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000` | ✓ | [rm](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rm) |
+| PPO 近端策略优化 | `swift rl` | `--rl_type ppo` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#5000` | — | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
+| GRPO 组相对策略优化 | `swift rl` | `--rl_type grpo` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#5000` | — | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
+| RFT 拒绝采样微调 | `swift rl` | `--rl_type rft` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#2000` | — | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
+| GKD full-vocab / top-k / 多教师蒸馏 | `swift rl` | `--rl_type gkd` | `causal_lm` | | `AI-MO/NuminaMath-TIR#2000` | — | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
+| 推理（生成） | `swift infer` | — | `causal_lm` | | `AI-ModelScope/alpaca-gpt4-data-zh#500` | — | [infer](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/transformers) |
+| 推理（奖励模型打分） | `swift infer` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#200` | — | [reward_model](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/reward_model) |
+| 推理（embedding） | `swift infer` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#200` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/embedding) |
+| 推理（reranker 打分） | `swift infer` | `--task_type reranker` | `causal_lm` `reranker` | `rerank` `reranker` | `MTEB/scidocs-reranking#200` | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/reranker) |
+| 合并 LoRA | `swift merge` | — | — | — | — | — | [merge](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export/merge) |
+| 部署推理服务（生成） | `swift deploy` | — | `causal_lm` | — | — | — | [vllm](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy/vllm) |
+| 部署奖励模型服务 | `swift deploy` | `--task_type seq_cls` | `causal_lm` `seq_cls` | — | — | — | [reward_model](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy/reward_model) |
+| 部署 embedding 服务 | `swift deploy` | `--task_type embedding` | `causal_lm` `embedding` | — | — | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy/embedding) |
+| 部署 reranker 服务 | `swift deploy` | `--task_type reranker` | `causal_lm` `reranker` | — | — | — | [reranker](https://github.com/modelscope/ms-swift/tree/main/examples/v5/deploy/reranker) |
+| 导出与量化 | `swift export` | — | `causal_lm` | | `AI-ModelScope/alpaca-gpt4-data-zh#500` | — | [export](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export) |
+| 评测 | `swift eval` | — | `causal_lm` | — | — | — | [eval](https://github.com/modelscope/ms-swift/tree/main/examples/v5/eval) |
+
+各命令的模板如下，`<model>` 与 `<dataset>` 替换为所选模型与数据集；每条命令先给命令行写法，再给等价的代码式写法。点击展开 **Python 示例** 查看代码。代码式写法与 `examples/v5` 下的组件脚本相同：先组好 Config 对象，再通过 recipe 的 assembly 接口（`build_offline_objects`，`build_preference_objects` 等）拿到 model，dataloader 等组件，最后是暴露出来的训练循环；推理，部署，合并，导出与评测没有组件脚本，给出 recipe 函数的调用方式。
+
+#### swift pt
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift pt \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner full \
+    --max_length 1024 \
+    --output_dir output/pt
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_loss
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='causal_lm',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=1024, use_chat_template=False, loss_scale='all'),
+        'dataset_config': DatasetConfig(dataset=['<dataset>'],
+                                        split_dataset_ratio=0, dataset_num_proc=4),
+        'train_config': TrainConfig(
+            num_train_epochs=5, per_device_train_batch_size=1, gradient_accumulation_steps=1,
+            learning_rate=2e-5, lr_scheduler='cosine', warmup_ratio=0.05),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/pt', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='full'),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def objective(model):
+        configure_loss(model, loss_type=train_config.loss or 'cross_entropy')
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_sft', configure_loss=objective, output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Pretrain finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type causal_lm
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type causal_lm \
+    --tuner lora \
+    --target_modules all-linear \
+    --max_length 2048 \
+    --save_steps 100 \
+    --save_total_limit 2 \
+    --output_dir output/sft
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.loss import configure_loss
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='causal_lm',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>'], split_dataset_ratio=0.01),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, lr_scheduler='cosine', warmup_ratio=0.05),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def sft_loss(model):
+        configure_loss(model, loss_type=train_config.loss or 'cross_entropy')
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_sft', configure_loss=sft_loss, output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'SFT finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type seq_cls
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type seq_cls \
+    --num_labels 2 \
+    --problem_type single_label_classification \
+    --tuner full \
+    --max_length 512 \
+    --output_dir output/seq_cls
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_seq_cls_loss
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='seq_cls',
+                                    num_labels=2, problem_type='single_label_classification',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=512),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/seq_cls', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='full'),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def objective(model):
+        configure_seq_cls_loss(model, problem_type=model_config.problem_type,
+                               num_labels=model_config.num_labels)
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_seq_cls', configure_loss=objective, output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Seq-cls training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type embedding
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type embedding \
+    --loss infonce \
+    --tuner lora \
+    --target_modules all-linear \
+    --max_length 512 \
+    --output_dir output/embedding
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_embedding_loss, configure_embedding_metric
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', task_type='embedding',
+                                    torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=512),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=8, gradient_accumulation_steps=1,
+            learning_rate=5e-5, lr_scheduler='cosine', warmup_ratio=0.05, loss='infonce'),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/embedding', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def objective(model):
+        configure_embedding_loss(model, loss_type=train_config.loss or 'infonce', mrl_dims=train_config.mrl_dims)
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_embedding', configure_loss=objective, output_dir=output_dir,
+        configure_metric=configure_embedding_metric)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Embedding training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type reranker
+
+```bash
+# 打分头是新初始化的，故全参训练（与 examples/v5/train/reranker/train.sh 一致）。
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type reranker \
+    --loss pointwise_reranker \
+    --tuner full \
+    --max_length 512 \
+    --output_dir output/reranker
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_reranker_loss
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='reranker',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=512),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05, loss='pointwise_reranker'),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/reranker', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='full'),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def objective(model):
+        configure_reranker_loss(model, loss_type=train_config.loss or 'pointwise_reranker')
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_reranker', configure_loss=objective, output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Reranker training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type generative_reranker
+
+```bash
+# 数据须使用 reranker 格式（query `messages` 加 `positive_messages` / `negative_messages`），
+# 例如注册数据集 `scidocs-reranking`——纯 messages 的 SFT 数据集（如 swift/self-cognition）
+# 会编码出零个候选，无法训练 reranker。
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type generative_reranker \
+    --tuner lora \
+    --target_modules all-linear \
+    --max_length 2048 \
+    --output_dir output/generative_reranker
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_reranker_loss
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='generative_reranker',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/generative_reranker', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='lora', target_modules=['all-linear']),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    def objective(model):
+        configure_reranker_loss(model, loss_type=train_config.loss or 'pointwise_reranker')
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_reranker', configure_loss=objective, output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Reranker training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift sft --task_type decision
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift sft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --task_type decision \
+    --tuner lora \
+    --max_length 2048 \
+    --output_dir output/decision
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+from swift.dev.loss import configure_decision_loss, configure_decision_metric
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='<model>', task_type='decision',
+                                    torch_dtype='bfloat16'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/decision', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config': TunerConfig(tuner='lora'),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+    # run_decision also registers the calibration / head-checkpoint callbacks.
+    train_config.callbacks = list(train_config.callbacks or []) + ['temperature_calibration', 'decision_checkpoint']
+
+    def objective(model):
+        configure_decision_loss(model, loss_type=train_config.loss or 'scoring')
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config,
+            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
+            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+        ),
+        recipe='run_decision', configure_loss=objective, configure_metric=configure_decision_metric,
+        output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(
+                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Reranker training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type dpo
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type dpo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --beta 0.1 \
+    --max_length 2048 \
+    --output_dir output/dpo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as dpo.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/dpo', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='dpo', beta=0.1),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'DPO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type orpo
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type orpo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --beta 0.1 \
+    --max_length 2048 \
+    --output_dir output/orpo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as orpo.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/orpo', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='orpo', beta=0.1),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'ORPO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type simpo
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type simpo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --beta 2.0 \
+    --max_length 2048 \
+    --output_dir output/simpo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as simpo.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/simpo', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='simpo', beta=2.0, simpo_gamma=1.0),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'SimPO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type kto
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type kto \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --beta 0.1 \
+    --max_length 2048 \
+    --output_dir output/kto
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as kto.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/kto', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='kto', beta=0.1, desirable_weight=1.0, undesirable_weight=1.0),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'KTO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type cpo
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type cpo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --beta 0.1 \
+    --max_length 2048 \
+    --output_dir output/cpo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as cpo.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/cpo', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='cpo', beta=0.1, cpo_alpha=1.0),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'CPO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type rm
+
+```bash
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type rm \
+    --model <model> \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --max_length 2048 \
+    --output_dir output/rm
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rlhf.assembly import build_preference_objects
+from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as rm.sh."""
+    return {
+        'model_config': ModelConfig(model='<model>', torch_dtype='bfloat16',
+                                    attn_impl='flash_attention_2'),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['<dataset>']),
+        'train_config': TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config': CheckpointConfig(output_dir='output/rm', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'rl_config': RLConfig(rl_type='rm'),
+        'quantize_config': QuantizeConfig(),
+    }
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    rl_config, quantize_config = cfg['rl_config'], cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    cluster, reference = build_preference_objects(
+        RecipeConfigs(
+            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
+            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
+            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            megatron=None, moe=None,
+        ),
+        recipe='run_dpo', output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    encoder = PreferenceBatchEncoder(
+        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        calculate_kl=bool(rl_config.calculate_KL is not False),
+        data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
+
+    state = StepState(
+        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, distributed_config, tuner_config,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        get_state = getattr(dataloader, 'get_state', None)
+        dataloader_state = get_state() if get_state is not None else {}
+        return save_training_step(
+            model, state.handler, name, save_knobs,
+            consumed_train_samples=int(dataloader_state.get('consumed_train_samples', 0)),
+            component_states={'dataloader': dataloader_state}, is_final=is_final)
+
+    snapshot_initial_adapter(model, save_knobs.initial_adapter_dir)
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.micro_step += batch_count
+            state.publish_state()
+            state.handler.on_step_begin()
+            model.forward_backward(**encoder(group, micro_batch_size=train_config.per_device_train_batch_size))
+            state.handler.on_pre_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.handler.on_optimizer_step()
+            state.record()
+            state.step_tail(save=save)
+            if state.reached_max() or state.should_stop():
+                break
+
+    state.handler.on_train_end()
+    ckpt_dir = save_final_checkpoint(model, save, enabled=True)
+    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
+                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Reward-model training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type ppo
+
+```bash
+# pip install vllm math-verify
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type ppo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --orm accuracy \
+    --sampler_mode colocate \
+    --num_generations 2 \
+    --max_completion_length 512 \
+    --max_length 2048 \
+    --output_dir output/ppo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.builder.streaming import effective_colocate
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    GenerationConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.recipe.batching import grouped_training_batches, micro_batch_config_from
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import (
+    PolicyMetrics,
+    prepare_policy_batch,
+    save_value_checkpoint,
+    train_mini_batches,
+)
+from swift.dev.recipe.utils import (
+    RolloutStepState,
+    build_save_knobs,
+    close_driver_preserving_error,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    prompt_rows_from_dataset,
+    resolve_generation_batch_size,
+    resolve_rollout_max_steps,
+    rollout_step_budget,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    stream_batch_size,
+)
+
+def build_configs() -> RecipeConfigs:
+    """The run as typed Config objects -- the same knob values as ppo.sh."""
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
+        template=TemplateConfig(max_length=2048),
+        dataset=DatasetConfig(dataset=['<dataset>']),
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
+            learning_rate=1e-5, warmup_ratio=0.05, gradient_checkpointing=True),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        checkpoint=CheckpointConfig(output_dir='output/ppo', save_steps=100, save_total_limit=2),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        generation=GenerationConfig(temperature=0.7),
+        rl=RLConfig(
+            rl_type='ppo', num_generations=2, num_ppo_epochs=4,
+            cliprange=0.2, cliprange_value=0.2, gamma=1.0, lam=0.95, kl_coef=0.05,
+            max_completion_length=512),
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.4),
+        reward=RewardConfig(orm=['accuracy']),
+        quantize=QuantizeConfig(),
+    )
+
+def main() -> None:
+    configs = build_configs()
+    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
+    checkpoint_config = configs.checkpoint
+    output_dir = checkpoint_config.output_dir
+    ga = train_config.gradient_accumulation_steps
+    normalize_rl_type(rl_config)
+    repeats = policy_replay_count(rl_config)
+
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+
+    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
+        configs, output_dir=output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs))
+
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train_config.per_device_train_batch_size * dp
+    generation_batch_size = resolve_generation_batch_size(
+        rollout_config.generation_batch_size, num_prompts=len(prompts),
+        num_generations=rl_config.num_generations, num_iterations=repeats,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
+    colocate = effective_colocate(rollout_config, resource_plan)
+    batch_size = stream_batch_size(
+        colocate=colocate, generation_batch_size=generation_batch_size,
+        num_generations=rl_config.num_generations, train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga)
+    epochs = math.ceil(train_config.num_train_epochs)
+    budget = rollout_step_budget(
+        num_prompts=len(prompts), num_generations=rl_config.num_generations,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+        num_train_epochs=epochs, generation_batch_size=generation_batch_size, num_iterations=repeats,
+        stream_batch_rows=batch_size)
+    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='ppo-example')
+
+    resources = build_policy_objects(
+        configs, template, max_steps=max_steps, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
+    critic = resources.critic
+    assert critic is not None, 'the gae estimator builds the critic'
+
+    dataloader = build_prompt_dataloader(
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
+    steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
+
+    metrics = PolicyMetrics(critic, driver)
+    state = RolloutStepState(
+        resources.model, train_config, padding_free=configs.template.padding_free,
+        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps,
+        extra_metrics_fn=metrics.extra_metrics)
+    save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        path = save_training_step(
+            resources.model, state.handler, name, save_knobs, consumed_train_samples=state.global_step,
+            component_states={'training': {'micro_step': state.micro_step}}, is_final=is_final)
+        save_value_checkpoint(
+            critic, path, checkpoint_config, state.global_step,
+            async_save=checkpoint_config.async_save and not is_final)
+        return path
+
+    snapshot_initial_adapter(resources.model, save_knobs.initial_adapter_dir)
+
+    companions = (critic,)
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    batching = micro_batch_config_from(train_config)
+    sync_every = rollout_config.parameter_sync_step
+    lent = False
+
+    def mark_lent() -> None:
+        nonlocal lent
+        lent = True
+
+    def sync() -> None:
+        publish_policy(
+            resources.engine, rollout_config, colocate=resources.colocate,
+            companion_models=companions, on_lend=mark_lent)
+
+    def reclaim() -> None:
+        nonlocal lent
+        if lent:
+            reclaim_training_devices(
+                resources.model, resources.sampler, rollout_config, companion_models=companions)
+            lent = False
+
+    batches = 0
+    state.handler.on_train_begin()
+    try:
+        try:
+            sync()  # INITIAL PUBLICATION: the sampler must start from the policy's weights (a
+            for rows, facts in driver:
+                reclaim()
+
+                targets, lengths, summary, kept = prepare_policy_batch(
+                    resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
+
+                metrics.fold(summary, kept, facts.get('version_spans') or ())
+
+                train_mini_batches(
+                    state, rl_config, targets, lengths, train_batch_size=train_batch_size,
+                    temperature=temperature, repeats=repeats, batching_kwargs=batching,
+                    critic=critic, save=save)
+
+                batches += 1
+                if batches % sync_every == 0 and not (state.reached_max() or state.should_stop()):
+                    sync()
+                if state.reached_max() or state.should_stop():
+                    break
+        finally:
+            state.stream_stats = close_driver_preserving_error(driver)
+            reclaim()
+        state.handler.on_train_end()
+        critic.wait_async_saves()
+        save_final_checkpoint(resources.model, save, enabled=True)
+    finally:
+        owned = (
+            ("reference", resources.reference),
+            ("advantage", resources.advantage),
+            *((f"orm_scorers[{index}]", scorer) for index, scorer in enumerate(resources.orm_scorers)),
+            ("traj_update", resources.traj_update),
+            ("traj_filter", resources.traj_filter),
+        )
+        finalize_rl_resources(
+            state, model=resources.model, sampler=resources.sampler, engine=resources.engine,
+            rollout=resources.rollout, remote_run=False, driver=driver, recipe='PPO-example',
+            value_model=critic,
+            auxiliary_closers=[
+                (label, id(actor), close)
+                for label, actor in owned
+                if actor is not None and callable(close := getattr(actor, "close", None))
+            ])
+    print(f'PPO finished: {state.global_step} optimizer steps; '
+          f'last reward={state.history[-1].get("train/total_reward") if state.history else None}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type grpo
+
+```bash
+# pip install vllm math-verify
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type grpo \
+    --model <model> \
+    --dataset '<dataset>' \
+    --sampler_mode disaggregated \
+    --vllm_gpu_memory_utilization 0.8 \
+    --vllm_max_model_len 4096 \
+    --generation_batch_size 8 \
+    --num_generations 8 \
+    --max_length 2048 \
+    --temperature 1.0 \
+    --orm accuracy \
+    --beta 0.04 \
+    --gradient_accumulation_steps 8 \
+    --max_steps 100 \
+    --logging_steps 1 \
+    --save_steps 50 \
+    --output_dir output/grpo
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+import math
+import os
+
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.builder.streaming import CONTROL_GROUP, effective_colocate
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    GenerationConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.config.process import normalize_rl_type, policy_replay_count
+from swift.dev.metric import CompletionLog
+from swift.dev.recipe.batching import micro_batch_config_from
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.online import publish_policy, reclaim_training_devices
+from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
+from swift.dev.recipe.policy.run_policy import (
+    PolicyMetrics,
+    prepare_policy_batch,
+    record_reward_metric,
+    train_mini_batches,
+)
+from swift.dev.recipe.utils import (
+    RolloutStepState,
+    build_save_knobs,
+    close_driver_preserving_error,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    prompt_rows_from_dataset,
+    resolve_generation_batch_size,
+    resolve_rollout_max_steps,
+    rollout_step_budget,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+    stream_batch_size,
+)
+
+def build_configs() -> RecipeConfigs:
+    """The run as typed Config objects -- the same knob values as grpo.sh."""
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
+        template=TemplateConfig(
+            max_length=3072,
+            system='You are a helpful math assistant. Solve the problem step by step and put your '
+                   'final answer within \\boxed{}.'),
+        dataset=DatasetConfig(dataset=['<dataset>']),
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        checkpoint=CheckpointConfig(output_dir='output/grpo', save_steps=100, save_total_limit=2),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        generation=GenerationConfig(temperature=1.0),
+        rl=RLConfig(
+            rl_type='grpo', num_generations=8, advantage_estimator='grpo',
+            epsilon=0.2, num_iterations=1, beta=0.04, max_completion_length=2048),
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
+        reward=RewardConfig(orm=['accuracy']),
+        quantize=QuantizeConfig(),
+    )
+
+def main() -> None:
+    configs = build_configs()
+    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
+    checkpoint_config, reward_config = configs.checkpoint, configs.reward
+    output_dir = checkpoint_config.output_dir
+    ga = train_config.gradient_accumulation_steps
+    normalize_rl_type(rl_config)
+    repeats = policy_replay_count(rl_config)
+
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+
+    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
+        configs, output_dir=output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: policy_group_requests(configs))
+
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train_config.per_device_train_batch_size * dp
+    generation_batch_size = resolve_generation_batch_size(
+        rollout_config.generation_batch_size, num_prompts=len(prompts),
+        num_generations=rl_config.num_generations, num_iterations=repeats,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
+    colocate = effective_colocate(rollout_config, resource_plan)
+    batch_size = stream_batch_size(
+        colocate=colocate, generation_batch_size=generation_batch_size,
+        num_generations=rl_config.num_generations, train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga)
+    epochs = math.ceil(train_config.num_train_epochs)
+    budget = rollout_step_budget(
+        num_prompts=len(prompts), num_generations=rl_config.num_generations,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+        num_train_epochs=epochs, generation_batch_size=generation_batch_size, num_iterations=repeats,
+        stream_batch_rows=batch_size)
+    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='grpo-example')
+
+    resources = build_policy_objects(
+        configs, template, max_steps=max_steps, batch_size=batch_size,
+        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
+
+    dataloader = build_prompt_dataloader(
+        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle, batch_size=generation_batch_size)
+    steps_per_batch = max(1, batch_size * max(1, repeats) // (train_batch_size * ga))
+    driver = build_policy_driver(
+        resources, configs, prompt_dataloader=dataloader, batch_size=batch_size,
+        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
+
+    metrics = PolicyMetrics(None, driver)
+    state = RolloutStepState(
+        resources.model, train_config, padding_free=configs.template.padding_free,
+        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps,
+        extra_metrics_fn=metrics.extra_metrics, extra_metrics_granularity='iteration')
+    save_knobs = build_save_knobs(checkpoint_config, configs.dataset, configs.distributed, configs.tuner,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        return save_training_step(resources.model, state.handler, name, save_knobs,
+                                  consumed_train_samples=state.global_step,
+                                  component_states={'training': {'micro_step': state.micro_step}},
+                                  is_final=is_final)
+
+    snapshot_initial_adapter(resources.model, save_knobs.initial_adapter_dir)
+
+    temperature = float(resources.sampling_params.get('temperature', 1.0))
+    batching = micro_batch_config_from(train_config)
+    sync_every = rollout_config.parameter_sync_step
+    completions_path = os.path.join(output_dir, 'completions.jsonl')
+    completion_log = CompletionLog(remote_group=CONTROL_GROUP) if rl_config.log_completions else None
+    lent = False
+
+    def mark_lent() -> None:
+        nonlocal lent
+        lent = True
+
+    def sync() -> None:
+        publish_policy(resources.engine, rollout_config, colocate=resources.colocate, on_lend=mark_lent)
+
+    def reclaim() -> None:
+        nonlocal lent
+        if lent:
+            reclaim_training_devices(resources.model, resources.sampler, rollout_config)
+            lent = False
+
+    batches = 0
+    state.handler.on_train_begin()
+    try:
+        try:
+            sync()  # INITIAL PUBLICATION: the sampler must start from the policy's weights (a
+            for rows, facts in driver:
+                reclaim()
+                if completion_log is not None:
+                    completion_log(rows, step=state.global_step + 1, scores=facts.get('scores'), path=completions_path)
+
+                record_reward_metric(facts, orm_weights=reward_config.orm_weights, reward_metric=metrics.reward_metric)
+
+                targets, lengths, summary, kept = prepare_policy_batch(
+                    resources, configs, state, rows, facts, train_batch_size=train_batch_size, batching=batching)
+                metrics.fold(summary, kept, facts.get('version_spans') or ())
+
+                train_mini_batches(
+                    state, rl_config, targets, lengths, train_batch_size=train_batch_size,
+                    temperature=temperature, repeats=repeats, batching_kwargs=batching, save=save)
+
+                batches += 1
+                if batches % sync_every == 0 and not (state.reached_max() or state.should_stop()):
+                    sync()
+                if state.reached_max() or state.should_stop():
+                    break
+        finally:
+            state.stream_stats = close_driver_preserving_error(driver)
+            reclaim()
+        state.handler.on_train_end()
+        save_final_checkpoint(resources.model, save, enabled=True)
+    finally:
+        owned = (
+            ("reference", resources.reference),
+            ("advantage", resources.advantage),
+            *((f"orm_scorers[{index}]", scorer) for index, scorer in enumerate(resources.orm_scorers)),
+            ("traj_update", resources.traj_update),
+        )
+        finalize_rl_resources(
+            state, model=resources.model, sampler=resources.sampler, engine=resources.engine,
+            rollout=resources.rollout, remote_run=False, driver=driver, recipe='GRPO-example',
+            auxiliary_closers=[
+                (label, id(actor), close)
+                for label, actor in owned
+                if actor is not None and callable(close := getattr(actor, "close", None))
+            ])
+    print(f'GRPO finished: {state.global_step} optimizer steps; '
+          f'last reward={state.history[-1].get("train/total_reward") if state.history else None}')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type rft
+
+```bash
+# pip install vllm math-verify
+CUDA_VISIBLE_DEVICES=0,1 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type rft \
+    --model <model> \
+    --dataset '<dataset>' \
+    --orm accuracy \
+    --sampler_mode colocate \
+    --rft_num_samples 8 \
+    --rft_select best_of_n \
+    --rft_iterations 3 \
+    --max_completion_length 2048 \
+    --max_length 3072 \
+    --output_dir output/rft
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    GenerationConfig,
+    LoggingConfig,
+    ModelConfig,
+    QuantizeConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.rft.assembly import initialize_rft_cluster, rft_group_requests
+from swift.dev.recipe.rft.run_rft import RFTSelector, rft_kept_per_prompt, sample_and_select, train_selected_samples
+from swift.dev.recipe.utils import (
+    StepState,
+    build_save_knobs,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    prompt_rows_from_dataset,
+    resolve_generation_batch_size,
+    resolve_rollout_max_steps,
+    rollout_step_budget,
+    save_final_checkpoint,
+    save_training_step,
+    snapshot_initial_adapter,
+)
+
+def build_configs() -> RecipeConfigs:
+    """The run as typed Config objects -- the same knob values as rft.sh."""
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
+        template=TemplateConfig(
+            max_length=3072,
+            system='You are a helpful math assistant. Solve the problem step by step and put your '
+                   'final answer within \\boxed{}.'),
+        dataset=DatasetConfig(dataset=['<dataset>']),
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        checkpoint=CheckpointConfig(output_dir='output/rft', save_steps=100, save_total_limit=2),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        generation=GenerationConfig(temperature=1.0),
+        rl=RLConfig(
+            rl_type='rft', rft_num_samples=8, rft_select='best_of_n', rft_iterations=3,
+            max_completion_length=2048),
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
+        reward=RewardConfig(orm=['accuracy']),
+        quantize=QuantizeConfig(),
+    )
+
+def main() -> None:
+    configs = build_configs()
+    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
+    checkpoint_config, dataset_config = configs.checkpoint, configs.dataset
+    output_dir = checkpoint_config.output_dir
+    ga = train_config.gradient_accumulation_steps
+    num_samples = rl_config.rft_num_samples or rl_config.num_generations
+    if num_samples < 1:
+        raise ValueError(f'RFT needs at least one sampled completion per prompt, got {num_samples}.')
+    if rl_config.rft_iterations < 1:
+        raise ValueError(f'rft_iterations must be >= 1, got {rl_config.rft_iterations}.')
+
+    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
+
+    template, resource_plan, _ = initialize_rl_devices(
+        configs, output_dir=output_dir, prompt_rows=prompt_rows,
+        group_requests=lambda: rft_group_requests(configs.reward))
+
+    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
+    train_batch_size = train_config.per_device_train_batch_size * dp
+    generation_batch_size = resolve_generation_batch_size(
+        rollout_config.generation_batch_size, num_prompts=len(prompts),
+        num_generations=num_samples, num_iterations=1,
+        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
+    max_steps = resolve_rollout_max_steps(
+        train_config.max_steps,
+        rollout_step_budget(
+            num_prompts=len(prompts), num_generations=rft_kept_per_prompt(rl_config, num_samples),
+            train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
+            num_train_epochs=rl_config.rft_iterations, num_iterations=1,
+            generation_batch_size=generation_batch_size),
+        recipe='rft-example')
+
+    cluster = initialize_rft_cluster(
+        configs, template=template, max_steps=max_steps, resource_plan=resource_plan,
+        inflight=generation_batch_size * num_samples)
+
+    dataloader = build_prompt_dataloader(
+        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed, shuffle=False, batch_size=generation_batch_size)
+    selector = RFTSelector(
+        num_generations=num_samples, rft_select=rl_config.rft_select,
+        rft_threshold=rl_config.rft_threshold, rft_top_k=rl_config.rft_top_k,
+        rft_max_samples_per_prompt=rl_config.rft_max_samples_per_prompt,
+        reward_scorer_names=cluster.orm_scorer_names, reward_weights=configs.reward.orm_weights)
+    state = StepState(
+        cluster.model, train_config, padding_free=configs.template.padding_free,
+        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
+        output_dir=output_dir, save_steps=checkpoint_config.save_steps,
+        extra_metrics_fn=selector.step_telemetry)
+    save_knobs = build_save_knobs(checkpoint_config, dataset_config, configs.distributed, configs.tuner,
+                                  output_dir=output_dir)
+
+    def save(name: str, is_final: bool = False) -> str:
+        state.publish_state()
+        return save_training_step(cluster.model, state.handler, name, save_knobs,
+                                  consumed_train_samples=state.global_step, is_final=is_final)
+
+    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
+
+    save_steps = checkpoint_config.save_steps
+    state.handler.on_train_begin()
+    try:
+        for round_index in range(rl_config.rft_iterations):
+            if state.reached_max():
+                break
+            kept_trajs, kept_lengths = sample_and_select(
+                cluster, configs, selector, dataloader, num_samples, generation_batch_size)
+            print(f'[rft] round {round_index}: kept {len(kept_trajs)} completions')
+            round_save_due = train_selected_samples(
+                cluster, state, kept_trajs, kept_lengths, train_batch_size, save_steps)
+            if round_save_due:
+                save(f'checkpoint-{state.global_step}')
+            if state.reached_max() or state.should_stop():
+                break
+        if state.global_step == 0:
+            raise RuntimeError(
+                f'RFT took 0 optimizer steps across {rl_config.rft_iterations} round(s); no round kept '
+                f'enough completions to fill a train_batch_size={train_batch_size} mini-batch.')
+        state.handler.on_train_end()
+        save_final_checkpoint(cluster.model, save, enabled=True)
+    finally:
+        finalize_rl_resources(
+            state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
+            rollout=cluster.rollout, remote_run=False, recipe='RFT-example',
+            auxiliary_closers=[
+                (f'orm_scorers[{index}]', id(scorer), close)
+                for index, scorer in enumerate(cluster.orm_scorers)
+                if callable(close := getattr(scorer, 'close', None))
+            ])
+    print(f'RFT finished: {state.global_step} optimizer steps over {rl_config.rft_iterations} rounds')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift rl --rl_type gkd
+
+```bash
+# pip install vllm
+# Model teacher needs two additional cards for the two-rank training group.
+CUDA_VISIBLE_DEVICES=0,1,2,3 \
+USE_SWIFT_V5=1 swift rl \
+    --rl_type gkd \
+    --model <model> \
+    --teacher_model Qwen/Qwen3.5-9B \
+    --teacher_backend model \
+    --parallel_spec dp2 \
+    --dataset '<dataset>' \
+    --tuner lora \
+    --target_modules all-linear \
+    --lmbda 0.5 \
+    --beta 0.5 \
+    --num_generations 1 \
+    --sampler_mode colocate \
+    --vllm_gpu_memory_utilization 0.5 \
+    --max_completion_length 2048 \
+    --max_length 8192 \
+    --output_dir output/gkd
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    GenerationConfig,
+    LoggingConfig,
+    ModelConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.distill.assembly import (
+    build_distill_driver,
+    distill_group_requests,
+    initialize_distill_cluster,
+)
+from swift.dev.recipe.distill.run_distill import train_distill_rows
+from swift.dev.recipe.online import fit_rollout
+from swift.dev.recipe.utils import (
+    Checkpointer,
+    RolloutStepState,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    load_prompt_rows,
+    resolve_driver_batch_budget,
+    rollout_batch_geometry,
+    rollout_component_states,
+    write_ckpt_args_json,
+)
+
+def build_configs() -> RecipeConfigs:
+    """The run as typed Config objects -- the same knob values as gkd.sh."""
+    return RecipeConfigs(
+        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
+        template=TemplateConfig(max_length=8192),
+        dataset=DatasetConfig(dataset=['<dataset>']),
+        train=TrainConfig(
+            num_train_epochs=1, per_device_train_batch_size=4, gradient_accumulation_steps=1,
+            learning_rate=2e-5, warmup_ratio=0.05, max_steps=2, gradient_checkpointing=True),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
+        checkpoint=CheckpointConfig(output_dir='output/gkd', save_steps=100, save_total_limit=2, save_only_model=True),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        rl=RLConfig(
+            rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
+            lmbda=1.0, beta=0.5, num_generations=1, max_completion_length=2048),
+        generation=GenerationConfig(temperature=1.0),
+        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
+        reward=RewardConfig(),
+    )
+
+def main() -> None:
+    configs = build_configs()
+    output_dir = configs.checkpoint.output_dir
+    prompt_rows = load_prompt_rows(configs.dataset)
+    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
+        configs,
+        output_dir=output_dir,
+        prompt_rows=prompt_rows,
+        group_requests=lambda: distill_group_requests(configs),
+    )
+    geometry = rollout_batch_geometry(
+        configs,
+        resource_plan=resource_plan,
+        num_prompts=len(prompt_rows),
+        num_generations=configs.rl.num_generations,
+        num_iterations=1,
+        recipe='gkd',
+    )
+    cluster = initialize_distill_cluster(
+        configs,
+        template=template,
+        max_steps=geometry.max_steps,
+        batch_size=geometry.batch_size,
+        resource_plan=resource_plan,
+        auxiliary_meshes=auxiliary_meshes,
+    )
+    dataloader = build_prompt_dataloader(
+        prompt_rows,
+        system=configs.template.system,
+        seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle,
+        batch_size=geometry.generation_batch_size,
+    )
+    state = RolloutStepState(
+        cluster.model,
+        configs.train,
+        padding_free=configs.template.padding_free,
+        dp_balance=configs.train.dp_balance,
+        gradient_accumulation_steps=configs.train.gradient_accumulation_steps,
+        max_steps=geometry.max_steps,
+        max_grad_norm=resolve_max_grad_norm(configs.train),
+        logging_config=configs.logging,
+        output_dir=output_dir,
+        save_steps=configs.checkpoint.save_steps,
+    )
+    driver = build_distill_driver(
+        configs,
+        cluster=cluster,
+        prompt_dataloader=dataloader,
+        batch_size=geometry.batch_size,
+        num_train_epochs=geometry.epochs,
+        max_steps=resolve_driver_batch_budget(
+            geometry.max_steps,
+            geometry.steps_per_batch,
+            resume_driver_state=None,
+            global_step=0,
+            batch_size=geometry.batch_size,
+        ),
+    )
+    checkpointer = Checkpointer(
+        cluster.model,
+        state,
+        configs.checkpoint,
+        configs.dataset,
+        configs.distributed,
+        configs.tuner,
+        output_dir=output_dir,
+        component_states=lambda: rollout_component_states(
+            driver,
+            cluster.engine,
+            trained_rows=geometry.trained_rows(state.global_step),
+            final_driver_state=state.final_driver_state,
+        ),
+        args_writer=lambda path: write_ckpt_args_json(
+            path,
+            None,
+            configs.model,
+            configs.template,
+            configs.tuner,
+            dataset_config=configs.dataset,
+            task_type=configs.model.task_type,
+            rl_config=configs.rl,
+            generation_config=configs.generation,
+        ),
+    )
+    checkpointer.snapshot_initial_adapter()
+
+    def train_batch(rows, facts):
+        lengths = [
+            prompt + response
+            for prompt, response in zip(
+                facts.get('prompt_lengths') or (), facts.get('response_lengths') or ()
+            )
+        ]
+        train_distill_rows(
+            cluster,
+            state,
+            rows,
+            lengths,
+            True,
+            train_batch_size=geometry.train_batch_size,
+            topk=configs.rl.gkd_logits_topk,
+            sft_alpha=configs.rl.sft_alpha,
+            save=checkpointer.save,
+        )
+
+    state.handler.on_train_begin()
+    try:
+        fit_rollout(
+            state,
+            driver,
+            cluster.sampler,
+            cluster.engine,
+            configs.rollout,
+            colocate=cluster.colocate,
+            train_batch=train_batch,
+        )
+        state.handler.on_train_end()
+        checkpointer.final()
+    finally:
+        finalize_rl_resources(
+            state,
+            resources=cluster,
+            remote_run=False,
+            driver=driver,
+            recipe='GKD',
+        )
+    print(f'GKD finished: {state.global_step} optimizer steps')
+
+if __name__ == '__main__':
+    main()
+```
+
+</details>
+
+#### swift infer
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift infer \
+    --model <model> \
+    --sampler transformers \
+    --dataset '<dataset>' \
+    --max_batch_size 8 \
+    --max_new_tokens 1024 \
+    --result_path output/infer.jsonl
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_infer
+
+model_config = ModelConfig(model='<model>')
+template_config = TemplateConfig()
+dataset_config = DatasetConfig(dataset=['<dataset>'])
+infer_config = InferConfig(sampler='transformers', max_batch_size=8, result_path='output/infer.jsonl')
+generation_config = GenerationConfig(max_new_tokens=1024)
+
+run_infer(model_config, template_config, dataset_config, infer_config, generation_config,
+          backend=infer_config.sampler)
+```
+
+</details>
+
+#### swift infer --task_type seq_cls
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift infer \
+    --model <model> \
+    --task_type seq_cls \
+    --num_labels 1 \
+    --sampler transformers \
+    --dataset '<dataset>' \
+    --max_batch_size 8 \
+    --result_path output/infer.jsonl
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_infer
+
+model_config = ModelConfig(model='<model>', task_type='seq_cls', num_labels=1)
+template_config = TemplateConfig()
+dataset_config = DatasetConfig(dataset=['<dataset>'])
+infer_config = InferConfig(sampler='transformers', max_batch_size=8, result_path='output/infer.jsonl')
+generation_config = GenerationConfig()
+
+run_infer(model_config, template_config, dataset_config, infer_config, generation_config,
+          backend=infer_config.sampler)
+```
+
+</details>
+
+#### swift infer --task_type embedding
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift infer \
+    --model <model> \
+    --task_type embedding \
+    --sampler transformers \
+    --dataset '<dataset>' \
+    --max_batch_size 8 \
+    --result_path output/infer.jsonl
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_infer
+
+model_config = ModelConfig(model='<model>', task_type='embedding')
+template_config = TemplateConfig()
+dataset_config = DatasetConfig(dataset=['<dataset>'])
+infer_config = InferConfig(sampler='transformers', max_batch_size=8, result_path='output/infer.jsonl')
+generation_config = GenerationConfig()
+
+run_infer(model_config, template_config, dataset_config, infer_config, generation_config,
+          backend=infer_config.sampler)
+```
+
+</details>
+
+#### swift infer --task_type reranker
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift infer \
+    --model <model> \
+    --task_type reranker \
+    --sampler transformers \
+    --dataset '<dataset>' \
+    --max_batch_size 8 \
+    --result_path output/infer.jsonl
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_infer
+
+model_config = ModelConfig(model='<model>', task_type='reranker')
+template_config = TemplateConfig()
+dataset_config = DatasetConfig(dataset=['<dataset>'])
+infer_config = InferConfig(sampler='transformers', max_batch_size=8, result_path='output/infer.jsonl')
+generation_config = GenerationConfig()
+
+run_infer(model_config, template_config, dataset_config, infer_config, generation_config,
+          backend=infer_config.sampler)
+```
+
+</details>
+
+#### swift merge
+
+```bash
+USE_SWIFT_V5=1 swift merge \
+    --adapters <adapter_dir> \
+    --replace_if_exists false
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import ModelConfig, TunerConfig
+from swift.dev.recipe.export import run_merge_lora
+
+# CLI 形式会从 adapter 目录的 args.json 还原基座模型；代码形式须显式传入。
+run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
+```
+
+</details>
+
+#### swift deploy
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift deploy \
+    --model <model> \
+    --sampler vllm \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_deploy
+
+model_config = ModelConfig(model='<model>')
+template_config = TemplateConfig()
+deploy_config = DeployConfig(host='0.0.0.0', port=8000)
+
+run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
+```
+
+</details>
+
+#### swift deploy --task_type seq_cls
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift deploy \
+    --model <model> \
+    --task_type seq_cls \
+    --num_labels 1 \
+    --sampler vllm \
+    --vllm_engine_kwargs '{"runner": "pooling"}' \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_deploy
+
+model_config = ModelConfig(model='<model>', task_type='seq_cls', num_labels=1)
+template_config = TemplateConfig()
+deploy_config = DeployConfig(host='0.0.0.0', port=8000)
+
+run_deploy(model_config, template_config, backend='vllm', engine_args={'runner': 'pooling'},
+           deploy_config=deploy_config)
+```
+
+</details>
+
+#### swift deploy --task_type embedding
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift deploy \
+    --model <model> \
+    --task_type embedding \
+    --sampler vllm \
+    --use_chat_template false \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_deploy
+
+model_config = ModelConfig(model='<model>', task_type='embedding')
+template_config = TemplateConfig(use_chat_template=False)
+deploy_config = DeployConfig(host='0.0.0.0', port=8000)
+
+run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
+```
+
+</details>
+
+#### swift deploy --task_type reranker
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift deploy \
+    --model <model> \
+    --task_type reranker \
+    --sampler vllm \
+    --use_chat_template false \
+    --host 0.0.0.0 \
+    --port 8000
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_deploy
+
+model_config = ModelConfig(model='<model>', task_type='reranker')
+template_config = TemplateConfig(use_chat_template=False)
+deploy_config = DeployConfig(host='0.0.0.0', port=8000)
+
+run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
+```
+
+</details>
+
+#### swift export
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift export \
+    --model <model> \
+    --dataset '<dataset>' \
+    --quant_method gptq \
+    --quant_bits 4 \
+    --quant_n_samples 256 \
+    --max_length 2048 \
+    --output_dir output/gptq-int4
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import DatasetConfig, ModelConfig, QuantizeConfig, TemplateConfig
+from swift.dev.recipe.export import run_quantize
+
+model_config = ModelConfig(model='<model>')
+template_config = TemplateConfig(max_length=2048)
+quantize_config = QuantizeConfig(quant_method='gptq', quant_bits=4, quant_n_samples=256)
+dataset_config = DatasetConfig(dataset=['<dataset>'])
+
+run_quantize(model_config, template_config, quantize_config, dataset_config, output_dir='output/gptq-int4')
+```
+
+</details>
+
+#### swift eval
+
+```bash
+CUDA_VISIBLE_DEVICES=0 \
+USE_SWIFT_V5=1 swift eval \
+    --model <model> \
+    --sampler vllm \
+    --eval_dataset gsm8k \
+    --eval_limit 10 \
+    --eval_output_dir output/eval
+```
+
+<details>
+<summary>Python 示例</summary>
+
+```python
+from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
+from swift.dev.recipe.infer import run_eval
+
+# vLLM engine core 以 spawn 启动并会重新 import 本脚本，故构建须放在 main 守卫内。
+if __name__ == '__main__':
+    model_config = ModelConfig(model='<model>')
+    template_config = TemplateConfig()
+    eval_config = EvalConfig(eval_dataset=['gsm8k'], eval_limit=10, eval_output_dir='output/eval')
+
+    run_eval(model_config, template_config, eval_config, backend='vllm')
+```
+
+</details>
+{/* END SCAFFOLD BOARD */}
+
+模板只保留决定功能的参数。完整的训练参数，多卡与多机配置，以及带完整训练循环的代码式写法见各功能的示例目录。

@@ -1,0 +1,193 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+
+import math
+
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                              QuantizeConfig, TemplateConfig, TrainConfig, TunerConfig)
+from swift.dev.loss import configure_loss
+from swift.dev.recipe.batching import grouped_training_batches
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.utils import Checkpointer, StepState, evaluate_loss, write_ckpt_args_json
+
+
+def build_configs() -> dict:
+    """The run as typed Config objects -- the same knob values as train.sh."""
+    return {
+        'model_config':
+        ModelConfig(
+            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16'),
+        'template_config':
+        TemplateConfig(max_length=2048),
+        # A real val split (0.05) is what the early-stop rule watches.
+        'dataset_config':
+        DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0.05),
+        # THE EARLY-STOP KNOBS: eval every 20 steps, stop after 3 stale evals, watch eval_loss.
+        'train_config':
+        TrainConfig(
+            num_train_epochs=10,
+            per_device_train_batch_size=1,
+            per_device_eval_batch_size=1,
+            gradient_accumulation_steps=8,
+            learning_rate=1e-4,
+            lr_scheduler='cosine',
+            warmup_ratio=0.05,
+            eval_strategy='steps',
+            eval_steps=20,
+            metric_for_best_model='eval_loss',
+            greater_is_better=False,
+            early_stop_interval=3),
+        'distributed_config':
+        DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config':
+        CheckpointConfig(output_dir='output', save_steps=20, save_total_limit=10),
+        'logging_config':
+        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config':
+        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'quantize_config':
+        QuantizeConfig(),
+    }
+
+
+def main() -> None:
+    cfg = build_configs()
+    model_config, template_config = cfg['model_config'], cfg['template_config']
+    dataset_config, train_config = cfg['dataset_config'], cfg['train_config']
+    distributed_config, checkpoint_config = cfg['distributed_config'], cfg['checkpoint_config']
+    tuner_config, logging_config = cfg['tuner_config'], cfg['logging_config']
+    quantize_config = cfg['quantize_config']
+    output_dir = checkpoint_config.output_dir
+
+    # THE OBJECTIVE: cross-entropy over the response tokens (plain SFT). Swap loss_type here to
+    # train a different objective on the same loop (see run_sft.sft_loss for the full knob set).
+    def objective(model):
+        configure_loss(model, loss_type=train_config.loss or 'cross_entropy')
+
+    # ASSEMBLY: configs -> objects in the recipe's locked order (twinkle initialize -> model ->
+    # tuner -> loss -> optimizer -> dataset/dataloader); validation runs inside.
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config,
+            template=template_config,
+            dataset=dataset_config,
+            train=train_config,
+            distributed=distributed_config,
+            checkpoint=checkpoint_config,
+            tuner=tuner_config,
+            logging=logging_config,
+            quantize=quantize_config,
+        ),
+        recipe='run_sft',
+        configure_loss=objective,
+        output_dir=output_dir)
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train_config.gradient_accumulation_steps
+
+    # STEP CADENCE: counters + per-step metric record (loss/grad_norm/lr) + periodic-save tail.
+    state = StepState(
+        model,
+        train_config,
+        gradient_accumulation_steps=ga,
+        max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config),
+        logging_config=logging_config,
+        output_dir=output_dir,
+        save_steps=checkpoint_config.save_steps)
+    ckpts = Checkpointer(
+        model,
+        state,
+        checkpoint_config,
+        dataset_config,
+        distributed_config,
+        tuner_config,
+        output_dir=output_dir,
+        dataloader=dataloader)
+    ckpts.snapshot_initial_adapter()
+    state.publish_state()
+    state.handler.on_train_begin()
+
+    # EARLY STOPPING: every eval_steps steps run a val-loss pass, track the best eval_loss and
+    # stop after early_stop_interval consecutive evals fail to improve it.
+    best = None
+    stale = 0
+    patience = int(train_config.early_stop_interval or 0)
+    eval_every = int(train_config.eval_steps or 0)
+
+    def micro_kwargs(unit, *, micro_batch_size):
+        return {
+            'inputs': unit,
+            'task': cluster.forward_task,
+            'gradient_accumulation_steps': 1,
+            'micro_batch_size': micro_batch_size
+        }
+
+    def stop_requested() -> bool:
+        return bool(patience and stale >= patience)
+
+    epochs = math.ceil(train_config.num_train_epochs) if state.max_steps <= 0 else 10**9
+    for epoch in range(epochs):
+        if state.reached_max() or state.should_stop() or stop_requested():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.begin_step(batch_count)
+            model.forward_backward(
+                inputs=group,
+                task=cluster.forward_task,
+                gradient_accumulation_steps=1,
+                micro_batch_size=train_config.per_device_train_batch_size)
+            state.before_optimizer_step()
+            model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
+            state.end_step(save=ckpts.save)
+            # THE EARLY-STOP DECISION POINT: periodic eval + patience counter.
+            if eval_every and state.global_step % eval_every == 0:
+                metrics = evaluate_loss(
+                    model,
+                    cluster.eval_dataloader,
+                    eval_iters=train_config.eval_iters,
+                    manual_gc=False,
+                    manual_gc_eval=False,
+                    micro_step_kwargs=micro_kwargs,
+                    global_step=state.global_step,
+                    micro_batch_size=train_config.per_device_eval_batch_size)
+                value = (metrics or {}).get('eval_loss')
+                if value is not None:
+                    # eval_loss: lower is better (greater_is_better=false in train.sh).
+                    if best is None or value < best:
+                        best, stale = value, 0
+                    else:
+                        stale += 1
+                    print(f'[early_stop] step {state.global_step}: eval_loss={value:.4f} '
+                          f'best={best:.4f} stale={stale}/{patience}')
+                    if stop_requested():
+                        print('[early_stop] patience exhausted -- stopping training')
+                        break
+            if state.reached_max() or state.should_stop():
+                break
+        if stop_requested():
+            break
+
+    state.handler.on_train_end()
+    # FINAL CHECKPOINT + args.json (model/template/tuner recorded so `swift infer --adapters` can
+    # rebuild the run without flags).
+    ckpt_dir = ckpts.final()
+    write_ckpt_args_json(
+        ckpt_dir,
+        cluster.processor,
+        model_config,
+        template_config,
+        tuner_config,
+        quantize_config,
+        dataset_config=dataset_config,
+        task_type=cluster.task_type)
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'Early-stop SFT finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
+
+
+if __name__ == '__main__':
+    main()
