@@ -18,7 +18,7 @@ If this is your first time using ms-swift on NPUs, we recommend reading this doc
 
 | Product | Supported |
 | ------- | :-------: |
-| <term>Ascend 950 series products</term> | √ |
+| <term>Ascend 950PR&950DT series products</term> | √ |
 | <term>Atlas A3 training series products</term> | √ |
 | <term>Atlas A3 inference series products</term> | x |
 | <term>Atlas A2 training series products</term> | √ |

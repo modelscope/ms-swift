@@ -18,10 +18,10 @@
 
 |产品|是否支持|
 |--|:-:|
-|<term>Ascend 950 系列产品</term>|√|
-|<term>Atlas A3 训练系列产品</term>|√|
+|<term>Ascend 950PR&950DT系列产品</term>|√|
+|<term>Atlas A3训练系列产品</term>|√|
 |<term>Atlas A3 推理系列产品</term>|x|
-|<term>Atlas A2 训练系列产品</term>|√|
+|<term>Atlas A2训练系列产品</term>|√|
 |<term>Atlas A2 推理系列产品</term>|x|
 |<term>Atlas 200I/500 A2 推理产品</term>|x|
 |<term>Atlas 推理系列产品</term>|x|
