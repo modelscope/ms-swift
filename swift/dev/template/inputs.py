@@ -13,6 +13,14 @@ from .utils import Messages, Tool, get_last_user_round, messages_to_history, nor
 logger = get_logger()
 
 
+def as_media_list(media: Any) -> List[Any]:
+    if media is None or (isinstance(media, str) and not media):
+        return []
+    if isinstance(media, (list, tuple)):
+        return list(media)
+    return [media]
+
+
 def _lift_leading_systems(messages: Messages) -> Optional[str]:
     """Pop every LEADING system message and join the blocks into one system string.
 
@@ -114,17 +122,10 @@ class StdTemplateInputs:
         if system is None:
             system = inputs.get("system")
         # media arrives either inside the messages or as row columns, never both
-        for k in list(media_kwargs.keys()):
-            mm_data = media_kwargs[k]
-
-            inputs_mm_data = inputs.get(k)
-            if isinstance(inputs_mm_data, str):
-                inputs_mm_data = [inputs_mm_data]
-            inputs_mm_data = (inputs_mm_data or []).copy()
-            if mm_data:
-                assert not inputs_mm_data, f"self.{k}: {inputs_mm_data}"
-            else:
-                media_kwargs[k] = inputs_mm_data
+        for key, message_media in media_kwargs.items():
+            row_media = as_media_list(inputs.get(key))
+            assert not (message_media and row_media), f"self.{key}: {row_media}"
+            media_kwargs[key] = message_media or row_media
 
         all_keys = {f.name for f in fields(StdTemplateInputs)}
         extra_kwargs = dict(inputs.get("extra_kwargs") or {})
@@ -152,9 +153,7 @@ class StdTemplateInputs:
                 # Native twinkle shape: placeholder already in text, media on per-message keys.
                 # Lift them so the renderer keeps the placeholder instead of dropping the image.
                 for key in ("images", "audios", "videos"):
-                    value = message.get(key)
-                    if value:
-                        res[key].extend(value if isinstance(value, (list, tuple)) else [value])
+                    res[key].extend(as_media_list(message.get(key)))
             elif (isinstance(content, list) and content and isinstance(content[0], int)) or (
                 isinstance(content, dict) and "token_ids" in content
             ):
@@ -180,11 +179,14 @@ class StdTemplateInputs:
             # twinkle's standard block carries the ref under 'url'/'path' rather than the type
             # key ({"type":"image","url":...}); fall back so the media is lifted, not dropped.
             if value is None:
-                value = item.get("url") or item.get("path")
+                value = item.get("url")
+                if value is None or (isinstance(value, (str, list, tuple)) and not value):
+                    value = item.get("path")
             if isinstance(value, dict):
                 value = value["url"]
-            if value:
-                res[f"{key}s"].append(value)
+            if value is None or (isinstance(value, (str, list, tuple)) and not value):
+                continue
+            res[f"{key}s"].append(value)
         return new_content
 
 
