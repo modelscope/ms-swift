@@ -9,7 +9,7 @@ from .sft_args import MegatronSftArguments
 class MegatronRLHFArguments(MegatronSftArguments):
     rlhf_type: Literal['dpo', 'kto', 'grpo', 'gkd', 'rm'] = 'dpo'
     loss_scale: str = 'last_round'
-    truncation_strategy: Optional[Literal['delete', 'left', 'right', 'split', None]] = None
+    truncation_strategy: Optional[Literal['delete', 'left', 'right', 'split', 'message_right', None]] = None
 
     calculate_per_token_loss: bool = False
 
