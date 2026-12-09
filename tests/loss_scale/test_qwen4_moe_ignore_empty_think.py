@@ -44,8 +44,14 @@ def _encode_messages(messages, chat_template_kwargs=None, loss_scale: str = 'def
 
 def test_qwen4_moe_non_empty_thinking_keeps_think_close_loss():
     messages = [
-        {'role': 'user', 'content': 'solve x'},
-        {'role': 'assistant', 'content': f'{THINK_O}\nstep 1\n{THINK_C}\nanswer'},
+        {
+            'role': 'user',
+            'content': 'solve x'
+        },
+        {
+            'role': 'assistant',
+            'content': f'{THINK_O}\nstep 1\n{THINK_C}\nanswer'
+        },
     ]
     contexts, weights = _encode_messages(messages)
 
@@ -58,8 +64,15 @@ def test_qwen4_moe_non_empty_thinking_keeps_think_close_loss():
 
 def test_qwen4_moe_reasoning_content_keeps_think_close_loss():
     messages = [
-        {'role': 'user', 'content': 'solve x'},
-        {'role': 'assistant', 'reasoning_content': 'step 1', 'content': 'answer'},
+        {
+            'role': 'user',
+            'content': 'solve x'
+        },
+        {
+            'role': 'assistant',
+            'reasoning_content': 'step 1',
+            'content': 'answer'
+        },
     ]
     contexts, weights = _encode_messages(messages)
 
@@ -72,8 +85,14 @@ def test_qwen4_moe_reasoning_content_keeps_think_close_loss():
 
 def test_qwen4_moe_empty_thinking_still_masked_by_ignore_empty_think():
     messages = [
-        {'role': 'user', 'content': 'hi'},
-        {'role': 'assistant', 'content': 'hello'},
+        {
+            'role': 'user',
+            'content': 'hi'
+        },
+        {
+            'role': 'assistant',
+            'content': 'hello'
+        },
     ]
     contexts, weights = _encode_messages(messages)
 
@@ -83,8 +102,14 @@ def test_qwen4_moe_empty_thinking_still_masked_by_ignore_empty_think():
 
 def test_qwen4_moe_thinking_off_keeps_think_close_untrained():
     messages = [
-        {'role': 'user', 'content': 'hi'},
-        {'role': 'assistant', 'content': 'hello'},
+        {
+            'role': 'user',
+            'content': 'hi'
+        },
+        {
+            'role': 'assistant',
+            'content': 'hello'
+        },
     ]
     contexts, weights = _encode_messages(messages, chat_template_kwargs={'reasoning_effort': 'off'})
 
@@ -94,8 +119,15 @@ def test_qwen4_moe_thinking_off_keeps_think_close_untrained():
 
 def test_qwen4_moe_explicit_zero_loss_masks_think_close():
     messages = [
-        {'role': 'user', 'content': 'solve x'},
-        {'role': 'assistant', 'content': f'{THINK_O}\nstep 1\n{THINK_C}\nanswer', 'loss': 0.0},
+        {
+            'role': 'user',
+            'content': 'solve x'
+        },
+        {
+            'role': 'assistant',
+            'content': f'{THINK_O}\nstep 1\n{THINK_C}\nanswer',
+            'loss': 0.0
+        },
     ]
     contexts, weights = _encode_messages(messages)
 
