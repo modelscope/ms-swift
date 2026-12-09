@@ -1350,7 +1350,6 @@ def _check_score_centering(
     if not cfg.score_centering:
         return
     from inspect import signature
-
     from twinkle.loss import GRPOLoss
 
     loss_type = cfg.loss_type[0] if cfg.loss_type else None

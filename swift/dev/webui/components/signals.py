@@ -79,6 +79,7 @@ class PrivilegedViewStage(StageComponent):
         view = getattr(self, '_view_instance', None)
         if view is None:
             from twinkle.processor import PrivilegedView
+
             from .resources import build_template_from
             template = build_template_from(
                 str(self.params.get('tokenizer') or ''),

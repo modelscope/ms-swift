@@ -8,10 +8,9 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from twinkle.data_format import InputFeature
 from twinkle_client import DataPlaneClient, init_twinkle_client
 from twinkle_client.sampler import vLLMSampler
-
-from twinkle.data_format import InputFeature
 
 # Gateway root including route_prefix; twinkle_client appends '/api/v1' unless present, so the server
 # MUST run with --route_prefix /api/v1 for the sampler and data-plane paths to resolve.

@@ -8,7 +8,6 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _engine(model_path):
     import torch
-
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     return TransformersEngine(model_id=model_path, dtype=torch.float32)
@@ -53,7 +52,6 @@ def _close_mid_stream(engine, prompt_ids, max_new_tokens):
     close time; the engine tokenizer is restored right after.
     """
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     async def _run():
@@ -76,7 +74,6 @@ def _close_mid_stream(engine, prompt_ids, max_new_tokens):
 
 def test_midclose_joins_worker_and_engine_still_generates(tiny_qwen2_5):
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     engine = _engine(tiny_qwen2_5)
@@ -126,7 +123,6 @@ def test_reverse_no_abort_join_leaves_worker_running(tiny_qwen2_5, monkeypatch):
     import asyncio
     import inspect
     import textwrap
-
     from twinkle.sampler.transformers_sampler import transformers_engine as mod
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 

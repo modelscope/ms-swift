@@ -108,8 +108,8 @@ class DataloaderComponent(IteratorComponent):
 def _orm_adapter(scorer: Any) -> Any:
     """Place admission scoring on its compute worker; the streaming driver receives score Futures only."""
     import uuid
-
     from twinkle.reward.worker import FunctionWorker
+
     from ..placement import NUMERIC_GROUP
 
     return FunctionWorker(scorer, remote_group=NUMERIC_GROUP, instance_id=uuid.uuid4().hex)
@@ -232,8 +232,8 @@ class StreamingDriverComponent(IteratorComponent):
             transform = getattr(self, '_score_update', None)
             if transform is None:
                 import uuid
-
                 from twinkle.processor import TrajectoryUpdate
+
                 from ..placement import NUMERIC_GROUP
 
                 transform = self._score_update = TrajectoryUpdate(
@@ -400,8 +400,8 @@ class GenerateStage(StageComponent):
         transform = getattr(self, '_prompt_transform', None)
         if transform is None:
             import uuid
-
             from twinkle.processor import TrajectoryUpdate
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._prompt_transform = TrajectoryUpdate(
@@ -480,8 +480,8 @@ class ScoreStage(StageComponent):
         transform = getattr(self, '_score_transform', None)
         if transform is None:
             import uuid
-
             from twinkle.processor import TrajectoryUpdate
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._score_transform = TrajectoryUpdate(
@@ -518,8 +518,8 @@ class SelectStage(StageComponent):
         transform = getattr(self, '_selection', None)
         if transform is None:
             import uuid
-
             from twinkle.processor import TrajectoryFilter
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._selection = TrajectoryFilter(

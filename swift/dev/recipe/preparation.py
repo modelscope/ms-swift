@@ -7,13 +7,13 @@ from swift.dev.config.adapter_config import has_adapter
 
 if TYPE_CHECKING:
     from transformers import PreTrainedTokenizerBase, ProcessorMixin
+    from twinkle import DeviceMesh
 
     from swift.dev.builder.remote import RemoteModel
     from swift.dev.config import ModelConfig
     from swift.dev.model import TrainableModel
     from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.template import Template
-    from twinkle import DeviceMesh
 
     TrainingModel = TrainableModel | RemoteModel
     ModelProcessor = PreTrainedTokenizerBase | ProcessorMixin
@@ -129,10 +129,11 @@ def prepare_training_model(
         if configs.rl is None:
             # The dummy image keeps every rank's forward on the same modules while towers are
             # sharded; whole image paths on every rank need no dummy.
+            from twinkle import Platform
+
             from swift.dev.builder.model import unsharded_multimodal_modules
             from swift.dev.model.loader import resolve_loader_cls
             from swift.dev.processor import processor_cp_size
-            from twinkle import Platform
 
             model_loader = resolve_loader_cls(model_config.model_type, model_config.model)
             towers_whole = (

@@ -177,7 +177,6 @@ def test_balancing_and_batch_observations_record_the_same_update(tmp_path):
 
 def test_batch_completion_can_run_on_a_different_thread(tmp_path, perf_clock):
     from concurrent.futures import ThreadPoolExecutor
-
     from twinkle.perf import default_recorder
 
     state = observed_state(tmp_path)

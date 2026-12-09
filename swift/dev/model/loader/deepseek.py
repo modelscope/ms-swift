@@ -541,8 +541,9 @@ class UnlimitedOCRLoader(ModelLoader):
         return config
 
     def process_model(self, model):
-        from swift.dev.patch.unlimited_ocr import UnlimitedOCRPatch
         from twinkle.patch import apply_patch
+
+        from swift.dev.patch.unlimited_ocr import UnlimitedOCRPatch
 
         apply_patch(model, UnlimitedOCRPatch())
         return model

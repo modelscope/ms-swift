@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import json
 import re
+from twinkle.data_format import attach_user_data
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import split_str_parts_by
-from twinkle.data_format import attach_user_data
 from ..preprocessor import MessagesRepairPreprocessor, Preprocessor
 from .base import DatasetLoader, SubsetMeta, register_dataset
 

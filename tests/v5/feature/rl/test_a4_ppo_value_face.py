@@ -4,10 +4,10 @@ oracles; single-point data/parameter reverse controls, no product source edited.
 
 import numpy as np
 import torch
-
-from swift.dev.recipe.policy.run_policy import train_mini_batches
 from twinkle.advantage import GAEAdvantage
 from twinkle.loss.value import PPOValueLoss
+
+from swift.dev.recipe.policy.run_policy import train_mini_batches
 
 TOL = 1e-6
 

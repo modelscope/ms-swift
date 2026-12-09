@@ -192,7 +192,7 @@ def split_rounds(messages: 'Messages') -> List[Tuple['Messages', Optional[Messag
         while i < len(messages) and messages[i]['role'] in {'user', 'tool'}:
             i += 1
         segment = messages[segment_start:i]
-        assert segment, f'two responses in a row: {messages[segment_start - 1 : segment_start + 1]}'
+        assert segment, f'two responses in a row: {messages[segment_start - 1:segment_start + 1]}'
         response_message = messages[i] if i < len(messages) else None
         if response_message is not None:
             assert response_message['role'] == 'assistant', (

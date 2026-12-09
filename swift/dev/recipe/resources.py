@@ -5,6 +5,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
 
 if TYPE_CHECKING:
+    from twinkle.advantage.base import Advantage
+    from twinkle.dataloader import DataLoader
+    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
+    from twinkle.reward import FunctionWorker, GenerativeWorker
+    from twinkle.teacher import TeacherCluster
     from twinkle_agentic.async_rl import ClusterAdapter
     from twinkle_agentic.rollout import MultiTurnRollout
 
@@ -13,11 +18,6 @@ if TYPE_CHECKING:
     from swift.dev.reward.prm import PRMSegmentWorker
     from swift.dev.template import Template
     from swift.dev.utils.scoring import PrivilegedView
-    from twinkle.advantage.base import Advantage
-    from twinkle.dataloader import DataLoader
-    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
-    from twinkle.reward import FunctionWorker, GenerativeWorker
-    from twinkle.teacher import TeacherCluster
 
 
 @dataclass(kw_only=True)

@@ -14,6 +14,7 @@ from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import collect  # noqa: F401 -- the recipes import it from here
 
 if TYPE_CHECKING:
+    from twinkle import DeviceMesh
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
     from twinkle_agentic.rollout import MultiTurnRollout
@@ -27,7 +28,6 @@ if TYPE_CHECKING:
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.recipe.resources import OnlineResources
     from swift.dev.template import Template
-    from twinkle import DeviceMesh
 
 logger = get_logger()
 
@@ -1506,15 +1506,15 @@ def initialize_rl_devices(
     parallel sizes written back before twinkle.initialize) or None; the meshes map each auxiliary
     group to its DeviceMesh. ``group_requests`` supplies the recipe's frozen-model groups.
     """
+    import twinkle
+    from twinkle import DeviceGroup, DeviceMesh, Platform
+    from twinkle.perf import Perf
     from twinkle_agentic.async_rl import estimate_plan, resource_device_groups
 
-    import twinkle
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.sandbox import SANDBOX
     from swift.dev.builder.streaming import CONTROL_GROUP, ENV_GROUP, ROLLOUT_GROUP
     from swift.dev.config import process_configs, validate_configs, validate_rollout_configs
-    from twinkle import DeviceGroup, DeviceMesh, Platform
-    from twinkle.perf import Perf
 
     model_config, template_config, dataset_config = configs.model, configs.template, configs.dataset
     train_config, distributed_config, checkpoint_config = configs.train, configs.distributed, configs.checkpoint
@@ -1720,8 +1720,9 @@ def build_rl_sampler(
         # call, and returns the twinkle SampleResponse the rollout's type guards require.
         # R3 replays the routing the served engine reports, so ask for it per request.
         return HTTPSampler(sampler, template, return_routed_experts=router_replay_mode == 'R3')
-    from swift.dev.builder import build_engine_args, build_sampler
     from twinkle import DeviceMesh
+
+    from swift.dev.builder import build_engine_args, build_sampler
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
@@ -1801,10 +1802,11 @@ def resolve_reward_scorers(
     own ``reward_<i>`` / ``prm_<i>`` group (the names the recipe's plan allocated). A PRM model
     must resolve SCALAR.
     """
+    from twinkle.reward import FunctionWorker
+
     from swift.dev.builder import build_reward_model
     from swift.dev.reward.reward import get_reward_funcs
     from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
-    from twinkle.reward import FunctionWorker
 
     plan = resolve_channel(
         list(getattr(reward_config, channel)),
@@ -2140,8 +2142,9 @@ def build_generative_eval(
             exit=None,
         )
 
-    from swift.dev.builder import build_dp_mesh, build_sampler
     from twinkle.checkpoint_engine import CheckpointEngineManager
+
+    from swift.dev.builder import build_dp_mesh, build_sampler
 
     # The hand-over sleeps the engine to free the GPU for the trainer, which each backend permits
     # only with its own memory-saver flag on (vLLM: enable_sleep_mode, sglang: enable_memory_saver).
@@ -2541,7 +2544,6 @@ class RunTracker:
         self._loss_count = 0
         self._logged_prompts = set()
         import uuid
-
         from twinkle.metric import create_metrics_reporter
 
         self.run_id = uuid.uuid4().hex

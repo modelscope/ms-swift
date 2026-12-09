@@ -8,7 +8,6 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _engine(model_path):
     import torch
-
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     return TransformersEngine(model_id=model_path, dtype=torch.float32)
@@ -26,7 +25,6 @@ def _prompt_ids(model_path):
 
 def _drain_stream(engine, prompt_ids, seed):
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     async def _run():

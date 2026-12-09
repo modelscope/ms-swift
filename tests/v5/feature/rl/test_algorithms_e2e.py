@@ -5,9 +5,9 @@ written checkpoint via ``assert_rl_trained``."""
 import math
 import os
 import pytest
+from twinkle.data_format import ground_truth, last_assistant_text
 
 from tests.v5.feature.rl.conftest import read_args_json, rl_configs, run_rl
-from twinkle.data_format import ground_truth, last_assistant_text
 
 _LN2 = math.log(2.0)
 

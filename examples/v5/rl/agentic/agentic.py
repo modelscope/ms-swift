@@ -2,6 +2,7 @@
 
 import math
 import os
+from twinkle.advantage import GRPOAdvantage
 
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -21,7 +22,6 @@ from swift.dev.recipe.utils import (Checkpointer, RolloutStepState, close_driver
                                     rollout_batch_geometry)
 from swift.dev.utils.naming import register_loss
 from swift.dev.utils.scoring import copy_inputs
-from twinkle.advantage import GRPOAdvantage
 
 OUTPUT_DIR = 'output/agentic'
 

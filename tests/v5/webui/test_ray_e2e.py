@@ -147,9 +147,10 @@ def test_grpo_circle_real_ray() -> None:
 def test_numeric_component_is_ray_actor() -> None:
     """The numeric plane is remote: the advantage estimator is constructed under the bootstrap's
     CPU group and resolves to a ray actor pool (``_actors``), never a local object."""
-    import swift.dev.webui.numeric as numeric
     import twinkle
     import twinkle.infra as infra
+
+    import swift.dev.webui.numeric as numeric
     from swift.dev.webui.components.signals import AdvantageStage
     from swift.dev.webui.session import _bootstrap
 

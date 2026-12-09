@@ -673,6 +673,7 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     if spec is None:
         return
     from twinkle import DeviceMesh
+
     from .validate import _changed_fields
 
     axes = DeviceMesh.parse_spec(spec)

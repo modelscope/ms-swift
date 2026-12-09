@@ -6,9 +6,8 @@ an eager fallback); this keeps only its return value, ``get_relative_imports(fil
 genuinely missing required dependency then fails inside forward instead of at load -- apply
 per-model around the actual load, never globally.
 """
-from typing import List
-
 from twinkle.patch import Patch
+from typing import List
 
 _MARKER = '_swift_ignore_check_imports'
 

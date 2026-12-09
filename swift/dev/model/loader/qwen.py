@@ -392,8 +392,8 @@ class Qwen4ExpLoader(Qwen3VLLoader):
         import torch
         import torch.distributed as dist
         from peft import PeftModel
-
         from twinkle.model.transformers.strategy import DeepSpeedStrategy, NativeFSDPStrategy
+
         from ._qwen4_exp import (_export_qwen4_exp_ple_ngram_cache, _load_qwen4_exp_ple_ngram_from_cache,
                                  _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host,
                                  _qwen4_exp_ple_ngram_cache_path, _qwen4_exp_single_ngram_module)
@@ -1437,8 +1437,9 @@ class Qwen3TTSLoader(ModelLoader):
         return processor
 
     def process_model(self, model):
-        from swift.dev.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
         from twinkle.patch import apply_patch
+
+        from swift.dev.patch.transformers_qwen3_tts import Qwen3TTSTrainingPatch
 
         self.delegate_to_submodel(model, 'talker', ['get_input_embeddings', 'gradient_checkpointing_enable'])
         if model.speaker_encoder is not None:
@@ -1495,8 +1496,9 @@ class WeMMEmbeddingLoader(Qwen3_5EmbLoader):
         )
 
     def process_model(self, model):
-        from swift.dev.patch.wemm_embedding import WeMMEmbeddingPatch
         from twinkle.patch import apply_patch
+
+        from swift.dev.patch.wemm_embedding import WeMMEmbeddingPatch
 
         apply_patch(model, WeMMEmbeddingPatch())
         return model

@@ -146,7 +146,6 @@ def _prm_rows(n):
 def _twinkle_pool(logits, masks):
     """Run the per-token head through twinkle's own seq_cls postprocess, as the model does."""
     import torch
-
     from twinkle.processor.base import InputProcessor
 
     processor = InputProcessor.__new__(InputProcessor)  # the pooling methods read no instance state
@@ -294,10 +293,10 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     from peft import LoraConfig, get_peft_model
     from safetensors.torch import save_file
     from tokenizers import Tokenizer, models
+    from twinkle.model import TransformersModel
 
     from swift.dev.builder.model import _resolve_model_loader
     from swift.dev.config import ModelConfig
-    from twinkle.model import TransformersModel
 
     # A tiny hermetic base (same shape family as tests/v5/component/model/test_model_loading_e2e.py).
     base, adapter = tmp_path / 'base', tmp_path / 'adapter'

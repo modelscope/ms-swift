@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from datasets import Dataset as HfDataset
+from twinkle.data_format.message import Tool as ToolInfo
 from typing import Any, Dict, List
 
 from swift.dev.dataset.loader import DatasetLoader, register_dataset
@@ -18,7 +19,6 @@ from swift.dev.reward.reward import RewardRule
 from swift.dev.template.meta import TemplateMeta
 from swift.dev.template.register import register_template
 from swift.dev.utils.plugin import PluginRegistry, ToolPlugin
-from twinkle.data_format.message import Tool as ToolInfo
 
 # --- reward: a sync rule and an async rule, one extension point ---------------------------
 # Each row is a trajectory dict; __call__ returns one float per row (None records NaN).

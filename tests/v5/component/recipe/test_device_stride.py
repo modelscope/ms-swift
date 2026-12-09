@@ -3,7 +3,6 @@
 ResourceManager maps ranks via rank//stride, so a span wider than a node's devices misplaces ranks."""
 
 import pytest
-
 from twinkle.infra._ray.resource_manager import ResourceManager
 
 

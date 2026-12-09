@@ -13,13 +13,13 @@ from swift.dev.recipe.resources import PolicyResources
 from swift.dev.recipe.utils import CRITIC_GROUP, REF_GROUP, auxiliary_mesh, build_rl_sampler, resolve_reward_scorers
 
 if TYPE_CHECKING:
+    from twinkle import DeviceMesh
+    from twinkle.advantage.base import Advantage
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
     from swift.dev.config import RewardConfig, RLConfig
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
-    from twinkle import DeviceMesh
-    from twinkle.advantage.base import Advantage
 
 
 def needs_critic(rl: RLConfig) -> bool:
@@ -226,6 +226,9 @@ def build_policy_objects(
     auxiliary_meshes: Optional[dict[str, Optional[DeviceMesh]]] = None,
     teacher_prompt: bool = False,
 ) -> PolicyResources:
+    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
+    from twinkle.sampler.vllm_sampler.quant_sync import check_quantized_weight_sync
+
     from swift.dev.builder import build_dp_mesh, build_ref_model
     from swift.dev.builder.streaming import (CONTROL_GROUP, build_rollout, effective_colocate, inflight_rows,
                                              rollout_sampling_params)
@@ -233,8 +236,6 @@ def build_policy_objects(
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.reward.prm import build_prm_segment
     from swift.dev.utils.scoring import PrivilegedView
-    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
-    from twinkle.sampler.vllm_sampler.quant_sync import check_quantized_weight_sync
 
     rl, rollout_config, reward = configs.rl, configs.rollout, configs.reward
     assert rl is not None and rollout_config is not None and reward is not None
@@ -387,7 +388,6 @@ def build_policy_objects(
 
 def group_variance(rewards_block, weights):
     import torch
-
     from twinkle.advantage import nanstd, reduce_rewards
 
     if len(rewards_block) <= 1:
@@ -406,8 +406,9 @@ def group_variance(rewards_block, weights):
 def on_group(rl: RLConfig, reward: RewardConfig, sampling_params: dict, num_orms: int):
     if not rl.dynamic_sample and rl.advantage_estimator != 'remax':
         return None
-    from swift.dev.utils.scoring import build_reward_weights
     from twinkle.data_format import attach_user_data
+
+    from swift.dev.utils.scoring import build_reward_weights
 
     weights = build_reward_weights(reward.orm_weights, num_orms) if num_orms else None
 

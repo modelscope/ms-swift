@@ -5,9 +5,9 @@ import torch
 from dataclasses import dataclass, field
 from PIL import Image
 from torch import nn as nn
+from twinkle.utils import to_device
 from typing import Any, Dict, List, Literal, Optional
 
-from twinkle.utils import to_device
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..inputs import StdTemplateInputs

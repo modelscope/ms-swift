@@ -2,12 +2,12 @@
 
 import pytest
 import torch
+from twinkle import Platform
 from types import SimpleNamespace
 
 from swift.dev.processor import InputProcessor, processor_kwargs
 from swift.dev.template import Template
 from swift.dev.template.conventions import model_payload_keys
-from twinkle import Platform
 
 
 @pytest.fixture(autouse=True)

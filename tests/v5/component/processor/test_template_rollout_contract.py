@@ -3,12 +3,12 @@
 
 import pytest
 from pathlib import Path
+from twinkle.template.contract import engine_input_ids
 
 from swift.dev.template.base import MaxLengthError, Template
 from swift.dev.template.conventions import is_bookkeeping_key, model_payload_keys
 from swift.dev.template.meta import TemplateMeta
 from swift.dev.template.output import OutputCodec
-from twinkle.template.contract import engine_input_ids
 
 IGNORE = -100
 
