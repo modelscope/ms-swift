@@ -11,18 +11,23 @@ from .hermes import HermesAgentTemplate, HunyuanHermesAgentTemplate
 from .hy_v3 import HyV3AgentTemplate, HyV3PreviewAgentTemplate
 from .kimi_k3 import KimiK3AgentTemplate
 from .kimi_k25 import KimiK25AgentTemplate
+from .lfm3 import LFM3AgentTemplate
 from .ling3 import Ling3AgentTemplate
 from .llama import Llama3AgentTemplate, Llama4AgentTemplate
 from .minicpm5 import MiniCPM5AgentTemplate
 from .minimax_m2 import MinimaxM2AgentTemplate
 from .minimax_m3 import MinimaxM3AgentTemplate
 from .mistral import Mistral2512AgentTemplate, MistralAgentTemplate
+from .nanbeige import NanbeigeAgentTemplate
 from .nemotron import Nemotron3_5AgentTemplate
 from .qwen import QwenEnAgentTemplate, QwenEnParallelAgentTemplate, QwenZhAgentTemplate, QwenZhParallelAgentTemplate
 from .qwen3_coder import Qwen3_5AgentTemplate, Qwen3CoderAgentTemplate
+from .qwen4_moe import Qwen4MoeAgentTemplate
 from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
 from .spark import Spark2_5AgentTemplate
+from .step3_vl import Step3VLAgentTemplate
+from .tml import Inkling2LoopAgentTemplate
 from .toolbench import ToolBenchAgentTemplate
 from .xing4_0 import Xing4_0AgentTemplate
 from .youtu import YoutuAgentTemplate
@@ -36,8 +41,11 @@ agent_template_map = {
     'qwen_zh': QwenZhAgentTemplate,
     'qwen_en_parallel': QwenEnParallelAgentTemplate,
     'qwen_zh_parallel': QwenZhParallelAgentTemplate,
+    'lfm3': LFM3AgentTemplate,
     'qwen3_coder': Qwen3CoderAgentTemplate,
     'qwen3_5': Qwen3_5AgentTemplate,
+    'nanbeige': NanbeigeAgentTemplate,
+    'qwen4_moe': Qwen4MoeAgentTemplate,
     'hermes': HermesAgentTemplate,
     'hunyuan_hermes': HunyuanHermesAgentTemplate,
     'hy_v3_preview': HyV3PreviewAgentTemplate,
@@ -77,5 +85,7 @@ agent_template_map = {
     'kimi_k25': KimiK25AgentTemplate,
     'kimi_k3': KimiK3AgentTemplate,
     'ling3': Ling3AgentTemplate,
+    'step3_vl': Step3VLAgentTemplate,
     'minicpm5': MiniCPM5AgentTemplate,
+    'inkling2_loop': Inkling2LoopAgentTemplate,
 }

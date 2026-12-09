@@ -1,0 +1,45 @@
+ms-swift · Wing — logo delivery
+================================
+
+Package contents
+----------------
+1-logo-svg/    矢量母版与全部变体（优先使用这一组）
+                 ms-swift-symbol.svg              单标，256 画布，黑色
+                 ms-swift-horizontal.svg          横式组合（首选）
+                 ms-swift-stacked.svg             竖式组合
+                 ms-swift-horizontal-tagline.svg  横式 + 标语
+                 ms-swift-avatar.svg              头像（蓝底反白）
+                 *-black.svg / *-white.svg / *-mono-4a5588.svg
+                                                 单色、反白、单色品牌色
+                 ms-swift-symbol-square.svg       方形留白版（社媒/头像）
+                 ms-swift-symbol-favicon.svg      紧凑方形版
+                 ms-swift-symbol-app-icon.svg     圆角方块图标（白标蓝底）
+
+2-web-icons/   Web / PWA 图标成品
+                 favicon.ico (16/32/48) · favicon-16/32/48.png · favicon.svg
+                 apple-touch-icon.png (180) · icon-192.png · icon-512.png
+                 maskable-512.png · site.webmanifest · head-snippet.html
+
+3-png/         常用位图尺寸（透明底），给 PPT / 文档 / 第三方平台
+4-preview/     效果预览：变体总览、展示板、周边、README 横幅、主视觉
+
+Usage rules
+-----------
+Clear space     四周留白 ≥ 单标的 1/4 宽度（lockup 按字标 x-height 计）。
+Minimum size    单标 24 px / 印品 8 mm；横式组合宽 ≥ 96 px / 24 mm。
+                低于此值请改用小尺寸剪影版。
+Colour          渐变 #3A6491 → #4A5588 → #5C4383（仅用于浅底）；
+                单色 #4A5588；深色底用反白版；不要给反白版加描边。
+Backgrounds     浅底用黑/渐变版；#3A6491 或深色底用反白版。
+Do not          拉伸变形、改字标字体、加投影/发光、旋转、裁剪单标，
+                或在图案上叠字。
+
+Notes
+-----
+· 字标字体：Inter Bold（SIL Open Font License 1.1，可商用、可嵌入、可再分发），
+  已转曲为路径，SVG 内无 <text>、无字体依赖，任何设备渲染完全一致。
+  标语与横幅小字使用 Inter Regular，同样已转曲。
+· 改字重/字距需重新转曲；字体文件在项目 fonts/ 目录，可直接交付给设计方。
+· 符号已做平滑重绘：每条轮廓 26 个锚点、全程 C 曲线，无折角、无位图描摹残留。
+  如需进一步减少锚点，可在 Illustrator / Figma 里用 Simplify 微调。
+· 所有文件为纯 SVG：无位图、无滤镜、无 mask、无 <text>。

@@ -640,7 +640,10 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
 
     sequence_parallel: bool = False
     context_parallel_size: int = 1
-    cp_comm_type: Optional[Union[str, List[str]]] = None
+    # List[str] first: transformers' HfArgumentParser probes isinstance(None, __args__[1]) on a
+    # 3-way Union and dies on a subscripted generic there; with str second the field parses as
+    # a single str (the broadcast form mcore accepts), same as legacy's Union[str, dict, None] fix.
+    cp_comm_type: Optional[Union[List[str], str]] = None
     cp_partition_mode: Literal['zigzag', 'contiguous'] = 'zigzag'
     sequence_packing_scheduler: Optional[Literal['dp_balanced', 'default_dynamic_cp']] = None
     tp_comm_overlap: bool = False
@@ -901,7 +904,7 @@ class MegatronArguments(RLHFMegatronArgumentsMixin, MegatronTunerMixin):
                 raise ValueError(f'Model: {self.model} is not supported.')
         self._init_teacher_model()
         if self.apply_wd_to_qk_layernorm and self.model_type not in {
-                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp'
+                'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'
         }:
             raise ValueError(f'apply_wd_to_qk_layernorm is only supported for {self.model_type} ')
         if self.pipeline_model_parallel_size == 1 and (self.decoder_first_pipeline_num_layers is not None

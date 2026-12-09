@@ -102,17 +102,20 @@ def get_target_modules(args, model) -> Union[str, List[str]]:
                 freeze_vit=args.freeze_vit,
                 freeze_aligner=args.freeze_aligner,
                 include_embedding='all-embedding' in target_modules)
-            if args.model_type == 'qwen4_exp':
+            if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
                 target_regex = r'^(?!.*\bindexer\.)' + target_regex
             return target_regex
         else:
             target_modules.remove('all-linear')
             target_modules += find_all_linears(model)
+            excludes = getattr(getattr(model, 'model_meta', None), 'lora_exclude_modules', ())
+            if excludes:
+                target_modules = [name for name in target_modules if not any(key in name for key in excludes)]
     if 'all-embedding' in target_modules:
         target_modules.remove('all-embedding')
         target_modules += find_embedding(model)
     target_modules = _drop_mamba_incompatible_targets(target_modules, model)
-    if args.model_type == 'qwen4_exp' and 'all-linear' in args.target_modules:
+    if args.model_type in {'qwen4_exp', 'qwen4_moe'} and 'all-linear' in args.target_modules:
         targets = '|'.join(re.escape(name) for name in target_modules)
         return rf'^(?!.*\bindexer\.)(?:.*\.)?(?:{targets})$'
     return target_modules
@@ -430,8 +433,18 @@ class TunerMixin:
         if is_deepspeed_zero3_enabled():
             _patch_modules_to_save_zero3()
         model = apply_model_prepare_hooks(args, model)
-        if (args.model_type == 'qwen4_exp' and args.fsdp and args.fsdp_config.get('fsdp_version', 2) == 2):
-            from swift.model.models.qwen import _pin_qwen4_exp_ple_ngram_on_host
+        # Non-FSDP runs already placed the table at load time, making this an idempotent no-op;
+        # FSDP needs it here because the tuner decides trainability first, and a host-resident
+        # table cannot receive gradients.
+        if args.model_type in {'qwen4_exp', 'qwen4_moe'}:
+            from swift.model.models.qwen import _parse_qwen4_exp_ple_cpu_offload, _pin_qwen4_exp_ple_ngram_on_host
             from swift.template import Template
+            if is_deepspeed_zero3_enabled():
+                logger.warning('The PLE n-gram table cannot be offloaded under DeepSpeed: `zero.Init()` flattens it '
+                               'before it can be moved to host memory. Use `--fsdp fsdp2` to train this model with '
+                               'the table offloaded.')
+            elif args.tuner_type == 'full' and _parse_qwen4_exp_ple_cpu_offload():
+                logger.warning('The PLE n-gram table is offloaded to host memory and frozen. '
+                               'Set NGRAM_EMBEDDING_CPU_OFFLOAD=0 to train it on the accelerator.')
             _pin_qwen4_exp_ple_ngram_on_host(Template.get_base_model(model))
         return model

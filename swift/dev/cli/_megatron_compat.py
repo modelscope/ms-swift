@@ -1,0 +1,96 @@
+# Copyright (c) ModelScope Contributors. All rights reserved.
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING, Optional, Sequence
+
+if TYPE_CHECKING:
+    from swift.dev.config import DistributedConfig, ModelConfig, TrainConfig, TunerConfig
+
+
+def peek_backend(argv: Sequence[str]) -> Optional[str]:
+    """Read ``--backend`` straight from raw argv, before the Configs are parsed.
+
+    The backend selects which legacy-flag contract applies (Megatron and Transformers expose
+    different knobs), so it has to be known before ``reject_legacy_only_flags`` runs.
+    """
+    from swift.dev.cli.parser import _scan_flag
+
+    for index, token in enumerate(argv):
+        if not token.startswith('--'):
+            continue
+        option, value, _, _ = _scan_flag(argv, index)
+        if option.replace('-', '_') != 'backend':
+            continue
+        return value
+    return None
+
+
+def is_megatron_argv(argv: Sequence[str]) -> bool:
+    """Whether raw argv selects the Megatron backend via ``--backend megatron``."""
+    return peek_backend(argv) == 'megatron'
+
+
+def enter_megatron_backend(distributed_config: 'DistributedConfig') -> None:
+    """Pin the runtime prerequisites every Megatron run needs, regardless of the command."""
+    os.environ.setdefault('CUDA_DEVICE_MAX_CONNECTIONS', '1')
+    distributed_config.backend = 'megatron'
+    # WORLD_SIZE comes from torchrun; megatron defaults to ray, so fall back to NPROC_PER_NODE
+    # then the visible device count (defaulting to 1 would pin nproc and refuse multi-rank runs).
+    from swift.dev.builder.model import _visible_device_count
+
+    distributed_config.nproc_per_node = (
+        distributed_config.nproc_per_node or int(os.environ.get('WORLD_SIZE') or 0)
+        or int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count() or 1)
+
+
+def _fix_mtp(model_config: 'ModelConfig') -> None:
+    if model_config.mtp_num_layers is None:
+        model_config.mtp_loss_scaling_factor = None
+
+
+def _derive_megatron_ga(train_config: 'TrainConfig', distributed_config: 'DistributedConfig', world_size: int) -> None:
+    """Run the shared GA derivation against the launcher's effective world size.
+
+    The launcher value is handed in explicitly (nproc_per_node is per-node on multi-node runs);
+    nproc_per_node is swapped only for the call and restored after.
+    """
+    if train_config.global_batch_size is None:
+        return
+    from swift.dev.config.process import _derive_gradient_accumulation_steps
+
+    original_nproc = distributed_config.nproc_per_node
+    distributed_config.nproc_per_node = world_size
+    try:
+        _derive_gradient_accumulation_steps(train_config, distributed_config, True)
+    finally:
+        distributed_config.nproc_per_node = original_nproc
+
+
+def _select_megatron_tuner(tuner: 'TunerConfig') -> Optional['TunerConfig']:
+    # The shared base default ('lora') is honoured under BOTH backends; pass --tuner full
+    # explicitly. trainable_tokens and friends are refused: mcore cannot consume those adapters.
+    if tuner.tuner == 'full':
+        # Keep a full config that carries a tower-freeze knob (same rule as select_tuner); the
+        # default full config folds to None.
+        from swift.dev.cli.parser import keeps_full_freeze
+
+        return tuner if keeps_full_freeze(tuner) else None
+    if tuner.tuner == 'lora':
+        return tuner
+    raise NotImplementedError(f'dev Megatron training supports tuner in {{full, lora}}, got {tuner.tuner!r}.')
+
+
+def configure_megatron(model_config: 'ModelConfig', train_config: 'TrainConfig',
+                       distributed_config: 'DistributedConfig', tuner_config: 'TunerConfig') -> Optional['TunerConfig']:
+    """Apply the Megatron training shim in place; return the selected tuner (None for full-param)."""
+    enter_megatron_backend(distributed_config)
+    # Same fallback order as _derive_gradient_accumulation_steps: WORLD_SIZE (torchrun child)
+    # first, else nproc_per_node (python-direct driver); a mismatch would fake a GA conflict.
+    world_size = int(os.environ.get('WORLD_SIZE') or distributed_config.nproc_per_node or 1)
+    _fix_mtp(model_config)
+    if train_config.weight_decay_incr_style == 'constant':
+        train_config.start_weight_decay = None
+        train_config.end_weight_decay = None
+    _derive_megatron_ga(train_config, distributed_config, world_size)
+    return _select_megatron_tuner(tuner_config)

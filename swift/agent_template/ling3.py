@@ -83,7 +83,8 @@ class Ling3AgentTemplate(BaseAgentTemplate):
             tool_call = self._parse_tool_call(message['content'])
             tc = '<tool_call>' + tool_call['name']
             for arg_key, arg_value in tool_call['arguments'].items():
-                tc += '<arg_key>' + arg_key + '</arg_key>'
+                # the jinja puts every <arg_key> on its own line, right after the function name
+                tc += '\n<arg_key>' + arg_key + '</arg_key>'
                 tc += '\n<arg_value>'
                 if isinstance(arg_value, str):
                     tc += arg_value

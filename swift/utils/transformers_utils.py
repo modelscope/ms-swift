@@ -247,7 +247,7 @@ def get_multimodal_target_regex(
         else:
             target_modules = find_all_linears(sub_module, model_arch, extra_layers)
         if exclude_router and model.model_info.is_moe_model:
-            target_modules = [tm for tm in target_modules if tm not in {'gate'}]
+            target_modules = [tm for tm in target_modules if tm not in {'gate', 'shared_expert_gate'}]
         if not target_modules:
             continue
         rejected_pattern = rf'(?!({"|".join(rejected_modules)}))' if rejected_modules else ''
@@ -335,7 +335,7 @@ def get_modules_to_not_convert(model):
     suffix_list = []
     if model.model_info.is_moe_model:
         suffix_list += ['mlp.gate', 'mlp.shared_expert_gate']
-    if model_type in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp'}:
+    if model_type in {'qwen3_next', 'qwen3_5', 'qwen3_5_moe', 'qwen4_exp', 'qwen4_moe'}:
         suffix_list += ['in_proj_a', 'in_proj_b']
     if model_arch is not None:
         for key in ['vision_tower', 'aligner']:
@@ -346,7 +346,7 @@ def get_modules_to_not_convert(model):
     res = []
     for n, m in model.named_modules():
         # Keep the QSA indexer out of quantization.
-        if model_type == 'qwen4_exp' and '.indexer.' in n:
+        if model_type in {'qwen4_exp', 'qwen4_moe'} and '.indexer.' in n:
             res.append(n)
             continue
         if 'linear' in m.__class__.__name__.lower() and (any(n.endswith(suffix) for suffix in suffix_list)

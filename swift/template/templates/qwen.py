@@ -23,7 +23,7 @@ from ..constant import LLMTemplateType, MLLMTemplateType
 from ..register import register_template
 from ..template_inputs import StdTemplateInputs
 from ..template_meta import TemplateMeta
-from ..utils import Context, Word, findall
+from ..utils import Context, Word, findall, get_last_user_round
 from ..vision_utils import load_audio, load_batch, load_video_ovis2, load_video_ovis2_5
 from .llama import Llama3TemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
@@ -57,7 +57,8 @@ register_template(Qwen2_5TemplateMeta(LLMTemplateType.qwen2_5))
 register_template(QwenTemplateMeta(LLMTemplateType.qwq_preview, default_system=qwq_preview_system))
 
 register_template(
-    QwenTemplateMeta(LLMTemplateType.qwq, default_system=None, is_thinking=True, thinking_prefix='<think>\n'))
+    QwenTemplateMeta(
+        LLMTemplateType.qwq, default_system=None, is_thinking=True, force_thinking=True, thinking_prefix='<think>\n'))
 
 
 @dataclass
@@ -66,7 +67,17 @@ class Qwen3MixedTemplateMeta(QwenTemplateMeta):
     non_thinking_prefix: str = '<think>\n\n</think>\n\n'
 
 
-register_template(Qwen3MixedTemplateMeta(LLMTemplateType.qwen3, is_thinking=True))
+class Qwen3Template(Template):
+
+    def _non_thinking_prefix_start(self, messages):
+        # Only the final assistant gets the empty block; a trailing user disables it.
+        last_assistant = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]['role'] == 'assistant'), -1)
+        return max(get_last_user_round(messages), last_assistant)
+
+
+register_template(
+    Qwen3MixedTemplateMeta(
+        LLMTemplateType.qwen3, template_cls=Qwen3Template, is_thinking=True, default_enable_thinking=True))
 
 QWEN3_GUARD_TEMPLATE = (
     '<|im_start|>user\n'
@@ -93,7 +104,11 @@ register_template(Qwen3MixedTemplateMeta(
 
 register_template(
     QwenTemplateMeta(
-        LLMTemplateType.qwen3_thinking, default_system=None, is_thinking=True, thinking_prefix='<think>\n'))
+        LLMTemplateType.qwen3_thinking,
+        default_system=None,
+        is_thinking=True,
+        force_thinking=True,
+        thinking_prefix='<think>\n'))
 
 register_template(QwenTemplateMeta(LLMTemplateType.qwen3_nothinking, default_system=None))
 
@@ -471,11 +486,18 @@ class Qwen2VLTemplate(Template):
             return inputs
         input_ids = inputs['input_ids']
         base_model = self.get_base_model(model)
+        # transformers restructured the VL classes: pre-5.x keeps the text model (carrying embed_tokens)
+        # and the vision tower as sibling top-level attributes (base_model.model / base_model.visual);
+        # 5.x nests both under base_model.model -- a Qwen2_5_VLModel holding .language_model and .visual.
+        # Resolve the text embedding and the vision tower off the SAME branch so the layout difference is
+        # decided once; reading `model.visual` unconditionally (the pre-5.x spelling) AttributeErrors on 5.x.
         if hasattr(base_model.model, 'embed_tokens'):
             inputs_embeds = base_model.model.embed_tokens(input_ids)
+            visual = base_model.visual
         else:
             inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
-        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, model.visual, self.processor, model.config)
+            visual = base_model.model.visual
+        inputs_embeds = self._get_inputs_embeds_hf(inputs_embeds, inputs, visual, self.processor, model.config)
         return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
@@ -673,6 +695,11 @@ class Qwen3_5Template(Qwen3VLTemplate):
 
 
 class Qwen3_8Template(Qwen3_5Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja wraps every assistant turn, history and tool-call turns included
+        return -1
+
     reasoning_effort_instructions = {
         'xhigh': ('Reasoning effort is set to xhigh. Please think carefully through the task, validate key '
                   'assumptions, consider plausible alternatives, and prioritize correctness, consistency, '
@@ -744,6 +771,7 @@ register_template(
         default_system=None,
         thinking_prefix='<think>\n',
         non_thinking_prefix='<think>\n\n</think>\n\n',
+        default_enable_thinking=True,
         agent_template='qwen3_5',
         is_thinking=True))
 
@@ -756,6 +784,7 @@ register_template(
         non_thinking_prefix='<think>\n\n</think>\n\n',
         agent_template='qwen3_5',
         preserve_thinking=True,
+        default_enable_thinking=True,
         is_thinking=True))
 
 register_template(
@@ -909,21 +938,30 @@ def _get_omni_video_defaults(processor, version):
     position_id_per_seconds = getattr(processor, 'position_id_per_seconds', None)
     if seconds_per_chunk is not None and position_id_per_seconds is not None:
         return seconds_per_chunk, position_id_per_seconds
-    if version == 'omni_v2_5':
-        from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
-        default = Qwen2_5OmniProcessorKwargs._defaults
-    elif version == 'omni_v3':
-        from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import Qwen3OmniMoeProcessorKwargs
-        default = Qwen3OmniMoeProcessorKwargs._defaults
-        # Fix: WhisperFeatureExtractor defaults to truncation=True, which silently
-        # truncates audio longer than 30s. Qwen3 Omni supports variable-length audio,
-        # so we must disable truncation. See: huggingface/transformers#41473
-        default.setdefault('audio_kwargs', {})
-        default['audio_kwargs']['truncation'] = False
-    else:
-        raise ValueError(f'Unsupported omni version: {version!r}')
-    videos_kwargs = default['videos_kwargs']
-    return videos_kwargs['seconds_per_chunk'], videos_kwargs['position_id_per_seconds']
+    videos_kwargs = getattr(processor, 'videos_kwargs', None) or {}
+    if 'seconds_per_chunk' in videos_kwargs and 'position_id_per_seconds' in videos_kwargs:
+        return videos_kwargs['seconds_per_chunk'], videos_kwargs['position_id_per_seconds']
+    try:
+        if version == 'omni_v2_5':
+            from transformers.models.qwen2_5_omni.processing_qwen2_5_omni import Qwen2_5OmniProcessorKwargs
+            default = Qwen2_5OmniProcessorKwargs._defaults
+        elif version == 'omni_v3':
+            from transformers.models.qwen3_omni_moe.processing_qwen3_omni_moe import Qwen3OmniMoeProcessorKwargs
+            default = Qwen3OmniMoeProcessorKwargs._defaults
+            # Fix: WhisperFeatureExtractor defaults to truncation=True, which silently
+            # truncates audio longer than 30s. Qwen3 Omni supports variable-length audio,
+            # so we must disable truncation. See: huggingface/transformers#41473
+            default.setdefault('audio_kwargs', {})
+            default['audio_kwargs']['truncation'] = False
+        else:
+            raise ValueError(f'Unsupported omni version: {version!r}')
+        videos_kwargs = default['videos_kwargs']
+        return videos_kwargs['seconds_per_chunk'], videos_kwargs['position_id_per_seconds']
+    except (AttributeError, KeyError) as e:
+        # transformers>=5.25 drops Qwen*ProcessorKwargs._defaults; the processor
+        # class attributes above are the supported source, so this path only
+        # triggers for remote processors that expose neither.
+        raise ValueError(f'Cannot resolve omni video defaults for {version!r} from {type(processor).__name__}') from e
 
 
 def _build_media_placeholder_text(processor, audios, images, videos) -> str:
@@ -1741,6 +1779,9 @@ class Ovis2_5Template(Template):
     skip_prompt = False
     support_padding_free = True
 
+    def _add_non_thinking_prefix(self, inputs) -> None:
+        pass
+
     def init_env_args(self) -> None:
         super().init_env_args()
         self.min_pixels = get_env_args('min_pixels', int, 448 * 448)
@@ -1846,7 +1887,9 @@ register_template(
         template_cls=Ovis2_5Template,
         default_system=None,
         is_thinking=True,
-    ))
+        # The official jinja only emits the empty think block at the generation prompt.
+        non_thinking_prefix='<think>\n\n</think>\n\n',
+        default_enable_thinking=True))
 
 
 @dataclass
