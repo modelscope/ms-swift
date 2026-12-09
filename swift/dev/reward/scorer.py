@@ -241,7 +241,9 @@ class RewardModel:
         from twinkle.data_format import conversation
 
         features = [self.template.encode(copy.deepcopy(conversation(row))) for row in rows]
-        outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls')
+        # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default
+        # loss (cross-entropy) would crash on ``labels=None``; the score is the head's logits alone.
+        outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls', compute_loss=False)
         # Under ray, forward_only hands back a LazyCollect Future; materialise BEFORE any tensor
         # conversion (torch.as_tensor probes len(), which fails on a remote 0-d tensor).
         logits = collect(outputs.get('logits'))

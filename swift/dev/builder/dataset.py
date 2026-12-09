@@ -461,7 +461,8 @@ def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, A
     """One raw dataset row -> the prompt row contract a rollout reads.
 
     ``system`` replaces the row's own system turn and the trailing assistant turn (a reference answer)
-    is moved off the prompt. The encoder's prompt columns stay top-level; every other column rides as
+    is moved off the prompt. The encoder's prompt columns stay top-level, and so does ``checks``
+    (the terminal checks the rollout itself runs when an episode ends); every other column rides as
     packed ``user_data`` (a preprocessor's own ``user_data`` entries win and are never nested). A
     reward reads the result with ``twinkle.data_format.ground_truth(row, key)``.
     """
@@ -477,7 +478,7 @@ def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, A
     labels: Dict[str, Any] = {}
     for key, value in row.items():
         if key != 'messages':
-            (shaped if key in PROMPT_INPUT_KEYS else labels)[key] = value
+            (shaped if key in PROMPT_INPUT_KEYS or key == 'checks' else labels)[key] = value
     packed = dict(labels.pop('user_data', None) or [])
     if labels or packed:
         shaped['user_data'] = pack_user_data({**labels, **packed})

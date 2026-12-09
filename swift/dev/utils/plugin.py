@@ -129,7 +129,7 @@ class PluginKind:
 _BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm',
                          'swift.dev.builder.sandbox',
                          'swift.dev.callback', 'swift.dev.builder.optimizer_plugins',
-                         'swift.dev.harness')
+                         'swift.dev.harness', 'swift.dev.episode_end')
 
 
 def _declare_builtin_kinds() -> None:
