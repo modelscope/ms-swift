@@ -1,5 +1,5 @@
 ---
-title: 📚 Custom Datasets
+title: Custom Datasets
 description: Pass files directly, declare a dataset_info.json, or write a custom preprocessor to connect training data, plus the standard data format for each task.
 ---
 
@@ -11,7 +11,7 @@ There are three ways to connect a custom dataset. Each gives more control over t
 
 The data flow is: raw files or Hub dataset → preprocessor converts raw fields into the standard format (non-standard column names are detected and renamed by the format converter based on column names) → validate `messages` and the additional columns → [template encoding](./template.mdx) → batch. The preprocessor is responsible for fields and sample structure; the template is responsible for the tokens, media inputs and loss mask the model needs. Do not concatenate model-specific special tokens by hand inside the preprocessor.
 
-## 📚 Pass data directly
+## Pass data directly
 
 Save the following two lines as `train.jsonl`. Each line of a JSONL file is an independent JSON object; do not wrap the file in an outer array:
 
@@ -37,7 +37,7 @@ Multiple paths can be passed: `--dataset ./a.jsonl ./b.jsonl`. Hub datasets use 
 
 Read formats: `.jsonl` and `.json` are read line by line directly; `.csv`, `.parquet`, `.txt` and so on are handed to the `datasets` builder, and empty CSV cells are kept as empty strings rather than NaN; dataset directories (including Hub snapshots) are read as Arrow. The reader implementation is in [storage](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset/storage); common formats do not need separate registration.
 
-## 📚 Standard data format
+## Standard data format
 
 The standard row is built around `messages`, with other columns added per task. The table below lists what each task requires of the standard row:
 
@@ -60,7 +60,7 @@ General conventions:
 - Unrecognized columns are not deleted. They are passed through with the sample to the reward function, metrics and other downstream components.
 - **Message order**: user and assistant messages are not required to alternate strictly. Several system messages may be written in a row at the beginning; they are merged into one in order at encoding time (separated by blank lines). system messages can only appear at the beginning; one in the middle raises an error. A turn consists of several user/tool messages followed by one assistant reply: several consecutive user messages, or a user message right after a tool result, are each rendered as a separate conversation turn by the official template and are not merged. Several consecutive assistant messages are treated as one reply, with their content concatenated. When the row ends on a user/tool message with no reply, it is rendered as an inference prompt.
 
-### 📖 Pre-training
+### Pre-training
 
 `messages` contains a single assistant message, and the whole text takes part in the loss:
 
@@ -184,7 +184,7 @@ Multimodal data uses the format above; the only change is that a message's `cont
 - Media paths must be visible to the process that actually performs the encoding. In remote training, a path on the client's local machine does not automatically become a path the server can read.
 - `messages`, `rejected_messages` and `positive_messages` for preference, sequence classification, Embedding and other tasks can also contain content parts.
 
-### 🎯 Preference data (DPO / ORPO / CPO / SimPO / RM)
+### Preference data (DPO / ORPO / CPO / SimPO / RM)
 
 `messages` is the chosen conversation and `rejected_messages` is the rejected conversation. It is a complete conversation and can contain content parts just like `messages`. The rejected conversation does not inherit any column of the chosen one; `system`, tools and media must all be written inside `rejected_messages`. Add `rejected_tools` only when the tool set differs from the chosen one:
 
@@ -201,7 +201,7 @@ The rejected side of a multi-turn or Agent trajectory is likewise given as a com
 - RM training can additionally provide a `margin` column (float) as the margin of that preference pair.
 - To check the final encoded result of the chosen and rejected sides, see the [template documentation](./template.mdx): after building the template, run `template.set_mode('rlhf')`, then `encode` the sample and decode `chosen_labels` and `rejected_labels` separately.
 
-### 🎯 KTO
+### KTO
 
 `label` is a boolean or a 0/1 integer that marks the reply as chosen or rejected. KTO is an unpaired algorithm: each row has a single completion and `rejected_messages` is not used. The KL reference point needed by the loss is constructed by the training loop by mismatching replies from other rows in the batch, so it does not need to be provided in the data:
 
@@ -210,7 +210,7 @@ The rejected side of a multi-turn or Agent trajectory is likewise given as a com
 {"messages": [{"role": "user", "content": "1+1 等于几"}, {"role": "assistant", "content": "等于 2"}], "label": true}
 ```
 
-### 🎯 PPO / GRPO
+### PPO / GRPO
 
 Only the prompt is provided: `messages` ends with a user message. If an assistant reply is attached at the end, it is removed automatically and only the part up to the last user message is kept. The removed reply is not used as a reference answer; reference answers should go in an extra column. SFT-format data can therefore be reused directly:
 
@@ -266,11 +266,11 @@ class MyReward(RewardRule):
 
 Reference answers should not be concatenated into the user input. For how rewards are registered, the async form and reward models, see the [plugin documentation](./plugins.mdx).
 
-### 🎯 GKD
+### GKD
 
 The data format is the same as supervised fine-tuning; `messages` contains the full teacher reply. `--lmbda` is the probability that each batch uses student online generations (on-policy); the remaining batches use the replies in the dataset (off-policy), so the replies in the dataset are not removed.
 
-### 🏷️ Sequence classification
+### Sequence classification
 
 `label` is a scalar or a list, decided by `--task_type seq_cls` and the model head:
 
@@ -290,7 +290,7 @@ Multimodal classification is also supported: write content parts in `messages` (
 {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dining.jpg"}}, {"type": "text", "text": "这张图适合做餐厅广告吗？"}]}], "label": 1}
 ```
 
-### 🧭 Embedding
+### Embedding
 
 `messages` is the anchor, `positive_messages` holds the positives and `negative_messages` holds the hard negatives. Positives and negatives are both **lists of conversations**, and each element is one complete conversation. `label` is optional and is the similarity score between the anchor and the positive (default 1.0); the score of each negative is 0.0. Training uses only the first positive:
 
@@ -307,7 +307,7 @@ Multimodal embedding is also supported; choose a multimodal embedding model (suc
 {"messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/dog.png"}}]}], "positive_messages": [[{"role": "user", "content": "一只狗在草地上奔跑"}]], "negative_messages": [[{"role": "user", "content": "一只猫在沙发上睡觉"}]]}
 ```
 
-### 📊 Reranker
+### Reranker
 
 `messages` is the query; `positive_messages` and `negative_messages` are candidate documents, and at least one must be provided. Each candidate is one complete conversation, concatenated after the query at encoding time. Positives are labeled 1 and negatives 0. The query's system message serves as the instruction for the whole input:
 
@@ -323,7 +323,7 @@ Multimodal rerankers are also supported; choose a multimodal reranker model (suc
 {"messages": [{"role": "user", "content": "一段适合做桌面壁纸的风景"}], "positive_messages": [[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/lake.jpg"}}]}]], "negative_messages": [[{"role": "user", "content": [{"type": "image_url", "image_url": {"url": "/data/office.jpg"}}]}]]}
 ```
 
-### 📍 grounding
+### grounding
 
 Object detection, localization and similar tasks can be written in two ways.
 
@@ -346,7 +346,7 @@ Fields of `objects`:
 
 With the unified format, image scaling and coordinates are handled together by the template and can be combined with `--max_pixels` or the sample-level `chat_template_kwargs.max_pixels`.
 
-### 🤖 Agent
+### Agent
 
 ```jsonl
 {"tools": [{"type": "function", "function": {"name": "realtime_aqi", "description": "获取实时空气质量。", "parameters": {"type": "object", "properties": {"city": {"type": "string", "description": "城市名，例如：上海"}}, "required": ["city"]}}}], "messages": [{"role": "user", "content": "北京和上海今天的天气情况"}, {"role": "tool_call", "content": {"name": "realtime_aqi", "arguments": {"city": "北京"}}}, {"role": "tool_call", "content": {"name": "realtime_aqi", "arguments": {"city": "上海"}}}, {"role": "tool_response", "content": "{\"city\": \"北京\", \"aqi\": \"10\"}"}, {"role": "tool_response", "content": "{\"city\": \"上海\", \"aqi\": \"72\"}"}, {"role": "assistant", "content": "根据天气预报工具，北京今天的空气质量指数为 10，属于良好水平；上海今天的空气质量指数为 72，属于轻度污染水平。"}]}
@@ -439,7 +439,7 @@ Built-in datasets and most examples still use this form. base64 also uses data U
 
 When passing rows directly to the template from Python, the media fields also accept tuples and single objects, such as a PIL image or a NumPy array of decoded video frames. A tuple supplies multiple media items in order. A standalone array supplies one item. A video content part can also carry the array in its `video` field. An empty string is treated as missing media.
 
-### 📚 Column name mapping
+### Column name mapping
 
 Column name mapping is specified explicitly with `--columns`; the direction is always "original column name → standard column name":
 
@@ -453,7 +453,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 Mapping rules: when a column name is defined in two places, `--columns` wins; when several column names map to the same standard name, the one declared first wins (in the order: singular media aliases, converter built-in aliases, `--columns`). When a row already has the standard column name, aliases do not override it. The singular `image`, `video` and `audio` columns are mapped to `images`, `videos` and `audios` in every format.
 
-## 📚 dataset_info.json
+## dataset_info.json
 
 Save `data.jsonl` and `dataset_info.json` in the same directory:
 
@@ -499,7 +499,7 @@ Each entry provides at least one of `ms_dataset_id`, `hf_dataset_id` and `datase
 
 For the built-in registry see [dataset_info.json](https://github.com/modelscope/ms-swift/blob/main/swift/dev/dataset/loader/dataset_info.json); the fields have the same meaning.
 
-## 📚 Custom preprocessing
+## Custom preprocessing
 
 When the field structure is special and row-by-row computation is needed, subclass `Preprocessor`, override `preprocess`, and register the loader with `register_dataset`. Save as `custom_data.py`:
 

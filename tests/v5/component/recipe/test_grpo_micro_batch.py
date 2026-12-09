@@ -3,6 +3,7 @@
 """GRPO submits optimizer batches; Twinkle owns their micro-batches."""
 
 import importlib
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -206,6 +207,7 @@ def test_balance_metrics_reach_tracker_and_jsonl_without_leaking_to_next_step(tm
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {"loss": 1.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None
+    state.max_steps, state._start_time = 0, time.monotonic()
     state._logging_config, state._extra_metrics_fn, state._log_formatter = None, None, None
     state._extra_metrics_granularity = 'step'
     state._output_dir = str(tmp_path)
@@ -236,6 +238,7 @@ def _granularity_state(tmp_path, granularity, extra_fn):
     state.model = SimpleNamespace(calculate_metric=lambda **kwargs: {"loss": 1.0, "grad_norm": 2.0})
     state.global_step, state.micro_step, state.epoch, state.best_metric = 0, 0, 0, None
     state.manual_gc, state.manual_gc_steps, state.empty_cache_steps = False, 0, None
+    state.max_steps, state._start_time = 0, time.monotonic()
     state._logging_config, state._log_formatter = None, None
     state._extra_metrics_fn = extra_fn
     state._extra_metrics_granularity = granularity

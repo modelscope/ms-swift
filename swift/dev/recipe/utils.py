@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import os
 import sys
+import time
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
@@ -693,6 +694,12 @@ def resume_training(
     return ResumeProgress(global_step, micro_step, start_epoch, component_states)
 
 
+def _format_duration(seconds: float) -> str:
+    """A compact h:mm:ss for the console step line."""
+    total = int(max(seconds, 0.0))
+    return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
+
+
 def _log_line(record: dict, loss: float) -> str:
     """The default console step line: loss plus grad_norm, lr, the MTP channel and any loss_* channels.
 
@@ -801,6 +808,7 @@ class StepState:
         self._log_formatter = log_formatter
         self.global_step = 0
         self.micro_step = 0
+        self._start_time = time.monotonic()
         # The offline family advances these from its epoch loop / eval cadence; publish_state reads
         # them onto the shared CallbackState.
         self.epoch = 0
@@ -835,6 +843,16 @@ class StepState:
             state.loss = loss
         if metrics is not None:
             state.metrics = metrics
+
+    def _progress_suffix(self) -> str:
+        """Position, elapsed and ETA for the console step line; ETA needs a known total."""
+        elapsed = time.monotonic() - self._start_time
+        per_step = elapsed / self.global_step
+        position = f"{self.global_step}/{self.max_steps}" if self.max_steps > 0 else f"{self.global_step}"
+        parts = [f"[{position}]", f"elapsed={_format_duration(elapsed)}", f"s/it={per_step:.2f}"]
+        if self.max_steps > 0:
+            parts.append(f"eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}")
+        return "  " + "  ".join(parts)
 
     def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
@@ -892,7 +910,7 @@ class StepState:
             if should_log:
                 # A recipe's own head signal (PPO's value_loss / reward / explained_variance line).
                 line = self._log_formatter(record, loss) if self._log_formatter is not None else _log_line(record, loss)
-                logger.info(line)
+                logger.info(f"{line}{self._progress_suffix()}")
                 self.handler.on_log(logs=record)
                 self._write_metrics_jsonl(record)
         return record

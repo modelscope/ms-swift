@@ -38,6 +38,7 @@ from swift.dev.config.process import (
     _derive_rl_loss_scale,
     _derive_rl_ref_model,
     _derive_rl_task_type,
+    _derive_sampler_parallel_spec,
     _derive_rl_teacher,
     _derive_split_dataset_ratio,
     _derive_streaming_dataloader_workers,
@@ -686,3 +687,72 @@ def test_rlhf_teacher_self_distillation_detection():
     rl = RLConfig(rl_type='opsd', teacher_model='m', teacher_adapters='t')
     _derive_rl_teacher(model, None, rl)
     assert rl.teacher_model == ['m'] and rl.teacher_adapters == ['t']  # adapters: not self-distill
+
+
+# --- sampler parallel spec ---------------------------------------------------------------
+
+
+def test_sampler_parallel_spec_splits_into_vllm_knobs():
+    """The sampler's spec lands on the vllm knobs; the other engine's knobs stay untouched."""
+    rollout = RolloutConfig(sampler_parallel_spec='tp2pp1dp2')
+    _derive_sampler_parallel_spec(rollout)
+    assert (rollout.vllm_tensor_parallel_size, rollout.vllm_pipeline_parallel_size,
+            rollout.vllm_data_parallel_size) == (2, 1, 2)
+    assert (rollout.sglang_tp_size, rollout.sglang_pp_size, rollout.sglang_dp_size) == (1, 1, 1)
+
+
+def test_sampler_parallel_spec_follows_the_engine():
+    """Under rollout_sampler='sglang' the same spec lands on the sglang knobs instead."""
+    rollout = RolloutConfig(rollout_sampler='sglang', sampler_parallel_spec='tp2')
+    _derive_sampler_parallel_spec(rollout)
+    assert rollout.sglang_tp_size == 2
+    assert rollout.vllm_tensor_parallel_size == 1
+
+
+def test_sampler_parallel_spec_leaves_unnamed_axes_alone():
+    """Only the axes named in the spec are written; a partial spec never resets the rest."""
+    rollout = RolloutConfig(vllm_data_parallel_size=4, sampler_parallel_spec='tp2')
+    rollout._explicit_fields = {'vllm_data_parallel_size'}
+    _derive_sampler_parallel_spec(rollout)
+    assert rollout.vllm_tensor_parallel_size == 2
+    assert rollout.vllm_data_parallel_size == 4  # not named by the spec, explicit value stands
+
+
+def test_sampler_parallel_spec_conflicts_with_a_different_explicit_knob():
+    """An engine knob the user set to a different value is a conflict; an equal one is fine."""
+    rollout = _explicit(RolloutConfig(sampler_parallel_spec='tp2'), 'vllm_tensor_parallel_size')
+    rollout.vllm_tensor_parallel_size = 4
+    with pytest.raises(ValueError, match='different sampler TP'):
+        _derive_sampler_parallel_spec(rollout)
+    rollout.vllm_tensor_parallel_size = 2
+    _derive_sampler_parallel_spec(rollout)
+    assert rollout.vllm_tensor_parallel_size == 2
+
+
+def test_sampler_parallel_spec_is_idempotent():
+    """A second run (process_configs is repeatable) must not trip its own conflict check."""
+    rollout = RolloutConfig(sampler_parallel_spec='tp2dp2')
+    _derive_sampler_parallel_spec(rollout)
+    _derive_sampler_parallel_spec(rollout)
+    assert (rollout.vllm_tensor_parallel_size, rollout.vllm_data_parallel_size) == (2, 2)
+
+
+def test_sampler_parallel_spec_rejects_axes_the_engine_lacks():
+    """Only tp/pp/dp map onto a sampler engine; a training-only axis or the sp flag is refused."""
+    for spec in ('tp2cp2', 'tp2ep2', 'sp'):
+        with pytest.raises(ValueError, match='only tp/pp/dp'):
+            _derive_sampler_parallel_spec(RolloutConfig(sampler_parallel_spec=spec))
+
+
+def test_sampler_parallel_spec_reaches_process_configs():
+    """The split must run inside process_configs, which both entry points share."""
+    rollout = RolloutConfig(sampler_parallel_spec='tp2')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(),
+        rollout_config=rollout,
+    )
+    assert rollout.vllm_tensor_parallel_size == 2

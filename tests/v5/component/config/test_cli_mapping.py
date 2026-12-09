@@ -158,6 +158,8 @@ def test_unconsumed_existing_configs_fail_loudly():
 
 
 def test_sft_config_field_names_do_not_collide():
+    from swift.dev.cli.parser import SHARED_GLOBAL_FIELD_OWNERS
+
     classes = [
         ModelConfig, TemplateConfig, DatasetConfig, TrainConfig, DistributedConfig, CheckpointConfig, LoggingConfig,
         TunerConfig, QuantizeConfig
@@ -165,6 +167,11 @@ def test_sft_config_field_names_do_not_collide():
     owners = {}
     for cls in classes:
         for field in dataclasses.fields(cls):
+            # A shared global flag is deliberately declared by several Configs: the parser pins it to
+            # one owner (SHARED_GLOBAL_FIELD_OWNERS) and propagates an explicit CLI value to every
+            # declarer, so the name reuse is routed, not ambiguous. Only unregistered collisions fail.
+            if field.name in SHARED_GLOBAL_FIELD_OWNERS:
+                continue
             assert field.name not in owners, f'{field.name} belongs to both {owners[field.name]} and {cls.__name__}'
             owners[field.name] = cls.__name__
 

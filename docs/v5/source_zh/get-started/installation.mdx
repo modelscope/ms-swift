@@ -1,11 +1,11 @@
 ---
-title: 📦 环境安装与硬件支持
+title: 环境安装与硬件支持
 description: 按训练，服务端和客户端场景安装 ms-swift，查看镜像，支持的硬件与运行环境版本。
 ---
 
-## 📦 Wheel 包安装
+## Wheel 包安装
 
-### 🏋️ 本地训练
+### 本地训练
 
 ```bash
 pip install 'ms-swift>=5.0.0'
@@ -19,7 +19,7 @@ pip install uv
 uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 ```
 
-### 🌐 部署SaaS化训练服务
+### 部署SaaS化训练服务
 
 ![ms-swift 与 twinkle 的依赖关系](../../assets/package-dependencies.zh.svg)
 
@@ -29,9 +29,9 @@ uv pip install 'ms-swift>=5.0.0' --torch-backend=auto
 pip install twinkle-server ms-swift>=5.0.0
 ```
 
-完整部署步骤见[训练服务（twinkle-server）](../interfaces/server-client.mdx)。
+完整部署步骤见 [训练服务（twinkle-server）](../interfaces/server-client.mdx)。
 
-### 📡 客户端远程训练
+### 客户端远程训练
 
 在提交训练任务的机器上安装，客户端不需要本地 GPU：
 
@@ -53,7 +53,7 @@ pip install -e .
 uv pip install -e . --torch-backend=auto  # 使用 uv
 ```
 
-## 🧰 支持的硬件
+## 支持的硬件
 
 | 硬件 | 说明 | 参考 |
 |---|---|---|
@@ -67,7 +67,7 @@ uv pip install -e . --torch-backend=auto  # 使用 uv
 | CPU | 可用于兼容模型的本地推理或小规模训练 | — |
 
 
-## ✅ 支持的模型框架
+## 支持的模型框架
 
 前三种由 `--backend` 选择，不填即 transformers；sentence_transformers 没有开关，只在 `embedding` 任务下自动选中。
 
@@ -83,11 +83,11 @@ uv pip install -e . --torch-backend=auto  # 使用 uv
 
 unsloth 不支持训练中评估。
 
-## ✅ 支持的采样器
+## 支持的采样器
 
 采样器后端有 `vllm`，`sglang`，`transformers` 三种。下表只列 ms-swift 侧的限制，模型能否运行还取决于引擎本身是否支持。
 
-### ✅ 任务类型
+### 任务类型
 
 | 任务类型 | vllm | sglang | transformers |
 |---|---|---|---|
@@ -96,15 +96,14 @@ unsloth 不支持训练中评估。
 | `embedding`，`seq_cls`，`reranker` | 支持 | 支持 | 不支持 |
 | `decision` | 不支持 | 仅 `kev`，`clef`，不支持 `--adapters` | 不支持 |
 
-### ✅ 训练支持
+### 训练支持
 
 | 能力 | vllm | sglang | transformers |
 |---|---|---|---|
 | 模型加载量化（`--quant_method`） | 不支持 | 不支持 | 支持 |
 | 引擎加载量化（`--vllm_quantization` / `--sglang_quantization`） | 支持 | 支持 | 无 |
-| 低精度权重同步 | FP8，部分模型MXFP4 | 不支持 | — |
+| 低精度权重同步 | FP8，部分模型 MXFP4 | 不支持 | — |
 | LoRA 服务（`--adapters`） | 支持 | 支持 | 支持 |
 | 在线 RL rollout 与权重同步 | 支持 | 支持 | 不支持 |
 | `delta 同步` | 支持，不含 MoE 与量化模型 | 支持 | 无 |
 | `colocate 模式` | 支持，需 `--parameter_sync_step 1` | 同 vllm | 无 |
-

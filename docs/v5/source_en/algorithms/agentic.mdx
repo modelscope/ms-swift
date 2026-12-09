@@ -1,11 +1,11 @@
 ---
-title: 🤖 Agentic Training
+title: Agentic Training
 description: Multi-turn online RL - per-sample scheduling in StreamingDriver, heterogeneous placement and colocate, four kinds of env, harness, the ORM/PRM reward channels, portability across Ray and the training service, automatic resource scaling, and a complete AgentENV RL program.
 ---
 
 Agentic training is a kind of online RL: the current policy executes tasks in an environment, calling tools, reading observations, and deciding what to do next, and the trainer updates the policy from the rewards the environment returns. For the GRPO algorithm itself see [Online learning](../algorithms/online-rl.mdx). This page covers the scheduling of multi-turn rollouts, placement, environments, reward channels, and how they run on Ray and on the training service.
 
-## 🧩 Components and data flow
+## Components and data flow
 
 ![Components and data flow of agentic training: Ray and the training service](../../assets/agentic-rollout-flow.en.gif)
 
@@ -21,7 +21,7 @@ The animation shows Ray first, then the remote training service (`--mode remote`
 - **Reward**: ORM (outcome reward) scores a sample when it finishes. PRM (process reward) scores each closed segment. The environment can also score by itself.
 - **Recipe**: assembles the objects above and runs the training loop. Parallelism and remote execution are handled by twinkle, and the recipe itself is written as a single-machine program.
 
-## 🧭 StreamingDriver: scheduling per sample, not per batch
+## StreamingDriver: scheduling per sample, not per batch
 
 Batch scheduling generates a batch of prompts at once and waits for the slowest one to finish before training. Trajectory lengths in multi-turn rollouts vary a lot (submitting after 1 turn versus using up `max_turns` can differ by 10x), so waiting per batch leaves the sampler idle for long stretches. `StreamingDriver` schedules per sample instead:
 
@@ -39,7 +39,7 @@ The driver is the only global single point in the whole RL job, but it carries l
 
 This scheduling is what `async_mode` is implemented on: `none` corresponds to `max_staleness=0`, where the window is only used to generate ahead; `one_step_off` / `fully_async` relax the version constraint so that the sampler keeps generating the next batch during training.
 
-### 🧭 The driver only schedules
+### The driver only schedules
 
 The driver only schedules: it reads the dataloader, submits steps, submits scoring, and assembles batches. None of the following happens inside the driver:
 
@@ -49,11 +49,11 @@ The driver only schedules: it reads the dataloader, submits steps, submits scori
 
 As a result the driver's memory and CPU usage do not depend on trajectory length, and scheduling does not stall because of a slow reward model or an advantage computation.
 
-## 🧪 Training-inference consistency
+## Training-inference consistency
 
 The GRPO ratio is the logprob of the training policy on a token divided by the logprob at sampling time. The two terms must be computed under the same conditions. Otherwise the ratio mixes in the difference between two engines rather than a policy difference: the token sequence differs (re-encoding shifts positions), and MoE models route to different experts (the training forward re-routes, and a tiny numerical difference in bf16 is enough to send a token to another expert). We use two mechanisms to remove these two kinds of difference: token-in-token-out guarantees that the tokens trained on are the tokens returned by the sampler, and routing replay guarantees that the training forward uses the MoE routing from sampling time (`--router_replay_mode R3|R2`). Both work on Ray and on the training service, with one limitation on the training service: R2 is not supported.
 
-### 🧪 token-in-token-out
+### token-in-token-out
 
 If a multi-turn rollout re-encodes `messages` on every turn, the training data goes out of alignment. How the tokenizer encodes a string depends on the preceding text (BPE merge boundaries cross messages), and the whitespace produced by template rendering differs from what the model actually generated. After re-encoding, the positions of historical tokens have changed while the logprobs returned by the sampler still correspond to the old positions. Training then proceeds as usual without any error.
 
@@ -71,7 +71,7 @@ Related details:
 - **The harness is decoupled from the record-keeping**: an external agent program does not call any rollout interface. It only gets an OpenAI-shaped base URL. `MultiTurnRollout` opens a `PolicyEndpoint` for each sample, and the API key identifies the sample. Each request the program sends is parsed into an `EndpointRequest` and handed to that sample's `TurnLedger`, going through the same four actions as the tool loop: when the conversation in the request is an extension of the recorded conversation, only the increment is encoded (`observe`). When a reply is truncated by `length` and the program asks to continue after echoing it, generation continues from the current record instead of opening a new segment (`_continue_generation`). This is where harness independence comes from: the record-keeping does not know or care what language the program is written in, how it manages tools and loops, or whether it compresses the context. The program only has to follow the OpenAI protocol.
 - **Context compression**: after the program compresses the context, the request is no longer an extension of the recorded conversation, so it cannot be appended, and re-encoding would misalign. `--segment_policy` decides where the pre-compression record goes: `drop` (default) trains only on the last segment. `collect` freezes the current record as one row at every compression boundary (`segment_index` marks the segment order), the post-compression conversation starts a new record, and all rows are delivered together when the sample ends. They are encoded independently and share the same sample identity and outcome reward. The advantage is computed once per sample and broadcast to all rows, and `--segment_discount` can discount earlier rows. This matches the training method of Context-Folding (arXiv 2510.11967): segments before compression and the continuation after compression are both trained on. If the summary is generated by the model (through an endpoint request), it is recorded as the last reply of the segment before compression, so summary generation itself is within the training scope. Under `collect`, `--prm` is unavailable, because PRM segment accounting is per sample and does not map to multiple rows.
 
-### 🔁 MoE routing replay: R3 and R2
+### MoE routing replay: R3 and R2
 
 An MoE model recomputes routing in the training forward. Numerical differences from the sampling engine (vLLM / SGLang) in bf16 are enough to send individual tokens to different experts, so the logprob computed in training is not the logprob under the routing that produced the token. Routing replay makes the training forward use the expert selection from sampling time directly. There are two modes, by where the routing comes from:
 
@@ -80,7 +80,7 @@ An MoE model recomputes routing in the training forward. Numerical differences f
 
 Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both go through the same policy recipe, and validation admits them by `POLICY_RL_TYPES`). The policy loss of both compares the training logprob with the sampling logprob (the clipped ratio of GRPO, the clipped surrogate of PPO). Routing replay is set up once, after advantage and before the parameter update (`_prepare_routing_replay`), and the policy forward of every optimizer step replays the routing carried by the trajectory. The value / reference / teacher forwards do not receive this argument. The losses of other algorithms do not compare training and sampling logprobs (RFT is an SFT loss, GKD/OPSD/MOPD are KL-style distillation), and config validation rejects them explicitly instead of silently having no effect. It is mutually exclusive with `--chord_sft_dataset`. The model must be built with `enable_router_replay=True` (on the Megatron side this is translated into mcore's `moe_enable_routing_replay`, and in a remote deployment it is written into the model application arguments on the server). The routing tensor covers all transformer layers (including dense layers) with shape `[bs, seq, layers, topk]`, and each backend takes the slice for its own PP / CP / SP rank.
 
-### 🌍 Support under Ray and the training service
+### Support under Ray and the training service
 
 | Mechanism | `--mode ray` | `--mode remote` |
 |---|---|---|
@@ -88,7 +88,7 @@ Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both g
 | R3 | Supported | Supported. The routing exported by the sampler is sent back over the protocol and replayed on the server model. The server model must be deployed with `enable_router_replay=True` |
 | R2 | Supported | Not supported. The workflow for capturing and collecting routing is only implemented between local actors. Under `--mode remote`, configuring R2 is rejected by `validate` with a hint to use R3 or `disabled` instead |
 
-## 🗺️ Heterogeneous placement and colocate: trainer and sampler are two kinds of actor
+## Heterogeneous placement and colocate: trainer and sampler are two kinds of actor
 
 RL builds the trainer and the sampler as two independent kinds of actor, each with its own parallel layout. The trainer is described by `--parallel_spec` (or the `dp`/`dp tp` derived from `nproc_per_node`). The sampler is described by `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size` (or `--sglang_tp_size` / `--sglang_dp_size`). The two can have different widths and different replica counts. The training backend can be Megatron or transformers, and the sampling engine can be vLLM or SGLang. The reward model channel has its own `--orm_parallel_spec`. This is what the documentation means by heterogeneous: one training loop, with no requirement that training and sampling use the same GPUs or the same sharding.
 
@@ -103,7 +103,7 @@ Switching parameters for colocate: `--sleep_level` (0 releases nothing, 1 unload
 
 Whichever placement is used, `weight_sync_backend` decides how weights are synchronized: `full` transfers the full weights, and `delta_sharded` transfers only the changed elements (full on the first time). `delta_sharded` requires disaggregated placement and vLLM.
 
-## 🌍 Environments: local / agentenv / openenv / openenv_client
+## Environments: local / agentenv / openenv / openenv_client
 
 `--tools sandbox` turns on the environment, `--sandbox_kind` selects the environment family, and the rest is controlled by `--sandbox_*`:
 
@@ -123,13 +123,13 @@ Common parameters:
 
 Isolation boundary: local and embedded openenv do not provide security isolation against malicious code. The agentenv service itself has no authentication. A reachable port means arbitrary code execution is reachable, so it should be bound to an internal address and protected by a security-group whitelist. By default the sandbox egress blocks internal network ranges and cloud metadata addresses. The system prompt must describe the backend semantics faithfully (whether state is kept across turns, which modules are available, the turn budget). Otherwise the model writes code on wrong premises.
 
-### 🧩 harness: let an external agent program drive the sample
+### harness: let an external agent program drive the sample
 
 In the default mode the model outputs tool calls directly and rollout executes the tool loop. `--harness codex|ms_agent|<custom>` switches to another mode: each sample starts an external CLI agent program in its own env session. The program sends requests to the model entry point provided by rollout (`PolicyEndpoint`), and rollout records every token it generates into the trajectory. The program manages tools and its loop by itself, so `--harness` is mutually exclusive with every `--tools` value other than `sandbox` (the environment is kept, and the program runs inside the session). `--segment_policy drop|collect` decides what happens to the written-out segments when the program compresses the context: they are dropped (only the last segment is trained on), or each is frozen into a row (multiple rows of the same sample share one advantage).
 
 A harness plugin only needs to implement `HarnessPlugin.build()` returning a `CliAgent` (`command` and `noise_reply`). See [Plugins](../interfaces/plugins.mdx#tools-and-harnesses).
 
-## 🏅 Reward channels: ORM / PRM and environment rewards
+## Reward channels: ORM / PRM and environment rewards
 
 GRPO/PPO needs at least one reward channel, otherwise the advantage of every group is NaN or zero. There are three kinds of channel, and they can be combined:
 
@@ -147,7 +147,7 @@ Supported `kind` values: `file_exists`, `file_absent`, `file_contains`, `file_eq
 
 A successful tool execution is not the same as a completed task. Rewarding only "called a tool" encourages useless calls, and a format-only reward does not guarantee correctness either. When combining task correctness, format, and failure penalties, record each item separately and watch the reward trend, task success rate, tool error rate, trajectory length, timeouts, grad_norm, and KL. Identical rewards within a group produce zero advantage, so adjust the difficulty or the reward discrimination.
 
-## 🌍 One code base on Ray and on the training service
+## One code base on Ray and on the training service
 
 The code of the driver, rollout, env, and scorer is exactly the same under `--mode ray` and `--mode remote`. The only difference is where they are placed:
 
@@ -161,7 +161,7 @@ The code of the driver, rollout, env, and scorer is exactly the same under `--mo
 
 Under the training service only the parts that truly depend on the local actor structure are rejected: `sampler_mode colocate`, `resource_mode adaptive`, `weight_sync_backend delta_sharded`, `--tuner full` (the sync channel is the adapter), `--sync_ref_model`, `router_replay_mode R2`, `--enable_sampling_replay`, and `resume_from_checkpoint` for PPO. Multi-turn tools, harness, and all four kinds of environment are usable on the training service.
 
-### 🌍 Code written as a single-machine program
+### Code written as a single-machine program
 
 As a result the training loop has the same shape as a single-machine program:
 
@@ -176,7 +176,7 @@ cluster.engine.sync_weights()
 
 Across processes only serializable specs, class names, and scalars are passed, and mocks/patches cannot take effect across a process boundary. This is also the premise for composing new algorithms by dragging components together.
 
-## ⚡ Speed optimizations and automatic resource scaling
+## Speed optimizations and automatic resource scaling
 
 The time of multi-turn RL is mostly spent waiting: waiting for the slowest trajectory, waiting for the env, waiting for weight sync. The scheduling layer adds the following optimizations:
 
@@ -201,7 +201,7 @@ At the resource level there are three `--resource_mode` levels:
 2. **Trainer GPU lending (`lend` / `reclaim`)**: while the driver waits for the next batch, if the trainer's waiting-time share over the last step exceeds 0.3 and the current wait is expected to exceed the measured cost of recent lend/reclaim cycles, the trainer model is offloaded to CPU and temporary sampling replicas are started on those GPUs. Once the batch is ready the replicas are removed and the trainer is reloaded before the batch is handed to the training loop. If an OOM caused by leftover trainer GPU memory happens during the lending, the trainer is restored automatically and the lending is skipped.
 3. **Fixed trainer layout**: the trainer's communication groups are decided at startup and do not scale up or down at run time. All adjustments happen only on the sampler and reward-model side.
 
-## 🎯 Complete example: code-task GRPO on AgentENV
+## Complete example: code-task GRPO on AgentENV
 
 The task: the model reads files, writes code, and runs tests inside a microVM. `checks` runs `pytest` in the same microVM, and the pass ratio is the reward. First prepare the data `swe_tasks.jsonl` (format as in the `checks` example above), deploy AgentENV, and build a template (dependencies are preinstalled in the template, and no `pip install` runs at run time). Then:
 
@@ -434,7 +434,7 @@ if __name__ == '__main__':
 
 To switch environments, change only the `sandbox_*` fields of `rollout_config`. To connect to a deployed training service, set `distributed_config.mode='remote'` and drop the colocate-related fields. The training loop stays the same.
 
-## 🤖 Tool-trajectory SFT
+## Tool-trajectory SFT
 
 The tool-call format and a basic policy can first be learned by SFT on high-quality tool trajectories, followed by online RL. A training row stores the user question, the tool definitions, the calls, and the observations. For example, in OpenAI format:
 
@@ -457,7 +457,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 SFT replays existing trajectories and does not execute tools during training. Training and deployment must use the same tool schema and template conventions. Tool messages belong to the context. Only the action and reply tokens generated by the model take part in the update. For the data format see [Custom datasets](../interfaces/custom-dataset.mdx). For component examples see [train/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/agentic).
 
-## 🧩 Custom tools
+## Custom tools
 
 A tool plugin inherits `ToolPlugin`, and `build()` returns a list of tools. Load it through `--external_plugins` and select it with `--tools <registered name>` (it can be listed alongside `sandbox`). Env tools are bound by rollout to the sample's session, and a custom tool that holds mutable state must also be isolated per sample. For the full contract see [Plugins](../interfaces/plugins.mdx#tools-and-harnesses). For inference-time examples see [infer/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/agentic). For RL examples with the local sandbox and OpenEnv see [rl/agentic](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic).
 

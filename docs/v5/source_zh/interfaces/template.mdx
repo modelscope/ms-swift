@@ -1,5 +1,5 @@
 ---
-title: 📝 模板
+title: 模板
 description: 模板选择，messages 编码，多模态输入，thinking 与 loss mask。
 ---
 
@@ -7,7 +7,7 @@ description: 模板选择，messages 编码，多模态输入，thinking 与 los
 
 编码流程是：`messages` 与媒体列 → 模板渲染 → tokenizer / processor → `input_ids`，`labels` 和媒体 tensor → batch padding 或 packing。推理时添加生成前缀，训练时保留目标回复并构造监督范围；二者不是直接复制同一个字符串。
 
-## 📝 选择模板
+## 选择模板
 
 ms-swift 根据模型注册信息选择默认模板，也可以显式指定：
 
@@ -39,7 +39,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 `jinja` 使用模型的 chat template；`swift` 使用注册模板。切换渲染路径不等于自动获得相同的训练 mask 或多模态能力，应根据模型支持和任务选择。
 
-## 🧪 检查编码结果
+## 检查编码结果
 
 下面的组件 API 只构建模板及其 processor，不下载基础模型权重：
 
@@ -64,7 +64,7 @@ print(encoded['labels'])
 
 需要联网或已有 tokenizer / processor 缓存，模型相关媒体依赖也须安装。`TemplateSpec` 保存可序列化的模型引用和模板设置，worker 根据它重建本地模板；不用把含可变状态的 tokenizer 或模型实例作为分布式配置。
 
-## 🧩 共享组件接口
+## 共享组件接口
 
 `swift.dev.template.Template` 继承 `twinkle.template.Template`。ms-swift 保留原有构造链和模型家族注册表，不改用 twinkle 的模型模板。两边的 `encode`，`batch_encode`，`encode_prompt`，`append_completion`，解码和 batch hook 使用一致的参数。
 
@@ -81,7 +81,7 @@ continued = template.append_completion(prompt, generated_tokens)
 
 `set_template` 接受实例，携带构造参数的子类或注册名称。HTTP 仅传名称和配置；ms-swift 复用现有 TemplateSpec，并通过现有 worker 启动 hook 注册 SwiftTemplate。delete 下单条 encode 抛 MaxLengthError，batch_encode 丢弃整条样本，配对两侧一起处理。文本 split 可以返回多条轨迹，encode_prompt 拒绝多条结果；多模态 payload 不能安全分割。追加生成 token 不截断已记录历史。
 
-## 🧮 监督范围与 loss mask
+## 监督范围与 loss mask
 
 SFT 默认监督 assistant 回复，prompt 和 padding 位置的 `labels` 为 `-100`，不参与交叉熵计算。
 
@@ -98,7 +98,7 @@ SFT 默认监督 assistant 回复，prompt 和 padding 位置的 `labels` 为 `-
 
 `loss: false` 排除该回复；`loss_scale` 为它设置权重。保留非二值权重时设置 `--is_binary_loss_scale false`，否则不能用 0.5 / 2.0 表达降低或提高权重。loss mask 和 attention mask 含义不同：前者控制监督位置，后者控制可关注位置，不要用删除历史消息代替 loss mask。
 
-## 💭 Thinking
+## Thinking
 
 `enable_thinking` 控制支持该开关的模型在推理时是否添加 thinking 生成前缀；它不会为没有推理能力的模型增加能力。`preserve_thinking` 决定历史回复中的 thinking 是否保留。训练数据中的推理过程属于目标内容，应与部署时采用的模板约定一致。
 
@@ -111,7 +111,7 @@ swift infer --model Qwen/Qwen3.5-4B \
 
 也可以在样本的 `chat_template_kwargs` 中设置 `enable_thinking`，以及模型支持的媒体参数。自动空 thinking mask 可通过 `disable_ignore_empty_think` 关闭；显式写在 `loss_scale` 里的策略仍然生效。
 
-## 🖼️ 多模态与工具消息
+## 多模态与工具消息
 
 ```jsonl
 {"messages": [{"role": "user", "content": "<image>描述图片"}, {"role": "assistant", "content": "一只猫。"}], "images": ["/data/cat.png"], "chat_template_kwargs": {"max_pixels": 1048576}}
@@ -121,7 +121,7 @@ swift infer --model Qwen/Qwen3.5-4B \
 
 工具轨迹由 assistant 发出工具调用，工具返回观察，assistant 再继续。标准数据转换器处理工具消息结构，模板负责把工具定义和调用渲染为模型协议。工具观察是上下文，通常不作为模型回复监督；工具调用动作是否监督由训练数据与 loss 策略决定。示例与运行入口见 [Agentic](../algorithms/agentic.mdx)。
 
-## 📄 长度和 batch
+## 长度和 batch
 
 超长数据可选择 `delete`，`left`，`right` 或 `split`。删除保留完整样本语义但减少样本数；截断可能移除问题或最终答案；切分可能破坏多轮，媒体或工具关联，需要结合任务确认。先检查有效样本数和回复是否被保留，再调整长度。
 

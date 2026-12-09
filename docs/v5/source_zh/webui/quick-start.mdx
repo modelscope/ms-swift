@@ -1,5 +1,5 @@
 ---
-title: 🚀 TrainBench 快速启动
+title: TrainBench 快速启动
 description: 安装 TrainBench，启动工作台，创建首个训练任务并查看日志与曲线。
 ---
 
@@ -30,7 +30,7 @@ TrainBench 是 ms-swift 与 twinkle 的网页工作台。训练，评测，导�
   aria-label="TrainBench AutoResearch 流程演示"
 />
 
-## 📦 环境安装
+## 环境安装
 
 先在执行训练的 Python 环境安装 ms-swift，再安装 TrainBench：
 
@@ -40,7 +40,7 @@ npm install -g @modelscope/trainbench
 trainbench
 ```
 
-`TrainBench` 先确认当前 Python 环境提供 `ms-swift >= 5.0`，再绑定端口并打印访问地址。浏览器打开输出的 URL 即可，不需要另起后端；命令行 `swift` 与 TrainBench 应使用同一 Python 环境。完整环境要求见[安装文档](../get-started/installation.mdx)。
+`TrainBench` 先确认当前 Python 环境提供 `ms-swift >= 5.0`，再绑定端口并打印访问地址。浏览器打开输出的 URL 即可，不需要另起后端；命令行 `swift` 与 TrainBench 应使用同一 Python 环境。完整环境要求见 [安装文档](../get-started/installation.mdx)。
 
 从源码运行需要 Node.js 18 或更高版本：
 
@@ -53,7 +53,7 @@ npm run dev
 
 开发服务器同时提供 API 与页面。具备任务执行权限的工作台不应直接暴露给不可信网络。
 
-## 🚀 首个训练任务
+## 首个训练任务
 
 1. 进入训练页，新建任务，模型选 `Qwen/Qwen3.5-4B`，tuner 选 LoRA。
 2. 数据集填 `swift/self-cognition#600`，BF16，`flash_attention_2`，最大长度 2048，学习率 `1e-4`，3 epoch；单卡 batch 1，梯度累积 8。
@@ -82,11 +82,11 @@ swift sft \
 
 更多命令行示例见 [ms-swift 快速启动](../get-started/quick-start.mdx) 与 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5)。
 
-## 🚀 远程训练
+## 远程训练
 
-运行位置选 `remote` 并填写训练服务地址后，任务以 `--mode remote` 提交，训练在服务端执行，本机不需要 GPU；`cluster` 以 Ray 集群地址提交多机训练。服务端的部署方式见[服务端与客户端](../interfaces/server-client.mdx)。
+运行位置选 `remote` 并填写训练服务地址后，任务以 `--mode remote` 提交，训练在服务端执行，本机不需要 GPU；`cluster` 以 Ray 集群地址提交多机训练。服务端的部署方式见 [服务端与客户端](../interfaces/server-client.mdx)。
 
-## 🪟 页面一览
+## 页面一览
 
 | 页面 | 作用 |
 |---|---|
@@ -102,9 +102,9 @@ swift sft \
 | 插件 | `--external_plugins` 来源登记 |
 | 设置 | 训练服务默认端点，外观与语言 |
 
-任务状态保存在 `SWIFT_WEBUI_HOME`（默认 `~/.swift/webui`）下的文件中，关闭浏览器不终止任务。各页面的详细功能见[功能介绍](./features.mdx)。
+任务状态保存在 `SWIFT_WEBUI_HOME`（默认 `~/.swift/webui`）下的文件中，关闭浏览器不终止任务。各页面的详细功能见 [功能介绍](./features.mdx)。
 
-## 🚀 了解更多
+## 了解更多
 
 - [功能介绍](./features.mdx)：基本功能，AutoResearch，拖拽编排与页面助手。
 - [AutoResearch 测试与榜单](./benchmarks.mdx)：评测协议与收录规则。

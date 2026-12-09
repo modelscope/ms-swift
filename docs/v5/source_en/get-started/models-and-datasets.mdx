@@ -1,9 +1,9 @@
 ---
-title: 🤖 Supported Models and Datasets
+title: Supported Models and Datasets
 description: Choose models and data sources, and understand how model types, templates, and tasks map to each other.
 ---
 
-## 🤖 Models
+## Models
 
 ms-swift supports the training, inference, and deployment of text-only LLMs, multimodal LLMs, and task-dedicated models. Model families include Qwen, DeepSeek, Llama, InternLM, GLM, and others. Multimodal models can process text, images, video, or audio, and the exact inputs depend on the capability of the model itself.
 
@@ -17,7 +17,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
     --output_dir output/sft
 ```
 
-### 🤖 Models / tasks and templates
+### Models / tasks and templates
 
 - `model`: the ID or local path of the model weights.
 - `model_type`: the model family identifier of ms-swift. It decides how the model is loaded and adapted. It is usually recognized automatically from the model ID. A local custom directory or an ambiguous model can be specified explicitly.
@@ -26,7 +26,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 When an explicit choice is needed, append `--model_type qwen3_5 --template qwen3_5` to the command above. The model name, the `model_type` in the Transformers config, and the registered name of ms-swift should not be mixed up. For the model in this page, the ms-swift registered name and the template name are both `qwen3_5`. Task-dedicated models must be used with the matching task and input format. Changing only the name does not make them usable as plain chat models.
 
-### 🤖 Download sources
+### Download sources
 
 By default, models and datasets are downloaded from ModelScope. There are two ways to use Hugging Face: add an `hf://` prefix to the ID (for example `--model hf://Qwen/Qwen3.5-4B`), which affects only that ID, or specify `--use_hf true` on the same training command, and model IDs and dataset IDs are then resolved against Hugging Face:
 
@@ -42,7 +42,7 @@ Caching and downloads are managed by the corresponding hub. The ModelScope cache
 {/* BEGIN AUTO-GENERATED: models */}
 ### Model list
 
-260 model families and 998 models in total, 305 of which support Megatron training.
+263 model families and 1000 models in total, 307 of which support Megatron training.
 
 The table below lists the models supported by ms-swift:
 - Model ID: the ModelScope model id (linked)
@@ -412,7 +412,7 @@ The table below lists the models supported by ms-swift:
 |[OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k](https://modelscope.cn/models/OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k)|openbuddy_llama2|openbuddy2|causal_lm|`transformers>=4.45`|&#x2714;|-|[OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k](https://huggingface.co/OpenBuddy/openbuddy-llama3.3-70b-v24.3-131k)|
 |[OpenBuddy/openbuddy-mistral-7b-v17.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mistral-7b-v17.1-32k)|openbuddy_mistral|openbuddy|causal_lm|`transformers>=4.34`|&#x2718;|-|[OpenBuddy/openbuddy-mistral-7b-v17.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mistral-7b-v17.1-32k)|
 |[OpenBuddy/openbuddy-zephyr-7b-v14.1](https://modelscope.cn/models/OpenBuddy/openbuddy-zephyr-7b-v14.1)|openbuddy_mistral|openbuddy|causal_lm|`transformers>=4.34`|&#x2718;|-|[OpenBuddy/openbuddy-zephyr-7b-v14.1](https://huggingface.co/OpenBuddy/openbuddy-zephyr-7b-v14.1)|
-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|openbuddy_mixtral|openbuddy|causal_lm|`transformers>=4.36`|&#x2718;|-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|
+|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://modelscope.cn/models/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|openbuddy_mixtral|openbuddy_v18|causal_lm|`transformers>=4.36`|&#x2718;|-|[OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k](https://huggingface.co/OpenBuddy/openbuddy-mixtral-7bx8-v18.1-32k)|
 |[OrionStarAI/Orion-14B-Chat](https://modelscope.cn/models/OrionStarAI/Orion-14B-Chat)|orion|orion|causal_lm|-|&#x2718;|-|[OrionStarAI/Orion-14B-Chat](https://huggingface.co/OrionStarAI/Orion-14B-Chat)|
 |[OrionStarAI/Orion-14B-Base](https://modelscope.cn/models/OrionStarAI/Orion-14B-Base)|orion|orion|causal_lm|-|&#x2718;|-|[OrionStarAI/Orion-14B-Base](https://huggingface.co/OrionStarAI/Orion-14B-Base)|
 |[AI-ModelScope/phi-2](https://modelscope.cn/models/AI-ModelScope/phi-2)|phi2|default|causal_lm|-|&#x2718;|-|[microsoft/phi-2](https://huggingface.co/microsoft/phi-2)|
@@ -653,7 +653,7 @@ The table below lists the models supported by ms-swift:
 |[Fengshenbang/Ziya2-13B-Base](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Base)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Base](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Base)|
 |[Fengshenbang/Ziya2-13B-Chat](https://modelscope.cn/models/Fengshenbang/Ziya2-13B-Chat)|ziya|ziya|causal_lm|-|&#x2718;|-|[IDEA-CCNL/Ziya2-13B-Chat](https://huggingface.co/IDEA-CCNL/Ziya2-13B-Chat)|
 
-#### Multimodal large models (404)
+#### Multimodal large models (406)
 
 | Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |
 | -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |
@@ -713,6 +713,7 @@ The table below lists the models supported by ms-swift:
 |[Tencent-Hunyuan/HunyuanOCR](https://modelscope.cn/models/Tencent-Hunyuan/HunyuanOCR)|hunyuan_ocr|hunyuan_ocr|causal_lm|`transformers>=4.49.0`|&#x2718;|vision|[tencent/HunyuanOCR](https://huggingface.co/tencent/HunyuanOCR)|
 |[Tencent-Hunyuan/Hy4-Flash-VL](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-Flash-VL)|hy_v4_flash_vl|hy_v4_flash_vl|causal_lm|-|&#x2718;|vision, video|[Tencent-Hunyuan/Hy4-Flash-VL](https://huggingface.co/Tencent-Hunyuan/Hy4-Flash-VL)|
 |[AI-ModelScope/Idefics3-8B-Llama3](https://modelscope.cn/models/AI-ModelScope/Idefics3-8B-Llama3)|idefics3|idefics3|causal_lm|`transformers>=4.45`|&#x2718;|vision|[HuggingFaceM4/Idefics3-8B-Llama3](https://huggingface.co/HuggingFaceM4/Idefics3-8B-Llama3)|
+|[thinkingmachines/Inkling-2-Mini](https://modelscope.cn/models/thinkingmachines/Inkling-2-Mini)|inkling2_loop|inkling2_loop|causal_lm|`transformers>=5.24.0`|&#x2714;|vision|[thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)|
 |[OpenGVLab/InternVL3-1B-hf](https://modelscope.cn/models/OpenGVLab/InternVL3-1B-hf)|internvl|internvl_hf|causal_lm|`transformers>=4.55.0`, `timm`|&#x2714;|vision, video|[OpenGVLab/InternVL3-1B-hf](https://huggingface.co/OpenGVLab/InternVL3-1B-hf)|
 |[OpenGVLab/InternVL3-2B-hf](https://modelscope.cn/models/OpenGVLab/InternVL3-2B-hf)|internvl|internvl_hf|causal_lm|`transformers>=4.55.0`, `timm`|&#x2714;|vision, video|[OpenGVLab/InternVL3-2B-hf](https://huggingface.co/OpenGVLab/InternVL3-2B-hf)|
 |[OpenGVLab/InternVL3-8B-hf](https://modelscope.cn/models/OpenGVLab/InternVL3-8B-hf)|internvl|internvl_hf|causal_lm|`transformers>=4.55.0`, `timm`|&#x2714;|vision, video|[OpenGVLab/InternVL3-8B-hf](https://huggingface.co/OpenGVLab/InternVL3-8B-hf)|
@@ -878,8 +879,8 @@ The table below lists the models supported by ms-swift:
 |[InfiniAI/Megrez-3B-Omni](https://modelscope.cn/models/InfiniAI/Megrez-3B-Omni)|megrez_omni|megrez_omni|causal_lm|-|&#x2718;|vision, audio|[Infinigence/Megrez-3B-Omni](https://huggingface.co/Infinigence/Megrez-3B-Omni)|
 |[mispeech/midashenglm-7b](https://modelscope.cn/models/mispeech/midashenglm-7b)|midashenglm|midashenglm|causal_lm|`transformers>=4.52`, `soundfile`|&#x2718;|audio|[mispeech/midashenglm-7b](https://huggingface.co/mispeech/midashenglm-7b)|
 |[XiaomiMiMo/MiMo-V2.5](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.5)|mimo_v2|mimo_v2|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.5](https://huggingface.co/XiaomiMiMo/MiMo-V2.5)|
-|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Flash-RL)|mimo_v2|mimo_v2|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL)|
-|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Pro-RL)|mimo_v2|mimo_v2|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL)|
+|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Flash-RL)|mimo_v2_6|mimo_v2_6|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Flash-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-RL)|
+|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-V2.6-Pro-RL)|mimo_v2_6|mimo_v2_6|causal_lm|`transformers>=4.57`, `qwen_vl_utils>0.0.6`, `decord`, `torchaudio`|&#x2714;|vision, video, audio|[XiaomiMiMo/MiMo-V2.6-Pro-RL](https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL)|
 |[XiaomiMiMo/MiMo-VL-7B-SFT](https://modelscope.cn/models/XiaomiMiMo/MiMo-VL-7B-SFT)|mimo_vl|mimo_vl|causal_lm|`transformers>=4.49`, `qwen_vl_utils>=0.0.6`, `decord`|&#x2718;|vision, video|[XiaomiMiMo/MiMo-VL-7B-SFT](https://huggingface.co/XiaomiMiMo/MiMo-VL-7B-SFT)|
 |[XiaomiMiMo/MiMo-VL-7B-RL](https://modelscope.cn/models/XiaomiMiMo/MiMo-VL-7B-RL)|mimo_vl|mimo_vl|causal_lm|`transformers>=4.49`, `qwen_vl_utils>=0.0.6`, `decord`|&#x2718;|vision, video|[XiaomiMiMo/MiMo-VL-7B-RL](https://huggingface.co/XiaomiMiMo/MiMo-VL-7B-RL)|
 |[OpenBMB/MiniCPM-o-2_6](https://modelscope.cn/models/OpenBMB/MiniCPM-o-2_6)|minicpmo|minicpmo|causal_lm|`timm`, `transformers>=4.36`, `decord`, `soundfile`|&#x2718;|vision, video, omni, audio|[openbmb/MiniCPM-o-2_6](https://huggingface.co/openbmb/MiniCPM-o-2_6)|
@@ -1055,6 +1056,7 @@ The table below lists the models supported by ms-swift:
 |[Qwen/Qwen3-VL-32B-Thinking-FP8](https://modelscope.cn/models/Qwen/Qwen3-VL-32B-Thinking-FP8)|qwen3_vl_thinking|qwen3_vl_thinking|causal_lm|`transformers>=4.57`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, video|[Qwen/Qwen3-VL-32B-Thinking-FP8](https://huggingface.co/Qwen/Qwen3-VL-32B-Thinking-FP8)|
 |[Qwen/Qwen3.8-Flash-Next](https://modelscope.cn/models/Qwen/Qwen3.8-Flash-Next)|qwen4_exp|qwen3_8|causal_lm|`transformers>=5.16.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.8-Flash-Next](https://huggingface.co/Qwen/Qwen3.8-Flash-Next)|
 |[Qwen/Qwen3.8-Flash-Next-FP8](https://modelscope.cn/models/Qwen/Qwen3.8-Flash-Next-FP8)|qwen4_exp|qwen3_8|causal_lm|`transformers>=5.16.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen3.8-Flash-Next-FP8](https://huggingface.co/Qwen/Qwen3.8-Flash-Next-FP8)|
+|[Qwen/Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)|qwen4_moe|qwen4_moe|causal_lm|`transformers>=5.26.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2714;|vision, video|[Qwen/Qwen4-35B-A3B](https://huggingface.co/Qwen/Qwen4-35B-A3B)|
 |[StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-4B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-4B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-4B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-9B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-9B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-9B-AutoThink)|
 |[StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink](https://modelscope.cn/models/StartLuxAI/StartLux-Decision-v1.1-27B-AutoThink)|startlux|startlux|decision|`transformers>=5.2.0`, `qwen_vl_utils>=0.0.14`, `decord`|&#x2718;|vision, decision|[startlux-models/StartLux-Decision-v1.1-27B-AutoThink](https://huggingface.co/startlux-models/StartLux-Decision-v1.1-27B-AutoThink)|
@@ -1063,7 +1065,7 @@ The table below lists the models supported by ms-swift:
 |[HAL-X/THX-02](https://modelscope.cn/models/HAL-X/THX-02)|thx02|thx02|decision|`transformers>=5.13.0`, `qwen_vl_utils>=0.0.14`|&#x2718;|vision, decision|[HAL-X-AI/THX-02](https://huggingface.co/HAL-X-AI/THX-02)|
 {/* END AUTO-GENERATED: models */}
 
-## 📚 Datasets
+## Datasets
 
 ms-swift ships with pretraining, instruction fine-tuning, preference alignment, multimodal, and task-dedicated datasets. For the built-in IDs and preprocessing definitions see the [dataset registry](https://github.com/modelscope/ms-swift/tree/main/swift/dev/dataset).
 
@@ -1079,7 +1081,7 @@ ms-swift ships with pretraining, instruction fine-tuning, preference alignment, 
 
 `#600` means sampling 600 rows, not the number of training steps. `--val_dataset` specifies the validation data. When there is no separate validation set, `--split_dataset_ratio` can split one out of the training data.
 
-### 📚 Example data
+### Example data
 
 | Data | Purpose | Input and target |
 | --- | --- | --- |
@@ -1330,7 +1332,7 @@ The table below lists the datasets supported by ms-swift:
 `agent`, `audio`, `awq`, `bench`, `bert`, `caption`, `caption-grounding`, `character-dialogue`, `chat`, `classification`, `clef`, `coding`, `common`, `cot`, `decision`, `distill`, `docqa`, `dpo`, `em`, `embedding`, `en`, `financial`, `general`, `gpt4`, `grounding`, `grpo`, `hfrl`, `human-annotated`, `jev`, `kev`, `kto`, `law`, `laya`, `long`, `long-sequence`, `math`, `medical`, `multi-agent`, `multi-domain`, `multi-modal`, `multi-round`, `multi-task`, `multilabel`, `multilingual`, `ner`, `nl2sql`, `novel`, `o1`, `ocr`, `ocr-vqa`, `omni`, `omnijev`, `orpo`, `pairwise`, `play-ground`, `poetry`, `poison-management`, `pretrain`, `qa`, `quality`, `r1`, `rerank`, `reranker`, `rl`, `rlhf`, `rlvr`, `role-play`, `science`, `self-cognition`, `sft`, `similarity`, `sql`, `startlux`, `text-generation`, `thinking`, `tts`, `video`, `vision`, `vqa`, `youtube`, `zh`, `zhihu`, `🔥`
 {/* END AUTO-GENERATED: tags */}
 
-## 📚 Custom formats
+## Custom formats
 
 There are three ways to bring in a custom dataset. Control over the preprocessing function increases step by step, and so does the difficulty of bringing it in:
 
@@ -1354,7 +1356,7 @@ Preprocessing, encoding, and sampling are different steps. In SFT the assistant 
 
 For the full format, column mapping, and registration examples see [Custom datasets](../interfaces/custom-dataset.mdx). For template arguments see [Template](../interfaces/template.mdx).
 
-## 📖 Usage tips
+## Usage tips
 
 - The model must have the input modalities and output head that the task needs. A model supporting vision does not mean that text-only training needs a placeholder image inserted.
 - Fix the model, the template, and the data preprocessing first, then change the sampler or the parallel strategy. They are different configuration dimensions.
