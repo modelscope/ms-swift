@@ -8,6 +8,24 @@ from functools import wraps
 _original_fsdp2_load_full_state_dict = fsdp_utils.fsdp2_load_full_state_dict
 
 
+def _skip_buffer_sync(module: torch.nn.Module, name: str, prefix: str) -> bool:
+    mod_name, _, attr = name.removeprefix(prefix).rpartition('.')
+    if not attr:
+        return False
+    try:
+        owner = module.get_submodule(mod_name) if mod_name else module
+    except AttributeError:
+        return False
+    while True:
+        inner = getattr(owner, '_orig_mod', None)
+        if not isinstance(inner, torch.nn.Module):
+            inner = getattr(owner, '_checkpoint_wrapped_module', None)
+        if not isinstance(inner, torch.nn.Module) or inner is owner:
+            break
+        owner = inner
+    return bool(getattr(owner, '_fsdp2_skip_buffer_sync', False))
+
+
 @wraps(_original_fsdp2_load_full_state_dict)
 def _patched_fsdp2_load_full_state_dict(accelerator, model: torch.nn.Module, full_sd: dict, cpu_offload: bool = False):
     """Let Accelerate load DTensors while synchronizing ordinary buffers separately."""
@@ -19,6 +37,9 @@ def _patched_fsdp2_load_full_state_dict(accelerator, model: torch.nn.Module, ful
     def filter_buffers(module, state_dict, prefix, metadata):
         for name, value in list(state_dict.items()):
             if isinstance(value, DTensor):
+                continue
+            if _skip_buffer_sync(module, name, prefix):
+                del state_dict[name]
                 continue
             if accelerator.is_main_process:
                 tensor = full_sd[name].detach().to(device=accelerator.device, dtype=value.dtype).contiguous()
