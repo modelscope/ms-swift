@@ -35,7 +35,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),

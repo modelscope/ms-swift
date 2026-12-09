@@ -68,7 +68,7 @@ def build_configs() -> RecipeConfigs:
         ),
         # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),

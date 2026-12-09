@@ -2,7 +2,7 @@
 #
 # Unlike the torchrun path there is no torch.distributed.run: ray is the training default, and
 # initialize_twinkle builds a 'model' DeviceGroup that 2 Ray workers join while the driver process only
-# orchestrates (it holds no GPU itself). `--nproc_per_node` pins the width; without it the default is the
+# orchestrates (it holds no GPU itself). `--parallel_spec dp2` pins the width; without it the default is the
 # visible device count. Batch semantics
 # match torchrun: per_device_train_batch_size is PER DP RANK. The driver's DataLoader builds the GLOBAL
 # batch (per_device x dp = 2 x 2 = 4 here) and forward_backward(dispatch='slice_dp') scatters it to
@@ -27,7 +27,7 @@ swift sft \
     --lora_alpha 32 \
     --target_modules all-linear \
     --mode ray \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 2 \
     --gradient_accumulation_steps 4 \

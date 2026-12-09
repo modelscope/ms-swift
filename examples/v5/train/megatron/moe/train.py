@@ -36,9 +36,10 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=1, global_batch_size=8,
             learning_rate=1e-4, min_lr=1e-5, warmup_ratio=0.05),
-        # THE MoE PARALLEL PLAN: EP=4 across 4 ranks + full recompute.
+        # THE MoE PARALLEL PLAN: EP=4 across 4 ranks + full recompute (dp4ep4: 4 ranks, 4-way expert
+        # parallel, each rank holding one expert shard).
         'distributed_config': DistributedConfig(
-            mode='ray', nproc_per_node=4, backend='megatron', expert_model_parallel_size=4,
+            mode='ray', parallel_spec='dp4ep4', backend='megatron',
             recompute_granularity='full', recompute_method='uniform', recompute_num_layers=1),
         # THE MoE ROUTING KNOBS: dispatcher / grouped GEMM / permute fusion / aux-loss weight.
         'moe_config': MoEConfig(moe_token_dispatcher_type='alltoall', moe_grouped_gemm=True,

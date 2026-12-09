@@ -43,7 +43,7 @@
 #
 # Placement: GRPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler. The dev CLI forces
 # vllm_mode (colocate by default) and mode=ray for --rlhf_type grpo, so those need not be
-# passed; --nproc_per_node IS required because in Ray mode the driver orchestrates and holds no GPU.
+# passed; --parallel_spec dp2 sets the trainer width because in Ray mode the driver orchestrates and holds no GPU.
 #   - vllm_mode=colocate (below): the sampler SHARES the trainer GPUs (CUDA-IPC weight sync, with a
 #     sleep/wake device hand-over each step). --vllm_gpu_memory_utilization must leave room for training.
 #   - vllm_mode=disaggregated: the sampler gets its OWN GPUs (NCCL weight sync); required for --async_mode
@@ -69,7 +69,7 @@ swift rl \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
     --orm accuracy \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \

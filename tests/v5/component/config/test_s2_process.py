@@ -39,6 +39,7 @@ from swift.dev.config.process import (
     _derive_rl_ref_model,
     _derive_rl_task_type,
     _derive_sampler_parallel_spec,
+    _derive_ray_world_size,
     _derive_rl_teacher,
     _derive_split_dataset_ratio,
     _derive_streaming_dataloader_workers,
@@ -756,3 +757,48 @@ def test_sampler_parallel_spec_reaches_process_configs():
         rollout_config=rollout,
     )
     assert rollout.vllm_tensor_parallel_size == 2
+
+
+# --- ray world size --------------------------------------------------------------------
+
+
+def test_ray_world_size_derives_from_parallel_spec():
+    """parallel_spec already names the width; --nproc_per_node need not repeat it."""
+    dc = DistributedConfig(mode='ray', parallel_spec='dp2')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node == 2
+    dc = DistributedConfig(mode='ray', parallel_spec='dp2tp2')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node == 4
+
+
+def test_ray_world_size_keeps_an_explicit_nproc():
+    """An explicit nproc_per_node stands; build_dp_mesh still checks it against the spec."""
+    dc = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp2')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node == 4
+
+
+def test_ray_world_size_falls_back_to_visible_devices(monkeypatch):
+    """Without a spec the width is the visible device count, unless NPROC_PER_NODE seeds it."""
+    import sys
+    import types
+
+    # Inject the builder module rather than importing it: its real import pulls the model stack.
+    fake = types.SimpleNamespace(_visible_device_count=lambda: 3)
+    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    monkeypatch.delenv('NPROC_PER_NODE', raising=False)
+    dc = DistributedConfig(mode='ray')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node == 3
+    monkeypatch.setenv('NPROC_PER_NODE', '2')
+    dc = DistributedConfig(mode='ray')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node == 2
+
+
+def test_ray_world_size_leaves_local_mode_alone():
+    """mode='local' reads torchrun's world size at build time; the field stays None."""
+    dc = DistributedConfig(mode='local', parallel_spec='dp2')
+    _derive_ray_world_size(dc)
+    assert dc.nproc_per_node is None

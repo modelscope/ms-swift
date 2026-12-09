@@ -55,7 +55,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),

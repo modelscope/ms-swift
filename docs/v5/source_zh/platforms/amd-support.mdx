@@ -261,7 +261,7 @@ swift rl \
     --backend megatron \
     --rl_type grpo \
     --model Qwen/Qwen3.5-35B-A3B \
-    --nproc_per_node 8 \
+    --parallel_spec dp8 \
     --save_safetensors true \
     --enable_thinking false \
     --context_parallel_size 1 \

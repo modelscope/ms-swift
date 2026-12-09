@@ -54,7 +54,7 @@ swift rl \
     --sandbox_env_kwargs '{"command_timeout": 60, "memory_limit_gb": 2.0}' \
     --sandbox_num_envs 2 \
     --max_trajectory_tokens 3072 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \

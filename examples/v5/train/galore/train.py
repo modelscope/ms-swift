@@ -36,7 +36,7 @@ def build_configs() -> dict:
             learning_rate=1e-4, lr_scheduler='cosine', warmup_ratio=0.05,
             optim='adamw_torch', use_galore=True, galore_rank=128,
             galore_update_proj_gap=50, galore_scale=1.0),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='full'),

@@ -169,7 +169,7 @@ def build_configs() -> RecipeConfigs:
             gradient_accumulation_steps=1,
             learning_rate=2e-5,
         ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=1, save_only_model=True),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
@@ -352,7 +352,7 @@ applications:
       model_loader: swift.dev.model.loader:build_model_loader
       train_mode: lora
       min_replicas: 1
-      nproc_per_node: 1
+      parallel_spec: dp1
       max_length: 2048
       device_group:
         name: model
@@ -367,7 +367,7 @@ applications:
     args:
       model_id: ms://google/gemma-4-E4B-it
       sampler_type: vllm
-      nproc_per_node: 1
+      parallel_spec: dp1
       engine_args:
         max_model_len: 4096
         gpu_memory_utilization: 0.5
