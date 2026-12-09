@@ -540,6 +540,6 @@ def run_supervised(
             quantize_config,
             dataset_config=dataset_config,
             task_type=cluster.task_type,
-            rl_config=rl_config,
+            rl_config=configs.rl,
         )
     return state.history
