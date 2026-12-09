@@ -54,7 +54,7 @@ description: 选择命令、模型与数据集，拼接出可以直接运行的 
 | 导出与量化 | `swift export` | — | `causal_lm` | | `AI-ModelScope/alpaca-gpt4-data-zh#500` | — | [export](https://github.com/modelscope/ms-swift/tree/main/examples/v5/export) |
 | 评测 | `swift eval` | — | `causal_lm` | — | — | — | [eval](https://github.com/modelscope/ms-swift/tree/main/examples/v5/eval) |
 
-各命令的模板如下，`<model>` 与 `<dataset>` 替换为所选模型与数据集；每条命令先给命令行写法，再给等价的代码式写法。代码式写法与 `examples/v5` 下的组件脚本相同：先组好 Config 对象，再通过 recipe 的 assembly 接口（`build_offline_objects`，`build_preference_objects` 等）拿到 model，dataloader 等组件，最后是暴露出来的训练循环；推理，部署，合并，导出与评测没有组件脚本，给出 recipe 函数的调用方式。
+各命令的模板如下，`<model>` 与 `<dataset>` 替换为所选模型与数据集；每条命令先给命令行写法，再给等价的代码式写法。点击展开 **Python 示例** 查看代码。代码式写法与 `examples/v5` 下的组件脚本相同：先组好 Config 对象，再通过 recipe 的 assembly 接口（`build_offline_objects`，`build_preference_objects` 等）拿到 model，dataloader 等组件，最后是暴露出来的训练循环；推理，部署，合并，导出与评测没有组件脚本，给出 recipe 函数的调用方式。
 
 #### swift pt
 
@@ -67,6 +67,9 @@ swift pt \
     --max_length 1024 \
     --output_dir output/pt
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -189,6 +192,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type causal_lm
 
 ```bash
@@ -204,6 +209,9 @@ swift sft \
     --save_total_limit 2 \
     --output_dir output/sft
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -327,6 +335,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type seq_cls
 
 ```bash
@@ -341,6 +351,9 @@ swift sft \
     --max_length 512 \
     --output_dir output/seq_cls
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -464,6 +477,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type embedding
 
 ```bash
@@ -478,6 +493,9 @@ swift sft \
     --max_length 512 \
     --output_dir output/embedding
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -598,6 +616,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type reranker
 
 ```bash
@@ -612,6 +632,9 @@ swift sft \
     --max_length 512 \
     --output_dir output/reranker
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -733,6 +756,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type generative_reranker
 
 ```bash
@@ -749,6 +774,9 @@ swift sft \
     --max_length 2048 \
     --output_dir output/generative_reranker
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -870,6 +898,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift sft --task_type decision
 
 ```bash
@@ -882,6 +912,9 @@ swift sft \
     --max_length 2048 \
     --output_dir output/decision
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1006,6 +1039,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type dpo
 
 ```bash
@@ -1020,6 +1055,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/dpo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1146,6 +1184,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type orpo
 
 ```bash
@@ -1160,6 +1200,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/orpo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1286,6 +1329,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type simpo
 
 ```bash
@@ -1300,6 +1345,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/simpo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1426,6 +1474,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type kto
 
 ```bash
@@ -1440,6 +1490,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/kto
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1566,6 +1619,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type cpo
 
 ```bash
@@ -1580,6 +1635,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/cpo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1706,6 +1764,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type rm
 
 ```bash
@@ -1719,6 +1779,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/rm
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -1845,6 +1908,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type ppo
 
 ```bash
@@ -1861,6 +1926,9 @@ swift rl \
     --max_length 2048 \
     --output_dir output/ppo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -2078,6 +2146,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type grpo
 
 ```bash
@@ -2102,6 +2172,9 @@ swift rl \
     --save_steps 50 \
     --output_dir output/grpo
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 import math
@@ -2315,6 +2388,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type rft
 
 ```bash
@@ -2333,6 +2408,9 @@ swift rl \
     --max_length 3072 \
     --output_dir output/rft
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
@@ -2490,6 +2568,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift rl --rl_type gkd
 
 ```bash
@@ -2514,6 +2594,9 @@ swift rl \
     --max_length 8192 \
     --output_dir output/gkd
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.builder import build_prompt_dataloader
@@ -2704,6 +2787,8 @@ if __name__ == '__main__':
     main()
 ```
 
+</details>
+
 #### swift infer
 
 ```bash
@@ -2716,6 +2801,9 @@ swift infer \
     --max_new_tokens 1024 \
     --result_path output/infer.jsonl
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
@@ -2731,6 +2819,8 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
           backend=infer_config.sampler)
 ```
 
+</details>
+
 #### swift infer --task_type seq_cls
 
 ```bash
@@ -2744,6 +2834,9 @@ swift infer \
     --max_batch_size 8 \
     --result_path output/infer.jsonl
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
@@ -2759,6 +2852,8 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
           backend=infer_config.sampler)
 ```
 
+</details>
+
 #### swift infer --task_type embedding
 
 ```bash
@@ -2771,6 +2866,9 @@ swift infer \
     --max_batch_size 8 \
     --result_path output/infer.jsonl
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
@@ -2786,6 +2884,8 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
           backend=infer_config.sampler)
 ```
 
+</details>
+
 #### swift infer --task_type reranker
 
 ```bash
@@ -2798,6 +2898,9 @@ swift infer \
     --max_batch_size 8 \
     --result_path output/infer.jsonl
 ```
+
+<details>
+<summary>Python 示例</summary>
 
 ```python
 from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, TemplateConfig
@@ -2813,6 +2916,8 @@ run_infer(model_config, template_config, dataset_config, infer_config, generatio
           backend=infer_config.sampler)
 ```
 
+</details>
+
 #### swift merge
 
 ```bash
@@ -2821,6 +2926,9 @@ swift merge \
     --replace_if_exists false
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import ModelConfig, TunerConfig
 from swift.dev.recipe.export import run_merge_lora
@@ -2828,6 +2936,8 @@ from swift.dev.recipe.export import run_merge_lora
 # CLI 形式会从 adapter 目录的 args.json 还原基座模型；代码形式须显式传入。
 run_merge_lora(ModelConfig(model='<model>'), TunerConfig(adapters=['<adapter_dir>']), replace_if_exists=False)
 ```
+
+</details>
 
 #### swift deploy
 
@@ -2840,6 +2950,9 @@ swift deploy \
     --port 8000
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_deploy
@@ -2850,6 +2963,8 @@ deploy_config = DeployConfig(host='0.0.0.0', port=8000)
 
 run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
 ```
+
+</details>
 
 #### swift deploy --task_type seq_cls
 
@@ -2865,6 +2980,9 @@ swift deploy \
     --port 8000
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_deploy
@@ -2876,6 +2994,8 @@ deploy_config = DeployConfig(host='0.0.0.0', port=8000)
 run_deploy(model_config, template_config, backend='vllm', engine_args={'runner': 'pooling'},
            deploy_config=deploy_config)
 ```
+
+</details>
 
 #### swift deploy --task_type embedding
 
@@ -2890,6 +3010,9 @@ swift deploy \
     --port 8000
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_deploy
@@ -2900,6 +3023,8 @@ deploy_config = DeployConfig(host='0.0.0.0', port=8000)
 
 run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
 ```
+
+</details>
 
 #### swift deploy --task_type reranker
 
@@ -2914,6 +3039,9 @@ swift deploy \
     --port 8000
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_deploy
@@ -2924,6 +3052,8 @@ deploy_config = DeployConfig(host='0.0.0.0', port=8000)
 
 run_deploy(model_config, template_config, backend='vllm', deploy_config=deploy_config)
 ```
+
+</details>
 
 #### swift export
 
@@ -2939,6 +3069,9 @@ swift export \
     --output_dir output/gptq-int4
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import DatasetConfig, ModelConfig, QuantizeConfig, TemplateConfig
 from swift.dev.recipe.export import run_quantize
@@ -2950,6 +3083,8 @@ dataset_config = DatasetConfig(dataset=['<dataset>'])
 
 run_quantize(model_config, template_config, quantize_config, dataset_config, output_dir='output/gptq-int4')
 ```
+
+</details>
 
 #### swift eval
 
@@ -2963,6 +3098,9 @@ swift eval \
     --eval_output_dir output/eval
 ```
 
+<details>
+<summary>Python 示例</summary>
+
 ```python
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer import run_eval
@@ -2975,6 +3113,8 @@ if __name__ == '__main__':
 
     run_eval(model_config, template_config, eval_config, backend='vllm')
 ```
+
+</details>
 {/* END SCAFFOLD BOARD */}
 
 模板只保留决定功能的参数。完整的训练参数，多卡与多机配置，以及带完整训练循环的代码式写法见各功能的示例目录。

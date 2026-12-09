@@ -114,10 +114,14 @@ In AutoResearch, you set the goal and target metric; the agent iterates on data 
 
 ### Using Python
 
-Use `swift.dev` Config objects and recipe components to write the training loop directly. The example below assembles a complete on-policy GKD run: load prompts, build the model/sampler/teacher cluster, roll out, score with the teacher, update the policy, publish weights, and save checkpoints.
+Use `swift.dev` Config objects and recipe components to write the training loop directly. The example below assembles a complete SFT run: build the model and dataloader, run the optimizer loop, and save a checkpoint. Expand it for the full code; see the [feature scaffolds](docs/v5/source_en/get-started/scaffolds.mdx) for GKD, GRPO, and other training variants.
+
+<details>
+<summary>Complete Python example</summary>
 
 ```python
-from swift.dev.builder import build_prompt_dataloader
+import math
+
 from swift.dev.builder.optimizer import resolve_max_grad_norm
 from swift.dev.config import (
     CheckpointConfig,
@@ -125,199 +129,123 @@ from swift.dev.config import (
     DistributedConfig,
     LoggingConfig,
     ModelConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
+    QuantizeConfig,
     TemplateConfig,
     TrainConfig,
     TunerConfig,
 )
+from swift.dev.loss import configure_loss
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.assembly import (
-    build_distill_driver,
-    distill_group_requests,
-    initialize_distill_cluster,
-)
-from swift.dev.recipe.distill.run_distill import train_distill_rows
-from swift.dev.recipe.online import fit_rollout
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    RolloutStepState,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    load_prompt_rows,
-    resolve_driver_batch_budget,
-    rollout_batch_geometry,
-    rollout_component_states,
-    write_ckpt_args_json,
-)
-
-OUTPUT_DIR = 'output/gkd'
-
-
-def build_configs() -> RecipeConfigs:
-    return RecipeConfigs(
-        model=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
-        template=TemplateConfig(max_length=8192),
-        dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
-        train=TrainConfig(
-            max_steps=2,
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=1,
-            learning_rate=2e-5,
-        ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
-        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=1, save_only_model=True),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        rl=RLConfig(
-            rl_type='gkd',
-            teacher_model=['Qwen/Qwen3.5-9B'],
-            teacher_backend='model',
-            lmbda=1.0,
-            beta=0.5,
-            num_generations=1,
-            max_completion_length=1024,
-        ),
-        rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
-        reward=RewardConfig(),
-    )
+from swift.dev.recipe.offline import build_offline_objects
+from swift.dev.recipe.utils import Checkpointer, StepState, write_ckpt_args_json
 
 
 def main() -> None:
-    configs = build_configs()
-    output_dir = configs.checkpoint.output_dir
-    prompt_rows = load_prompt_rows(configs.dataset)
-    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        configs,
-        output_dir=output_dir,
-        prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(configs),
+    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16')
+    template = TemplateConfig(max_length=2048)
+    dataset = DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0)
+    train = TrainConfig(
+        num_train_epochs=3,
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=8,
+        learning_rate=1e-4,
+        lr_scheduler='cosine',
+        warmup_ratio=0.05,
     )
-    geometry = rollout_batch_geometry(
-        configs,
-        resource_plan=resource_plan,
-        num_prompts=len(prompt_rows),
-        num_generations=configs.rl.num_generations,
-        num_iterations=1,
-        recipe='gkd',
-    )
-    cluster = initialize_distill_cluster(
-        configs,
-        template=template,
-        max_steps=geometry.max_steps,
-        batch_size=geometry.batch_size,
-        resource_plan=resource_plan,
-        auxiliary_meshes=auxiliary_meshes,
-    )
-    dataloader = build_prompt_dataloader(
-        prompt_rows,
-        system=configs.template.system,
-        seed=configs.dataset.data_seed,
-        shuffle=configs.dataset.train_dataloader_shuffle,
-        batch_size=geometry.generation_batch_size,
-    )
-    state = RolloutStepState(
-        cluster.model,
-        configs.train,
-        padding_free=configs.template.padding_free,
-        dp_balance=configs.train.dp_balance,
-        gradient_accumulation_steps=configs.train.gradient_accumulation_steps,
-        max_steps=geometry.max_steps,
-        max_grad_norm=resolve_max_grad_norm(configs.train),
-        logging_config=configs.logging,
-        output_dir=output_dir,
-        save_steps=configs.checkpoint.save_steps,
-    )
-    driver = build_distill_driver(
-        configs,
-        cluster=cluster,
-        prompt_dataloader=dataloader,
-        batch_size=geometry.batch_size,
-        num_train_epochs=geometry.epochs,
-        max_steps=resolve_driver_batch_budget(
-            geometry.max_steps,
-            geometry.steps_per_batch,
-            resume_driver_state=None,
-            global_step=0,
-            batch_size=geometry.batch_size,
+    distributed = DistributedConfig(mode='ray', nproc_per_node=1)
+    checkpoint = CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2)
+    logging = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
+    tuner = TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear'])
+    quantize = QuantizeConfig()
+    output_dir = checkpoint.output_dir
+
+    cluster = build_offline_objects(
+        RecipeConfigs(
+            model=model_config,
+            template=template,
+            dataset=dataset,
+            train=train,
+            distributed=distributed,
+            checkpoint=checkpoint,
+            logging=logging,
+            tuner=tuner,
+            quantize=quantize,
         ),
+        recipe='run_sft',
+        configure_loss=lambda model: configure_loss(model, loss_type='cross_entropy'),
+        output_dir=output_dir,
+    )
+    model, dataloader = cluster.model, cluster.dataloader
+    ga = train.gradient_accumulation_steps
+    state = StepState(
+        model,
+        train,
+        gradient_accumulation_steps=ga,
+        max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train),
+        logging_config=logging,
+        output_dir=output_dir,
+        save_steps=checkpoint.save_steps,
     )
     checkpointer = Checkpointer(
-        cluster.model,
+        model,
         state,
-        configs.checkpoint,
-        configs.dataset,
-        configs.distributed,
-        configs.tuner,
+        checkpoint,
+        dataset,
+        distributed,
+        tuner,
         output_dir=output_dir,
-        component_states=lambda: rollout_component_states(
-            driver,
-            cluster.engine,
-            trained_rows=geometry.trained_rows(state.global_step),
-            final_driver_state=state.final_driver_state,
-        ),
-        args_writer=lambda path: write_ckpt_args_json(
-            path,
-            None,
-            configs.model,
-            configs.template,
-            configs.tuner,
-            dataset_config=configs.dataset,
-            task_type=configs.model.task_type,
-            rl_config=configs.rl,
-        ),
+        dataloader=dataloader,
     )
     checkpointer.snapshot_initial_adapter()
-
-    def train_batch(rows, facts):
-        lengths = [
-            prompt + response
-            for prompt, response in zip(
-                facts.get('prompt_lengths') or (), facts.get('response_lengths') or ()
-            )
-        ]
-        train_distill_rows(
-            cluster,
-            state,
-            rows,
-            lengths,
-            True,
-            train_batch_size=geometry.train_batch_size,
-            topk=configs.rl.gkd_logits_topk,
-            sft_alpha=configs.rl.sft_alpha,
-            save=checkpointer.save,
-        )
-
     state.handler.on_train_begin()
-    try:
-        fit_rollout(
-            state,
-            driver,
-            cluster.sampler,
-            cluster.engine,
-            configs.rollout,
-            colocate=cluster.colocate,
-            train_batch=train_batch,
-        )
-        state.handler.on_train_end()
-        checkpointer.final()
-    finally:
-        finalize_rl_resources(
-            state,
-            resources=cluster,
-            remote_run=False,
-            driver=driver,
-            recipe='GKD',
-        )
-    print(f'GKD finished: {state.global_step} optimizer steps')
+    for epoch in range(math.ceil(train.num_train_epochs)):
+        if state.reached_max() or state.should_stop():
+            break
+        state.epoch = epoch
+        if hasattr(dataloader, 'set_epoch'):
+            dataloader.set_epoch(epoch)
+        for group, batch_count in grouped_training_batches(dataloader, ga):
+            state.begin_step(batch_count)
+            model.forward_backward(
+                inputs=group,
+                task=cluster.forward_task,
+                gradient_accumulation_steps=1,
+                micro_batch_size=train.per_device_train_batch_size,
+            )
+            state.before_optimizer_step()
+            model.clip_grad_and_step(
+                max_grad_norm=state.max_grad_norm,
+                gradient_accumulation_steps=1,
+            )
+            state.end_step(save=checkpointer.save)
+            if state.reached_max() or state.should_stop():
+                break
+    state.handler.on_train_end()
+    ckpt_dir = checkpointer.final()
+    write_ckpt_args_json(
+        ckpt_dir,
+        cluster.processor,
+        model_config,
+        template,
+        tuner,
+        quantize,
+        dataset_config=dataset,
+        task_type=cluster.task_type,
+    )
+    state.finish_metrics(status='loop_completed')
+    state.tracker.close()
+    print(f'SFT finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')
 
 
 if __name__ == '__main__':
     main()
 ```
 
-For top-k sampler teachers, privileged views, multi-teacher routing, and GRPO teacher variants, see `examples/v5/rl/gkd/` and `examples/v5/rl/grpo/teacher/`.
+</details>
+
+For GKD and GRPO teacher variants, see `examples/v5/rl/gkd/` and `examples/v5/rl/grpo/teacher/`.
 
 ---
 

@@ -117,6 +117,9 @@ Messages-format JSONL, one sample per line. The `solution` column is read by the
 
 ### Student SFT
 
+<details>
+<summary>Complete SFT example</summary>
+
 ```python
 import math
 
@@ -207,6 +210,8 @@ def main() -> None:
     state.handler.on_train_end()
     ckpt_dir = save_final_checkpoint(model, save, enabled=True)
 ```
+
+</details>
 
 Several places in the loop correspond to the training experience above: `attn_impl='flash_attention_2'` is the workaround for the NaN in the cuDNN SDPA backward. `TemplateConfig(max_length=8192)` covers the teacher's longest output. `lr_scheduler='cosine'` together with `warmup_ratio=0.05` and 2 epochs corresponds to the stopping point before the student starts to memorize the teacher's wording. Inside `forward_backward`, loss is computed only at positions whose label is not `-100`, which excludes the observation positions in tool-call trajectories from the gradient. When logits distillation is needed, this loop is not changed. Go through GKD below with `lmbda=0` instead, where the teacher distribution replaces one-hot as the target.
 

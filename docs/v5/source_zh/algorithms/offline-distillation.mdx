@@ -117,6 +117,9 @@ messages 格式的 JSONL，每行单个样本。`solution` 列在过滤阶段由
 
 ### 学生 SFT
 
+<details>
+<summary>完整 SFT 示例</summary>
+
 ```python
 import math
 
@@ -207,6 +210,8 @@ def main() -> None:
     state.handler.on_train_end()
     ckpt_dir = save_final_checkpoint(model, save, enabled=True)
 ```
+
+</details>
 
 循环中与训练经验对应的几处：`attn_impl='flash_attention_2'` 对应 cuDNN SDPA 反向 NaN 的规避；`TemplateConfig(max_length=8192)` 覆盖教师最长输出；`lr_scheduler='cosine'` 配合 `warmup_ratio=0.05` 与 2 个 epoch 对应学生开始记忆教师措辞前的停止点；`forward_backward` 内只对 label 不为 `-100` 的位置计 loss，工具调用轨迹中的观察位置由此排除在梯度之外。需要 logits 蒸馏时不改这个循环，改走下文的 GKD 并设 `lmbda=0`，教师分布替代 one-hot 作为目标。
 
