@@ -2761,6 +2761,7 @@ class Template(ProcessorMixin, TwinkleTemplate):
                     "cu_seq_lens_q",
                     "cu_seq_lens_k",
                     "mm_token_type_ids",
+                    "use_cache",
                 }
                 and k not in kwargs
             ):

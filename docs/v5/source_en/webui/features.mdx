@@ -1,11 +1,11 @@
 ---
-title: 🧩 TrainBench Features
+title: TrainBench Features
 description: The basic features for training, inference, deployment, quantization, evaluation and model configuration, the tools and mechanisms of AutoResearch, drag-and-drop orchestration, and the AI assistant available on every page.
 ---
 
 TrainBench's pages fall into three groups. Task pages (training, evaluation, export, deployment, scripts) handle creating and monitoring a single job. Research and orchestration pages handle multi-step flows (AutoResearch sessions, the component canvas). The chat, model, plugin and settings pages provide model access and agent capabilities. The argument semantics on every page match the ms-swift command line, and the AI assistant is available on every page. For installation and the first task see [Quick start](./quick-start.mdx).
 
-## 🖥️ Basic features
+## Basic features
 
 | Feature | Page | How to use | Configurable items |
 |---|---|---|---|
@@ -70,7 +70,7 @@ The page assistant has two more form tools: `set_form_fields` produces a change 
 
 AutoResearch has the agent run the complete loop of a tuning experiment: determine the evaluation criterion from the user's goal, iterate data versions, submit training, read evaluation scores, until the target is met or the budget is exhausted. The entry point is the "Research" switch on the chat page.
 
-### 📄 Inputs and outputs
+### Inputs and outputs
 
 | | Content |
 |---|---|
@@ -78,7 +78,7 @@ AutoResearch has the agent run the complete loop of a tuning experiment: determi
 | Determined after the interview | Target metric (evaluation set, grading method, threshold, direction); evaluation timing (`during` the built-in evaluation during training / `parallel` evaluation in parallel when cards are idle / `checkpoint` evaluation of the latest checkpoint after training); maximum number of iterations |
 | Output | Research session. The iteration ledger records the data version, training task id and evaluation score of each turn; the event stream records state transitions and agent decisions; the best checkpoint can be deployed as a chat service through `deploy_checkpoint`, or frozen and pushed to the Hub through `export_checkpoint` |
 
-### 📋 Usage steps
+### Usage steps
 
 1. Turn on "Research" on the chat page and describe the goal. The agent asks about the target criterion and budget, then calls `create_research` to create the research session after confirmation.
 2. Each iteration is run by the agent: run a data processing script on the script page inside the workspace to generate a new data version → call `start_train` to submit training (the first submission shows an approval card; after "always allow in this session" is checked, the rest of the loop runs automatically) → start the evaluation according to the evaluation plan once training completes → read the score and decide whether the next turn changes the data or the training arguments.
@@ -98,7 +98,7 @@ The orchestration page registers components as canvas nodes, and the wires betwe
 3. Select the run location in "Global configuration" at the top left: local cards, cluster card count, or the remote training service.
 4. Click any node to run up to that node, and view the actual output of that node in the right panel (samples delivered by the sampling engine, advantage values written back by advantage estimation, the receipt of the training step). "Run all" executes the complete graph.
 
-### 📖 Reading the graph
+### Reading the graph
 
 There are three kinds of wires. Purple lines are resource lines (resources such as datasets, models and samplers are shared with downstream nodes along the wire; when upstream has only one resource of that kind, it is resolved automatically even without a wire). Colored lines are data flows (sample batches, feature batches, scorer outputs, model outputs), and the data flows make up the algorithm itself. Dashed lines are ordering (`then` / `after`), used only when no data edge between two nodes expresses their order.
 
@@ -110,7 +110,7 @@ The main chain of SFT is a straight line. The dataset feeds the `rows` port of t
 
 Compared with SFT, GRPO adds a closed loop, and the nodes execute from left to right. The dataset and data loader deliver the prompt batch through the `prompts` port; the batch generation node takes the sampling engine (vLLM) and the group sampling rule and generates a group of replies for each prompt; the scoring node connects scorers (accuracy) to score each group; model forward outputs the logps of the reference policy (adapter disabled, i.e. the KL reference point); advantage estimation computes advantages per group and writes them back to the samples; the training step takes the model and loss (grpo) and updates the parameters; the save node writes the checkpoint; weight sync syncs the new weights to the sampling engine; `then` returns to the data loader for the next round. The dashed frame marks the training loop body. Replacing the algorithm means replacing nodes on the loop: change the estimator of advantage estimation from grpo to rloo / gae, change the loss node to ppo or a custom loss, or change the scorer to another reward.
 
-### 🧩 Customizing a new algorithm
+### Customizing a new algorithm
 
 - **Replace an existing component**: change node arguments without writing code, for example the estimator of advantage estimation, the kind of the loss, the scorers of the scorer, or the temperature of the sampling engine.
 - **Insert custom computation**: drag in a "Code component" node, declare its entry name and ports, and write a piece of Python inside it.
@@ -118,6 +118,6 @@ Compared with SFT, GRPO adds a closed loop, and the nodes execute from left to r
 
 The data of offline algorithms (SFT, DPO, KTO, Embedding, Reranker, SeqCls, Decision) is uniformly encoded through the "Data encoding" node. The `format` argument declares the data format explicitly (`conversation`, `preference_pairs`, `kto`, `seq_cls`, `embedding`, `reranker`, `decision`; see [Custom datasets](../interfaces/custom-dataset.mdx)). The training step accepts only encoded input; when raw rows are connected directly, the node rejects them and prompts to connect an encoding node. Model forward assumes the input is already encoded and does not run that check.
 
-## 🤖 AI assistant
+## AI assistant
 
 The assistant is available on every page. The agent on the chat page mounts tools by scenario; see [agent tools](#agent-tools) for the complete list. The assistants on the five task pages (training, evaluation, export, deployment, scripts) can read and write the current form (`set_form_fields` produces change cards applied one by one; `submit_form` submits an approval card). The assistant on the orchestration page can add and remove nodes and wires from the conversation. Tool calls are governed by session-level approval, and the approval card can be checked to always allow commands with the same name.

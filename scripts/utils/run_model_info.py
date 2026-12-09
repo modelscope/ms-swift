@@ -10,57 +10,62 @@ Run from the repository root (CI does this after every merge to ``main``)::
 
     python scripts/utils/run_model_info.py
 """
-from __future__ import annotations
 
+from __future__ import annotations
 from itertools import chain
 from typing import Dict, Iterator, List, Optional, Set, Tuple
 
-from doc_common import (DOC_PATHS, PROSE, read_doc, replace_block, hub_link, write_doc)
+from doc_common import DOC_PATHS, PROSE, hub_link, read_doc, replace_block, write_doc
 
 from swift.dev.model.loader import MODEL_MAPPING, family_task_types
 
 # Quantization markers whose checkpoints cannot be converted to Megatron weights, so a family that
 # would otherwise support Megatron is marked down for these specific ids.
-_QUANT_WORDS = ('gptq', 'awq', 'bnb', 'aqlm', 'int4', 'int8', 'nf4')
+_QUANT_WORDS = ("gptq", "awq", "bnb", "aqlm", "int4", "int8", "nf4")
 
-_MODEL_HEADER = ('| Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |\n'
-                 '| -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |\n')
+_MODEL_HEADER = (
+    "| Model ID | Model Type | Default Template | Task Type | Requires | Support Megatron | Tags | HF Model ID |\n"
+    "| -------- | ---------- | ---------------- | --------- | -------- | ---------------- | ---- | ----------- |\n"
+)
 
-_CHECK = '&#x2714;'
-_CROSS = '&#x2718;'
+_CHECK = "&#x2714;"
+_CROSS = "&#x2718;"
 
 # Per-language column legend. dev's ``ModelLoader`` has no agent template (that lived on legacy's
 # template registry), so the column legacy carried is dropped here rather than emitted empty.
 _LEGEND: Dict[str, List[str]] = {
-    'zh': [
-        '下表介绍了 ms-swift 接入的模型的相关信息:',
-        '- Model ID: ModelScope 模型 id（链接）',
-        '- Model Type: 模型类型',
-        '- Default Template: 默认对话模板',
-        '- Task Type: 模型家族绑定的训练任务（`--task_type`）。`causal_lm` 为通用生成模型，可按需改用 `seq_cls`、`embedding`、'
-        '`reranker` 或 `generative_reranker` 任务头；`seq_cls` 为奖励模型家族；`seq_cls / embedding` 为裸编码器 backbone'
-        '（不能生成）；其余取值为任务专用模型（含多模态 embedding / reranker），只能用于对应任务',
-        '- Requires: 使用该模型的额外依赖（**如果训练时遇到 transformers 版本不 匹配的问题，可以查看模型 '
-        '`config.json` 中的 `transformers_version` 字段**）',
-        '- Support Megatron: 是否支持 Megatron 训练',
-        '- Tags: 模型的 tags（取值见文末的 Tags 说明）',
-        '- HF Model ID: HuggingFace 模型 id（链接）',
+    "zh": [
+        "下表介绍了 ms-swift 接入的模型的相关信息:",
+        "- Model ID: ModelScope 模型 id（链接）",
+        "- Model Type: 模型类型",
+        "- Default Template: 默认对话模板",
+        "- Task Type: 模型家族绑定的训练任务（`--task_type`）。"
+        "`causal_lm` 为通用生成模型，可按需改用 `seq_cls`、`embedding`、"
+        "`reranker` 或 `generative_reranker` 任务头；`seq_cls` "
+        "为奖励模型家族；`seq_cls / embedding` 为裸编码器 backbone"
+        "（不能生成）；其余取值为任务专用模型（含多模态 embedding / reranker），只能用于对应任务",
+        "- Requires: 使用该模型的额外依赖（**如果训练时遇到 transformers 版本不匹配的问题，可以查看模型 "
+        "`config.json` 中的 `transformers_version` 字段**）",
+        "- Support Megatron: 是否支持 Megatron 训练",
+        "- Tags: 模型的 tags（取值见文末的 Tags 说明）",
+        "- HF Model ID: HuggingFace 模型 id（链接）",
     ],
-    'en': [
-        'The table below lists the models supported by ms-swift:',
-        '- Model ID: the ModelScope model id (linked)',
-        '- Model Type: the model type',
-        '- Default Template: the default chat template',
-        '- Task Type: the training task that the model family is bound to (`--task_type`). `causal_lm` is a general '
-        'generative model, which can switch to a `seq_cls`, `embedding`, `reranker`, or `generative_reranker` task head '
-        'as needed. `seq_cls` is a reward model family. `seq_cls / embedding` is a bare encoder backbone (it cannot '
-        'generate). Any other value is a task-dedicated model (including multimodal embedding / reranker) that can '
-        'only be used for that task',
-        '- Requires: extra dependencies for using this model (**if you hit a transformers version mismatch '
-        'during training, check the `transformers_version` field in the model `config.json`**)',
-        '- Support Megatron: whether Megatron training is supported',
-        '- Tags: the tags of the model (values are explained in Tags at the end of this page)',
-        '- HF Model ID: the HuggingFace model id (linked)',
+    "en": [
+        "The table below lists the models supported by ms-swift:",
+        "- Model ID: the ModelScope model id (linked)",
+        "- Model Type: the model type",
+        "- Default Template: the default chat template",
+        "- Task Type: the training task that the model family is bound to (`--task_type`). `causal_lm` is a general "
+        "generative model, which can switch to a `seq_cls`, "
+        "`embedding`, `reranker`, or `generative_reranker` task head "
+        "as needed. `seq_cls` is a reward model family. `seq_cls / embedding` is a bare encoder backbone (it cannot "
+        "generate). Any other value is a task-dedicated model (including multimodal embedding / reranker) that can "
+        "only be used for that task",
+        "- Requires: extra dependencies for using this model (**if you hit a transformers version mismatch "
+        "during training, check the `transformers_version` field in the model `config.json`**)",
+        "- Support Megatron: whether Megatron training is supported",
+        "- Tags: the tags of the model (values are explained in Tags at the end of this page)",
+        "- HF Model ID: the HuggingFace model id (linked)",
     ],
 }
 
@@ -106,7 +111,7 @@ def _task_type(loader_cls) -> str:
     """The Task Type cell: the heads the family trains with (``seq_cls / embedding`` for a bare encoder
     backbone), from ``family_task_types`` so the docs column and the registry can never disagree.
     """
-    return ' / '.join(family_task_types(loader_cls))
+    return " / ".join(family_task_types(loader_cls))
 
 
 def _build_rows(supported: Optional[Set[str]]) -> Tuple[List[str], List[str], int, int]:
@@ -120,15 +125,17 @@ def _build_rows(supported: Optional[Set[str]]) -> Tuple[List[str], List[str], in
     llm_mg = mllm_mg = 0
     for model_type in sorted(MODEL_MAPPING):
         loader_cls = MODEL_MAPPING[model_type]
-        template = loader_cls.template or '-'
+        template = loader_cls.template or "-"
         # Code spans: a bound like ``transformers>=4.54,<4.56`` would otherwise open a JSX tag in MDX.
-        requires = ', '.join(f'`{req}`' for req in loader_cls.requires) or '-'
-        tags = ', '.join(loader_cls.tags) or '-'
+        requires = ", ".join(f"`{req}`" for req in loader_cls.requires) or "-"
+        tags = ", ".join(loader_cls.tags) or "-"
         task = _task_type(loader_cls)
         for ms_id, hf_id in _iter_ids(loader_cls.models):
             support = _support_megatron(loader_cls, ms_id, supported)
-            row = (f'|{hub_link(ms_id, "ms", "model")}|{model_type}|{template}|{task}|{requires}|'
-                   f'{support}|{tags}|{hub_link(hf_id, "hf", "model")}|\n')
+            row = (
+                f"|{hub_link(ms_id, 'ms', 'model')}|{model_type}|{template}|{task}|{requires}|"
+                f"{support}|{tags}|{hub_link(hf_id, 'hf', 'model')}|\n"
+            )
             if loader_cls.is_multimodal:
                 mllm_rows.append(row)
                 mllm_mg += support == _CHECK
@@ -143,43 +150,49 @@ def _render_block(lang: str, supported: Optional[Set[str]]) -> str:
     p = PROSE[lang]
     llm_rows, mllm_rows, llm_mg, mllm_mg = _build_rows(supported)
     total = len(llm_rows) + len(mllm_rows)
-    if lang == 'zh':
-        summary = (f'共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型，其中 {llm_mg + mllm_mg} 个支持 Megatron 训练。'
-                   if supported is not None else f'共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型。')
+    if lang == "zh":
+        summary = (
+            f"共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型，其中 {llm_mg + mllm_mg} 个支持 Megatron 训练。"
+            if supported is not None
+            else f"共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型。"
+        )
     else:
-        summary = (f'{len(MODEL_MAPPING)} model families and {total} models in total, '
-                   f'{llm_mg + mllm_mg} of which support Megatron training.'
-                   if supported is not None else f'{len(MODEL_MAPPING)} model families and {total} models in total.')
+        summary = (
+            f"{len(MODEL_MAPPING)} model families and {total} models in total, "
+            f"{llm_mg + mllm_mg} of which support Megatron training."
+            if supported is not None
+            else f"{len(MODEL_MAPPING)} model families and {total} models in total."
+        )
 
     parts = [
-        f'### {p["list"]}',
-        '',
+        f"### {p['list']}",
+        "",
         summary,
-        '',
+        "",
         *_LEGEND[lang],
-        '',
-        f'#### {p["llm"]} ({len(llm_rows)})',
-        '',
-        _MODEL_HEADER.rstrip('\n'),
-        ''.join(llm_rows).rstrip('\n'),
-        '',
-        f'#### {p["mllm"]} ({len(mllm_rows)})',
-        '',
-        _MODEL_HEADER.rstrip('\n'),
-        ''.join(mllm_rows).rstrip('\n'),
+        "",
+        f"#### {p['llm']} ({len(llm_rows)})",
+        "",
+        _MODEL_HEADER.rstrip("\n"),
+        "".join(llm_rows).rstrip("\n"),
+        "",
+        f"#### {p['mllm']} ({len(mllm_rows)})",
+        "",
+        _MODEL_HEADER.rstrip("\n"),
+        "".join(mllm_rows).rstrip("\n"),
     ]
-    print(f'[{lang}] LLM: {len(llm_rows)} (Megatron {llm_mg}), MLLM: {len(mllm_rows)} (Megatron {mllm_mg})')
-    return '\n'.join(parts) + '\n'
+    print(f"[{lang}] LLM: {len(llm_rows)} (Megatron {llm_mg}), MLLM: {len(mllm_rows)} (Megatron {mllm_mg})")
+    return "\n".join(parts) + "\n"
 
 
 def main() -> None:
     supported = _mcore_supported_types()
     if supported is None:
-        print('WARNING: mcore_bridge is unavailable; every model is marked as not supporting Megatron.')
+        print("WARNING: mcore_bridge is unavailable; every model is marked as not supporting Megatron.")
     for lang, path in DOC_PATHS:
-        write_doc(path, replace_block(read_doc(path), 'models', _render_block(lang, supported)))
-        print(f'[{lang}] wrote {path}')
+        write_doc(path, replace_block(read_doc(path), "models", _render_block(lang, supported)))
+        print(f"[{lang}] wrote {path}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -1,11 +1,11 @@
 ---
-title: 🌒 MetaX GPU Support
+title: MetaX GPU Support
 description: Environment preparation, images and training scripts for MetaX GPUs.
 ---
 
-## 🖥️ 1. Using ms-swift on the Metax platform
+## 1. Using ms-swift on the Metax platform
 The image can be built yourself, or the prebuilt image can be pulled directly. This page uses pulling the prebuilt image as the example and describes the steps for using ms-swift on Metax.
-### 📦 1.1. Start the ms-swift container
+### 1.1. Start the ms-swift container
 ```bash
 docker pull mx-devops-acr-cn-shanghai.cr.volces.com/opensource/public-ai-release/maca/ms-swift:3.10.3-maca.ai3.3.0.16-torch2.6-py310-ubuntu22.04-amd64
 # Adjust the --privileged argument as needed and mount only specific GPU cards.
@@ -19,15 +19,15 @@ docker run  -it --net=host --uts=host --ipc=host --privileged=true --group-add v
     --name swift_test \
     mx-devops-acr-cn-shanghai.cr.volces.com/opensource/public-ai-release/maca/ms-swift:3.10.3-maca.ai3.3.0.16-torch2.6-py310-ubuntu22.04-amd64
 ```
-## 🔍 2. Environment check
-### 🧰 2.1. Check whether the Metax GPU is available
+## 2. Environment check
+### 2.1. Check whether the Metax GPU is available
 Thanks to CUDA compatibility, the Metax device can be checked the same way as an NVIDIA GPU:
 ```python
 import torch
 print(torch.cuda.is_available())
 # True
 ```
-### 🧰 2.2. Check the P2P connection topology between GPUs
+### 2.2. Check the P2P connection topology between GPUs
 ```bash
 mx-smi topo -m
 # output
@@ -57,7 +57,7 @@ Legend:
   ETH  = Connection traversing Eth
   NA   = Connection type is unknown
 ```
-### 🧰 2.3. View GPU status
+### 2.3. View GPU status
 ```bash
 mx-smi
 # output
@@ -106,10 +106,10 @@ Attached GPUs                                     : 8
 +---------------------------------------------------------------------------------+
 ```
 
-## 💡 3. Run examples
+## 3. Run examples
 The community version of ms-swift can be used directly. The image also provides a more heavily optimized version under /workspace. Using the package in that directory first is strongly recommended.
 
-### 💡 3.1. Run ms-swift examples
+### 3.1. Run ms-swift examples
 In most scenarios the ms-swift training examples can be run directly:
 ```bash
 # We assume that the ms-swift code is under /workspace
@@ -147,7 +147,7 @@ Train: 100%|██████████████████████�
 [INFO:swift] End time of running main: 2026-02-11 14:34:09.521336
 
 ```
-### 📄 3.2. Using Megatron-LM as the ms-swift backend
+### 3.2. Using Megatron-LM as the ms-swift backend
 To use Megatron-LM as the ms-swift backend, install the Megatron dependencies and run with `--backend megatron`:
 
 ```bash
@@ -156,7 +156,7 @@ cd /workspace/ms-swift
 bash examples/v5/train/megatron/tp_pp/train.sh
 ```
 
-### 📄 3.3. Using other versions of ms-swift
+### 3.3. Using other versions of ms-swift
 The Metax platform requires packages compatible with Maca. For example, a build may depend on torch2.8, in which case the torch2.8+maca3.3.x.x version is needed.
 
 By default, installation overrides the PyTorch already present in the environment. Installing with the --no-deps argument is therefore recommended:
@@ -179,10 +179,10 @@ import torch
 torch.cuda.is_available()
 ```
 
-### 🖥️ 3.4. Differences between Metax and NVIDIA CUDA
+### 3.4. Differences between Metax and NVIDIA CUDA
 Metax aligns with NVIDIA on most interfaces, but differs in some software behavior and environment variables.
 
-#### 🛠️ 3.4.1. MACA_MPS_MODE
+#### 3.4.1. MACA_MPS_MODE
 By default, MACA does not allow multiple processes to share the same GPU. If a GPU is already occupied, a new process cannot be started on it.
 
 To enable a feature similar to MPS (Multi-Process Service), set: `MACA_MPS_MODE=1`
@@ -192,7 +192,7 @@ export MACA_MPS_MODE=1
 cd /workspace/ms-swift/
 bash examples/v4/train/full/train.sh
 ```
-#### 🛠️ 3.4.2. MCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME & MCCL_IB_HCA
+#### 3.4.2. MCCL_SOCKET_IFNAME GLOO_SOCKET_IFNAME & MCCL_IB_HCA
 For multi-node training, setting the following environment variables is recommended so that inter-node communication works properly:
 > MCCL_SOCKET_IFNAME: the network interface used for MCCL communication
 > GLOO_SOCKET_IFNAME: the network interface used for GLOO communication

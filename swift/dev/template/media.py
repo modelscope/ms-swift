@@ -214,10 +214,19 @@ def load_video_hf(videos: List[str]):
         else:
             # Case b: Video is provided as a single file path or URL or decoded frames in a np.ndarray or torch.tensor
             video_load_backend = get_env_args("video_load_backend", str, "pyav")
-            video, metadata = load_video(
-                video,
-                backend=video_load_backend,
-            )
+            temp_file = None
+            if isinstance(video, str):
+                # Same guard as images and audio: the URL goes through the SSRF fetcher and a local
+                # path through the allowlist instead of straight to the decoder.
+                video, temp_file = _resolve_video_local_path(video)
+            try:
+                video, metadata = load_video(
+                    video,
+                    backend=video_load_backend,
+                )
+            finally:
+                if temp_file:
+                    os.remove(temp_file)
         res.append(video)
         video_metadata.append(metadata)
     return res, video_metadata
@@ -538,25 +547,35 @@ def load_video_valley(video: Union[str, bytes]):
 def load_video_ovis2(video_path, num_frames):
     from moviepy.editor import VideoFileClip
 
-    with VideoFileClip(video_path) as clip:
-        total_frames = int(clip.fps * clip.duration)
-        if total_frames <= num_frames:
-            sampled_indices = range(total_frames)
-        else:
-            stride = total_frames / num_frames
-            sampled_indices = [
-                min(total_frames - 1, int((stride * i + stride * (i + 1)) / 2)) for i in range(num_frames)
-            ]
-        frames = [clip.get_frame(index / clip.fps) for index in sampled_indices]
-        frames = [Image.fromarray(frame, mode="RGB") for frame in frames]
+    local_path, temp_file = _resolve_video_local_path(video_path)
+    try:
+        with VideoFileClip(local_path) as clip:
+            total_frames = int(clip.fps * clip.duration)
+            if total_frames <= num_frames:
+                sampled_indices = range(total_frames)
+            else:
+                stride = total_frames / num_frames
+                sampled_indices = [
+                    min(total_frames - 1, int((stride * i + stride * (i + 1)) / 2)) for i in range(num_frames)
+                ]
+            frames = [clip.get_frame(index / clip.fps) for index in sampled_indices]
+            frames = [Image.fromarray(frame, mode="RGB") for frame in frames]
+    finally:
+        if temp_file:
+            os.remove(temp_file)
     return frames
 
 
 def load_video_ovis2_5(video_path, num_frames):
     from moviepy.editor import VideoFileClip
 
-    with VideoFileClip(video_path) as clip:
-        total_frames = int(clip.fps * clip.duration)
-        indices = [int(i * total_frames / num_frames) for i in range(num_frames)]
-        frames = [Image.fromarray(clip.get_frame(t)) for t in (idx / clip.fps for idx in indices)]
+    local_path, temp_file = _resolve_video_local_path(video_path)
+    try:
+        with VideoFileClip(local_path) as clip:
+            total_frames = int(clip.fps * clip.duration)
+            indices = [int(i * total_frames / num_frames) for i in range(num_frames)]
+            frames = [Image.fromarray(clip.get_frame(t)) for t in (idx / clip.fps for idx in indices)]
+    finally:
+        if temp_file:
+            os.remove(temp_file)
     return frames

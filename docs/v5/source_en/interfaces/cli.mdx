@@ -1,9 +1,9 @@
 ---
-title: ⌨️ Command-line Arguments
+title: Command-line Arguments
 description: Commands, argument groups, defaults, and environment variables of ms-swift.
 ---
 
-## ⌨️ Commands
+## Commands
 
 Each command corresponds to a set of Configs, and the command-line arguments are the fields of those Configs. ms-swift parses, validates, and assembles the components.
 
@@ -33,7 +33,7 @@ swift export --help
 swift merge --help
 ```
 
-## 🛠️ Argument syntax
+## Argument syntax
 
 - Pass multiple values to a list, for example `--dataset train.jsonl extra.jsonl`.
 - Pass booleans explicitly, for example `--packing true`, `--gradient_checkpointing false`.
@@ -68,7 +68,7 @@ ENV:
 
 Save it as `sft.yaml` and run `swift sft sft.yaml`. The `ENV` section is written into environment variables (existing environment variables take precedence). yaml/json and the command line can be mixed: put arguments that rarely change in the yaml and arguments that change often on the command line.
 
-## ⚙️ Model arguments
+## Model arguments
 
 - 🔥model: model id or local model path. Default: None. With `--mode remote`, fill in the model name provided by the server.
 - 🔥model_type: model type. **Models with the same architecture, model loading process, and template definition share one `model_type`**. Default: None, selected automatically from the suffix of `--model` and the architectures in config.json.
@@ -109,7 +109,7 @@ Save it as `sft.yaml` and run `swift sft sft.yaml`. The `ENV` section is written
 - fp8_amax_history_len: length of the amax history of the `delayed` scheme. Default: 1024.
 - fp8_amax_compute_algo: how amax is computed. Options are `most_recent`, `max`. Default: `max`.
 
-## ⚙️ Data arguments
+## Data arguments
 
 - 🔥dataset: list of dataset ids or paths. Default: `[]`. The format of each dataset is `'<dataset id or path>:<subset>#<sample count>'`, where the subset and the sample count are optional. Local datasets support jsonl, csv, json, folders, etc. Open-source datasets on the hub can be `git clone`d locally and used offline. For custom dataset formats see [Custom datasets](./custom-dataset.mdx).
   - Subset: takes effect only when the dataset is an id or a folder. Default: the single subset specified at registration, otherwise `default`. Use `/` to select several (`id:subset1/subset2`), and `all` to select all of them.
@@ -168,7 +168,7 @@ Save it as `sft.yaml` and run `swift sft sft.yaml`. The `ENV` section is written
 - dataloader_prefetch_factor: number of batches prefetched by each worker process. Default: None, selected automatically.
 - dataloader_drop_last: whether to drop the last incomplete batch. Default: False.
 
-## 📝 Template arguments
+## Template arguments
 
 These arguments act on encoding and are not sampler configuration. See [Template](./template.mdx).
 
@@ -202,7 +202,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - preserve_thinking: whether to keep the thinking content of historical rounds. Default: None: False for thinking models at inference and training, which keeps only the last round. At training time it is True when the basic strategy of `loss_scale` is not `last_round`.
 - add_non_thinking_prefix: whether to add the non-thinking prefix at training time to assistant replies that do not start with `'<think>'`, so that built-in datasets can train hybrid thinking models. Default: True.
 
-## ⚙️ Fine-tuning arguments
+## Fine-tuning arguments
 
 - 🔥tuner: options are `lora`, `full`, `trainable_tokens`. Default: `lora`. QLoRA, DoRA, and rsLoRA are switches of LoRA, not separate tuners.
 - 🔥adapters: list of adapter ids/paths. Default: `[]`. Usually used in inference/deployment commands: `swift infer --model <model_id_or_path> --adapters <adapter_id_or_path>`. Also used to continue training. The difference from `resume_from_checkpoint` is that it **only reads the adapter weights**, does not load the optimizer or the random seed, and does not skip the already-trained data.
@@ -228,7 +228,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - lorap_emb_lr: [v5] learning rate of the embedding in LoRA+. Default: 1e-6.
 - trainable_token_indices: [v5] embedding rows trained by `trainable_tokens`, a common way to learn new special tokens. Default: None.
 
-## ⚙️ Training arguments
+## Training arguments
 
 - 🔥learning_rate: learning rate. Default: 1e-5. LoRA training usually sets it to 1e-4.
   - Tip: setting `min_lr` requires `--lr_scheduler cosine_with_min_lr` (transformers) or Megatron's `min_lr`.
@@ -355,7 +355,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - early_stop_interval: early stopping interval. Training stops when `metric_for_best_model` does not improve over this many periods (based on `save_steps`). Default: None.
 - callbacks: names of custom trainer callbacks. Default: `[]`.
 
-## ⚙️ Distributed arguments
+## Distributed arguments
 
 - 🔥mode: how to run. Options are `local`, `ray`, `remote`. pt/sft/rl/infer/deploy/export default to `ray` (eval/merge do not take this argument): this process only drives, and the model / sampler / GPU-resident reward models are Ray actors in their own DeviceGroups. The width defaults to `NPROC_PER_NODE` or the number of visible devices. `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). When `--mode` is written explicitly, the written value is used.
   - `remote`: the training/inference process runs inside twinkle-server, and this process is a single-process twinkle_client driver. `--model` takes the server-side model name, and `--backend` specifies the server-side engine.
@@ -411,7 +411,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 
 Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`. For remote deployment see [Server and client](./server-client.mdx).
 
-## ⚙️ Megatron arguments
+## Megatron arguments
 
 Effective only with `--backend megatron`.
 
@@ -442,7 +442,7 @@ Effective only with `--backend megatron`.
 - sequence_packing_scheduler: `dp_balanced` balances the token count across DP ranks, and `default_dynamic_cp` adjusts the CP split dynamically per batch. Default: None, which keeps Megatron's static behavior.
 - megatron_extra_kwargs: extra arguments passed directly to the Megatron argument namespace, json object or file. Default: None.
 
-## 🧠 MoE arguments
+## MoE arguments
 
 Effective only for MoE models on the Megatron backend. For parallel sizes see the distributed arguments.
 
@@ -460,7 +460,7 @@ Effective only for MoE models on the Megatron backend. For parallel sizes see th
 - moe_layer_recompute: [v5] recompute the whole MoE layer in the backward. Default: False.
 - moe_enable_deepep: enable DeepEP (requires a separate installation). Default: False.
 
-## 🧮 Quantization arguments
+## Quantization arguments
 
 Quantization arguments when loading a model. For the meaning see the [transformers quantization docs](https://huggingface.co/docs/transformers/main/en/main_classes/quantization). For gptq/awq quantization in `swift export` see the export arguments.
 
@@ -473,7 +473,7 @@ Quantization arguments when loading a model. For the meaning see the [transforme
 - bnb_4bit_use_double_quant: whether to use double quantization. Default: True.
 - bnb_4bit_quant_storage: bnb quantization storage type. Default: None.
 
-## ✨ Generation arguments
+## Generation arguments
 
 See [generation_config](https://huggingface.co/docs/transformers/main_classes/text_generation#transformers.GenerationConfig).
 
@@ -491,7 +491,7 @@ See [generation_config](https://huggingface.co/docs/transformers/main_classes/te
 - structured_outputs_regex: regular expression for structured output (guided decoding). Effective only with the vLLM/SGLang sampler. Default: None.
 - generation_config: [v5] path or directory of generation_config.json, used as the baseline configuration. The fields above override it. Default: None.
 
-## 🎯 Reinforcement learning arguments
+## Reinforcement learning arguments
 
 Used by `swift rl`. Besides this section, it also accepts training, sampling, and reward arguments.
 
@@ -526,9 +526,9 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
   - ref_model_mixup_alpha: mixup coefficient between the model and the previous reference model at update time. The update formula is `ref = mixup_alpha * model + (1 - mixup_alpha) * ref_prev`. Default: 0.6.
 - reference_parallel_spec: [v5] parallel spec of the reference model. Default: None.
 
-### 🎯 PPO arguments
+### PPO arguments
 
-For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main/en/ppo_trainer).
+For the meaning of the arguments see [the TRL PPO trainer documentation](https://huggingface.co/docs/trl/main/en/ppo_trainer).
 
 - num_ppo_epochs: Default: 4.
 - whiten_rewards: Default: False.
@@ -540,7 +540,7 @@ For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main
 - lam: Default: 0.95.
 - lam_alpha: [v5] Default: None.
 
-### 🎯 GRPO arguments
+### GRPO arguments
 
 - num_generations: number of samples per prompt, the G value in the paper. generation_batch_size must be divisible by num_generations. Default: 8.
 - generation_batch_size: number of prompts per rollout round. See the sampling arguments.
@@ -594,7 +594,7 @@ For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main
 - actor_param_dtype: [v5] storage precision of the policy parameters during online training (grpo/ppo/real/gkd/opsd/mopd). Options are 'float32', 'float16', 'bfloat16'. Default: 'float32'. The compute precision is still decided by `torch_dtype`. The two are independent, and half-precision storage usually takes the same type as the compute precision (for example `--torch_dtype float16 --actor_param_dtype float16`). Under LoRA the base is frozen, and half precision saves about half of the GPU memory (for example, a 30B MoE). The cost is that the merged weights published to the sampling engine carry half-precision rounding. This argument does not take effect under full-parameter training, the megatron backend, or remote mode, and setting it explicitly is rejected.
 - enable_sampling_replay: [v5] whether to enable sampling replay. Default: False.
 
-### 🎯 CHORD arguments
+### CHORD arguments
 
 - chord_sft_dataset: list of SFT datasets used by CHORD. Same format as dataset. Default: `[]`.
 - chord_sft_per_device_train_batch_size: per-device batch size of the SFT data in CHORD. Default: None, the same as per_device_train_batch_size.
@@ -604,7 +604,7 @@ For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main
 - chord_mu_peak: peak value of mu. Default: None.
 - chord_mu_valley: valley value of mu. Default: None.
 
-### 🎯 GKD arguments
+### GKD arguments
 
 - lmbda: parameter that controls the proportion of student data (that is, the proportion of outputs generated by the student within the policy). If 0, no student-generated data is used. Default: 0.5.
 - sft_alpha: weight of sft_loss added in GKD. The final loss is `gkd_loss + sft_alpha * sft_loss`. Default: 0.
@@ -612,7 +612,7 @@ For the meaning of the arguments see [here](https://huggingface.co/docs/trl/main
 - distill_temperature: [v5] distillation temperature. Default: 0.9.
 - sampling_temperature: [v5] temperature of student sampling. Default: None.
 
-### ⚙️ Teacher model arguments
+### Teacher model arguments
 
 The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sdar).
 
@@ -628,7 +628,7 @@ The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sd
 - auxiliary_placement: [v5] placement of auxiliary models (reference model, teacher model, reward model). 'pack' puts several auxiliary models on the same set of GPUs, and 'spread' spreads them across different GPUs. Default: 'pack'.
 - opsd_reverse: [v5] whether to reverse the roles of teacher and student in the opsd algorithm. Default: True.
 
-### 🎯 RFT arguments
+### RFT arguments
 
 - rft_num_samples: [v5] number of samples per prompt. Default: None, which uses num_generations.
 - rft_select: [v5] selection strategy. Options are 'best_of_n' (keep the samples with the highest reward), 'threshold' (keep the samples whose reward is above the threshold), and 'top_k' (keep the k samples with the highest reward). Default: 'best_of_n'.
@@ -637,7 +637,7 @@ The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sd
 - rft_iterations: [v5] number of iterations. Each iteration trains on the samples selected in the previous round and then samples again. Default: 1.
 - rft_max_samples_per_prompt: [v5] upper limit of samples finally kept per prompt. Default: None, no limit.
 
-## 🏅 Reward arguments
+## Reward arguments
 
 Used by `swift rl`. The two groups orm (outcome reward model) and prm (process reward model) have the same structure.
 
@@ -663,7 +663,7 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 - env_reward_weight: [v5] weight of the environment reward (the reward returned by the sandbox in multi-turn interaction). Default: 1.0.
 - judge_template: [v5] template used when a model serves as the judge (LLM-as-a-judge). Default: None.
 
-### 🏅 cosine reward arguments
+### cosine reward arguments
 
 - cosine_min_len_value_wrong: reward value corresponding to the minimum length when a wrong answer is generated. Default: -0.5.
 - cosine_max_len_value_wrong: reward value corresponding to the maximum length when a wrong answer is generated. Default: 0.0.
@@ -671,17 +671,17 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 - cosine_max_len_value_correct: reward value corresponding to the maximum length when a correct answer is generated. Default: 0.5.
 - cosine_max_len: maximum length of the generated text. Default: equal to max_completion_length.
 
-### 🏅 repetition reward arguments
+### repetition reward arguments
 
 - repetition_n_grams: n-gram size used to detect repetition. Default: 3.
 - repetition_max_penalty: maximum penalty value, used to control the penalty strength. Default: -1.0.
 
-### 🏅 soft overlong reward arguments
+### soft overlong reward arguments
 
 - soft_max_length: L_max in the paper, the maximum generation length of the model. Default: equal to max_completion_length.
 - soft_cache_length: L_cache in the paper, which controls the length penalty interval. The interval is [soft_max_length - soft_cache_length, soft_max_length]. Default: None.
 
-### 🏅 code_execution reward arguments
+### code_execution reward arguments
 
 - code_language: [v5] code language. Default: 'python'.
 - code_timeout: [v5] code execution timeout, in seconds. Default: 10.
@@ -689,11 +689,11 @@ Used by `swift rl`. The two groups orm (outcome reward model) and prm (process r
 - code_memory_limit_gb: [v5] memory limit of each execution (GB). Default: 2.0.
 - code_sandbox_template: [v5] sandbox template used to execute code. Default: None.
 
-## 🎲 Sampling arguments
+## Sampling arguments
 
 Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the meaning of vLLM arguments see the [vLLM docs](https://docs.vllm.ai/en/latest/configuration/engine_args.html), and for SGLang arguments see the [SGLang docs](https://docs.sglang.ai/advanced_features/server_arguments.html).
 
-### ⚙️ vLLM arguments
+### vLLM arguments
 
 - 🔥vllm_gpu_memory_utilization: GPU memory ratio, ranging from 0 to 1. Default: 0.9.
 - 🔥vllm_tensor_parallel_size: tp parallel size. Default: 1.
@@ -713,7 +713,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - vllm_reasoning_parser: reasoning parser type, used to parse the chain-of-thought content of thinking models. Only used by `swift deploy`. For the options see the [vLLM docs](https://docs.vllm.ai/en/latest/features/reasoning_outputs.html#streaming-chat-completions). Default: None.
 - vllm_engine_kwargs: extra vLLM arguments, json string. Default: None.
 
-### ⚙️ SGLang arguments
+### SGLang arguments
 
 - 🔥sglang_tp_size: tp size. Default: 1.
 - sglang_pp_size: pp size. Default: 1.
@@ -732,10 +732,11 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - sglang_speculative_eagle_topk: number of tokens sampled from the draft model per step in the EAGLE2 algorithm. Default: None.
 - sglang_speculative_num_draft_tokens: number of tokens sampled from the draft model in speculative decoding. Default: None.
 
-### ⏱️ Scheduling and resource arguments
+### Scheduling and resource arguments
 
 - sampler_mode: GPU placement of the training process and the sampling process. 'colocate' shares the same set of GPUs, and 'disaggregated' uses disjoint GPUs. Default: None, that is, disaggregated.
 - rollout_sampler: [v5] inference engine used by the standalone sampling process. Options are 'vllm', 'sglang'. Default: 'vllm'.
+- sampler_parallel_spec: [v5] parallel layout of the sampler, in the same grammar as parallel_spec, for example `tp2pp1dp2`; only tp/pp/dp are accepted (the sampler engine has no cp/ep axis). It is split into the engine selected by rollout_sampler (`vllm_tensor_parallel_size` / `vllm_pipeline_parallel_size` / `vllm_data_parallel_size`, or `sglang_tp_size` / `sglang_pp_size` / `sglang_dp_size`), so every GPU role can be laid out in one grammar. An engine knob explicitly set to a different value is an error. Default: None, which leaves the engine knobs alone.
 - async_mode: [v5] degree of asynchrony of rollout relative to training. 'none' samples synchronously. 'one_step_off' samples with the model after the previous round's update, which speeds up training and does not support multi-turn scenarios. 'fully_async' samples fully asynchronously with training, and max_staleness limits the number of policy versions it lags behind. Default: 'none'.
 - async_generate: equivalent to `--async_mode one_step_off`. When set together with async_mode, the two must be consistent. Default: False.
 - max_staleness: [v5] under fully_async mode, the maximum number of versions that in-progress trajectories lag behind the training policy. Fixed at 1 for one_step_off. Default: 1.
@@ -755,7 +756,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - rollout_num_workers: [v5] number of Ray CPU replicas used by rollout. Episodes are routed to replicas by id. Default: 1.
 - generation_batch_size: number of prompts per rollout round. Default: None, derived from the training batch so that each sampling round fills exactly an integer number of optimizer steps.
 
-### ⚙️ Multi-turn and sandbox arguments
+### Multi-turn and sandbox arguments
 
 - tools: [v5] list of tools callable in multi-turn rollout, selected from 'tool' plugins. Default: `[]`.
 - 🔥max_turns: maximum number of turns in multi-turn training. Setting it turns on multi-turn training. Default: None, single turn.
@@ -775,7 +776,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 - segment_policy: [v5] how context compression boundaries are handled. 'drop' keeps only the last segment trainable, one row per episode. 'collect' makes every segment an independent training row. Multiple rows of the same episode share the same outcome, and the advantage is computed once per episode and broadcast. Default: 'drop'.
 - harness: [v5] name of the 'harness' plugin that runs an external agent program (codex, ms_agent, or a custom plugin registered through `--external_plugins`). Default: None, which uses the built-in tool-call loop.
 
-## 🚀 Inference arguments
+## Inference arguments
 
 Used by `swift infer`. Besides this section, it also accepts model, data, template, fine-tuning, sampling, generation, and save arguments.
 
@@ -810,7 +811,7 @@ Used by `swift infer`. Besides this section, it also accepts model, data, templa
 - eval_human: [v5] enter the interactive command-line chat. Default: False.
 - multi_round: [v5] whether to keep the multi-turn history in the interactive chat. Default: True.
 
-## 🌐 Deployment arguments
+## Deployment arguments
 
 Used by `swift deploy`. Besides this section, it also accepts model, data, template, fine-tuning, sampling, generation, and inference arguments.
 
@@ -833,7 +834,7 @@ Used by `swift deploy`. Besides this section, it also accepts model, data, templ
 - detach: [v5] run in the background after starting the service. Default: False.
 - stop: [v5] stop the background service started by `swift deploy`. Default: False.
 
-## 📏 Evaluation arguments
+## Evaluation arguments
 
 Used by `swift eval`. Besides this section, it also accepts model, data, template, fine-tuning, sampling, generation, and inference arguments.
 
@@ -848,7 +849,7 @@ Used by `swift eval`. Besides this section, it also accepts model, data, templat
 - eval_url: address of the OpenAI-compatible service to evaluate, for example `http://127.0.0.1:8100/v1`. When set, no local inference service is started, and `--model` is used as the model name in the request. Default: None, which deploys locally for evaluation.
 - eval_api_key: [v5] api_key required by the eval_url service. Default: None.
 
-## 📤 Export arguments
+## Export arguments
 
 Used by `swift export`. Besides this section, it also accepts model, data, template, fine-tuning, quantization, distributed, Megatron, and MoE arguments.
 
@@ -872,7 +873,7 @@ Used by `swift export`. Besides this section, it also accepts model, data, templ
 - test_convert_dtype: dtype used for the precision test. Options are 'float16', 'bfloat16', 'float32'. Default: 'float32'.
 - commit_message: commit message for `--push_to_hub`. Default: 'update files'.
 
-## 🔀 Merge arguments
+## Merge arguments
 
 Used by `swift merge`. Besides this section, it also accepts model, data, template, fine-tuning, and save arguments.
 
@@ -880,7 +881,7 @@ Used by `swift merge`. Besides this section, it also accepts model, data, templa
 - replace_if_exists: [v5] whether to overwrite when output_dir already exists. Default: False.
 - weight_transform_parallel_size: [v5] see the run arguments.
 
-## 💾 Save arguments
+## Save arguments
 
 Used by `swift pt/sft/rl/export`.
 
@@ -912,7 +913,7 @@ Used by `swift pt/sft/rl/export`.
 - load_data_args: whether to additionally read the data arguments in args.json, used to infer on the validation set split at training time, for example `swift infer --adapters <ckpt> --load_data_args true --stream true --max_new_tokens 512`. Default: False.
 - trust_remote_plugins: whether to allow loading plugins that are not in the whitelist. Default: False.
 
-## 📝 Logging arguments
+## Logging arguments
 
 - report_to: list of backends to report training metrics to. Options are 'tensorboard', 'swanlab', 'wandb', 'none'. Default: `['tensorboard']`.
 - logging_dir: log directory. Default: None, which uses the runs directory under output_dir.
@@ -924,14 +925,14 @@ Used by `swift pt/sft/rl/export`.
 - tensorboard_dir: tensorboard log directory. Default: None.
 - tensorboard_queue_size: tensorboard write queue size. Default: 50.
 
-### ⚙️ SWANLAB
+### SWANLAB
 
 - swanlab_token: SwanLab api-key. Can also be specified with the environment variable SWANLAB_API_KEY. Default: None.
 - swanlab_project: swanlab project. Default: 'ms-swift'.
 - swanlab_workspace: Default: None, which uses the username of the api-key.
 - swanlab_exp_name: experiment name. Default: None, which uses output_dir.
 - swanlab_mode: options are 'cloud' and 'local', cloud mode or local mode. Default: 'cloud'.
-- swanlab_notification_method: how to notify when training completes or an error occurs. Supports 'dingtalk', 'lark', 'email', 'discord', 'wxwork', 'slack'. See [here](https://docs.swanlab.cn/plugin/notification-dingtalk.html). Default: None.
+- swanlab_notification_method: how to notify when training completes or an error occurs. Supports 'dingtalk', 'lark', 'email', 'discord', 'wxwork', 'slack'. See [the SwanLab notification setup](https://docs.swanlab.cn/plugin/notification-dingtalk.html). Default: None.
 - swanlab_webhook_url: webhook url matching swanlab_notification_method. Default: None.
 - swanlab_secret: secret matching swanlab_notification_method. Default: None.
 - swanlab_smtp_server: SMTP server for email notification. Default: None.
@@ -940,23 +941,23 @@ Used by `swift pt/sft/rl/export`.
 - swanlab_receiver_email: receiver email address. Default: None.
 - swanlab_email_language: email language. Default: 'zh'.
 
-### ⚙️ WANDB
+### WANDB
 
 - wandb_project: wandb project. Default: 'ms-swift'.
 - wandb_exp_name: experiment name. Default: None.
 - wandb_log_unique_prompts: whether to log only unique prompts. Default: None.
 
-## ▶️ Run arguments
+## ▶ Run arguments
 
 - seed: global random seed. Default: 42. Does not affect data_seed, which controls the dataset shuffle, and vice versa.
 - weight_transform_parallel_size: [v5] parallel size for weight conversion (`--to_hf`/`--to_mcore`). Default: 1.
 - external_plugins: list of external plugin.py files. These files are imported additionally. Paths of .py files that register custom models, chat templates, datasets, reward functions, or harnesses can be passed. See the [plugin docs](./plugins.mdx). Default: `[]`.
 
-## 🧰 Environment variables
+## Environment variables
 
 Environment variables can be set before the launch command, or written in the ENV section of a YAML/JSON configuration file.
 
-### ▶️ Launch and devices
+### ▶ Launch and devices
 
 - CUDA_VISIBLE_DEVICES: control which GPUs are used. By default all GPUs are used.
 - ASCEND_RT_VISIBLE_DEVICES: control which NPUs are used. Only effective for Ascend cards. By default all cards are used.
@@ -970,7 +971,7 @@ Environment variables can be set before the launch command, or written in the EN
 - OMP_NUM_THREADS: number of CPU threads per process. Setting it to 1 is recommended for multi-process training, to avoid thread contention.
 - SWIFT_SINGLE_DEVICE_MODE: single-device mode. Options are '0' or '1'. When set to '1', each process can only see one device. Default: '0'.
 
-### ⚙️ Download and cache
+### Download and cache
 
 - USE_HF: download models and datasets from HuggingFace. Options are '0' or '1'. Default: '0', which uses ModelScope.
 - USE_HF_TRANSFER: use hf_transfer to speed up HuggingFace downloads. Requires hf_transfer to be installed. Default: '0'.
@@ -978,10 +979,10 @@ Environment variables can be set before the launch command, or written in the EN
 - HF_DATASETS_OFFLINE / HF_HUB_OFFLINE: when set to '1', do not access the HuggingFace network and use only the local cache.
 - MODELSCOPE_CACHE: ModelScope cache path. Recommended to set in multi-node training, to make sure that different nodes use the same dataset cache.
 - MODELSCOPE_DOMAIN: ModelScope domain. When accessing from outside China, it can be set to 'www.modelscope.ai' to use the international version.
-- MODELSCOPE_API_TOKEN: ModelScope access token, used to download private models or push models. See [here](https://modelscope.cn/my/myaccesstoken).
+- MODELSCOPE_API_TOKEN: ModelScope access token, used to download private models or push models. See [the ModelScope access token page](https://modelscope.cn/my/myaccesstoken).
 - SWIFT_TIMEOUT: download timeout in seconds for the image, video, and audio URLs in multimodal datasets. Default: 20.
 
-### 📝 Logging and debugging
+### Logging and debugging
 
 - LOG_LEVEL: log level. Default: 'INFO'. Can be set to 'WARNING', 'ERROR', etc.
 - LOG_ONLY_MASTER: print logs only in the master process. The other processes print only ERROR, which makes it easier to troubleshoot problems that occur only in non-master processes. Default: True.
@@ -989,11 +990,11 @@ Environment variables can be set before the launch command, or written in the EN
 - TWINKLE_PERF: when set to '1', output the time statistics of each twinkle stage. Default: '0'.
 - OPENAI_API_KEY: api_key used when calling an OpenAI-compatible model service (for example LLM-as-a-judge).
 
-### 🔒 Security
+### Security
 
 - SWIFT_TRUST_REMOTE_PLUGINS: when set to '1', allow loading plugins that are not in the whitelist, equivalent to `--trust_remote_plugins true`. Default: '0'.
 
-### ⚙️ Model-specific
+### Model-specific
 
 The resolution and frame count of multimodal inputs are preferably set through `--vision_process_kwargs`. The environment variables below override the global defaults of the model preprocessing.
 
@@ -1005,7 +1006,7 @@ The resolution and frame count of multimodal inputs are preferably set through `
 - THINKING_BUDGET / SEED_USE_THINKING / SEED_USE_BUDGET_INTERVAL: thinking token budget, whether to enable thinking, and budget interval for the thinking models of the Seed series.
 - GENERATIVE_RERANKER_POSITIVE_TOKEN / GENERATIVE_RERANKER_NEGATIVE_TOKEN: tokens used by the generative reranker to output the Yes/No verdict. Default: 'yes' and 'no'.
 
-### 📡 twinkle
+### twinkle
 
 Connection configuration of the twinkle server and client. For usage see [Server and client](./server-client.mdx).
 

@@ -1,5 +1,5 @@
 ---
-title: 📡 服务端与客户端
+title: 服务端与客户端
 description: 部署 twinkle-server，通过 Twinkle 客户端，Tinker 兼容客户端或 ms-swift 远程训练，管理多租户与 checkpoint。
 ---
 
@@ -11,7 +11,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 
 实线蓝色是控制请求，绿色是 future 结果轮询，虚线是 model 到 sampler 的权重 / adapter 同步与 checkpoint 引用。所有请求与结果都经 gateway，gateway 只处理 HTTP / JSON。model 和 sampler 的 GPU 资源由服务配置决定，不由客户端可见 GPU 数决定。
 
-## 📡 模型后端与客户端模式
+## 模型后端与客户端模式
 
 模型后端在 model application 的 `backend` 字段中选择：
 
@@ -35,7 +35,7 @@ twinkle-server 把模型承载与训练逻辑解耦：服务端基于 Ray Serve 
 | 使用 ms-swift recipe 与命令行 | `swift sft --mode remote`，见下文 |
 | 全新项目 | Twinkle 客户端，API 更简洁 |
 
-## 📦 安装
+## 安装
 
 服务端：
 
@@ -53,7 +53,7 @@ pip install twinkle-client 'ms-swift>=5.0.0'
 
 使用 `swift sft --mode remote` 的客户端需要 `ms-swift`；直接使用组件客户端时按数据编码需要安装 `transformers`，`peft` 等依赖。两端的 `twinkle` / `twinkle-client` / `twinkle-server` 须装在同一 Python 环境内并使用匹配版本。
 
-## 🌐 启动服务端
+## 启动服务端
 
 `twinkle-server` 的 launcher 以 `ray.init(address='auto')` 连接已存在的 Ray 集群，不会自行启动集群，所以先启动 Ray head 再 launch：
 
@@ -73,7 +73,7 @@ twinkle-server launch --config server_config.yaml
 
 配置文件启用严格校验，拼写错误的字段名，类型不匹配，以及跨字段约束不满足（如 `persistence.mode: redis` 但未设置 `redis_url`）都在启动前报错。
 
-## 🌐 服务端配置
+## 服务端配置
 
 配置文件定义 HTTP 监听，持久化，可观测性与应用组件列表。下面是部署一个可训练模型加 vLLM sampler 的完整配置：
 
@@ -180,7 +180,7 @@ applications:
 
 `queue_config` 约束单个 application 的请求资源：`rps_limit` 是每用户 token 每秒请求数，`tps_limit` 是每用户 token 每秒输入 token 数，`max_input_tokens` 是单次请求的输入上限。超出任一项的请求以错误响应拒绝而不是排队。
 
-### ⚡ 按需加载与自动扩缩容
+### 按需加载与自动扩缩容
 
 训练服务可以在收到首个训练请求时再加载模型，用完后自动释放设备。在 `import_path: model` 的 `args` 中设置：
 
@@ -207,7 +207,7 @@ adapter_config:
 
 sampler application 同样支持 `min_replicas`，`max_replicas`，`target_ongoing_requests` 与 `idle_timeout_s`：请求增多时按 `target_ongoing_requests`（每实例目标在途请求数）扩容，额外实例连续空闲后关闭。采样所需的 LoRA checkpoint 按请求加载，客户端无需指定实例。
 
-### 🧠 任务类型
+### 任务类型
 
 model application 默认是 `causal_lm` 的基座宿主。训练序列分类、reranker、决策打分等带读出头的任务时，在 model application 的 `args` 中设置 `task_type`：宿主在构造时按该任务预建读出头（每个 LoRA 槽位一份，随 adapter 一起保存），同一宿主上的全部 adapter 共用同一组预建槽位，各 adapter 的头任务由创建时的 `task` 参数决定；`args` 里的 `task_type` 可选，只为未声明 `task` 的租户指定默认头任务。因此一个 application 可以同时服务多种任务的租户，无需为每种任务各配一个。
 
@@ -244,7 +244,7 @@ model.add_adapter_to_model('cls', LoraConfig(target_modules='all-linear'), task=
 model.add_adapter_to_model('sft', LoraConfig(target_modules='all-linear'))
 ```
 
-## 📡 Twinkle 客户端
+## Twinkle 客户端
 
 本地 Twinkle 代码迁移到远端只改 import，类名与方法不变：
 
@@ -312,7 +312,7 @@ print(resp.twinkle_path)
 
 组件接口允许客户端自定义循环；输入 token，labels，attention mask 的对齐契约由调用者保证。微批累积与 optimizer 更新必须对应，不要在数据分组与模型调用中重复累积。
 
-## 🎲 采样
+## 采样
 
 训练完成后，通过 sampler application 用训练好的 LoRA 采样。`adapter_uri` 传入 `save` 返回的 `twinkle://` URI，服务端加载基础模型并叠加该 LoRA；传 `None` 用基础模型采样：
 
@@ -332,7 +332,7 @@ responses = sampler.sample(
 
 sampler application 同时在 gateway 的 `/api/v1` 下提供 OpenAI 兼容的 `chat/completions` 与 `embeddings` 接口，可用任意 OpenAI 客户端把 `base_url` 指向 `http://<host>:8000/api/v1`，按 `model` 字段指定基础模型或 adapter，不需要本地启动推理服务。
 
-## 🔁 Tinker 兼容客户端
+## Tinker 兼容客户端
 
 已有 Tinker 训练代码只需在导入 `tinker` 前初始化补丁：
 
@@ -355,7 +355,7 @@ training_client = service_client.create_lora_training_client(base_model='Qwen/Qw
 
 Tinker SDK 中的 `create_sampling_client(model_path=...)` 直接接受 `twinkle://` URI。Tinker 服务介绍见 [Tinker 训练服务](/zh/services/tinker/)。
 
-## 📡 用 ms-swift 命令行接入
+## 用 ms-swift 命令行接入
 
 不写客户端代码时，`swift` 命令行以 `--mode remote` 接入同一服务端：命令行与 recipe 在客户端运行，数据读取与模板编码留在客户端进程，模型计算发往服务端。这是 Twinkle 客户端与 Tinker SDK 之外的第三种入口，服务端不需要为此额外配置。
 
@@ -382,7 +382,7 @@ swift sft \
 
 `--backend` 对应服务端训练引擎，`--model` 是已经部署的模型名。更换 CLI 的模型参数不会自动创建一个未部署的 GPU 模型。LoRA rank 和同时训练的 adapter 数量不能超过服务端 `max_r` 与 `max_loras`。`--task_type` 对应服务端配置一节的任务名，带读出头的任务要求服务端已按同一 `task_type` 部署宿主。
 
-## 💡 完整示例
+## 完整示例
 
 [examples/v5/server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) 给出端到端可运行的配置与客户端脚本：`server_config.yaml` 部署四个 application，`serve.sh` 启动 Ray head 与服务，`client.py` 在同一基础模型上训练两个命名 adapter（`assistant`，`coder`），保存后分别用基础模型与各 adapter 采样验证。
 
@@ -394,7 +394,7 @@ GPUS=1,2 RAY_PORT=6379 bash examples/v5/server/serve.sh
 TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 ```
 
-## 💾 Checkpoint 与多租户
+## Checkpoint 与多租户
 
 服务端保存返回 `twinkle://` URI，表示受管理的远端 checkpoint，不是客户端文件路径。优先使用服务端存储；只有两端确实共享文件系统时，客户端传入的目录才可能成为服务端可用路径。恢复训练需要 adapter，optimizer 状态和算法进度；仅有采样用 adapter 不足以等价恢复训练。
 
@@ -402,7 +402,7 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 生产部署需配置 `persistence.mode: redis`，API key 认证，TLS 与可信网络。单机 localhost 例子不开放公网；不能把 API 会话持久化当作模型 optimizer 的备份。可观测性通过 `telemetry` 把 traces，metrics 与 logs 以 OTLP 推送到 Collector，接 Grafana 查看。
 
-## ⚡ 远程与本机的效率和效果
+## 远程与本机的效率和效果
 
 同一训练目标不保证相同用时。HTTP 往返，排队，服务端分片协调和 checkpoint 保存都会增加开销。训练服务的有效 batch 按实际数据分发与梯度累积核算：客户端提交 batch 由服务端 dp 分片后，client 的 `gradient_accumulation_steps` 需等于本机的 dp 数乘以 ga 才能对齐，不能只比较客户端参数值。下表数据为实测记录，SFT 取 30 步稳态窗口，GRPO 取 15 步。
 

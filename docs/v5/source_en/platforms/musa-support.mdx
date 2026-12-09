@@ -1,5 +1,5 @@
 ---
-title: 🧵 Moore Threads MUSA GPU Support
+title: Moore Threads MUSA GPU Support
 description: Environment preparation and training scripts for Moore Threads MUSA GPUs.
 ---
 
@@ -7,9 +7,9 @@ ms-swift supports Moore Threads GPUs through [torch_musa](https://github.com/Moo
 
 This page uses **Qwen3.5-4B** as the example and demonstrates LoRA and full-parameter fine-tuning, inference and LoRA merging with ms-swift on an MTT S5000.
 
-## 🧰 1. Environment setup
+## 1. Environment setup
 
-### 🧰 1.1 Base environment
+### 1.1 Base environment
 
 Pull the Moore Threads training image (it already includes torch_musa, DeepSpeed, flash-attention, MT-TransformerEngine and other components) and start the container with the following commands:
 
@@ -42,7 +42,7 @@ Software versions used for the verification in this page:
 | peft | 0.18.1 |
 | deepspeed | 0.19.3 (MUSA build bundled in the image) |
 
-### 📦 1.2 Install ms-swift
+### 1.2 Install ms-swift
 
 Qwen3.5 requires `transformers>=5.2.0`, while the transformers bundled in the image is older (4.57). To avoid breaking the environment that other components in the image (vLLM, sglang, etc.) depend on, create a virtual environment that inherits the system packages and install ms-swift in it:
 
@@ -58,7 +58,7 @@ python -m pip install -e . -r requirements/musa.txt qwen_vl_utils decord
 python -m pip install peft==0.18.1
 ```
 
-### 🔍 1.3 Environment check
+### 1.3 Environment check
 
 - Confirm that torch_musa recognizes the GPUs:
 
@@ -91,14 +91,14 @@ ID   Name                 |PCIe                |%GPU  Mem
 ...
 ```
 
-## 💡 2. Run examples
+## 2. Run examples
 
 Notes:
 - Use `MUSA_VISIBLE_DEVICES` to select the visible GPUs. For multi-GPU training, set `NPROC_PER_NODE`; ms-swift launches multiple processes through torchrun automatically.
 - `--model Qwen/Qwen3.5-4B` below downloads the model from ModelScope automatically; it can be replaced with a local model directory.
 - The datasets are the alpaca Chinese and English data and the self-cognition data from the ms-swift examples. `--model_author`/`--model_name` are used for self-cognition training.
 
-### 🏋️ 2.1 Single-GPU LoRA fine-tuning of Qwen3.5-4B
+### 2.1 Single-GPU LoRA fine-tuning of Qwen3.5-4B
 
 ```bash
 PYTORCH_MUSA_ALLOC_CONF='expandable_segments:True' \
@@ -140,7 +140,7 @@ swift sft \
 ```
 Single-GPU memory usage is about 15GiB, and 1 epoch (94 steps) takes about 9 minutes.
 
-### 🏋️ 2.2 Multi-GPU full-parameter fine-tuning of Qwen3.5-4B (DeepSpeed ZeRO-3)
+### 2.2 Multi-GPU full-parameter fine-tuning of Qwen3.5-4B (DeepSpeed ZeRO-3)
 
 The image bundles a MUSA-adapted DeepSpeed, so `--deepspeed zero3` can be used directly:
 
@@ -188,7 +188,7 @@ swift sft \
 
 With 4-GPU ZeRO-3, memory usage per GPU is about 26.5GiB, and 1 epoch (93 steps) takes about 7 minutes. To use 8 GPUs, set `NPROC_PER_NODE=8` and `MUSA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7`.
 
-### 🚀 2.3 Inference and LoRA merging
+### 2.3 Inference and LoRA merging
 
 Inference with LoRA weights (transformers engine):
 

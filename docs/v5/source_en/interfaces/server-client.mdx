@@ -1,5 +1,5 @@
 ---
-title: 📡 Server and Client
+title: Server and Client
 description: Deploy twinkle-server, train remotely through the Twinkle client, the Tinker-compatible client or ms-swift, and manage multi-tenancy and checkpoints.
 ---
 
@@ -11,7 +11,7 @@ The diagram has three areas. The left column is the client side: `twinkle_client
 
 Solid blue lines are control requests, green lines are future result polling, and dashed lines are weight / adapter sync from model to sampler and checkpoint references. All requests and results go through the gateway, and the gateway handles only HTTP / JSON. The GPU resources of the model and the sampler are decided by the server configuration, not by the number of GPUs visible to the client.
 
-## 📡 Model backend and client modes
+## Model backend and client modes
 
 The model backend is selected in the `backend` field of the model application:
 
@@ -35,7 +35,7 @@ The same server accepts two client modes at the same time:
 | Using ms-swift recipes and the command line | `swift sft --mode remote`; see below |
 | New project | Twinkle client; simpler API |
 
-## 📦 Installation
+## Installation
 
 Server:
 
@@ -53,7 +53,7 @@ pip install twinkle-client 'ms-swift>=5.0.0'
 
 Clients using `swift sft --mode remote` need `ms-swift`. When using the component client directly, install dependencies such as `transformers` and `peft` as required for data encoding. `twinkle` / `twinkle-client` / `twinkle-server` on both ends must be installed in the same Python environment and use matching versions.
 
-## 🌐 Start the server
+## Start the server
 
 The `twinkle-server` launcher connects to an existing Ray cluster with `ray.init(address='auto')` and does not start a cluster itself, so start the Ray head first and then launch:
 
@@ -73,7 +73,7 @@ When a Ray cluster already exists, connect to the existing head instead of creat
 
 Configuration files use strict validation. Misspelled field names, type mismatches and unsatisfied cross-field constraints (such as `persistence.mode: redis` without `redis_url`) all raise an error before startup.
 
-## 🌐 Server configuration
+## Server configuration
 
 The configuration file defines the HTTP listener, persistence, observability and the list of application components. The following is a complete configuration for deploying one trainable model plus a vLLM sampler:
 
@@ -180,7 +180,7 @@ The `import_path` of an application component is one of four values: `server` (g
 
 `queue_config` constrains the request resources of a single application: `rps_limit` is requests per second per user token, `tps_limit` is input tokens per second per user token, and `max_input_tokens` is the input limit of a single request. A request that exceeds any of them is rejected with an error response instead of being queued.
 
-### ⚡ On-demand loading and autoscaling
+### On-demand loading and autoscaling
 
 The training service can load the model when the first training request arrives and release the devices automatically when it is no longer used. Set the following in the `args` of `import_path: model`:
 
@@ -207,7 +207,7 @@ The three timers control business idleness, heartbeat loss and maximum lifetime 
 
 The sampler application also supports `min_replicas`, `max_replicas`, `target_ongoing_requests` and `idle_timeout_s`: as requests grow, it scales up according to `target_ongoing_requests` (target in-flight requests per instance), and extra instances are closed after being idle for a while. The LoRA checkpoints needed for sampling are loaded on request; the client does not need to specify an instance.
 
-### 🧠 Task types
+### Task types
 
 By default the model application is a `causal_lm` base-model host. To train tasks that have a readout head, such as sequence classification, reranker or decision scoring, set `task_type` in the `args` of the model application: the host pre-builds the readout head for that task at construction (one per LoRA slot, saved together with the adapter), and the host pre-allocates the standard classification head for every slot, while each adapter's head task is decided by the `task` argument at creation. `task_type` is optional: it only sets the default head task for a tenant that names none. One application can therefore serve tenants of different tasks, without one application per task.
 
@@ -244,7 +244,7 @@ model.add_adapter_to_model('cls', LoraConfig(target_modules='all-linear'), task=
 model.add_adapter_to_model('sft', LoraConfig(target_modules='all-linear'))
 ```
 
-## 📡 Twinkle client
+## Twinkle client
 
 Migrating local Twinkle code to the remote server only changes imports; class names and methods stay the same:
 
@@ -312,7 +312,7 @@ print(resp.twinkle_path)
 
 The component interfaces let the client customize the loop; the caller is responsible for the alignment contract of input tokens, labels and attention mask. Micro-batch accumulation and optimizer updates must correspond, and do not accumulate twice in data grouping and model calls.
 
-## 🎲 Sampling
+## Sampling
 
 After training, sample with the trained LoRA through the sampler application. Pass the `twinkle://` URI returned by `save` as `adapter_uri`; the server loads the base model and overlays that LoRA. Pass `None` to sample with the base model:
 
@@ -332,7 +332,7 @@ responses = sampler.sample(
 
 The sampler application also exposes OpenAI-compatible `chat/completions` and `embeddings` endpoints under `/api/v1` on the gateway. Any OpenAI client can point `base_url` at `http://<host>:8000/api/v1` and specify the base model or adapter in the `model` field, without starting a local inference service.
 
-## 🔁 Tinker-compatible client
+## Tinker-compatible client
 
 Existing Tinker training code only needs the patch initialized before importing `tinker`:
 
@@ -355,7 +355,7 @@ training_client = service_client.create_lora_training_client(base_model='Qwen/Qw
 
 `create_sampling_client(model_path=...)` in the Tinker SDK accepts a `twinkle://` URI directly. For an introduction to the Tinker service see [Tinker training service](/en/services/tinker/).
 
-## 📡 Connect with the ms-swift command line
+## Connect with the ms-swift command line
 
 Without writing client code, the `swift` command line connects to the same server with `--mode remote`: the command line and recipe run on the client, data reading and template encoding stay in the client process, and model computation is sent to the server. This is the third entry point besides the Twinkle client and the Tinker SDK, and the server needs no extra configuration for it.
 
@@ -382,7 +382,7 @@ swift sft \
 
 `--backend` corresponds to the server-side training engine, and `--model` is the name of an already deployed model. Changing the model argument of the CLI does not automatically create an undeployed GPU model. The LoRA rank and the number of adapters trained at the same time cannot exceed the server's `max_r` and `max_loras`. `--task_type` corresponds to the task names in the server configuration section; tasks with a readout head require the host to be already deployed with the same `task_type`.
 
-## 💡 Complete example
+## Complete example
 
 [examples/v5/server](https://github.com/modelscope/ms-swift/tree/main/examples/v5/server) provides end-to-end runnable configuration and client scripts: `server_config.yaml` deploys four applications, `serve.sh` starts the Ray head and the service, and `client.py` trains two named adapters (`assistant`, `coder`) on the same base model, then saves and samples with the base model and each adapter to verify.
 
@@ -394,7 +394,7 @@ GPUS=1,2 RAY_PORT=6379 bash examples/v5/server/serve.sh
 TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 ```
 
-## 💾 Checkpoints and multi-tenancy
+## Checkpoints and multi-tenancy
 
 Saving on the server returns a `twinkle://` URI, which denotes a managed remote checkpoint and not a client file path. Prefer server storage. Only when both ends really share a file system can a directory passed by the client become a usable server path. Resuming training needs the adapter, the optimizer state and the algorithm progress; an adapter used only for sampling is not enough to resume training equivalently.
 
@@ -402,7 +402,7 @@ One base model can host several named LoRA adapters. The session / token identif
 
 Production deployments need `persistence.mode: redis`, API key authentication, TLS and a trusted network. The single-machine localhost example is not open to the public internet. Do not treat API session persistence as a backup of the model's optimizer state. For observability, `telemetry` pushes traces, metrics and logs to a Collector over OTLP; connect Grafana to view them.
 
-## ⚡ Efficiency and results: remote versus local
+## Efficiency and results: remote versus local
 
 The same training objective does not guarantee the same wall-clock time. HTTP round trips, queuing, server-side shard coordination and checkpoint saving all add overhead. The effective batch of the training service is accounted from actual data distribution and gradient accumulation: after the client-submitted batch is sharded by server dp, the client's `gradient_accumulation_steps` must equal the local dp count times ga to stay aligned, so client parameter values alone cannot be compared. The data in the table below is measured: a 30-step steady-state window for SFT and 15 steps for GRPO.
 

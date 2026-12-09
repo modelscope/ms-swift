@@ -319,7 +319,16 @@ def build_sampler(
             raise ValueError("instance_id must be non-empty when provided.")
         extra["instance_id"] = instance_id
     if template is not None:
-        extra["template"] = template
+        # A live template carries the processor, whose class comes from the checkpoint's remote
+        # code (transformers_modules.*). That namespace exists only where the remote code was
+        # loaded, so pickling the template to a worker dies with ModuleNotFoundError. The spec is
+        # a plain dataclass: send it with the class and let the worker rebuild the processor.
+        spec = getattr(template, "spec", None)
+        if engine is not None and spec is not None and hasattr(type(template), "from_spec"):
+            extra["template"] = type(template)
+            extra["template_kwargs"] = {"template_spec": spec}
+        else:
+            extra["template"] = template
     return sampler_cls(model_config.model, engine_args=kwargs, device_mesh=device_mesh, **extra)
 
 

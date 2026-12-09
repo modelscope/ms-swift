@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import socket
 from typing import List, Optional, Set, Union
 from urllib.parse import urljoin, urlparse
@@ -187,7 +188,7 @@ class SafeUrlFetcher:
 class SafeMediaPath:
     """Guard a local media path that may have been chosen by an untrusted caller.
 
-    ``SWIFT_MEDIA_ALLOWED_DIRS=dir1,dir2`` restricts local media to those directories; unset by
+    ``SWIFT_MEDIA_ALLOWED_DIRS=dir1,dir2`` (or colon-separated) restricts local media to those directories; unset by
     default because training and local inference legitimately load media from anywhere. An empty
     allowed dir refuses every local path.
     """
@@ -200,10 +201,9 @@ class SafeMediaPath:
             return path
         # Compare resolved paths so that neither `..` nor a symlink can step outside an allowed directory.
         real_path = os.path.realpath(path)
-        for allowed_dir in allowed_dirs.split(','):
-            allowed_dir = allowed_dir.strip()
-            if not allowed_dir:
-                continue
+        # Commas and colons both separate directories: the variable is shared with twinkle's
+        # `checked_media_path`, which historically read it colon-separated.
+        for allowed_dir in filter(None, (item.strip() for item in re.split(rf'[,{re.escape(os.pathsep)}]', allowed_dirs))):
             allowed_dir = os.path.realpath(os.path.expanduser(allowed_dir))
             if real_path == allowed_dir or real_path.startswith(allowed_dir + os.sep):
                 return path
