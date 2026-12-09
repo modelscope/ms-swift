@@ -220,7 +220,7 @@ def build_configs() -> RecipeConfigs:
         # THE ONLY SWITCH between execution modes: 'ray' (this machine: trainer and sampler are Ray
         # actors) or 'remote' (a twinkle-server holds both; add server_base_url / server_api_key).
         # Online RL does not run in mode='local'.
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
@@ -390,13 +390,13 @@ The script does not include the DP load balancing, dynamic sampling, trajectory 
 Only one place in the script above depends on the execution mode: `DistributedConfig(mode=...)`. The rest of the code is identical across the three forms:
 
 ```python
-# local: the current process holds the GPUs. Start with python directly on a single GPU, or with torchrun --nproc_per_node=2 on multiple GPUs.
-DistributedConfig(mode='local', backend='hf', nproc_per_node=2)
+# local: the current process holds the GPUs. Start with python directly on a single GPU, or with torchrun --parallel_spec='dp2' on multiple GPUs.
+DistributedConfig(mode='local', backend='hf', parallel_spec='dp2')
 
-# ray: the training model and the sampler are Ray actors, and the current process only schedules. nproc_per_node is required and is not read from environment variables.
-DistributedConfig(mode='ray', backend='hf', nproc_per_node=2)
+# ray: the training model and the sampler are Ray actors, and the current process only schedules. parallel_spec sizes the training group.
+DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2')
 
-# remote: twinkle-server holds the model and the sampler, the current process is a single-process driver, and nproc_per_node is not set.
+# remote: twinkle-server holds the model and the sampler, the current process is a single-process driver, and parallel_spec is not set.
 DistributedConfig(
     mode='remote', backend='hf',
     server_base_url='http://127.0.0.1:8000',  # gateway root address, without /api/v1
@@ -406,8 +406,8 @@ DistributedConfig(
 
 Change list when running directly:
 
-- **local → ray**: change only `mode='ray'`, and set `nproc_per_node` and `CUDA_VISIBLE_DEVICES`. After installing the Ray dependencies, start with `python`, not torchrun.
-- **ray → remote**: change `mode='remote'`, set `server_base_url` and `server_api_key`, and drop `nproc_per_node`. Online RL has two more: set `RolloutConfig(sampler_mode='disaggregated')` or leave it unset (the server-side sampler owns the devices exclusively, so there is no device release and reclaim flow for shared GPUs); keep `rollout_sampler` at the default `vllm` (the server-side sampling interface currently supports only vLLM). Start the server first following [Training service (twinkle-server)](./server-client.mdx). The client needs `ms-swift`, and the `twinkle` and `twinkle-client` versions on both ends must match.
+- **local → ray**: change only `mode='ray'`, and set `parallel_spec` and `CUDA_VISIBLE_DEVICES`. After installing the Ray dependencies, start with `python`, not torchrun.
+- **ray → remote**: change `mode='remote'`, set `server_base_url` and `server_api_key`, and drop `parallel_spec`. Online RL has two more: set `RolloutConfig(sampler_mode='disaggregated')` or leave it unset (the server-side sampler owns the devices exclusively, so there is no device release and reclaim flow for shared GPUs); keep `rollout_sampler` at the default `vllm` (the server-side sampling interface currently supports only vLLM). Start the server first following [Training service (twinkle-server)](./server-client.mdx). The client needs `ms-swift`, and the `twinkle` and `twinkle-client` versions on both ends must match.
 - **remote / ray → local**: only applies to training without online sampling. Training and inference such as SFT and DPO can use `mode='local'`; online RL such as GRPO and PPO runs only under ray and the training service, and `mode='local'` is rejected during config validation.
 
 The three ends stay consistent because component interfaces are independent of the execution mode: `forward_backward`, `sample` and `sync_weights` have the same signature in all three forms, and the only difference is how the component distributes work internally. Custom components must therefore follow the same rule: component configuration that crosses a process or service boundary should only pass serializable specs, registered names or importable class names, and must not rely on direct client access to objects inside the remote model. Custom plugins must be loadable on the execution side; a monkey patch inside the client process does not constitute a remote component implementation. The remote interface has its own capability boundary: an argument combination that works locally does not mean the server supports it, and invalid combinations are rejected by config validation.

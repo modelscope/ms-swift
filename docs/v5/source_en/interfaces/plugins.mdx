@@ -71,7 +71,7 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --orm math_bonus \
     --orm_weights 1.0 \
     --mode ray \
-    --nproc_per_node 1 \
+    --parallel_spec dp1 \
     --rollout_sampler vllm \
     --sampler_mode disaggregated \
     --generation_batch_size 2 \

@@ -20,7 +20,7 @@ export USE_SWIFT_V5=1
 # MEASURED: not run — model not cached (2026-11-24)
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --model google/gemma-4-E2B-it \
     --task_type causal_lm \
     --torch_dtype bfloat16 \

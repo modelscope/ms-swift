@@ -15,7 +15,7 @@ CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --num_generations 4 \
     --advantage_estimator grpo \
     --max_completion_length 1024 \
-    --nproc_per_node 1 \
+    --parallel_spec dp1 \
     --sampler_mode disaggregated \
     --max_steps 2 \
     --per_device_train_batch_size 2 \

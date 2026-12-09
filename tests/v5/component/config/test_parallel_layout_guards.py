@@ -95,6 +95,7 @@ def test_non_world_axes_do_not_reduce_the_data_parallel_world(distributed, expec
     dist = DistributedConfig(**distributed)
     axes = _effective_model_axes(dist)
     assert axes['dp_size'] == expected_dp
-    mesh = DeviceMesh.from_spec(_model_parallel_spec(SimpleNamespace(distributed=dist)))
+    mesh = DeviceMesh.from_spec(
+        _model_parallel_spec(SimpleNamespace(distributed=dist, rl=SimpleNamespace(teacher_model_parallel_spec=None))))
     assert mesh.world_size == distributed['nproc_per_node']
     assert mesh.mesh.shape[mesh.mesh_dim_names.index('dp')] == expected_dp

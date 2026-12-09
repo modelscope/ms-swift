@@ -148,8 +148,8 @@ def build_configs() -> dict:
         'train_config': TrainConfig(num_train_epochs=2, per_device_train_batch_size=1,
                                     gradient_accumulation_steps=8, learning_rate=1e-4,
                                     lr_scheduler='cosine', warmup_ratio=0.05),
-        # mode='ray': the model runs on Ray workers and this process only schedules; nproc_per_node is the number of training GPUs
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=8),
+        # mode='ray': the model runs on Ray workers and this process only schedules; parallel_spec is the number of training GPUs
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp8'),
         'checkpoint_config': CheckpointConfig(output_dir='output/distill-4b', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=16, lora_alpha=32, target_modules=['all-linear']),

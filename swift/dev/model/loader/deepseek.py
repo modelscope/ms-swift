@@ -288,3 +288,275 @@ class DeepseekOCR2Loader(ModelLoader):
             aligner=["model.projector"],
             vision_tower=["model.sam_model", "model.qwen2_model"],
         )
+
+
+@register_model
+class DeepseekV4FlashLoader(DeepseekV4Loader):
+    """DeepSeek-V4 Flash-0731 / Pro-0813: same weights layout as V4, the later chat template."""
+
+    model_type = "deepseek_v4_flash"
+    template = "deepseek_v4_flash"
+    architectures = []  # template variant of deepseek_v4
+    models = [
+        ("deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Flash-0731"),
+        ("deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek-ai/DeepSeek-V4-Pro-0813"),
+    ]
+
+
+@register_model
+class DeepseekV41Loader(ModelLoader):
+    """DeepSeek-V4.1: a composite ``deepseek_v41`` config (text + vision) whose ``model_type``s are
+    unknown to transformers. ``build_config`` registers lightweight config classes so AutoConfig can
+    load the on-disk config; the text config subclasses the native DeepseekV4Config and only adds
+    the CSA2 source-layer routing fields."""
+
+    model_type = "deepseek_v41"
+    model_cls = "transformers:AutoModelForCausalLM"
+    architectures = ["DeepseekV41ForCausalLM"]
+    template = "deepseek_v41"
+    tags = ["vision"]
+    is_multimodal = True
+    models = [("deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash")]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model="model",
+            vision_tower="vision",
+            aligner="aligner",
+        )
+
+    def build_config(self, model_dir: str, **kwargs):
+        from typing import List, Optional
+
+        from huggingface_hub.dataclasses import strict
+        from transformers import AutoConfig, AutoModelForCausalLM, PretrainedConfig
+        from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
+
+        # CSA2 widens the per-layer ratio vocabulary beyond V4's {0, 4, 128}.
+        _csa2_ratio_to_layer_type = {
+            0: "sliding_attention",
+            1: "compressed_sparse_attention",
+            2: "heavily_compressed_attention",
+            4: "compressed_sparse_attention",
+            128: "heavily_compressed_attention",
+        }
+
+        @strict
+        class DeepseekV41TextConfig(DeepseekV4Config):
+            model_type = "deepseek_v41_text"
+            default_num_hash_layers = 0  # V4.1 drops the Hash-MoE bootstrap
+            # CSA2 source-layer routing
+            kv_source_layer_ids: Optional[List[int]] = None
+            index_source_layer_ids: Optional[List[int]] = None
+            candidate_source_layer_id: Optional[int] = None
+            candidate_topk_blocks: Optional[int] = None
+            candidate_block_size: Optional[int] = None
+
+            def __post_init__(self, **kwargs):
+                # DeepseekV4Config consumes the legacy `compress_ratios` and resolves it through a
+                # module-level V4-only mapping. Resolve V4.1's wider ratio vocabulary on this
+                # instance before delegating, avoiding process-global mutation and config-load races.
+                compress_ratios = kwargs.pop("compress_ratios", None)
+                if self.layer_types is None and compress_ratios is not None:
+                    self.layer_types = [_csa2_ratio_to_layer_type[ratio] for ratio in compress_ratios]
+                super().__post_init__(**kwargs)
+                # Keep the raw ratios for mcore-bridge, which needs to distinguish ratios 1/2 even
+                # though both map to V4's public attention layer-type vocabulary.
+                self.compress_ratios = compress_ratios
+                # Store for vLLM compat (V4 config.json carries `num_hash_layers`
+                # but V4.1 derives it from `default_num_hash_layers=0`).
+                if not hasattr(self, "num_hash_layers"):
+                    self.num_hash_layers = sum(1 for t in (self.mlp_layer_types or []) if t == "hash_moe")
+
+        class DeepseekV41VisionConfig(PretrainedConfig):
+            model_type = "deepseek_v41_vision"
+
+        class DeepseekV41Config(PretrainedConfig):
+            model_type = "deepseek_v41"
+            sub_configs = {"text_config": DeepseekV41TextConfig, "vision_config": DeepseekV41VisionConfig}
+
+            # mcore-bridge's _set_inv_freq reads config.rope_scaling and expects
+            # the nested dict {'main': {…}, 'compress': {…}}.  The base class
+            # property ``rope_scaling`` returns ``self.rope_parameters`` which,
+            # via __getattr__ below, is intentionally flattened to the 'compress'
+            # sub-dict for vLLM compat.  Override the property so mcore gets the
+            # full nested dict while vLLM still gets the flat one via
+            # ``config.rope_parameters``.
+            @property
+            def rope_scaling(self):
+                return self.text_config.rope_parameters
+
+            @rope_scaling.setter
+            def rope_scaling(self, value):
+                # Allow assignment (PretrainedConfig.__init__ may set it from
+                # kwargs); silently ignore – the authoritative source is always
+                # text_config.rope_parameters.
+                pass
+
+            def __init__(self, text_config=None, vision_config=None, image_token_id=None, **kwargs):
+                if isinstance(text_config, dict):
+                    text_config = DeepseekV41TextConfig(**text_config)
+                elif text_config is None:
+                    text_config = DeepseekV41TextConfig()
+                if isinstance(vision_config, dict):
+                    vision_config = DeepseekV41VisionConfig(**vision_config)
+                self.text_config = text_config
+                self.vision_config = vision_config
+                self.image_token_id = image_token_id
+                # The mcore backbone reads `hf_config.layer_types` off the composite config
+                # (see mcore_bridge DSv4HybridSelfAttention); surface the text config's
+                # CSA2-derived layer_types so the shared DSv4 attention can index it.
+                self.layer_types = getattr(text_config, "layer_types", None)
+                # Version-compat shim. transformers >= 5.12 turns PreTrainedConfig into a
+                # strict dataclass that runs the *generic* validate_layer_type, which only
+                # accepts the global ('sparse', 'dense') MLP labels. DeepSeek-V4 overrides
+                # that validator on its *text* config to accept its own 'moe'/'hash_moe'
+                # vocabulary, but this composite subclasses PreTrainedConfig directly and
+                # would otherwise fail validation against the legacy 'moe' labels it
+                # delegates from text_config (via __getattr__). Surface an allowed-vocabulary
+                # copy on the composite so the generic validator passes; text_config keeps
+                # its own 'moe' labels for the native DeepSeek-V4 modeling path. Setting the
+                # attribute explicitly (before super().__init__ runs the strict validation)
+                # also stops __getattr__ from delegating the legacy labels. Overriding the
+                # validator method is not enough: huggingface_hub's @strict captures the
+                # validator functions at decoration time, so a subclass method override is
+                # never invoked. Harmless on older transformers without the strict validator.
+                _mlp_layer_types = getattr(text_config, "mlp_layer_types", None)
+                if _mlp_layer_types is not None:
+                    _mlp_remap = {"moe": "sparse", "hash_moe": "sparse"}
+                    self.mlp_layer_types = [_mlp_remap.get(t, t) for t in _mlp_layer_types]
+                super().__init__(**kwargs)
+
+            def __getattr__(self, name):
+                # Delegate unknown attribute lookups to text_config so that vLLM
+                # and other consumers can read text-model attrs (vocab_size,
+                # hidden_size, num_attention_heads, …) directly from the
+                # composite config without needing explicit surfacing.
+                try:
+                    return super().__getattribute__(name)
+                except AttributeError:
+                    text_config = super().__getattribute__("text_config")
+                    if hasattr(text_config, name):
+                        value = getattr(text_config, name)
+                        # vLLM's V4 rope builder expects a flat rope_parameters
+                        # dict (keys like rope_type, rope_theta, …); the HF text
+                        # config structures it as {'main': {…}, 'compress': {…}}.
+                        # Return the 'compress' sub-dict which carries the full
+                        # parameter set (incl. yarn scaling info);  the builder
+                        # selects the right theta via per-layer compress_ratio.
+                        if name == "rope_parameters" and isinstance(value, dict):
+                            compress = value.get("compress")
+                            if isinstance(compress, dict):
+                                return compress
+                        return value
+                    raise
+
+        AutoConfig.register("deepseek_v41_text", DeepseekV41TextConfig, exist_ok=True)
+        AutoConfig.register("deepseek_v41_vision", DeepseekV41VisionConfig, exist_ok=True)
+        AutoConfig.register("deepseek_v41", DeepseekV41Config, exist_ok=True)
+
+        # The megatron adapter save flow instantiates a dummy HF model via
+        # ``AutoModelForCausalLM(config)`` to extract LoRA target modules.
+        # Without an explicit model-class registration for the composite
+        # ``DeepseekV41Config`` this lookup fails. We register a thin wrapper
+        # that delegates to the native ``DeepseekV4ForCausalLM`` (text-only),
+        # which is sufficient for enumerating named parameters on ``meta``.
+        from transformers.models.deepseek_v4.modeling_deepseek_v4 import DeepseekV4ForCausalLM
+
+        class DeepseekV41ForCausalLM(DeepseekV4ForCausalLM):
+            config_class = DeepseekV41Config
+
+            def __init__(self, config):
+                # The parent expects a flat DeepseekV4Config; unwrap the composite.
+                text_config = getattr(config, "text_config", config)
+                super().__init__(text_config)
+                self.config = config
+
+        AutoModelForCausalLM.register(DeepseekV41Config, DeepseekV41ForCausalLM, exist_ok=True)
+
+        # Rollout requires vLLM's native DeepSeek-V4.1 implementation. Reusing the V4 model is
+        # numerically incorrect because it omits Engram/CSA2 and has different output projection
+        # semantics; registration and capability checks therefore belong to the vLLM runtime.
+        return super().build_config(model_dir, **kwargs)
+
+
+@register_model
+class UnlimitedOCRLoader(ModelLoader):
+    """Unlimited-OCR: remote-code ``UnlimitedOCRForCausalLM`` (a SAM tower feeding a DeepSeek-V2
+    decoder through a projector).
+
+    ``process_config`` keeps the nested ``language_config`` dtype serializable and ``process_model``
+    applies :class:`~swift.dev.patch.unlimited_ocr.UnlimitedOCRPatch`: the in-place embedding output,
+    cross-device tower outputs, the 4D R-SWA mask and the multi-GPU ``cat`` / ``masked_scatter_``
+    alignment.
+    """
+
+    model_type = "unlimited_ocr"
+    model_cls = "transformers:AutoModel"
+    trust_remote_code = True
+    architectures = ["UnlimitedOCRForCausalLM"]
+    template = "unlimited_ocr"
+    requires = ["transformers==4.46.3", "easydict"]
+    tags = ["vision"]
+    is_multimodal = True
+    models = ["PaddlePaddle/Unlimited-OCR"]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
+            vision_tower=["model.vision_model", "model.sam_model"],
+            aligner=["model.projector"],
+        )
+
+    def build_config(self, model_dir: str, **kwargs):
+        # The remote code imports transformers 4.x internals at module import time
+        # (`modeling_deepseekv2.py` reads `is_torch_fx_available`, which 5.x removed), so a 5.x
+        # install dies inside `AutoConfig.from_pretrained` with an ImportError that names neither the
+        # family nor the fix. `_check_requires` only warns, so refuse here with the reason.
+        import transformers
+
+        if not transformers.__version__.startswith('4.'):
+            raise ValueError(
+                f'Unlimited-OCR needs transformers 4.x (this family declares {self.requires}); the '
+                f'installed transformers {transformers.__version__} no longer exports the internals '
+                f'its remote code imports. Load it in an environment pinned to transformers==4.46.3.')
+        return super().build_config(model_dir, **kwargs)
+
+    def process_config(self, config):
+        # The remote config nests `language_config`, whose `torch_dtype` is a torch.dtype; the plain
+        # `to_dict` writes it as `torch.bfloat16`, which the checkpoint's own loader cannot parse.
+        from types import MethodType
+
+        def to_dict(self, *args, **kwargs):
+            res = self._to_dict(*args, **kwargs)
+            if "language_config" in res and res["language_config"].get("torch_dtype") is not None:
+                dtype = res["language_config"]["torch_dtype"]
+                res["language_config"]["torch_dtype"] = str(dtype).replace("torch.", "")
+            res.pop("to_dict")
+            res.pop("_to_dict")
+            return res
+
+        config._to_dict = config.to_dict
+        config.to_dict = MethodType(to_dict, config)
+        return config
+
+    def process_model(self, model):
+        from twinkle.patch import apply_patch
+
+        from swift.dev.patch.unlimited_ocr import UnlimitedOCRPatch
+
+        apply_patch(model, UnlimitedOCRPatch())
+        return model
+
+
+@register_model
+class UnlimitedOCR2Loader(UnlimitedOCRLoader):
+    """Unlimited-OCR-2: the same remote code, released under a different hub id. Its modeling
+    hard-imports both ``easydict`` (``deepencoder.py``) and ``addict`` (``modeling_unlimitedocr.py``)."""
+
+    model_type = "unlimited-ocr"
+    architectures = []  # template variant of unlimited_ocr
+    requires = ["transformers>=4.46.3,<5", "easydict", "addict"]
+    models = [("PaddlePaddle/Unlimited-OCR-2", "baidu/Unlimited-OCR-2")]

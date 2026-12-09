@@ -19,7 +19,7 @@ export USE_SWIFT_V5=1
 SPEAKER_NAME='speaker_test' \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --model Qwen/Qwen3-TTS-12Hz-1.7B-Base \
     --dataset 'tts_data.parquet' \
     --split_dataset_ratio 0.01 \

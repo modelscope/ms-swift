@@ -114,12 +114,7 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     is_megatron = is_megatron_backend(distributed_config)
-    if distributed_config.mode == "ray" and distributed_config.nproc_per_node is None:
-        # The ray 'model' DeviceGroup needs a width: NPROC_PER_NODE when set, else every device
-        # this driver sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it).
-        from swift.dev.builder.model import _visible_device_count
-
-        distributed_config.nproc_per_node = max(int(os.environ.get("NPROC_PER_NODE") or 0) or _visible_device_count(), 1)
+    _derive_ray_world_size(distributed_config)
 
     normalize_rl_type(rl_config)
     _derive_gradient_accumulation_steps(train_config, distributed_config, is_megatron)
@@ -372,6 +367,28 @@ def _login_hub(dataset_config: Optional["DatasetConfig"]) -> None:
     from swift.dev.utils.hub import get_hub
 
     get_hub(dataset_config.use_hf).try_login(dataset_config.hub_token)
+
+
+def _derive_ray_world_size(distributed_config: "DistributedConfig") -> None:
+    """Fill ``nproc_per_node`` for ray from ``parallel_spec``, else from the visible devices.
+
+    The ray 'model' DeviceGroup needs a width. ``parallel_spec`` already names it -- its axes
+    multiply to the rank count -- so deriving from it keeps the group width and the mesh the spec
+    builds in agreement, and a disaggregated run no longer has to spell the width a second time as
+    --nproc_per_node. Without a spec, fall back to NPROC_PER_NODE, else every device this driver
+    sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it). An explicit
+    nproc_per_node always wins; build_dp_mesh still checks it against the spec. Idempotent.
+    """
+    if distributed_config.mode != "ray" or distributed_config.nproc_per_node is not None:
+        return
+    if distributed_config.parallel_spec:
+        from twinkle import DeviceMesh
+
+        distributed_config.nproc_per_node = DeviceMesh.from_spec(distributed_config.parallel_spec).mesh.size
+        return
+    from swift.dev.builder.model import _visible_device_count
+
+    distributed_config.nproc_per_node = max(int(os.environ.get("NPROC_PER_NODE") or 0) or _visible_device_count(), 1)
 
 
 def _derive_gradient_accumulation_steps(

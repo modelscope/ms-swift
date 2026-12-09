@@ -62,7 +62,7 @@ swift rl \
     --mtp_loss_scaling_factor 0.2 \
     --mtp_decoder_input_detach true \
     --orm accuracy \
-    --nproc_per_node 4 \
+    --parallel_spec dp4 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.30 \
     --offload_optimizer true \

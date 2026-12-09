@@ -194,7 +194,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - disable_ignore_empty_think: whether to disable the automatic addition of `ignore_empty_think` for hybrid thinking models. Default: False, that is, it is added automatically so that an empty `'<think>\n\n</think>\n\n'` does not take part in the loss.
 - is_binary_loss_scale: when loss_scale is only 0/1, express it with labels (-100) instead. Compatible with liger_kernel. Default: None, set automatically.
 - sequence_parallel_size: sequence parallel (Ulysses) size. Default: 1.
-  - Tip: local SFT supports FSDP2 + Ulysses SP, for example `--mode ray --nproc_per_node 2 --fsdp <config file> --parallel_spec dp1fsdp2ul2 --sequence_parallel_size 2`. FSDP and SP share the same set of GPUs and require right padding. packing/padding-free needs a supported FlashAttention backend.
+  - Tip: local SFT supports FSDP2 + Ulysses SP, for example `--mode ray --fsdp <config file> --parallel_spec dp1fsdp2ul2 --sequence_parallel_size 2`. FSDP and SP share the same set of GPUs and require right padding. packing/padding-free needs a supported FlashAttention backend.
 - template_backend: template backend. Options are `swift` and `jinja` (transformers' `apply_chat_template`). Default: `swift`.
   - Note: the jinja backend only supports inference, not training.
 - response_prefix: prefix string of the response. Effective only at inference. Default: None, decided by `enable_thinking` and the template.
@@ -360,7 +360,6 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - 🔥mode: how to run. Options are `local`, `ray`, `remote`. pt/sft/rl/infer/deploy/export default to `ray` (eval/merge do not take this argument): this process only drives, and the model / sampler / GPU-resident reward models are Ray actors in their own DeviceGroups. The width defaults to `NPROC_PER_NODE` or the number of visible devices. `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). When `--mode` is written explicitly, the written value is used.
   - `remote`: the training/inference process runs inside twinkle-server, and this process is a single-process twinkle_client driver. `--model` takes the server-side model name, and `--backend` specifies the server-side engine.
   - Note: `swift rl` forces `ray` for online RL and preference learning; `remote` mode is the exception.
-- nproc_per_node: [v5] number of processes per node (the width of the training group under ray). Default: None. With `local` it is decided by the launcher. With `ray` it takes the `NPROC_PER_NODE` environment variable, and the number of currently visible devices when that is not set.
 - ray_exp_name: Ray experiment name, used as the prefix of cluster and worker names. Default: None. Read only with `mode='ray'`.
 - server_base_url: [v5] gateway root address of twinkle-server when `mode='remote'` (required, without `/api/v1`, which the client appends automatically). Default: None.
 - server_api_key: [v5] Bearer token of the gateway when `mode='remote'`. Default: None, that is, no authentication.
@@ -409,7 +408,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 - tp_comm_overlap: overlap TP communication with GEMM. Requires Transformer Engine and userbuffer configuration. Default: False.
 - nccl_comm_warmup: run a warmup collective for every NCCL communicator. Default: False.
 
-Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `NPROC_PER_NODE=2` or `--nproc_per_node 2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`. For remote deployment see [Server and client](./server-client.mdx).
+Training runs on Ray by default: `CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` starts a training group on the two visible GPUs. The width can also be specified explicitly with `--parallel_spec dp2`. For local torchrun multi-process, write `--mode local`, for example `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`. For remote deployment see [Server and client](./server-client.mdx).
 
 ## Megatron arguments
 

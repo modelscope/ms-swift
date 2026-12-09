@@ -47,11 +47,11 @@ export USE_SWIFT_V5=1
 # path executed: R2's RECORD is fail-loudly (a dense policy or dead wiring returns no routing and raises).
 #
 # DEVICES: Qwen3-30B-A3B is a 30B-total / 3B-active MoE (~60GB bf16). The default below runs colocate over 4
-# cards; pick FREE cards (this box keeps GPU 0 busy). Adjust CUDA_VISIBLE_DEVICES, --nproc_per_node and
+# cards; pick FREE cards (this box keeps GPU 0 busy). Adjust CUDA_VISIBLE_DEVICES, --parallel_spec dp4 and
 # --vllm_gpu_memory_utilization to the cards/memory you actually have.
 #
 # This is a real training scaffold. For a fast smoke run shrink the bounded dimensions only: a tiny slice
-# (`#64`), --max_steps 4, a short --max_completion_length, and fewer --nproc_per_node. Keep
+# (`#64`), --max_steps 4, a short --max_completion_length, and fewer --parallel_spec dp4. Keep
 # --router_replay_mode and the attention-only --target_modules -- they are the legality-defining flags; the
 # MoE model itself CANNOT be shrunk (the expert routing IS the feature), so this example needs a real MoE.
 # MEASURED: not run — FAIL: vLLM sampler OOM (2026-11-24)
@@ -68,7 +68,7 @@ swift rl \
     --torch_dtype bfloat16 \
     --orm accuracy \
     --router_replay_mode R2 \
-    --nproc_per_node 4 \
+    --parallel_spec dp4 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.4 \
     --num_generations 8 \

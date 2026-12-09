@@ -33,7 +33,7 @@ export USE_SWIFT_V5=1
 # trajectory is capped by --max_trajectory_tokens (optional). Multi-turn trajectories are longer than a single
 # completion, so --max_length must fit the accumulated turns.
 #
-# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler, --nproc_per_node required). Each episode
+# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler, --parallel_spec dp2 sets the trainer width). Each episode
 # is admitted per-sample on the streaming driver and runs turn-by-turn on its own thread, so multi-turn overlaps
 # naturally; concurrency is bounded by the sandbox env pool's leases.
 #
@@ -69,7 +69,7 @@ swift rl \
     --sandbox_command_timeout 60 \
     --sandbox_memory_limit_gb 2.0 \
     --max_trajectory_tokens 3072 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \

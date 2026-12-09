@@ -68,6 +68,7 @@ class LLMTemplateType:
     glm4_7 = "glm4_7"
     glm5_1 = "glm5_1"
     glm5_2 = "glm5_2"
+    glm5_3 = "glm5_3"
     codegeex4 = "codegeex4"
     longwriter_llama = "longwriter_llama"
 
@@ -81,6 +82,7 @@ class LLMTemplateType:
     deepseek_r1 = "deepseek_r1"
     deepseek_v3_1 = "deepseek_v3_1"
     deepseek_v4 = "deepseek_v4"
+    deepseek_v4_flash = "deepseek_v4_flash"
 
     openbuddy = "openbuddy"
     openbuddy2 = "openbuddy2"
@@ -89,6 +91,7 @@ class LLMTemplateType:
     baichuan_m1 = "baichuan_m1"
     minicpm = "minicpm"
     minicpm5 = "minicpm5"
+    minicpm5_2b = "minicpm5_2b"
     telechat = "telechat"
     telechat2 = "telechat2"
 
@@ -139,7 +142,11 @@ class LLMTemplateType:
     iquestcoder = "iquestcoder"
     youtu_llm = "youtu_llm"
     olmoe = "olmoe"
+    olmo3 = "olmo3"
     olmoe_0924 = "olmoe_0924"
+    spark2_5 = "spark2_5"
+    flint = "flint"
+    xing4_0 = "xing4_0"
 
     generic_decision = "generic_decision"
     laya = "laya"
@@ -164,6 +171,8 @@ class MLLMTemplateType:
     qwen3_vl_emb = "qwen3_vl_emb"
     qwen3_vl_reranker = "qwen3_vl_reranker"
     qwen3_5 = "qwen3_5"
+    qwen3_5_emb = "qwen3_5_emb"
+    wemm_embedding = "wemm_embedding"
 
     qwen2_gme = "qwen2_gme"
     qvq = "qvq"
@@ -244,6 +253,14 @@ class MLLMTemplateType:
     deepseek_ocr = "deepseek_ocr"
     deepseek_ocr2 = "deepseek_ocr2"
     unlimited_ocr = "unlimited_ocr"
+    deepseek_v41 = "deepseek_v41"
+    glm5_next = "glm5_next"
+    minicpmv4_7 = "minicpmv4_7"
+    minicpm_ocr = "minicpm_ocr"
+    monkeyocrv2 = "monkeyocrv2"
+    moss_vl = "moss_vl"
+    muse_glimmer = "muse_glimmer"
+    llava_onevision2 = "llava_onevision2"
 
     mplug_owl2 = "mplug_owl2"
     mplug_owl3 = "mplug_owl3"

@@ -1,8 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from .deepseek_v3_1 import DeepSeekV31AgentTemplate
 from .deepseek_v4 import DeepSeekV4AgentTemplate
+from .deepseek_v41 import DeepSeekV41AgentTemplate
 from .extra import ReactGRPOAgentTemplate
 from .gemma4 import Gemma4AgentTemplate
+from .flint import FlintAgentTemplate
 from .glm4 import (
     ChatGLM4AgentTemplate,
     GLM4_5AgentTemplate,
@@ -28,7 +30,9 @@ from .qwen3_coder import Qwen3_5AgentTemplate, Qwen3CoderAgentTemplate
 from .qwen4_moe import Qwen4MoeAgentTemplate
 from .react import ReactEnAgentTemplate, ReactZnAgentTemplate
 from .seed_oss import SeedAgentTemplate
+from .spark import Spark2_5AgentTemplate
 from .step3_vl import Step3VLAgentTemplate
+from .xing4_0 import Xing4_0AgentTemplate
 from .tml import Inkling2LoopAgentTemplate
 from .toolbench import ToolBenchAgentTemplate
 from .youtu import YoutuAgentTemplate
@@ -60,6 +64,7 @@ agent_template_map = {
     "glm4_5": GLM4_5AgentTemplate,
     "glm_ocr": GLMOCRAgentTemplate,
     "glm4_7": GLM4_7AgentTemplate,
+    "flint": FlintAgentTemplate,
     "glm5_1": GLM5_1AgentTemplate,
     "llama3": Llama3AgentTemplate,
     "llama4": Llama4AgentTemplate,
@@ -67,9 +72,11 @@ agent_template_map = {
     "deepseek_v3_1": DeepSeekV31AgentTemplate,
     # ref: https://modelscope.cn/models/deepseek-ai/DeepSeek-V4-Flash
     "deepseek_v4": DeepSeekV4AgentTemplate,
+    "deepseek_v41": DeepSeekV41AgentTemplate,
     "minimax_m2": MinimaxM2AgentTemplate,
     "minimax_m3": MinimaxM3AgentTemplate,
     "seed_oss": SeedAgentTemplate,
+    "spark2_5": Spark2_5AgentTemplate,
     # ref: https://modelscope.cn/models/google/gemma-4-12B-it
     "gemma4": Gemma4AgentTemplate,
     # extra
@@ -78,6 +85,7 @@ agent_template_map = {
     "youtu": YoutuAgentTemplate,
     "kimi_k25": KimiK25AgentTemplate,
     "kimi_k3": KimiK3AgentTemplate,
+    "xing4_0": Xing4_0AgentTemplate,
     "minicpm5": MiniCPM5AgentTemplate,
     "inkling2_loop": Inkling2LoopAgentTemplate,
 }

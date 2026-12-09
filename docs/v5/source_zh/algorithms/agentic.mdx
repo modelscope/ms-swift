@@ -90,7 +90,7 @@ MoE 模型在训练前向里重新计算路由，与采样引擎（vLLM / SGLang
 
 ## 异构放置与 colocate：训练器与采样器是两类 actor
 
-RL 把训练器和采样器建成两类独立的 actor，各自有独立的并行布局：训练器由 `--parallel_spec`（或 `nproc_per_node` 推导的 `dp`/`dp tp`）描述，采样器由 `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size`（或 `--sglang_tp_size` / `--sglang_dp_size`）描述，二者可以不同宽度，不同副本数，训练后端可以是 Megatron 或 transformers，采样引擎可以是 vLLM 或 SGLang。奖励模型通道还有自己的 `--orm_parallel_spec`。这就是文档所说的异构：同一份训练循环，不要求训练与采样使用相同的 GPU 或相同的切分方式。
+RL 把训练器和采样器建成两类独立的 actor，各自有独立的并行布局：训练器由 `--parallel_spec`描述，采样器由 `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size`（或 `--sglang_tp_size` / `--sglang_dp_size`）描述，二者可以不同宽度，不同副本数，训练后端可以是 Megatron 或 transformers，采样引擎可以是 vLLM 或 SGLang。奖励模型通道还有自己的 `--orm_parallel_spec`。这就是文档所说的异构：同一份训练循环，不要求训练与采样使用相同的 GPU 或相同的切分方式。
 
 在此之上有两种放置方式：
 
@@ -212,7 +212,7 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --dataset ./swe_tasks.jsonl \
     --system 'You are a coding agent. Each command runs in a fresh process; make every snippet self-contained. Finish by passing the tests.' \
     --mode ray \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --sampler_mode colocate \
     --rollout_sampler vllm \
     --vllm_gpu_memory_utilization 0.5 \
@@ -286,7 +286,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=200, gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=50, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),

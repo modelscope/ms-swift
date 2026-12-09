@@ -8,7 +8,7 @@ export USE_SWIFT_V5=1
 #                  --orm. It scores the sampled text and needs no GPU.
 #
 # A GPU-resident reward model needs its own Ray DeviceGroup, so mode=ray is REQUIRED (run_infer raises
-# otherwise). plan_sampling_device_groups sizes every role off nproc_per_node: with nproc_per_node=2 the
+# otherwise). plan_sampling_device_groups sizes every role off parallel_spec: with dp2 the
 # sampler gets GPUs [0,1] and the PRM group gets [2,3] -- 4 GPUs total. Inside the sampler's 2 GPUs,
 # tp=pp=cp=1 so dp_size = 2 // 1 = 2: the sampler runs data-parallel across [0,1].
 #
@@ -26,7 +26,7 @@ swift infer \
     --orm accuracy \
     --prm Qwen/Qwen2.5-Math-PRM-7B \
     --mode ray \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_gpu_memory_utilization 0.85 \
     --max_new_tokens 2048 \
     --temperature 1.0 \

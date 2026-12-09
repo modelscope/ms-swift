@@ -170,3 +170,29 @@ class LlavaOnevision1_5Loader(ModelLoader):
     def process_config(self, config):
         config.vision_start_token_id = 151652
         return config
+
+
+@register_model
+class LlavaOnevision2Loader(ModelLoader):
+    """LLaVA-OneVision-2 (Qwen3 backbone + OneVision encoder): the model code ships in the
+    checkpoint, loaded via ``AutoModelForImageTextToText`` + trust_remote_code. Its vision tower
+    needs ``patch_positions`` for 3D RoPE, which the template builds; the module layout matches
+    OneVision-1.5."""
+
+    model_type = "llava_onevision2"
+    model_cls = "transformers:AutoModelForImageTextToText"
+    trust_remote_code = True
+    architectures = ["LlavaOnevision2ForConditionalGeneration"]
+    template = "llava_onevision2"
+    requires = ["transformers>=5.0", "qwen_vl_utils"]
+    tags = ["vision", "video"]
+    is_multimodal = True
+    models = ["lmms-lab/LLaVA-OneVision-2-8B-Instruct"]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model", "lm_head"],
+            aligner=["model.visual.merger"],
+            vision_tower=["model.visual"],
+        )

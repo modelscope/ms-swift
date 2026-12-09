@@ -34,7 +34,7 @@ def build_configs() -> dict:
             num_train_epochs=1, per_device_train_batch_size=8, gradient_accumulation_steps=2,
             learning_rate=1e-4, lr_scheduler='cosine', warmup_ratio=0.05),
         # THE MULTI-NODE KNOBS: total ranks across the cluster + a named ray session.
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=4,
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp4',
                                                 ray_exp_name='qwen05b_multinode_ray'),
         'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),

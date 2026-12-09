@@ -36,7 +36,7 @@ export USE_SWIFT_V5=1
 #
 # Data / NO periodic eval / placement: identical to DPO. --dataset is a chosen/rejected preference set fed
 # INTERLEAVED; --per_device_train_batch_size counts preference ROWS (pairs). No eval loop, so no
-# --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler; --nproc_per_node required.
+# --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler; --parallel_spec dp2 sets the trainer width.
 # `#10000` takes a 10000-row slice. --padding_free true is wired for simpo.
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
@@ -46,7 +46,7 @@ export USE_SWIFT_V5=1
 # not hit the SDPA NaN.
 #
 # DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Global batch is
-# per_device * dp * grad_accum; --nproc_per_node 1 halves dp, so double --gradient_accumulation_steps to 16.
+# per_device * dp * grad_accum; --parallel_spec dp1 halves dp, so double --gradient_accumulation_steps to 16.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
@@ -64,7 +64,7 @@ swift rl \
     --attn_impl flash_attention_2 \
     --beta 2.0 \
     --simpo_gamma 1.0 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
