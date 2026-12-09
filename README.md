@@ -108,6 +108,8 @@ trainbench
 
 [![AutoResearch flow demo](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
 
+Supports LLM AutoResearch. We provide tools adapted to ms-swift and LLM research, with shorter training time.
+
 In AutoResearch, you set the goal and target metric; the agent iterates on data and training plans and records each experiment. The demo omits the wait for training. See the [benchmark protocol](https://modelscope.github.io/ms-swift-space/en/webui/benchmarks/) for evaluation conditions.
 
 ### Using Python
@@ -156,7 +158,7 @@ If you find ms-swift useful, [star the repository](https://github.com/modelscope
 | Performance | [Benchmarks and regression](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/performance/) |
 
 ## 🎉 News
-- 🔥 2026.12.07: **ms-swift 5.0** is released: one CLI for the transformers and Megatron backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/).
+- 🔥 2026.12.09: **ms-swift 5.0** is released: one CLI for the transformers and Megatron backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/).
 - 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B). Refer to the [SFT examples](examples/v4/models/qwen4_moe).
 - 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples](examples/v4/models/hy4_flash).
 
@@ -348,6 +350,22 @@ swift sft \
 ```
 
 Self-hosting and service access are covered in [Server and client](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/).
+
+The base models currently deployed by the ModelScope hosted service are listed below: the training backend is **Megatron** or **Transformers** (marked per row) and the sampling backend is **vLLM**; lengths are in tokens, and the list returned by the capability query is authoritative.
+
+| Model | Training | Max training length | Sampling | Max sampling length | Supported task types |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · resident | 32,768 | vLLM · resident | 32,768 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · resident | 16,384 | vLLM · resident | 16,384 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · on demand | 4,096 | vLLM · resident | 8,192 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · on demand | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · on demand | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-E4B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-12B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+
+A resident replica is always online, while an on-demand replica is loaded when a request arrives. A model whose sampling column is `—` provides no sampler and cannot be used for training that samples on the server. `Qwen/Qwen3-Reranker-0.6B` is deployed as `causal_lm`; that model is a causal LM with yes/no scoring. The full description is in [ModelScope Service](https://modelscope.github.io/ms-swift-space/en/services/modelscope/).
 
 ### Inference
 ```shell
