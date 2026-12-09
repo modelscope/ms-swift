@@ -176,6 +176,7 @@ class MLLMTemplateType:
     kev = 'kev'
     thx02 = 'thx02'
     startlux = 'startlux'
+    startlux_instant = 'startlux_instant'
     h2o = 'h2o'
 
     qwen2_gme = 'qwen2_gme'

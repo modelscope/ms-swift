@@ -43,6 +43,7 @@ pip install "ms-swift>=4.6.0"
 | THX-02     | `thx02`        | 已合并的 Qwen3.5 hybrid（非因果 full attention） | `readout.safetensors`（255 个答案码上的线性 readout）+ `decision_config.json`（标定温度） | `distill_rps`  |
 | Laya       | `laya`         | ModernBERT-large（双向，无 adapter）   | `model.safetensors`（编码器 + 头同文件）+ `rl_agent_config.json`（结构 + per-kind/per-bucket 温度） | `ce_rps`       |
 | StartLux   | `startlux`     | 已合并的 Qwen3.5 hybrid（视觉塔，因果） | `decision_config.json`（26 个字母 token id + per-kind read-out 温度）                 | `distill_rps`  |
+| StartLux Instant | `startlux_instant` | Qwen3.5 hybrid，双向全注意力 | `decision_config.json`（26 个字母 token ID 和各问题类型的温度） | `distill_rps` 或 `smooth_brier` |
 | H2O-4B     | `h2o`          | 已合并 LoRA 的 Qwen3.5-4B hybrid | `label_rows.safetensors`（255×hidden 固定 readout）+ `serve_config.json`（255 个标签 + per-kind 温度） | `scoring`      |
 
 
@@ -569,7 +570,19 @@ swift sft \
 - `--loss_type distill_rps` — 对目标分布（one-hot gold 或教师软概率）的 KL + `score` 问题上的 RPS
 - 记录永不截断：超过 `--max_length` 的记录抛出 `MaxLengthError` —— read-out 位于 prompt 最后一个 token、问题/选项位于尾部，截断会使 read-out 错位到错误的 state 上。请保持足够的 `--max_length`
 - 不支持 packing / `--padding_free`（记录会互相 attend）
-- **Instant**（prompt 双向注意力）StartLux 目录会被 loader 拒绝 —— 它需要本集成未实现的注意力模式；`--model` 请指向 AutoThink checkpoint
+- Instant checkpoint 使用 `--model_type startlux_instant`。
+
+#### StartLux Instant
+
+复用上面的 StartLux 数据集和 LoRA 配方，将模型类型设为 `--model_type startlux_instant`，模型路径设为
+`--model startlux-models/StartLux-Decision-v1.1-9B-Instant`（访问 Hugging Face 时设置
+`USE_HF=1`），也可以传入本地 checkpoint 目录。Instant 需要 Transformers 5.13 或更新版本。每次前向中，
+全注意力在记录内双向，Gated DeltaNet 和卷积保持因果，从每条记录的最后一个 prompt token 读出分数。
+
+普通 padding batch 可用 `--attn_impl sdpa`。组包训练使用 `--attn_impl flash_attention_2` 和
+`--packing true`，并安装 FlashAttention 和 flash-linear-attention。
+`--max_length` 限制单条记录的编码长度，`--packing_length`（如 `2662`）限制每包的记录总长度。
+组包时按一个优化步内的问题总数归一化损失。
 
 
 
@@ -848,7 +861,7 @@ Decision 模型携带**可插拔打分头**，与 backbone（或 LoRA adapter）
   StartLux 还会将训练后的字母偏置及有效温度导出到 `decision_config.json`，其推理版本要求见上文。
 
 加载全量微调 checkpoint 时，将 checkpoint 目录传给 `--model`，并指定对应的 `--model_type`
-（`jev`、`startlux`、`clef`、`omnijev`、`kev`、`thx02` 或 `laya`）。当目录中缺少原始头制品时，
+（`jev`、`startlux`、`startlux_instant`、`clef`、`omnijev`、`kev`、`thx02` 或 `laya`）。当目录中缺少原始头制品时，
 共享 loader 从 `scoring_head.json` 重建头，再恢复训练后的权重与校准状态。元数据包含
 `head_type` 类型标识和构造参数，包括非默认的头维度；类型不匹配时会报错。原始头制品和环境变量
 覆盖路径仍优先，原始制品不完整或格式错误时仍报错。
@@ -911,7 +924,7 @@ OmniJev adapter 还需通过环境变量指向四个头制品（位于 adapter �
 | `THX02_DECISION_CONFIG`   | `thx02` | `decision_config.json` | 覆盖温度 / 答案码配置加载路径           |
 | `LAYA_CHECKPOINT`         | `laya` | checkpoint 目录           | 指向仓库自带三个 checkpoint（根目录 / `typed-decisions` / `multilingual）之一 |
 | `LAYA_CONFIG`             | `laya` | `rl_agent_config.json`   | 覆盖头结构 + 温度标定配置加载路径 |
-| `STARTLUX_DECISION_CONFIG` | `startlux` | `decision_config.json` | 覆盖字母 token id + per-kind read-out 温度配置加载路径 |
+| `STARTLUX_DECISION_CONFIG` | `startlux`、`startlux_instant` | `decision_config.json` | 覆盖字母 token ID 和各问题类型的温度配置路径 |
 | `H2O_LABEL_ROWS`          | `h2o`  | `label_rows.safetensors` | 覆盖 255 行 readout 权重加载路径 |
 
 

@@ -42,6 +42,7 @@ For video support (multimodal decision models), `ffmpeg` and `ffprobe` must also
 | THX-02 | `thx02` | Merged Qwen3.5 hybrid (noncausal full attention) | `readout.safetensors` (linear readout over 255 answer codes) + `decision_config.json` (calibrated temperature) | `distill_rps` |
 | Laya | `laya` | ModernBERT-large (bidirectional, no adapter) | `model.safetensors` (encoder + head in one file) + `rl_agent_config.json` (architecture + per-kind/per-bucket temperatures) | `ce_rps` |
 | StartLux | `startlux` | Merged Qwen3.5 hybrid (vision tower, causal) | `decision_config.json` (26 letter token ids + per-kind read-out temperatures) | `distill_rps` |
+| StartLux Instant | `startlux_instant` | Qwen3.5 hybrid with bidirectional full attention | `decision_config.json` (26 letter token ids and per-kind temperatures) | `distill_rps` or `smooth_brier` |
 | H2O-4B | `h2o` | Qwen3.5-4B hybrid with the released LoRA already merged | `label_rows.safetensors` (fixed 255×hidden readout) + `serve_config.json` (255 labels + per-kind temperatures) | `scoring` |
 
 Developers can convert any CausalLM into a decision model by specifying:
@@ -578,8 +579,20 @@ Key parameters:
   sits at the last prompt token and the question/options at the tail, so cutting tokens would shift the
   read-out onto the wrong state. Keep `--max_length` generous
 - Packing / `--padding_free` is not supported (records would attend to each other)
-- The **Instant** (prompt-bidirectional) StartLux folders are rejected by the loader — they need a
-  different attention mode this integration does not implement; point `--model` at an AutoThink checkpoint
+- Select `--model_type startlux_instant` for Instant checkpoints.
+
+#### StartLux Instant
+
+Use the same StartLux dataset and LoRA recipe with `--model_type startlux_instant` and
+`--model startlux-models/StartLux-Decision-v1.1-9B-Instant` (set `USE_HF=1` for the Hub),
+or pass a local checkpoint directory. Instant requires Transformers 5.13 or later. During each decision
+forward, full attention is bidirectional within a record, and gated-delta layers and convolutions
+remain causal. The read-out uses the last prompt token of each record.
+
+Use `--attn_impl sdpa` for ordinary padded batches. For packed training, set `--attn_impl flash_attention_2`
+and `--packing true`, with FlashAttention and flash-linear-attention installed.
+`--max_length` limits each encoded record. `--packing_length` (for example, `2662`) limits the sum of record lengths in one pack.
+Packed decisions are weighted by the total number of questions across the optimizer step.
 
 After training, merge the adapter for the official decision server:
 
@@ -844,7 +857,7 @@ Decision models carry a **pluggable scoring head** (`ScoringHead`) that is train
   `decision_config.json`; see the StartLux inference-version requirement above.
 
 For full-finetuned checkpoints, pass the checkpoint directory as `--model` with the corresponding
-`--model_type` (`jev`, `startlux`, `clef`, `omnijev`, `kev`, `thx02`, or `laya`). When factory head
+`--model_type` (`jev`, `startlux`, `startlux_instant`, `clef`, `omnijev`, `kev`, `thx02`, or `laya`). When factory head
 artifacts are absent, the shared loader rebuilds the head from `scoring_head.json`, then restores
 its trained weights and calibration. The metadata includes a `head_type` tag and constructor
 arguments, including non-default head dimensions. A mismatched type is rejected. Factory artifacts
@@ -907,7 +920,7 @@ When head artifacts are not in the same directory as the base model (adapter-onl
 | `THX02_DECISION_CONFIG` | `thx02` | `decision_config.json` | Override temperature / answer-code config load path |
 | `LAYA_CHECKPOINT` | `laya` | checkpoint dir | Points at one of the bundled checkpoints (root / `typed-decisions` / `multilingual`) |
 | `LAYA_CONFIG` | `laya` | `rl_agent_config.json` | Override the head architecture + temperature calibration config path |
-| `STARTLUX_DECISION_CONFIG` | `startlux` | `decision_config.json` | Override the letter token ids + per-kind read-out temperature config path |
+| `STARTLUX_DECISION_CONFIG` | `startlux`, `startlux_instant` | `decision_config.json` | Override the letter token ids and per-kind temperature config path |
 | `H2O_LABEL_ROWS` | `h2o` | `label_rows.safetensors` | Override the 255-row readout weights load path |
 
 When unset, the loader searches `model_dir` (and the `adapter_vllm/` subdirectory for `jev`) automatically. On file-missing errors, the message instructs the user to set the corresponding env var.

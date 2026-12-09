@@ -138,14 +138,19 @@ class TestVerbalizerCheckpoint(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'Instant'):
                     StartLuxLetterHead.from_pretrained(str(tmp_path))
 
-    def test_startlux_override_uses_factory_directory_for_attention(self):
+    def test_startlux_override_uses_backbone_prompt_attention(self):
+        from transformers import PretrainedConfig
+
+        from swift.model.decision_head import StartLuxInstantLetterHead
         with self._checkpoint() as tmp_path:
-            make_head(StartLuxLetterHead).save_pretrained(str(tmp_path))
-            (tmp_path / 'config.json').write_text(json.dumps({'jev_prompt_attention': 'bidirectional'}))
             factory = write_factory(tmp_path / 'override', StartLuxLetterHead, first_token=2)
+            (factory.parent / 'config.json').write_text(json.dumps({'jev_prompt_attention': 'causal'}))
             os.environ['STARTLUX_DECISION_CONFIG'] = str(factory)
-            restored = StartLuxLetterHead.from_pretrained(str(tmp_path))
+            config = PretrainedConfig(jev_prompt_attention='bidirectional')
+            restored = StartLuxInstantLetterHead.from_pretrained(str(tmp_path), config=config)
             assert restored.verbalizer_ids[0].item() == 2
+            with self.assertRaisesRegex(ValueError, 'Instant'):
+                StartLuxLetterHead.from_pretrained(str(tmp_path), config=config)
 
     def test_saved_metadata_without_global_temperature(self):
         for head_cls in [JevVerbalizerHead, StartLuxLetterHead]:
