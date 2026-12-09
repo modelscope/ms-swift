@@ -29,6 +29,23 @@ def _pages():  # skip migration.mdx: it lists the old names next to their replac
     return pages + sorted((ROOT / 'skills' / 'swift-usage').glob('*.md'))
 
 
+def _shell_commands(body: str):
+    pending = ''
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        pending += line[:-1] + ' ' if line.endswith('\\') else line
+        if line.endswith('\\'):
+            continue
+        logical, pending = pending, ''
+        try:
+            tokens = shlex.split(logical)
+        except ValueError:
+            continue
+        yield logical, tokens
+
+
 def _v5_routing_violations(
     text: str, allow_v4_sample: bool = False, allow_v4_details: bool = False, require_v5_first: bool = False
 ):
@@ -40,19 +57,7 @@ def _v5_routing_violations(
         lang, body = match.group(1).lower(), match.group(2)
         if lang not in ('', 'shell', 'bash', 'sh', 'console'):
             continue
-        pending = ''
-        for raw in body.splitlines():
-            line = raw.strip()
-            if not line or line.startswith('#'):
-                continue
-            pending += line[:-1] + ' ' if line.endswith('\\') else line
-            if line.endswith('\\'):
-                continue
-            logical, pending = pending, ''
-            try:
-                tokens = shlex.split(logical)
-            except ValueError:
-                continue
+        for logical, tokens in _shell_commands(body):
             for index, token in enumerate(tokens):
                 if token != 'swift' or index + 1 >= len(tokens):
                     continue
