@@ -142,6 +142,27 @@ class TestTemplateTruncateMultimodalBoundaries(unittest.TestCase):
         self.assertEqual(len(encoded_list['image_token_types']), 10)
         self.assertEqual(_groupby_mm_runs(torch.tensor(encoded_list['image_token_types'])), [(1, 2), (1, 1)])
 
+        # 2D Python list [[...]] token types (must also be sliced in sync with input_ids)
+        encoded_2d_list = {'mm_token_type_ids': [list(mm_list)]}
+        out_ids_2dl, _ = template._truncate(input_ids, labels, encoded_2d_list, 'right')
+        self.assertEqual(len(out_ids_2dl), 10)
+        self.assertIsInstance(encoded_2d_list['mm_token_type_ids'], list)
+        self.assertEqual(len(encoded_2d_list['mm_token_type_ids']), 1)
+        self.assertEqual(len(encoded_2d_list['mm_token_type_ids'][0]), 10)
+        self.assertEqual(_groupby_mm_runs(torch.tensor(encoded_2d_list['mm_token_type_ids'][0])), [(1, 2), (1, 1)])
+
+    def test_mismatched_mm_token_type_ids_shape_raises_value_error(self):
+        input_ids = [10, 11, 12, 13, 14, 15, 16, 17]
+        labels = list(input_ids)
+        template = self._make_template(max_length=5)
+
+        with self.assertRaises(ValueError):
+            template._truncate(input_ids, labels, {'mm_token_type_ids': [0, 1, 0]}, 'right')
+
+        with self.assertRaises(ValueError):
+            template._truncate(input_ids, labels,
+                               {'mm_token_type_ids': torch.zeros((2, len(input_ids)), dtype=torch.long)}, 'right')
+
 
 if __name__ == '__main__':
     unittest.main()
