@@ -70,16 +70,10 @@ SWIFT has conventional variable naming conventions and development approaches. P
 4. News entries must link to the example side that was actually validated and label it as v4 or v5. If the other side is reference-only, say so explicitly.
 
 After the PR is submitted, SWIFT will perform two types of tests:
-- Code Lint Test: A static code compliance check test using [ruff](https://docs.astral.sh/ruff/). Please make sure that you have performed code lint locally in advance.
+- Code Lint Test: A static code compliance check test. please make sure that you have performed code lint locally in advance.
 ```shell
-pip install pre-commit ruff==0.13.0  # ruff is pinned to the CI/pre-commit version
-pre-commit run --all-files   # Fix the errors reported by pre-commit until all checks are successful
-
-# You can also run ruff directly:
-ruff check .                 # Check lint issues (read-only)
-ruff check --fix .            # Check and auto-fix lint issues
-ruff format --check .        # Check formatting (read-only)
-ruff format .                # Format code
+pip install pre-commit # In the swift folder
+pre-commit run --all-files # Fix the errors reported by pre-commit until all checks are successful
 ```
 - CI Tests: Smoke tests and unit tests, please refer to the next section.
 

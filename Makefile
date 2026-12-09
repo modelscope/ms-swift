@@ -10,8 +10,7 @@ docs:
 
 .PHONY: linter
 linter:
-	ruff check .
-	ruff format --check .
+	pre-commit run --all-files
 
 .PHONY: test
 test:
