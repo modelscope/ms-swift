@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
+import os
 import re
 import torch
 import transformers
@@ -376,6 +377,20 @@ def _patch_modules_to_save_zero3():
     ModulesToSaveWrapper.__setattr__ = _patched_setattr
 
 
+def _defer_fsdp2_lora_restore(args):
+    # Distributed checkpoints are restored by Trainer after FSDP preparation.
+    # Rebuild PEFT with the original training arguments; these directories are
+    # not ordinary adapters that Swift.from_pretrained can load.
+    if (not args.fsdp or args.fsdp_config.get('fsdp_version', 2) != 2 or args.tuner_backend != 'peft'
+            or args.tuner_type != 'lora' or args.use_swift_lora or not args.resume_from_checkpoint
+            or args.resume_only_model or args.adapters):
+        return False
+    from accelerate.utils.constants import FSDP_MODEL_NAME
+
+    checkpoint = os.path.join(args.resume_from_checkpoint, f'{FSDP_MODEL_NAME}_0')
+    return os.path.isfile(os.path.join(checkpoint, '.metadata'))
+
+
 class TunerMixin:
 
     @classmethod
@@ -392,7 +407,8 @@ class TunerMixin:
                 # Unsloth prepares and loads lora outside this function when
                 # resume_from_checkpoint, so do not disable grad here
                 model.requires_grad_(False)
-            if args.resume_from_checkpoint or args.adapters:
+            defer_fsdp_restore = _defer_fsdp2_lora_restore(args)
+            if (args.resume_from_checkpoint or args.adapters) and not defer_fsdp_restore:
                 if args.tuner_type in tuners_map:
                     tuner: Tuner = tuners_map[args.tuner_type]
                 else:
