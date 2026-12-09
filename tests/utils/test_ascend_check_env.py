@@ -7,7 +7,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'examples' / 'ascend' / 'check_env.py'
 spec = importlib.util.spec_from_file_location('ascend_check_env', SCRIPT)
@@ -28,6 +28,8 @@ class TestAscendCheckEnv(unittest.TestCase):
         self.assertIn('| MindSpeed', output.getvalue())
         self.assertIn('| mcore-bridge', output.getvalue())
         self.assertIn('| triton-ascend', output.getvalue())
+        for label in ('MegatronAdaptor', 'TransformerEngineNPU'):
+            self.assertRegex(output.getvalue(), rf'\| {label}\s+\| -\s+\| MISSING\s+\|')
         self.assertNotIn('| Megatron-LM', output.getvalue())
         sections = [
             '1. Basic environment', '2. Software components', '3. Ascend installation information', '4. NPU status'
@@ -41,6 +43,44 @@ class TestAscendCheckEnv(unittest.TestCase):
             version, status, note = check_env.package_version('torch')
         self.assertEqual((version, status), ('2.10.0', 'FOUND'))
         self.assertEqual(note, str(Path('/opt/venv/site-packages')))
+
+    def test_report_includes_installed_ascend_packages(self):
+        versions = {'megatron_adaptor': '0.1.0', 'transformer-engine-npu': '2.17.1'}
+
+        def distribution(name):
+            if name not in versions:
+                raise check_env.metadata.PackageNotFoundError(name)
+            return SimpleNamespace(version=versions[name], locate_file=lambda value: Path('/opt/venv/site-packages'))
+
+        output = io.StringIO()
+        with patch.object(check_env.metadata, 'distribution', side_effect=distribution) as query, \
+                patch.object(check_env.shutil, 'which', return_value=None), redirect_stdout(output):
+            check_env.main()
+        self.assertRegex(output.getvalue(), r'\| MegatronAdaptor\s+\| 0\.1\.0\s+\| FOUND\s+\|')
+        self.assertRegex(output.getvalue(), r'\| TransformerEngineNPU\s+\| 2\.17\.1\s+\| FOUND\s+\|')
+        self.assertNotIn(call('transformer_engine'), query.call_args_list)
+
+    def test_legacy_transformer_engine_npu_metadata(self):
+        location = Path('/opt/venv/site-packages')
+        dist = SimpleNamespace(
+            version='2.13.0',
+            metadata={
+                'Home-page': 'https://gitcode.com/Ascend/TransformerEngineNPU',
+                'Author': 'Ascend'
+            },
+            locate_file=lambda value: location)
+        with patch.object(
+                check_env.metadata, 'distribution', side_effect=[check_env.metadata.PackageNotFoundError, dist]):
+            self.assertEqual(check_env.transformer_engine_npu_version(), ('2.13.0', 'FOUND', str(location)))
+
+    def test_transformer_engine_without_ascend_homepage_is_unknown(self):
+        for fields in ({'Home-page': 'https://github.com/NVIDIA/TransformerEngine'}, {}):
+            with self.subTest(fields=fields):
+                dist = SimpleNamespace(version='2.13.0', metadata=fields)
+                with patch.object(
+                        check_env.metadata, 'distribution', side_effect=[check_env.metadata.PackageNotFoundError,
+                                                                         dist]):
+                    self.assertEqual(check_env.transformer_engine_npu_version()[:2], ('-', 'UNKNOWN'))
 
     def test_long_installation_path_wraps_without_losing_content(self):
         path = '/' + 'a' * 150

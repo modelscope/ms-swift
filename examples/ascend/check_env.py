@@ -19,6 +19,21 @@ def package_version(name):
         return '-', 'MISSING', 'Package metadata not found'
 
 
+def transformer_engine_npu_version():
+    result = package_version('transformer-engine-npu')
+    if result[1] != 'MISSING':
+        return result
+    try:
+        dist = metadata.distribution('transformer_engine')
+    except metadata.PackageNotFoundError:
+        return result
+    # Older Ascend releases share this distribution name with NVIDIA Transformer Engine.
+    homepage = dist.metadata.get('Home-page', '').strip().rstrip('/').lower()
+    if homepage == 'https://gitcode.com/ascend/transformerenginenpu':
+        return dist.version, 'FOUND', str(dist.locate_file(''))
+    return '-', 'UNKNOWN', 'Cannot identify transformer_engine as TransformerEngineNPU'
+
+
 def read_version(candidates):
     """Read only explicit version fields, never infer versions from path names."""
     seen = set()
@@ -127,8 +142,11 @@ def main():
         ('MindSpeed', 'mindspeed'),
         ('mcore-bridge', 'mcore-bridge'),
         ('triton-ascend', 'triton-ascend'),
+        ('MegatronAdaptor', 'megatron_adaptor'),
     )
-    print_table([(label, *collect(package_version, package)) for label, package in packages])
+    rows = [(label, *collect(package_version, package)) for label, package in packages]
+    rows.append(('TransformerEngineNPU', *collect(transformer_engine_npu_version)))
+    print_table(rows)
     print('\n3. Ascend installation information')
     print_table([('Ascend driver', *collect(driver_version)), ('CANN', *collect(cann_version))])
     print('\n4. NPU status')
