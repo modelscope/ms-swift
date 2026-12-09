@@ -37,6 +37,7 @@ class LLMTemplateType:
     gpt_oss = 'gpt_oss'
     seed_oss = 'seed_oss'
     flint = 'flint'
+    nanbeige = 'nanbeige'
 
     minimax = 'minimax'
     minimax_m1 = 'minimax_m1'

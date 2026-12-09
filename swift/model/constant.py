@@ -130,6 +130,7 @@ class LLMModelType:
     laya = 'laya'
 
     lfm3 = 'lfm3'
+    nanbeige = 'nanbeige'
 
 
 class BertModelType:
