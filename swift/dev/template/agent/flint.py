@@ -5,7 +5,6 @@ from typing import List, Optional, Tuple, Union
 
 from ..utils import Prompt
 from .base import BaseAgentTemplate
-from .protocol import Function
 from .glm4 import GLM4_5AgentTemplate
 from .protocol import Function
 

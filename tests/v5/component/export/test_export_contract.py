@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
 
@@ -33,6 +32,7 @@ def test_quantize_kwargs_pass_through_to_the_component(monkeypatch, tmp_path):
     captured = {}
 
     class _FakeComponent:
+
         def __init__(self, model_config, template_config, quantize_config, dataset_config, **kwargs):
             captured.update(model=model_config.model, quantize_config=quantize_config, kwargs=kwargs)
 
@@ -49,9 +49,12 @@ def test_quantize_kwargs_pass_through_to_the_component(monkeypatch, tmp_path):
     from swift.dev.recipe.export import run_quantize
 
     out = run_quantize(
-        ModelConfig(model='/tmp/base-model'), TemplateConfig(),
+        ModelConfig(model='/tmp/base-model'),
+        TemplateConfig(),
         QuantizeConfig(quant_method='gptq', group_size=64),
-        output_dir='/tmp/q-out', exist_ok=True, damp_percent=0.3)
+        output_dir='/tmp/q-out',
+        exist_ok=True,
+        damp_percent=0.3)
     assert out == str(tmp_path / 'q')
     assert captured['model'] == '/tmp/base-model'
     assert captured['quantize_config'].group_size == 64  # config fields ride quantize_config
@@ -75,6 +78,7 @@ def test_merge_output_dir_defaults_to_adapter_merged(monkeypatch, tmp_path):
     calls = {}
 
     class _FakeMerge:
+
         def __init__(self, model_config, tuner_config, **kwargs):
             calls.update(kwargs)
 
@@ -90,8 +94,8 @@ def test_merge_output_dir_defaults_to_adapter_merged(monkeypatch, tmp_path):
     from swift.dev.config import ModelConfig, TemplateConfig, TunerConfig
     from swift.dev.recipe.export import run_merge_lora
 
-    out = run_merge_lora(ModelConfig(model='/tmp/base-model'),
-                         TunerConfig(adapters=[str(adapter)]), template_config=TemplateConfig())
+    out = run_merge_lora(
+        ModelConfig(model='/tmp/base-model'), TunerConfig(adapters=[str(adapter)]), template_config=TemplateConfig())
     assert out == f'{adapter}-merged'
     assert calls['output_dir'] is None  # the default lives in the component, not the CLI
     assert calls['replace_if_exists'] is False
@@ -101,16 +105,17 @@ def test_merge_output_dir_defaults_to_adapter_merged(monkeypatch, tmp_path):
 
 
 def _write_adapter_weights(path, tensor):
-    from safetensors.torch import save_file
     import torch
+    from safetensors.torch import save_file
     save_file(tensor, str(path), metadata={'format': 'pt'})
 
 
 def test_to_peft_format_hoists_the_default_adapter(tmp_path):
     """A Swift adapter (``default/`` subdirectory) is rewritten into peft's flat layout with the
     default adapter hoisted; an already-peft directory comes back unchanged."""
-    from swift.dev.recipe.export.merge_lora import run_to_peft_format
     import torch
+
+    from swift.dev.recipe.export.merge_lora import run_to_peft_format
 
     swift_adapter = tmp_path / 'swift-adapter'
     (swift_adapter / 'default').mkdir(parents=True)
@@ -183,8 +188,14 @@ def test_push_to_hub_requires_hub_model_id_and_forwards_knobs(monkeypatch, tmp_p
     captured = []
 
     def _fake_push(repo_id, folder_path, *, token=None, private=None, revision=None, commit_message=None):
-        captured.append(dict(repo_id=repo_id, folder_path=folder_path, token=token, private=private,
-                             revision=revision, commit_message=commit_message))
+        captured.append(
+            dict(
+                repo_id=repo_id,
+                folder_path=folder_path,
+                token=token,
+                private=private,
+                revision=revision,
+                commit_message=commit_message))
 
     # hub.py imports HubOperation inside the function body, so the patch point is its home module.
     monkeypatch.setattr('twinkle.hub.HubOperation.push_to_hub', _fake_push)
@@ -293,8 +304,15 @@ def test_run_export_configs_orchestrates_to_peft_merge_quant_push(monkeypatch, t
     adapter.mkdir()
     (adapter / 'default').mkdir()
 
-    configs = _configs(base_model, adapters=str(adapter), to_peft_format=True, merge_lora=True,
-                       quant_method='awq', quant_bits=8, push_to_hub=True, hub_model_id='user/model')
+    configs = _configs(
+        base_model,
+        adapters=str(adapter),
+        to_peft_format=True,
+        merge_lora=True,
+        quant_method='awq',
+        quant_bits=8,
+        push_to_hub=True,
+        hub_model_id='user/model')
     result = X.run_export_configs(configs)
 
     assert [e[0] for e in events] == ['to_peft', 'merge', 'quantize', 'push']

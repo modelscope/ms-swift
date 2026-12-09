@@ -3,9 +3,9 @@ import json
 import re
 from typing import List, Optional, Tuple, Union
 
-from .protocol import Function
 from ..utils import Prompt
 from .base import BaseAgentTemplate
+from .protocol import Function
 
 _FORMAT_EXAMPLE = ('<tool_call>{function-name}\n'
                    '<arg_key>{arg-key-1}</arg_key>\n'

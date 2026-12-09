@@ -30,7 +30,6 @@ def screenshot_score() -> float:
     import json
     import os
     import urllib.request
-
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -48,7 +47,10 @@ def screenshot_score() -> float:
             }],
             'images': [f'data:image/png;base64,{screenshot}'],
         }).encode(),
-        headers={'Content-Type': 'application/json', 'Authorization': f"Bearer {os.environ['TWINKLE_API_KEY']}"},
+        headers={
+            'Content-Type': 'application/json',
+            'Authorization': f"Bearer {os.environ['TWINKLE_API_KEY']}"
+        },
     )
     return json.loads(urllib.request.urlopen(request, timeout=120).read())['score']
 

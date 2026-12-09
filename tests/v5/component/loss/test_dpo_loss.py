@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """dpo_loss is exercised with a stand-in trainer; the canonical batch gives beta * logits == 0.1
 on every entry, which the pinned numbers encode."""
-import types
-
 import pytest
 import torch
+import types
 
 from swift.rlhf_trainers.dpo_trainer import DPOTrainer
 
@@ -54,8 +53,13 @@ REF_REJECTED = torch.tensor([-2.5, -3.5])
 
 def _dpo(loss_type='sigmoid', model_output=None, **overrides):
     return DPOTrainer.dpo_loss(
-        _trainer(**overrides), CHOSEN, REJECTED, REF_CHOSEN, REF_REJECTED,
-        loss_type=loss_type, model_output=model_output)
+        _trainer(**overrides),
+        CHOSEN,
+        REJECTED,
+        REF_CHOSEN,
+        REF_REJECTED,
+        loss_type=loss_type,
+        model_output=model_output)
 
 
 @pytest.mark.parametrize('loss_type,expected', [
@@ -125,7 +129,5 @@ def test_an_f_divergence_shifts_the_logits(divergence, expected):
 def test_the_alpha_divergence_coefficient_is_configurable():
     """The coefficient comes from ``f_divergence_params`` when present, and changes the loss."""
     losses, _, _ = _dpo(
-        f_divergence_type='alpha_divergence',
-        f_divergence_params={'alpha_divergence_coef': 0.5},
-        loss_type='sigmoid')
+        f_divergence_type='alpha_divergence', f_divergence_params={'alpha_divergence_coef': 0.5}, loss_type='sigmoid')
     assert [float(x) for x in losses] == pytest.approx([0.6439003944396973] * 2, rel=1e-4)

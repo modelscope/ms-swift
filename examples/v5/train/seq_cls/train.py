@@ -1,45 +1,50 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import math
-from swift.dev.loss import configure_seq_cls_loss
+
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    QuantizeConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                              QuantizeConfig, TemplateConfig, TrainConfig, TunerConfig)
+from swift.dev.loss import configure_seq_cls_loss
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.offline import build_offline_objects
-from swift.dev.recipe.batching import grouped_training_batches
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    StepState,
-    write_ckpt_args_json,
-)
+from swift.dev.recipe.utils import Checkpointer, StepState, write_ckpt_args_json
 
 
 def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         # num_labels + problem_type size and select the head objective (both required).
-        'model_config': ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', task_type='seq_cls',
-                                    num_labels=2, problem_type='single_label_classification',
-                                    torch_dtype='bfloat16'),
-        'template_config': TemplateConfig(max_length=512),
-        'dataset_config': DatasetConfig(dataset=['hc3-zh:finance_cls#2000']),
-        'train_config': TrainConfig(
-            num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
-            learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
-        'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
-        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        'tuner_config': TunerConfig(tuner='full'),
-        'quantize_config': QuantizeConfig(),
+        'model_config':
+        ModelConfig(
+            attn_impl='flash_attention_2',
+            model='Qwen/Qwen3.5-4B',
+            task_type='seq_cls',
+            num_labels=2,
+            problem_type='single_label_classification',
+            torch_dtype='bfloat16'),
+        'template_config':
+        TemplateConfig(max_length=512),
+        'dataset_config':
+        DatasetConfig(dataset=['hc3-zh:finance_cls#2000']),
+        'train_config':
+        TrainConfig(
+            num_train_epochs=3,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            learning_rate=1e-5,
+            lr_scheduler='cosine',
+            warmup_ratio=0.05),
+        'distributed_config':
+        DistributedConfig(mode='ray', parallel_spec='dp1'),
+        'checkpoint_config':
+        CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
+        'logging_config':
+        LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        'tuner_config':
+        TunerConfig(tuner='full'),
+        'quantize_config':
+        QuantizeConfig(),
     }
 
 
@@ -54,28 +59,47 @@ def main() -> None:
 
     # THE OBJECTIVE: cross-entropy over the 2-class head (problem_type selects CE/MSE/BCE).
     def objective(model):
-        configure_seq_cls_loss(model, problem_type=model_config.problem_type,
-                               num_labels=model_config.num_labels)
+        configure_seq_cls_loss(model, problem_type=model_config.problem_type, num_labels=model_config.num_labels)
 
     # ASSEMBLY: configs -> objects in the recipe's locked order (twinkle initialize -> model ->
     # tuner -> loss -> optimizer -> dataset/dataloader); validation runs inside.
     cluster = build_offline_objects(
         RecipeConfigs(
-            model=model_config, template=template_config, dataset=dataset_config,
-            train=train_config, distributed=distributed_config, checkpoint=checkpoint_config,
-            tuner=tuner_config, logging=logging_config, quantize=quantize_config,
+            model=model_config,
+            template=template_config,
+            dataset=dataset_config,
+            train=train_config,
+            distributed=distributed_config,
+            checkpoint=checkpoint_config,
+            tuner=tuner_config,
+            logging=logging_config,
+            quantize=quantize_config,
         ),
-        recipe='run_seq_cls', configure_loss=objective, output_dir=output_dir)
+        recipe='run_seq_cls',
+        configure_loss=objective,
+        output_dir=output_dir)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
     # STEP CADENCE: counters + per-step metric record (loss/grad_norm/lr) + periodic-save tail.
     state = StepState(
-        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
-        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    ckpts = Checkpointer(model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
-                         output_dir=output_dir, dataloader=dataloader)
+        model,
+        train_config,
+        gradient_accumulation_steps=ga,
+        max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config),
+        logging_config=logging_config,
+        output_dir=output_dir,
+        save_steps=checkpoint_config.save_steps)
+    ckpts = Checkpointer(
+        model,
+        state,
+        checkpoint_config,
+        dataset_config,
+        distributed_config,
+        tuner_config,
+        output_dir=output_dir,
+        dataloader=dataloader)
     ckpts.snapshot_initial_adapter()
     state.publish_state()
     state.handler.on_train_begin()
@@ -94,7 +118,9 @@ def main() -> None:
             # FORWARD + BACKWARD: the whole group is one call; the backend splits it into per-rank
             # micro-batches of per_device_train_batch_size and accumulates gradients across them.
             model.forward_backward(
-                inputs=group, task=cluster.forward_task, gradient_accumulation_steps=1,
+                inputs=group,
+                task=cluster.forward_task,
+                gradient_accumulation_steps=1,
                 micro_batch_size=train_config.per_device_train_batch_size)
             state.before_optimizer_step()
             # OPTIMIZER STEP: clip gradients to max_grad_norm, then apply the update + LR schedule.
@@ -107,8 +133,15 @@ def main() -> None:
     # FINAL CHECKPOINT + args.json (model/template/tuner recorded so `swift infer --adapters` can
     # rebuild the run without flags).
     ckpt_dir = ckpts.final()
-    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
-                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    write_ckpt_args_json(
+        ckpt_dir,
+        cluster.processor,
+        model_config,
+        template_config,
+        tuner_config,
+        quantize_config,
+        dataset_config=dataset_config,
+        task_type=cluster.task_type)
     state.finish_metrics(status='loop_completed')
     state.tracker.close()
     print(f'Seq-cls training finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')

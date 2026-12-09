@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from typing import List, Optional, Tuple, Union
-
-import json
 
 from ..utils import Prompt
 from .base import BaseAgentTemplate
@@ -10,12 +9,12 @@ from .protocol import Function
 
 
 class DeepSeekV31AgentTemplate(BaseAgentTemplate):
-    tool_call_start = "<｜tool▁calls▁begin｜>"
+    tool_call_start = '<｜tool▁calls▁begin｜>'
 
     def get_toolcall(self, response: str) -> List[Function]:
         # Parse tool calls using the DSV3.1 format:
         # <｜tool▁calls▁begin｜><｜tool▁call▁begin｜>name<｜tool▁sep｜>args<｜tool▁call▁end｜>
-        pattern = r"<｜tool▁call▁begin｜>(.*?)<｜tool▁sep｜>(.*?)<｜tool▁call▁end｜>"
+        pattern = r'<｜tool▁call▁begin｜>(.*?)<｜tool▁sep｜>(.*?)<｜tool▁call▁end｜>'
         res_list = re.findall(pattern, response, re.DOTALL)
         functions = []
         for name, arguments in res_list:
@@ -30,9 +29,8 @@ class DeepSeekV31AgentTemplate(BaseAgentTemplate):
         return functions
 
     def _get_tool_responses(self, tool_messages):
-        return "".join(
-            f"<｜tool▁output▁begin｜>{tool_message['content']}<｜tool▁output▁end｜>" for tool_message in tool_messages
-        )
+        return ''.join(f"<｜tool▁output▁begin｜>{tool_message['content']}<｜tool▁output▁end｜>"
+                       for tool_message in tool_messages)
 
     def _get_tool_calls(self, tool_calls: List[str]):
         return f"<｜tool▁calls▁begin｜>{''.join(tool_calls)}<｜tool▁calls▁end｜>"
@@ -41,7 +39,7 @@ class DeepSeekV31AgentTemplate(BaseAgentTemplate):
         self,
         assistant_content: str,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
             return super()._format_tool_responses(assistant_content, tool_messages)
@@ -58,12 +56,12 @@ class DeepSeekV31AgentTemplate(BaseAgentTemplate):
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         tool_descs = []
-        system = system or ""
+        system = system or ''
         for tool in tools:
             tool = self.unwrap_tool(tool)
             tool_name = self._get_tool_name(tool)
-            description = tool.get("description", "")
-            parameters = tool.get("parameters", {})
+            description = tool.get('description', '')
+            parameters = tool.get('parameters', {})
 
             tool_desc = f"""### {tool_name}
 Description: {description}
@@ -71,7 +69,7 @@ Description: {description}
 Parameters: {json.dumps(parameters, ensure_ascii=False)}"""
             tool_descs.append(tool_desc)
 
-        tools_section = "\n\n".join(tool_descs)
+        tools_section = '\n\n'.join(tool_descs)
 
         return f"""{system}
 
@@ -91,8 +89,8 @@ Where:
     def _format_tool_calls(self, tool_call_messages):
         tool_calls = []
         for message in tool_call_messages:
-            tool_call = self._parse_tool_call(message["content"])
-            name = tool_call["name"]
-            arguments = json.dumps(tool_call["arguments"], ensure_ascii=False)
-            tool_calls.append(f"<｜tool▁call▁begin｜>{name}<｜tool▁sep｜>{arguments}<｜tool▁call▁end｜>")
+            tool_call = self._parse_tool_call(message['content'])
+            name = tool_call['name']
+            arguments = json.dumps(tool_call['arguments'], ensure_ascii=False)
+            tool_calls.append(f'<｜tool▁call▁begin｜>{name}<｜tool▁sep｜>{arguments}<｜tool▁call▁end｜>')
         return self._get_tool_calls(tool_calls)

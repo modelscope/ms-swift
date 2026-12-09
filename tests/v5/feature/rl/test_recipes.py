@@ -47,7 +47,6 @@ def _constructed(model):
     return construct_class(model.loss, Loss, twinkle.loss, **kwargs)
 
 
-
 @pytest.mark.parametrize('rl_type, cls_name', [
     ('dpo', 'DPOLoss'),
     ('kto', 'KTOLoss'),
@@ -110,10 +109,10 @@ def test_gkd_sft_alpha_only_applies_to_dataset_batches():
     student_logits = torch.randn(1, 3, 4, requires_grad=True)
     teacher_logits = torch.randn(1, 3, 4)
     gkd_loss = _constructed(model)
-    base = gkd_loss(
-        {'labels': labels}, {'logits': student_logits}, teacher_logits=teacher_logits, apply_sft_loss=False)['loss']
-    mixed = gkd_loss(
-        {'labels': labels}, {'logits': student_logits}, teacher_logits=teacher_logits, apply_sft_loss=True)['loss']
+    base = gkd_loss({'labels': labels}, {'logits': student_logits}, teacher_logits=teacher_logits,
+                    apply_sft_loss=False)['loss']
+    mixed = gkd_loss({'labels': labels}, {'logits': student_logits}, teacher_logits=teacher_logits,
+                     apply_sft_loss=True)['loss']
     expected_ce = torch.nn.functional.cross_entropy(
         student_logits.reshape(-1, 4), labels.reshape(-1), ignore_index=-100)
     assert mixed.detach().item() == pytest.approx((base + 0.75 * expected_ce).detach().item())
@@ -137,11 +136,7 @@ def test_grpo_dual_clip_preserves_unclamped_ppo_branch():
 
     loss = _advanced_grpo_loss(delta=0.5, epsilon=0.2)
     logps = torch.tensor([[torch.log(torch.tensor(2.0))]], requires_grad=True)
-    result = loss(
-        {'labels': torch.tensor([[1]])},
-        {'logps': logps},
-        old_logps=[[0.0]],
-        advantages=[-1.0])
+    result = loss({'labels': torch.tensor([[1]])}, {'logps': logps}, old_logps=[[0.0]], advantages=[-1.0])
     assert result['loss'].item() == pytest.approx(1.2)
 
 
@@ -152,11 +147,12 @@ def test_grpo_entropy_quantile_masks_numerator_not_denominator():
 
     loss = _advanced_grpo_loss(top_entropy_quantile=0.5, log_entropy=True)
     logps = torch.zeros(1, 2, requires_grad=True)
-    result = loss(
-        {'labels': torch.tensor([[1, 2]])},
-        {'logps': logps, 'entropies': torch.tensor([[0.0, 1.0]])},
-        old_logps=[[0.0, 0.0]],
-        advantages=[1.0])
+    result = loss({'labels': torch.tensor([[1, 2]])}, {
+        'logps': logps,
+        'entropies': torch.tensor([[0.0, 1.0]])
+    },
+                  old_logps=[[0.0, 0.0]],
+                  advantages=[1.0])
     assert result['loss'].item() == pytest.approx(-0.5)
     assert result['channel_loss']['entropy'].tolist() == pytest.approx([1.0, 2.0])
 
@@ -168,11 +164,7 @@ def test_grpo_sequence_token_is_has_sequence_values_and_token_gradients():
 
     loss = _advanced_grpo_loss(importance_sampling_level='sequence_token', epsilon=10.0)
     logps = torch.tensor([[torch.log(torch.tensor(2.0)), 0.0]], requires_grad=True)
-    result = loss(
-        {'labels': torch.tensor([[1, 2]])},
-        {'logps': logps},
-        old_logps=[[0.0, 0.0]],
-        advantages=[1.0])
+    result = loss({'labels': torch.tensor([[1, 2]])}, {'logps': logps}, old_logps=[[0.0, 0.0]], advantages=[1.0])
     assert result['loss'].item() == pytest.approx(-(2.0**0.5))
     result['loss'].backward()
     assert logps.grad.tolist()[0] == pytest.approx([-(2.0**0.5) / 2] * 2)
@@ -184,19 +176,11 @@ def test_grpo_fipo_future_kl_decay_matches_reference_formula():
     pytest.importorskip('twinkle.loss')
 
     loss = _advanced_grpo_loss(
-        loss_type=['fipo'],
-        fipo_decay_rate=1.0,
-        fipo_clip_range=None,
-        fipo_safety_threshold=None)
+        loss_type=['fipo'], fipo_decay_rate=1.0, fipo_clip_range=None, fipo_safety_threshold=None)
     log_ratio = torch.log(torch.tensor([[2.0, 0.5]]))
-    weights = loss._fipo_weights(
-        log_ratio,
-        torch.exp(log_ratio),
-        torch.ones_like(log_ratio),
-        torch.ones_like(log_ratio, dtype=torch.bool))
+    weights = loss._fipo_weights(log_ratio, torch.exp(log_ratio), torch.ones_like(log_ratio),
+                                 torch.ones_like(log_ratio, dtype=torch.bool))
     assert weights.tolist()[0] == pytest.approx([2.0**0.5, 0.5])
-
-
 
 
 def test_grpo_truncation_alignment_and_offpolicy_mask_gradients():
@@ -205,19 +189,14 @@ def test_grpo_truncation_alignment_and_offpolicy_mask_gradients():
     pytest.importorskip('twinkle.loss')
 
     loss = _advanced_grpo_loss(
-        beta=0.1,
-        overlong_filter=True,
-        log_rollout_offpolicy_metrics=True,
-        off_policy_sequence_mask_delta=1.0)
+        beta=0.1, overlong_filter=True, log_rollout_offpolicy_metrics=True, off_policy_sequence_mask_delta=1.0)
     logps = torch.tensor([[-9.0, -2.0, -2.0], [-9.0, 0.0, 0.0]], requires_grad=True)
-    result = loss(
-        {'labels': torch.tensor([[-100, 1, 2], [-100, 3, 4]])},
-        {'logps': logps},
-        old_logps=[[0.0, 0.0], [0.0, 0.0]],
-        ref_logps=[[-0.1, -0.1], [-0.1, -0.1]],
-        rollout_logps=[[0.0, 0.0], [0.0, 0.0]],
-        advantages=[-1.0, 1.0],
-        truncated=[True, False])
+    result = loss({'labels': torch.tensor([[-100, 1, 2], [-100, 3, 4]])}, {'logps': logps},
+                  old_logps=[[0.0, 0.0], [0.0, 0.0]],
+                  ref_logps=[[-0.1, -0.1], [-0.1, -0.1]],
+                  rollout_logps=[[0.0, 0.0], [0.0, 0.0]],
+                  advantages=[-1.0, 1.0],
+                  truncated=[True, False])
     assert torch.isfinite(result['loss'])
     result['loss'].backward()
     assert logps.grad[0].abs().sum().item() == 0.0

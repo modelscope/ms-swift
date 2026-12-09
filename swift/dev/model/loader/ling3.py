@@ -2,7 +2,6 @@
 from contextlib import nullcontext
 
 from swift.dev.utils import get_logger
-
 from .base import ModelLoader, register_model
 
 logger = get_logger()
@@ -10,23 +9,23 @@ logger = get_logger()
 
 @register_model
 class Ling3Loader(ModelLoader):
-    model_type = "ling3"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'ling3'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
-    architectures = ["BailingMoeV3ForCausalLM"]
-    template = "ling3"
+    architectures = ['BailingMoeV3ForCausalLM']
+    template = 'ling3'
     is_moe = True
-    mcore_model_type = "bailing_hybrid"
-    requires = ["transformers>=4.57.1,<6", "einops", "flash-linear-attention"]
-    models = ["inclusionAI/Ling-3.0-tiny", "inclusionAI/Ling-3.0-flash"]
+    mcore_model_type = 'bailing_hybrid'
+    requires = ['transformers>=4.57.1,<6', 'einops', 'flash-linear-attention']
+    models = ['inclusionAI/Ling-3.0-tiny', 'inclusionAI/Ling-3.0-flash']
 
     def process_config(self, config):
         import transformers.utils.import_utils as import_utils
 
-        if not hasattr(import_utils, "is_torch_fx_available"):
+        if not hasattr(import_utils, 'is_torch_fx_available'):
             import_utils.is_torch_fx_available = lambda: True
-        if getattr(config, "rope_parameters", None) is None:
-            config.rope_parameters = {"rope_type": "default", "rope_theta": config.rope_theta}
+        if getattr(config, 'rope_parameters', None) is None:
+            config.rope_parameters = {'rope_type': 'default', 'rope_theta': config.rope_theta}
         return config
 
     @staticmethod
@@ -46,8 +45,8 @@ class Ling3Loader(ModelLoader):
         declaring base but not from the leaf. Mirror only when the checkpoint explicitly claims
         the legacy flag and the new one is unset there; never invent support. Idempotent.
         """
-        auto_map = getattr(config, "auto_map", None) or {}
-        reference = auto_map.get("AutoModelForCausalLM")
+        auto_map = getattr(config, 'auto_map', None) or {}
+        reference = auto_map.get('AutoModelForCausalLM')
         if not reference:
             return
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
@@ -56,12 +55,12 @@ class Ling3Loader(ModelLoader):
             model_cls = get_class_from_dynamic_module(reference, model_dir, local_files_only=True)
         except Exception as e:  # noqa: BLE001
             # Best effort: the real load below fails on the same cause and reports it.
-            logger.debug("Ling-3 remote class %s could not be resolved for the FA2 flag mirror: %r", reference, e)
+            logger.debug('Ling-3 remote class %s could not be resolved for the FA2 flag mirror: %r', reference, e)
             return
         for klass in model_cls.__mro__:
-            if not klass.__dict__.get("_supports_flash_attn_2", False):
+            if not klass.__dict__.get('_supports_flash_attn_2', False):
                 continue
-            if not klass.__dict__.get("_supports_flash_attn", False):
+            if not klass.__dict__.get('_supports_flash_attn', False):
                 klass._supports_flash_attn = True
             break
 
@@ -74,11 +73,11 @@ class Ling3Loader(ModelLoader):
         self._mirror_legacy_flash_attn_flag(model_dir, config)
         tiny = is_ling3_tiny(config)
         path = transformers_compatibility(__version__, warn=True) if tiny else None
-        rope = getattr(config, "rope_scaling", None)
-        if isinstance(rope, dict) and "factor" not in rope:
-            if not tiny or (path == "tf4" and rope.get("rope_type", "default") == "default"
-                            and rope.get("type", "default") == "default"):
-                config.rope_scaling = dict(rope, factor=1.0, rope_type="linear")
+        rope = getattr(config, 'rope_scaling', None)
+        if isinstance(rope, dict) and 'factor' not in rope:
+            if not tiny or (path == 'tf4' and rope.get('rope_type', 'default') == 'default'
+                            and rope.get('type', 'default') == 'default'):
+                config.rope_scaling = dict(rope, factor=1.0, rope_type='linear')
         return ling3_rope_construction(model_dir, config, kwargs) if tiny else nullcontext(None)
 
     def build_model(self, model_dir, config, processor, **kwargs):
@@ -102,6 +101,7 @@ class Ling3Loader(ModelLoader):
         from transformers.cache_utils import DynamicCache
 
         class MtpDynamicCache(DynamicCache):
+
             def update(self, key_states, value_states, layer_idx, *args, **kwargs):
                 if hasattr(self, 'layers'):
                     from transformers.cache_utils import DynamicLayer
@@ -122,7 +122,7 @@ class Ling3Loader(ModelLoader):
         if getattr(model.config, 'num_nextn_predict_layers', 0):
             self._extend_mtp_cache(model)
         if is_ling3_tiny(model.config):
-            if not getattr(model.config, "num_nextn_predict_layers", 0):
+            if not getattr(model.config, 'num_nextn_predict_layers', 0):
                 install_ling3_compat(model)
             patch_ling3_packing(model)
         return model

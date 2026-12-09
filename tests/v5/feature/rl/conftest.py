@@ -5,9 +5,8 @@ post-conditions are read back from the written checkpoint. Heavy tests are ``slo
 gated."""
 import json
 import os
-from typing import Any, Dict, List, Optional
-
 import pytest
+from typing import Any, Dict, List, Optional
 
 #: Real cached 0.5B, for the paths that need genuine generation quality (vLLM rollout determinism,
 #: legacy loss parity). Wiring-only paths use the tiny random checkpoints below instead.
@@ -17,7 +16,6 @@ MODEL_TEXT = 'Qwen/Qwen2.5-0.5B-Instruct'
 #: offline preference family only forwards a fixed chosen/rejected dataset. Mirrors run_rl's dispatch.
 ONLINE_TYPES = frozenset({'grpo', 'ppo', 'rft', 'gkd'})
 OFFLINE_TYPES = frozenset({'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'})
-
 
 # --- the driver -----------------------------------------------------------------------------
 
@@ -88,34 +86,17 @@ def rl_configs(
     greedy generation, ``logging_steps=1``, and ``dataset_shuffle`` off for reproducible
     parity/resume runs.
     """
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        GenerationConfig,
-        LoggingConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        PluginConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RLConfig,
-        RolloutConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
+                                  MegatronConfig, ModelConfig, MoEConfig, PluginConfig, QuantizeConfig, RewardConfig,
+                                  RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
 
     def _merge(cls, over, **base):
         return cls(**{**base, **(over or {})})
 
     datasets = [dataset] if isinstance(dataset, str) else list(dataset)
-    model_config = _merge(
-        ModelConfig, model_over, model=model, model_type=model_type, torch_dtype='bfloat16')
+    model_config = _merge(ModelConfig, model_over, model=model, model_type=model_type, torch_dtype='bfloat16')
     template_config = _merge(TemplateConfig, template_over, template=template, max_length=1024)
-    dataset_config = _merge(
-        DatasetConfig, dataset_over, dataset=datasets, dataset_shuffle=False, data_seed=42)
+    dataset_config = _merge(DatasetConfig, dataset_over, dataset=datasets, dataset_shuffle=False, data_seed=42)
     train_base = dict(
         learning_rate=1e-4,
         per_device_train_batch_size=1,
@@ -128,8 +109,7 @@ def rl_configs(
     if backend != 'megatron':
         train_base['optim'] = 'adamw'
     train_config = _merge(TrainConfig, train_over, **train_base)
-    distributed_config = _merge(
-        DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
+    distributed_config = _merge(DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
     checkpoint_config = _merge(
         CheckpointConfig, ckpt_over, output_dir=out_dir, save_strategy='steps', save_steps=max_steps)
     tuner_config = None
@@ -187,7 +167,6 @@ def lora_b_nonzero(ckpt_dir: str) -> bool:
     """True if some ``lora_B`` read back from the checkpoint safetensors is non-zero; it starts at
     exactly zero, so non-zero on disk proves the optimizer really updated the adapter."""
     import glob
-
     from safetensors.torch import load_file
 
     for path in glob.glob(os.path.join(ckpt_dir, '*.safetensors')):
@@ -346,16 +325,20 @@ def kto_rows(n: int = 8) -> List[dict]:
     rows = []
     for i in range(n):
         rows.append({
-            'messages': [{
-                'role': 'user',
-                'content': _PROMPTS[i % len(_PROMPTS)]
-            }, {
-                'role': 'assistant',
-                # Completions must be pairwise distinct: the encoder builds its mismatched KL batch
-                # from different rows' completions and refuses an all-identical batch.
-                'content': f'a good answer {i}' if i % 2 == 0 else f'a bad answer {i}'
-            }],
-            'label': i % 2 == 0,
+            'messages': [
+                {
+                    'role': 'user',
+                    'content': _PROMPTS[i % len(_PROMPTS)]
+                },
+                {
+                    'role': 'assistant',
+                    # Completions must be pairwise distinct: the encoder builds its mismatched KL batch
+                    # from different rows' completions and refuses an all-identical batch.
+                    'content': f'a good answer {i}' if i % 2 == 0 else f'a bad answer {i}'
+                }
+            ],
+            'label':
+            i % 2 == 0,
         })
     return rows
 
@@ -371,7 +354,8 @@ def rft_math_rows(n: int = 4) -> List[dict]:
                 'role': 'user',
                 'content': f'Compute the answer and put it in \\boxed{{}}. Target value is {answer}.'
             }],
-            'solution': f'The answer is \\boxed{{{answer}}}.',
+            'solution':
+            f'The answer is \\boxed{{{answer}}}.',
         })
     return rows
 

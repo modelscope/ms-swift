@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import os
 from typing import Any, Dict, List, Optional
 
@@ -12,25 +13,16 @@ def parse_export_configs(argv: Optional[List[str]] = None, *, command: str = 'ex
     """Parse argv directly into the Configs consumed by export recipes."""
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import flag_names, parse_configs, resolve_argv
-    from swift.dev.config import (
-        CheckpointConfig,
-        ConvertConfig,
-        DatasetConfig,
-        DistributedConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        PluginConfig,
-        QuantizeConfig,
-        RuntimeConfig,
-        TemplateConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, ConvertConfig, DatasetConfig, DistributedConfig, MegatronConfig,
+                                  ModelConfig, MoEConfig, PluginConfig, QuantizeConfig, RuntimeConfig, TemplateConfig,
+                                  TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags(command, effective_argv)
-    classes = [ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig,
-               QuantizeConfig, ConvertConfig, TunerConfig, RuntimeConfig, MegatronConfig, MoEConfig]
+    classes = [
+        ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig, QuantizeConfig,
+        ConvertConfig, TunerConfig, RuntimeConfig, MegatronConfig, MoEConfig
+    ]
     configs, remaining = parse_configs(classes, effective_argv, load_args_default=True)
     if remaining:
         raise ValueError(f'Unrecognized arguments: {remaining}. The dev export CLI parses the Config surface '
@@ -102,8 +94,7 @@ def _validate_export(configs: Dict[str, Any]) -> None:
 
     if quantize_config.quant_bits is not None and quantize_config.quant_method is None:
         raise ValueError('Please specify the quantization method using `--quant_method`.')
-    if (quantize_config.quant_method and quantize_config.quant_method != 'fp8'
-            and quantize_config.quant_bits is None):
+    if (quantize_config.quant_method and quantize_config.quant_method != 'fp8' and quantize_config.quant_bits is None):
         raise ValueError('Please specify `--quant_bits`.')
     if quantize_config.quant_method in {'gptq', 'gptq_v2', 'awq'} and not dataset_config.dataset:
         raise ValueError(f'quant_method={quantize_config.quant_method!r} needs a calibration dataset.')
@@ -113,12 +104,11 @@ def _validate_export(configs: Dict[str, Any]) -> None:
     if convert_config.to_mcore and convert_config.to_hf:
         raise ValueError('Choose exactly one conversion direction: --to_mcore or --to_hf.')
 
-    requested_save_options = {'safe_serialization', 'max_shard_size'}.intersection(
-        getattr(checkpoint_config, '_explicit_fields', ()))
-    chained_merge = bool(convert_config.merge_lora
-                         and (quantize_config.quant_method or checkpoint_config.push_to_hub))
-    if requested_save_options and not ((convert_config.merge_lora and not chained_merge) or convert_config.to_hf
-                                       or quantize_config.quant_method):
+    requested_save_options = {'safe_serialization',
+                              'max_shard_size'}.intersection(getattr(checkpoint_config, '_explicit_fields', ()))
+    chained_merge = bool(convert_config.merge_lora and (quantize_config.quant_method or checkpoint_config.push_to_hub))
+    merge_ok = (convert_config.merge_lora and not chained_merge) or convert_config.to_hf or quantize_config.quant_method
+    if requested_save_options and not merge_ok:
         raise NotImplementedError(
             f'{sorted(requested_save_options)} do not configure the selected export operation. They are supported '
             'for a standalone LoRA merge, for quantization, or for mcore-to-HF conversion where applicable.')
@@ -134,14 +124,8 @@ def _validate_export(configs: Dict[str, Any]) -> None:
 def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
     """Execute an already parsed export Config set."""
     from swift.dev.config import process_and_validate_configs
-    from swift.dev.recipe.export import (
-        export_cached_dataset,
-        run_convert,
-        run_merge_lora,
-        run_push_to_hub,
-        run_quantize,
-        run_to_peft_format,
-    )
+    from swift.dev.recipe.export import (export_cached_dataset, run_convert, run_merge_lora, run_push_to_hub,
+                                         run_quantize, run_to_peft_format)
 
     _validate_export(configs)
     _derive_output_dir(configs)
@@ -149,12 +133,10 @@ def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
     # so an oss:// output_dir (even one derived from an oss:// adapter) cannot host them.
     from swift.dev.utils.storage import is_remote_url
 
-    output_dir = configs["checkpoint_config"].output_dir
+    output_dir = configs['checkpoint_config'].output_dir
     if output_dir and is_remote_url(output_dir):
-        raise ValueError(
-            f"--output_dir does not support oss:// / s3:// for export: {output_dir}. "
-            "Export writes a local artifact; write to a local path and upload it afterwards."
-        )
+        raise ValueError(f'--output_dir does not support oss:// / s3:// for export: {output_dir}. '
+                         'Export writes a local artifact; write to a local path and upload it afterwards.')
     # Pin lazy_tokenize before the shared process/validate pass: _check_lazy_tokenize and
     # builders/dataset._encode_mode would otherwise resolve it to lazy (the multimodal default) and refuse.
     _force_eager_encoding_for_cached_dataset(configs)
@@ -184,8 +166,7 @@ def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
     if convert_config.merge_lora:
         # to_peft_format chains like quant/push: merge must fall back to its own `{converted}-merged`
         # default instead of the derived `{adapter}-peft` dir to_peft just wrote.
-        chains = bool(quantize_config.quant_method or checkpoint_config.push_to_hub
-                      or convert_config.to_peft_format)
+        chains = bool(quantize_config.quant_method or checkpoint_config.push_to_hub or convert_config.to_peft_format)
         merged = run_merge_lora(
             model_config,
             tuner_config,
@@ -211,9 +192,14 @@ def run_export_configs(configs: Dict[str, Any]) -> Optional[str]:
             exist_ok=convert_config.exist_ok)
     elif convert_config.to_cached_dataset:
         train_dir, _ = export_cached_dataset(
-            model_config, template_config, dataset_config, output_dir=output_dir,
-            template_mode=convert_config.template_mode, store_format=convert_config.store_format,
-            store_encoded=convert_config.store_encoded, store_fields=convert_config.store_fields)
+            model_config,
+            template_config,
+            dataset_config,
+            output_dir=output_dir,
+            template_mode=convert_config.template_mode,
+            store_format=convert_config.store_format,
+            store_encoded=convert_config.store_encoded,
+            store_fields=convert_config.store_fields)
         result = train_dir
     elif convert_config.to_hf or convert_config.to_mcore:
         result = run_convert(

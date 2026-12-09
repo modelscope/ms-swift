@@ -2,10 +2,9 @@
 """Frontend preset contracts through the REAL presets.ts: scaffolds are dumped as v4 declarations,
 carried through the product's upgrade service, then fed to the real python graph validator."""
 import json
+import pytest
 import subprocess
 from pathlib import Path
-
-import pytest
 
 from swift.dev.webui import upgrade
 from swift.dev.webui.graph import Graph, GraphValidationError
@@ -19,8 +18,13 @@ _WEBUI = Path(__file__).resolve().parents[4] / 'web-ui-v5' / 'webui'
 SCAFFOLDS = ('grpo', 'ppo', 'rft', 'rsi', 'sft', 'dpo', 'kto', 'embedding', 'reranker', 'seq_cls', 'decision')
 #: offline scaffolds: dataset rows go through an ``encode`` node whose ``format`` names the layout
 OFFLINE = {
-    'sft': 'conversation', 'dpo': 'preference_pairs', 'kto': 'kto', 'embedding': 'embedding', 'reranker': 'reranker',
-    'seq_cls': 'seq_cls', 'decision': 'decision',
+    'sft': 'conversation',
+    'dpo': 'preference_pairs',
+    'kto': 'kto',
+    'embedding': 'embedding',
+    'reranker': 'reranker',
+    'seq_cls': 'seq_cls',
+    'decision': 'decision',
 }
 #: scaffolds whose loss has no reference model at all (cross-entropy on trajectories / rows)
 NO_REFERENCE = {'rsi', 'rft', 'sft', 'embedding', 'reranker', 'seq_cls', 'decision'}
@@ -33,12 +37,18 @@ def dump():
     import tempfile
     with tempfile.TemporaryDirectory() as tmp:
         bundle = f'{tmp}/presets_bundle.mjs'
-        subprocess.run([str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'),
-                        'src/pages/workflow/presets.ts', '--bundle', '--format=esm',
-                        f'--outfile={bundle}'],
-                       cwd=_WEBUI, check=True, capture_output=True, text=True)
+        subprocess.run([
+            str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'), 'src/pages/workflow/presets.ts', '--bundle',
+            '--format=esm', f'--outfile={bundle}'
+        ],
+                       cwd=_WEBUI,
+                       check=True,
+                       capture_output=True,
+                       text=True)
         out = subprocess.run(['node', str(Path(__file__).parent / '_presets_dump.mjs'), bundle],
-                             check=True, capture_output=True, text=True)
+                             check=True,
+                             capture_output=True,
+                             text=True)
         return json.loads(out.stdout)
 
 
@@ -79,15 +89,18 @@ def test_retired_distillation_training_options_are_absent():
 
     with tempfile.TemporaryDirectory() as tmp:
         bundle = f'{tmp}/train_form.mjs'
-        subprocess.run([str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'),
-                        'src/config/trainForm.ts', '--bundle', '--format=esm',
-                        f'--outfile={bundle}'],
-                       cwd=_WEBUI, check=True, capture_output=True, text=True)
-        script = (
-            f"import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify("
-            "{options: m.RL_TYPE_OPTIONS.flatMap(g => g.items.map(i => i.value)), "
-            "online: m.ONLINE_RL_TYPES, params: Object.keys(m.RL_PARAMS), "
-            "gkdParams: m.RL_PARAMS.gkd.map(f => f.key)})))")
+        subprocess.run([
+            str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'), 'src/config/trainForm.ts', '--bundle', '--format=esm',
+            f'--outfile={bundle}'
+        ],
+                       cwd=_WEBUI,
+                       check=True,
+                       capture_output=True,
+                       text=True)
+        script = (f'import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify('
+                  '{options: m.RL_TYPE_OPTIONS.flatMap(g => g.items.map(i => i.value)), '
+                  'online: m.ONLINE_RL_TYPES, params: Object.keys(m.RL_PARAMS), '
+                  'gkdParams: m.RL_PARAMS.gkd.map(f => f.key)})))')
         out = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
     form = json.loads(out.stdout)
     retired = {'opsd', 'mopd'}
@@ -106,21 +119,38 @@ def test_gkd_multi_teacher_planner_keeps_one_group_per_teacher():
     import tempfile
 
     payload = {
-        'taskType': 'rl', 'rlType': 'gkd', 'tuner': 'lora',
-        'params': {'teacher_model': 'teacher-a teacher-b', 'teacher_backend': 'model'}, 'model': 'student', 'nproc': 4,
-        'rlInfo': {'valid': True, 'actorCards': 2, 'samplerCards': 0, 'auxSegments': [1, 1],
-                   'auxCards': 2, 'totalCards': 4},
-        'ormRules': [], 'prmRules': [],
+        'taskType': 'rl',
+        'rlType': 'gkd',
+        'tuner': 'lora',
+        'params': {
+            'teacher_model': 'teacher-a teacher-b',
+            'teacher_backend': 'model'
+        },
+        'model': 'student',
+        'nproc': 4,
+        'rlInfo': {
+            'valid': True,
+            'actorCards': 2,
+            'samplerCards': 0,
+            'auxSegments': [1, 1],
+            'auxCards': 2,
+            'totalCards': 4
+        },
+        'ormRules': [],
+        'prmRules': [],
     }
     with tempfile.TemporaryDirectory() as tmp:
         bundle = f'{tmp}/parallel_spec.mjs'
-        subprocess.run([str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'),
-                        'src/pages/train/parallelSpec.ts', '--bundle', '--format=esm',
-                        f'--outfile={bundle}'],
-                       cwd=_WEBUI, check=True, capture_output=True, text=True)
-        script = (
-            f"import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify("
-            f"m.deriveGroups({json.dumps(payload)}))))")
+        subprocess.run([
+            str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'), 'src/pages/train/parallelSpec.ts', '--bundle',
+            '--format=esm', f'--outfile={bundle}'
+        ],
+                       cwd=_WEBUI,
+                       check=True,
+                       capture_output=True,
+                       text=True)
+        script = (f'import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify('
+                  f'm.deriveGroups({json.dumps(payload)}))))')
         out = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
     groups = json.loads(out.stdout)
     teacher = next(group for group in groups if group['key'] == 'teacher')
@@ -132,29 +162,36 @@ def _ts_module(relative_path: str, expression: str):
 
     with tempfile.TemporaryDirectory() as tmp:
         bundle = f'{tmp}/module.mjs'
-        subprocess.run([str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'), relative_path,
-                        '--bundle', '--format=esm', f'--outfile={bundle}'],
-                       cwd=_WEBUI, check=True, capture_output=True, text=True)
-        script = (
-            f"import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify("
-            f"{expression})))")
+        subprocess.run([
+            str(_WEBUI / 'node_modules' / '.bin' / 'esbuild'), relative_path, '--bundle', '--format=esm',
+            f'--outfile={bundle}'
+        ],
+                       cwd=_WEBUI,
+                       check=True,
+                       capture_output=True,
+                       text=True)
+        script = (f'import({json.dumps(Path(bundle).as_uri())}).then(m => console.log(JSON.stringify('
+                  f'{expression})))')
         out = subprocess.run(['node', '-e', script], check=True, capture_output=True, text=True)
     return json.loads(out.stdout)
 
 
 def test_gkd_form_defaults_to_a_valid_sampler_teacher():
-    form = _ts_module('src/config/trainForm.ts', "{"
-                      "keys: m.RL_PARAMS.gkd.map(f => f.key), "
-                      "sampler: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd'), "
-                      "model: m.withRlDefaults({teacher_model: 'teacher', teacher_backend: 'model'}, 'gkd'), "
-                      "extraModel: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd', {teacher_backend: 'model'}), "
-                      "extraTopk: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd', {gkd_logits_topk: 4}), "
-                      "samplerFields: m.paramFieldsFor('rl', 'gkd', 'lora', "
-                      "{teacher_backend: 'sampler'}).map(f => f.key), "
-                      "modelFields: m.paramFieldsFor('rl', 'gkd', 'lora', {teacher_backend: 'model'}).map(f => f.key)}")
+    form = _ts_module(
+        'src/config/trainForm.ts', '{'
+        'keys: m.RL_PARAMS.gkd.map(f => f.key), '
+        "sampler: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd'), "
+        "model: m.withRlDefaults({teacher_model: 'teacher', teacher_backend: 'model'}, 'gkd'), "
+        "extraModel: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd', {teacher_backend: 'model'}), "
+        "extraTopk: m.withRlDefaults({teacher_model: 'teacher'}, 'gkd', {gkd_logits_topk: 4}), "
+        "samplerFields: m.paramFieldsFor('rl', 'gkd', 'lora', "
+        "{teacher_backend: 'sampler'}).map(f => f.key), "
+        "modelFields: m.paramFieldsFor('rl', 'gkd', 'lora', {teacher_backend: 'model'}).map(f => f.key)}")
     assert {'teacher_backend', 'gkd_logits_topk'} <= set(form['keys'])
     assert form['sampler'] == {
-        'teacher_model': 'teacher', 'teacher_backend': 'sampler', 'gkd_logits_topk': 8,
+        'teacher_model': 'teacher',
+        'teacher_backend': 'sampler',
+        'gkd_logits_topk': 8,
     }
     assert form['model'] == {'teacher_model': 'teacher', 'teacher_backend': 'model'}
     assert form['extraModel'] == {'teacher_model': 'teacher'}
@@ -165,16 +202,30 @@ def test_gkd_form_defaults_to_a_valid_sampler_teacher():
 
 def test_teacher_planner_uses_backend_specific_flags():
     base = {
-        'taskType': 'rl', 'rlType': 'gkd', 'tuner': 'lora', 'params': {'teacher_model': 'teacher'},
-        'model': 'student', 'nproc': 4,
-        'rlInfo': {'valid': True, 'actorCards': 2, 'samplerCards': 0, 'auxSegments': [2],
-                   'auxCards': 2, 'totalCards': 4},
-        'ormRules': [], 'prmRules': [],
+        'taskType': 'rl',
+        'rlType': 'gkd',
+        'tuner': 'lora',
+        'params': {
+            'teacher_model': 'teacher'
+        },
+        'model': 'student',
+        'nproc': 4,
+        'rlInfo': {
+            'valid': True,
+            'actorCards': 2,
+            'samplerCards': 0,
+            'auxSegments': [2],
+            'auxCards': 2,
+            'totalCards': 4
+        },
+        'ormRules': [],
+        'prmRules': [],
     }
-    groups = _ts_module('src/pages/train/parallelSpec.ts', "["
-                        "m.deriveGroups({...BASE, params: {...BASE.params, teacher_backend: 'model'}}), "
-                        "m.deriveGroups({...BASE, params: {...BASE.params, teacher_backend: 'sampler'}})]"
-                        .replace('BASE', json.dumps(base)))
+    groups = _ts_module(
+        'src/pages/train/parallelSpec.ts', '['
+        "m.deriveGroups({...BASE, params: {...BASE.params, teacher_backend: 'model'}}), "
+        "m.deriveGroups({...BASE, params: {...BASE.params, teacher_backend: 'sampler'}})]".replace(
+            'BASE', json.dumps(base)))
     model_teacher = next(group for group in groups[0] if group['key'] == 'teacher')
     sampler_teacher = next(group for group in groups[1] if group['key'] == 'sampler_teacher')
     assert model_teacher['flag'] == 'teacher_model_parallel_spec'
@@ -185,37 +236,64 @@ def test_teacher_planner_uses_backend_specific_flags():
 @pytest.mark.parametrize('tuner, teacher_group', [('lora', None), ('full', 'teacher')])
 def test_explicit_self_teacher_reuses_policy_only_for_adapters(tuner, teacher_group):
     payload = {
-        'taskType': 'rl', 'rlType': 'gkd', 'tuner': tuner,
-        'params': {'teacher_model': 'student', 'teacher_backend': 'model'}, 'model': 'student', 'nproc': 2,
-        'rlInfo': {'valid': True, 'actorCards': 1, 'samplerCards': 0, 'auxSegments': [1],
-                   'auxCards': 1, 'totalCards': 2},
-        'ormRules': [], 'prmRules': [],
+        'taskType': 'rl',
+        'rlType': 'gkd',
+        'tuner': tuner,
+        'params': {
+            'teacher_model': 'student',
+            'teacher_backend': 'model'
+        },
+        'model': 'student',
+        'nproc': 2,
+        'rlInfo': {
+            'valid': True,
+            'actorCards': 1,
+            'samplerCards': 0,
+            'auxSegments': [1],
+            'auxCards': 1,
+            'totalCards': 2
+        },
+        'ormRules': [],
+        'prmRules': [],
     }
-    groups = _ts_module('src/pages/train/parallelSpec.ts',
-                        f'm.deriveGroups({json.dumps(payload)})')
+    groups = _ts_module('src/pages/train/parallelSpec.ts', f'm.deriveGroups({json.dumps(payload)})')
     teachers = [group for group in groups if group['key'] in {'teacher', 'sampler_teacher'}]
     assert [group['key'] for group in teachers] == ([] if teacher_group is None else [teacher_group])
 
 
 def test_self_teacher_with_adapter_keeps_a_teacher_group():
     payload = {
-        'taskType': 'rl', 'rlType': 'gkd', 'tuner': 'lora',
-        'params': {'teacher_model': 'student', 'teacher_adapters': 'adapter'}, 'model': 'student', 'nproc': 2,
-        'rlInfo': {'valid': True, 'actorCards': 1, 'samplerCards': 0, 'auxSegments': [1],
-                   'auxCards': 1, 'totalCards': 2},
-        'ormRules': [], 'prmRules': [],
+        'taskType': 'rl',
+        'rlType': 'gkd',
+        'tuner': 'lora',
+        'params': {
+            'teacher_model': 'student',
+            'teacher_adapters': 'adapter'
+        },
+        'model': 'student',
+        'nproc': 2,
+        'rlInfo': {
+            'valid': True,
+            'actorCards': 1,
+            'samplerCards': 0,
+            'auxSegments': [1],
+            'auxCards': 1,
+            'totalCards': 2
+        },
+        'ormRules': [],
+        'prmRules': [],
     }
-    groups = _ts_module('src/pages/train/parallelSpec.ts',
-                        f'm.deriveGroups({json.dumps(payload)})')
+    groups = _ts_module('src/pages/train/parallelSpec.ts', f'm.deriveGroups({json.dumps(payload)})')
     assert any(group['key'] == 'sampler_teacher' for group in groups)
 
 
 def test_grpo_teacher_is_a_learning_signal():
-    signals = _ts_module('src/config/trainForm.ts', "{"
-                         "teacher: m.hasGrpoLearningSignal({teacher_model: 'teacher'}), "
-                         "extraTeacher: m.hasGrpoLearningSignal({}, {teacher_model: 'teacher'}), "
-                         "orm: m.hasGrpoLearningSignal({orm: 'accuracy'}), "
-                         "empty: m.hasGrpoLearningSignal({})}")
+    signals = _ts_module(
+        'src/config/trainForm.ts', '{'
+        "teacher: m.hasGrpoLearningSignal({teacher_model: 'teacher'}), "
+        "extraTeacher: m.hasGrpoLearningSignal({}, {teacher_model: 'teacher'}), "
+        "orm: m.hasGrpoLearningSignal({orm: 'accuracy'}), "
+        'empty: m.hasGrpoLearningSignal({})}')
     assert signals == {'teacher': True, 'extraTeacher': True, 'orm': True, 'empty': False}
 
 
@@ -240,8 +318,7 @@ class TestPresetContracts:
     """Every preset upgrades to the current registry version and keeps the wiring it claims."""
 
     def test_scaffolds_in_both_training_types(self, declarations):
-        assert sorted(d['workflow_id'] for d in declarations) == sorted(
-            [*SCAFFOLDS, *(f'{k}_full' for k in SCAFFOLDS)])
+        assert sorted(d['workflow_id'] for d in declarations) == sorted([*SCAFFOLDS, *(f'{k}_full' for k in SCAFFOLDS)])
 
     def test_every_preset_builds(self, built):
         assert len(built) == 2 * len(SCAFFOLDS)
@@ -287,7 +364,6 @@ class TestPresetContracts:
         # The reference logps must be computed on the very features the train step reads (the
         # interleaved chosen/rejected layout); a reference wired elsewhere scores another batch.
         graph = built[key]
-        prefix = key[0]
         train = _nodes_of(graph, 'train_step')[0]
         reference = graph.inputs_of(train.id)['reference']
         assert graph.inputs_of(reference.source)['trajectory'].source == graph.inputs_of(train.id)['batch'].source
@@ -296,7 +372,6 @@ class TestPresetContracts:
     def test_kto_kl_anchor_is_estimated_from_both_forwards(self, built):
         graph = built['kto']
         train = graph.inputs_of('k_train')
-        encode = graph.inputs_of(train['batch'].source)
         lanes = {lane.slot: lane.source for lane in train['lanes']}
         assert set(lanes) == {'z_kl', 'label'}
         assert lanes['label'] == train['batch'].source  # the per-row label comes from the same encode
@@ -341,6 +416,7 @@ class TestPresetContracts:
         assert _nodes_of(lora, 'merge') and not _nodes_of(full, 'merge')
         if key in NO_REFERENCE:
             return
+
         def reference_forwards(graph):
             ids = set()
             for node in graph.nodes:
@@ -379,8 +455,7 @@ class TestPresetContracts:
         assert not _nodes_of(built['ppo'], 'weight_average')
 
     def test_frontend_registry_matches_the_backend(self):
-        registry = json.loads(
-            (_WEBUI / 'src' / 'pages' / 'workflow' / 'registry.json').read_text())
+        registry = json.loads((_WEBUI / 'src' / 'pages' / 'workflow' / 'registry.json').read_text())
         assert set(registry['components']) == set(REGISTRY)
         for type_key, descriptor in REGISTRY.items():
             frontend = registry['components'][type_key]
@@ -410,7 +485,8 @@ def _card_height(type_key):
 
 
 def _overlaps(a, b):
-    return a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w'] and a['y'] < b['y'] + b['h'] and b['y'] < a['y'] + a['h']
+    return a['x'] < b['x'] + b['w'] and b['x'] < a['x'] + a['w'] and a['y'] < b['y'] + b['h'] and b[
+        'y'] < a['y'] + a['h']
 
 
 class TestPresetLayout:
@@ -419,10 +495,14 @@ class TestPresetLayout:
 
     def _rects(self, key, geometry, declaration):
         types = {n['id']: n['type'] for n in declaration['nodes']}
-        cards = [{'id': n['id'], 'x': n['x'], 'y': n['y'], 'w': NODE_W, 'h': _card_height(types[n['id']])}
-                 for n in geometry[key]['nodes']]
-        frames = [dict(f, member_ids=set(m['members'])) for f, m in
-                  zip(geometry[key]['frames'], declaration['frames'])]
+        cards = [{
+            'id': n['id'],
+            'x': n['x'],
+            'y': n['y'],
+            'w': NODE_W,
+            'h': _card_height(types[n['id']])
+        } for n in geometry[key]['nodes']]
+        frames = [dict(f, member_ids=set(m['members'])) for f, m in zip(geometry[key]['frames'], declaration['frames'])]
         return cards, frames
 
     @pytest.mark.parametrize('key', SCAFFOLDS)

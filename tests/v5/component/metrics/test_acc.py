@@ -31,6 +31,7 @@ def _eval_prediction(predictions, label_ids):
 
 # ---- The shift ------------------------------------------------------------------------------
 
+
 def test_a_causal_lm_is_scored_against_the_next_token():
     """Prediction at position i is compared with the label at position i+1, so a batch whose logits
     are the labels shifted by one is perfectly accurate."""
@@ -63,6 +64,7 @@ def test_accuracy_of_a_half_right_batch_is_a_half():
 
 # ---- What the denominator is -----------------------------------------------------------------
 
+
 def test_minus_100_labels_are_dropped_from_the_denominator():
     """Two of three positions are valid, one of them right: 0.5, not 0.33."""
     assert compute_acc(np.array([1, 2, 3]), np.array([1, -100, 9])) == {'acc': [True, False]}
@@ -80,10 +82,12 @@ def test_a_validation_set_that_is_all_padding_does_not_divide_by_zero():
     assert metrics == {}
 
 
-@pytest.mark.parametrize('predictions,label_ids', [
-    ([[1, 2]], [[1., 2.]]),  # float labels are a classification head, not a generation
-    ([[1, 2, 3]], [[1, 2]]),  # shapes that cannot be lined up
-])
+@pytest.mark.parametrize(
+    'predictions,label_ids',
+    [
+        ([[1, 2]], [[1., 2.]]),  # float labels are a classification head, not a generation
+        ([[1, 2, 3]], [[1, 2]]),  # shapes that cannot be lined up
+    ])
 def test_inputs_that_cannot_be_scored_are_skipped(predictions, label_ids):
     assert compute_acc(np.asarray(predictions), np.asarray(label_ids)) == {}
     assert _acc_metrics().compute_metrics(_eval_prediction(predictions, label_ids)) == {}
@@ -96,6 +100,7 @@ def test_a_1d_prediction_is_single_label_classification():
 
 # ---- Sequence strategy ------------------------------------------------------------------------
 
+
 def test_seq_strategy_scores_a_whole_sequence_as_one_observation():
     """``--acc_strategy seq`` counts a sequence only if every token in it is right, and reports the
     mean over sequences rather than over tokens."""
@@ -107,8 +112,7 @@ def test_seq_strategy_scores_a_whole_sequence_as_one_observation():
 def test_seq_strategy_drops_an_all_padding_row_instead_of_scoring_it_perfect():
     """``np.all`` over an empty mask is True, so an all-padding row must be skipped rather than
     counted as a fully correct sequence."""
-    result = compute_acc(
-        np.array([[1, 2], [3, 4]]), np.array([[0, 1], [-100, -100]]), acc_strategy='seq')
+    result = compute_acc(np.array([[1, 2], [3, 4]]), np.array([[0, 1], [-100, -100]]), acc_strategy='seq')
     assert [bool(x) for x in result['seq_acc']] == [True]
     assert _acc_metrics(acc_strategy='seq').compute_metrics(_eval_prediction([[1, 2]], [[-100, -100]])) == {}
 
@@ -116,10 +120,7 @@ def test_seq_strategy_drops_an_all_padding_row_instead_of_scoring_it_perfect():
 def test_seq_strategy_with_cu_seqlens_scores_each_packed_sequence_separately():
     """Under padding-free packing the row is several sequences, so ``cu_seqlens`` is what delimits them."""
     result = compute_acc(
-        np.array([[1, 2, 3, 0]]),
-        np.array([[0, 1, 2, 3]]),
-        acc_strategy='seq',
-        cu_seqlens=np.array([0, 2, 3]))
+        np.array([[1, 2, 3, 0]]), np.array([[0, 1, 2, 3]]), acc_strategy='seq', cu_seqlens=np.array([0, 2, 3]))
     assert list(result) == ['seq_acc']
     assert [bool(x) for x in result['seq_acc']] == [True, True]
 
@@ -137,6 +138,7 @@ def test_cu_seqlens_on_a_multi_row_batch_falls_back_to_per_row_scoring():
 
 
 # ---- AccMetrics -------------------------------------------------------------------------------
+
 
 def test_preprocess_logits_for_metrics_argmaxes_and_unwraps_a_sequence():
     """The Trainer calls this on every batch, so it must both reduce logits to ids and tolerate a model

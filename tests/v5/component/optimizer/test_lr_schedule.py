@@ -11,9 +11,9 @@ pytest.importorskip('megatron.core', reason='needs megatron-core for OptimizerPa
 
 from megatron.core.optimizer_param_scheduler import OptimizerParamScheduler  # noqa: E402
 
+from swift.dev.builder.optimizer import megatron_weight_decay_bounds  # noqa: E402
 from swift.dev.config import TrainConfig  # noqa: E402
 from swift.dev.utils.naming import resolve_megatron_decay_style  # noqa: E402
-from swift.dev.builder.optimizer import megatron_weight_decay_bounds  # noqa: E402
 
 # dense.sh's schedule knobs (examples/megatron/lora/dense.sh).
 LR = 1e-4
@@ -175,8 +175,11 @@ def test_configure_optimizer_passes_min_lr_and_fractional_warmup():
     # backend identity is read off DistributedConfig (the model may be a Ray proxy), not an
     # isinstance check on the model object
     from swift.dev.config import DistributedConfig
-    configure_optimizer(_StubMegatronModel(), _dense_cfg(), num_training_steps=STEPS,
-                        distributed_config=DistributedConfig(backend='megatron'))
+    configure_optimizer(
+        _StubMegatronModel(),
+        _dense_cfg(),
+        num_training_steps=STEPS,
+        distributed_config=DistributedConfig(backend='megatron'))
 
     assert calls['optimizer'][1]['min_lr'] == MIN_LR, 'min_lr must reach the OPTIMIZER'
     assert calls['scheduler'][1]['min_lr'] == MIN_LR, 'min_lr must reach the scheduler too'

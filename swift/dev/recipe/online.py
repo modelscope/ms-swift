@@ -1,19 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from contextlib import nullcontext
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
-from swift.dev.recipe.utils import (
-    RolloutStepState,
-    close_driver_preserving_error,
-    streaming_driver_state,
-)
+from swift.dev.recipe.utils import RolloutStepState, close_driver_preserving_error, streaming_driver_state
 
 if TYPE_CHECKING:
     from ray import ObjectRef
-    from twinkle.checkpoint_engine import CheckpointEngineManager
-    from twinkle.data_format import InputFeature, Trajectory
-    from twinkle.sampler import Sampler
     from twinkle_agentic.async_rl import ClusterAdapter, StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
     from twinkle_client.rollout import HTTPSampler
@@ -21,6 +15,9 @@ if TYPE_CHECKING:
     from swift.dev.builder.remote import RemoteWeightSync
     from swift.dev.config import DistributedConfig, RolloutConfig
     from swift.dev.recipe.preparation import TrainingModel
+    from twinkle.checkpoint_engine import CheckpointEngineManager
+    from twinkle.data_format import InputFeature, Trajectory
+    from twinkle.sampler import Sampler
 
     WeightSync = CheckpointEngineManager | RemoteWeightSync
     RolloutSampler = Sampler | HTTPSampler
@@ -40,32 +37,34 @@ def build_policy_stream(
     """Build the weight channel and optional adaptive adapter without changing rollout ownership."""
     from swift.dev.builder.streaming import build_checkpoint_manager, build_cluster_adapter
 
-    if distributed_config.mode == "remote":
+    if distributed_config.mode == 'remote':
         from swift.dev.builder.remote import RemoteWeightSync
 
-        engine = RemoteWeightSync(model, sampler, versioned=rollout_config.async_mode != "none")
+        engine = RemoteWeightSync(model, sampler, versioned=rollout_config.async_mode != 'none')
     else:
         engine = build_checkpoint_manager(model, sampler, rollout_config, remote=True, colocate=colocate)
     adapter = None
-    if resource_plan is not None and rollout_config.resource_mode == "adaptive":
+    if resource_plan is not None and rollout_config.resource_mode == 'adaptive':
         adapter = build_cluster_adapter(
             resource_plan,
             rollout_config,
             model=model,
             sampler=sampler,
             checkpoint_manager=engine,
-            **({"lend": False} if not lend else {}),
+            **({
+                'lend': False
+            } if not lend else {}),
         )
     return engine, adapter
 
 
 def publish_policy(
-    engine: WeightSync,
-    rollout_config: RolloutConfig,
-    *,
-    colocate: bool,
-    companion_models: Sequence[TrainingModel] = (),
-    on_lend: Optional[Callable[[], None]] = None,
+        engine: WeightSync,
+        rollout_config: RolloutConfig,
+        *,
+        colocate: bool,
+        companion_models: Sequence[TrainingModel] = (),
+        on_lend: Optional[Callable[[], None]] = None,
 ) -> None:
     """Offload companion models before publishing only the policy's weights."""
     from swift.dev.builder.streaming import offload_kwargs
@@ -81,11 +80,11 @@ def publish_policy(
 
 
 def reclaim_training_devices(
-    model: TrainingModel,
-    sampler: RolloutSampler,
-    rollout_config: RolloutConfig,
-    *,
-    companion_models: Sequence[TrainingModel] = (),
+        model: TrainingModel,
+        sampler: RolloutSampler,
+        rollout_config: RolloutConfig,
+        *,
+        companion_models: Sequence[TrainingModel] = (),
 ) -> None:
     """Sleep the sampler before restoring the policy and its trainable companions."""
     from swift.dev.recipe.offload import sleep_for_rollout
@@ -97,16 +96,16 @@ def reclaim_training_devices(
 
 
 def fit_rollout(  # noqa: C901
-    state: RolloutStepState,
-    driver: StreamingDriver,
-    sampler: RolloutSampler,
-    engine: WeightSync,
-    rollout_config: RolloutConfig,
-    *,
-    colocate: bool,
-    train_batch: Callable[[TrainingRows, dict], None],
-    companion_models: Sequence[TrainingModel] = (),
-    before_rollout: Optional[Callable[[], bool]] = None,
+        state: RolloutStepState,
+        driver: StreamingDriver,
+        sampler: RolloutSampler,
+        engine: WeightSync,
+        rollout_config: RolloutConfig,
+        *,
+        colocate: bool,
+        train_batch: Callable[[TrainingRows, dict], None],
+        companion_models: Sequence[TrainingModel] = (),
+        before_rollout: Optional[Callable[[], bool]] = None,
 ) -> None:
     """Train delivered batches and publish by delivery count, not optimizer-step count."""
     from twinkle.perf import span as perf_span
@@ -114,8 +113,7 @@ def fit_rollout(  # noqa: C901
     # A plain StepState would silently restart the prompt stream on resume and leave the final
     # save without driver state; RolloutStepState carries both.
     assert isinstance(state, RolloutStepState), (
-        f"fit_rollout needs a RolloutStepState to carry the streaming driver's state, got {type(state).__name__}"
-    )
+        f"fit_rollout needs a RolloutStepState to carry the streaming driver's state, got {type(state).__name__}")
     lent = False
 
     def mark_lent() -> None:
@@ -123,11 +121,7 @@ def fit_rollout(  # noqa: C901
         lent = True
 
     def sync(*, measured: bool = False) -> None:
-        span = (
-            perf_span("update_weights")
-            if measured and not companion_models
-            else nullcontext()
-        )
+        span = (perf_span('update_weights') if measured and not companion_models else nullcontext())
         with span:
             publish_policy(
                 engine,

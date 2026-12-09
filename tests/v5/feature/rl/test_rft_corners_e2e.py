@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
@@ -18,8 +17,12 @@ def _component_state(out_dir: str, ckpt_name: str) -> dict:
 
 
 @pytest.mark.parametrize('select,extra', [
-    ('top_k', {'rft_top_k': 1}),
-    ('threshold', {'rft_threshold': 0.0}),
+    ('top_k', {
+        'rft_top_k': 1
+    }),
+    ('threshold', {
+        'rft_threshold': 0.0
+    }),
 ])
 def test_rft_selector_variants_train(select, extra, tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
     """``top_k`` and ``threshold`` selectors each keep a non-empty set and train.
@@ -43,7 +46,11 @@ def test_rft_selector_variants_train(select, extra, tiny_qwen2_5, rl_data, tmp_p
             'rft_iterations': 1,
             **extra
         },
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, f'rft/{select}', max_loss=20.0)
@@ -69,14 +76,17 @@ def test_rft_unreachable_threshold_fails_loudly_without_checkpoint(tiny_qwen2_5,
             'rft_threshold': 1e9,
             'rft_iterations': 1,
         },
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     with pytest.raises(RuntimeError, match='took 0 optimizer steps'):
         run_rl(configs)
     # No checkpoint at all: neither a periodic one nor the final save (the raise precedes it).
-    leftovers = [
-        name for name in os.listdir(out_dir) if name.startswith('checkpoint-')
-    ] if os.path.isdir(out_dir) else []
+    leftovers = [name for name in os.listdir(out_dir)
+                 if name.startswith('checkpoint-')] if os.path.isdir(out_dir) else []
     assert not leftovers, f'an empty RFT run must not persist a checkpoint, found {leftovers}'
 
 
@@ -102,7 +112,12 @@ def test_rft_checkpoint_is_round_atomic_and_resume_skips_committed_rounds(tiny_q
         dataset=data,
         out_dir=out_a,
         max_steps=2,
-        reward_over={'orm': ['accuracy']}, rlhf_over={'rft_num_samples': 2, 'rft_select': 'best_of_n', 'rft_iterations': 1},
+        reward_over={'orm': ['accuracy']},
+        rlhf_over={
+            'rft_num_samples': 2,
+            'rft_select': 'best_of_n',
+            'rft_iterations': 1
+        },
         generation_over=generation,
     )
     history_a = run_rl(configs_a)
@@ -123,13 +138,19 @@ def test_rft_checkpoint_is_round_atomic_and_resume_skips_committed_rounds(tiny_q
         out_dir=out_b,
         max_steps=4,
         ckpt_over={'resume_from_checkpoint': ckpt_a},
-        reward_over={'orm': ['accuracy']}, rlhf_over={'rft_num_samples': 2, 'rft_select': 'best_of_n', 'rft_iterations': 2},
+        reward_over={'orm': ['accuracy']},
+        rlhf_over={
+            'rft_num_samples': 2,
+            'rft_select': 'best_of_n',
+            'rft_iterations': 2
+        },
         generation_over=generation,
     )
     history_b = run_rl(configs_b)
     assert [r['step'] for r in history_b] == [3, 4], \
         f'resume did not continue the step counter: {[r["step"] for r in history_b]}'
     state_b = _component_state(configs_b['checkpoint_config'].output_dir, 'checkpoint-final')
-    assert state_b.get('rft', {}).get('next_round') == 2, (
-        f'resume replayed an already-committed round instead of running the next one: '
-        f'component_states={state_b} (expected next_round=2)')
+    assert state_b.get(
+        'rft',
+        {}).get('next_round') == 2, (f'resume replayed an already-committed round instead of running the next one: '
+                                     f'component_states={state_b} (expected next_round=2)')

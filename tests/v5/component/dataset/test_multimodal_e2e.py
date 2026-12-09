@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
-import os
-
 import numpy as np
+import os
 import pytest
 import torch
 from PIL import Image
@@ -29,7 +28,13 @@ def mm_row(text, image_paths):
     """A multimodal row: one ``<image>`` placeholder per image, plus the images by path."""
     content = '<image>' * len(image_paths) + text
     return {
-        'messages': [{'role': 'user', 'content': content}, {'role': 'assistant', 'content': 'A cat.'}],
+        'messages': [{
+            'role': 'user',
+            'content': content
+        }, {
+            'role': 'assistant',
+            'content': 'A cat.'
+        }],
         'images': list(image_paths),
     }
 

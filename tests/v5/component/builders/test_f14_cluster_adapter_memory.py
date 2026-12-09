@@ -4,21 +4,20 @@
 ``sglang_mem_fraction_static`` -- not a hardcoded value or the wrong engine's field.
 ClusterAdapter is monkeypatched to a recorder so the forwarded kwarg is observable. CPU-only L1.
 """
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.config import RolloutConfig
 
 
 def _resource_plan():
-    return SimpleNamespace(trainer=SimpleNamespace(ranks=[0, 1]), flex_ranks=[2],
-                           sampler=SimpleNamespace(gpus_per_worker=1))
+    return SimpleNamespace(
+        trainer=SimpleNamespace(ranks=[0, 1]), flex_ranks=[2], sampler=SimpleNamespace(gpus_per_worker=1))
 
 
 def _checkpoint_manager():
-    return SimpleNamespace(warm=lambda *a: None, prepare_for_lending=lambda *a: None,
-                           restore_after_lending=lambda *a: None)
+    return SimpleNamespace(
+        warm=lambda *a: None, prepare_for_lending=lambda *a: None, restore_after_lending=lambda *a: None)
 
 
 @pytest.fixture
@@ -27,6 +26,7 @@ def recorded_kwargs(monkeypatch):
     captured = {}
 
     class _Recorder:
+
         def __init__(self, *args, **kwargs):
             captured.update(kwargs)
 
@@ -37,8 +37,7 @@ def recorded_kwargs(monkeypatch):
 def _build(rollout_config):
     from swift.dev.builder.streaming import build_cluster_adapter
     return build_cluster_adapter(
-        _resource_plan(), rollout_config, model=object(), sampler=object(),
-        checkpoint_manager=_checkpoint_manager())
+        _resource_plan(), rollout_config, model=object(), sampler=object(), checkpoint_manager=_checkpoint_manager())
 
 
 def test_r8_vllm_fraction_forwarded(recorded_kwargs):

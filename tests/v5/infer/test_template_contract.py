@@ -6,14 +6,13 @@ step with ``labels`` across turns; tool-call markup is built from chr(60)/chr(62
 (literal control markup in source strings is indistinguishable from harness markup).
 """
 import json
-
 import pytest
-
-from twinkle.data_format.sampling import SampledSequence, SampleResponse, SamplingParams
-from twinkle.template.tools import HermesQwenParser
 from twinkle_agentic.rollout.multi_turn import MultiTurnRollout
 from twinkle_agentic.tools.base import Tool
 from twinkle_agentic.tools.tool_manager import ToolManager
+
+from twinkle.data_format.sampling import SampledSequence, SampleResponse, SamplingParams
+from twinkle.template.tools import HermesQwenParser
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _PARSER = HermesQwenParser()
@@ -78,8 +77,7 @@ class _ScriptedSampler:
             logprobs = [[(tok, -0.1)] for tok in tokens]
             completion = self.template.append_completion(state, list(tokens))
             seq = SampledSequence(
-                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text,
-                new_input_feature=dict(completion))
+                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text, new_input_feature=dict(completion))
             responses.append(SampleResponse(sequences=[seq]))
         return responses
 
@@ -141,8 +139,8 @@ def test_single_turn_tool_loop_drives_real_engine(template, tool_manager):
     """The headline end-to-end: one tool call, one dispatch, one final answer -- the whole observe path
     runs on the real template. Assert the token account, the message transcript and the logprob
     alignment the ledger's ``audit`` enforces."""
-    out, _ = _run_episode(template, tool_manager, [_hermes_call('run_command', 'command', 'pwd'),
-                                                   'The cwd is /workspace.'])
+    out, _ = _run_episode(template, tool_manager,
+                          [_hermes_call('run_command', 'command', 'pwd'), 'The cwd is /workspace.'])
     input_ids = out['input_ids']
     labels = out['labels']
     completion_mask = out['completion_mask']
@@ -191,9 +189,7 @@ def test_labels_and_mask_stay_aligned_across_three_turns(template, tool_manager)
     input_ids, labels, completion_mask = out['input_ids'], out['labels'], out['completion_mask']
     assert len(input_ids) == len(labels) == len(completion_mask)
     assert out['turns'] == 3
-    assert [m['role'] for m in out['messages']] == [
-        'user', 'assistant', 'tool', 'assistant', 'tool', 'assistant'
-    ]
+    assert [m['role'] for m in out['messages']] == ['user', 'assistant', 'tool', 'assistant', 'tool', 'assistant']
     # Every observation is masked out of the loss; only the policy's tokens are trainable.
     trainable = sum(1 for lab, flag in zip(labels, completion_mask) if lab != -100 and flag)
     assert len(out['logprobs']) == trainable
@@ -222,10 +218,7 @@ def test_context_appended_turn_is_masked_out_of_the_loss(template):
     and completion_mask masked, while the message is still appended."""
     from swift.dev.template import INFER
 
-    opened = template.encode({'messages': [{
-        'role': 'user',
-        'content': 'hi'
-    }]}, intent=INFER)
+    opened = template.encode({'messages': [{'role': 'user', 'content': 'hi'}]}, intent=INFER)
     opened['messages'] = [{'role': 'user', 'content': 'hi'}]
     tokens = template.tokenizer.encode('remembered history', add_special_tokens=False)
     completion = template.append_completion(opened, tokens, appended_as='context')

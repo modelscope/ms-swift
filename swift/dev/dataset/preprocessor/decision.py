@@ -3,21 +3,20 @@
 (`{'kind','question','options','gold'}`); rows carry `messages` plus `questions`/`kinds`/`options`/
 `target_probs` (a per-question gold distribution over its OWN options)."""
 
+import json
 import random as _random
 import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
-import json
-
-from .base import Preprocessor
 from swift.dev.utils import get_logger
+from .base import Preprocessor
 
 logger = get_logger()
 
 
 def _startlux_norm(s: Any) -> str:
-    return re.sub(r"[\s_\-]+", " ", str(s)).strip().lower()
+    return re.sub(r'[\s_\-]+', ' ', str(s)).strip().lower()
 
 
 @dataclass
@@ -31,7 +30,7 @@ class DecisionAugmentConfig:
 
 
 def _humanize(label: str) -> str:
-    return re.sub(r"[_\-/]+", " ", str(label)).strip()
+    return re.sub(r'[_\-/]+', ' ', str(label)).strip()
 
 
 def _state_to_text(state: Any) -> str:
@@ -40,30 +39,29 @@ def _state_to_text(state: Any) -> str:
             return state
         return json.dumps(state, ensure_ascii=False)
     if len(state) == 0:
-        return ""
+        return ''
     if len(state) == 1:
         return str(next(iter(state.values())))
-    return "\n".join(f"{_humanize(key).capitalize()}: {value}" for key, value in state.items())
+    return '\n'.join(f'{_humanize(key).capitalize()}: {value}' for key, value in state.items())
 
 
-def _subsample_options(
-    question: Dict[str, Any], gold: Any, rng: _random.Random, max_options: int
-) -> Tuple[Dict[str, Any], Any]:
+def _subsample_options(question: Dict[str, Any], gold: Any, rng: _random.Random,
+                       max_options: int) -> Tuple[Dict[str, Any], Any]:
     """Subsample choice options to ``max_options``, always keeping the highest-probability option.
 
     Int gold (one-hot): keep the gold index plus ``max_options - 1`` sampled distractors.
     Distribution gold: keep the argmax and renormalize over the kept options. ``noul`` / ``score``
     have fixed option sets and are never subsampled.
     """
-    options = question.get("options")
+    options = question.get('options')
     if not options or len(options) <= max_options:
         return question, gold
-    kind = question.get("kind")
-    if kind in ("noul", "score"):
+    kind = question.get('kind')
+    if kind in ('noul', 'score'):
         return question, gold
     # OmniJev keeps answer keys out-of-band (``column_keys``); gold indexes those, so subsampling
     # ``options`` would re-index the label against a mismatched key set.
-    if "column_keys" in question:
+    if 'column_keys' in question:
         return question, gold
 
     if isinstance(gold, int) and 0 <= gold < len(options):
@@ -86,7 +84,7 @@ def _subsample_options(
         if total > 0:
             new_gold = [p / total for p in new_gold]
 
-    new_q = {**question, "options": new_options}
+    new_q = {**question, 'options': new_options}
     return new_q, new_gold
 
 
@@ -105,12 +103,8 @@ def augment_decision_row(  # noqa: C901
 ) -> Tuple[Any, List[Dict[str, Any]]]:
     if config is None:
         return state, questions
-    if (
-        config.drop_instructions == 0.0
-        and config.subsample_options <= 0
-        and config.state_as_text == 0.0
-        and not config.shuffle_fields
-    ):
+    if (config.drop_instructions == 0.0 and config.subsample_options <= 0 and config.state_as_text == 0.0
+            and not config.shuffle_fields):
         return state, questions
     rng = rng or _random.Random(42)
 
@@ -119,16 +113,16 @@ def augment_decision_row(  # noqa: C901
     if config.drop_instructions > 0:
         for q in questions:
             if rng.random() < config.drop_instructions:
-                q["question"] = ""
+                q['question'] = ''
 
     # subsample_options: keep gold + N distractors for choice questions.
     if config.subsample_options > 0:
         for i, q in enumerate(questions):
-            new_q, new_gold = _subsample_options(q, q.get("gold"), rng, config.subsample_options)
+            new_q, new_gold = _subsample_options(q, q.get('gold'), rng, config.subsample_options)
             if new_gold is None:
-                new_q.pop("gold", None)  # a question without gold stays keyless, not gold=None
+                new_q.pop('gold', None)  # a question without gold stays keyless, not gold=None
             else:
-                new_q["gold"] = new_gold
+                new_q['gold'] = new_gold
             questions[i] = new_q
 
     # state_as_text: randomly flatten dict state to plain text so the model sees different
@@ -153,7 +147,7 @@ def augment_decision_row(  # noqa: C901
 class ScoringPreprocessor(Preprocessor):
     # The augmentation channel this preprocessor consumes; the loader binds the run's
     # ``{'decision': DecisionAugmentConfig}`` entry via ``bind_augment`` (see Preprocessor).
-    augment_channel = "decision"
+    augment_channel = 'decision'
 
     # Run-level augmentation state, bound together by ``bind_augment``; until then ``_augment``
     # is a no-op (a None config short-circuits before any RNG is built).
@@ -172,46 +166,43 @@ class ScoringPreprocessor(Preprocessor):
     # True, ``shuffle_fields`` skips the state side (the encoding would discard the shuffle).
     state_field_order_fixed = False
 
-    NOUL_OPTIONS = ["false", "true"]
-    SCORE_OPTIONS = ["0", "1", "2", "3", "4", "5"]
+    NOUL_OPTIONS = ['false', 'true']
+    SCORE_OPTIONS = ['0', '1', '2', '3', '4', '5']
 
     # Canonical aliases for question kinds.
     KIND_ALIASES = {
-        "noul": "noul",
-        "yes_no": "noul",
-        "yn": "noul",
-        "bool": "noul",
-        "choice": "choice",
-        "multiple_choice": "choice",
-        "mcq": "choice",
-        "select": "choice",
-        "score": "score",
-        "rating": "score",
-        "ordinal": "score",
-        "likert": "score",
+        'noul': 'noul',
+        'yes_no': 'noul',
+        'yn': 'noul',
+        'bool': 'noul',
+        'choice': 'choice',
+        'multiple_choice': 'choice',
+        'mcq': 'choice',
+        'select': 'choice',
+        'score': 'score',
+        'rating': 'score',
+        'ordinal': 'score',
+        'likert': 'score',
     }
 
     def bind_augment(self, config: DecisionAugmentConfig, seed: int) -> None:
         """Store the run-level augmentation config and the dataset seed backing the per-row RNGs"""
         self.augment_config = config
         self._augment_seed = int(seed)
-        logger.info_once(
-            f"Decision augmentation enabled on {type(self).__name__}: "
-            f"drop_instructions={config.drop_instructions}, "
-            f"subsample_options={config.subsample_options}, "
-            f"state_as_text={config.state_as_text}, "
-            f"shuffle_fields={config.shuffle_fields}, seed={seed}."
-        )
+        logger.info_once(f'Decision augmentation enabled on {type(self).__name__}: '
+                         f'drop_instructions={config.drop_instructions}, '
+                         f'subsample_options={config.subsample_options}, '
+                         f'state_as_text={config.state_as_text}, '
+                         f'shuffle_fields={config.shuffle_fields}, seed={seed}.')
 
     def _augment(self, state: Any, questions: List[Dict[str, Any]]) -> Tuple[Any, List[Dict[str, Any]]]:
         if self.augment_config is None:
             return state, questions
         # Per-row RNG seeded from (run seed, content fingerprint): identical records are augmented
         # identically across shards, workers and resumes, independent of processing order.
-        row_rng = _random.Random(f"{self._augment_seed}:{_augment_row_key(state, questions)}")
+        row_rng = _random.Random(f'{self._augment_seed}:{_augment_row_key(state, questions)}')
         return augment_decision_row(
-            state, questions, self.augment_config, row_rng, state_field_order_fixed=self.state_field_order_fixed
-        )
+            state, questions, self.augment_config, row_rng, state_field_order_fixed=self.state_field_order_fixed)
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Union[Dict[str, Any], List[Dict[str, Any]]]]:
         state, questions = self.parse_record(row)
@@ -225,35 +216,38 @@ class ScoringPreprocessor(Preprocessor):
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         """Split out of `preprocess` so a subclass can fan a record out into several rows (JEV renders one
         question per prompt) while reusing this row-building logic unchanged"""
-        kinds = [q["kind"] for q in questions]
+        kinds = [q['kind'] for q in questions]
         options = [self._resolve_options(q) for q in questions]
         out: Dict[str, Any] = {
-            "messages": [{"role": "user", "content": self._state_to_text(state)}],
-            "questions": [q["question"] for q in questions],
-            "kinds": kinds,
-            "options": options,
+            'messages': [{
+                'role': 'user',
+                'content': self._state_to_text(state)
+            }],
+            'questions': [q['question'] for q in questions],
+            'kinds': kinds,
+            'options': options,
         }
-        for key in ("images", "videos", "audios"):
+        for key in ('images', 'videos', 'audios'):
             if row.get(key) is not None:
                 out[key] = row[key]
         if self._has_gold(questions):
             target_probs: List[List[float]] = []
             for q, opt in zip(questions, options):
-                gold = q.get("gold")
+                gold = q.get('gold')
                 if gold is None:
                     # Partially-labeled record: keep the unlabeled question as an all-zero target
                     # row (the loss masks zero rows), instead of dropping the whole record.
                     target_probs.append([0.0] * len(opt))
                 else:
                     target_probs.append(self.to_target_dist(gold, len(opt)))
-            out["target_probs"] = target_probs
+            out['target_probs'] = target_probs
         return out
 
     @classmethod
     def _normalize_kind(cls, kind: Any) -> str:
         key = str(kind).strip().lower()
         if key not in cls.KIND_ALIASES:
-            raise ValueError(f"unknown question kind {kind!r}; expected one of noul/choice/score (or an alias).")
+            raise ValueError(f'unknown question kind {kind!r}; expected one of noul/choice/score (or an alias).')
         return cls.KIND_ALIASES[key]
 
     @staticmethod
@@ -270,10 +264,10 @@ class ScoringPreprocessor(Preprocessor):
         if isinstance(state, str):
             return state
         if state is None:
-            return ""
+            return ''
         if isinstance(state, dict):
             parts = [v for v in state.values() if isinstance(v, str) and v.strip()]
-            return "\n".join(parts)
+            return '\n'.join(parts)
         return str(state)
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
@@ -285,25 +279,25 @@ class ScoringPreprocessor(Preprocessor):
         raise NotImplementedError
 
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
-        options = question.get("options")
+        options = question.get('options')
         if options:
             return list(options)
-        default = self.default_options(question["kind"])
+        default = self.default_options(question['kind'])
         if default is None:
             raise ValueError(f"A 'choice' question must provide its options: {question}")
         return default
 
     @classmethod
     def default_options(cls, kind: str) -> Optional[List[str]]:
-        if kind == "noul":
+        if kind == 'noul':
             return list(cls.NOUL_OPTIONS)
-        if kind == "score":
+        if kind == 'score':
             return list(cls.SCORE_OPTIONS)
         return None
 
     @staticmethod
     def _has_gold(questions: Sequence[Dict[str, Any]]) -> bool:
-        return any(q.get("gold") is not None for q in questions)
+        return any(q.get('gold') is not None for q in questions)
 
     @staticmethod
     def to_target_dist(gold: Any, n_options: int) -> List[float]:
@@ -315,16 +309,14 @@ class ScoringPreprocessor(Preprocessor):
         if isinstance(gold, (list, tuple)):
             probs = [float(x) for x in gold]
             if len(probs) != n_options:
-                raise ValueError(f"target distribution length {len(probs)} != n_options {n_options}")
+                raise ValueError(f'target distribution length {len(probs)} != n_options {n_options}')
             return probs
         if isinstance(gold, float) and not float(gold).is_integer():
-            raise ValueError(
-                f"gold {gold!r} is not an integral option index; a float gold must be "
-                "a whole-number index or a full probability distribution"
-            )
+            raise ValueError(f'gold {gold!r} is not an integral option index; a float gold must be '
+                             'a whole-number index or a full probability distribution')
         idx = int(gold)
         if not 0 <= idx < n_options:
-            raise ValueError(f"gold index {idx} out of range for n_options {n_options}")
+            raise ValueError(f'gold index {idx} out of range for n_options {n_options}')
         dist = [0.0] * n_options
         dist[idx] = 1.0
         return dist
@@ -349,38 +341,38 @@ class ScoringPreprocessor(Preprocessor):
     def _as_option_dict(option: Any) -> Dict[str, Any]:
         """Normalize ONE unified option element to a dict."""
         if isinstance(option, str):
-            return {"text": option}
+            return {'text': option}
         if isinstance(option, dict):
             return option
-        raise ValueError(f"an option must be a string or an object, got {option!r}")
+        raise ValueError(f'an option must be a string or an object, got {option!r}')
 
     @classmethod
     def _option_text(cls, option: Any) -> str:
         """The display text of a unified option: its `text`, else its `key`."""
         d = cls._as_option_dict(option)
-        text = d.get("text")
-        return str(text if text is not None else d.get("key", ""))
+        text = d.get('text')
+        return str(text if text is not None else d.get('key', ''))
 
     @classmethod
     def _option_key(cls, option: Any, index: int) -> str:
         """The answer key of a unified option: its `key`, else its `text`, else `option_{index}`."""
         d = cls._as_option_dict(option)
-        key = d.get("key") or d.get("text")
-        return str(key) if key is not None else f"option_{index}"
+        key = d.get('key') or d.get('text')
+        return str(key) if key is not None else f'option_{index}'
 
 
 class JevPreprocessor(ScoringPreprocessor):
     """JEV distill-corpus preprocessor: fan a record out into ONE row per question"""
 
-    KIND_KEYS = ("kind", "type", "question_type")
-    QUESTION_KEYS = ("question", "prompt", "query")
-    OPTION_KEYS = ("options", "opts", "choices")
-    STATE_KEYS = ("state", "context", "passage", "text", "state_json")
-    GOLD_KEYS = ("target_probs", "target", "probs", "dist", "distribution", "gold", "label", "answer")
+    KIND_KEYS = ('kind', 'type', 'question_type')
+    QUESTION_KEYS = ('question', 'prompt', 'query')
+    OPTION_KEYS = ('options', 'opts', 'choices')
+    STATE_KEYS = ('state', 'context', 'passage', 'text', 'state_json')
+    GOLD_KEYS = ('target_probs', 'target', 'probs', 'dist', 'distribution', 'gold', 'label', 'answer')
     # Optional: a record that already packs a list of question dicts under one column.
-    QUESTIONS_KEYS = ("questions",)
+    QUESTIONS_KEYS = ('questions', )
 
-    MODEL_NAME = "JEV"
+    MODEL_NAME = 'JEV'
 
     fan_out = True
 
@@ -391,17 +383,16 @@ class JevPreprocessor(ScoringPreprocessor):
         maps onto ``['false', 'true']``; ``score`` keeps the record's ordered level descriptions
         (default ``['0'..'5']`` only when none); ``choice`` consumes the caller options.
         """
-        kind = question["kind"]
-        options = question.get("options")
-        if kind == "noul":
+        kind = question['kind']
+        options = question.get('options')
+        if kind == 'noul':
             return self.default_options(kind)
-        if kind == "score" and not options:
+        if kind == 'score' and not options:
             return self.default_options(kind)
         resolved = super()._resolve_options(question)
         max_slots = len(self.default_options(kind) or [])
         if max_slots and len(resolved) > max_slots:
-            raise ValueError(
-                f"JEV {kind} supports at most {max_slots} ordered levels, got {len(resolved)}: {resolved}")
+            raise ValueError(f'JEV {kind} supports at most {max_slots} ordered levels, got {len(resolved)}: {resolved}')
         return resolved
 
     @staticmethod
@@ -421,12 +412,12 @@ class JevPreprocessor(ScoringPreprocessor):
         if isinstance(state, str):
             return state
         if state is None:
-            return ""
+            return ''
         return json.dumps(state, ensure_ascii=False)
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
         raw_state = self._first(row, self.STATE_KEYS, default=None)
-        state = self._decode_state(raw_state) if raw_state is not None else ""
+        state = self._decode_state(raw_state) if raw_state is not None else ''
         return state, self._parse_questions(row)
 
     def _parse_questions(self, row: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -443,34 +434,34 @@ class JevPreprocessor(ScoringPreprocessor):
         kind = self._first(source, self.KIND_KEYS, default=None)
         question = self._first(source, self.QUESTION_KEYS, default=None)
         if kind is None or question is None:
-            raise ValueError(f"{self.MODEL_NAME} question needs a kind and a question text; got {source!r}")
-        out: Dict[str, Any] = {"kind": self._normalize_kind(kind), "question": question}
+            raise ValueError(f'{self.MODEL_NAME} question needs a kind and a question text; got {source!r}')
+        out: Dict[str, Any] = {'kind': self._normalize_kind(kind), 'question': question}
         options = self._first(source, self.OPTION_KEYS, default=None)
         if options is not None:
-            out["options"] = [self._option_text(o) for o in options]
+            out['options'] = [self._option_text(o) for o in options]
         gold = self._first(source, self.GOLD_KEYS, default=None)
         if gold is not None:
-            out["gold"] = gold
+            out['gold'] = gold
         return out
 
 
 class ClefPreprocessor(ScoringPreprocessor):
     """Clef joint-schema preprocessor: ONE record -> ONE row carrying ALL its questions"""
 
-    STATE_KEYS = ("state", "context", "input")
-    QUESTIONS_KEYS = ("questions", "fields", "schema")
-    KIND_KEYS = ("type", "kind", "question_type")
-    INSTRUCTION_KEYS = ("instructions", "instruction", "question", "prompt", "text")
-    CRITERIA_KEYS = ("criteria", "options", "choices", "levels")
-    GOLD_KEYS = ("answer", "gold", "label", "target", "value")
-    ANSWERS_KEYS = ("answers", "labels", "golds", "targets")
-    MODEL_NAME = "Clef"
+    STATE_KEYS = ('state', 'context', 'input')
+    QUESTIONS_KEYS = ('questions', 'fields', 'schema')
+    KIND_KEYS = ('type', 'kind', 'question_type')
+    INSTRUCTION_KEYS = ('instructions', 'instruction', 'question', 'prompt', 'text')
+    CRITERIA_KEYS = ('criteria', 'options', 'choices', 'levels')
+    GOLD_KEYS = ('answer', 'gold', 'label', 'target', 'value')
+    ANSWERS_KEYS = ('answers', 'labels', 'golds', 'targets')
+    MODEL_NAME = 'Clef'
     # Clef's wire JSON is key-sorted, so a dict state's field order never reaches the row:
     # ``shuffle_fields`` skips the state side (see ``augment_decision_row``).
     state_field_order_fixed = True
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default="")
+        state = self._first(row, self.STATE_KEYS, default='')
         answers = self._first(row, self.ANSWERS_KEYS, default=None)
         questions_raw = self._first(row, self.QUESTIONS_KEYS, default=None)
         items = self._question_items(questions_raw)
@@ -478,24 +469,21 @@ class ClefPreprocessor(ScoringPreprocessor):
         for qid, q in items:
             if not isinstance(q, dict):
                 raise ValueError(
-                    f"{self.MODEL_NAME} question {qid!r} must be a dict of type/instructions/criteria; got {q!r}"
-                )
+                    f'{self.MODEL_NAME} question {qid!r} must be a dict of type/instructions/criteria; got {q!r}')
             kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default=None))
             criteria = self._normalize_criteria(kind, self._first(q, self.CRITERIA_KEYS, default=None))
             instructions = self._first(q, self.INSTRUCTION_KEYS, default=None)
             option_ids = self._option_ids(kind, criteria)
             gold = self._resolve_gold(q, answers, qid, option_ids)
-            questions.append(
-                {
-                    "kind": kind,
-                    "question": self._question_text(instructions, qid),
-                    "options": option_ids,
-                    "question_id": str(qid),
-                    "criteria": criteria,
-                }
-            )
+            questions.append({
+                'kind': kind,
+                'question': self._question_text(instructions, qid),
+                'options': option_ids,
+                'question_id': str(qid),
+                'criteria': criteria,
+            })
             if gold is not None:
-                questions[-1]["gold"] = gold
+                questions[-1]['gold'] = gold
         return state, questions
 
     @classmethod
@@ -512,13 +500,13 @@ class ClefPreprocessor(ScoringPreprocessor):
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         out = super()._build_row(row, state, questions)
         if isinstance(state, (str, type(None))):
-            out["state"] = state or ""
+            out['state'] = state or ''
         else:
-            out["state"] = self._encode_json(state)
-        out["question_ids"] = [q["question_id"] for q in questions]
-        out["criteria"] = [
+            out['state'] = self._encode_json(state)
+        out['question_ids'] = [q['question_id'] for q in questions]
+        out['criteria'] = [
             self._encode_json(c) if c is not None and not isinstance(c, str) else c
-            for c in [q.get("criteria") for q in questions]
+            for c in [q.get('criteria') for q in questions]
         ]
         return out
 
@@ -526,15 +514,15 @@ class ClefPreprocessor(ScoringPreprocessor):
     def _encode_json(value: Any) -> str:
         """How `state`/`criteria` ride the row: Clef's wire JSON is compact and key-sorted, matching
         ``clef_option_ids``' sorted choice order"""
-        return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+        return json.dumps(value, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
 
     @staticmethod
     def _state_to_text(state: Any) -> str:
         if isinstance(state, str):
             return state
         if state is None:
-            return ""
-        return json.dumps(state, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+            return ''
+        return json.dumps(state, ensure_ascii=False, separators=(',', ':'), sort_keys=True)
 
     @classmethod
     def _normalize_criteria(cls, kind: str, raw: Any) -> Any:
@@ -543,7 +531,7 @@ class ClefPreprocessor(ScoringPreprocessor):
             return raw
         if not isinstance(raw, (list, tuple)):
             return raw
-        if kind == "score":
+        if kind == 'score':
             return [cls._option_text(o) for o in raw]  # level descriptions
         return {cls._option_key(o, i): cls._option_text(o) for i, o in enumerate(raw)}
 
@@ -554,20 +542,20 @@ class ClefPreprocessor(ScoringPreprocessor):
         if isinstance(gold, (list, tuple)):
             return [float(x) for x in gold]
         if isinstance(gold, bool):
-            gold = "true" if gold else "false"
+            gold = 'true' if gold else 'false'
         if isinstance(gold, int):
             return gold
         text = str(gold).strip()
         for index, option_id in enumerate(option_ids):
             if text == option_id or text.lower() == option_id.lower():
                 return index
-        if text.lstrip("-").isdigit():
+        if text.lstrip('-').isdigit():
             return int(text)
-        raise ValueError(f"{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option id {option_ids}.")
+        raise ValueError(f'{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option id {option_ids}.')
 
 
 class Thx02Preprocessor(ClefPreprocessor):
-    MODEL_NAME = "THX-02"
+    MODEL_NAME = 'THX-02'
     # THX-02's state column keeps insertion order (see ``_encode_json``), so field order DOES
     # reach the row -- re-enable the state-side shuffle that Clef's fixed order disables.
     state_field_order_fixed = False
@@ -591,7 +579,7 @@ class Thx02Preprocessor(ClefPreprocessor):
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         out = super()._build_row(row, state, questions)
-        out["state_is_json"] = not isinstance(state, str) and state is not None
+        out['state_is_json'] = not isinstance(state, str) and state is not None
         return out
 
 
@@ -604,12 +592,12 @@ class H2OPreprocessor(ScoringPreprocessor):
     shared canonical noul/score defaults are not applied.
     """
 
-    STATE_KEYS = ("state", "context", "passage", "text", "input")
-    QUESTIONS_KEYS = ("questions",)
-    KIND_KEYS = ("type", "kind", "question_type")
-    INSTRUCTION_KEYS = ("instructions", "instruction", "question", "prompt", "query")
-    GOLD_KEYS = ("gold", "answer", "label", "target")
-    ANSWERS_KEYS = ("answers", "golds", "targets")
+    STATE_KEYS = ('state', 'context', 'passage', 'text', 'input')
+    QUESTIONS_KEYS = ('questions', )
+    KIND_KEYS = ('type', 'kind', 'question_type')
+    INSTRUCTION_KEYS = ('instructions', 'instruction', 'question', 'prompt', 'query')
+    GOLD_KEYS = ('gold', 'answer', 'label', 'target')
+    ANSWERS_KEYS = ('answers', 'golds', 'targets')
 
     @staticmethod
     def _h2o_desc_text(value: Any) -> str:
@@ -619,24 +607,24 @@ class H2OPreprocessor(ScoringPreprocessor):
     def _h2o_options_of(cls, kind: str, criteria: Any, max_options: int = 255) -> Tuple[List[str], List[str]]:
         # H2O option names/descriptions, byte-identical to the released `h2o_lightning_shim.py`:
         # `choice` keeps the `criteria` map order, `noul` is true/false, `score` is the level index.
-        if kind == "noul":
+        if kind == 'noul':
             criteria = criteria or {}
             if not isinstance(criteria, dict):
-                raise ValueError("H2O noul criteria must be an object with true/false descriptions")
-            true_desc = criteria.get("true", criteria.get("yes"))
-            false_desc = criteria.get("false", criteria.get("no"))
-            return ["true", "false"], [
-                cls._h2o_desc_text(true_desc) if true_desc not in (None, "") else "the statement holds",
-                cls._h2o_desc_text(false_desc) if false_desc not in (None, "") else "it does not",
+                raise ValueError('H2O noul criteria must be an object with true/false descriptions')
+            true_desc = criteria.get('true', criteria.get('yes'))
+            false_desc = criteria.get('false', criteria.get('no'))
+            return ['true', 'false'], [
+                cls._h2o_desc_text(true_desc) if true_desc not in (None, '') else 'the statement holds',
+                cls._h2o_desc_text(false_desc) if false_desc not in (None, '') else 'it does not',
             ]
-        if kind == "score":
+        if kind == 'score':
             if not isinstance(criteria, list) or len(criteria) < 1:
-                raise ValueError("H2O score criteria must be an ordered array of levels")
+                raise ValueError('H2O score criteria must be an ordered array of levels')
             return [str(i) for i in range(len(criteria))], [cls._h2o_desc_text(value) for value in criteria]
         if not isinstance(criteria, dict) or len(criteria) < 1:
-            raise ValueError("H2O choice criteria must map option -> description")
+            raise ValueError('H2O choice criteria must map option -> description')
         if len(criteria) > max_options:
-            raise ValueError(f"H2O choice supports at most {max_options} options")
+            raise ValueError(f'H2O choice supports at most {max_options} options')
         names = list(criteria)
         return names, [cls._h2o_desc_text(criteria[name]) if criteria[name] is not None else name for name in names]
 
@@ -645,8 +633,8 @@ class H2OPreprocessor(ScoringPreprocessor):
         if isinstance(state, str):
             return state
         if state is None:
-            return ""
-        return json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+            return ''
+        return json.dumps(state, ensure_ascii=False, separators=(',', ':'))
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
         state, questions = self.parse_record(row)
@@ -657,31 +645,30 @@ class H2OPreprocessor(ScoringPreprocessor):
         return [self._build_row(row, state, [q]) for q in questions]
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default="")
+        state = self._first(row, self.STATE_KEYS, default='')
         answers = self._first(row, self.ANSWERS_KEYS, default=None)
         questions: List[Dict[str, Any]] = []
         for qid, q in self._question_items(self._first(row, self.QUESTIONS_KEYS, default=None)):
             if not isinstance(q, dict):
-                raise ValueError(f"H2O question {qid!r} must be a dict with type/instructions/criteria; got {q!r}")
-            kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default="choice"))
-            names, descs = self._h2o_options_of(kind, q.get("criteria"))
+                raise ValueError(f'H2O question {qid!r} must be a dict with type/instructions/criteria; got {q!r}')
+            kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default='choice'))
+            names, descs = self._h2o_options_of(kind, q.get('criteria'))
             question = {
-                "kind": kind,
-                "question": self._first(q, self.INSTRUCTION_KEYS, default=""),
-                "options": [f"{name}: {desc}" for name, desc in zip(names, descs)],
-                "question_id": str(qid),
-                "criteria": q.get("criteria"),
-                "names": names,
+                'kind': kind,
+                'question': self._first(q, self.INSTRUCTION_KEYS, default=''),
+                'options': [f'{name}: {desc}' for name, desc in zip(names, descs)],
+                'question_id': str(qid),
+                'criteria': q.get('criteria'),
+                'names': names,
             }
             gold = self._resolve_h2o_gold(q, answers, qid, kind, names)
             if gold is not None:
-                question["gold"] = gold
+                question['gold'] = gold
             questions.append(question)
         return state, questions
 
-    def _resolve_h2o_gold(
-        self, question: Dict[str, Any], answers: Any, qid: Any, kind: str, names: List[str]
-    ) -> Optional[Any]:
+    def _resolve_h2o_gold(self, question: Dict[str, Any], answers: Any, qid: Any, kind: str,
+                          names: List[str]) -> Optional[Any]:
         gold = self._first(question, self.GOLD_KEYS, default=None)
         if gold is None and isinstance(answers, dict):
             gold = answers.get(str(qid), answers.get(qid))
@@ -689,78 +676,78 @@ class H2OPreprocessor(ScoringPreprocessor):
             return None
         if isinstance(gold, (list, tuple)):
             return [float(x) for x in gold]
-        if kind == "noul" and isinstance(gold, bool):
+        if kind == 'noul' and isinstance(gold, bool):
             return 0 if gold else 1
         text = str(gold).strip()
         if text in names:
             return names.index(text)
-        if text.lstrip("-").isdigit():
+        if text.lstrip('-').isdigit():
             return int(text)
-        raise ValueError(f"H2O gold {gold!r} for question {qid!r} matches no option name {names}.")
+        raise ValueError(f'H2O gold {gold!r} for question {qid!r} matches no option name {names}.')
 
     def _resolve_options(self, question: Dict[str, Any]) -> List[str]:
         # H2O defines the option order itself (noul is true/false, score can have any level count).
         # Do not let ScoringPreprocessor force the JEV canonical false/true or 0..5 sets.
-        return list(question["options"])
+        return list(question['options'])
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         out = ScoringPreprocessor._build_row(self, row, state, questions)
         # H2O renders a structured state as compact JSON, not as concatenated values.
-        out["messages"] = [{"role": "user", "content": self._h2o_state_text(state)}]
+        out['messages'] = [{'role': 'user', 'content': self._h2o_state_text(state)}]
         return out
 
 
 def _omnijev_render_option(o: Dict[str, Any]) -> str:
-    if o.get("abstain"):
-        return "none of the above"
-    if "region" in o:
-        box = o["region"]["box"]
+    if o.get('abstain'):
+        return 'none of the above'
+    if 'region' in o:
+        box = o['region']['box']
         b = [int(round(float(v))) for v in box]
-        return "region [{},{},{},{}]".format(*b)
-    return str(o.get("text", ""))[:200]
+        return 'region [{},{},{},{}]'.format(*b)
+    return str(o.get('text', ''))[:200]
 
 
 def _omnijev_options(q: Dict[str, Any]) -> Tuple[List[Any], List[Dict[str, Any]]]:
-    kind = q["kind"]
-    if kind == "noul":
-        opts = [{"region": q["region"]}] if q.get("region") else [{"text": ""}]
-        return ["yes"], opts
-    if kind == "score":
-        lv = q.get("levels") or list((q.get("criteria") or {}).keys())
-        if not lv and q.get("options") is not None:
-            lv = [o if isinstance(o, str) else (o.get("text") or o.get("key")) for o in q["options"]]
-        return list(lv), [{"text": str(x)} for x in lv]
-    if q.get("options") is not None:
+    kind = q['kind']
+    if kind == 'noul':
+        opts = [{'region': q['region']}] if q.get('region') else [{'text': ''}]
+        return ['yes'], opts
+    if kind == 'score':
+        lv = q.get('levels') or list((q.get('criteria') or {}).keys())
+        if not lv and q.get('options') is not None:
+            lv = [o if isinstance(o, str) else (o.get('text') or o.get('key')) for o in q['options']]
+        return list(lv), [{'text': str(x)} for x in lv]
+    if q.get('options') is not None:
         keys: List[Any] = []
         opts = []
-        for i, o in enumerate(q["options"]):
+        for i, o in enumerate(q['options']):
             if isinstance(o, str):
-                o = {"text": o}
-            if o.get("abstain"):
+                o = {'text': o}
+            if o.get('abstain'):
                 continue
-            keys.append(o.get("key") or o.get("text") or f"option_{i}")
+            keys.append(o.get('key') or o.get('text') or f'option_{i}')
             opts.append(o)
         return keys, opts
-    crit = q.get("criteria") or {}
+    crit = q.get('criteria') or {}
     keys = list(crit.keys())
-    return keys, [{"text": k if crit[k] in (None, "") else f"{k}: {crit[k]}"} for k in keys]
+    return keys, [{'text': k if crit[k] in (None, '') else f'{k}: {crit[k]}'} for k in keys]
 
 
 class OmniJevPreprocessor(ScoringPreprocessor):
-    STATE_KEYS = ("state", "context", "input")
-    QUESTIONS_KEYS = ("questions", "fields")
-    KIND_KEYS = ("type", "kind", "question_type")
-    INSTRUCTION_KEYS = ("instructions", "instruction", "question", "prompt", "text")
-    LEVELS_KEYS = ("levels",)
-    CRITERIA_KEYS = ("criteria",)
-    OPTIONS_KEYS = ("options",)
-    REGION_KEYS = ("region",)
-    GOLD_KEYS = ("answer", "gold", "label", "target", "value")
-    ANSWERS_KEYS = ("answers", "labels", "golds", "targets")
-    IMAGES_KEYS = ("images", "image")
-    VIDEOS_KEYS = ("videos", "video")
+    STATE_KEYS = ('state', 'context', 'input')
+    QUESTIONS_KEYS = ('questions', 'fields')
+    KIND_KEYS = ('type', 'kind', 'question_type')
+    INSTRUCTION_KEYS = ('instructions', 'instruction', 'question', 'prompt', 'text')
+    LEVELS_KEYS = ('levels', )
+    CRITERIA_KEYS = ('criteria', )
+    OPTIONS_KEYS = ('options', )
+    REGION_KEYS = ('region', )
+    GOLD_KEYS = ('answer', 'gold', 'label', 'target', 'value')
+    ANSWERS_KEYS = ('answers', 'labels', 'golds', 'targets')
+    IMAGES_KEYS = ('images', 'image')
+    VIDEOS_KEYS = ('videos', 'video')
 
-    MODEL_NAME = "OmniJev"
+    MODEL_NAME = 'OmniJev'
 
     fan_out = True
 
@@ -772,17 +759,16 @@ class OmniJevPreprocessor(ScoringPreprocessor):
         for qid, q in self._question_items(questions_raw):
             if not isinstance(q, dict):
                 raise ValueError(
-                    f"{self.MODEL_NAME} question {qid!r} must be a dict of type/instructions/...; got {q!r}"
-                )
+                    f'{self.MODEL_NAME} question {qid!r} must be a dict of type/instructions/...; got {q!r}')
             kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default=None))
             instruction = self._first(q, self.INSTRUCTION_KEYS, default=None)
             instruction = str(qid) if instruction is None else instruction
-            src: Dict[str, Any] = {"kind": kind}
+            src: Dict[str, Any] = {'kind': kind}
             for keys, dst in (
-                (self.LEVELS_KEYS, "levels"),
-                (self.CRITERIA_KEYS, "criteria"),
-                (self.OPTIONS_KEYS, "options"),
-                (self.REGION_KEYS, "region"),
+                (self.LEVELS_KEYS, 'levels'),
+                (self.CRITERIA_KEYS, 'criteria'),
+                (self.OPTIONS_KEYS, 'options'),
+                (self.REGION_KEYS, 'region'),
             ):
                 value = self._first(q, keys, default=None)
                 if value is not None:
@@ -793,48 +779,51 @@ class OmniJevPreprocessor(ScoringPreprocessor):
             column_keys = omnijev_column_keys(kind, keys)
             gold = self._resolve_gold(q, answers, qid, kind, column_keys)
             item: Dict[str, Any] = {
-                "kind": kind,
-                "question": instruction,
-                "options": [_omnijev_render_option(o) for o in opts],
-                "column_keys": column_keys,
+                'kind': kind,
+                'question': instruction,
+                'options': [_omnijev_render_option(o) for o in opts],
+                'column_keys': column_keys,
             }
             if gold is not None:
-                item["gold"] = gold
+                item['gold'] = gold
             questions.append(item)
         return state, questions
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         q = questions[0]
-        column_keys = q["column_keys"]
+        column_keys = q['column_keys']
         out: Dict[str, Any] = {
-            "messages": [{"role": "user", "content": self._content_text(state, q["question"])}],
-            "questions": [q["question"]],
-            "kinds": [q["kind"]],
-            "options": [q["options"]],
-            "omnijev_column_keys": [column_keys],
+            'messages': [{
+                'role': 'user',
+                'content': self._content_text(state, q['question'])
+            }],
+            'questions': [q['question']],
+            'kinds': [q['kind']],
+            'options': [q['options']],
+            'omnijev_column_keys': [column_keys],
         }
         images, video = self._resolve_media(row, state)
         if images is not None:
-            out["images"] = images
+            out['images'] = images
         if video is not None:
             # The `video` DESCRIPTOR dict, NOT a swift video file
-            out["omnijev_video"] = video
-        if q.get("gold") is not None:
-            out["target_probs"] = [self.to_target_dist(q["gold"], len(column_keys))]
+            out['omnijev_video'] = video
+        if q.get('gold') is not None:
+            out['target_probs'] = [self.to_target_dist(q['gold'], len(column_keys))]
         return out
 
     @staticmethod
     def _content_text(state: Any, instruction: str) -> str:
         if isinstance(state, str) and state.strip():
-            return f"{state}\n{instruction}"
+            return f'{state}\n{instruction}'
         if isinstance(state, dict):
             parts = []
             for v in state.values():
                 if isinstance(v, str) and v.strip():
                     parts.append(v.strip())
             if parts:
-                state_str = "\n".join(parts)
-                return f"{state_str}\n{instruction}"
+                state_str = '\n'.join(parts)
+                return f'{state_str}\n{instruction}'
         return instruction
 
     def _resolve_media(self, row: Dict[str, Any], state: Any) -> Tuple[Optional[Any], Optional[Any]]:
@@ -850,79 +839,74 @@ class OmniJevPreprocessor(ScoringPreprocessor):
             return images, video  # the pre-composed mosaic descriptor
         if video is not None:
             raise ValueError(
-                f"{self.MODEL_NAME} does not decode a raw video file inline; pre-compose it offline "
+                f'{self.MODEL_NAME} does not decode a raw video file inline; pre-compose it offline '
                 'with `swift.model.omnijev_media.video_state(clip)` -> {"images": [mosaic], "video": {...}} '
-                f"and pass that state (got video={video!r})."
-            )
+                f'and pass that state (got video={video!r}).')
         return images, None
 
     def _resolve_gold(  # noqa: C901
-        self, question: Dict[str, Any], answers: Any, qid: Any, kind: str, column_keys: List[str]
-    ) -> Optional[Any]:
+            self, question: Dict[str, Any], answers: Any, qid: Any, kind: str, column_keys: List[str]) -> Optional[Any]:
         gold = self._lookup_gold(question, answers, qid)
         if gold is None:
             return None
         if isinstance(gold, (list, tuple)):
             return [float(x) for x in gold]
-        if kind == "noul":
+        if kind == 'noul':
             if isinstance(gold, bool):
                 return 0 if gold else 1
             text = str(gold).strip().lower()
-            if text in ("yes", "true", "y", "1"):
+            if text in ('yes', 'true', 'y', '1'):
                 return 0
-            if text in ("no", "false", "n", "0"):
+            if text in ('no', 'false', 'n', '0'):
                 return 1
-            raise ValueError(f"{self.MODEL_NAME} noul gold {gold!r} for question {qid!r} is not a yes/no value.")
+            raise ValueError(f'{self.MODEL_NAME} noul gold {gold!r} for question {qid!r} is not a yes/no value.')
         text = str(gold).strip()
-        if text.lower() in ("abstain", "none", "none of the above") and kind == "choice":
+        if text.lower() in ('abstain', 'none', 'none of the above') and kind == 'choice':
             return len(column_keys) - 1
         for index, key in enumerate(column_keys):
             if text == key or text.lower() == key.lower():
                 return index
-        if text.lstrip("-").isdigit():
+        if text.lstrip('-').isdigit():
             idx = int(text)
             if 0 <= idx < len(column_keys):
                 return idx
-        raise ValueError(f"{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no column key {column_keys}.")
+        raise ValueError(f'{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no column key {column_keys}.')
 
 
 class KevPreprocessor(ScoringPreprocessor):
-    STATE_KEYS = ("state", "context", "passage", "text", "input")
-    QUESTIONS_KEYS = ("questions",)
-    KIND_KEYS = ("kind", "type", "question_type")
-    INSTR_KEYS = ("instr", "instruction", "instructions", "question", "prompt", "query")
-    OPTIONS_KEYS = ("options", "opts", "choices")
-    GOLD_KEYS = ("label", "gold", "answer", "target", "value")
-    ANSWERS_KEYS = ("answers", "labels", "golds", "targets")
+    STATE_KEYS = ('state', 'context', 'passage', 'text', 'input')
+    QUESTIONS_KEYS = ('questions', )
+    KIND_KEYS = ('kind', 'type', 'question_type')
+    INSTR_KEYS = ('instr', 'instruction', 'instructions', 'question', 'prompt', 'query')
+    OPTIONS_KEYS = ('options', 'opts', 'choices')
+    GOLD_KEYS = ('label', 'gold', 'answer', 'target', 'value')
+    ANSWERS_KEYS = ('answers', 'labels', 'golds', 'targets')
 
-    _NOUL_TEXTS = {"true", "false", "yes", "no", "y", "n"}
-    MODEL_NAME = "Kev"
+    _NOUL_TEXTS = {'true', 'false', 'yes', 'no', 'y', 'n'}
+    MODEL_NAME = 'Kev'
 
     fan_out = True
 
     # Kev renders a noul question's options as 'no' then 'yes' (the texts its released checkpoints
     # were trained with); the base 'false'/'true' set stays for the other families.
-    NOUL_OPTIONS = ["no", "yes"]
+    NOUL_OPTIONS = ['no', 'yes']
 
-    _NOUL_GOLD_ALIASES = {"y": 1, "true": 1, "n": 0, "false": 0}
+    _NOUL_GOLD_ALIASES = {'y': 1, 'true': 1, 'n': 0, 'false': 0}
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default="")
+        state = self._first(row, self.STATE_KEYS, default='')
         answers = self._first(row, self.ANSWERS_KEYS, default=None)
         items = self._question_items(self._first(row, self.QUESTIONS_KEYS, default=None))
         if not items:
-            if (
-                self._first(row, self.KIND_KEYS, default=None) is None
-                and self._first(row, self.INSTR_KEYS, default=None) is None
-            ):
+            if (self._first(row, self.KIND_KEYS, default=None) is None
+                    and self._first(row, self.INSTR_KEYS, default=None) is None):
                 return state, []
             items = [(None, row)]
         questions: List[Dict[str, Any]] = []
         for qid, q in items:
             if not isinstance(q, dict):
                 raise ValueError(
-                    f"{self.MODEL_NAME} question {qid!r} must be an object with kind/instructions/options, got {q!r}."
-                )
+                    f'{self.MODEL_NAME} question {qid!r} must be an object with kind/instructions/options, got {q!r}.')
             options = self._first(q, self.OPTIONS_KEYS, default=None)
             kind = self._first(q, self.KIND_KEYS, default=None)
             if kind is None:
@@ -934,15 +918,13 @@ class KevPreprocessor(ScoringPreprocessor):
                 if qid is None:
                     # Single-question fallback form: `qid` is None, so str(qid) would silently
                     # produce the literal 'None' as the question text.
-                    raise ValueError(
-                        f"{self.MODEL_NAME} single-question row must provide its question text "
-                        f"via one of {self.INSTR_KEYS}; got row {q!r}."
-                    )
+                    raise ValueError(f'{self.MODEL_NAME} single-question row must provide its question text '
+                                     f'via one of {self.INSTR_KEYS}; got row {q!r}.')
                 instr = str(qid)
-            item: Dict[str, Any] = {"kind": kind, "question": instr, "options": options}
+            item: Dict[str, Any] = {'kind': kind, 'question': instr, 'options': options}
             gold = self._question_gold(q, answers, qid, kind, options)
             if gold is not None:
-                item["gold"] = gold
+                item['gold'] = gold
             questions.append(item)
         return state, questions
 
@@ -960,10 +942,10 @@ class KevPreprocessor(ScoringPreprocessor):
     @classmethod
     def _infer_kind(cls, options: Optional[List[str]]) -> str:
         if options and len(options) == 2 and {str(o).strip().lower() for o in options} <= cls._NOUL_TEXTS:
-            return "noul"
-        if options and all(str(o).strip().lstrip("-").isdigit() for o in options):
-            return "score"
-        return "choice"
+            return 'noul'
+        if options and all(str(o).strip().lstrip('-').isdigit() for o in options):
+            return 'score'
+        return 'choice'
 
     def _resolve_gold(self, gold: Any, qid: Any, kind: str, options: List[str]) -> Optional[Any]:
         if gold is None:
@@ -971,24 +953,23 @@ class KevPreprocessor(ScoringPreprocessor):
         if isinstance(gold, (list, tuple)):
             return [float(x) for x in gold]
         if isinstance(gold, bool):
-            if kind != "noul":
+            if kind != 'noul':
                 raise ValueError(
-                    f"{self.MODEL_NAME} boolean gold {gold!r} for non-noul question {qid!r} (kind={kind})."
-                )
+                    f'{self.MODEL_NAME} boolean gold {gold!r} for non-noul question {qid!r} (kind={kind}).')
             return 1 if gold else 0
         if isinstance(gold, int):
             return gold
         text = str(gold).strip()
-        if kind == "noul" and options == self.NOUL_OPTIONS:
+        if kind == 'noul' and options == self.NOUL_OPTIONS:
             alias = self._NOUL_GOLD_ALIASES.get(text.lower())
             if alias is not None:
                 return alias
         for index, option in enumerate(options):
             if text == option or text.lower() == option.lower():
                 return index
-        if text.lstrip("-").isdigit():
+        if text.lstrip('-').isdigit():
             return int(text)
-        raise ValueError(f"{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option {options}.")
+        raise ValueError(f'{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option {options}.')
 
 
 class GenericDecisionPreprocessor(JevPreprocessor):
@@ -998,13 +979,13 @@ class GenericDecisionPreprocessor(JevPreprocessor):
 
 
 class LayaPreprocessor(KevPreprocessor):
-    QUESTIONS_KEYS = ("qs",) + KevPreprocessor.QUESTIONS_KEYS + ("fields",)
-    KIND_KEYS = ("t",) + KevPreprocessor.KIND_KEYS
-    INSTR_KEYS = ("ins",) + KevPreprocessor.INSTR_KEYS
-    CRITERIA_KEYS = ("crit", "criteria", "levels")
-    GOLD_KEYS = ("y", "gold", "label", "answer", "target", "value")
-    SOFT_KEYS = ("soft", "target_probs", "probs", "dist")
-    MODEL_NAME = "Laya"
+    QUESTIONS_KEYS = ('qs', ) + KevPreprocessor.QUESTIONS_KEYS + ('fields', )
+    KIND_KEYS = ('t', ) + KevPreprocessor.KIND_KEYS
+    INSTR_KEYS = ('ins', ) + KevPreprocessor.INSTR_KEYS
+    CRITERIA_KEYS = ('crit', 'criteria', 'levels')
+    GOLD_KEYS = ('y', 'gold', 'label', 'answer', 'target', 'value')
+    SOFT_KEYS = ('soft', 'target_probs', 'probs', 'dist')
+    MODEL_NAME = 'Laya'
 
     def _finalize_options(self, q: Dict[str, Any], kind: str, options: Optional[List[str]]) -> List[str]:
         return self._laya_options(kind, self._first(q, self.CRITERIA_KEYS, default=None), options)
@@ -1018,79 +999,75 @@ class LayaPreprocessor(KevPreprocessor):
     def _laya_options(self, kind: str, criteria: Any, options: Optional[List[str]]) -> List[str]:
         if options:
             return [str(o) for o in options]
-        if kind == "noul":
+        if kind == 'noul':
             crit = criteria if isinstance(criteria, dict) else {}
             return [
-                "false: " + str(crit.get("false") or "no, the statement does not hold"),
-                "true: " + str(crit.get("true") or "yes, the statement holds"),
+                'false: ' + str(crit.get('false') or 'no, the statement does not hold'),
+                'true: ' + str(crit.get('true') or 'yes, the statement holds'),
             ]
-        if kind == "choice":
+        if kind == 'choice':
             crit = criteria or {}
             if not isinstance(crit, dict):
                 raise ValueError(f"Laya choice 'crit' must be a dict {{option_id: criteria}}; got {crit!r}")
-            return [str(k) if not v else f"{k}: {v}" for k, v in crit.items()]
+            return [str(k) if not v else f'{k}: {v}' for k, v in crit.items()]
         crit = criteria if criteria is not None else list(range(6))
         if not isinstance(crit, (list, tuple)):
             raise ValueError(f"Laya score 'crit' must be a list of level descriptions; got {crit!r}")
-        return [f"level {i}: {c}" for i, c in enumerate(crit)]
+        return [f'level {i}: {c}' for i, c in enumerate(crit)]
 
     @classmethod
     def _infer_kind(cls, options: Optional[List[str]]) -> str:
         if options and len(options) == 2 and {str(o).strip().lower() for o in options} <= cls._NOUL_TEXTS:
-            return "noul"
-        return "choice"
+            return 'noul'
+        return 'choice'
 
 
 class StartLuxPreprocessor(ScoringPreprocessor):
-    STATE_KEYS = ("state", "context", "input")
-    QUESTIONS_KEYS = ("questions", "fields")
-    KIND_KEYS = ("type", "kind", "question_type")
-    INSTRUCTION_KEYS = ("instructions", "instruction", "question", "prompt", "text")
-    CRITERIA_KEYS = ("criteria", "options", "choices", "levels")
-    GOLD_KEYS = ("answer", "gold", "label", "target", "value")
-    ANSWERS_KEYS = ("answers", "labels", "golds", "targets")
-    IMAGES_KEYS = ("images", "image")
-    MODEL_NAME = "StartLux"
+    STATE_KEYS = ('state', 'context', 'input')
+    QUESTIONS_KEYS = ('questions', 'fields')
+    KIND_KEYS = ('type', 'kind', 'question_type')
+    INSTRUCTION_KEYS = ('instructions', 'instruction', 'question', 'prompt', 'text')
+    CRITERIA_KEYS = ('criteria', 'options', 'choices', 'levels')
+    GOLD_KEYS = ('answer', 'gold', 'label', 'target', 'value')
+    ANSWERS_KEYS = ('answers', 'labels', 'golds', 'targets')
+    IMAGES_KEYS = ('images', 'image')
+    MODEL_NAME = 'StartLux'
     _MAX_OPTIONS = 26
     _MAX_LEVELS = 10
     _ANNOTATE_MIN = 8
-    _NOUL_INSTRUCTIONS = "Which answer fits the evidence?"
-    _NONE_OPTION = "None of the above"
+    _NOUL_INSTRUCTIONS = 'Which answer fits the evidence?'
+    _NONE_OPTION = 'None of the above'
 
     fan_out = True
 
     def parse_record(self, row: Dict[str, Any]) -> Tuple[Any, List[Dict[str, Any]]]:
-        state = self._first(row, self.STATE_KEYS, default="")
+        state = self._first(row, self.STATE_KEYS, default='')
         answers = self._first(row, self.ANSWERS_KEYS, default=None)
         questions: List[Dict[str, Any]] = []
         for qid, q in self._question_items(self._first(row, self.QUESTIONS_KEYS, default=None)):
             if not isinstance(q, dict):
-                raise ValueError(
-                    f"{self.MODEL_NAME} question {qid!r} must be an object with "
-                    "type/instructions/criteria, got {q!r}."
-                )
+                raise ValueError(f'{self.MODEL_NAME} question {qid!r} must be an object with '
+                                 'type/instructions/criteria, got {q!r}.')
             kind = self._normalize_kind(self._first(q, self.KIND_KEYS, default=None))
             instructions = self._startlux_value_text(self._first(q, self.INSTRUCTION_KEYS, default=None))
             criteria_raw = self._first(q, self.CRITERIA_KEYS, default=None)
             ids, criteria, none_option = self._startlux_options(kind, criteria_raw, q)
             if not instructions:
-                if kind == "noul":
+                if kind == 'noul':
                     instructions = self._NOUL_INSTRUCTIONS
                 else:
-                    raise ValueError(
-                        f"{self.MODEL_NAME} question {qid!r} needs instructions (choice and score "
-                        "questions require them)."
-                    )
+                    raise ValueError(f'{self.MODEL_NAME} question {qid!r} needs instructions (choice and score '
+                                     'questions require them).')
             item: Dict[str, Any] = {
-                "kind": kind,
-                "question": instructions,
-                "options": list(zip(ids, [criteria[i] for i in ids])),
+                'kind': kind,
+                'question': instructions,
+                'options': list(zip(ids, [criteria[i] for i in ids])),
             }
             if none_option:
-                item["none_option"] = True
+                item['none_option'] = True
             gold = self._resolve_gold(q, answers, qid, kind, ids)
             if gold is not None:
-                item["gold"] = gold
+                item['gold'] = gold
             questions.append(item)
         return state, questions
 
@@ -1106,14 +1083,13 @@ class StartLuxPreprocessor(ScoringPreprocessor):
     def _startlux_annotate_indices(cls, x: Any) -> Any:
         if isinstance(x, list):
             if len(x) >= cls._ANNOTATE_MIN:
-                return [
-                    (
-                        {"_index": i, **cls._startlux_annotate_indices(v)}
-                        if isinstance(v, dict)
-                        else {"_index": i, "value": cls._startlux_annotate_indices(v)}
-                    )
-                    for i, v in enumerate(x)
-                ]
+                return [({
+                    '_index': i,
+                    **cls._startlux_annotate_indices(v)
+                } if isinstance(v, dict) else {
+                    '_index': i,
+                    'value': cls._startlux_annotate_indices(v)
+                }) for i, v in enumerate(x)]
             return [cls._startlux_annotate_indices(v) for v in x]
         if isinstance(x, dict):
             return {k: cls._startlux_annotate_indices(v) for k, v in x.items()}
@@ -1124,19 +1100,18 @@ class StartLuxPreprocessor(ScoringPreprocessor):
         if isinstance(state, str):
             return state
         if state is None or state == {} or state == []:
-            return ""
+            return ''
         return json.dumps(cls._startlux_annotate_indices(state), ensure_ascii=False)
 
     def _startlux_options(  # noqa: C901
-        self, kind: str, criteria_raw: Any, q: Dict[str, Any]
-    ) -> Tuple[List[str], Dict[str, Any], bool]:
-        none_option = bool(q.get("allow_none")) and kind == "choice"
-        if kind == "noul":
+            self, kind: str, criteria_raw: Any, q: Dict[str, Any]) -> Tuple[List[str], Dict[str, Any], bool]:
+        none_option = bool(q.get('allow_none')) and kind == 'choice'
+        if kind == 'noul':
             crit = criteria_raw if isinstance(criteria_raw, dict) else {}
-            ids = ["true", "false"]
+            ids = ['true', 'false']
             criteria = {i: self._startlux_value_text(crit.get(i)) for i in ids}
             return ids, criteria, False
-        if kind == "score":
+        if kind == 'score':
             if isinstance(criteria_raw, dict):
                 try:
                     keys = sorted(criteria_raw, key=lambda k: float(k))
@@ -1146,95 +1121,88 @@ class StartLuxPreprocessor(ScoringPreprocessor):
             elif isinstance(criteria_raw, (list, tuple)):
                 levels = list(criteria_raw)
             else:
-                raise ValueError(f"{self.MODEL_NAME} score question needs criteria: a list of levels, lowest first.")
+                raise ValueError(f'{self.MODEL_NAME} score question needs criteria: a list of levels, lowest first.')
             if not 2 <= len(levels) <= self._MAX_LEVELS:
                 raise ValueError(
-                    f"{self.MODEL_NAME} score question needs 2 to {self._MAX_LEVELS} levels, got {len(levels)}."
-                )
+                    f'{self.MODEL_NAME} score question needs 2 to {self._MAX_LEVELS} levels, got {len(levels)}.')
             ids = [str(i) for i in range(len(levels))]
             return ids, {i: self._startlux_value_text(c) for i, c in zip(ids, levels)}, False
         if isinstance(criteria_raw, (list, tuple)):
             criteria_raw = {self._option_key(o, i): self._option_text(o) for i, o in enumerate(criteria_raw)}
         if not isinstance(criteria_raw, dict):
-            raise ValueError(
-                f"{self.MODEL_NAME} choice question needs criteria: {{option: description or null}} "
-                "or a list of options."
-            )
+            raise ValueError(f'{self.MODEL_NAME} choice question needs criteria: {{option: description or null}} '
+                             'or a list of options.')
         ids = [str(k) for k in criteria_raw.keys()]
         criteria = {i: self._startlux_value_text(criteria_raw[i]) for i in ids}
         if none_option:
             if any(_startlux_norm(i) == _startlux_norm(self._NONE_OPTION) for i in ids):
-                raise ValueError(
-                    f'{self.MODEL_NAME} allow_none adds the option "{self._NONE_OPTION}" itself: '
-                    "remove the option of that name or leave allow_none out."
-                )
+                raise ValueError(f'{self.MODEL_NAME} allow_none adds the option "{self._NONE_OPTION}" itself: '
+                                 'remove the option of that name or leave allow_none out.')
             ids.append(self._NONE_OPTION)
             criteria[self._NONE_OPTION] = None
         if not 2 <= len(ids) <= self._MAX_OPTIONS:
-            raise ValueError(
-                f"{self.MODEL_NAME} choice question needs 2 to {self._MAX_OPTIONS} options in one "
-                f"pass, got {len(ids)}; lists over {self._MAX_OPTIONS - 1} go through the official "
-                "server's knockout rounds, which swift does not implement."
-            )
+            raise ValueError(f'{self.MODEL_NAME} choice question needs 2 to {self._MAX_OPTIONS} options in one '
+                             f'pass, got {len(ids)}; lists over {self._MAX_OPTIONS - 1} go through the official '
+                             "server's knockout rounds, which swift does not implement.")
         if len(set(ids)) != len(ids):
-            raise ValueError(f"{self.MODEL_NAME} duplicate option id in {ids}.")
+            raise ValueError(f'{self.MODEL_NAME} duplicate option id in {ids}.')
         for i in ids:
-            if not i.strip() or "\n" in i or "\r" in i or len(i) > 200:
-                raise ValueError(
-                    f"{self.MODEL_NAME} bad option id {i!r}: ids must be non-empty single-line strings "
-                    "of at most 200 characters."
-                )
+            if not i.strip() or '\n' in i or '\r' in i or len(i) > 200:
+                raise ValueError(f'{self.MODEL_NAME} bad option id {i!r}: ids must be non-empty single-line strings '
+                                 'of at most 200 characters.')
         return ids, criteria, none_option
 
     def _build_row(self, row: Dict[str, Any], state: Any, questions: List[Dict[str, Any]]) -> Dict[str, Any]:
         q = questions[0]
-        ids = [i for i, _ in q["options"]]
-        criteria = dict(q["options"])
+        ids = [i for i, _ in q['options']]
+        criteria = dict(q['options'])
         state_text = self._startlux_state_text(state)
         out: Dict[str, Any] = {
-            "messages": [{"role": "user", "content": state_text}],
-            "questions": [q["question"]],
-            "kinds": [q["kind"]],
-            "options": [ids],
-            "criterias": [[criteria[i] for i in ids]],
-            "none_options": [bool(q.get("none_option")) and ids[-1:] == [self._NONE_OPTION]],
-            "state": state_text,
+            'messages': [{
+                'role': 'user',
+                'content': state_text
+            }],
+            'questions': [q['question']],
+            'kinds': [q['kind']],
+            'options': [ids],
+            'criterias': [[criteria[i] for i in ids]],
+            'none_options': [bool(q.get('none_option')) and ids[-1:] == [self._NONE_OPTION]],
+            'state': state_text,
         }
         images = self._first(row, self.IMAGES_KEYS, default=None)
         if images is not None:
-            out["images"] = images if isinstance(images, (list, tuple)) else [images]
-        if q.get("gold") is not None:
-            out["target_probs"] = [self.to_target_dist(q["gold"], len(ids))]
+            out['images'] = images if isinstance(images, (list, tuple)) else [images]
+        if q.get('gold') is not None:
+            out['target_probs'] = [self.to_target_dist(q['gold'], len(ids))]
         return out
 
     def _resolve_gold(  # noqa: C901
-        self, question: Dict[str, Any], answers: Any, qid: Any, kind: str, option_ids: List[str]
-    ) -> Optional[Any]:
+            self, question: Dict[str, Any], answers: Any, qid: Any, kind: str, option_ids: List[str]) -> Optional[Any]:
         gold = self._lookup_gold(question, answers, qid)
         if gold is None:
             return None
         if isinstance(gold, (list, tuple)):
             return [float(x) for x in gold]
         if isinstance(gold, bool):
-            if kind != "noul":
-                raise ValueError(f"{self.MODEL_NAME} boolean gold {gold!r} for non-noul question {qid!r}.")
+            if kind != 'noul':
+                raise ValueError(f'{self.MODEL_NAME} boolean gold {gold!r} for non-noul question {qid!r}.')
             return 0 if gold else 1
         if isinstance(gold, int):
             if not 0 <= gold < len(option_ids):
-                raise ValueError(f"{self.MODEL_NAME} gold index {gold} out of range for {option_ids}.")
+                raise ValueError(f'{self.MODEL_NAME} gold index {gold} out of range for {option_ids}.')
             return gold
         text = str(gold).strip()
-        if kind == "noul" and text.lower() in ("yes", "y"):
+        if kind == 'noul' and text.lower() in ('yes', 'y'):
             return 0
-        if kind == "noul" and text.lower() in ("no", "n"):
+        if kind == 'noul' and text.lower() in ('no', 'n'):
             return 1
-        if text.lower() in ("none", "none of the above") and option_ids[-1] == self._NONE_OPTION:
+        if text.lower() in ('none', 'none of the above') and option_ids[-1] == self._NONE_OPTION:
             return len(option_ids) - 1
         for index, option_id in enumerate(option_ids):
             if text == option_id or text.lower() == option_id.lower():
                 return index
-        if text.lstrip("-").isdigit():
+        if text.lstrip('-').isdigit():
             idx = int(text)
             if 0 <= idx < len(option_ids):
                 return idx
-        raise ValueError(f"{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option id {option_ids}.")
+        raise ValueError(f'{self.MODEL_NAME} gold {gold!r} for question {qid!r} matches no option id {option_ids}.')

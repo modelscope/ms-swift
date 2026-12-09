@@ -1,26 +1,23 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import json
 import os
 import sys
 from contextlib import contextmanager
 from dataclasses import MISSING, field, fields, make_dataclass
 from decimal import Decimal, InvalidOperation
+from transformers import HfArgumentParser
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Type, Union, get_args, get_origin, get_type_hints
 
-from transformers import HfArgumentParser
-
+from swift.dev.config.adapter_config import has_adapter
+from swift.dev.config.checkpoint_config import CHECKPOINT_DATA_FIELDS as _CHECKPOINT_DATA_FIELDS
+from swift.dev.config.checkpoint_config import CHECKPOINT_FORCE_LOAD_FIELDS as _CHECKPOINT_FORCE_LOAD_FIELDS
+from swift.dev.config.checkpoint_config import CHECKPOINT_LOAD_FIELDS as _CHECKPOINT_LOAD_FIELDS
+from swift.dev.config.model_config import ModelConfig
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.storage import is_remote_url
-
 from .legacy_coverage import LEGACY_ALIASES
-from swift.dev.config.adapter_config import has_adapter
-from swift.dev.config.model_config import ModelConfig
-from swift.dev.config.checkpoint_config import (
-    CHECKPOINT_DATA_FIELDS as _CHECKPOINT_DATA_FIELDS,
-    CHECKPOINT_FORCE_LOAD_FIELDS as _CHECKPOINT_FORCE_LOAD_FIELDS,
-    CHECKPOINT_LOAD_FIELDS as _CHECKPOINT_LOAD_FIELDS,
-)
 
 logger = get_logger()
 
@@ -139,10 +136,7 @@ def _coerce_mapping(value, annotation) -> dict:
     if len(args) != 2:
         return value
     key_type, value_type = args
-    return {
-        _coerce_mapping_item(key, key_type): _coerce_mapping_item(item, value_type)
-        for key, item in value.items()
-    }
+    return {_coerce_mapping_item(key, key_type): _coerce_mapping_item(item, value_type) for key, item in value.items()}
 
 
 def _restore_scalar_or_list(config, name, annotation) -> None:
@@ -225,8 +219,8 @@ def keeps_full_freeze(tuner) -> bool:
     from swift.dev.config import TunerConfig
 
     default = TunerConfig(tuner='full')
-    return any(getattr(tuner, name) != getattr(default, name)
-               for name in ('freeze_llm', 'freeze_vit', 'freeze_aligner'))
+    return any(
+        getattr(tuner, name) != getattr(default, name) for name in ('freeze_llm', 'freeze_vit', 'freeze_aligner'))
 
 
 def select_tuner(tuner):
@@ -312,7 +306,8 @@ def normalize_argv(argv: Sequence[str],
         if target not in available:
             continue
         # A legacy spelling that is itself a live field of a DIFFERENT Config than its target is that
-        # Config's own flag, not a rename (--loss_type is the GRPO objective, --loss the loss); same-owner pairs still fold.
+        # Config's own flag, not a rename (--loss_type is the GRPO objective, --loss the loss);
+        # same-owner pairs still fold.
         source_owner = owner_of.get(alias)
         if source_owner is not None and owner_of.get(target) is not source_owner:
             continue
@@ -351,9 +346,8 @@ def normalize_argv(argv: Sequence[str],
             comparable = True if not has_value else _comparable_value(value)
             previous = seen.get(target)
             if previous is not None and previous[1] != comparable:
-                raise ValueError(
-                    f'Conflicting values for --{target}: --{previous[0]}={previous[1]!r} and '
-                    f'--{option}={comparable!r}. Use one spelling or pass the same value.')
+                raise ValueError(f'Conflicting values for --{target}: --{previous[0]}={previous[1]!r} and '
+                                 f'--{option}={comparable!r}. Use one spelling or pass the same value.')
             seen[target] = (option, comparable)
 
         result.append(f'--{target}')
@@ -363,8 +357,9 @@ def normalize_argv(argv: Sequence[str],
     return result
 
 
-def _merged_parse_class(config_classes: Sequence[Type],
-                        field_owners: Optional[Dict[str, Type]] = None) -> Tuple[Type, Dict[str, Type], Dict[str, Type]]:
+def _merged_parse_class(
+        config_classes: Sequence[Type],
+        field_owners: Optional[Dict[str, Type]] = None) -> Tuple[Type, Dict[str, Type], Dict[str, Type]]:
     """Merge Configs into one argparse dataclass; a duplicate field must be pinned via ``field_owners``,
     else the value's destination depends on the Config listing order. Returns the class plus the
     first-declarer and effective-owner maps that ``parse_configs`` feeds to its consumers.
@@ -393,11 +388,10 @@ def _merged_parse_class(config_classes: Sequence[Type],
                         f'duplicate flag spelling must resolve to exactly one Config: pin it in this '
                         f"command's field_owners, or rename the field so it is unique across Configs.")
                 if preferred not in present:
-                    raise ValueError(
-                        f'CLI field {name!r} is declared by more than one Config '
-                        f'({", ".join(cls.__name__ for cls in declared_by[name])}) and pinned to owner '
-                        f'{preferred.__name__}, which is not among this command\'s Configs. Fix the stale '
-                        f'field_owners pin (or add {preferred.__name__} to the parsed Configs).')
+                    raise ValueError(f'CLI field {name!r} is declared by more than one Config '
+                                     f'({", ".join(cls.__name__ for cls in declared_by[name])}) and pinned to owner '
+                                     f'{preferred.__name__}, which is not among this command\'s Configs. Fix the stale '
+                                     f'field_owners pin (or add {preferred.__name__} to the parsed Configs).')
                 if preferred is config_class:
                     specs[seen[name]] = None
                 else:
@@ -453,9 +447,10 @@ def _resolve_checkpoint_args_source(configs: Dict[str, Any]) -> Optional[str]:
     dataset = configs.get('dataset_config')
     # eval_url / mode='remote' / backend 'openai': --model NAMES a server-side served model id,
     # which must not be probed as a local checkpoint / snapshot source.
-    remote_only = bool(getattr(configs.get('eval_config'), 'eval_url', None)
-                       or getattr(configs.get('distributed_config'), 'mode', None) == 'remote'
-                       or getattr(configs.get('infer_config'), 'sampler', None) == 'openai')
+    remote_only = bool(
+        getattr(configs.get('eval_config'), 'eval_url', None)
+        or getattr(configs.get('distributed_config'), 'mode', None) == 'remote'
+        or getattr(configs.get('infer_config'), 'sampler', None) == 'openai')
     for owner, key, source, downloadable, revision in candidates:
         resolved = source
         if is_remote_url(resolved):
@@ -519,6 +514,7 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
 
     load_fields = {name: list(names) for name, names in _CHECKPOINT_LOAD_FIELDS.items()}
     from packaging import version
+
     # model_type was reshaped after v4, so only trust an args.json written by 4.0.0.dev or newer.
     swift_version = old_args.get('swift_version')
     if swift_version is None:
@@ -586,11 +582,10 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
 
         model_family = match_model_type(model_config.model)
         if model_family is not None and model_family != model_config.model_type:
-            logger.warning(
-                f'--model {model_config.model!r} resolves to family {model_family!r}, but the '
-                f'restored checkpoint declares model_type {model_config.model_type!r}: this mixed '
-                'identity loads the weights with the checkpoint family\'s loader. Pass '
-                '--model_type explicitly if this is intended.')
+            logger.warning(f'--model {model_config.model!r} resolves to family {model_family!r}, but the '
+                           f'restored checkpoint declares model_type {model_config.model_type!r}: this mixed '
+                           'identity loads the weights with the checkpoint family\'s loader. Pass '
+                           '--model_type explicitly if this is intended.')
     if checkpoint_config.load_data_args:
         dataset = mapped.get('dataset_config')
         if dataset is not None:
@@ -630,8 +625,10 @@ def parse_configs(
             if owner is config_class and config_field.name in values:
                 kwargs[config_field.name] = values[config_field.name]
         config = config_class(**kwargs)
-        config._explicit_fields = {config_field.name for config_field in fields(config_class)
-                                   if config_field.name in explicit_fields}
+        config._explicit_fields = {
+            config_field.name
+            for config_field in fields(config_class) if config_field.name in explicit_fields
+        }
         configs.append(config)
     # The checkpoint restore runs even with unrecognized args left over: they are about to be
     # refused (strict) or tolerated (--allow_unknown_args); neither changes what args.json fills in.

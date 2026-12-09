@@ -8,15 +8,15 @@ from .base import ModelArch, ModelLoader, register_model
 class DeepseekLoader(ModelLoader):
     """DeepSeek-MoE v1: remote-code ``DeepseekForCausalLM`` loaded with trust_remote_code."""
 
-    model_type = "deepseek"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'deepseek'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
-    architectures = ["DeepseekForCausalLM"]
-    template = "deepseek"
+    architectures = ['DeepseekForCausalLM']
+    template = 'deepseek'
     is_moe = True
     models = [
-        ("deepseek-ai/deepseek-moe-16b-chat", "deepseek-ai/deepseek-moe-16b-chat"),
-        ("deepseek-ai/deepseek-moe-16b-base", "deepseek-ai/deepseek-moe-16b-base"),
+        ('deepseek-ai/deepseek-moe-16b-chat', 'deepseek-ai/deepseek-moe-16b-chat'),
+        ('deepseek-ai/deepseek-moe-16b-base', 'deepseek-ai/deepseek-moe-16b-base'),
     ]
 
 
@@ -25,40 +25,40 @@ class DeepseekLLMLoader(ModelLoader):
     """DeepSeek-LLM: dense ``LlamaForCausalLM`` checkpoints speaking the ``deepseek`` template;
     ``architectures`` is empty so reverse-lookup stays with the ``llama`` family."""
 
-    model_type = "deepseek_llm"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'deepseek_llm'
+    model_cls = 'transformers:AutoModelForCausalLM'
     architectures = []
-    template = "deepseek"
+    template = 'deepseek'
     models = [
-        "deepseek-ai/deepseek-llm-7b-base",
-        "deepseek-ai/deepseek-llm-7b-chat",
-        "deepseek-ai/deepseek-llm-67b-base",
-        "deepseek-ai/deepseek-llm-67b-chat",
+        'deepseek-ai/deepseek-llm-7b-base',
+        'deepseek-ai/deepseek-llm-7b-chat',
+        'deepseek-ai/deepseek-llm-67b-base',
+        'deepseek-ai/deepseek-llm-67b-chat',
     ]
 
 
 @register_model
 class DeepseekMathLoader(DeepseekLLMLoader):
-    model_type = "deepseek_math"
-    tags = ["math"]
+    model_type = 'deepseek_math'
+    tags = ['math']
     models = [
-        "deepseek-ai/deepseek-math-7b-base",
-        "deepseek-ai/deepseek-math-7b-instruct",
-        "deepseek-ai/deepseek-math-7b-rl",
+        'deepseek-ai/deepseek-math-7b-base',
+        'deepseek-ai/deepseek-math-7b-instruct',
+        'deepseek-ai/deepseek-math-7b-rl',
     ]
 
 
 @register_model
 class DeepseekCoderLoader(DeepseekLLMLoader):
-    model_type = "deepseek_coder"
-    tags = ["coding"]
+    model_type = 'deepseek_coder'
+    tags = ['coding']
     models = [
-        "deepseek-ai/deepseek-coder-1.3b-base",
-        "deepseek-ai/deepseek-coder-1.3b-instruct",
-        "deepseek-ai/deepseek-coder-6.7b-base",
-        "deepseek-ai/deepseek-coder-6.7b-instruct",
-        "deepseek-ai/deepseek-coder-33b-base",
-        "deepseek-ai/deepseek-coder-33b-instruct",
+        'deepseek-ai/deepseek-coder-1.3b-base',
+        'deepseek-ai/deepseek-coder-1.3b-instruct',
+        'deepseek-ai/deepseek-coder-6.7b-base',
+        'deepseek-ai/deepseek-coder-6.7b-instruct',
+        'deepseek-ai/deepseek-coder-33b-base',
+        'deepseek-ai/deepseek-coder-33b-instruct',
     ]
 
 
@@ -66,32 +66,32 @@ class DeepseekCoderLoader(DeepseekLLMLoader):
 class DeepseekV2Loader(ModelLoader):
     """DeepSeek-V2 / Coder-V2 (MoE); reverse-lookup owner for ``DeepseekV2ForCausalLM``."""
 
-    model_type = "deepseek_v2"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["DeepseekV2ForCausalLM"]
-    template = "deepseek"
-    requires = ["transformers>=4.39.3"]
+    model_type = 'deepseek_v2'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['DeepseekV2ForCausalLM']
+    template = 'deepseek'
+    requires = ['transformers>=4.39.3']
     is_moe = True
     models = [
-        ("deepseek-ai/DeepSeek-Coder-V2-Instruct", "deepseek-ai/DeepSeek-Coder-V2-Instruct"),
-        ("deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct", "deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct"),
-        ("deepseek-ai/DeepSeek-Coder-V2-Base", "deepseek-ai/DeepSeek-Coder-V2-Base"),
-        ("deepseek-ai/DeepSeek-Coder-V2-Lite-Base", "deepseek-ai/DeepSeek-Coder-V2-Lite-Base"),
-        ("deepseek-ai/DeepSeek-V2-Lite", "deepseek-ai/DeepSeek-V2-Lite"),
-        ("deepseek-ai/DeepSeek-V2-Lite-Chat", "deepseek-ai/DeepSeek-V2-Lite-Chat"),
-        ("deepseek-ai/DeepSeek-V2", "deepseek-ai/DeepSeek-V2"),
-        ("deepseek-ai/DeepSeek-V2-Chat", "deepseek-ai/DeepSeek-V2-Chat"),
+        ('deepseek-ai/DeepSeek-Coder-V2-Instruct', 'deepseek-ai/DeepSeek-Coder-V2-Instruct'),
+        ('deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct', 'deepseek-ai/DeepSeek-Coder-V2-Lite-Instruct'),
+        ('deepseek-ai/DeepSeek-Coder-V2-Base', 'deepseek-ai/DeepSeek-Coder-V2-Base'),
+        ('deepseek-ai/DeepSeek-Coder-V2-Lite-Base', 'deepseek-ai/DeepSeek-Coder-V2-Lite-Base'),
+        ('deepseek-ai/DeepSeek-V2-Lite', 'deepseek-ai/DeepSeek-V2-Lite'),
+        ('deepseek-ai/DeepSeek-V2-Lite-Chat', 'deepseek-ai/DeepSeek-V2-Lite-Chat'),
+        ('deepseek-ai/DeepSeek-V2', 'deepseek-ai/DeepSeek-V2'),
+        ('deepseek-ai/DeepSeek-V2-Chat', 'deepseek-ai/DeepSeek-V2-Chat'),
     ]
 
 
 @register_model
 class DeepseekV2_5Loader(DeepseekV2Loader):
-    model_type = "deepseek_v2_5"
+    model_type = 'deepseek_v2_5'
     architectures = []
-    template = "deepseek_v2_5"
+    template = 'deepseek_v2_5'
     models = [
-        ("deepseek-ai/DeepSeek-V2.5", "deepseek-ai/DeepSeek-V2.5"),
-        ("deepseek-ai/DeepSeek-V2.5-1210", "deepseek-ai/DeepSeek-V2.5-1210"),
+        ('deepseek-ai/DeepSeek-V2.5', 'deepseek-ai/DeepSeek-V2.5'),
+        ('deepseek-ai/DeepSeek-V2.5-1210', 'deepseek-ai/DeepSeek-V2.5-1210'),
     ]
 
 
@@ -100,65 +100,65 @@ class DeepseekV3Loader(ModelLoader):
     """DeepSeek-V3 / R1 / V3.1 (MoE); reverse-lookup owner for ``DeepseekV3ForCausalLM``. Its base
     group carries the ``deepseek_v2_5`` template; R1 / V3.1 / Kimi-K2 are template variants."""
 
-    model_type = "deepseek_v3"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["DeepseekV3ForCausalLM"]
-    template = "deepseek_v2_5"
-    requires = ["transformers>=4.39.3"]
+    model_type = 'deepseek_v3'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['DeepseekV3ForCausalLM']
+    template = 'deepseek_v2_5'
+    requires = ['transformers>=4.39.3']
     is_moe = True
     models = [
-        ("deepseek-ai/DeepSeek-V3-Base", "deepseek-ai/DeepSeek-V3-Base"),
-        ("deepseek-ai/DeepSeek-V3", "deepseek-ai/DeepSeek-V3"),
-        ("deepseek-ai/DeepSeek-V3-0324", "deepseek-ai/DeepSeek-V3-0324"),
-        ("cognitivecomputations/DeepSeek-V3-awq", "cognitivecomputations/DeepSeek-V3-AWQ"),
-        ("cognitivecomputations/DeepSeek-V3-0324-AWQ", "cognitivecomputations/DeepSeek-V3-0324-AWQ"),
-        ("deepseek-ai/DeepSeek-Prover-V2-7B", "deepseek-ai/DeepSeek-Prover-V2-7B"),
-        ("deepseek-ai/DeepSeek-Prover-V2-671B", "deepseek-ai/DeepSeek-Prover-V2-671B"),
-        ("unsloth/DeepSeek-V3-bf16", "unsloth/DeepSeek-V3-bf16"),
-        ("unsloth/DeepSeek-V3-0324-BF16", "unsloth/DeepSeek-V3-0324-BF16"),
-        ("unsloth/DeepSeek-Prover-V2-671B-BF16", "unsloth/DeepSeek-Prover-V2-671B-BF16"),
+        ('deepseek-ai/DeepSeek-V3-Base', 'deepseek-ai/DeepSeek-V3-Base'),
+        ('deepseek-ai/DeepSeek-V3', 'deepseek-ai/DeepSeek-V3'),
+        ('deepseek-ai/DeepSeek-V3-0324', 'deepseek-ai/DeepSeek-V3-0324'),
+        ('cognitivecomputations/DeepSeek-V3-awq', 'cognitivecomputations/DeepSeek-V3-AWQ'),
+        ('cognitivecomputations/DeepSeek-V3-0324-AWQ', 'cognitivecomputations/DeepSeek-V3-0324-AWQ'),
+        ('deepseek-ai/DeepSeek-Prover-V2-7B', 'deepseek-ai/DeepSeek-Prover-V2-7B'),
+        ('deepseek-ai/DeepSeek-Prover-V2-671B', 'deepseek-ai/DeepSeek-Prover-V2-671B'),
+        ('unsloth/DeepSeek-V3-bf16', 'unsloth/DeepSeek-V3-bf16'),
+        ('unsloth/DeepSeek-V3-0324-BF16', 'unsloth/DeepSeek-V3-0324-BF16'),
+        ('unsloth/DeepSeek-Prover-V2-671B-BF16', 'unsloth/DeepSeek-Prover-V2-671B-BF16'),
     ]
 
 
 @register_model
 class DeepseekR1Loader(DeepseekV3Loader):
-    model_type = "deepseek_r1"
+    model_type = 'deepseek_r1'
     architectures = []
-    template = "deepseek_r1"
+    template = 'deepseek_r1'
     models = [
-        ("deepseek-ai/DeepSeek-R1", "deepseek-ai/DeepSeek-R1"),
-        ("deepseek-ai/DeepSeek-R1-Zero", "deepseek-ai/DeepSeek-R1-Zero"),
-        ("deepseek-ai/DeepSeek-R1-0528", "deepseek-ai/DeepSeek-R1-0528"),
-        ("cognitivecomputations/DeepSeek-R1-awq", "cognitivecomputations/DeepSeek-R1-AWQ"),
-        ("cognitivecomputations/DeepSeek-R1-0528-AWQ", "cognitivecomputations/DeepSeek-R1-0528-AWQ"),
-        ("unsloth/DeepSeek-R1-BF16", "unsloth/DeepSeek-R1-BF16"),
-        ("unsloth/DeepSeek-R1-Zero-BF16", "unsloth/DeepSeek-R1-Zero-BF16"),
-        ("unsloth/DeepSeek-R1-0528-BF16", "unsloth/DeepSeek-R1-0528-BF16"),
+        ('deepseek-ai/DeepSeek-R1', 'deepseek-ai/DeepSeek-R1'),
+        ('deepseek-ai/DeepSeek-R1-Zero', 'deepseek-ai/DeepSeek-R1-Zero'),
+        ('deepseek-ai/DeepSeek-R1-0528', 'deepseek-ai/DeepSeek-R1-0528'),
+        ('cognitivecomputations/DeepSeek-R1-awq', 'cognitivecomputations/DeepSeek-R1-AWQ'),
+        ('cognitivecomputations/DeepSeek-R1-0528-AWQ', 'cognitivecomputations/DeepSeek-R1-0528-AWQ'),
+        ('unsloth/DeepSeek-R1-BF16', 'unsloth/DeepSeek-R1-BF16'),
+        ('unsloth/DeepSeek-R1-Zero-BF16', 'unsloth/DeepSeek-R1-Zero-BF16'),
+        ('unsloth/DeepSeek-R1-0528-BF16', 'unsloth/DeepSeek-R1-0528-BF16'),
     ]
 
 
 @register_model
 class DeepseekV3_1Loader(DeepseekV3Loader):
-    model_type = "deepseek_v3_1"
+    model_type = 'deepseek_v3_1'
     architectures = []
-    template = "deepseek_v3_1"
+    template = 'deepseek_v3_1'
     models = [
-        ("deepseek-ai/DeepSeek-V3.1-Base", "deepseek-ai/DeepSeek-V3.1-Base"),
-        ("deepseek-ai/DeepSeek-V3.1", "deepseek-ai/DeepSeek-V3.1"),
-        ("deepseek-ai/DeepSeek-V3.1-Terminus", "deepseek-ai/DeepSeek-V3.1-Terminus"),
+        ('deepseek-ai/DeepSeek-V3.1-Base', 'deepseek-ai/DeepSeek-V3.1-Base'),
+        ('deepseek-ai/DeepSeek-V3.1', 'deepseek-ai/DeepSeek-V3.1'),
+        ('deepseek-ai/DeepSeek-V3.1-Terminus', 'deepseek-ai/DeepSeek-V3.1-Terminus'),
     ]
 
 
 @register_model
 class KimiK2Loader(DeepseekV3Loader):
-    model_type = "kimi_k2"
+    model_type = 'kimi_k2'
     architectures = []
-    template = "kimi_k2"
+    template = 'kimi_k2'
     models = [
-        ("moonshotai/Kimi-K2-Base", "moonshotai/Kimi-K2-Base"),
-        ("moonshotai/Kimi-K2-Instruct", "moonshotai/Kimi-K2-Instruct"),
-        ("moonshotai/Kimi-K2-Instruct-0905", "moonshotai/Kimi-K2-Instruct-0905"),
-        ("moonshotai/Kimi-K2-Thinking", "moonshotai/Kimi-K2-Thinking"),
+        ('moonshotai/Kimi-K2-Base', 'moonshotai/Kimi-K2-Base'),
+        ('moonshotai/Kimi-K2-Instruct', 'moonshotai/Kimi-K2-Instruct'),
+        ('moonshotai/Kimi-K2-Instruct-0905', 'moonshotai/Kimi-K2-Instruct-0905'),
+        ('moonshotai/Kimi-K2-Thinking', 'moonshotai/Kimi-K2-Thinking'),
     ]
 
 
@@ -170,13 +170,13 @@ class KimiK2Loader(DeepseekV3Loader):
 class DeepseekR1DistillLlamaLoader(ModelLoader):
     """R1 distilled into Llama: a plain in-tree ``LlamaForCausalLM``."""
 
-    model_type = "deepseek_r1_distill_llama"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'deepseek_r1_distill_llama'
+    model_cls = 'transformers:AutoModelForCausalLM'
     architectures = []  # template variant of the llama architecture; owner stays `llama`
-    template = "deepseek_r1"
+    template = 'deepseek_r1'
     models = [
-        ("deepseek-ai/DeepSeek-R1-Distill-Llama-8B", "deepseek-ai/DeepSeek-R1-Distill-Llama-8B"),
-        ("deepseek-ai/DeepSeek-R1-Distill-Llama-70B", "deepseek-ai/DeepSeek-R1-Distill-Llama-70B"),
+        ('deepseek-ai/DeepSeek-R1-Distill-Llama-8B', 'deepseek-ai/DeepSeek-R1-Distill-Llama-8B'),
+        ('deepseek-ai/DeepSeek-R1-Distill-Llama-70B', 'deepseek-ai/DeepSeek-R1-Distill-Llama-70B'),
     ]
 
 
@@ -184,29 +184,29 @@ class DeepseekR1DistillLlamaLoader(ModelLoader):
 class DeepseekR1DistillQwen3Loader(ModelLoader):
     """R1-0528 distilled into Qwen3: a plain in-tree ``Qwen3ForCausalLM``."""
 
-    model_type = "deepseek_r1_distill_qwen3"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'deepseek_r1_distill_qwen3'
+    model_cls = 'transformers:AutoModelForCausalLM'
     architectures = []  # template variant of the qwen3 architecture; owner stays `qwen3`
-    template = "deepseek_r1"
-    requires = ["transformers>=4.51"]
-    models = [("deepseek-ai/DeepSeek-R1-0528-Qwen3-8B", "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B")]
+    template = 'deepseek_r1'
+    requires = ['transformers>=4.51']
+    models = [('deepseek-ai/DeepSeek-R1-0528-Qwen3-8B', 'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B')]
 
 
 @register_model
 class DeepseekR1DistillQwen2Loader(ModelLoader):
     """R1 distilled into Qwen2.5, plus QwenLong-L1 on the same base: plain in-tree ``Qwen2ForCausalLM``."""
 
-    model_type = "deepseek_r1_distill_qwen2"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'deepseek_r1_distill_qwen2'
+    model_cls = 'transformers:AutoModelForCausalLM'
     architectures = []  # template variant of the qwen2 architecture; owner stays `qwen2`
-    template = "deepseek_r1"
-    requires = ["transformers>=4.37"]
+    template = 'deepseek_r1'
+    requires = ['transformers>=4.37']
     models = [
-        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B"),
-        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-7B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-7B"),
-        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-14B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-14B"),
-        ("deepseek-ai/DeepSeek-R1-Distill-Qwen-32B", "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B"),
-        ("iic/QwenLong-L1-32B", "Tongyi-Zhiwen/QwenLong-L1-32B"),
+        ('deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B', 'deepseek-ai/DeepSeek-R1-Distill-Qwen-1.5B'),
+        ('deepseek-ai/DeepSeek-R1-Distill-Qwen-7B', 'deepseek-ai/DeepSeek-R1-Distill-Qwen-7B'),
+        ('deepseek-ai/DeepSeek-R1-Distill-Qwen-14B', 'deepseek-ai/DeepSeek-R1-Distill-Qwen-14B'),
+        ('deepseek-ai/DeepSeek-R1-Distill-Qwen-32B', 'deepseek-ai/DeepSeek-R1-Distill-Qwen-32B'),
+        ('iic/QwenLong-L1-32B', 'Tongyi-Zhiwen/QwenLong-L1-32B'),
     ]
 
 
@@ -223,21 +223,21 @@ class DeepseekV32Loader(DeepseekV3Loader):
     -- enough for Megatron conversion / vLLM-SGLang inference. Shares V3's ``deepseek_v3_1`` template.
     """
 
-    model_type = "deepseek_v32"
-    architectures = ["DeepseekV32ForCausalLM"]
-    template = "deepseek_v3_1"
+    model_type = 'deepseek_v32'
+    architectures = ['DeepseekV32ForCausalLM']
+    template = 'deepseek_v3_1'
     trust_remote_code = True
     config_cls = (
-        "transformers.models.deepseek_v32:DeepseekV32Config",
-        "transformers.models.deepseek_v3:DeepseekV3Config",
+        'transformers.models.deepseek_v32:DeepseekV32Config',
+        'transformers.models.deepseek_v3:DeepseekV3Config',
     )
 
     models = [
-        ("deepseek-ai/DeepSeek-V3.2", "deepseek-ai/DeepSeek-V3.2"),
-        ("deepseek-ai/DeepSeek-V3.2-Speciale", "deepseek-ai/DeepSeek-V3.2-Speciale"),
-        ("deepseek-ai/DeepSeek-V3.2-Exp", "deepseek-ai/DeepSeek-V3.2-Exp"),
-        ("deepseek-ai/DeepSeek-V3.2-Exp-Base", "deepseek-ai/DeepSeek-V3.2-Exp-Base"),
-        ("deepseek-ai/DeepSeek-Math-V2", "deepseek-ai/DeepSeek-Math-V2"),
+        ('deepseek-ai/DeepSeek-V3.2', 'deepseek-ai/DeepSeek-V3.2'),
+        ('deepseek-ai/DeepSeek-V3.2-Speciale', 'deepseek-ai/DeepSeek-V3.2-Speciale'),
+        ('deepseek-ai/DeepSeek-V3.2-Exp', 'deepseek-ai/DeepSeek-V3.2-Exp'),
+        ('deepseek-ai/DeepSeek-V3.2-Exp-Base', 'deepseek-ai/DeepSeek-V3.2-Exp-Base'),
+        ('deepseek-ai/DeepSeek-Math-V2', 'deepseek-ai/DeepSeek-Math-V2'),
     ]
 
 
@@ -247,17 +247,17 @@ class DeepseekV4Loader(ModelLoader):
     ``DeepseekV4ForCausalLM`` is not in transformers 5.5, so on the HF path the checkpoint's own
     modeling code loads via trust_remote_code. Reverse-lookup owner for ``DeepseekV4ForCausalLM``."""
 
-    model_type = "deepseek_v4"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["DeepseekV4ForCausalLM"]
-    template = "deepseek_v4"
+    model_type = 'deepseek_v4'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['DeepseekV4ForCausalLM']
+    template = 'deepseek_v4'
     trust_remote_code = True
     is_moe = True
     models = [
-        ("deepseek-ai/DeepSeek-V4-Flash", "deepseek-ai/DeepSeek-V4-Flash"),
-        ("deepseek-ai/DeepSeek-V4-Flash-Base", "deepseek-ai/DeepSeek-V4-Flash-Base"),
-        ("deepseek-ai/DeepSeek-V4-Pro", "deepseek-ai/DeepSeek-V4-Pro"),
-        ("deepseek-ai/DeepSeek-V4-Pro-Base", "deepseek-ai/DeepSeek-V4-Pro-Base"),
+        ('deepseek-ai/DeepSeek-V4-Flash', 'deepseek-ai/DeepSeek-V4-Flash'),
+        ('deepseek-ai/DeepSeek-V4-Flash-Base', 'deepseek-ai/DeepSeek-V4-Flash-Base'),
+        ('deepseek-ai/DeepSeek-V4-Pro', 'deepseek-ai/DeepSeek-V4-Pro'),
+        ('deepseek-ai/DeepSeek-V4-Pro-Base', 'deepseek-ai/DeepSeek-V4-Pro-Base'),
     ]
 
 
@@ -271,22 +271,22 @@ class DeepseekOCR2Loader(ModelLoader):
     relaxing the pin needs an actual load attempt against the checkpoint.
     """
 
-    model_type = "deepseek_ocr2"
-    model_cls = "transformers:AutoModel"
-    architectures = ["DeepseekOCR2ForCausalLM"]
-    template = "deepseek_ocr2"
+    model_type = 'deepseek_ocr2'
+    model_cls = 'transformers:AutoModel'
+    architectures = ['DeepseekOCR2ForCausalLM']
+    template = 'deepseek_ocr2'
     trust_remote_code = True
-    requires = ["transformers==4.46.3", "easydict"]
-    tags = ["vision"]
+    requires = ['transformers==4.46.3', 'easydict']
+    tags = ['vision']
     is_multimodal = True
-    models = [("deepseek-ai/DeepSeek-OCR-2", "deepseek-ai/DeepSeek-OCR-2")]
+    models = [('deepseek-ai/DeepSeek-OCR-2', 'deepseek-ai/DeepSeek-OCR-2')]
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model.layers"],
-            aligner=["model.projector"],
-            vision_tower=["model.sam_model", "model.qwen2_model"],
+            language_model=['model.layers'],
+            aligner=['model.projector'],
+            vision_tower=['model.sam_model', 'model.qwen2_model'],
         )
 
 
@@ -294,12 +294,12 @@ class DeepseekOCR2Loader(ModelLoader):
 class DeepseekV4FlashLoader(DeepseekV4Loader):
     """DeepSeek-V4 Flash-0731 / Pro-0813: same weights layout as V4, the later chat template."""
 
-    model_type = "deepseek_v4_flash"
-    template = "deepseek_v4_flash"
+    model_type = 'deepseek_v4_flash'
+    template = 'deepseek_v4_flash'
     architectures = []  # template variant of deepseek_v4
     models = [
-        ("deepseek-ai/DeepSeek-V4-Flash-0731", "deepseek-ai/DeepSeek-V4-Flash-0731"),
-        ("deepseek-ai/DeepSeek-V4-Pro-0813", "deepseek-ai/DeepSeek-V4-Pro-0813"),
+        ('deepseek-ai/DeepSeek-V4-Flash-0731', 'deepseek-ai/DeepSeek-V4-Flash-0731'),
+        ('deepseek-ai/DeepSeek-V4-Pro-0813', 'deepseek-ai/DeepSeek-V4-Pro-0813'),
     ]
 
 
@@ -310,41 +310,40 @@ class DeepseekV41Loader(ModelLoader):
     load the on-disk config; the text config subclasses the native DeepseekV4Config and only adds
     the CSA2 source-layer routing fields."""
 
-    model_type = "deepseek_v41"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["DeepseekV41ForCausalLM"]
-    template = "deepseek_v41"
-    tags = ["vision"]
+    model_type = 'deepseek_v41'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['DeepseekV41ForCausalLM']
+    template = 'deepseek_v41'
+    tags = ['vision']
     is_multimodal = True
-    models = [("deepseek-ai/DeepSeek-V4.1-Flash", "deepseek-ai/DeepSeek-V4.1-Flash")]
+    models = [('deepseek-ai/DeepSeek-V4.1-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash')]
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model="model",
-            vision_tower="vision",
-            aligner="aligner",
+            language_model='model',
+            vision_tower='vision',
+            aligner='aligner',
         )
 
     def build_config(self, model_dir: str, **kwargs):
-        from typing import List, Optional
-
         from huggingface_hub.dataclasses import strict
         from transformers import AutoConfig, AutoModelForCausalLM, PretrainedConfig
         from transformers.models.deepseek_v4.configuration_deepseek_v4 import DeepseekV4Config
+        from typing import List, Optional
 
         # CSA2 widens the per-layer ratio vocabulary beyond V4's {0, 4, 128}.
         _csa2_ratio_to_layer_type = {
-            0: "sliding_attention",
-            1: "compressed_sparse_attention",
-            2: "heavily_compressed_attention",
-            4: "compressed_sparse_attention",
-            128: "heavily_compressed_attention",
+            0: 'sliding_attention',
+            1: 'compressed_sparse_attention',
+            2: 'heavily_compressed_attention',
+            4: 'compressed_sparse_attention',
+            128: 'heavily_compressed_attention',
         }
 
         @strict
         class DeepseekV41TextConfig(DeepseekV4Config):
-            model_type = "deepseek_v41_text"
+            model_type = 'deepseek_v41_text'
             default_num_hash_layers = 0  # V4.1 drops the Hash-MoE bootstrap
             # CSA2 source-layer routing
             kv_source_layer_ids: Optional[List[int]] = None
@@ -357,7 +356,7 @@ class DeepseekV41Loader(ModelLoader):
                 # DeepseekV4Config consumes the legacy `compress_ratios` and resolves it through a
                 # module-level V4-only mapping. Resolve V4.1's wider ratio vocabulary on this
                 # instance before delegating, avoiding process-global mutation and config-load races.
-                compress_ratios = kwargs.pop("compress_ratios", None)
+                compress_ratios = kwargs.pop('compress_ratios', None)
                 if self.layer_types is None and compress_ratios is not None:
                     self.layer_types = [_csa2_ratio_to_layer_type[ratio] for ratio in compress_ratios]
                 super().__post_init__(**kwargs)
@@ -366,15 +365,15 @@ class DeepseekV41Loader(ModelLoader):
                 self.compress_ratios = compress_ratios
                 # Store for vLLM compat (V4 config.json carries `num_hash_layers`
                 # but V4.1 derives it from `default_num_hash_layers=0`).
-                if not hasattr(self, "num_hash_layers"):
-                    self.num_hash_layers = sum(1 for t in (self.mlp_layer_types or []) if t == "hash_moe")
+                if not hasattr(self, 'num_hash_layers'):
+                    self.num_hash_layers = sum(1 for t in (self.mlp_layer_types or []) if t == 'hash_moe')
 
         class DeepseekV41VisionConfig(PretrainedConfig):
-            model_type = "deepseek_v41_vision"
+            model_type = 'deepseek_v41_vision'
 
         class DeepseekV41Config(PretrainedConfig):
-            model_type = "deepseek_v41"
-            sub_configs = {"text_config": DeepseekV41TextConfig, "vision_config": DeepseekV41VisionConfig}
+            model_type = 'deepseek_v41'
+            sub_configs = {'text_config': DeepseekV41TextConfig, 'vision_config': DeepseekV41VisionConfig}
 
             # mcore-bridge's _set_inv_freq reads config.rope_scaling and expects
             # the nested dict {'main': {…}, 'compress': {…}}.  The base class
@@ -407,7 +406,7 @@ class DeepseekV41Loader(ModelLoader):
                 # The mcore backbone reads `hf_config.layer_types` off the composite config
                 # (see mcore_bridge DSv4HybridSelfAttention); surface the text config's
                 # CSA2-derived layer_types so the shared DSv4 attention can index it.
-                self.layer_types = getattr(text_config, "layer_types", None)
+                self.layer_types = getattr(text_config, 'layer_types', None)
                 # Version-compat shim. transformers >= 5.12 turns PreTrainedConfig into a
                 # strict dataclass that runs the *generic* validate_layer_type, which only
                 # accepts the global ('sparse', 'dense') MLP labels. DeepSeek-V4 overrides
@@ -422,9 +421,9 @@ class DeepseekV41Loader(ModelLoader):
                 # validator method is not enough: huggingface_hub's @strict captures the
                 # validator functions at decoration time, so a subclass method override is
                 # never invoked. Harmless on older transformers without the strict validator.
-                _mlp_layer_types = getattr(text_config, "mlp_layer_types", None)
+                _mlp_layer_types = getattr(text_config, 'mlp_layer_types', None)
                 if _mlp_layer_types is not None:
-                    _mlp_remap = {"moe": "sparse", "hash_moe": "sparse"}
+                    _mlp_remap = {'moe': 'sparse', 'hash_moe': 'sparse'}
                     self.mlp_layer_types = [_mlp_remap.get(t, t) for t in _mlp_layer_types]
                 super().__init__(**kwargs)
 
@@ -436,7 +435,7 @@ class DeepseekV41Loader(ModelLoader):
                 try:
                     return super().__getattribute__(name)
                 except AttributeError:
-                    text_config = super().__getattribute__("text_config")
+                    text_config = super().__getattribute__('text_config')
                     if hasattr(text_config, name):
                         value = getattr(text_config, name)
                         # vLLM's V4 rope builder expects a flat rope_parameters
@@ -445,16 +444,16 @@ class DeepseekV41Loader(ModelLoader):
                         # Return the 'compress' sub-dict which carries the full
                         # parameter set (incl. yarn scaling info);  the builder
                         # selects the right theta via per-layer compress_ratio.
-                        if name == "rope_parameters" and isinstance(value, dict):
-                            compress = value.get("compress")
+                        if name == 'rope_parameters' and isinstance(value, dict):
+                            compress = value.get('compress')
                             if isinstance(compress, dict):
                                 return compress
                         return value
                     raise
 
-        AutoConfig.register("deepseek_v41_text", DeepseekV41TextConfig, exist_ok=True)
-        AutoConfig.register("deepseek_v41_vision", DeepseekV41VisionConfig, exist_ok=True)
-        AutoConfig.register("deepseek_v41", DeepseekV41Config, exist_ok=True)
+        AutoConfig.register('deepseek_v41_text', DeepseekV41TextConfig, exist_ok=True)
+        AutoConfig.register('deepseek_v41_vision', DeepseekV41VisionConfig, exist_ok=True)
+        AutoConfig.register('deepseek_v41', DeepseekV41Config, exist_ok=True)
 
         # The megatron adapter save flow instantiates a dummy HF model via
         # ``AutoModelForCausalLM(config)`` to extract LoRA target modules.
@@ -469,7 +468,7 @@ class DeepseekV41Loader(ModelLoader):
 
             def __init__(self, config):
                 # The parent expects a flat DeepseekV4Config; unwrap the composite.
-                text_config = getattr(config, "text_config", config)
+                text_config = getattr(config, 'text_config', config)
                 super().__init__(text_config)
                 self.config = config
 
@@ -492,22 +491,22 @@ class UnlimitedOCRLoader(ModelLoader):
     alignment.
     """
 
-    model_type = "unlimited_ocr"
-    model_cls = "transformers:AutoModel"
+    model_type = 'unlimited_ocr'
+    model_cls = 'transformers:AutoModel'
     trust_remote_code = True
-    architectures = ["UnlimitedOCRForCausalLM"]
-    template = "unlimited_ocr"
-    requires = ["transformers==4.46.3", "easydict"]
-    tags = ["vision"]
+    architectures = ['UnlimitedOCRForCausalLM']
+    template = 'unlimited_ocr'
+    requires = ['transformers==4.46.3', 'easydict']
+    tags = ['vision']
     is_multimodal = True
-    models = ["PaddlePaddle/Unlimited-OCR"]
+    models = ['PaddlePaddle/Unlimited-OCR']
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model.embed_tokens", "model.layers", "model.norm", "lm_head"],
-            vision_tower=["model.vision_model", "model.sam_model"],
-            aligner=["model.projector"],
+            language_model=['model.embed_tokens', 'model.layers', 'model.norm', 'lm_head'],
+            vision_tower=['model.vision_model', 'model.sam_model'],
+            aligner=['model.projector'],
         )
 
     def build_config(self, model_dir: str, **kwargs):
@@ -518,10 +517,9 @@ class UnlimitedOCRLoader(ModelLoader):
         import transformers
 
         if not transformers.__version__.startswith('4.'):
-            raise ValueError(
-                f'Unlimited-OCR needs transformers 4.x (this family declares {self.requires}); the '
-                f'installed transformers {transformers.__version__} no longer exports the internals '
-                f'its remote code imports. Load it in an environment pinned to transformers==4.46.3.')
+            raise ValueError(f'Unlimited-OCR needs transformers 4.x (this family declares {self.requires}); the '
+                             f'installed transformers {transformers.__version__} no longer exports the internals '
+                             f'its remote code imports. Load it in an environment pinned to transformers==4.46.3.')
         return super().build_config(model_dir, **kwargs)
 
     def process_config(self, config):
@@ -531,11 +529,11 @@ class UnlimitedOCRLoader(ModelLoader):
 
         def to_dict(self, *args, **kwargs):
             res = self._to_dict(*args, **kwargs)
-            if "language_config" in res and res["language_config"].get("torch_dtype") is not None:
-                dtype = res["language_config"]["torch_dtype"]
-                res["language_config"]["torch_dtype"] = str(dtype).replace("torch.", "")
-            res.pop("to_dict")
-            res.pop("_to_dict")
+            if 'language_config' in res and res['language_config'].get('torch_dtype') is not None:
+                dtype = res['language_config']['torch_dtype']
+                res['language_config']['torch_dtype'] = str(dtype).replace('torch.', '')
+            res.pop('to_dict')
+            res.pop('_to_dict')
             return res
 
         config._to_dict = config.to_dict
@@ -543,9 +541,8 @@ class UnlimitedOCRLoader(ModelLoader):
         return config
 
     def process_model(self, model):
-        from twinkle.patch import apply_patch
-
         from swift.dev.patch.unlimited_ocr import UnlimitedOCRPatch
+        from twinkle.patch import apply_patch
 
         apply_patch(model, UnlimitedOCRPatch())
         return model
@@ -556,7 +553,7 @@ class UnlimitedOCR2Loader(UnlimitedOCRLoader):
     """Unlimited-OCR-2: the same remote code, released under a different hub id. Its modeling
     hard-imports both ``easydict`` (``deepencoder.py``) and ``addict`` (``modeling_unlimitedocr.py``)."""
 
-    model_type = "unlimited-ocr"
+    model_type = 'unlimited-ocr'
     architectures = []  # template variant of unlimited_ocr
-    requires = ["transformers>=4.46.3,<5", "easydict", "addict"]
-    models = [("PaddlePaddle/Unlimited-OCR-2", "baidu/Unlimited-OCR-2")]
+    requires = ['transformers>=4.46.3,<5', 'easydict', 'addict']
+    models = [('PaddlePaddle/Unlimited-OCR-2', 'baidu/Unlimited-OCR-2')]

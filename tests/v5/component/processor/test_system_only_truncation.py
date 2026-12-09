@@ -14,8 +14,7 @@ def _templates():
     tok_dir = TinyModel.tokenizer_dir()
     _, proc = get_model_processor(tok_dir, model_type='qwen2', load_model=False)
     # Default template_backend is 'swift'.
-    truncated = build_template(
-        TemplateConfig(template='qwen2_5', max_length=48, truncation_strategy='left'), proc)
+    truncated = build_template(TemplateConfig(template='qwen2_5', max_length=48, truncation_strategy='left'), proc)
     full = build_template(TemplateConfig(template='qwen2_5', max_length=None), proc)
     return truncated, full, proc
 
@@ -24,9 +23,18 @@ def _row():
     system = ('You are a meticulous assistant. ' * 12).strip()
     return {
         'messages': [
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': 'What is 2+2?'},
-            {'role': 'assistant', 'content': 'It is 4.'},
+            {
+                'role': 'system',
+                'content': system
+            },
+            {
+                'role': 'user',
+                'content': 'What is 2+2?'
+            },
+            {
+                'role': 'assistant',
+                'content': 'It is 4.'
+            },
         ]
     }, system
 
@@ -65,11 +73,22 @@ def test_zero_turn_system_render_matches_official_jinja():
     truncated, full, proc = _templates()
     _, system = _row()
     # A system-only conversation: StdTemplateInputs lifts it, messages == [] at the encoder.
-    enc = full.encode({'messages': [{'role': 'system', 'content': system}],
-                       'add_generation_prompt': False}, intent=INFER)
+    enc = full.encode({
+        'messages': [{
+            'role': 'system',
+            'content': system
+        }],
+        'add_generation_prompt': False
+    },
+                      intent=INFER)
     tok = getattr(proc, 'tokenizer', None) or proc
-    ref = tok.apply_chat_template([{'role': 'system', 'content': system}],
-                                  add_generation_prompt=False, tokenize=True, return_dict=False)
+    ref = tok.apply_chat_template([{
+        'role': 'system',
+        'content': system
+    }],
+                                  add_generation_prompt=False,
+                                  tokenize=True,
+                                  return_dict=False)
     assert list(enc['input_ids']) == list(ref), 'zero-turn system render diverges from official jinja'
 
 
@@ -95,7 +114,6 @@ def test_reverse_old_zero_turn_assert_crashes(monkeypatch):
 # The system-only span-recovery prefix reaches Template._get_system with tools set, which passes
 # user_message=None to the agent template's _format_tools (llama3/llama4 must accept it).
 
-
 LLAMA_MODEL = 'LLM-Research/Meta-Llama-3-8B-Instruct'
 
 
@@ -106,8 +124,7 @@ def _llama_templates():
     from tests.v5.tiny import TinyModel
 
     _, proc = get_model_processor(TinyModel.tokenizer_dir(LLAMA_MODEL), load_model=False)
-    truncated = build_template(
-        TemplateConfig(template='llama3', max_length=64, truncation_strategy='left'), proc)
+    truncated = build_template(TemplateConfig(template='llama3', max_length=64, truncation_strategy='left'), proc)
     full = build_template(TemplateConfig(template='llama3', max_length=None), proc)
     return truncated, full
 
@@ -121,18 +138,33 @@ def _llama_row():
             'description': 'Get the current weather for a city',
             'parameters': {
                 'type': 'object',
-                'properties': {'city': {'type': 'string', 'description': 'city name'}},
+                'properties': {
+                    'city': {
+                        'type': 'string',
+                        'description': 'city name'
+                    }
+                },
                 'required': ['city'],
             },
         },
     }]
     return {
         'messages': [
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': 'What is 2+2?'},
-            {'role': 'assistant', 'content': 'It is 4.'},
+            {
+                'role': 'system',
+                'content': system
+            },
+            {
+                'role': 'user',
+                'content': 'What is 2+2?'
+            },
+            {
+                'role': 'assistant',
+                'content': 'It is 4.'
+            },
         ],
-        'tools': tools,
+        'tools':
+        tools,
     }, system, tools
 
 

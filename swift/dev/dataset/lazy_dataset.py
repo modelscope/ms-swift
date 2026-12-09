@@ -1,13 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-from typing import Any, Callable, Dict
 
 from datasets import Dataset as HfDataset
 from torch.utils.data import Dataset
+from typing import Any, Callable, Dict
 
 from ._diagnostics import note_row_error
 
-__all__ = ["LazyLLMDataset"]
+__all__ = ['LazyLLMDataset']
 
 
 class LazyLLMDataset(Dataset):
@@ -19,9 +19,11 @@ class LazyLLMDataset(Dataset):
     from ``(seed, index)``; what it owes the loop is a fixed ``len(dataset)``.
     """
 
-    def __init__(
-        self, dataset: HfDataset, encode_func: Callable[[Dict[str, Any]], Dict[str, Any]], *, traceback_limit: int = 10
-    ) -> None:
+    def __init__(self,
+                 dataset: HfDataset,
+                 encode_func: Callable[[Dict[str, Any]], Dict[str, Any]],
+                 *,
+                 traceback_limit: int = 10) -> None:
         self.dataset = dataset
         self.encode_func = encode_func
         self.traceback_limit = traceback_limit
@@ -41,8 +43,8 @@ class LazyLLMDataset(Dataset):
             if not isinstance(e, MaxLengthError):
                 note_row_error(
                     self,
-                    "👆👆👆There are errors in the template.encode, so this row is "
-                    "unusable and the reader will serve another in its place.",
+                    '👆👆👆There are errors in the template.encode, so this row is '
+                    'unusable and the reader will serve another in its place.',
                 )
             raise
 

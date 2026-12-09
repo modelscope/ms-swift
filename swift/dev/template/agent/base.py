@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
 import ast
+import json
 from abc import ABC, abstractmethod
 from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
-
-import json
 
 from ..utils import Prompt, split_str_parts_by
 from .protocol import Function
@@ -13,9 +12,9 @@ from .protocol import Function
 
 @dataclass
 class AgentKeyword:
-    action: str = "Action:"
-    action_input: str = "Action Input:"
-    observation: str = "Observation:"
+    action: str = 'Action:'
+    action_input: str = 'Action Input:'
+    observation: str = 'Observation:'
 
 
 @dataclass
@@ -49,7 +48,7 @@ class ReactCompatMixin:
         action_content = None
 
         for part in agent_parts:
-            key, content = part["key"].lower(), part["content"]
+            key, content = part['key'].lower(), part['content']
             if action_content is None and key == keyword.action.lower():
                 action_content = content
             elif action_content is not None and key == keyword.action_input.lower():
@@ -102,27 +101,27 @@ class ReactCompatMixin:
         self,
         assistant_content: str,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         """Format tool execution results: (assistant content, formatted tool responses)."""
         assert len(tool_messages) > 0
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
             if not assistant_content.endswith(self.keyword.observation):
-                if not assistant_content.endswith("\n"):
-                    assistant_content += "\n"
+                if not assistant_content.endswith('\n'):
+                    assistant_content += '\n'
                 assistant_content += self.keyword.observation
             res = []
             for i, tool_message in enumerate(tool_messages):
                 if i > 0:
                     res.append(self.keyword.observation)
-                tool_content = tool_message["content"]
+                tool_content = tool_message['content']
                 res.append(tool_content)
-                if not tool_content.endswith("\n"):
-                    res.append("\n")
+                if not tool_content.endswith('\n'):
+                    res.append('\n')
         else:
             res = []
             for tool_message in tool_messages:
-                res.append(tool_message["content"])
+                res.append(tool_message['content'])
         return assistant_content, res
 
     @staticmethod
@@ -133,29 +132,28 @@ class ReactCompatMixin:
         jinja's ``tojson`` output (an OpenAI str-arguments call renders as an escaped JSON string).
         """
         obj = BaseAgentTemplate._parse_json(content)
-        name = obj["name"]
-        arguments = obj.get("arguments")
+        name = obj['name']
+        arguments = obj.get('arguments')
         if arguments is None:
-            arguments = obj.get("parameters")
-        return {"name": name, "arguments": arguments}
+            arguments = obj.get('parameters')
+        return {'name': name, 'arguments': arguments}
 
     @staticmethod
     def _parse_tool_call(content) -> Dict[str, Any]:
         raw = BaseAgentTemplate._raw_tool_call(content)
-        arguments = BaseAgentTemplate._parse_json(raw["arguments"])
-        assert arguments is not None, f"content: {content}"
-        return {"name": raw["name"], "arguments": arguments}
+        arguments = BaseAgentTemplate._parse_json(raw['arguments'])
+        assert arguments is not None, f'content: {content}'
+        return {'name': raw['name'], 'arguments': arguments}
 
     def _format_tool_calls(self, tool_call_messages) -> str:
         """Format tool call messages as Action / Action Input / Observation assistant content."""
         tool_calls = []
         for message in tool_call_messages:
-            tool_call = self._parse_tool_call(message["content"])
+            tool_call = self._parse_tool_call(message['content'])
             tool_calls.append(
-                f"{self.keyword.action} {tool_call['name']}\n{self.keyword.action_input} {tool_call['arguments']}\n"
-            )
+                f"{self.keyword.action} {tool_call['name']}\n{self.keyword.action_input} {tool_call['arguments']}\n")
         tool_calls.append(self.keyword.observation)
-        return "".join(tool_calls)
+        return ''.join(tool_calls)
 
 
 class BaseAgentTemplate(ReactCompatMixin, ABC):
@@ -223,34 +221,34 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
 
     @staticmethod
     def _get_tool_name(tool):
-        return tool.get("name_for_model") or tool.get("name")
+        return tool.get('name_for_model') or tool.get('name')
 
     @staticmethod
     def unwrap_tool(tool):
-        assert isinstance(tool, dict), f"tool: {tool}"
-        if "type" in tool and "function" in tool:
-            tool = tool["function"]
+        assert isinstance(tool, dict), f'tool: {tool}'
+        if 'type' in tool and 'function' in tool:
+            tool = tool['function']
         return tool
 
     @staticmethod
     def wrap_tool(tool):
-        assert isinstance(tool, dict), f"tool: {tool}"
-        if "type" not in tool and "function" not in tool:
-            tool = {"type": "function", "function": tool}
+        assert isinstance(tool, dict), f'tool: {tool}'
+        if 'type' not in tool and 'function' not in tool:
+            tool = {'type': 'function', 'function': tool}
         return tool
 
     @staticmethod
-    def _parse_tool(tool, lang: Literal["zh", "en"]) -> ToolDesc:
+    def _parse_tool(tool, lang: Literal['zh', 'en']) -> ToolDesc:
         tool = BaseAgentTemplate.unwrap_tool(tool)
         name_for_model = BaseAgentTemplate._get_tool_name(tool)
-        name_for_human = tool.get("name_for_human") or name_for_model
+        name_for_human = tool.get('name_for_human') or name_for_model
 
-        description = tool.get("description")
+        description = tool.get('description')
         if description is None:
-            description = tool.get("description_for_model")
-        parameters = tool.get("parameters") or {}
+            description = tool.get('description_for_model')
+        parameters = tool.get('parameters') or {}
         parameters = parameters if isinstance(parameters, str) else json.dumps(parameters, ensure_ascii=False)
-        args_format = "此工具的输入应为JSON对象。" if lang == "zh" else "Format the arguments as a JSON object."
+        args_format = '此工具的输入应为JSON对象。' if lang == 'zh' else 'Format the arguments as a JSON object.'
         tool_desc = ToolDesc(
             name_for_model=name_for_model,
             name_for_human=name_for_human,
@@ -258,7 +256,7 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
             parameters=parameters,
             args_format=args_format,
         )
-        assert name_for_model is not None and description is not None, f"tool_desc: {tool_desc}"
+        assert name_for_model is not None and description is not None, f'tool_desc: {tool_desc}'
         return tool_desc
 
     @staticmethod
@@ -268,8 +266,7 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         if isinstance(obj, list):
             return all(BaseAgentTemplate._is_json_value(value) for value in obj)
         if isinstance(obj, dict):
-            return all(
-                isinstance(key, str) and BaseAgentTemplate._is_json_value(value) for key, value in obj.items())
+            return all(isinstance(key, str) and BaseAgentTemplate._is_json_value(value) for key, value in obj.items())
         return False
 
     @staticmethod
@@ -331,8 +328,9 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         return res
 
     @abstractmethod
-    def _format_tools(
-        self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message: Optional[dict] = None
-    ) -> str:
+    def _format_tools(self,
+                      tools: List[Union[str, dict]],
+                      system: Optional[str] = None,
+                      user_message: Optional[dict] = None) -> str:
         """Format tool definitions (str or dict) into the agent prompt text; subclasses implement."""
         pass

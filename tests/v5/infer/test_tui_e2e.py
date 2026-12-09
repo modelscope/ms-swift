@@ -2,7 +2,6 @@
 """Slow GPU tier: ``infer_cli`` builds its sampler and initialises the backend internally, so no
 explicit twinkle init is needed."""
 import builtins
-
 import pytest
 
 from tests.v5.tiny import TinyModel
@@ -37,8 +36,7 @@ def _run_repl(tiny_model, monkeypatch, capsys, lines, *, multi_round=True):
 
     _script_stdin(monkeypatch, lines)
     infer_cli(
-        ModelConfig(
-            model=tiny_model, model_type=TinyModel.MODEL_TYPE, task_type='causal_lm', torch_dtype='bfloat16'),
+        ModelConfig(model=tiny_model, model_type=TinyModel.MODEL_TYPE, task_type='causal_lm', torch_dtype='bfloat16'),
         TemplateConfig(template=TinyModel.TEMPLATE, max_length=256),
         GenerationConfig(max_new_tokens=8, temperature=0.8),
         backend='transformers',

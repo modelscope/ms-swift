@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import copy
 import hashlib
 import json
@@ -251,11 +252,12 @@ def _resolve(model_config):
         raw_config = json.load(file)
     architectures = list(raw_config.get('architectures') or [])
     model_type = model_config.model_type or raw_config.get('model_type')
-    is_multimodal = any(key in raw_config for key in (
-        'vision_config', 'visual_config', 'vit_config', 'audio_config', 'thinker_config'))
+    is_multimodal = any(
+        key in raw_config for key in ('vision_config', 'visual_config', 'vit_config', 'audio_config', 'thinker_config'))
     text_config = _sub_config(raw_config, ('text_config', 'language_config', 'llm_config'))
-    is_moe = 'moe' in ''.join(architectures).lower() or any(key in text_config for key in (
-        'num_experts', 'num_experts_per_tok', 'n_routed_experts', 'moe_intermediate_size'))
+    is_moe = 'moe' in ''.join(architectures).lower() or any(
+        key in text_config
+        for key in ('num_experts', 'num_experts_per_tok', 'n_routed_experts', 'moe_intermediate_size'))
     info = _ConfigInfo(
         model_dir=model_dir,
         model_name=model_config.model.rstrip('/').rsplit('/', 1)[-1].replace('___', '.'),
@@ -291,8 +293,8 @@ def _fingerprint(model_config, config: Any) -> str:
     return hashlib.sha256(_json_bytes(payload)).hexdigest()
 
 
-def _cache_key(fingerprint: str, detail: str, expand: Optional[str], training: bool, tuner_config,
-               train_config, frozen: bool, backend: str, parallel: dict) -> str:
+def _cache_key(fingerprint: str, detail: str, expand: Optional[str], training: bool, tuner_config, train_config,
+               frozen: bool, backend: str, parallel: dict) -> str:
     payload = {
         'fingerprint': fingerprint,
         'detail': detail,
@@ -367,7 +369,10 @@ def _apply_router_training(nodes: List[StructureNode], tuner_config, frozen: boo
         router.training = _estimated('frozen_base')
 
 
-def _apply_config_training(nodes: List[StructureNode], tuner_config, train_config, frozen: bool,
+def _apply_config_training(nodes: List[StructureNode],
+                           tuner_config,
+                           train_config,
+                           frozen: bool,
                            backend: str = 'hf') -> None:
     if frozen:
         for node in nodes:
@@ -445,19 +450,25 @@ def _config_structure(model_config,
         'parallel': parallel,
         'arch': arch,
         'config': {
-            'text': _known_values(text_config, (
-                'hidden_size', 'intermediate_size', 'num_attention_heads', 'num_key_value_heads',
-                'num_experts', 'n_routed_experts', 'num_experts_per_tok', 'vocab_size')),
-            'vision': _known_values(vision_config, (
-                'hidden_size', 'intermediate_size', 'num_heads', 'patch_size', 'depth')),
+            'text':
+            _known_values(text_config,
+                          ('hidden_size', 'intermediate_size', 'num_attention_heads', 'num_key_value_heads',
+                           'num_experts', 'n_routed_experts', 'num_experts_per_tok', 'vocab_size')),
+            'vision':
+            _known_values(vision_config, ('hidden_size', 'intermediate_size', 'num_heads', 'patch_size', 'depth')),
         },
     }
     nodes: List[StructureNode] = []
 
-    def add(node_id: str, parent_id: Optional[str], name: str, kind: str, *, part: str = 'other',
-            repeat: Optional[int] = None, details: Optional[dict] = None) -> StructureNode:
-        node = StructureNode(node_id, parent_id, name, '', kind, part=part, repeat=repeat,
-                             details=details or {})
+    def add(node_id: str,
+            parent_id: Optional[str],
+            name: str,
+            kind: str,
+            *,
+            part: str = 'other',
+            repeat: Optional[int] = None,
+            details: Optional[dict] = None) -> StructureNode:
+        node = StructureNode(node_id, parent_id, name, '', kind, part=part, repeat=repeat, details=details or {})
         nodes.append(node)
         if parent_id is not None:
             next(parent for parent in nodes if parent.id == parent_id).children.append(node_id)
@@ -465,8 +476,14 @@ def _config_structure(model_config,
 
     add('root', None, info.model_name, 'model', details={'architectures': info.architectures})
     if arch.get('vision_tower') or info.is_multimodal:
-        vit = add('vit', 'root', 'Vision / Audio Tower', 'tower', part='vit', repeat=_layer_count(vision_config),
-                  details=model['config']['vision'])
+        vit = add(
+            'vit',
+            'root',
+            'Vision / Audio Tower',
+            'tower',
+            part='vit',
+            repeat=_layer_count(vision_config),
+            details=model['config']['vision'])
         vit.module_paths = list(arch.get('vision_tower') or [])
         vit.module_path = vit.module_paths[0] if vit.module_paths else ''
     if arch.get('aligner') or info.is_multimodal:
@@ -481,7 +498,12 @@ def _config_structure(model_config,
     llm.module_paths = list(arch.get('language_model') or [])
     llm.module_path = llm.module_paths[0] if llm.module_paths else ''
     add('llm.embedding', 'llm', 'Token Embedding', 'embedding', part='llm')
-    add('llm.decoder', 'llm', 'Decoder Layer', 'repeated', part='llm', repeat=_layer_count(text_config),
+    add('llm.decoder',
+        'llm',
+        'Decoder Layer',
+        'repeated',
+        part='llm',
+        repeat=_layer_count(text_config),
         details=model['config']['text'])
     add('llm.decoder.attention', 'llm.decoder', 'Attention', 'attention', part='llm')
     mlp_name = 'MoE / MLP' if info.is_moe_model else 'MLP'
@@ -493,12 +515,11 @@ def _config_structure(model_config,
     if training:
         _apply_config_training(nodes, tuner_config, train_config, frozen, backend)
     training_summary = nodes[0].training if training else None
-    structure = ModelStructure(
-        'config', model, fingerprint, nodes, {
-            'total_params': total_params,
-            'total_params_source': total_params_source,
-            'training': training_summary,
-        })
+    structure = ModelStructure('config', model, fingerprint, nodes, {
+        'total_params': total_params,
+        'total_params_source': total_params_source,
+        'training': training_summary,
+    })
     return structure.to_dict()
 
 
@@ -679,9 +700,9 @@ def _apply_meta_training(model, model_config, arch, tuner_config, train_config, 
                 trainable_regex=train_config.trainable_parameters_regex)
         return model
     from peft import get_peft_model
-    from twinkle.model.transformers.target_modules import expand_modules_to_save, expand_multimodal_lora_target
 
     from swift.dev.builder.adapter import _build_adapter_config
+    from twinkle.model.transformers.target_modules import expand_modules_to_save, expand_multimodal_lora_target
 
     adapter_config = _build_adapter_config(tuner_config, task_type=model_config.task_type)
     expand_multimodal_lora_target(
@@ -698,10 +719,17 @@ def _apply_meta_training(model, model_config, arch, tuner_config, train_config, 
     return model
 
 
-def _meta_structure(model_config, *, expand: Optional[str] = None, training: bool, tuner_config, train_config,
-                    frozen: bool, base: Optional[dict] = None) -> dict:
+def _meta_structure(model_config,
+                    *,
+                    expand: Optional[str] = None,
+                    training: bool,
+                    tuner_config,
+                    train_config,
+                    frozen: bool,
+                    base: Optional[dict] = None) -> dict:
     # Training-stack imports stay here: config mode must neither pay nor require them.
     import torch
+
     from swift.dev.builder.model import load_model_processor
     from swift.dev.model.loader import ModelArch, resolve_loader_cls
 
@@ -750,8 +778,11 @@ def _meta_structure(model_config, *, expand: Optional[str] = None, training: boo
         'meta',
         base['model'],
         base['config_fingerprint'],
-        ordered_nodes,
-        {'total_params': total_params, 'total_params_source': 'meta', 'training': training_summary},
+        ordered_nodes, {
+            'total_params': total_params,
+            'total_params_source': 'meta',
+            'training': training_summary
+        },
         requested_detail='meta')
     return structure.to_dict()
 
@@ -776,8 +807,8 @@ def _meta_process_entry(result_path: str, log_path: str, model_config, *, expand
     os._exit(0)
 
 
-def _run_meta_worker(model_config, tuner_config, train_config, *, expand: Optional[str], training: bool,
-                     frozen: bool, timeout_s: float, base: dict) -> dict:
+def _run_meta_worker(model_config, tuner_config, train_config, *, expand: Optional[str], training: bool, frozen: bool,
+                     timeout_s: float, base: dict) -> dict:
     # Load registries before fork so the worker's timeout only covers model construction.
     from swift.dev.model import loader as _loader
     del _loader
@@ -855,9 +886,8 @@ def inspect_model(model_config,
         frozen=frozen,
         backend=backend,
         parallel=parallel)
-    config_key = _cache_key(
-        fallback['config_fingerprint'], 'config', expand, training, tuner_config, train_config, frozen, backend,
-        parallel)
+    config_key = _cache_key(fallback['config_fingerprint'], 'config', expand, training, tuner_config, train_config,
+                            frozen, backend, parallel)
     cached = _cache_get(config_key)
     fallback = cached or fallback
     _cache_put(config_key, fallback)
@@ -866,13 +896,14 @@ def inspect_model(model_config,
     if backend == 'megatron':
         fallback['requested_detail'] = 'meta'
         fallback['warnings'].append({
-            'code': 'megatron_meta_unsupported',
-            'message': 'Megatron exact inspection needs a live mcore model and is not supported by the static view.',
+            'code':
+            'megatron_meta_unsupported',
+            'message':
+            'Megatron exact inspection needs a live mcore model and is not supported by the static view.',
         })
         return fallback
-    meta_key = _cache_key(
-        fallback['config_fingerprint'], 'meta', expand, training, tuner_config, train_config, frozen, backend,
-        parallel)
+    meta_key = _cache_key(fallback['config_fingerprint'], 'meta', expand, training, tuner_config, train_config, frozen,
+                          backend, parallel)
     cached = _cache_get(meta_key)
     if cached is not None:
         return cached

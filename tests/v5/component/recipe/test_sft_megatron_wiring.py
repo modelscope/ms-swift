@@ -1,22 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """The task_forward SFT recipes must thread the Megatron/MoE configs (inside one RecipeConfigs)
 through to assembly and the loop; CPU-only, the stages are captured, never executed."""
+import pytest
 from importlib import import_module
 from types import SimpleNamespace
 
-import pytest
-
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    MegatronConfig,
-    ModelConfig,
-    MoEConfig,
-    TemplateConfig,
-    TrainConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, MegatronConfig, ModelConfig,
+                              MoEConfig, TemplateConfig, TrainConfig)
 
 # The package __init__ re-exports the run_sft FUNCTION, shadowing the same-named submodule attr;
 # import_module resolves the real module from sys.modules.
@@ -37,7 +27,10 @@ def _configs(task_type, **model_kw):
 @pytest.mark.parametrize('recipe,task_type,model_kw', [
     ('run_embedding', 'embedding', {}),
     ('run_reranker', 'reranker', {}),
-    ('run_seq_cls', 'seq_cls', {'problem_type': 'single_label_classification', 'num_labels': 3}),
+    ('run_seq_cls', 'seq_cls', {
+        'problem_type': 'single_label_classification',
+        'num_labels': 3
+    }),
 ])
 def test_recipe_threads_megatron_configs(monkeypatch, recipe, task_type, model_kw):
     mc, mo = MegatronConfig(), MoEConfig()
@@ -64,7 +57,10 @@ def test_recipe_threads_megatron_configs(monkeypatch, recipe, task_type, model_k
 @pytest.mark.parametrize('recipe,task_type,model_kw', [
     ('run_embedding', 'embedding', {}),
     ('run_reranker', 'reranker', {}),
-    ('run_seq_cls', 'seq_cls', {'problem_type': 'single_label_classification', 'num_labels': 3}),
+    ('run_seq_cls', 'seq_cls', {
+        'problem_type': 'single_label_classification',
+        'num_labels': 3
+    }),
 ])
 def test_recipe_defaults_keep_the_hf_path_none(monkeypatch, recipe, task_type, model_kw):
     seen = {}

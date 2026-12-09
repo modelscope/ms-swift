@@ -2,6 +2,7 @@
 """Construction input for ``Template.from_spec``: ``TemplateConfig`` fields (``template`` ->
 ``template_type``) plus the ``ModelConfig`` subset needed to rebuild the processor on a worker."""
 from __future__ import annotations
+
 import dataclasses
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Tuple
@@ -56,18 +57,18 @@ class TemplateSpec:
     media_types: Tuple[str, ...]
 
     @classmethod
-    def from_dict(cls, value: Dict[str, Any]) -> "TemplateSpec":
+    def from_dict(cls, value: Dict[str, Any]) -> 'TemplateSpec':
         data = dict(value)
-        model = data.get("model")
+        model = data.get('model')
         if isinstance(model, dict):
-            processor_kwargs = model.get("processor_kwargs", ())
-            model = {**model, "processor_kwargs": tuple(tuple(item) for item in processor_kwargs)}
-            data["model"] = ModelRef(**model)
-        model_info = data.get("model_info")
+            processor_kwargs = model.get('processor_kwargs', ())
+            model = {**model, 'processor_kwargs': tuple(tuple(item) for item in processor_kwargs)}
+            data['model'] = ModelRef(**model)
+        model_info = data.get('model_info')
         if isinstance(model_info, dict):
-            data["model_info"] = ModelInfo(**model_info)
-        data["media_types"] = tuple(data["media_types"])
+            data['model_info'] = ModelInfo(**model_info)
+        data['media_types'] = tuple(data['media_types'])
         return cls(**data)
 
-    def replace(self, **changes) -> "TemplateSpec":
+    def replace(self, **changes) -> 'TemplateSpec':
         return dataclasses.replace(self, **changes)

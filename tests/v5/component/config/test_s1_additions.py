@@ -1,9 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """CLI/parse cases the moved suites do not already pin. No model, no GPU, no hub."""
 from __future__ import annotations
+
 import importlib
 import json
-
 import pytest
 
 from swift.dev.cli._megatron_compat import configure_megatron, is_megatron_argv, peek_backend
@@ -12,21 +12,9 @@ from swift.dev.cli.merge import parse_merge_configs
 from swift.dev.cli.parser import resolve_argv
 from swift.dev.cli.rl import run_rl_configs
 from swift.dev.cli.sft import parse_sft_configs, sft_main
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    MoEConfig,
-    PluginConfig,
-    QuantizeConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig, MoEConfig,
+                              PluginConfig, QuantizeConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig,
+                              TunerConfig)
 
 
 def _fake_model(tmp_path, name: str = 'model') -> str:
@@ -139,8 +127,8 @@ def test_unknown_rl_type_is_refused_at_both_layers(monkeypatch):
 
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
     with pytest.raises(SystemExit):
-        parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd',
-                          '--rlhf_type', 'definitely_not_an_rl_type'])
+        parse_rl_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'definitely_not_an_rl_type'])
     configs = _training_configs(rl_type='grpo')
     configs['rl_config'].rl_type = 'definitely_not_an_rl_type'  # bypass the Literal, drive the else
     with pytest.raises(ValueError, match='has no recipe'):
@@ -180,14 +168,21 @@ def test_merge_replace_if_exists_is_threaded_to_the_recipe(tmp_path, monkeypatch
 
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
     monkeypatch.setattr('swift.dev.recipe.export.run_merge_lora', fake_merge)
-    merge_main(['--model', _fake_model(tmp_path), '--adapters', 'a', '--replace_if_exists', 'true',
-               '--load_args', 'false'])
+    merge_main(
+        ['--model',
+         _fake_model(tmp_path), '--adapters', 'a', '--replace_if_exists', 'true', '--load_args', 'false'])
     assert captured['replace_if_exists'] is True
 
 
 @pytest.mark.parametrize('field', [
-    'vllm_enable_lora', 'orm_model', 'prm_model', 'reward_model', 'custom_register_path',
-    'tuner_backend', 'use_vllm', 'generation_max_length',
+    'vllm_enable_lora',
+    'orm_model',
+    'prm_model',
+    'reward_model',
+    'custom_register_path',
+    'tuner_backend',
+    'use_vllm',
+    'generation_max_length',
 ])
 def test_removed_options_carry_their_exact_migration_note(field):
     """Removed flags keep their exact migration text, so a rewritten replacement note cannot
@@ -209,8 +204,8 @@ def test_megatron_variant_switches_the_legacy_contract_key():
     # an mcore-conversion knob: refused under megatron_sft with that contract named in the message
     assert 'mcore_adapter' in megatron_extras
     with pytest.raises(ValueError, match='unsupported by `megatron_sft`'):
-        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--backend', 'megatron',
-                           '--mcore_adapter', '1'])
+        parse_sft_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--backend', 'megatron', '--mcore_adapter', '1'])
     # without --backend megatron the same flag is not an sft Config field either: it dies as
     # unrecognized -- a different, also loud, failure -- rather than a guided legacy refusal
     with pytest.raises(ValueError, match='Unrecognized'):
@@ -235,9 +230,8 @@ def test_sft_parser_returns_every_config_key(tmp_path):
     key is a KeyError downstream, not a visible failure here."""
     configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd'])
     assert set(configs) == {
-        'model_config', 'plugin_config', 'template_config', 'dataset_config', 'train_config',
-        'distributed_config', 'checkpoint_config', 'logging_config', 'tuner_config', 'quantize_config',
-        'megatron_config', 'moe_config'
+        'model_config', 'plugin_config', 'template_config', 'dataset_config', 'train_config', 'distributed_config',
+        'checkpoint_config', 'logging_config', 'tuner_config', 'quantize_config', 'megatron_config', 'moe_config'
     }
 
 
@@ -247,9 +241,9 @@ def test_rl_parser_returns_every_config_key(tmp_path):
 
     configs = parse_rl_configs(['--model', _fake_model(tmp_path), '--dataset', 'd', '--rlhf_type', 'dpo'])
     assert set(configs) == {
-        'model_config', 'plugin_config', 'template_config', 'dataset_config', 'train_config',
-        'distributed_config', 'checkpoint_config', 'logging_config', 'tuner_config', 'generation_config',
-        'rollout_config', 'rl_config', 'reward_config', 'quantize_config', 'megatron_config', 'moe_config'
+        'model_config', 'plugin_config', 'template_config', 'dataset_config', 'train_config', 'distributed_config',
+        'checkpoint_config', 'logging_config', 'tuner_config', 'generation_config', 'rollout_config', 'rl_config',
+        'reward_config', 'quantize_config', 'megatron_config', 'moe_config'
     }
 
 
@@ -257,13 +251,11 @@ def test_megatron_tuner_is_limited_to_full_and_lora():
     """dev Megatron training supports only full/lora; trainable_tokens is refused with
     NotImplementedError rather than silently building an adapter mcore cannot consume."""
     with pytest.raises(NotImplementedError, match='full, lora'):
-        configure_megatron(
-            ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'),
-            TunerConfig(tuner='trainable_tokens'))
+        configure_megatron(ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'),
+                           TunerConfig(tuner='trainable_tokens'))
     # full maps to None (no adapter); lora is kept as-is
-    assert configure_megatron(
-        ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'),
-        TunerConfig(tuner='full')) is None
+    assert configure_megatron(ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'),
+                              TunerConfig(tuner='full')) is None
     tuner = TunerConfig(tuner='lora')
     assert configure_megatron(ModelConfig(), TrainConfig(), DistributedConfig(backend='megatron'), tuner) is tuner
 
@@ -275,8 +267,11 @@ def test_export_rejects_unknown_flags(tmp_path):
     with pytest.raises(ValueError, match='Unrecognized'):
         # The adapter path must be an existing local dir: the checkpoint-args restore in parse runs
         # before the unknown-flag refusal and would otherwise hit the hub for a missing path.
-        parse_export_configs(['--model', _fake_model(tmp_path), '--to_peft_format', 'true',
-                              '--adapters', _fake_model(tmp_path, 'adapter'), '--quant_method_typo', 'gptq'])
+        parse_export_configs([
+            '--model',
+            _fake_model(tmp_path), '--to_peft_format', 'true', '--adapters',
+            _fake_model(tmp_path, 'adapter'), '--quant_method_typo', 'gptq'
+        ])
 
 
 def test_export_output_dir_explicit_wins_and_default_falls_back(tmp_path):
@@ -284,11 +279,15 @@ def test_export_output_dir_explicit_wins_and_default_falls_back(tmp_path):
     given the derived default is the plain 'output' directory."""
     from swift.dev.cli.export import parse_export_configs
     out = str(tmp_path / 'explicit')
-    configs = parse_export_configs(
-        ['--model', _fake_model(tmp_path), '--to_peft_format', 'true', '--adapters', 'a', '--output_dir', out, '--load_args', 'false'])
+    configs = parse_export_configs([
+        '--model',
+        _fake_model(tmp_path), '--to_peft_format', 'true', '--adapters', 'a', '--output_dir', out, '--load_args',
+        'false'
+    ])
     assert configs['checkpoint_config'].output_dir == out
     configs = parse_export_configs(
-        ['--model', _fake_model(tmp_path), '--to_peft_format', 'true', '--adapters', 'a', '--load_args', 'false'])
+        ['--model',
+         _fake_model(tmp_path), '--to_peft_format', 'true', '--adapters', 'a', '--load_args', 'false'])
     assert configs['checkpoint_config'].output_dir == 'output'
 
 
@@ -303,28 +302,36 @@ def test_pt_reuses_the_sft_surface_under_the_pt_contract_key():
     assert shared
     field = shared[0]
     with pytest.raises(ValueError, match='unsupported by `pt`'):
-        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', f'--{field}', '1'],
-                          command='pt')
+        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', f'--{field}', '1'], command='pt')
 
 
 def test_cached_dataset_export_forces_eager_encoding(tmp_path, caplog):
     """--to_cached_dataset pins lazy_tokenize=False (a cached dataset must be materialised to
     be saved) and says so when overriding an explicit True."""
     import logging
+
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     monkeypatch_targets = ('swift.dev.config.process_and_validate_configs', )
     with pytest.MonkeyPatch.context() as patch:
         for target in monkeypatch_targets:
             patch.setattr(target, lambda *_a, **_k: None)
-        patch.setattr('swift.dev.recipe.export.export_cached_dataset',
-                      lambda *a, **k: (str(tmp_path / 'train'), None))
+        patch.setattr('swift.dev.recipe.export.export_cached_dataset', lambda *a, **k: (str(tmp_path / 'train'), None))
         # an explicit lazy_tokenize=True is overridden with a warning
         with caplog.at_level(logging.WARNING, logger='swift.dev'):
-            run_export_configs(parse_export_configs([
-                '--model', _fake_model(tmp_path), '--dataset', 'd', '--to_cached_dataset', 'true',
-                '--lazy_tokenize', 'true', '--output_dir', str(tmp_path / 'out'),
-            ]))
+            run_export_configs(
+                parse_export_configs([
+                    '--model',
+                    _fake_model(tmp_path),
+                    '--dataset',
+                    'd',
+                    '--to_cached_dataset',
+                    'true',
+                    '--lazy_tokenize',
+                    'true',
+                    '--output_dir',
+                    str(tmp_path / 'out'),
+                ]))
         assert any('overrides lazy_tokenize' in rec.message for rec in caplog.records)
 
 
@@ -342,13 +349,12 @@ def test_missing_args_json_is_not_an_error(tmp_path):
 def test_moe_aux_loss_coeff_folds_a_lone_value_to_a_scalar(tmp_path):
     """``Union[float, List[float]]`` parses as a list so a repeated flag stays expressible, then
     a lone value collapses back to the scalar the mcore router expects."""
-    configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd',
-                                 '--moe_aux_loss_coeff', '1e-3'])
+    configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd', '--moe_aux_loss_coeff', '1e-3'])
     assert configs['moe_config'].moe_aux_loss_coeff == 1e-3
     assert not isinstance(configs['moe_config'].moe_aux_loss_coeff, list)
     # repeated values stay a list, in argv order
-    configs = parse_sft_configs(['--model', _fake_model(tmp_path), '--dataset', 'd',
-                                 '--moe_aux_loss_coeff', '1e-3', '2e-3'])
+    configs = parse_sft_configs(
+        ['--model', _fake_model(tmp_path), '--dataset', 'd', '--moe_aux_loss_coeff', '1e-3', '2e-3'])
     assert configs['moe_config'].moe_aux_loss_coeff == [1e-3, 2e-3]
 
 
@@ -381,6 +387,6 @@ def test_rl_validate_orchestration_survives_default_rollout():
     from swift.dev.config import process_and_validate_configs
 
     for argv in (['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'dpo'],
-                 ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'grpo',
-                  '--orm', 'accuracy']):
+                 ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'grpo', '--orm',
+                  'accuracy']):
         process_and_validate_configs(parse_rl_configs(argv), resolve_model=False)  # validate only

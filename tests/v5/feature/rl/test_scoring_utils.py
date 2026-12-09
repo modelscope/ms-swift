@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import math
-
-import torch
 import pytest
+import torch
 
 
 class TestPlanDeviceGroups:
@@ -131,8 +130,7 @@ class TestAccumulateRewardMetric:
         metric = self._Metric()
         metric.batches.append('stale')  # a previous batch's data
         rewards = torch.tensor([[1.0, 4.0], [2.0, 6.0]])
-        accumulate_reward_metric(metric, rewards, [2, 3],
-                                 scorer_names=['acc', 'fmt'], reward_weights=[1.0, 1.0])
+        accumulate_reward_metric(metric, rewards, [2, 3], scorer_names=['acc', 'fmt'], reward_weights=[1.0, 1.0])
         assert 'stale' not in metric.batches  # the stale batch is gone after reset
         rewards_dict, lengths = metric.batches[0]
         assert rewards_dict == {'acc': [1.0, 2.0], 'fmt': [4.0, 6.0], 'total': [5.0, 8.0]}
@@ -143,7 +141,6 @@ class TestAccumulateRewardMetric:
         from swift.dev.utils.scoring import accumulate_reward_metric
 
         metric = self._Metric()
-        accumulate_reward_metric(metric, torch.tensor([[2.0, 3.0]]), [1],
-                                 scorer_names=[], reward_weights=None)
+        accumulate_reward_metric(metric, torch.tensor([[2.0, 3.0]]), [1], scorer_names=[], reward_weights=None)
         rewards_dict, _ = metric.batches[0]
         assert rewards_dict == {'total': [5.0]}

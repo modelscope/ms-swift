@@ -1,10 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """OpenAI chat client for the SGLang deployment (reference-only: requires SGLang installed)."""
 from __future__ import annotations
 
 import os
-
 from openai import OpenAI
 
 # The gateway root including its --route_prefix; the OpenAI SDK appends /chat/completions itself.

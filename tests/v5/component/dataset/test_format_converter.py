@@ -1,17 +1,24 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
-from typing import Any, Dict, List
-
 import pytest
 from datasets import Dataset as HfDataset
+from typing import Any, Dict, List
 
 
 def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
     """Every row must survive conversion, and the reward reference must equal the assistant turn."""
     from swift.dev.dataset.loader.llm import Gsm8kGRPOPreprocessor
 
-    rows = [{'query': '1+1?', 'answer': '#### 2'}, {'query': '2+2?', 'answer': '#### 4'},
-            {'query': '3+3?', 'answer': '#### 6'}]
+    rows = [{
+        'query': '1+1?',
+        'answer': '#### 2'
+    }, {
+        'query': '2+2?',
+        'answer': '#### 4'
+    }, {
+        'query': '3+3?',
+        'answer': '#### 6'
+    }]
     raw = HfDataset.from_list(rows)
     converted = Gsm8kGRPOPreprocessor()(raw, num_proc=1, load_from_cache_file=False)
     assert len(converted) == 3, 'every row must survive: the reference answer is what the reward reads'
@@ -22,6 +29,7 @@ def test_gsm8k_grpo_preprocessor_keeps_the_reference_answer():
         user_data = dict(row['user_data'])
         assert user_data['solution'] == assistant  # and the reward's reference is the SAME answer
         assert row['messages'][0]['content'].startswith(source['query'])
+
 
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
@@ -54,6 +62,7 @@ def build_template(processor, max_length=8192):
 
 def test_list_formats_is_in_detection_order():
     from swift.dev.dataset.format_converter import list_formats
+
     # Lowest priority first -- the order the factory asks detectors in.
     assert list_formats() == ['openai', 'preference', 'alpaca', 'response']
 
@@ -132,11 +141,26 @@ def test_response_prepends_system_and_flattens_history():
     rows = convert_rows([{'system': 's', 'query': 'q', 'response': 'a', 'history': [['h1', 'h2']]}])
     assert rows == [{
         'messages': [
-            {'role': 'system', 'content': 's'},
-            {'role': 'user', 'content': 'h1'},
-            {'role': 'assistant', 'content': 'h2'},
-            {'role': 'user', 'content': 'q'},
-            {'role': 'assistant', 'content': 'a'},
+            {
+                'role': 'system',
+                'content': 's'
+            },
+            {
+                'role': 'user',
+                'content': 'h1'
+            },
+            {
+                'role': 'assistant',
+                'content': 'h2'
+            },
+            {
+                'role': 'user',
+                'content': 'q'
+            },
+            {
+                'role': 'assistant',
+                'content': 'a'
+            },
         ]
     }]
 
@@ -209,7 +233,12 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
     }, {
         'role': 'assistant',
         'content': None,
-        'tool_calls': [{'function': {'name': 'get_weather', 'arguments': '{"city": "SF"}'}}]
+        'tool_calls': [{
+            'function': {
+                'name': 'get_weather',
+                'arguments': '{"city": "SF"}'
+            }
+        }]
     }, {
         'role': 'tool',
         'content': 'sunny'
@@ -217,10 +246,24 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
     rows = convert_rows([{'messages': raw}])
     assert rows == [{
         'messages': [
-            {'role': 'user', 'content': 'weather?'},
+            {
+                'role': 'user',
+                'content': 'weather?'
+            },
             # arguments arrives as a JSON string and is parsed to a dict.
-            {'role': 'tool_call', 'content': {'name': 'get_weather', 'arguments': {'city': 'SF'}}},
-            {'role': 'tool_response', 'content': 'sunny'},
+            {
+                'role': 'tool_call',
+                'content': {
+                    'name': 'get_weather',
+                    'arguments': {
+                        'city': 'SF'
+                    }
+                }
+            },
+            {
+                'role': 'tool_response',
+                'content': 'sunny'
+            },
         ]
     }]
 
@@ -230,36 +273,86 @@ def test_openai_tool_calls_expand_into_a_tool_call_message():
 
 def test_anthropic_content_blocks_expand_and_lift_images():
     raw = [{
-        'role': 'user',
+        'role':
+        'user',
         'content': [
-            {'type': 'text', 'text': 'what is this'},
-            {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': 'AAA'}},
+            {
+                'type': 'text',
+                'text': 'what is this'
+            },
+            {
+                'type': 'image',
+                'source': {
+                    'type': 'base64',
+                    'media_type': 'image/png',
+                    'data': 'AAA'
+                }
+            },
         ]
     }, {
         'role': 'assistant',
-        'content': [{'type': 'tool_use', 'name': 'search', 'input': {'q': 1}}]
+        'content': [{
+            'type': 'tool_use',
+            'name': 'search',
+            'input': {
+                'q': 1
+            }
+        }]
     }, {
         'role': 'user',
-        'content': [{'type': 'tool_result', 'content': 'result'}]
+        'content': [{
+            'type': 'tool_result',
+            'content': 'result'
+        }]
     }]
     rows = convert_rows([{'messages': raw}])
     assert rows == [{
         'messages': [
-            {'role': 'user', 'content': 'what is this<image>'},
-            {'role': 'tool_call', 'content': {'name': 'search', 'arguments': {'q': 1}}},
-            {'role': 'tool_response', 'content': 'result'},
+            {
+                'role': 'user',
+                'content': 'what is this<image>'
+            },
+            {
+                'role': 'tool_call',
+                'content': {
+                    'name': 'search',
+                    'arguments': {
+                        'q': 1
+                    }
+                }
+            },
+            {
+                'role': 'tool_response',
+                'content': 'result'
+            },
         ],
         # The image block is lifted out of the dialogue into the standard top-level images column,
         # as a base64 data URI, then cast to the {bytes, path} layout the encoder expects.
-        'images': [{'bytes': None, 'path': 'data:image/png;base64,AAA'}],
+        'images': [{
+            'bytes': None,
+            'path': 'data:image/png;base64,AAA'
+        }],
     }]
 
 
 def test_anthropic_url_image_block_yields_a_plain_url():
-    raw = [{'role': 'user', 'content': [
-        {'type': 'text', 'text': 'look'},
-        {'type': 'image', 'source': {'type': 'url', 'url': 'http://x/y.png'}},
-    ]}]
+    raw = [{
+        'role':
+        'user',
+        'content': [
+            {
+                'type': 'text',
+                'text': 'look'
+            },
+            {
+                'type': 'image',
+                'source': {
+                    'type': 'url',
+                    'url': 'http://x/y.png'
+                }
+            },
+        ]
+    }]
     rows = convert_rows([{'messages': raw}])
     assert rows[0]['images'] == [{'bytes': None, 'path': 'http://x/y.png'}]
     assert rows[0]['messages'][0]['content'] == 'look<image>'
@@ -278,7 +371,12 @@ def test_mixed_content_rows_survive_a_pooled_map():
     }, {
         'role': 'assistant',
         'content': None,
-        'tool_calls': [{'function': {'name': 'get_weather', 'arguments': '{"city": "SF"}'}}]
+        'tool_calls': [{
+            'function': {
+                'name': 'get_weather',
+                'arguments': '{"city": "SF"}'
+            }
+        }]
     }, {
         'role': 'tool',
         'content': 'sunny'
@@ -295,12 +393,34 @@ def test_mixed_content_rows_survive_a_pooled_map():
 
 @needs_model
 @pytest.mark.parametrize(
-    'raw',
-    [
-        [{'query': 'hello there', 'response': 'hi'}],
-        [{'instruction': 'say hi', 'input': 'please', 'output': 'hi'}],
-        [{'messages': [{'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'hi'}]}],
-        [{'conversations': [{'from': 'human', 'value': 'hello'}, {'from': 'gpt', 'value': 'hi'}]}],
+    'raw', [
+        [{
+            'query': 'hello there',
+            'response': 'hi'
+        }],
+        [{
+            'instruction': 'say hi',
+            'input': 'please',
+            'output': 'hi'
+        }],
+        [{
+            'messages': [{
+                'role': 'user',
+                'content': 'hello'
+            }, {
+                'role': 'assistant',
+                'content': 'hi'
+            }]
+        }],
+        [{
+            'conversations': [{
+                'from': 'human',
+                'value': 'hello'
+            }, {
+                'from': 'gpt',
+                'value': 'hi'
+            }]
+        }],
     ],
     ids=['response', 'alpaca', 'openai-swift', 'from-value'])
 def test_converted_rows_encode_to_input_ids(processor, raw):
@@ -317,17 +437,36 @@ def test_converted_rows_encode_to_input_ids(processor, raw):
 def test_detection_priorities_are_the_pinned_numbers():
     """Pin the numeric priority values, not just their order, so any renumbering is caught."""
     from swift.dev.dataset.format_converter import FORMAT_MAPPING
-    assert {name: cls.priority for name, cls in FORMAT_MAPPING.items()} == {
-        'openai': 10, 'preference': 15, 'alpaca': 20, 'response': 1000}
+    assert {
+        name: cls.priority
+        for name, cls in FORMAT_MAPPING.items()
+    } == {
+        'openai': 10,
+        'preference': 15,
+        'alpaca': 20,
+        'response': 1000
+    }
 
 
 def test_role_aliases_normalize_through_a_real_convert():
     rows = convert_rows([{
         'conversations': [
-            {'from': 'system', 'value': 'be helpful'},
-            {'from': 'human', 'value': 'hello'},
-            {'from': 'gpt', 'value': 'hi'},
-            {'from': 'bot', 'value': 'hi again'},
+            {
+                'from': 'system',
+                'value': 'be helpful'
+            },
+            {
+                'from': 'human',
+                'value': 'hello'
+            },
+            {
+                'from': 'gpt',
+                'value': 'hi'
+            },
+            {
+                'from': 'bot',
+                'value': 'hi again'
+            },
         ]
     }])
     assert [m['role'] for m in rows[0]['messages']] == ['system', 'user', 'assistant', 'assistant']

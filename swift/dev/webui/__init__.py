@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from .component import (COMPONENT_CLASSES, ComponentError, IteratorComponent,
-                         ResourceComponent, StageComponent, TaskComponent,
-                         load_code_component, load_plugin_source, register_component)
+from .component import (COMPONENT_CLASSES, ComponentError, IteratorComponent, ResourceComponent, StageComponent,
+                        TaskComponent, load_code_component, load_plugin_source, register_component)
 from .descriptor import LIFECYCLES, ComponentDescriptor, ParamSpec, PortSpec
 from .graph import EdgeSpec, FrameSpec, Graph, GraphValidationError, NodeSpec, parse_declaration
 from .registry import REGISTRY, validate_registry

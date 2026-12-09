@@ -3,10 +3,10 @@
 definitions); each sub-check carries a single-point, data-level reverse control."""
 
 import math
-
 import numpy as np
 import pytest
 import torch
+
 from twinkle.loss import GKDLoss, OPSDLoss
 
 TOL_ZERO = 1e-6
@@ -16,31 +16,28 @@ MEASUREMENTS = []
 
 
 def _record(tag, expected, measured, tol, reverse_measured=None, reverse_msg=None):
-    MEASUREMENTS.append(
-        {
-            "tag": tag,
-            "expected": float(expected),
-            "measured": float(measured),
-            "tol": tol,
-            "reverse_measured": None if reverse_measured is None else float(reverse_measured),
-            "reverse_red": reverse_msg,
-        }
-    )
+    MEASUREMENTS.append({
+        'tag': tag,
+        'expected': float(expected),
+        'measured': float(measured),
+        'tol': tol,
+        'reverse_measured': None if reverse_measured is None else float(reverse_measured),
+        'reverse_red': reverse_msg,
+    })
 
 
 def _close(measured, expected, tol, tag):
     assert abs(float(measured) - float(expected)) <= tol, (
-        f"{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}"
-    )
+        f'{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}')
 
 
 def _red(fn, tag):
     try:
         fn()
     except AssertionError as exc:
-        assert tag in str(exc), f"{tag}: red for the wrong reason: {exc}"
+        assert tag in str(exc), f'{tag}: red for the wrong reason: {exc}'
         return str(exc)
-    raise AssertionError(f"{tag}: reverse control did NOT go red")
+    raise AssertionError(f'{tag}: reverse control did NOT go red')
 
 
 # --- independent fp32 numpy oracle primitives --------------------------------------------------
@@ -115,14 +112,14 @@ def _gkd_topk_oracle(student, teacher, labels, k, beta, temperature=1.0):
 
 def test_gkd_identical_zero_all_betas():
     student, _, labels = _case()
-    tag = "a2.gkd_identical_zero"
+    tag = 'a2.gkd_identical_zero'
     for beta in (0.0, 1.0, 0.5, 0.3):
-        out = GKDLoss(beta=beta)({"labels": labels}, {"logits": student}, teacher_logits=student.clone())["loss"].item()
+        out = GKDLoss(beta=beta)({'labels': labels}, {'logits': student}, teacher_logits=student.clone())['loss'].item()
         _close(out, 0.0, TOL_ZERO, tag)
     # reverse control: perturb ONE valid teacher token's logits by +0.5 -> loss > 0 -> RED
     teacher_bad = student.clone()
     teacher_bad[0, 2, 0] += 0.5
-    bad = GKDLoss(beta=0.5)({"labels": labels}, {"logits": student}, teacher_logits=teacher_bad)["loss"].item()
+    bad = GKDLoss(beta=0.5)({'labels': labels}, {'logits': student}, teacher_logits=teacher_bad)['loss'].item()
     msg = _red(lambda: _close(bad, 0.0, TOL_ZERO, tag), tag)
     _record(tag, 0.0, out, TOL_ZERO, bad, msg)
 
@@ -132,18 +129,18 @@ def test_gkd_identical_zero_all_betas():
 
 def test_gkd_forward_reverse_kl_oracle():
     student, teacher, labels = _case()
-    tag = "a2.gkd_kl_oracle"
+    tag = 'a2.gkd_kl_oracle'
     for beta in (0.0, 1.0, 0.5, 0.3):
         expected = _gkd_oracle(student, teacher, labels, beta)
-        out = GKDLoss(beta=beta)({"labels": labels}, {"logits": student}, teacher_logits=teacher)["loss"].item()
-        _close(out, expected, TOL, f"{tag}.beta{beta}")
-        _record(f"{tag}.beta{beta}", expected, out, TOL)
+        out = GKDLoss(beta=beta)({'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
+        _close(out, expected, TOL, f'{tag}.beta{beta}')
+        _record(f'{tag}.beta{beta}', expected, out, TOL)
     # reverse control: beta=0 product must NOT match the REVERSE-KL oracle (directions differ)
-    fwd = GKDLoss(beta=0.0)({"labels": labels}, {"logits": student}, teacher_logits=teacher)["loss"].item()
+    fwd = GKDLoss(beta=0.0)({'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
     rev_oracle = _gkd_oracle(student, teacher, labels, 1.0)
     msg = _red(lambda: _close(fwd, rev_oracle, TOL, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = fwd
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    MEASUREMENTS[-1]['reverse_measured'] = fwd
+    MEASUREMENTS[-1]['reverse_red'] = msg
 
 
 # --- GKD temperature scaling: softmax(logits/T), no extra T^2 rescale ----------------------------
@@ -151,22 +148,28 @@ def test_gkd_forward_reverse_kl_oracle():
 
 def test_gkd_temperature_scaling():
     student, teacher, labels = _case()
-    tag = "a2.gkd_temperature"
+    tag = 'a2.gkd_temperature'
     for beta in (0.0, 1.0, 0.5):
         expected_t2 = _gkd_oracle(student, teacher, labels, beta, temperature=2.0)
-        out_t2 = GKDLoss(beta=beta, temperature=2.0)({"labels": labels}, {"logits": student}, teacher_logits=teacher)[
-            "loss"
-        ].item()
-        _close(out_t2, expected_t2, TOL, f"{tag}.beta{beta}")
-        _record(f"{tag}.beta{beta}", expected_t2, out_t2, TOL)
+        out_t2 = GKDLoss(
+            beta=beta, temperature=2.0)({
+                'labels': labels
+            }, {
+                'logits': student
+            }, teacher_logits=teacher)['loss'].item()
+        _close(out_t2, expected_t2, TOL, f'{tag}.beta{beta}')
+        _record(f'{tag}.beta{beta}', expected_t2, out_t2, TOL)
     # reverse control: T=1 oracle vs the T=2 product (single point: the temperature) -> RED
     expected_t1 = _gkd_oracle(student, teacher, labels, 0.0, temperature=1.0)
-    out_t2 = GKDLoss(beta=0.0, temperature=2.0)({"labels": labels}, {"logits": student}, teacher_logits=teacher)[
-        "loss"
-    ].item()
+    out_t2 = GKDLoss(
+        beta=0.0, temperature=2.0)({
+            'labels': labels
+        }, {
+            'logits': student
+        }, teacher_logits=teacher)['loss'].item()
     msg = _red(lambda: _close(out_t2, expected_t1, TOL, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = out_t2
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    MEASUREMENTS[-1]['reverse_measured'] = out_t2
+    MEASUREMENTS[-1]['reverse_red'] = msg
 
 
 def test_gkd_response_framed_full_vocab_matches_tensor_and_numpy_oracle():
@@ -175,10 +178,18 @@ def test_gkd_response_framed_full_vocab_matches_tensor_and_numpy_oracle():
     rows = [teacher[index][mask[index]] for index in range(teacher.shape[0])]
     for beta in (0.0, 0.5, 1.0):
         expected = _gkd_oracle(student, teacher, labels, beta, temperature=2.0)
-        listed = GKDLoss(beta=beta, temperature=2.0)(
-            {'labels': labels}, {'logits': student}, teacher_logits=rows)['loss'].item()
-        dense = GKDLoss(beta=beta, temperature=2.0)(
-            {'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
+        listed = GKDLoss(
+            beta=beta, temperature=2.0)({
+                'labels': labels
+            }, {
+                'logits': student
+            }, teacher_logits=rows)['loss'].item()
+        dense = GKDLoss(
+            beta=beta, temperature=2.0)({
+                'labels': labels
+            }, {
+                'logits': student
+            }, teacher_logits=teacher)['loss'].item()
         _close(listed, expected, TOL, f'a2.gkd_response_full.beta{beta}')
         _close(listed, dense, TOL, f'a2.gkd_response_dense_parity.beta{beta}')
         _record(f'a2.gkd_response_full.beta{beta}', expected, listed, TOL)
@@ -194,17 +205,29 @@ def test_gkd_response_frame_excludes_demonstration_tokens():
     effective_labels = labels.masked_fill(completion == 0, -100)
     rows = [teacher[index][response[index]] for index in range(teacher.shape[0])]
     expected = _gkd_oracle(student, teacher, effective_labels, beta=0.5, temperature=2.0)
-    measured = GKDLoss(beta=0.5, temperature=2.0)(
-        {'labels': labels, 'completion_mask': completion}, {'logits': student}, teacher_logits=rows)['loss'].item()
+    measured = GKDLoss(
+        beta=0.5, temperature=2.0)({
+            'labels': labels,
+            'completion_mask': completion
+        }, {
+            'logits': student
+        },
+                                   teacher_logits=rows)['loss'].item()
     _close(measured, expected, TOL, 'a2.gkd_response_demonstration_mask')
 
     values, indices = torch.log_softmax(teacher, dim=-1).topk(3, dim=-1)
     topk_rows = [values[index][response[index]] for index in range(values.shape[0])]
     index_rows = [indices[index][response[index]] for index in range(indices.shape[0])]
     expected_topk = _gkd_topk_oracle(student, teacher, effective_labels, 3, beta=0.5, temperature=2.0)
-    measured_topk = GKDLoss(beta=0.5, temperature=2.0)(
-        {'labels': labels, 'completion_mask': completion}, {'logits': student},
-        teacher_topk_logprobs=topk_rows, teacher_topk_indices=index_rows)['loss'].item()
+    measured_topk = GKDLoss(
+        beta=0.5, temperature=2.0)({
+            'labels': labels,
+            'completion_mask': completion
+        }, {
+            'logits': student
+        },
+                                   teacher_topk_logprobs=topk_rows,
+                                   teacher_topk_indices=index_rows)['loss'].item()
     _close(measured_topk, expected_topk, TOL, 'a2.gkd_response_topk_demonstration_mask')
 
 
@@ -218,15 +241,25 @@ def test_gkd_response_framed_topk_matches_numpy_oracle():
     index_rows = [indices[index][mask[index]] for index in range(indices.shape[0])]
     for beta in (0.0, 0.5, 1.0):
         expected = _gkd_topk_oracle(student, teacher, labels, k, beta, temperature=2.0)
-        listed = GKDLoss(beta=beta, temperature=2.0)(
-            {'labels': labels}, {'logits': student}, teacher_topk_logprobs=rows,
-            teacher_topk_indices=index_rows)['loss'].item()
+        listed = GKDLoss(
+            beta=beta, temperature=2.0)({
+                'labels': labels
+            }, {
+                'logits': student
+            },
+                                        teacher_topk_logprobs=rows,
+                                        teacher_topk_indices=index_rows)['loss'].item()
         _close(listed, expected, TOL, f'a2.gkd_response_topk.beta{beta}')
         _record(f'a2.gkd_response_topk.beta{beta}', expected, listed, TOL)
     short = [row[:-1] for row in rows]
     short_indices = [row[:-1] for row in index_rows]
     with pytest.raises(ValueError, match='do not cover exactly'):
-        GKDLoss()({'labels': labels}, {'logits': student}, teacher_topk_logprobs=short,
+        GKDLoss()({
+            'labels': labels
+        }, {
+            'logits': student
+        },
+                  teacher_topk_logprobs=short,
                   teacher_topk_indices=short_indices)
 
 
@@ -245,13 +278,21 @@ def test_gkd_vocab_width_mismatch_copies_the_wider_tail_like_v4(student_width, t
     else:
         expanded_teacher[..., teacher_width:] = student[..., teacher_width:]
     expected = _gkd_oracle(expanded_student, expanded_teacher, labels, beta=0.5, temperature=2.0)
-    measured = GKDLoss(beta=0.5, temperature=2.0)(
-        {'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
+    measured = GKDLoss(
+        beta=0.5, temperature=2.0)({
+            'labels': labels
+        }, {
+            'logits': student
+        }, teacher_logits=teacher)['loss'].item()
     _close(measured, expected, TOL, f'a2.gkd_vocab_{student_width}_{teacher_width}')
     mask = labels != -100
     rows = [teacher[index][mask[index]] for index in range(teacher.shape[0])]
-    listed = GKDLoss(beta=0.5, temperature=2.0)(
-        {'labels': labels}, {'logits': student}, teacher_logits=rows)['loss'].item()
+    listed = GKDLoss(
+        beta=0.5, temperature=2.0)({
+            'labels': labels
+        }, {
+            'logits': student
+        }, teacher_logits=rows)['loss'].item()
     _close(listed, expected, TOL, f'a2.gkd_response_vocab_{student_width}_{teacher_width}')
 
 
@@ -264,27 +305,30 @@ def test_opsd_identical_zero_and_grad_direction():
     pol = lp.gather(-1, labels.clamp(min=0).unsqueeze(-1)).squeeze(-1) * (labels != -100)
     mask = labels != -100
     teacher_rows = [[float(v) for v in pol[i][mask[i]]] for i in range(pol.shape[0])]
-    tag = "a2.opsd_identical_zero"
-    out = OPSDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=teacher_rows)["loss"].item()
+    tag = 'a2.opsd_identical_zero'
+    out = OPSDLoss()({'labels': labels}, {'logps': pol}, teacher_logps=teacher_rows)['loss'].item()
     _close(out, 0.0, TOL_ZERO, tag)
     # reverse control: shift ONE teacher channel token by +0.3 -> loss > 0 -> RED
     teacher_bad = [row[:] for row in teacher_rows]
     teacher_bad[0][0] += 0.3
-    bad = OPSDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=teacher_bad)["loss"].item()
+    bad = OPSDLoss()({'labels': labels}, {'logps': pol}, teacher_logps=teacher_bad)['loss'].item()
     msg = _red(lambda: _close(bad, 0.0, TOL_ZERO, tag), tag)
     _record(tag, 0.0, out, TOL_ZERO, bad, msg)
 
     # gradient direction: d(exp(r)-r-1)/d(student_logp) = 1 - exp(r), r = teacher - student.
-    tag_g = "a2.opsd_grad_direction"
+    tag_g = 'a2.opsd_grad_direction'
     for teacher_lp, sign in ((-0.7, -1.0), (-1.9, 1.0)):
         s = torch.tensor([[-1.2]], requires_grad=True)
-        loss = OPSDLoss()(
-            {"labels": torch.zeros(1, 1, dtype=torch.long)}, {"logps": s}, teacher_logps=torch.tensor([[teacher_lp]])
-        )["loss"]
+        loss = OPSDLoss()({
+            'labels': torch.zeros(1, 1, dtype=torch.long)
+        }, {
+            'logps': s
+        },
+                          teacher_logps=torch.tensor([[teacher_lp]]))['loss']
         loss.backward()
         expected_grad = 1.0 - math.exp(teacher_lp - (-1.2))
         _close(s.grad.item(), expected_grad, TOL, tag_g)
-        assert s.grad.item() * sign > 0, f"{tag_g} wrong pull direction"
+        assert s.grad.item() * sign > 0, f'{tag_g} wrong pull direction'
         _record(tag_g, expected_grad, s.grad.item(), TOL)
 
 
@@ -303,14 +347,14 @@ def test_opsd_k3_onpolicy_band():
     var_k3 = float((ps.astype(np.float64) * k3_per_token**2).sum() - kl_true**2)
     n = 200_000
     band = 5.0 * math.sqrt(var_k3 / n) + 1e-6
-    tag = "a2.opsd_k3_onpolicy"
+    tag = 'a2.opsd_k3_onpolicy'
 
     def sampled_mean(sample_probs):
         idx = torch.multinomial(torch.tensor(sample_probs), n, replacement=True)
         student_lp = torch.tensor(ls)[idx].view(1, n)
         teacher_lp = torch.tensor(lt)[idx].view(1, n)
         labels = torch.zeros(1, n, dtype=torch.long)
-        return OPSDLoss()({"labels": labels}, {"logps": student_lp}, teacher_logps=teacher_lp)["loss"].item()
+        return OPSDLoss()({'labels': labels}, {'logps': student_lp}, teacher_logps=teacher_lp)['loss'].item()
 
     on_policy = sampled_mean(ps)  # tokens drawn from the STUDENT distribution
     _close(on_policy, kl_true, band, tag)

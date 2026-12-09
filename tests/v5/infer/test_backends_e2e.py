@@ -2,7 +2,6 @@
 """Slow GPU tier (run with ``-m slow``): transformers needs ``DistributedConfig(mode='local')`` and
 ``temperature>0`` because HF greedy decoding rejects ``num_return_sequences>1``."""
 import json
-
 import pytest
 
 from tests.v5.tiny import TinyData, TinyModel
@@ -21,8 +20,15 @@ def _length_reward(rows, **kwargs):
     return [float(len(row['messages'][-1]['content'])) for row in rows]
 
 
-def _run_generative(model_dir, data_path, infer_config, *, backend='transformers', reward=None, out_path=None,
-                    gen_kwargs=None, engine_args=None):
+def _run_generative(model_dir,
+                    data_path,
+                    infer_config,
+                    *,
+                    backend='transformers',
+                    reward=None,
+                    out_path=None,
+                    gen_kwargs=None,
+                    engine_args=None):
     """Drive ``run_infer``'s generative path on a real backend and return the rows."""
     from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
                                   RewardConfig, TemplateConfig)
@@ -30,8 +36,7 @@ def _run_generative(model_dir, data_path, infer_config, *, backend='transformers
 
     gen = GenerationConfig(max_new_tokens=8, temperature=0.8, **(gen_kwargs or {}))
     return run_infer(
-        ModelConfig(model=model_dir, model_type=TinyModel.MODEL_TYPE, task_type='causal_lm',
-                    torch_dtype='bfloat16'),
+        ModelConfig(model=model_dir, model_type=TinyModel.MODEL_TYPE, task_type='causal_lm', torch_dtype='bfloat16'),
         TemplateConfig(template=TinyModel.TEMPLATE, max_length=256),
         DatasetConfig(dataset=[data_path]),
         infer_config,
@@ -136,7 +141,11 @@ def test_vllm_all_format_samples_n_candidates(tmp_path):
         backend='vllm',
         # Cap VRAM reservation, run eager, and bound max_model_len so the engine fits a shared
         # box -- this is a wiring test, not a throughput one.
-        engine_args={'gpu_memory_utilization': 0.25, 'enforce_eager': True, 'max_model_len': 512})
+        engine_args={
+            'gpu_memory_utilization': 0.25,
+            'enforce_eager': True,
+            'max_model_len': 512
+        })
 
     assert len(rows) == 2
     for row in rows:

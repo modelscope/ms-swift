@@ -1,24 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
 from types import SimpleNamespace
 
-import pytest
-
-from swift.dev.builder.teacher import (
-    _ColocatedTeacherSampler,
-    _TeacherBuilder,
-    teacher_group_requests,
-    teacher_sampler_layout,
-)
-from swift.dev.config import (
-    DistributedConfig,
-    GenerationConfig,
-    ModelConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.builder.teacher import (_ColocatedTeacherSampler, _TeacherBuilder, teacher_group_requests,
+                                       teacher_sampler_layout)
+from swift.dev.config import (DistributedConfig, GenerationConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig,
+                              TrainConfig, TunerConfig)
 from swift.dev.config.process import _derive_rl_teacher
 from swift.dev.config.validate import _check_distill_only_knobs, _check_grpo_controls, _check_teacher_config
 
@@ -31,8 +18,12 @@ def test_teacher_sampler_layout_forces_pp1_and_removes_student_only_topology(eng
         'vllm_data_parallel_size': 8,
         'vllm_pipeline_parallel_size': 2,
         'vllm_enable_expert_parallel': True,
-        'vllm_speculative_config': {'model': 'draft'},
-        'vllm_engine_kwargs': {'max_logprobs': 20},
+        'vllm_speculative_config': {
+            'model': 'draft'
+        },
+        'vllm_engine_kwargs': {
+            'max_logprobs': 20
+        },
     }
     if engine == 'sglang':
         common.update(
@@ -67,19 +58,22 @@ def test_teacher_sampler_layout_refuses_pipeline_axis():
 
 def test_teacher_group_width_is_per_teacher_tp_not_global_student_width():
     configs = SimpleNamespace(
-        rl=RLConfig(rl_type='gkd', teacher_model=['a', 'b'], teacher_backend='sampler',
-                    teacher_sampler_parallel_spec='tp4dp2', gkd_logits_topk=4),
+        rl=RLConfig(
+            rl_type='gkd',
+            teacher_model=['a', 'b'],
+            teacher_backend='sampler',
+            teacher_sampler_parallel_spec='tp4dp2',
+            gkd_logits_topk=4),
         distributed=DistributedConfig(mode='ray'),
         rollout=RolloutConfig(vllm_tensor_parallel_size=1),
     )
-    assert teacher_group_requests(configs) == [('sampler_teacher_0', 'tp4dp2', 4),
-                                               ('sampler_teacher_1', 'tp4dp2', 4)]
+    assert teacher_group_requests(configs) == [('sampler_teacher_0', 'tp4dp2', 4), ('sampler_teacher_1', 'tp4dp2', 4)]
 
 
 def test_teacher_group_uses_explicit_model_parallel_spec():
     configs = SimpleNamespace(
-        rl=RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model',
-                    teacher_model_parallel_spec='dp1tp2cp1'),
+        rl=RLConfig(
+            rl_type='gkd', teacher_model=['t'], teacher_backend='model', teacher_model_parallel_spec='dp1tp2cp1'),
         distributed=DistributedConfig(parallel_spec='tp2'),
     )
     assert teacher_group_requests(configs) == [('teacher_0', 'dp1tp2cp1', 1)]
@@ -174,8 +168,8 @@ def test_full_self_teacher_builds_an_independent_frozen_model(monkeypatch):
         moe=None,
     )
     template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
-    builder = _TeacherBuilder(configs, template=template, model=object(), sampler=None,
-                              dynamic_self=False, colocate=False)
+    builder = _TeacherBuilder(
+        configs, template=template, model=object(), sampler=None, dynamic_self=False, colocate=False)
     scorer = builder._model('policy', 0, mesh=object())
     assert scorer.model is frozen_teacher and scorer.owns_model is True
     assert scorer.disable_lora is False
@@ -188,17 +182,18 @@ def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():
     with pytest.raises(ValueError, match='only valid with teacher_backend=.model'):
         _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_model_parallel_spec='tp2', gkd_logits_topk=4))
     with pytest.raises(ValueError, match='only valid with teacher_backend=.sampler'):
-        _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model',
-                        teacher_sampler_parallel_spec='tp2'))
+        _check(
+            RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model', teacher_sampler_parallel_spec='tp2'))
 
 
 def test_teacher_config_model_layout_ignores_size_one_axes_but_refuses_real_difference():
-    _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model',
-                    teacher_model_parallel_spec='dp1tp2cp1'),
-           DistributedConfig(parallel_spec='tp2'))
+    _check(
+        RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model', teacher_model_parallel_spec='dp1tp2cp1'),
+        DistributedConfig(parallel_spec='tp2'))
     with pytest.raises(ValueError, match='different student/teacher Megatron parallel layouts'):
-        _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model',
-                        teacher_model_parallel_spec='tp4'), DistributedConfig(parallel_spec='tp2'))
+        _check(
+            RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model', teacher_model_parallel_spec='tp4'),
+            DistributedConfig(parallel_spec='tp2'))
 
 
 def test_teacher_config_multi_teacher_tags_and_dynamic_self_contracts():
@@ -219,8 +214,8 @@ def test_teacher_config_remote_ownership_and_privileged_only_self():
     with pytest.raises(ValueError, match='remote sampler dynamic self-teacher cannot disable'):
         _check(RLConfig(rl_type='grpo', _teacher_dynamic_self=True, _teacher_use_disable_adapter=True), remote)
     with pytest.raises(ValueError, match='server-owned'):
-        _check(RLConfig(rl_type='grpo', teacher_model=['t'], teacher_backend='model', teacher_deepspeed='zero2'),
-               remote)
+        _check(
+            RLConfig(rl_type='grpo', teacher_model=['t'], teacher_backend='model', teacher_deepspeed='zero2'), remote)
     with pytest.raises(ValueError, match='server-owned'):
         _check(RLConfig(rl_type='grpo', teacher_model=['t'], teacher_model_revision='main'), remote)
     with pytest.raises(ValueError, match='server-owned'):
@@ -238,16 +233,14 @@ def test_remote_sampler_teacher_does_not_apply_client_engine_limits(monkeypatch)
 
     monkeypatch.setattr(teacher_module, 'build_engine_args', unexpected_engine_args)
     configs = SimpleNamespace(
-        rl=RLConfig(rl_type='gkd', teacher_model=['remote-teacher'], teacher_backend='sampler',
-                    gkd_logits_topk=32),
+        rl=RLConfig(rl_type='gkd', teacher_model=['remote-teacher'], teacher_backend='sampler', gkd_logits_topk=32),
         distributed=DistributedConfig(mode='remote', server_base_url='http://127.0.0.1:8000'),
         model=SimpleNamespace(model='student'),
         template=SimpleNamespace(),
         rollout=RolloutConfig(vllm_engine_kwargs={'max_logprobs': 20}),
     )
     template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
-    builder = _TeacherBuilder(configs, template=template, model=None, sampler=None,
-                              dynamic_self=False, colocate=False)
+    builder = _TeacherBuilder(configs, template=template, model=None, sampler=None, dynamic_self=False, colocate=False)
     scorer = builder._sampler('remote-teacher', 0)
     assert scorer.sampler is remote_sampler
     assert scorer.max_model_len is None
@@ -263,20 +256,20 @@ def test_sglang_teacher_does_not_reintroduce_retired_engine_args(monkeypatch):
         return object()
 
     monkeypatch.setattr(teacher_module, 'build_engine_args', lambda *_args: {
-        'tensor_parallel_size': 1, 'data_parallel_size': 1, 'pp_size': 1,
+        'tensor_parallel_size': 1,
+        'data_parallel_size': 1,
+        'pp_size': 1,
     })
     monkeypatch.setattr(teacher_module, 'build_sampler', build_sampler)
     configs = SimpleNamespace(
-        rl=RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='sampler',
-                    gkd_logits_topk=8),
+        rl=RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='sampler', gkd_logits_topk=8),
         distributed=DistributedConfig(mode='ray'),
         model=SimpleNamespace(model='student'),
         template=SimpleNamespace(),
         rollout=RolloutConfig(rollout_sampler='sglang', sglang_context_length=512),
     )
     template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
-    builder = _TeacherBuilder(configs, template=template, model=None, sampler=None,
-                              dynamic_self=False, colocate=False)
+    builder = _TeacherBuilder(configs, template=template, model=None, sampler=None, dynamic_self=False, colocate=False)
     builder._sampler('teacher', 0)
     assert captured['tensor_parallel_size'] == captured['data_parallel_size'] == captured['pp_size'] == 1
     assert not {'pipeline_parallel_size', 'enable_ep_moe', 'enable_dp_attention'}.intersection(captured)
@@ -295,13 +288,12 @@ def test_dynamic_self_exempts_single_generation_grpo_baseline_guard():
 
 def test_dynamic_self_sampler_refuses_stale_weight_combinations():
     with pytest.raises(ValueError, match='requires lmbda=1'):
-        _check(RLConfig(rl_type='gkd', teacher_backend='sampler', lmbda=0.5,
-                        _teacher_dynamic_self=True))
+        _check(RLConfig(rl_type='gkd', teacher_backend='sampler', lmbda=0.5, _teacher_dynamic_self=True))
     with pytest.raises(ValueError, match='async_mode=none'):
-        _check(RLConfig(rl_type='grpo', teacher_backend='sampler', _teacher_dynamic_self=True),
-               rollout=RolloutConfig(async_mode='fully_async'))
-    _check(RLConfig(rl_type='gkd', teacher_backend='sampler', gkd_logits_topk=8, lmbda=1.0,
-                    _teacher_dynamic_self=True))
+        _check(
+            RLConfig(rl_type='grpo', teacher_backend='sampler', _teacher_dynamic_self=True),
+            rollout=RolloutConfig(async_mode='fully_async'))
+    _check(RLConfig(rl_type='gkd', teacher_backend='sampler', gkd_logits_topk=8, lmbda=1.0, _teacher_dynamic_self=True))
 
 
 def test_run_rl_infers_dataset_self_teacher_before_validation(monkeypatch):
@@ -312,8 +304,18 @@ def test_run_rl_infers_dataset_self_teacher_before_validation(monkeypatch):
 
     rows = Rows([{'messages': [], 'teacher_prompt': 'privileged'}])
     configs = parse_rl_configs([
-        '--rlhf_type', 'grpo', '--model', 'm', '--load_args', 'false',
-        '--tuner', 'lora', '--advantage_reweight', 'rlsd', '--num_generations', '1',
+        '--rlhf_type',
+        'grpo',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--tuner',
+        'lora',
+        '--advantage_reweight',
+        'rlsd',
+        '--num_generations',
+        '1',
     ])
     monkeypatch.setattr('swift.dev.recipe.utils.load_prompt_rows', lambda _config: rows)
     seen = {}
@@ -367,7 +369,14 @@ def test_gkd_uses_the_single_generation_temperature():
     from swift.dev.recipe.distill.assembly import distill_sampling_params
 
     configs = parse_rl_configs([
-        '--model', 'm', '--load_args', 'false', '--rlhf_type', 'gkd', '--temperature', '0.7',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--rlhf_type',
+        'gkd',
+        '--temperature',
+        '0.7',
     ])
     generation = configs['generation_config']
     assert generation.temperature == 0.7
@@ -381,7 +390,14 @@ def test_grpo_temperature_stays_on_generation_config():
     from swift.dev.cli.rl import parse_rl_configs
 
     configs = parse_rl_configs([
-        '--model', 'm', '--load_args', 'false', '--rlhf_type', 'grpo', '--temperature', '0.7',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--rlhf_type',
+        'grpo',
+        '--temperature',
+        '0.7',
     ])
     assert configs['generation_config'].temperature == 0.7
     assert not hasattr(configs['rl_config'], 'distill_temperature')
@@ -412,12 +428,30 @@ def test_teacher_tags_nested_list_parses_from_cli_json():
     from swift.dev.cli.rl import parse_rl_configs
 
     configs = parse_rl_configs([
-        '--rlhf_type', 'gkd', '--model', 'm', '--load_args', 'false',
-        '--teacher_model', 'a', 'b', '--teacher_tags', '[["math"],["code"]]',
+        '--rlhf_type',
+        'gkd',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--teacher_model',
+        'a',
+        'b',
+        '--teacher_tags',
+        '[["math"],["code"]]',
     ])
     assert configs['rl_config'].teacher_tags == [['math'], ['code']]
     with pytest.raises(TypeError, match='Invalid --teacher_tags'):
         parse_rl_configs([
-            '--rlhf_type', 'gkd', '--model', 'm', '--load_args', 'false',
-            '--teacher_model', 'a', 'b', '--teacher_tags', 'math',
+            '--rlhf_type',
+            'gkd',
+            '--model',
+            'm',
+            '--load_args',
+            'false',
+            '--teacher_model',
+            'a',
+            'b',
+            '--teacher_tags',
+            'math',
         ])

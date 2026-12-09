@@ -1,42 +1,34 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.builder.model import _apply_unsloth_kwargs
 from swift.dev.builder.quantization import build_load_quantization_config, modules_to_not_convert, quantizer_kwargs
 from swift.dev.builder.sampler import build_sampler
-from swift.dev.config import (
-    DatasetConfig,
-    DistributedConfig,
-    ModelConfig,
-    QuantizeConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-    process_configs,
-    validate_configs,
-)
+from swift.dev.config import (DatasetConfig, DistributedConfig, ModelConfig, QuantizeConfig, TemplateConfig,
+                              TrainConfig, TunerConfig, process_configs, validate_configs)
+
+_BNB_4BIT = QuantizeConfig(
+    quant_method='bnb',
+    quant_bits=4,
+    bnb_4bit_compute_dtype='bfloat16',
+    bnb_4bit_quant_type='fp4',
+    bnb_4bit_use_double_quant=False,
+    bnb_4bit_quant_storage='bfloat16')
 
 
 @pytest.mark.parametrize(
     ('config', 'expected'),
     [
-        (QuantizeConfig(
-            quant_method='bnb',
-            quant_bits=4,
-            bnb_4bit_compute_dtype='bfloat16',
-            bnb_4bit_quant_type='fp4',
-            bnb_4bit_use_double_quant=False,
-            bnb_4bit_quant_storage='bfloat16'), {
-                'quant_bits': 4,
-                'bnb_4bit_compute_dtype': 'bfloat16',
-                'bnb_4bit_quant_type': 'fp4',
-                'bnb_4bit_use_double_quant': False,
-                'bnb_4bit_quant_storage': 'bfloat16',
-                'llm_int8_skip_modules': ['lm_head'],
-            }),
+        (_BNB_4BIT, {
+            'quant_bits': 4,
+            'bnb_4bit_compute_dtype': 'bfloat16',
+            'bnb_4bit_quant_type': 'fp4',
+            'bnb_4bit_use_double_quant': False,
+            'bnb_4bit_quant_storage': 'bfloat16',
+            'llm_int8_skip_modules': ['lm_head'],
+        }),
         (QuantizeConfig(quant_method='hqq', quant_bits=3, hqq_axis=0, group_size=64), {
             'quant_bits': 3,
             'axis': 0,
@@ -63,8 +55,7 @@ def test_load_quantizer_kwargs_are_complete(config, expected):
 def test_modules_to_not_convert_matches_legacy_architecture_rules():
     loader = SimpleNamespace(
         model_info=SimpleNamespace(is_moe_model=True),
-        model_arch=SimpleNamespace(
-            vision_tower=['visual'], aligner=['multi_modal_projector'], lm_head_name='output'))
+        model_arch=SimpleNamespace(vision_tower=['visual'], aligner=['multi_modal_projector'], lm_head_name='output'))
     assert modules_to_not_convert(loader) == [
         'mlp.gate', 'mlp.shared_expert_gate', 'visual', 'multi_modal_projector', 'output'
     ]
@@ -122,9 +113,8 @@ def test_transformers_sampler_receives_quantization_config(monkeypatch):
             captured.update(model=model, **kwargs)
 
     monkeypatch.setattr('twinkle.sampler.TransformersSampler', Sampler)
-    monkeypatch.setattr(
-        'swift.dev.builder.quantization.build_load_quantization_config',
-        lambda config, **kwargs: {'method': config.quant_method})
+    monkeypatch.setattr('swift.dev.builder.quantization.build_load_quantization_config',
+                        lambda config, **kwargs: {'method': config.quant_method})
     build_sampler(ModelConfig(model='m'), backend='transformers', quantize_config=QuantizeConfig(quant_method='bnb'))
     assert captured['engine_args']['quantization_config'] == {'method': 'bnb'}
 
@@ -148,6 +138,12 @@ def test_training_quantization_requires_adapter_and_rejects_megatron():
 def test_bnb_compute_dtype_is_derived_from_model_dtype():
     model = ModelConfig(model='m', torch_dtype='bfloat16')
     quant = QuantizeConfig(quant_method='bnb', quant_bits=4)
-    process_configs(model, TemplateConfig(), DatasetConfig(), TrainConfig(), DistributedConfig(),
-                    TunerConfig(tuner='lora'), quantize_config=quant)
+    process_configs(
+        model,
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(),
+        TunerConfig(tuner='lora'),
+        quantize_config=quant)
     assert quant.bnb_4bit_compute_dtype == 'bfloat16'

@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import os
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
@@ -13,7 +14,7 @@ logger = get_logger()
 
 # Schemes whose scales are fitted by running the model over real samples. The rest are applied by
 # transformers at load time (see twinkle.quantizer.ConfigQuantizer) and need no data and no model.
-CALIBRATION_METHODS = ("awq", "gptq", "gptq_v2")
+CALIBRATION_METHODS = ('awq', 'gptq', 'gptq_v2')
 
 
 class ModelQuantizer(BaseWeightTransform):
@@ -34,7 +35,7 @@ class ModelQuantizer(BaseWeightTransform):
         output_dir: Optional[str] = None,
         quant_n_samples: Optional[int] = None,
         safe_serialization: bool = True,
-        max_shard_size: str = "5GB",
+        max_shard_size: str = '5GB',
         exist_ok: bool = False,
         **quantizer_kwargs,
     ):
@@ -56,12 +57,11 @@ class ModelQuantizer(BaseWeightTransform):
 
     def validate(self) -> None:
         if not self.quantize_config.quant_method:
-            raise ValueError("QuantizeConfig.quant_method is required (e.g. awq / gptq / bnb / fp8).")
+            raise ValueError('QuantizeConfig.quant_method is required (e.g. awq / gptq / bnb / fp8).')
         # fp8 has no bit-width knob; everything else does.
-        if self.quantize_config.quant_bits is None and self.quantize_config.quant_method != "fp8":
+        if self.quantize_config.quant_bits is None and self.quantize_config.quant_method != 'fp8':
             raise ValueError(
-                f"QuantizeConfig.quant_bits is required for quant_method={self.quantize_config.quant_method!r}."
-            )
+                f'QuantizeConfig.quant_bits is required for quant_method={self.quantize_config.quant_method!r}.')
 
     def run(self, output_dir: str) -> str:
         from swift.dev.builder.quantization import quantizer_kwargs
@@ -70,16 +70,15 @@ class ModelQuantizer(BaseWeightTransform):
         if quant_method not in CALIBRATION_METHODS:
             return self._run_load_time(quant_method, output_dir)
         kwargs = quantizer_kwargs(
-            self.quantize_config, self.quantizer_kwargs, torch_dtype=self.model_config.torch_dtype
-        )
+            self.quantize_config, self.quantizer_kwargs, torch_dtype=self.model_config.torch_dtype)
         return self._run_calibration(quant_method, kwargs, output_dir)
 
     def skip(self, output_dir: str) -> bool:
-        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with new ones)."""
+        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with
+        new ones)."""
         if os.path.exists(output_dir) and not self.exist_ok:
             raise FileExistsError(
-                f"The output directory already exists: {output_dir}. Pass --exist_ok true to overwrite it."
-            )
+                f'The output directory already exists: {output_dir}. Pass --exist_ok true to overwrite it.')
         return False
 
     def _run_load_time(self, quant_method: str, output_dir: str) -> str:
@@ -96,9 +95,7 @@ class ModelQuantizer(BaseWeightTransform):
         # The exclusion set is architecture knowledge: resolve the family loader WITHOUT loading
         # weights, so load-time quantization gets the same protection calibration has.
         info = resolve_model_info(
-            self.model_config.model,
-            model_type=self.model_config.model_type,
-            revision=self.model_config.model_revision)
+            self.model_config.model, model_type=self.model_config.model_type, revision=self.model_config.model_revision)
         loader_cls = resolve_loader_cls(self.model_config.model_type or info.model_type, self.model_config.model)
         model_loader = loader_cls(info) if loader_cls is not None else None
         quant_config = build_load_quantization_config(
@@ -108,14 +105,13 @@ class ModelQuantizer(BaseWeightTransform):
             overrides=self.quantizer_kwargs)
         # Load-time kernels are GPU-bound and run while weights materialize; place the load on
         # the accelerators unless model_kwargs says otherwise.
-        overrides: Dict[str, Any] = {"quantization_config": quant_config}
-        if "device_map" not in (self.model_config.model_kwargs or {}):
-            overrides["device_map"] = "auto"
+        overrides: Dict[str, Any] = {'quantization_config': quant_config}
+        if 'device_map' not in (self.model_config.model_kwargs or {}):
+            overrides['device_map'] = 'auto'
         model, processor = load_model_processor(self.model_config, load_model=True, **overrides)
         os.makedirs(output_dir, exist_ok=True)
         model.save_pretrained(
-            output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size
-        )
+            output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size)
         # Copy the processor + the model's declared extra files so the output is self-contained
         # and loadable on its own.
         save_checkpoint(
@@ -126,28 +122,24 @@ class ModelQuantizer(BaseWeightTransform):
             additional_saved_files=model.model_meta.additional_saved_files,
         )
         logger.info(
-            f"Successfully quantized the model ({quant_method}, applied at load time) and saved in `{output_dir}`."
-        )
+            f'Successfully quantized the model ({quant_method}, applied at load time) and saved in `{output_dir}`.')
         return output_dir
 
     def _run_calibration(self, quant_method: str, kwargs: Dict[str, Any], output_dir: str) -> str:
         """AWQ / GPTQ: load the model, fit scales on calibration data, pack, save."""
-        from twinkle.quantizer import get_quantizer
-
         from swift.dev.model import save_checkpoint
         from swift.dev.utils import HfConfigFactory
+        from twinkle.quantizer import get_quantizer
 
-        if quant_method in ("awq", "gptq") and self.model_config.torch_dtype is None:
+        if quant_method in ('awq', 'gptq') and self.model_config.torch_dtype is None:
             # AWQ/GPTQ scale search and kernels assume fp16 ranges; loading the checkpoint's bf16
             # instead degrades or breaks them, so pin fp16.
-            self.model_config.torch_dtype = "float16"
+            self.model_config.torch_dtype = 'float16'
 
         dataset_config = self.dataset_config
         if dataset_config is None or not dataset_config.dataset:
-            raise ValueError(
-                f"quant_method={quant_method!r} is calibration-based and needs "
-                "DatasetConfig.dataset to fit the quantization scales."
-            )
+            raise ValueError(f'quant_method={quant_method!r} is calibration-based and needs '
+                             'DatasetConfig.dataset to fit the quantization scales.')
 
         # Probe the backend dependency first (requires() names the pip package); without this the
         # AWQ path would surface a bare `No module named 'awq'` from _load_model_template instead.
@@ -157,14 +149,14 @@ class ModelQuantizer(BaseWeightTransform):
         # Calibration is inference over real batches; caches would waste memory and (for GPTQ's
         # block-by-block walk) change what each block sees.
         model.config.use_cache = False
-        HfConfigFactory.set_config_attr(model.config, "use_cache", False)
+        HfConfigFactory.set_config_attr(model.config, 'use_cache', False)
 
         is_multimodal = bool(model.model_meta.is_multimodal)
-        kwargs.setdefault("modules_to_not_convert", self._modules_to_not_convert(model))
-        if quant_method in ("gptq", "gptq_v2"):
-            kwargs.setdefault("is_moe_model", bool(model.model_info.is_moe_model))
-            kwargs.setdefault("model_type", model.model_info.model_type)
-            kwargs.setdefault("block_name_to_quantize", self._block_name_to_quantize(model))
+        kwargs.setdefault('modules_to_not_convert', self._modules_to_not_convert(model))
+        if quant_method in ('gptq', 'gptq_v2'):
+            kwargs.setdefault('is_moe_model', bool(model.model_info.is_moe_model))
+            kwargs.setdefault('model_type', model.model_info.model_type)
+            kwargs.setdefault('block_name_to_quantize', self._block_name_to_quantize(model))
         quantizer = get_quantizer(quant_method, **kwargs)
 
         calib = self._build_calib_data(
@@ -175,17 +167,16 @@ class ModelQuantizer(BaseWeightTransform):
             n_samples=self.quant_n_samples,
             is_multimodal=is_multimodal,
         )
-        if quant_method in ("gptq", "gptq_v2") and is_multimodal:
+        if quant_method in ('gptq', 'gptq_v2') and is_multimodal:
             # optimum's prepare_dataset is bypassed, so the per-batch collate + device move the
             # multimodal path needs happens here.
-            calib = self._collate_multimodal(calib, model, template, batch_size=kwargs.get("batch_size", 1))
+            calib = self._collate_multimodal(calib, model, template, batch_size=kwargs.get('batch_size', 1))
         quantizer.set_calib_data(calib, tokenizer=processor)
 
-        logger.info(f"Start {quant_method} quantization ({len(calib)} calibration batches)...")
+        logger.info(f'Start {quant_method} quantization ({len(calib)} calibration batches)...')
         model = quantizer.quantize(model)
         quantizer.save(
-            model, output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size
-        )
+            model, output_dir, safe_serialization=self.safe_serialization, max_shard_size=self.max_shard_size)
 
         # Copy the processor + the model's declared extra files so the output is directly loadable.
         save_checkpoint(
@@ -195,7 +186,7 @@ class ModelQuantizer(BaseWeightTransform):
             model_dirs=[model.model_dir],
             additional_saved_files=model.model_meta.additional_saved_files,
         )
-        logger.info(f"Successfully quantized the model and saved in `{output_dir}`.")
+        logger.info(f'Successfully quantized the model and saved in `{output_dir}`.')
         return output_dir
 
     @staticmethod
@@ -206,11 +197,11 @@ class ModelQuantizer(BaseWeightTransform):
         """
         from twinkle.utils import requires
 
-        if quant_method == "awq":
-            requires("autoawq")
+        if quant_method == 'awq':
+            requires('autoawq')
         else:
-            requires("optimum")
-            requires("gptqmodel")
+            requires('optimum')
+            requires('gptqmodel')
 
     def _load_model_template(self, quant_method: str):
         """Load the model + template for calibration, in the shape the backend requires.
@@ -221,18 +212,18 @@ class ModelQuantizer(BaseWeightTransform):
         from swift.dev.builder import build_template, load_model_processor
 
         kwargs = {}
-        if quant_method == "awq":
+        if quant_method == 'awq':
             from awq import AutoAWQForCausalLM
 
-            kwargs["auto_model_cls"] = AutoAWQForCausalLM
+            kwargs['auto_model_cls'] = AutoAWQForCausalLM
         # Calibration runs the FULL-PRECISION model over real batches; default to accelerate's
         # 'auto' device map so only one block is resident. An explicit model_kwargs['device_map'] wins.
-        if "device_map" not in (self.model_config.model_kwargs or {}):
-            kwargs["device_map"] = "auto"
+        if 'device_map' not in (self.model_config.model_kwargs or {}):
+            kwargs['device_map'] = 'auto'
         model, processor = load_model_processor(self.model_config, load_model=True, **kwargs)
         template = build_template(self.template_config, processor)
-        template.set_mode("train")
-        if quant_method == "awq":
+        template.set_mode('train')
+        if quant_method == 'awq':
             # autoawq nests the real transformers module; the template's own forward hooks need it.
             template.model = model.model
         else:
@@ -247,17 +238,17 @@ class ModelQuantizer(BaseWeightTransform):
         keeps the backend's default handling.
         """
         res: List[str] = []
-        if getattr(model.model_info, "is_moe_model", False):
-            res += ["mlp.gate", "mlp.shared_expert_gate"]
-        model_arch = getattr(model.model_meta, "model_arch", None)
+        if getattr(model.model_info, 'is_moe_model', False):
+            res += ['mlp.gate', 'mlp.shared_expert_gate']
+        model_arch = getattr(model.model_meta, 'model_arch', None)
         if model_arch is not None:
-            for key in ("vision_tower", "aligner"):
+            for key in ('vision_tower', 'aligner'):
                 value = getattr(model_arch, key, None)
                 if value:
                     res += list(value)
         if not res:
             return None
-        res.append("lm_head")
+        res.append('lm_head')
         return res
 
     @staticmethod
@@ -268,10 +259,10 @@ class ModelQuantizer(BaseWeightTransform):
         """
         from twinkle.quantizer import GptqQuantizer
 
-        model_arch = getattr(model.model_meta, "model_arch", None)
+        model_arch = getattr(model.model_meta, 'model_arch', None)
         prefix = None
-        if model_arch is not None and getattr(model_arch, "language_model", None):
-            language_model = [lm for lm in model_arch.language_model if not lm.endswith("lm_head")]
+        if model_arch is not None and getattr(model_arch, 'language_model', None):
+            language_model = [lm for lm in model_arch.language_model if not lm.endswith('lm_head')]
             if len(language_model) == 1:
                 prefix = language_model[0]
         return GptqQuantizer.get_block_name_to_quantize(model, language_model_prefix=prefix)
@@ -298,7 +289,7 @@ class ModelQuantizer(BaseWeightTransform):
         from swift.dev.dataset import load_dataset
         from swift.dev.template import MaxLengthError
 
-        is_gptq = quant_method in ("gptq", "gptq_v2")
+        is_gptq = quant_method in ('gptq', 'gptq_v2')
         keep_per_sample = is_gptq and is_multimodal
 
         # Only the train split is used for calibration (split_dataset_ratio=0), then shuffled so
@@ -315,7 +306,7 @@ class ModelQuantizer(BaseWeightTransform):
             use_hf=dataset_config.use_hf,
             hub_token=dataset_config.hub_token,
         )[0]
-        logger.info(f"quant_dataset: {dataset}")
+        logger.info(f'quant_dataset: {dataset}')
         dataset = dataset.shuffle()
 
         samples: List[Any] = []
@@ -330,34 +321,32 @@ class ModelQuantizer(BaseWeightTransform):
                     # bias the activation statistics toward prompt-only content.
                     continue
                 if keep_per_sample:
-                    inputs.pop("labels", None)
+                    inputs.pop('labels', None)
                     samples.append(inputs)
                 else:
-                    samples += inputs["input_ids"]
+                    samples += inputs['input_ids']
                 n_encoded += 1
                 prog_bar.update()
                 if n_encoded == n_samples:
                     break
         prog_bar.close()
         if n_encoded == 0:
-            raise ValueError(
-                "No calibration sample survived encoding: every row exceeded max_length. "
-                "Raise TemplateConfig.max_length or use a shorter dataset."
-            )
+            raise ValueError('No calibration sample survived encoding: every row exceeded max_length. '
+                             'Raise TemplateConfig.max_length or use a shorter dataset.')
         if keep_per_sample:
             return samples
 
         # max_length arrives as the raw config value (None when unset); the built template carries
         # the resolved one (config value or model_info.max_model_len).
-        block_size = max_length or getattr(template, "max_length", None) or len(samples)
+        block_size = max_length or getattr(template, 'max_length', None) or len(samples)
         n_split = max(len(samples) // block_size, 1)
-        logger.info(f"Split into {n_split} blocks")
+        logger.info(f'Split into {n_split} blocks')
         res: List[Any] = []
         for i in range(n_split):
-            input_ids = samples[i * block_size : (i + 1) * block_size]
+            input_ids = samples[i * block_size:(i + 1) * block_size]
             # GPTQ batches are dicts fed straight to model(**batch), so tensor-ize the ids here;
             # AWQ takes bare [1, L] tensors instead.
-            res.append({"input_ids": torch.tensor(input_ids)[None]} if is_gptq else torch.tensor(input_ids)[None])
+            res.append({'input_ids': torch.tensor(input_ids)[None]} if is_gptq else torch.tensor(input_ids)[None])
         return res
 
     @staticmethod
@@ -377,10 +366,10 @@ class ModelQuantizer(BaseWeightTransform):
         res = []
         with torch.inference_mode():
             for start in tqdm(range(0, len(examples), batch_size)):
-                batched_inputs = examples[start : start + batch_size]
+                batched_inputs = examples[start:start + batch_size]
                 inputs = to_device(processor(batched_inputs), model.device)
                 _, inputs = template.pre_forward_hook(model, None, inputs)
-                res.append(to_device(inputs, "cpu"))
+                res.append(to_device(inputs, 'cpu'))
         return res
 
 

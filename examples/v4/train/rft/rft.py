@@ -1,13 +1,14 @@
 import os
+
 # Load-bearing, unlike the no-op form in plain v4 scripts: the sampling / training steps below shell out to
 # the `swift` CLI, which inherits this environment and needs the v4 route.
 os.environ['USE_SWIFT_V5'] = '0'
-import shutil
-import subprocess
-import time
-from typing import List
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+import time  # noqa: E402
+from typing import List  # noqa: E402
 
-from swift.utils import get_device_count
+from swift.utils import get_device_count  # noqa: E402
 
 # NOTE: this script supports at most 8 GPUS in a node, if using multi node, please use custom logic.
 

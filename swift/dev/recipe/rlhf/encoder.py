@@ -178,13 +178,11 @@ class PreferenceBatchEncoder:
         Their micro-batch size of B original records becomes 2B sequences, preserving pairs.
         """
         rows = list(unit)
-        if self.rl_type != "kto" and len(rows) % self.data_parallel_size:
-            raise ValueError(
-                f"Preference updates need a record count divisible by DP={self.data_parallel_size}; "
-                f"got {len(rows)} records. Each rank must receive whole chosen/rejected pairs."
-            )
+        if self.rl_type != 'kto' and len(rows) % self.data_parallel_size:
+            raise ValueError(f'Preference updates need a record count divisible by DP={self.data_parallel_size}; '
+                             f'got {len(rows)} records. Each rank must receive whole chosen/rejected pairs.')
         # Convert records to sequences once; every forward uses this call's micro-batch size.
-        micro_batch_size *= 1 if self.rl_type == "kto" else 2
+        micro_batch_size *= 1 if self.rl_type == 'kto' else 2
         kwargs: Dict[str, Any] = {}
         if self.rl_type == 'kto':
             kwargs['inputs'] = self._kto_step_kwargs(rows, kwargs, micro_batch_size=micro_batch_size)
@@ -198,7 +196,7 @@ class PreferenceBatchEncoder:
         if self._is_reward:
             kwargs['task'] = 'seq_cls'
         kwargs['gradient_accumulation_steps'] = 1
-        kwargs["micro_batch_size"] = micro_batch_size
+        kwargs['micro_batch_size'] = micro_batch_size
         return kwargs
 
 

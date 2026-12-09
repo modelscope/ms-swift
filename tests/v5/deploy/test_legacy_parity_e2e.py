@@ -5,11 +5,10 @@ from __future__ import annotations
 
 import dataclasses
 import json
-
 import pytest
+
 from swift.infer_engine.protocol import (ChatCompletionResponse, ChatCompletionStreamResponse, ChatMessage,
                                          CompletionResponse, Model, ModelList, UsageInfo)
-
 from tests.v5.deploy.conftest import SERVED_NAME
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -114,7 +113,10 @@ def test_streaming_matches_legacy_schema(server):
         server.stream(
             '/chat/completions', {
                 'model': SERVED_NAME,
-                'messages': [{'role': 'user', 'content': 'Count from one to three.'}],
+                'messages': [{
+                    'role': 'user',
+                    'content': 'Count from one to three.'
+                }],
                 'max_tokens': 32,
                 'stream': True,
             }))
@@ -150,7 +152,10 @@ def test_unknown_model_diverges_from_legacy_rejection(server):
     even with one served model."""
     resp = server.post('/chat/completions', {
         'model': 'not-a-legacy-known-model',
-        'messages': [{'role': 'user', 'content': 'Hi'}],
+        'messages': [{
+            'role': 'user',
+            'content': 'Hi'
+        }],
         'max_tokens': 8,
     })
     assert resp.status_code == 404

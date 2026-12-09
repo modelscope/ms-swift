@@ -7,11 +7,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[4]
 
 #: Retired spellings. A line may still carry one when it says the flag was removed.
-RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm', '--vllm_mode',
-           '--distill_temperature', '--sampling_temperature')
-_REMOVAL_NOTE = re.compile(
-    r'已移除|被移除|已退役|退役|已删除|被删除|不再支持|不再提供|已废弃|废弃'
-    r'|[Rr]emoved|[Rr]etired|[Dd]eprecated|no longer|there is no')
+RETIRED = ('--enable_npu_model_patch', 'build_supervised_objects', '--use_vllm', '--vllm_mode', '--distill_temperature',
+           '--sampling_temperature')
+_REMOVAL_NOTE = re.compile(r'已移除|被移除|已退役|退役|已删除|被删除|不再支持|不再提供|已废弃|废弃'
+                           r'|[Rr]emoved|[Rr]etired|[Dd]eprecated|no longer|there is no')
 #: In a removal note only quoted mentions of a retired spelling are exempt; a bare flag on the same
 #: line is still being taught and must be reported.
 _QUOTED = re.compile(r'`[^`]*`')
@@ -46,9 +45,10 @@ def _shell_commands(body: str):
         yield logical, tokens
 
 
-def _v5_routing_violations(
-    text: str, allow_v4_sample: bool = False, allow_v4_details: bool = False, require_v5_first: bool = False
-):
+def _v5_routing_violations(text: str,
+                           allow_v4_sample: bool = False,
+                           allow_v4_details: bool = False,
+                           require_v5_first: bool = False):
     """Shell commands that do not carry exactly one explicit v5 opt-in."""
     if allow_v4_details:
         text = re.sub(r'<details>\s*<summary>[^<]*4\.x[^<]*</summary>.*?</details>', '', text, flags=re.S)

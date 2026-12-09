@@ -3,13 +3,11 @@
 guard's own error message -- the surface a user sees when the editor refuses a wire."""
 import copy
 import json
-
 import pytest
 
 from swift.dev.webui.graph import Graph, GraphUpgrade, GraphValidationError
 from swift.dev.webui.registry import REGISTRY, REGISTRY_VERSION, validate_registry
 from swift.dev.webui.schema import CHANNEL_SCHEMAS
-
 from ._fakes import MODEL_ID, base_declaration, edge, node, v3_declaration, with_second_model
 
 
@@ -25,8 +23,7 @@ class TestKindMatrix:
 
     def test_endpoint_cannot_feed_scorers(self):
         declaration = base_declaration()
-        declaration['nodes'].append(node('api', 'api_endpoint',
-                                         {'base_url': 'http://x', 'model': 'm'}))
+        declaration['nodes'].append(node('api', 'api_endpoint', {'base_url': 'http://x', 'model': 'm'}))
         declaration['edges'].append(edge('ea', 'api', 'endpoint', 'score', 'scorers', 'api'))
         error = refusal(declaration)
         message = str(error)
@@ -45,8 +42,7 @@ class TestKindMatrix:
 
     def test_single_input_rejects_slot(self):
         declaration = copy.deepcopy(base_declaration())
-        declaration['edges'] = [dict(e, slot='x') if e['id'] == 'e4' else e
-                                for e in declaration['edges']]
+        declaration['edges'] = [dict(e, slot='x') if e['id'] == 'e4' else e for e in declaration['edges']]
         message = str(refusal(declaration))
         assert '单输入不能声明 slot' in message and 'e4' in message
 
@@ -234,20 +230,42 @@ def _paired_declaration(micro_batch_size):
     nodes = [
         node('ds', 'dataset', {'dataset': ['org/preference-pairs#8']}),
         node('loader', 'dataloader'),
-        node('enc', 'encode', {'tokenizer': MODEL_ID, 'format': 'preference_pairs'}),
+        node('enc', 'encode', {
+            'tokenizer': MODEL_ID,
+            'format': 'preference_pairs'
+        }),
         node('policy', 'model', {'model': MODEL_ID}),
         node('loss_n', 'loss', {'kind': 'dpo'}),
         node('train', 'train_step', {'micro_batch_size': micro_batch_size}),
     ]
     edges = [
-        edge('e1', 'ds', 'data', 'loader', 'data'), edge('e2', 'loader', 'batch', 'enc', 'batch'),
-        edge('e3', 'enc', 'features', 'train', 'batch'), edge('e4', 'policy', 'model', 'train', 'model'),
-        edge('e5', 'loss_n', 'loss', 'train', 'loss'), edge('e6', 'train', 'then', 'loader', 'after'),
+        edge('e1', 'ds', 'data', 'loader', 'data'),
+        edge('e2', 'loader', 'batch', 'enc', 'batch'),
+        edge('e3', 'enc', 'features', 'train', 'batch'),
+        edge('e4', 'policy', 'model', 'train', 'model'),
+        edge('e5', 'loss_n', 'loss', 'train', 'loss'),
+        edge('e6', 'train', 'then', 'loader', 'after'),
     ]
-    frames = [{'id': 'loop', 'name': 'train', 'members': ['loader', 'enc', 'train'], 'sources': ['loader'],
-               'consumers': ['enc', 'train'], 'budget_owner': 'train', 'feedback': ['e6']}]
-    return {'version': REGISTRY_VERSION, 'workflow_id': 'paired', 'resource': {'mode': 'local', 'cards': [0]},
-            'nodes': nodes, 'edges': edges, 'frames': frames}
+    frames = [{
+        'id': 'loop',
+        'name': 'train',
+        'members': ['loader', 'enc', 'train'],
+        'sources': ['loader'],
+        'consumers': ['enc', 'train'],
+        'budget_owner': 'train',
+        'feedback': ['e6']
+    }]
+    return {
+        'version': REGISTRY_VERSION,
+        'workflow_id': 'paired',
+        'resource': {
+            'mode': 'local',
+            'cards': [0]
+        },
+        'nodes': nodes,
+        'edges': edges,
+        'frames': frames
+    }
 
 
 class TestPairedMicroBatch:

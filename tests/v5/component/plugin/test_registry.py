@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
 import textwrap
 
-import pytest
-
-from swift.dev.utils.plugin import PluginKind, PluginRegistry, SwiftPlugin, SwiftPlugin
+from swift.dev.utils.plugin import PluginKind, PluginRegistry, SwiftPlugin
 
 
 @pytest.fixture

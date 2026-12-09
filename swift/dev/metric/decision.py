@@ -1,16 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-from typing import Any, Dict, List, Union
 
 import numpy as np
 import torch
-from twinkle.data_format import InputFeature, ModelOutput
-from twinkle.metric import Metric
+from typing import Any, Dict, List, Union
 
 from swift.dev.model.decision_head import masked_argmax, masked_softmax
 from swift.dev.utils.scoring import ece_score
+from twinkle.data_format import InputFeature, ModelOutput
+from twinkle.metric import Metric
 
-__all__ = ["DecisionScoringMetric"]
+__all__ = ['DecisionScoringMetric']
 
 ECE_BINS = 15
 
@@ -28,27 +28,25 @@ class DecisionScoringMetric(Metric):
     # -- accumulation ---------------------------------------------------------
 
     def accumulate(self, inputs: Union[InputFeature, List[InputFeature]], outputs: ModelOutput, **kwargs):
-        logits = outputs.get("logits")
+        logits = outputs.get('logits')
         # Metrics receive ONE merged dict (transformers) or a LIST of per-microbatch dicts (megatron);
         # decision labels [total_q, max_opt] vary in option width, so pad-and-stack (pad 0 keeps argmax).
         if isinstance(inputs, list):
-            labels_list = [inp.get("labels") for inp in inputs]
-            labels_list = [l for l in labels_list if l is not None]
+            labels_list = [inp.get('labels') for inp in inputs]
+            labels_list = [lb for lb in labels_list if lb is not None]
             if not labels_list:
                 labels = None
             else:
                 from twinkle.utils import pad_and_stack_tensors
                 labels = pad_and_stack_tensors(labels_list, pad_value=0)
         else:
-            labels = inputs.get("labels")
+            labels = inputs.get('labels')
         if logits is None or labels is None:
             return
-        option_mask = outputs.get("option_mask")
+        option_mask = outputs.get('option_mask')
         if option_mask is None:
-            raise ValueError(
-                "decision outputs must carry option_mask ([total_q, max_opt], True = real option "
-                "slot); a missing mask means the head forward is broken."
-            )
+            raise ValueError('decision outputs must carry option_mask ([total_q, max_opt], True = real option '
+                             'slot); a missing mask means the head forward is broken.')
         preds = masked_argmax(logits, option_mask)
         if isinstance(labels, torch.Tensor):
             labels = labels.to(device=logits.device)
@@ -60,14 +58,14 @@ class DecisionScoringMetric(Metric):
         self.correct.extend(correct.float().tolist())
         self.confidences.extend(conf.float().tolist())
 
-        counts = outputs.get("counts")
+        counts = outputs.get('counts')
         if counts is not None:
             counts_list = counts.tolist() if isinstance(counts, torch.Tensor) else [int(c) for c in counts]
             offset = 0
             for n in counts_list:
                 n = int(n)
                 if n > 0:
-                    self.record_flags.append(float(correct[offset : offset + n].all()))
+                    self.record_flags.append(float(correct[offset:offset + n].all()))
                 offset += n
         else:
             self.record_flags.extend(correct.float().tolist())
@@ -80,22 +78,20 @@ class DecisionScoringMetric(Metric):
         self.record_flags = []
 
     def calculate(self):
-        local_results: List[Dict[str, Any]] = [
-            {
-                "correct": self.correct,
-                "confidences": self.confidences,
-                "record_flags": self.record_flags,
-            }
-        ]
+        local_results: List[Dict[str, Any]] = [{
+            'correct': self.correct,
+            'confidences': self.confidences,
+            'record_flags': self.record_flags,
+        }]
         all_results = self.gather_results(local_results)
-        correct = [c for r in all_results for c in r["correct"]]
-        confidences = [c for r in all_results for c in r["confidences"]]
-        record_flags = [f for r in all_results for f in r["record_flags"]]
+        correct = [c for r in all_results for c in r['correct']]
+        confidences = [c for r in all_results for c in r['confidences']]
+        record_flags = [f for r in all_results for f in r['record_flags']]
         self.reset()
         if not correct:
             return {}
         return {
-            "acc": f"{float(np.mean(correct)):.4f}",
-            "record_acc": f"{float(np.mean(record_flags)):.4f}" if record_flags else "-",
-            "ece": f"{ece_score(confidences, correct, n_bins=self.ece_bins):.4f}",
+            'acc': f'{float(np.mean(correct)):.4f}',
+            'record_acc': f'{float(np.mean(record_flags)):.4f}' if record_flags else '-',
+            'ece': f'{ece_score(confidences, correct, n_bins=self.ece_bins):.4f}',
         }

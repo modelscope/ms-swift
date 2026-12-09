@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """``--mode remote`` refuses the ModelConfig knobs the served model owns, instead of dropping them."""
 import dataclasses
-
 import pytest
 
 from swift.dev.builder import build_model

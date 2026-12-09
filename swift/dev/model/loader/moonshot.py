@@ -17,23 +17,23 @@ def _silence_remote_tokenizer_logger(processor):
 
 @register_model
 class KimiK3Loader(ModelLoader):
-    model_type = "kimi_k3"
-    model_cls = "transformers:AutoModelForImageTextToText"
+    model_type = 'kimi_k3'
+    model_cls = 'transformers:AutoModelForImageTextToText'
     trust_remote_code = True
-    architectures = ["KimiK3ForConditionalGeneration"]
-    template = "kimi_k3"
-    requires = ["transformers>=5", "tiktoken"]
-    tags = ["vision"]
+    architectures = ['KimiK3ForConditionalGeneration']
+    template = 'kimi_k3'
+    requires = ['transformers>=5', 'tiktoken']
+    tags = ['vision']
     is_multimodal = True
-    models = [("moonshotai/Kimi-K3", "moonshotai/Kimi-K3")]
+    models = [('moonshotai/Kimi-K3', 'moonshotai/Kimi-K3')]
 
     @property
     def model_arch(self) -> ModelArch:
         # Bare top-level parts on the remote-code class.
         return ModelArch(
-            language_model="language_model",
-            aligner="mm_projector",
-            vision_tower="vision_tower",
+            language_model='language_model',
+            aligner='mm_projector',
+            vision_tower='vision_tower',
         )
 
     def build_processor(self, model_dir, config, **kwargs):
@@ -51,40 +51,40 @@ class KimiK25Loader(ModelLoader):
     ``model.``, which ``model_arch`` and the template's ``_post_encode`` read.
     """
 
-    model_type = "kimi_k25"
-    config_cls = "transformers.models.kimi_k25:Kimi_K25Config"
-    model_cls = "transformers:Kimi_K25ForConditionalGeneration"
+    model_type = 'kimi_k25'
+    config_cls = 'transformers.models.kimi_k25:Kimi_K25Config'
+    model_cls = 'transformers:Kimi_K25ForConditionalGeneration'
     trust_remote_code = True
-    architectures = ["KimiK25ForConditionalGeneration", "Kimi_K25ForConditionalGeneration"]
-    template = "kimi_k25"
-    requires = ["transformers>=5.16", "tiktoken"]
-    tags = ["vision"]
+    architectures = ['KimiK25ForConditionalGeneration', 'Kimi_K25ForConditionalGeneration']
+    template = 'kimi_k25'
+    requires = ['transformers>=5.16', 'tiktoken']
+    tags = ['vision']
     is_multimodal = True
     models = [
-        ("moonshotai/Kimi-K2.5", "moonshotai/Kimi-K2.5"),
-        ("moonshotai/Kimi-K2.6", "moonshotai/Kimi-K2.6"),
-        ("moonshotai/Kimi-K2.7-Code", "moonshotai/Kimi-K2.7-Code"),
+        ('moonshotai/Kimi-K2.5', 'moonshotai/Kimi-K2.5'),
+        ('moonshotai/Kimi-K2.6', 'moonshotai/Kimi-K2.6'),
+        ('moonshotai/Kimi-K2.7-Code', 'moonshotai/Kimi-K2.7-Code'),
     ]
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model.language_model", "lm_head"],
-            aligner="model.mm_projector",
-            vision_tower="model.vision_tower",
+            language_model=['model.language_model', 'lm_head'],
+            aligner='model.mm_projector',
+            vision_tower='model.vision_tower',
         )
 
     def process_config(self, config):
         # compressed_tensors matches `re:` ignore entries anchored, so root-level `re:vision_tower.*`
         # stops matching under the native `model.` nesting; add the native-namespace equivalents.
-        quant_config = getattr(config, "quantization_config", None)
+        quant_config = getattr(config, 'quantization_config', None)
         if quant_config is None:
-            quant_config = getattr(getattr(config, "text_config", None), "quantization_config", None)
-        ignore = (quant_config or {}).get("ignore") or []
-        for part in ("vision_tower", "mm_projector", "language_model"):
-            pattern = f"re:{part}.*"
+            quant_config = getattr(getattr(config, 'text_config', None), 'quantization_config', None)
+        ignore = (quant_config or {}).get('ignore') or []
+        for part in ('vision_tower', 'mm_projector', 'language_model'):
+            pattern = f're:{part}.*'
             if pattern in ignore:
-                ignore.append(f"re:model\\.{part}.*")
+                ignore.append(f're:model\\.{part}.*')
         return config
 
     def build_processor(self, model_dir, config, **kwargs):

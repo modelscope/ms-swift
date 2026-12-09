@@ -3,6 +3,7 @@
 in-process; handle arguments are narrowed to class name + serializable kwargs, so loss and tuner
 need remote variants (the local ones pass peft/Loss instances)."""
 from __future__ import annotations
+
 import threading
 from concurrent.futures import Future
 from contextlib import contextmanager
@@ -44,7 +45,6 @@ def _decode_decision_output(result: Any) -> Dict[str, Any]:
     local forward_only returns, so the decode lives here at the remote boundary.
     """
     import math
-
     import torch
 
     keys = ('logits', 'option_mask', 'kinds', 'counts')
@@ -81,9 +81,8 @@ def _decode_decision_output(result: Any) -> Dict[str, Any]:
 
 
 def _remote_handle(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> tuple:
-    from twinkle_client.model import MultiLoraTransformersModel
-
     from twinkle_client import init_twinkle_client
+    from twinkle_client.model import MultiLoraTransformersModel
 
     client = init_twinkle_client(base_url=distributed_config.server_base_url, api_key=distributed_config.server_api_key)
     return MultiLoraTransformersModel(model_config.model or ''), client
@@ -99,7 +98,7 @@ def _handle_data_world_size(handle: Any) -> int:
     healthz_url = handle.server_url.rsplit('/twinkle', 1)[0] + '/healthz'
     payload = handle._transport.get(healthz_url).json()
     dp = int(payload.get('data_world_size') or 1)
-    logger.info(f"[remote] served data_world_size={dp} (healthz keys={sorted(payload.keys())})")
+    logger.info(f'[remote] served data_world_size={dp} (healthz keys={sorted(payload.keys())})')
     return dp
 
 
@@ -118,7 +117,7 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
     (``swift deploy`` / a server_config.yaml with a model app); this function never starts one.
     """
     handle, client = _remote_handle(model_config, distributed_config)
-    logger.info(f"[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}")
+    logger.info(f'[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}')
     return RemoteModel(handle, client)
 
 
@@ -199,7 +198,8 @@ class RemoteLossSpec:
     require_values: bool = False
 
 
-def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
+def apply_remote_tuner(model: Any,
+                       tuner_config: Optional['TunerConfig'],
                        gradient_accumulation_steps: int,
                        task_type: Optional[str] = None,
                        model_config: Optional['ModelConfig'] = None,
@@ -213,29 +213,29 @@ def apply_remote_tuner(model: Any, tuner_config: Optional['TunerConfig'],
     from peft import LoraConfig
 
     if tuner_config.tuner != 'lora':
-        raise ValueError(
-            f"--mode remote does not support tuner={tuner_config.tuner!r}: the server-side adapter "
-            "mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or run "
-            "mode=local/ray.")
+        raise ValueError(f'--mode remote does not support tuner={tuner_config.tuner!r}: the server-side adapter '
+                         'mechanism is LoRA (a named adapter on the resident base). Use --tuner lora, or run '
+                         'mode=local/ray.')
     if tuner_config.target_parameters or tuner_config.trainable_token_indices:
-        raise ValueError(
-            '--mode remote does not support target_parameters / trainable_token_indices: they need '
-            'the in-process module graph (parameter objects / embedding tensors) that cannot cross '
-            'HTTP. Drop the knobs, or run with mode=local/ray.')
+        raise ValueError('--mode remote does not support target_parameters / trainable_token_indices: they need '
+                         'the in-process module graph (parameter objects / embedding tensors) that cannot cross '
+                         'HTTP. Drop the knobs, or run with mode=local/ray.')
     # Reuse the local LoraConfig construction, but task_type=None: the server host binds a readout
     # head from its deployment task_type, not peft modules_to_save (an explicit one is refused below).
     from swift.dev.builder.adapter import _lora_common_kwargs
 
     if tuner_config.modules_to_save:
-        raise ValueError(
-            '--mode remote does not support --modules_to_save: the server multi-tenant host binds a '
-            'seq_cls/reranker readout head from its deployment task_type (the host YAML), not from peft '
-            'modules_to_save. Drop --modules_to_save; the task head rides --task_type + the server host.')
+        raise ValueError('--mode remote does not support --modules_to_save: the server multi-tenant host binds a '
+                         'seq_cls/reranker readout head from its deployment task_type (the host YAML), not from peft '
+                         'modules_to_save. Drop --modules_to_save; the task head rides --task_type + the server host.')
     lora_config = LoraConfig(**_lora_common_kwargs(tuner_config, task_type=None))
     # No save_dir: the server owns the checkpoint store. GA rides the adapter because the server's
     # grad-sync gate is per-adapter state; head kwargs are plain names/ints that cross HTTP.
-    training_id = model.add_adapter_to_model(adapter_name, lora_config, gradient_accumulation_steps=gradient_accumulation_steps,
-                                             **_remote_task_head_kwargs(task_type, model_config))
+    training_id = model.add_adapter_to_model(
+        adapter_name,
+        lora_config,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        **_remote_task_head_kwargs(task_type, model_config))
     # The server-side run id reaches the log on purpose: the webui executor parses it to map
     # THIS task onto the server's training-run APIs (checkpoint list / prune / explicit stop).
     logger.info(f'[remote] server training created: id={training_id} adapter={adapter_name!r}')
@@ -265,16 +265,16 @@ def _remote_task_head_kwargs(task_type: Optional[str], model_config: Optional['M
 
         model_loader = _resolve_model_loader(model_config)
         if not isinstance(model_loader, ScoringLoader):
-            raise ValueError(
-                f'task_type="decision" needs a decision family loader; model_type='
-                f'{model_config.model_type!r} resolved {model_loader!r}.')
+            raise ValueError(f'task_type="decision" needs a decision family loader; model_type='
+                             f'{model_config.model_type!r} resolved {model_loader!r}.')
         return {'task': 'decision', 'task_head_loader': model_loader.task_head_loader()}
     raise ValueError(f'--mode remote has no readout-head configuration for task_type={task_type!r}.')
 
 
-def configure_remote_loss(model: Any, train_config: 'TrainConfig',
-                           task_type: Optional[str] = None,
-                           model_config: Optional['ModelConfig'] = None) -> None:
+def configure_remote_loss(model: Any,
+                          train_config: 'TrainConfig',
+                          task_type: Optional[str] = None,
+                          model_config: Optional['ModelConfig'] = None) -> None:
     """Set the run's loss on the server model by NAME (the instance the local path passes
     cannot cross HTTP).
 
@@ -282,11 +282,10 @@ def configure_remote_loss(model: Any, train_config: 'TrainConfig',
     resolves; a dev-registered class is exported into ``twinkle.loss`` by ``register_loss``.
     A server without the class (e.g. liger not installed there) fails at set_loss time, loudly.
     """
-    from swift.dev.loss.configure import DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES, PROBLEM_TYPES, RERANKER_LOSS_TYPES
-    from swift.dev.loss.configure import resolve_supervised_loss
+    from swift.dev.loss.configure import (DECISION_LOSS_TYPES, EMBEDDING_LOSS_TYPES, PROBLEM_TYPES, RERANKER_LOSS_TYPES,
+                                          resolve_supervised_loss)
 
-    if _liger_fused_ce_enabled(train_config) and (train_config.enable_channel_loss
-                                                  or train_config.enable_dft_loss):
+    if _liger_fused_ce_enabled(train_config) and (train_config.enable_channel_loss or train_config.enable_dft_loss):
         # Same refusal as local configure_loss: the fused kernel computes CE itself, so dft/channel
         # would be silently swallowed -- a remote run must not degrade where local fails loudly.
         raise ValueError('fused_linear_cross_entropy replaces the standard CE path and cannot be combined '
@@ -303,8 +302,11 @@ def configure_remote_loss(model: Any, train_config: 'TrainConfig',
             name = 'channel'
         if name != train_config.loss:
             builtin = (name, )
-        kwargs = {'reduction': 'sum', 'dft': bool(train_config.enable_dft_loss),
-                  'label_smoothing': train_config.label_smoothing_factor or 0.0}
+        kwargs = {
+            'reduction': 'sum',
+            'dft': bool(train_config.enable_dft_loss),
+            'label_smoothing': train_config.label_smoothing_factor or 0.0
+        }
     elif task_type == 'embedding':
         name, builtin = train_config.loss or 'infonce', EMBEDDING_LOSS_TYPES
         if train_config.mrl_dims is not None:
@@ -445,8 +447,8 @@ class RemoteWeightSync:
                 run_id, kind, name = uri.removeprefix('twinkle://').split('/')
                 if not uri.startswith('twinkle://') or kind != 'sampler_weights':
                     raise ValueError(f'Unexpected sampler checkpoint URI: {uri!r}')
-                response = self.model.client.delete_checkpoint(run_id, f'{kind}/{name}', missing_ok=True,
-                                                               **timeout_options)
+                response = self.model.client.delete_checkpoint(
+                    run_id, f'{kind}/{name}', missing_ok=True, **timeout_options)
                 if not response.success:
                     raise RuntimeError(response.message)
             except Exception as exc:
@@ -493,13 +495,12 @@ class RemoteWeightSync:
             del self._pending_saves[name]
 
         with self._snapshot_lock:
-            unknown_samples = [(uri, tuple(ids)) for uri, ids in self._unconfirmed.items()
-                               if self._snapshots[uri] == 0]
+            unknown_samples = [(uri, tuple(ids)) for uri, ids in self._unconfirmed.items() if self._snapshots[uri] == 0]
         for uri, request_ids in unknown_samples:
             for request_id in request_ids:
                 task = self._retrieve_task(request_id, deadline=deadline)
-                if task is not None and task.status in TERMINAL_STATUSES and (
-                        task.status == 'completed' or getattr(task, 'execution_finished', None) is True):
+                if task is not None and task.status in TERMINAL_STATUSES and (task.status == 'completed' or getattr(
+                        task, 'execution_finished', None) is True):
                     with self._snapshot_lock:
                         self._unconfirmed[uri].discard(request_id)
                         if not self._unconfirmed[uri]:
@@ -539,9 +540,8 @@ class RemoteWeightSync:
             unresolved_samples = {uri: set(ids) for uri, ids in self._unconfirmed.items()}
         pending_saves = self._pending_saves.copy()
         if pending_saves or remaining_snapshots or self._publish_lock.locked():
-            logger.warning(
-                'Remote sampler snapshots still pending after shutdown: snapshots=%s, saves=%s, samples=%s',
-                remaining_snapshots, pending_saves, unresolved_samples)
+            logger.warning('Remote sampler snapshots still pending after shutdown: snapshots=%s, saves=%s, samples=%s',
+                           remaining_snapshots, pending_saves, unresolved_samples)
 
     def _close_snapshots(self, deadline: float) -> None:
         while (remaining := deadline - monotonic()) > 0:
@@ -557,7 +557,6 @@ class RemoteWeightSync:
             remaining = deadline - monotonic()
             if remaining > 0:
                 sleep(min(0.25, remaining))
-
 
 
 def configure_remote_metric(model: Any, task_type: Optional[str] = None) -> None:
@@ -588,7 +587,7 @@ def _cp_needs_packing(distributed_config: 'DistributedConfig') -> bool:
     With a dense mask twinkle's and mcore's cuts disagree; packing drops the mask and lets the
     cu_seqlens path carry the zigzag cut.
     """
-    if distributed_config.backend != "megatron":
+    if distributed_config.backend != 'megatron':
         return False
     from swift.dev.processor.base import processor_cp_size
 
@@ -602,9 +601,8 @@ def configure_remote_processor(model: Any, template_config: 'TemplateConfig', mo
     The worker rebuilds the dev Template from the serialized ``TemplateSpec``, so the per-row
     stages (position_ids/mrope, bookkeeping drops) run server-side next to twinkle's batch stages.
     """
-    from dataclasses import asdict
-
     import json
+    from dataclasses import asdict
 
     from swift.dev.builder.template import build_template_spec
 

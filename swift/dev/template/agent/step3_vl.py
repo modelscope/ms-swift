@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from typing import List
-
-import json
 
 from .base import BaseAgentTemplate
 from .protocol import Function
@@ -16,14 +15,14 @@ class Step3VLAgentTemplate(BaseAgentTemplate):
     decoding is needed (`supports_tool_schema` stays off).
     """
 
-    tool_call_start = "<tool_calls>"
+    tool_call_start = '<tool_calls>'
 
     def get_toolcall(self, response: str) -> List[Function]:
         functions = []
-        for body in re.findall(r"<tool_call>(.*?)</tool_call>", response, re.DOTALL):
+        for body in re.findall(r'<tool_call>(.*?)</tool_call>', response, re.DOTALL):
             call = self._parse_json(body)
-            if isinstance(call, dict) and "name" in call and "arguments" in call:
-                functions.append(Function(name=call["name"], arguments=call["arguments"]))
+            if isinstance(call, dict) and 'name' in call and 'arguments' in call:
+                functions.append(Function(name=call['name'], arguments=call['arguments']))
         if not functions:
             # compat react_en
             return super().get_toolcall(response)

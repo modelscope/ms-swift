@@ -2,11 +2,10 @@
 """Offline checkpoint/dataset stand-ins on the plain transformers path: nothing here imports
 ``swift.dev``; the dev-only family-loader builder lives in ``tiny_loader.py``."""
 import importlib
+import json
 import math
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Union
-
-import json
 
 #: A builder receives the snapshot directory (config/tokenizer files) plus the size fields to force,
 #: and returns a fresh, randomly-initialised model.
@@ -150,8 +149,12 @@ class TinyData:
 
     @staticmethod
     def pretrain(path: Union[str, Path], n: int = 8) -> str:
-        rows = [{'messages': [{'role': 'assistant', 'content': f'{p} {a}'}]} for p, a in zip(TinyData.PROMPTS * n,
-                                                                                            TinyData.ANSWERS * n)]
+        rows = [{
+            'messages': [{
+                'role': 'assistant',
+                'content': f'{p} {a}'
+            }]
+        } for p, a in zip(TinyData.PROMPTS * n, TinyData.ANSWERS * n)]
         return TinyData._dump(path, rows[:n])
 
     @staticmethod

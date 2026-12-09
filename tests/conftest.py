@@ -13,9 +13,8 @@ tier by moving to ``tests/v5``, where it declares what hardware it needs with
 runs this tree. PR CI passes ``tests/v5``: a marker alone would not do, since ``-m "not slow"``
 deselects after collection and collecting this tree imports it.
 """
-from pathlib import Path
-
 import pytest
+from pathlib import Path
 
 HERE = Path(__file__).parent
 V5 = HERE / 'v5'

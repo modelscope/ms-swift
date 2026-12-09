@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import importlib
 import json
-
 import pytest
 
 
@@ -12,6 +11,7 @@ def _chord_module():
 class TestMessagesWithTokenIds:
 
     ENCODED = {'labels': [-100, 10, 11, -100, 12, 13, -100]}
+
     #: turn_token_spans unrolls the output-order labels -> trainable runs [10,11] and [12,13] ->
     #: response spans (0,2),(2,4) over the flat response ids.
 
@@ -21,10 +21,22 @@ class TestMessagesWithTokenIds:
         from twinkle.processor.trajectory import _messages_with_token_ids
 
         messages = [
-            {'role': 'user', 'content': 'q1'},
-            {'role': 'assistant', 'content': 't1'},
-            {'role': 'user', 'content': 'q2'},
-            {'role': 'assistant', 'content': 't2'},
+            {
+                'role': 'user',
+                'content': 'q1'
+            },
+            {
+                'role': 'assistant',
+                'content': 't1'
+            },
+            {
+                'role': 'user',
+                'content': 'q2'
+            },
+            {
+                'role': 'assistant',
+                'content': 't2'
+            },
         ]
         out = _messages_with_token_ids(messages, [101, 102, 103, 104], self.ENCODED)
         assert out[0] == {'role': 'user', 'content': 'q1'}  # untouched
@@ -59,8 +71,7 @@ class TestBuildChordLoader:
         from swift.dev.config import DatasetConfig, RLConfig
 
         path = tmp_path / 'chord.jsonl'
-        path.write_text(json.dumps({'messages': [{'role': 'user', 'content': 'hi'}]}) + '\n',
-                        encoding='utf-8')
+        path.write_text(json.dumps({'messages': [{'role': 'user', 'content': 'hi'}]}) + '\n', encoding='utf-8')
 
         class _StubTemplate:
 

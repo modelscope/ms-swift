@@ -6,31 +6,30 @@ acceptance are pinned as user rulings, NOT defects.
 """
 import dataclasses
 import os
-
 import pytest
 
 from swift.dev.cli.rl import parse_rl_configs
 from swift.dev.cli.sft import parse_sft_configs
 from swift.dev.config import process_and_validate_configs
 
-MODEL = os.path.join(os.environ.get('MODELSCOPE_CACHE', os.path.expanduser('~/.cache/modelscope/hub')),
-                     'models', 'Qwen--Qwen3-0.6B', 'snapshots', 'master')
+MODEL = os.path.join(
+    os.environ.get('MODELSCOPE_CACHE', os.path.expanduser('~/.cache/modelscope/hub')), 'models', 'Qwen--Qwen3-0.6B',
+    'snapshots', 'master')
 SFT = ['--model', MODEL, '--load_args', 'false', '--dataset', 'd']
 RL = ['--model', 'm', '--load_args', 'false', '--dataset', 'd']
 REMOTE = ['--mode', 'remote', '--server_base_url', 'http://127.0.0.1:8000']
 
 
 def _sft(extra):
-    process_and_validate_configs(parse_sft_configs([*SFT, *extra]),
-                                 resolve_model=False, create_output_dir=False)
+    process_and_validate_configs(parse_sft_configs([*SFT, *extra]), resolve_model=False, create_output_dir=False)
 
 
 def _rl(extra):
-    process_and_validate_configs(parse_rl_configs([*RL, *extra]),
-                                 resolve_model=False, create_output_dir=False)
+    process_and_validate_configs(parse_rl_configs([*RL, *extra]), resolve_model=False, create_output_dir=False)
 
 
 # ── explicit refusals: both knobs named, remedy given ──
+
 
 def test_trainable_tokens_x_megatron_refused_at_parse():
     with pytest.raises(NotImplementedError) as ei:
@@ -54,6 +53,7 @@ def test_trainable_tokens_x_fresh_head_refused(task, extra):
 
 # ── registered findings re-checked against the live tree ──
 
+
 def test_f2_parallel_spec_cp_refused_on_transformers():
     # _context_parallel_size reads the spec, so parallel_spec cp cannot bypass the backend gate.
     with pytest.raises(ValueError, match=r"parallel_spec='dp1cp2' implies context_parallel_size=2"):
@@ -63,8 +63,10 @@ def test_f2_parallel_spec_cp_refused_on_transformers():
 def test_f1_sampling_replay_x_cp_refused_at_config_time():
     # The refusal fires before a cluster is up (megatron isolates the algorithm gate).
     with pytest.raises(ValueError, match='enable_sampling_replay does not support context parallelism'):
-        _rl(['--backend', 'megatron', '--context_parallel_size', '2', '--rlhf_type', 'grpo',
-             '--orm', 'accuracy', '--enable_sampling_replay', 'true', '--beta', '0'])
+        _rl([
+            '--backend', 'megatron', '--context_parallel_size', '2', '--rlhf_type', 'grpo', '--orm', 'accuracy',
+            '--enable_sampling_replay', 'true', '--beta', '0'
+        ])
 
 
 def test_f3_liger_x_trainable_tokens_accepted_by_ruling():
@@ -85,6 +87,7 @@ def test_megatron_cp_x_grpo_and_dpo_accepted():
 
 # ── remote reward gates, reachable from the real CLI ──
 
+
 @pytest.mark.parametrize('channel', ['orm', 'prm'])
 def test_p2_remote_auxiliary_parallel_spec_refused(channel):
     extra = ['--rlhf_type', 'grpo', '--orm', 'accuracy']
@@ -100,11 +103,13 @@ def test_p8_remote_frozen_scalar_reward_refused():
 
 
 def test_p8_remote_reward_with_adapter_accepted():
-    _rl([*REMOTE, '--rlhf_type', 'grpo', '--orm', 'rm-model', '--orm_task_type', 'seq_cls',
-         '--orm_adapters', 'rm-lora'])
+    _rl([
+        *REMOTE, '--rlhf_type', 'grpo', '--orm', 'rm-model', '--orm_task_type', 'seq_cls', '--orm_adapters', 'rm-lora'
+    ])
 
 
 # ── durable reverse: the spec-CP gate is load-bearing (in-process, pytest-restored) ──
+
 
 def test_reverse_spec_cp_gate_is_load_bearing(monkeypatch):
     import swift.dev.config.validate as V

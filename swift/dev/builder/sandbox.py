@@ -33,7 +33,9 @@ class SandboxTools(ToolPlugin):
         return []
 
 
-def build_env_pool(rollout_config: 'RolloutConfig', *, remote_group: Optional[str] = None,
+def build_env_pool(rollout_config: 'RolloutConfig',
+                   *,
+                   remote_group: Optional[str] = None,
                    inflight: Optional[int] = None) -> Any:
     """RolloutConfig -> one sandbox ``Env`` component, a session per episode.
 
@@ -54,8 +56,7 @@ def build_env_pool(rollout_config: 'RolloutConfig', *, remote_group: Optional[st
         raise ValueError(f'RolloutConfig.sandbox_num_envs must be >= 1, got {num_envs}.')
     workers = rollout_config.sandbox_num_workers if remote_group is not None else 1
     max_sessions = math.ceil(num_envs / workers)
-    common: dict = {'max_sessions': max_sessions,
-                    'session_wait_timeout': rollout_config.sandbox_session_wait}
+    common: dict = {'max_sessions': max_sessions, 'session_wait_timeout': rollout_config.sandbox_session_wait}
     if remote_group is not None:
         common['remote_group'] = remote_group
     if inflight is not None:
@@ -65,22 +66,19 @@ def build_env_pool(rollout_config: 'RolloutConfig', *, remote_group: Optional[st
     if kind in ('openenv', 'openenv_client'):
         env_name = rollout_config.sandbox_env_name
         if not env_name:
-            raise ValueError(
-                f"sandbox_kind='{kind}' needs sandbox_env_name (the OpenEnv environment package, "
-                "e.g. 'coding_env'; pip install openenv-<name>).")
+            raise ValueError(f"sandbox_kind='{kind}' needs sandbox_env_name (the OpenEnv environment package, "
+                             "e.g. 'coding_env'; pip install openenv-<name>).")
         if kind == 'openenv':
             return OpenEnv(env_name=env_name, env_kwargs=rollout_config.sandbox_env_kwargs, **common)
         base_url = rollout_config.sandbox_api_url
         if not base_url and not os.environ.get('OPENENV_BASE_URL'):
-            raise ValueError(
-                "sandbox_kind='openenv_client' needs sandbox_api_url (or the OPENENV_BASE_URL "
-                'env var) pointing at a running OpenEnv server.')
+            raise ValueError("sandbox_kind='openenv_client' needs sandbox_api_url (or the OPENENV_BASE_URL "
+                             'env var) pointing at a running OpenEnv server.')
         return OpenEnvClient(env_name=env_name, base_url=base_url, **common)
     if kind == 'agentenv' or (kind == 'local' and template):
         if template is None:
-            raise ValueError(
-                "sandbox_kind='agentenv' needs sandbox_template (the microVM template name/ID); "
-                'pick another sandbox_kind or name a template.')
+            raise ValueError("sandbox_kind='agentenv' needs sandbox_template (the microVM template name/ID); "
+                             'pick another sandbox_kind or name a template.')
         kwargs: dict = {}
         if rollout_config.sandbox_api_url:
             kwargs['api_url'] = rollout_config.sandbox_api_url
@@ -109,7 +107,9 @@ def resolve_tool_plugins(names: Optional[List[str]], rollout_config: 'RolloutCon
     return [PluginRegistry.resolve(TOOL, name, config=rollout_config) for name in (names or [])]
 
 
-def build_tools(rollout_config: Optional['RolloutConfig'], *, env_group: Optional[str] = None,
+def build_tools(rollout_config: Optional['RolloutConfig'],
+                *,
+                env_group: Optional[str] = None,
                 inflight: Optional[int] = None) -> Tuple[Any, Optional[Any]]:
     """The ``(env, tool_manager)`` a multi-turn rollout is built with; ``(None, None)`` when tools are off.
 
@@ -122,7 +122,6 @@ def build_tools(rollout_config: Optional['RolloutConfig'], *, env_group: Optiona
     names = list(getattr(rollout_config, 'tools', None) or [])
     if not names:
         return None, None
-    env = (build_env_pool(rollout_config, remote_group=env_group, inflight=inflight)
-           if SANDBOX in names else None)
+    env = (build_env_pool(rollout_config, remote_group=env_group, inflight=inflight) if SANDBOX in names else None)
     tools = [tool for plugin in resolve_tool_plugins(names, rollout_config) for tool in plugin.build()]
     return env, (ToolManager(tools) if tools else None)

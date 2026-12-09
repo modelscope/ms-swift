@@ -7,30 +7,31 @@ from swift.dev.config import ModelConfig
 def test_enable_kernel_calls_kernelize(monkeypatch):
     from swift.dev.builder import model as model_builder
 
-    called = {"value": False}
+    called = {'value': False}
 
     def fake_kernelize(model):
-        called["value"] = True
+        called['value'] = True
 
     class DummyInnerModel:
         pass
 
     class DummyTransformersModel:
+
         def __init__(self, **kwargs):
             self.model = DummyInnerModel()
 
     monkeypatch.setattr(
-        "twinkle.kernel.kernelize",
+        'twinkle.kernel.kernelize',
         fake_kernelize,
     )
 
     monkeypatch.setattr(
-        "swift.dev.model.TransformersModel",
+        'swift.dev.model.TransformersModel',
         DummyTransformersModel,
     )
 
     config = ModelConfig(
-        model="dummy",
+        model='dummy',
         enable_kernel=True,
     )
 
@@ -41,4 +42,4 @@ def test_enable_kernel_calls_kernelize(monkeypatch):
         from twinkle.kernel import kernelize
         kernelize(model.model)
 
-    assert called["value"] is True
+    assert called['value'] is True

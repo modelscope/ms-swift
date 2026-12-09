@@ -32,9 +32,12 @@ class EncodeStage(StageComponent):
             encoder = self._encoder_instance = RowEncoder(
                 str(self.params.get('tokenizer') or ''),
                 dict(self.params.get('template_config') or {}),
-                dict(self.params.get('model_config') or {}), fmt,
-                data_parallel_size=int(self.params.get('data_parallel_size', 1) or 1), node_id=self.node_id,
-                remote_group=numeric_group(self), instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
+                dict(self.params.get('model_config') or {}),
+                fmt,
+                data_parallel_size=int(self.params.get('data_parallel_size', 1) or 1),
+                node_id=self.node_id,
+                remote_group=numeric_group(self),
+                instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
         return encoder
 
     def release(self) -> None:
@@ -67,8 +70,7 @@ class EncodeStage(StageComponent):
                 try:
                     validate_standard_row(row, task_type=task_type, mode=mode)
                 except ValueError as exc:
-                    raise ComponentError(
-                        f"{self.node_id}: a row does not match format={fmt!r} ({exc})") from None
+                    raise ComponentError(f'{self.node_id}: a row does not match format={fmt!r} ({exc})') from None
         # ``[key]`` on a lazy result is a remote projection (the features never pass through the
         # session here); on an in-process result it is the dict lookup.
         result = self._encoder().encode(rows)
@@ -95,7 +97,8 @@ class KlEstimateStage(StageComponent):
         if estimator is None:
             import uuid
             estimator = self._estimator_instance = SequenceKl(
-                node_id=self.node_id, remote_group=numeric_group(self),
+                node_id=self.node_id,
+                remote_group=numeric_group(self),
                 instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
         return estimator
 

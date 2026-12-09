@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import json
 import os
 import shutil
@@ -7,7 +8,6 @@ import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import get_logger
-
 from .base import STORAGE_MAPPING
 
 logger = get_logger()
@@ -103,10 +103,9 @@ class _CheckpointPaths:
                 with open(self.tmp, 'w', encoding='utf-8'):
                     pass
         elif offset > size:
-            raise ValueError(
-                f'sampling_state.json records byte_offset={offset} but the snapshot holds only {size} '
-                'bytes: the state is ahead of the saved rows, so resuming would skip groups whose '
-                'rows were never saved. Remove the checkpoint files to start over.')
+            raise ValueError(f'sampling_state.json records byte_offset={offset} but the snapshot holds only {size} '
+                             'bytes: the state is ahead of the saved rows, so resuming would skip groups whose '
+                             'rows were never saved. Remove the checkpoint files to start over.')
         else:
             with open(self.tmp, 'r+', encoding='utf-8') as f:
                 f.truncate(offset)
@@ -143,22 +142,26 @@ class StoreWriter:
     ``batch`` (a non-incremental format such as arrow: one ``write`` at :meth:`finish`).
     """
 
-    def __init__(self, output_path: Optional[str], store_format: str, *,
-                 store_fields: Optional[Sequence[str]] = None, checkpoint: bool = False,
-                 resume: bool = False, override: bool = False):
+    def __init__(self,
+                 output_path: Optional[str],
+                 store_format: str,
+                 *,
+                 store_fields: Optional[Sequence[str]] = None,
+                 checkpoint: bool = False,
+                 resume: bool = False,
+                 override: bool = False):
         self._kind = store_writer_kind(output_path, store_format, checkpoint=checkpoint)
         if self._kind == 'batch' and resume:
-            raise ValueError(
-                f'resume=True needs an incremental (line-appendable) store_format, got {store_format!r}, '
-                'which writes the whole run in one go at the end and cannot resume. Use --store_format '
-                'jsonl for a resumable run.')
+            raise ValueError(f'resume=True needs an incremental (line-appendable) store_format, got {store_format!r}, '
+                             'which writes the whole run in one go at the end and cannot resume. Use --store_format '
+                             'jsonl for a resumable run.')
         self._format = store_format
         self._fields = store_fields
         self._output_path = output_path
         self._storage = STORAGE_MAPPING[store_format]()
         # Truncate on the writing rank's first write, not here: every rank constructs a writer.
-        self._truncate = (self._kind == 'incremental' and override and bool(output_path)
-                          and os.path.exists(output_path))
+        self._truncate = (
+            self._kind == 'incremental' and override and bool(output_path) and os.path.exists(output_path))
         if self._kind == 'checkpoint':
             output_dir = os.path.dirname(output_path) or 'output'
             os.makedirs(output_dir, exist_ok=True)
@@ -211,9 +214,13 @@ class StoreWriter:
             self._storage.write(rows, self.store_path, fields=self._fields)
 
 
-def open_store_writer(output_path: Optional[str], store_format: str, *,
-                      store_fields: Optional[Sequence[str]] = None, checkpoint: bool = False,
-                      resume: bool = False, override: bool = False) -> StoreWriter:
+def open_store_writer(output_path: Optional[str],
+                      store_format: str,
+                      *,
+                      store_fields: Optional[Sequence[str]] = None,
+                      checkpoint: bool = False,
+                      resume: bool = False,
+                      override: bool = False) -> StoreWriter:
     """The writer for this run, chosen from the format capability and the run-level policy.
 
     ``checkpoint`` marks a run that wants crash protection ('dpo' or resume); a non-incremental
@@ -221,8 +228,8 @@ def open_store_writer(output_path: Optional[str], store_format: str, *,
     except for ``resume``, which cannot be honoured at all and is refused here.
     ``override`` truncates an existing incremental output instead of appending to it.
     """
-    return StoreWriter(output_path, store_format, store_fields=store_fields, checkpoint=checkpoint,
-                       resume=resume, override=override)
+    return StoreWriter(
+        output_path, store_format, store_fields=store_fields, checkpoint=checkpoint, resume=resume, override=override)
 
 
 def store_output_complete(output_path: str) -> bool:

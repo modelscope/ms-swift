@@ -2,7 +2,6 @@
 """DeepSeek-V4 thinking render parity against the model-shipped official encoding module
 (encoding/encoding_dsv4.py, loaded directly from the snapshot), token-for-token on TRAIN/INFER."""
 import importlib.util
-
 import pytest
 
 DSV4_ID = 'deepseek-ai/DeepSeek-V4-Flash'
@@ -45,8 +44,11 @@ def _cases():
         'train_basic': ([S, U1, A1], 'TRAIN', False),
         'train_multi': ([S, U1, A1, U2, A2], 'TRAIN', False),
         'infer_multi': ([S, U1, A1, U2], 'INFER', True),
-        'train_empty_rc': ([S, U1, {'role': 'assistant', 'content': '4', 'reasoning_content': ''}],
-                           'TRAIN', False),
+        'train_empty_rc': ([S, U1, {
+            'role': 'assistant',
+            'content': '4',
+            'reasoning_content': ''
+        }], 'TRAIN', False),
     }
 
 
@@ -54,12 +56,12 @@ def _parity(dev, tok, enc_mod, messages, intent, enable_thinking):
     from swift.dev.template import INFER, TRAIN
 
     thinking_mode = 'thinking' if enable_thinking else 'chat'
-    ref_text = enc_mod.encode_messages(
-        [dict(m) for m in messages], thinking_mode=thinking_mode,
-        drop_thinking=(intent == 'INFER'), reasoning_effort='high' if enable_thinking else None)
+    ref_text = enc_mod.encode_messages([dict(m) for m in messages],
+                                       thinking_mode=thinking_mode,
+                                       drop_thinking=(intent == 'INFER'),
+                                       reasoning_effort='high' if enable_thinking else None)
     ref_ids = tok.encode(ref_text, add_special_tokens=False)
-    enc = dev.encode({'messages': [dict(m) for m in messages]},
-                     intent=INFER if intent == 'INFER' else TRAIN)
+    enc = dev.encode({'messages': [dict(m) for m in messages]}, intent=INFER if intent == 'INFER' else TRAIN)
     return list(enc['input_ids']), ref_ids, enc
 
 
@@ -74,8 +76,8 @@ def test_dsv4_render_matches_official_encoding(enable_thinking):
     # Label contract on train_basic.
     messages = _cases()['train_basic'][0]
     _, _, enc = _parity(dev, tok, enc_mod, messages, 'TRAIN', enable_thinking)
-    ids, labels = list(enc['input_ids']), list(enc['labels'])
-    trained_text = tok.decode([l for l in labels if l != -100])
+    labels = list(enc['labels'])
+    trained_text = tok.decode([t for t in labels if t != -100])
     if enable_thinking:
         assert messages[-1]['reasoning_content'] in trained_text and '4' in trained_text
         assert 'What is 2+2?' not in trained_text and 'You are helpful.' not in trained_text

@@ -12,6 +12,7 @@ def test_to_hf_without_mcore_model_is_refused_before_any_worker_step(monkeypatch
     reached = []
 
     def record(name):
+
         def stub(*args, **kwargs):
             reached.append(name)
             raise AssertionError('reached')

@@ -1,12 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Reward client (reference-only: the cached internlm2 checkpoint currently fails to deploy; see deploy.sh)."""
 from __future__ import annotations
+
+import httpx
 import os
 import time
 import uuid
 
-import httpx
 from twinkle.protocol.headers import build_request_headers
 
 BASE_URL = os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000/api/v1')
@@ -16,11 +16,21 @@ MODEL = os.environ.get('TWINKLE_MODEL', 'reward')
 
 CONVERSATIONS = [
     # a helpful, on-topic answer -> should score high
-    [{'role': 'user', 'content': 'What is the capital of France?'},
-     {'role': 'assistant', 'content': 'The capital of France is Paris.'}],
+    [{
+        'role': 'user',
+        'content': 'What is the capital of France?'
+    }, {
+        'role': 'assistant',
+        'content': 'The capital of France is Paris.'
+    }],
     # an irrelevant non-answer -> should score low
-    [{'role': 'user', 'content': 'What is the capital of France?'},
-     {'role': 'assistant', 'content': 'Bananas are a good source of potassium and grow in tropical climates.'}],
+    [{
+        'role': 'user',
+        'content': 'What is the capital of France?'
+    }, {
+        'role': 'assistant',
+        'content': 'Bananas are a good source of potassium and grow in tropical climates.'
+    }],
 ]
 
 
@@ -28,8 +38,12 @@ def encode_reward(conversations: list[list[dict]]) -> list[float]:
     url = f'{BASE_URL}/sampler/{MODEL}/twinkle/encode'
     headers = build_request_headers(uuid.uuid4().hex, f'Bearer {API_KEY}')
     body = {
-        'inputs': [{'messages': msgs} for msgs in conversations],
-        'pooling_params': {'task': 'classify'},
+        'inputs': [{
+            'messages': msgs
+        } for msgs in conversations],
+        'pooling_params': {
+            'task': 'classify'
+        },
         'adapter_name': MODEL,
     }
     last_err: str | None = None

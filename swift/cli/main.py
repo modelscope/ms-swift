@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import importlib.util
+import json
 import os
 import subprocess
 import sys
-from typing import Dict, List, Optional
-
-import json
 import yaml
+from typing import Dict, List, Optional
 
 from swift.utils import get_logger
 

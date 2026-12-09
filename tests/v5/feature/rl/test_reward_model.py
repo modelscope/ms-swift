@@ -38,8 +38,21 @@ def test_reward_model_scores_rows_via_seq_cls_head():
     model = _StubSeqClsModel()
     rm = RewardModel(model, template, display_name='my_rm')
     rows = [
-        {'messages': [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]},
-        {'messages': [{'role': 'user', 'content': 'q2'}]},
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'q'
+            }, {
+                'role': 'assistant',
+                'content': 'a'
+            }]
+        },
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'q2'
+            }]
+        },
     ]
     scores = rm.score(rows)
     assert scores == [2.0, 1.0]  # len(messages) per row, read back through the head
@@ -58,15 +71,17 @@ def test_reward_model_raises_when_forward_returns_no_logits():
 
 
 # The LLM-judge text kernels (the generative/api judge's pure half)
-@pytest.mark.parametrize('text, expected', [
-    ('verdict Reward: 0.8 done', 0.8),  # the prompted Reward: convention wins
-    ('Reward: 5', 5.0),  # out of the [0,1] Reward range -> falls back to the first bare number
-    ('the answer scored 42 ok', 42.0),  # no Reward: tag -> first bare number
-    ('got -3.5 here', -3.5),  # a signed decimal
-    ('no digits at all', None),  # nothing numeric -> None (recorded as nan), never a guessed 0
-    ('', None),
-    (None, None),
-])
+@pytest.mark.parametrize(
+    'text, expected',
+    [
+        ('verdict Reward: 0.8 done', 0.8),  # the prompted Reward: convention wins
+        ('Reward: 5', 5.0),  # out of the [0,1] Reward range -> falls back to the first bare number
+        ('the answer scored 42 ok', 42.0),  # no Reward: tag -> first bare number
+        ('got -3.5 here', -3.5),  # a signed decimal
+        ('no digits at all', None),  # nothing numeric -> None (recorded as nan), never a guessed 0
+        ('', None),
+        (None, None),
+    ])
 def test_parse_judge_score(text, expected):
     """A judge's free-form verdict parses to a float, or None when unparseable (a silent 0 would
     rank an unparseable verdict as a genuinely bad candidate)."""
@@ -80,9 +95,17 @@ def test_render_conversation_flattens_and_skips_incomplete():
     from swift.dev.reward.scorer import render_conversation
 
     messages = [
-        {'role': 'user', 'content': 'hi'},
-        {'role': 'assistant', 'content': 'yo'},
-        {'role': 'system'},  # no content -> skipped
+        {
+            'role': 'user',
+            'content': 'hi'
+        },
+        {
+            'role': 'assistant',
+            'content': 'yo'
+        },
+        {
+            'role': 'system'
+        },  # no content -> skipped
         'junk',  # not a dict -> skipped
     ]
     assert render_conversation(messages) == 'User: hi\nAssistant: yo'
@@ -123,6 +146,7 @@ def _prm_rows(n):
 def _twinkle_pool(logits, masks):
     """Run the per-token head through twinkle's own seq_cls postprocess, as the model does."""
     import torch
+
     from twinkle.processor.base import InputProcessor
 
     processor = InputProcessor.__new__(InputProcessor)  # the pooling methods read no instance state
@@ -208,9 +232,16 @@ def _write_adapter(tmp_path, *, with_head):
 
     adapter = tmp_path / 'adapter'
     adapter.mkdir()
-    (adapter / 'adapter_config.json').write_text(json.dumps({
-        'peft_type': 'LORA', 'task_type': 'CAUSAL_LM', 'r': 8, 'lora_alpha': 16, 'lora_dropout': 0.0,
-        'target_modules': 'all-linear', 'base_model_name_or_path': 'base'}))
+    (adapter / 'adapter_config.json').write_text(
+        json.dumps({
+            'peft_type': 'LORA',
+            'task_type': 'CAUSAL_LM',
+            'r': 8,
+            'lora_alpha': 16,
+            'lora_dropout': 0.0,
+            'target_modules': 'all-linear',
+            'base_model_name_or_path': 'base'
+        }))
     # one trained suffix only: the config's 'all-linear' would wrap far more on another architecture
     save_file({'base_model.model.model.layers.0.self_attn.q_proj.lora_A.weight': torch.zeros(8, 4)},
               str(adapter / 'adapter_model.safetensors'))
@@ -263,20 +294,27 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     from peft import LoraConfig, get_peft_model
     from safetensors.torch import save_file
     from tokenizers import Tokenizer, models
-    from twinkle.model import TransformersModel
 
     from swift.dev.builder.model import _resolve_model_loader
     from swift.dev.config import ModelConfig
+    from twinkle.model import TransformersModel
 
     # A tiny hermetic base (same shape family as tests/v5/component/model/test_model_loading_e2e.py).
     base, adapter = tmp_path / 'base', tmp_path / 'adapter'
     base.mkdir()
     config = transformers.Qwen2Config(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=4,
-        num_key_value_heads=2, max_position_embeddings=64, tie_word_embeddings=True)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
+        tie_word_embeddings=True)
     transformers.Qwen2ForCausalLM(config).save_pretrained(base)
     transformers.PreTrainedTokenizerFast(
-        tokenizer_object=Tokenizer(models.WordLevel({f'w{i}': i for i in range(64)}, unk_token='w0')),
+        tokenizer_object=Tokenizer(models.WordLevel({f'w{i}': i
+                                                     for i in range(64)}, unk_token='w0')),
         unk_token='w0',
         pad_token='w0',
         bos_token_id=1,
@@ -290,8 +328,10 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     # nn.Linear classifier); the restore refuses a partial key set.
     head_weight = torch.arange(32, dtype=torch.float32).view(2, 16)
     head_bias = torch.tensor([0.5, -0.25])
-    save_file({'task_head.classifier.weight': head_weight, 'task_head.classifier.bias': head_bias},
-              str(adapter / 'task_head.safetensors'))
+    save_file({
+        'task_head.classifier.weight': head_weight,
+        'task_head.classifier.bias': head_bias
+    }, str(adapter / 'task_head.safetensors'))
 
     loader = _resolve_model_loader(ModelConfig(model=str(base), model_type='qwen2_5'))
     model = TransformersModel(model_id=str(base), model_loader=loader, mixed_precision='no')

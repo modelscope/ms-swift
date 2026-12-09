@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Torchrun entry for one phase (A/B/cont/resume_cont) of the Megatron save/resume test.
 
 Writes {"phase", "losses", "weights_path", "optim_dir"} to --out on rank 0.
@@ -28,10 +27,10 @@ _MICRO = [{
 
 
 def _build(seed):
-    import twinkle
     from modelscope import snapshot_download
-    from twinkle import DeviceMesh
 
+    import twinkle
+    from twinkle import DeviceMesh
     from twinkle.model.megatron import MegatronModel
 
     twinkle.initialize(mode='local')

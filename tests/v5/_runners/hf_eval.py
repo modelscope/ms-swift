@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Standalone entry: ONE dev transformers-backend SFT with a validation-loss eval under torchrun.
 
 Each rank drives its own eval loop over its dataloader shard and writes ``{out}.rank{RANK}.json``
@@ -17,9 +16,9 @@ MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 
 def _run(data_path, out_dir):
     """run_sft with a val-loss eval on the transformers backend; return this rank's train + eval losses."""
+    import importlib
     from modelscope import snapshot_download
 
-    import importlib
     # `import ... as` would bind the re-exported FUNCTION, not the module; importlib is explicit.
     # Patch recipe.supervised: it binds the module-level evaluate_loss the training loop calls.
     run_sft_mod = importlib.import_module('swift.dev.recipe.sft.run_sft')

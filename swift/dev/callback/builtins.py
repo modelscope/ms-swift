@@ -6,10 +6,9 @@ import signal
 import time
 from typing import Optional
 
+from swift.dev.callback.base import CallbackControl, CallbackState, TrainCallback
 from swift.dev.utils import get_logger
 from swift.dev.utils.plugin import PluginRegistry
-
-from swift.dev.callback.base import CallbackControl, CallbackState, TrainCallback
 
 logger = get_logger()
 
@@ -52,8 +51,7 @@ class EarlyStopCallback(TrainCallback):
                            f'(got {sorted(metrics)}); skipping the early-stop check for this pass.')
             return
         value = float(value)
-        improved = (self._best is None
-                    or (value > self._best if self.greater_is_better else value < self._best))
+        improved = (self._best is None or (value > self._best if self.greater_is_better else value < self._best))
         if improved:
             self._best = value
             self._stale_evals = 0

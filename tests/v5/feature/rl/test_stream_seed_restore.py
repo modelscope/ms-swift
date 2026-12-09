@@ -8,6 +8,7 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _engine(model_path):
     import torch
+
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     return TransformersEngine(model_id=model_path, dtype=torch.float32)
@@ -30,8 +31,8 @@ def _drain_stream(engine, prompt_ids, seed):
 
     async def _run():
         parts = []
-        async for delta, reason in engine.generate_stream(
-                prompt_ids, SamplingParams(max_tokens=16, temperature=0.8, seed=seed)):
+        async for delta, reason in engine.generate_stream(prompt_ids,
+                                                          SamplingParams(max_tokens=16, temperature=0.8, seed=seed)):
             parts.append(delta)
         return ''.join(parts)
 
@@ -48,7 +49,6 @@ def _rng_snapshot():
 
 def test_seeded_stream_restores_cpu_and_cuda_rng(tiny_qwen2_5):
     import asyncio
-
     import torch
 
     engine = _engine(tiny_qwen2_5)
@@ -86,7 +86,6 @@ def test_reverse_restore_disabled_leaks_the_reseed(tiny_qwen2_5, monkeypatch):
     """Reverse control: no-op the RNG restore calls; the seeded stream's ``manual_seed(42)`` then
     leaks into the caller's RNG and the state contract goes red."""
     import asyncio
-
     import torch
 
     engine = _engine(tiny_qwen2_5)

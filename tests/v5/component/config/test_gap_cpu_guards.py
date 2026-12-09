@@ -3,11 +3,10 @@
 score-centering gates, the RL examples parse, and the stale-reference scan over ``tests/v5``.
 """
 import importlib
+import pytest
 import re
 import shlex
 from pathlib import Path
-
-import pytest
 
 from swift.dev.cli.rl import parse_rl_configs
 from swift.dev.config import (DISTILL_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES, RLConfig, RolloutConfig,
@@ -49,8 +48,7 @@ def test_recipe_modules_after_the_rename():
     assert not stale, stale
 
 
-@pytest.mark.parametrize(
-    'rl_type', sorted(POLICY_RL_TYPES | DISTILL_RL_TYPES | PREFERENCE_RL_TYPES | {'rft'}))
+@pytest.mark.parametrize('rl_type', sorted(POLICY_RL_TYPES | DISTILL_RL_TYPES | PREFERENCE_RL_TYPES | {'rft'}))
 def test_every_rl_type_routes_to_its_family(rl_type):
     """``--rl_type X`` parses to an ``rl_config`` of that type for every registered family member;
     an unrouted type would fall into the generic branch and die inside a recipe."""
@@ -64,12 +62,15 @@ def test_every_rl_type_routes_to_its_family(rl_type):
         (RLConfig(), None, None, None),
         (RLConfig(score_centering=True, loss_type=['gpg']), None, None, None),
         (RLConfig(score_centering=True, loss_type=['grpo']), None, None, 'requires loss_type=gpg'),
-        (RLConfig(score_centering=True, loss_type=['gpg'], rollout_importance_sampling_mode='token_mask'),
-         None, None, 'rollout importance sampling'),
-        (RLConfig(score_centering=True, loss_type=['gpg'], score_centering_top_k=0), None, None, 'score_centering_top_k'),
-        (RLConfig(score_centering=True, loss_type=['gpg'], score_centering_top_k=21), None, None, 'score_centering_top_k'),
+        (RLConfig(score_centering=True, loss_type=['gpg'],
+                  rollout_importance_sampling_mode='token_mask'), None, None, 'rollout importance sampling'),
+        (RLConfig(score_centering=True, loss_type=['gpg'],
+                  score_centering_top_k=0), None, None, 'score_centering_top_k'),
+        (RLConfig(score_centering=True, loss_type=['gpg'],
+                  score_centering_top_k=21), None, None, 'score_centering_top_k'),
         (RLConfig(score_centering=True, loss_type=['gpg']), None, RolloutConfig(rollout_sampler='sglang'), None),
-        (RLConfig(score_centering=True, loss_type=['gpg']), TrainConfig(use_liger_kernel=True), None, 'use_liger_kernel'),
+        (RLConfig(score_centering=True, loss_type=['gpg'
+                                                   ]), TrainConfig(use_liger_kernel=True), None, 'use_liger_kernel'),
     ],
 )
 def test_score_centering_gates(rl, train, rollout, refused):

@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import math
-
 import pytest
 import torch
 
@@ -44,8 +43,7 @@ def test_rollout_is_weights_off_is_raw_ratio():
 
 def test_rollout_is_weights_token_truncate():
     """token_truncate: each token's ratio is clamped at the threshold -- 3.0 -> 2.0."""
-    loss = _grpo_loss(rollout_importance_sampling_mode='token_truncate',
-                      rollout_importance_sampling_threshold=2.0)
+    loss = _grpo_loss(rollout_importance_sampling_mode='token_truncate', rollout_importance_sampling_threshold=2.0)
     log_ratio = torch.log(torch.tensor([0.5, 3.0]))
     mask = torch.ones(1, 2, dtype=torch.bool)
     out = loss._rollout_is_weights(log_ratio, mask)
@@ -54,8 +52,7 @@ def test_rollout_is_weights_token_truncate():
 
 def test_rollout_is_weights_token_mask():
     """token_mask: tokens whose ratio exceeds the threshold are dropped entirely (weight 0)."""
-    loss = _grpo_loss(rollout_importance_sampling_mode='token_mask',
-                      rollout_importance_sampling_threshold=2.0)
+    loss = _grpo_loss(rollout_importance_sampling_mode='token_mask', rollout_importance_sampling_threshold=2.0)
     log_ratio = torch.log(torch.tensor([0.5, 3.0]))
     mask = torch.ones(1, 2, dtype=torch.bool)
     out = loss._rollout_is_weights(log_ratio, mask)
@@ -65,8 +62,7 @@ def test_rollout_is_weights_token_mask():
 def test_rollout_is_weights_sequence_truncate():
     """sequence_truncate: ONE weight per sequence -- exp(mean(log ratio)) = sqrt(0.5*3) = sqrt(1.5),
     clamped at the threshold, broadcast to every token."""
-    loss = _grpo_loss(rollout_importance_sampling_mode='sequence_truncate',
-                      rollout_importance_sampling_threshold=2.0)
+    loss = _grpo_loss(rollout_importance_sampling_mode='sequence_truncate', rollout_importance_sampling_threshold=2.0)
     log_ratio = torch.log(torch.tensor([0.5, 3.0])).unsqueeze(0)
     mask = torch.ones(1, 2, dtype=torch.bool)
     out = loss._rollout_is_weights(log_ratio, mask)
@@ -77,8 +73,7 @@ def test_rollout_is_weights_sequence_truncate():
 def test_rollout_is_weights_sequence_mask():
     """sequence_mask: per-token ratios survive only when the sequence-level ratio is within the
     threshold -- here sqrt(1.5) <= 2.0 so both tokens keep their ratios."""
-    loss = _grpo_loss(rollout_importance_sampling_mode='sequence_mask',
-                      rollout_importance_sampling_threshold=2.0)
+    loss = _grpo_loss(rollout_importance_sampling_mode='sequence_mask', rollout_importance_sampling_threshold=2.0)
     log_ratio = torch.log(torch.tensor([[0.5, 3.0], [4.0, 4.0]]))
     mask = torch.ones(2, 2, dtype=torch.bool)
     out = loss._rollout_is_weights(log_ratio, mask)

@@ -1,19 +1,19 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import copy
 import os
-from typing import Any, Dict, List, Optional, Tuple
-
 from transformers import AutoProcessor, AutoTokenizer
-from twinkle import DeviceMesh
-from twinkle.processor import PrivilegedView
-from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherCluster
+from typing import Any, Dict, List, Optional, Tuple
 
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.sampler import build_engine_args, build_sampler
 from swift.dev.config.process import effective_temperature
 from swift.dev.config.validate import _effective_model_axes
 from swift.dev.utils import safe_snapshot_download
+from twinkle import DeviceMesh
+from twinkle.processor import PrivilegedView
+from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherCluster
 
 
 def _student_vocab_size(template: Any) -> Optional[int]:
@@ -30,12 +30,10 @@ def _student_vocab_size(template: Any) -> Optional[int]:
 def _validate_teacher_tokenizer(template: Any, model_config: Any, model_id: str, revision: Optional[str]) -> None:
     model_dir = safe_snapshot_download(model_id, revision=revision, download_model=False)
     multimodal = any(
-        os.path.exists(os.path.join(model_dir, name)) for name in ('preprocessor_config.json', 'processor_config.json')
-    )
+        os.path.exists(os.path.join(model_dir, name)) for name in ('preprocessor_config.json', 'processor_config.json'))
     processor_cls = AutoProcessor if multimodal else AutoTokenizer
     teacher = processor_cls.from_pretrained(
-        model_dir, trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code
-    )
+        model_dir, trust_remote_code=True if model_config.trust_remote_code is None else model_config.trust_remote_code)
     student = getattr(template, 'tokenizer', None)
     teacher = getattr(teacher, 'tokenizer', teacher)
     student = getattr(student, 'tokenizer', student)
@@ -140,17 +138,16 @@ def _sampler_max_model_len(rollout_config: Any, template: Any = None) -> Optiona
     return max_len if max_len is not None else _template_max_model_len(template)
 
 
-def _validate_sampler_limits(
-    rollout_config: Any, engine_args: Dict[str, Any], topk: Optional[int], template: Any = None
-) -> Optional[int]:
+def _validate_sampler_limits(rollout_config: Any,
+                             engine_args: Dict[str, Any],
+                             topk: Optional[int],
+                             template: Any = None) -> Optional[int]:
     max_len = _sampler_max_model_len(rollout_config, template)
     if topk is not None and rollout_config.rollout_sampler == 'vllm':
         max_logprobs = int(engine_args.get('max_logprobs', 20))
         if topk > max_logprobs:
-            raise ValueError(
-                f'gkd_logits_topk={topk} exceeds the vLLM max_logprobs limit {max_logprobs}; '
-                'raise vllm_engine_kwargs.max_logprobs or lower gkd_logits_topk.'
-            )
+            raise ValueError(f'gkd_logits_topk={topk} exceeds the vLLM max_logprobs limit {max_logprobs}; '
+                             'raise vllm_engine_kwargs.max_logprobs or lower gkd_logits_topk.')
     return max_len
 
 
@@ -187,6 +184,7 @@ class _ColocatedTeacherSampler:
 
 
 class _TeacherBuilder:
+
     def __init__(
         self,
         configs: Any,
@@ -280,24 +278,29 @@ class _TeacherBuilder:
         teacher_rollout, tp, dp = teacher_sampler_layout(configs.rollout, rl.teacher_sampler_parallel_spec)
         engine_args = build_engine_args(teacher_rollout.rollout_sampler, None, teacher_rollout)
         topology_keys = {
-            'tensor_parallel_size', 'data_parallel_size', 'pipeline_parallel_size', 'tp_size', 'dp_size',
-            'pp_size', 'ep_size', 'enable_ep_moe', 'enable_dp_attention', 'enable_expert_parallel',
-            'speculative_algorithm', 'speculative_config', 'speculative_num_steps', 'speculative_eagle_topk',
-            'speculative_num_draft_tokens'
+            'tensor_parallel_size', 'data_parallel_size', 'pipeline_parallel_size', 'tp_size', 'dp_size', 'pp_size',
+            'ep_size', 'enable_ep_moe', 'enable_dp_attention', 'enable_expert_parallel', 'speculative_algorithm',
+            'speculative_config', 'speculative_num_steps', 'speculative_eagle_topk', 'speculative_num_draft_tokens'
         }
         for key in topology_keys.intersection(engine_args):
             del engine_args[key]
         if teacher_rollout.rollout_sampler == 'sglang':
             engine_args.update(
-                tensor_parallel_size=tp, data_parallel_size=1, pp_size=1, ep_size=1,
-                speculative_algorithm=None, speculative_num_steps=None, speculative_eagle_topk=None,
-                speculative_num_draft_tokens=None
-            )
+                tensor_parallel_size=tp,
+                data_parallel_size=1,
+                pp_size=1,
+                ep_size=1,
+                speculative_algorithm=None,
+                speculative_num_steps=None,
+                speculative_eagle_topk=None,
+                speculative_num_draft_tokens=None)
         else:
             engine_args.update(
-                tensor_parallel_size=tp, data_parallel_size=1, pipeline_parallel_size=1,
-                enable_expert_parallel=False, speculative_config=None
-            )
+                tensor_parallel_size=tp,
+                data_parallel_size=1,
+                pipeline_parallel_size=1,
+                enable_expert_parallel=False,
+                speculative_config=None)
         topk = rl.gkd_logits_topk if rl.rl_type == 'gkd' else None
         max_len = _validate_sampler_limits(teacher_rollout, engine_args, topk, self.template)
         teacher_sampler = build_sampler(
@@ -333,15 +336,12 @@ def build_teacher_cluster(
     assert rl is not None
     teacher_ids = list(rl.teacher_model or [])
     dynamic_self = not teacher_ids
-    if dynamic_self and not (
-        rl.rl_type == 'gkd' or rl._teacher_dynamic_self or rl._teacher_use_disable_adapter or privileged is not None
-    ):
+    if dynamic_self and not (rl.rl_type == 'gkd' or rl._teacher_dynamic_self or rl._teacher_use_disable_adapter
+                             or privileged is not None):
         return None
     if rl.teacher_backend == 'sampler' and rl.rl_type != 'gkd' and _teacher_logps_temperature(configs) != 1.0:
-        raise ValueError(
-            'sampler prompt logprobs are computed before sampling temperature; GRPO teacher logps '
-            'at a non-unit temperature require teacher_backend=model.'
-        )
+        raise ValueError('sampler prompt logprobs are computed before sampling temperature; GRPO teacher logps '
+                         'at a non-unit temperature require teacher_backend=model.')
     ids = teacher_ids or [configs.model.model]
     if not dynamic_self:
         for model_id in ids:

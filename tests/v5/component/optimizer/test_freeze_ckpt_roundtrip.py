@@ -76,10 +76,14 @@ def test_freeze_keys_roundtrip_through_restore(tmp_path):
 def test_teacher_config_roundtrip_through_restore(tmp_path):
     ckpt = str(tmp_path)
     writer_rl = RLConfig(
-        rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', gkd_logits_topk=None, lmbda=0.5,
-        teacher_deepspeed='zero2', offload_teacher_model=True)
-    write_ckpt_args_json(
-        ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl)
+        rl_type='gkd',
+        teacher_model=['teacher'],
+        teacher_backend='model',
+        gkd_logits_topk=None,
+        lmbda=0.5,
+        teacher_deepspeed='zero2',
+        offload_teacher_model=True)
+    write_ckpt_args_json(ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl)
     with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
         args = json.load(f)
     assert args['teacher_model'] == ['teacher']
@@ -104,7 +108,11 @@ def test_gkd_temperature_roundtrip_through_restore(tmp_path):
     ckpt = str(tmp_path)
     writer_rl = RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model')
     write_ckpt_args_json(
-        ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl,
+        ckpt,
+        None,
+        ModelConfig(model=ckpt),
+        TemplateConfig(),
+        rl_config=writer_rl,
         generation_config=GenerationConfig(temperature=0.7))
     with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
         args = json.load(f)

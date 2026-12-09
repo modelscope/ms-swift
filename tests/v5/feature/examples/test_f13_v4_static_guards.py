@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import ast
 import json
+import pytest
 import re
 import shlex
 from pathlib import Path
-
-import pytest
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -22,6 +21,7 @@ def _route_mapping():
 
 
 # --- shell-block extraction -----------------------------------------------------------------
+
 
 def _md_shell_blocks(text):
     """Fenced code blocks that are shell (explicit shell/bash/sh language or no language)."""
@@ -114,6 +114,7 @@ def test_v4_docs_prefix_reverse_unprefixed_line_is_caught():
 
 # --- env assignments in v4 python --------------------------------------------------------------
 
+
 def _env_assignment_files(sources):
     """sources: {relpath: source}. Returns the set of files assigning USE_SWIFT_V5 into the env."""
     hits = set()
@@ -133,8 +134,7 @@ def _env_assignment_files(sources):
                     if any(kw.arg == 'USE_SWIFT_V5' for kw in node.keywords):
                         hits.add(rel)
                     if node.args and isinstance(node.args[0], ast.Dict):
-                        if any(isinstance(k, ast.Constant) and k.value == 'USE_SWIFT_V5'
-                               for k in node.args[0].keys):
+                        if any(isinstance(k, ast.Constant) and k.value == 'USE_SWIFT_V5' for k in node.args[0].keys):
                             hits.add(rel)
                 if func == 'os.putenv' and node.args and isinstance(node.args[0], ast.Constant) \
                         and node.args[0].value == 'USE_SWIFT_V5':
@@ -159,6 +159,7 @@ def test_v4_py_env_assignments_reverse_new_assignment_is_caught():
 
 # --- README routing section ---------------------------------------------------------------------
 
+
 def _readme_routing_ok(text):
     return ('## Routing to the v4 CLI' in text and 'USE_SWIFT_V5=0 swift sft' in text
             and 'USE_SWIFT_V5=0 megatron sft' in text)
@@ -177,6 +178,7 @@ def test_v4_readme_reverse_removed_section_is_caught():
 
 # --- router replay docs point at live flags ------------------------------------------------------
 
+
 def test_router_replay_docs_point_at_live_flags():
     # (1) the two v4 router_replay.md carry no runnable swift/megatron CLI and point at online-rl.mdx
     for rel in ('docs/v4/source/Instruction/GRPO/AdvancedResearch/router_replay.md',
@@ -187,9 +189,9 @@ def test_router_replay_docs_point_at_live_flags():
         assert 'online-rl.mdx' in text, rel
     # (2) online-rl.mdx carries the router-replay concept section ahead of the training-curves
     #     section. The runnable flags live in the example script + cli.mdx, not this conceptual page.
-    for rel, first, second in (
-            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## MoE 路由回放', '## 训练曲线'),
-            ('docs/v5/source_en/algorithms/online-rl.mdx', '## MoE routing replay', '## Training curves')):
+    for rel, first, second in (('docs/v5/source_zh/algorithms/online-rl.mdx', '## MoE 路由回放', '## 训练曲线'),
+                               ('docs/v5/source_en/algorithms/online-rl.mdx', '## MoE routing replay',
+                                '## Training curves')):
         text = (REPO / rel).read_text(encoding='utf-8')
         i, j = text.find(first), text.find(second)
         assert 0 <= i < j, rel
@@ -222,6 +224,7 @@ def test_router_replay_reverse_swapped_sections_are_caught():
 
 
 # --- RL example teardown structure ---------------------------------------------------------------
+
 
 def _call_name(node):
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
@@ -275,10 +278,10 @@ def _gkd_delegates_lifecycle(source):
     main = next((node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'main'), None)
     calls_run_gkd = main is not None and any(
         isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'run_gkd'
-        for node in ast.walk(main)
-    )
-    rl_config = next((node for node in ast.walk(tree) if isinstance(node, ast.Call)
-                      and isinstance(node.func, ast.Name) and node.func.id == 'RLConfig'), None)
+        for node in ast.walk(main))
+    rl_config = next((node for node in ast.walk(tree)
+                      if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'RLConfig'),
+                     None)
     backends = [
         kw.value.value for kw in rl_config.keywords
         if kw.arg == 'teacher_backend' and isinstance(kw.value, ast.Constant)
@@ -299,10 +302,9 @@ def test_gkd_example_delegates_lifecycle_to_the_shared_recipe():
     tree = ast.parse(recipe)
     run_distill = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == 'run_distill')
     lifecycle = next(
-        node for node in run_distill.body if isinstance(node, ast.Try)
-        and any(isinstance(item, ast.Expr) and isinstance(item.value, ast.Call)
-                and getattr(item.value.func, 'id', None) == 'fit_rollout' for item in node.body)
-    )
+        node for node in run_distill.body if isinstance(node, ast.Try) and any(
+            isinstance(item, ast.Expr) and isinstance(item.value, ast.Call)
+            and getattr(item.value.func, 'id', None) == 'fit_rollout' for item in node.body))
     names = []
     for stmt in lifecycle.body:
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
@@ -367,13 +369,21 @@ def _exec_sync_reclaim(source, colocate):
     stub = Resources()
     # The closures reference component locals by bare name; benign stub objects let them run
     # and record the call order under test.
-    components = {name: object() for name in
-                  ('model', 'sampler', 'engine', 'reference', 'reward', 'trainer', 'critic', 'teacher', 'rollout')}
-    env = dict(publish_policy=publish_policy, reclaim_training_devices=reclaim_training_devices,
-               resources=stub, cluster=stub, rollout_config=object(), companions=(), **components)
+    components = {
+        name: object()
+        for name in ('model', 'sampler', 'engine', 'reference', 'reward', 'trainer', 'critic', 'teacher', 'rollout')
+    }
+    env = dict(
+        publish_policy=publish_policy,
+        reclaim_training_devices=reclaim_training_devices,
+        resources=stub,
+        cluster=stub,
+        rollout_config=object(),
+        companions=(),
+        **components)
     import textwrap
-    bodies = '\n'.join(textwrap.indent(textwrap.dedent(wanted[name]), '    ')
-                       for name in ('mark_lent', 'sync', 'reclaim'))
+    bodies = '\n'.join(
+        textwrap.indent(textwrap.dedent(wanted[name]), '    ') for name in ('mark_lent', 'sync', 'reclaim'))
     wrapper = 'def _outer():\n    lent = False\n' + bodies + '\n    return sync, reclaim\n'
     exec(wrapper, env)
     sync, reclaim = env['_outer']()
@@ -394,10 +404,12 @@ def test_rl_examples_reclaim_sleeps_sampler_before_reclaim(rel):
     order = []
 
     class Sampler:
+
         def sleep(self, *a, **k):
             order.append('sleep')
 
     class Model:
+
         def reload_to_gpu(self):
             order.append('reload')
 

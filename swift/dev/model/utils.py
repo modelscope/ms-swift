@@ -34,8 +34,8 @@ def save_checkpoint(model: Optional[Any],
     """
     if model is not None:
         if model.__class__.__name__ != 'SentenceTransformer':
-            model.save_pretrained(output_dir, state_dict=state_dict, safe_serialization=safe_serialization,
-                                  max_shard_size=max_shard_size)
+            model.save_pretrained(
+                output_dir, state_dict=state_dict, safe_serialization=safe_serialization, max_shard_size=max_shard_size)
         else:
             model.save_pretrained(output_dir, safe_serialization=safe_serialization)
             # SentenceTransformer keeps modules/configs as loose .py/.json files; carry them over.

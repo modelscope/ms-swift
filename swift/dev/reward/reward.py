@@ -66,8 +66,7 @@ class _AwaitableToSync:
         return result
 
 
-def get_reward_funcs(reward_funcs: Sequence[Any],
-                     config: Optional[Any] = None) -> Tuple[List[RewardFunc], List[str]]:
+def get_reward_funcs(reward_funcs: Sequence[Any], config: Optional[Any] = None) -> Tuple[List[RewardFunc], List[str]]:
     """Resolve reward specs to callables + display names.
 
     A spec is a name registered at the ``reward`` extension point (instantiated as ``cls(args=config)``

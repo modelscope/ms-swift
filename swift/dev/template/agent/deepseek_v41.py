@@ -56,7 +56,7 @@ def _encode_arguments_to_dsml(arguments: Dict[str, Any]) -> str:
 
 
 class DeepSeekV41AgentTemplate(BaseAgentTemplate):
-    tool_call_start = "<｜DSML｜ calls>"
+    tool_call_start = '<｜DSML｜ calls>'
 
     def get_toolcall(self, response: str) -> List[Function]:
         # V4.1 has a space between the DSML token and each tag name.
@@ -95,7 +95,7 @@ class DeepSeekV41AgentTemplate(BaseAgentTemplate):
             return super()._format_tool_responses(assistant_content, tool_messages)
         # The base renders the next turn's opener itself.
         prompt = [
-            "<｜User｜>",
+            '<｜User｜>',
             self._get_tool_responses(tool_messages),
         ]
         return assistant_content, prompt

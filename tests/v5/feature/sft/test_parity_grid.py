@@ -2,13 +2,12 @@
 """Legacy-vs-dev per-step loss parity grid; bands per cell are measured worst-case gaps with margin."""
 import json
 import os
-
 import pytest
 import torch
 
 # Reuse test_backends' dual-pipeline harness: the same _sft_values base (shuffle off / constant LR /
 # fixed seed) drives a legacy SftArguments object and the dev CLI argv -- identical settings by construction.
-from tests.v5.feature.sft.test_backends import (_build_dev_argv, _build_sft_args, _legacy_step_losses)
+from tests.v5.feature.sft.test_backends import _build_dev_argv, _build_sft_args, _legacy_step_losses
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
@@ -22,8 +21,8 @@ _CAUSAL_ROWS = [{
         'role': 'assistant',
         'content': a
     }]
-} for q, a in (('这个包装很差，容易被调包。', '负面评价。'), ('质量很好，物流也快，满意。', '正面评价。'),
-                ('收到就是坏的，客服还不理人。', '负面评价。'), ('物超所值，会回购。', '正面评价。'))]
+} for q, a in (('这个包装很差，容易被调包。', '负面评价。'), ('质量很好，物流也快，满意。', '正面评价。'), ('收到就是坏的，客服还不理人。', '负面评价。'), ('物超所值，会回购。',
+                                                                                                     '正面评价。'))]
 
 
 def _write_rows(path, rows):
@@ -63,18 +62,24 @@ def _assert_trajectory_parity(legacy, dev, n_steps, step1_band, later_band, cell
 #: measured worst-case per-step relative gaps from the reference probe, with margin.
 _GRID = {
     # causal_lm full-param + adamw: step-1 exact, later <= 0.0051 over 4 steps.
-    'causal_full_adamw': ('causal', dict(task_type='causal_lm', optim='adamw_torch', learning_rate=1e-5), 4, 5e-3,
-                          0.05),
+    'causal_full_adamw': ('causal', dict(task_type='causal_lm', optim='adamw_torch',
+                                         learning_rate=1e-5), 4, 5e-3, 0.05),
     # causal_lm LoRA + adamw: step-1 exact (B=0 init), later <= 0.0141 over 4 steps.
     'causal_lora_adamw': ('causal',
-                          dict(task_type='causal_lm', optim='adamw_torch', tuner_type='lora', lora_rank=8,
-                               lora_alpha=16, learning_rate=1e-4), 4, 5e-3, 0.05),
+                          dict(
+                              task_type='causal_lm',
+                              optim='adamw_torch',
+                              tuner_type='lora',
+                              lora_rank=8,
+                              lora_alpha=16,
+                              learning_rate=1e-4), 4, 5e-3, 0.05),
     # causal_lm full-param + adafactor: step-1 exact, later <= 0.0287 over 3 steps (chaotic past that).
-    'causal_full_adafactor': ('causal', dict(task_type='causal_lm', optim='adafactor', learning_rate=1e-4), 3, 5e-3,
-                              0.10),
+    'causal_full_adafactor': ('causal', dict(task_type='causal_lm', optim='adafactor',
+                                             learning_rate=1e-4), 3, 5e-3, 0.10),
     # embedding InfoNCE: bit-exact (rel <= 3e-5) over 5 steps -- no token normalization to diverge.
-    'embedding_infonce': ('embedding', dict(task_type='embedding', loss_type='infonce', optim='adamw_torch',
-                                            learning_rate=1e-5), 5, 1e-3, 1e-2),
+    'embedding_infonce':
+    ('embedding', dict(task_type='embedding', loss_type='infonce', optim='adamw_torch',
+                       learning_rate=1e-5), 5, 1e-3, 1e-2),
 }
 
 
@@ -102,6 +107,7 @@ def test_loss_trajectory_parity(tmp_path, write_jsonl, cell):
 
 
 # VL causal_lm parity (image-text): same loss path as text causal_lm, plus the vision tower
+
 
 #: Module-scoped tiny VL checkpoint (random-init, built through dev's family loader) so BOTH
 #: pipelines load the identical weights.
@@ -242,9 +248,8 @@ def test_grad_norm_trajectory_parity(tmp_path, write_jsonl, cell):
 
     # step-1: the RNG-independent anchor (identity adapter / untouched weights).
     rel1 = abs(dev_gn[0] - legacy_gn[0]) / max(abs(legacy_gn[0]), 1e-8)
-    assert rel1 < 0.05, (
-        f'{cell} step-1 grad_norm mismatch: dev={dev_gn[0]:.6f} legacy={legacy_gn[0]:.6f} '
-        f'rel={rel1:.2e} -- the gradient itself (masking / normalization / labels) diverges')
+    assert rel1 < 0.05, (f'{cell} step-1 grad_norm mismatch: dev={dev_gn[0]:.6f} legacy={legacy_gn[0]:.6f} '
+                         f'rel={rel1:.2e} -- the gradient itself (masking / normalization / labels) diverges')
     # later steps: both sides must stay finite (a NaN/inf grad explodes the norm first).
     assert all(g == g and abs(g) != float('inf') for g in dev_gn + legacy_gn), \
         f'{cell}: non-finite grad_norm dev={dev_gn} legacy={legacy_gn}'

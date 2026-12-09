@@ -3,7 +3,6 @@
 import pytest
 
 from swift.dev.webui.registry import REGISTRY
-
 from ._fakes import base_declaration, build_session, wait_for
 
 
@@ -11,8 +10,7 @@ from ._fakes import base_declaration, build_session, wait_for
 def running_session():
     """A session whose first click ('sync') has already completed."""
     session, fakes, events = build_session(base_declaration())
-    reply = session.command({'op': 'run', 'request_id': 'r1',
-                             'mode': 'component', 'target': 'sync'})
+    reply = session.command({'op': 'run', 'request_id': 'r1', 'mode': 'component', 'target': 'sync'})
     assert wait_for(events, 'run_end')
     return session, fakes, events, reply
 
@@ -36,8 +34,7 @@ class TestRunProtocol:
 
     def test_duplicate_request_id_is_idempotent(self, running_session):
         session, fakes, _events, _reply = running_session
-        reply = session.command({'op': 'run', 'request_id': 'r1',
-                                 'mode': 'component', 'target': 'sync'})
+        reply = session.command({'op': 'run', 'request_id': 'r1', 'mode': 'component', 'target': 'sync'})
         assert reply['ok'] and reply.get('duplicate')
         assert fakes['driver'].takes == 1  # nothing re-executed
 
@@ -47,9 +44,7 @@ class TestPreview:
 
     def _inject_lane(self, session, node_id, lane, rows):
         """Record a known-length lane as the node's output (the oracle)."""
-        session._outputs[node_id] = {
-            'node': node_id, 'type': 'score',
-            'output': {lane: rows}}
+        session._outputs[node_id] = {'node': node_id, 'type': 'score', 'output': {lane: rows}}
 
     def test_nodes_listing_without_node_id(self, running_session):
         session, _fakes, _events, _reply = running_session
@@ -69,16 +64,14 @@ class TestPreview:
         session, _fakes, _events, _reply = running_session
         rows = [f'row{i}' for i in range(10)]
         self._inject_lane(session, 'score', 'reward', rows)
-        reply = session.command({'op': 'preview', 'node_id': 'score',
-                                 'lane': 'reward', 'offset': 3, 'limit': 4})
+        reply = session.command({'op': 'preview', 'node_id': 'score', 'lane': 'reward', 'offset': 3, 'limit': 4})
         assert reply['ok'] and reply['total'] == 10
         assert reply['rows'] == rows[3:7]
 
     def test_offset_beyond_total_is_an_empty_page(self, running_session):
         session, _fakes, _events, _reply = running_session
         self._inject_lane(session, 'score', 'reward', [f'row{i}' for i in range(10)])
-        reply = session.command({'op': 'preview', 'node_id': 'score',
-                                 'lane': 'reward', 'offset': 10, 'limit': 5})
+        reply = session.command({'op': 'preview', 'node_id': 'score', 'lane': 'reward', 'offset': 10, 'limit': 5})
         assert reply['ok'] and reply['rows'] == [] and reply['total'] == 10
 
     def test_unknown_lane_names_the_available_ones(self, running_session):
@@ -99,8 +92,7 @@ class TestPreview:
         self._inject_lane(session, 'score', 'reward', [f'row{i}' for i in range(10)])
         from swift.dev.webui.graph import GraphValidationError
         with pytest.raises(GraphValidationError):
-            session.command({'op': 'preview', 'node_id': 'score',
-                             'lane': 'reward', 'offset': 0, 'limit': 2000})
+            session.command({'op': 'preview', 'node_id': 'score', 'lane': 'reward', 'offset': 0, 'limit': 2000})
 
 
 class TestUpdateAndRelease:
@@ -119,8 +111,8 @@ class TestUpdateAndRelease:
                 entry['params']['num_generations'] = declared.default + 1
         reply = session.command({'op': 'update', 'declaration': declaration})
         assert reply['ok'] and reply['revision'] == 1
-        assert 'adv' not in session._residents   # fingerprint changed -> dropped
-        assert 'policy' in session._residents    # untouched resident survives
+        assert 'adv' not in session._residents  # fingerprint changed -> dropped
+        assert 'policy' in session._residents  # untouched resident survives
 
     def test_update_over_training_state_demands_reset(self, running_session):
         session, _fakes, _events, _reply = running_session
@@ -146,6 +138,5 @@ class TestUpdateAndRelease:
         assert session.command({'op': 'release'})['ok']
         assert session.state == 'released'
         assert not session._residents and not session._outputs and not session._sources
-        reply = session.command({'op': 'run', 'request_id': 'r2',
-                                 'mode': 'component', 'target': 'sync'})
+        reply = session.command({'op': 'run', 'request_id': 'r2', 'mode': 'component', 'target': 'sync'})
         assert not reply['ok'] and 'released' in reply['error']

@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import glob
 import os
-
 import pytest
 import torch
 
@@ -27,7 +26,7 @@ def _tiny_sft_rows():
             'content': a
         }]
     } for q, a in (('What is 2+2?', '2 + 2 equals 4.'), ('Say hello.', 'Hello! How can I help you?'),
-                    ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
+                   ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
 
 
 def _long_sft_rows():
@@ -75,7 +74,7 @@ def _run_causal_lm(model_path,
     side is the variable. ``attn_impl`` selects the attention backend (padding_free/packing need
     ``'flash_attention_2'``).
     """
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig)
+    from swift.dev.config import CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.recipe.sft.run_sft import run_sft
     return run_sft(
         ModelConfig(model=model_path, task_type='causal_lm', torch_dtype='bfloat16', attn_impl=attn_impl),
@@ -111,14 +110,16 @@ def test_packing_packs_sequences_and_trains(tmp_path, text_model_path, assert_tr
 
     base_dir = str(tmp_path / 'out_unpack')
     base = _run_causal_lm(
-        text_model_path, base_dir,
+        text_model_path,
+        base_dir,
         train_config=train,
         dataset_config=DatasetConfig(dataset=[data], dataset_shuffle=False, train_dataloader_shuffle=False),
         template_config=template)
 
     pack_dir = str(tmp_path / 'out_pack')
     packed = _run_causal_lm(
-        text_model_path, pack_dir,
+        text_model_path,
+        pack_dir,
         train_config=train,
         dataset_config=DatasetConfig(
             dataset=[data], dataset_shuffle=False, train_dataloader_shuffle=False, packing=True),
@@ -146,7 +147,8 @@ def test_padding_free_trains(tmp_path, text_model_path, assert_trained, write_js
     data = write_jsonl(tmp_path / 'padding_free_sft.jsonl', _tiny_sft_rows())
     out_dir = str(tmp_path / 'out_padding_free')
     history = _run_causal_lm(
-        text_model_path, out_dir,
+        text_model_path,
+        out_dir,
         train_config=TrainConfig(
             learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
         data_path=data,
@@ -170,17 +172,21 @@ def test_gradient_checkpointing_on_and_off_both_train(tmp_path, text_model_path,
     data = write_jsonl(tmp_path / f'gc_{gradient_checkpointing}_sft.jsonl', _tiny_sft_rows())
     out_dir = str(tmp_path / f'out_gc_{gradient_checkpointing}')
     history = _run_causal_lm(
-        text_model_path, out_dir,
+        text_model_path,
+        out_dir,
         train_config=TrainConfig(
-            gradient_checkpointing=gradient_checkpointing, learning_rate=1e-4, per_device_train_batch_size=2,
-            gradient_accumulation_steps=1, max_steps=3),
+            gradient_checkpointing=gradient_checkpointing,
+            learning_rate=1e-4,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3),
         data_path=data)
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
 
 @pytest.mark.parametrize('strategy', ['left', 'right'])
-def test_truncation_strategy_truncates_overlong_rows_and_trains(tmp_path, text_model_path, assert_trained,
-                                                                write_jsonl, strategy):
+def test_truncation_strategy_truncates_overlong_rows_and_trains(tmp_path, text_model_path, assert_trained, write_jsonl,
+                                                                strategy):
     """'left'/'right' truncate a row that exceeds max_length and keep training.
 
     The rows encode well over the 64-token budget; the default strategy would refuse them, so a
@@ -193,12 +199,12 @@ def test_truncation_strategy_truncates_overlong_rows_and_trains(tmp_path, text_m
     data = write_jsonl(tmp_path / f'trunc_{strategy}_sft.jsonl', _long_sft_rows())
     out_dir = str(tmp_path / f'out_trunc_{strategy}')
     history = _run_causal_lm(
-        text_model_path, out_dir,
+        text_model_path,
+        out_dir,
         train_config=TrainConfig(
             learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
         data_path=data,
-        template_config=TemplateConfig(
-            template='qwen2_5', max_length=_TRUNC_MAX_LENGTH, truncation_strategy=strategy))
+        template_config=TemplateConfig(template='qwen2_5', max_length=_TRUNC_MAX_LENGTH, truncation_strategy=strategy))
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
 
@@ -216,7 +222,8 @@ def test_truncation_strategy_delete_refuses_overlong_rows(tmp_path, text_model_p
     out_dir = str(tmp_path / 'out_trunc_delete')
     with pytest.raises(ValueError, match='max_length'):
         _run_causal_lm(
-            text_model_path, out_dir,
+            text_model_path,
+            out_dir,
             train_config=TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
             data_path=data,
             template_config=TemplateConfig(
@@ -234,22 +241,27 @@ def test_save_total_limit_rotates_old_checkpoints(tmp_path, text_model_path, wri
     from swift.dev.config import CheckpointConfig, TrainConfig
 
     data = write_jsonl(tmp_path / 'rotate_sft.jsonl', _tiny_sft_rows())
-    train = TrainConfig(
-        learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3)
+    train = TrainConfig(learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3)
 
     def _count_ckpt_dirs(out_dir):
-        return len([d for d in os.listdir(out_dir) if os.path.isdir(os.path.join(out_dir, d)) and
-                    d.startswith('checkpoint-')])
+        return len(
+            [d for d in os.listdir(out_dir) if os.path.isdir(os.path.join(out_dir, d)) and d.startswith('checkpoint-')])
 
     unlimited_dir = str(tmp_path / 'out_unlimited')
     _run_causal_lm(
-        text_model_path, unlimited_dir, train_config=train, data_path=data,
+        text_model_path,
+        unlimited_dir,
+        train_config=train,
+        data_path=data,
         checkpoint_config=CheckpointConfig(save_steps=1, save_total_limit=None))
     unlimited = _count_ckpt_dirs(unlimited_dir)
 
     limited_dir = str(tmp_path / 'out_limited')
     _run_causal_lm(
-        text_model_path, limited_dir, train_config=train, data_path=data,
+        text_model_path,
+        limited_dir,
+        train_config=train,
+        data_path=data,
         checkpoint_config=CheckpointConfig(save_steps=1, save_total_limit=1))
     limited = _count_ckpt_dirs(limited_dir)
 
@@ -269,17 +281,24 @@ def test_save_only_model_omits_optimizer_state(tmp_path, text_model_path, write_
     from swift.dev.config import CheckpointConfig, TrainConfig
 
     data = write_jsonl(tmp_path / 'save_only_sft.jsonl', _tiny_sft_rows())
-    train = TrainConfig(
-        learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2)
+    train = TrainConfig(learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2)
 
     default_dir = str(tmp_path / 'out_default')
-    _run_causal_lm(text_model_path, default_dir, train_config=train, data_path=data,
-                   checkpoint_config=CheckpointConfig(save_only_model=False))
+    _run_causal_lm(
+        text_model_path,
+        default_dir,
+        train_config=train,
+        data_path=data,
+        checkpoint_config=CheckpointConfig(save_only_model=False))
     default_files = set(os.listdir(os.path.join(default_dir, 'checkpoint-final')))
 
     only_model_dir = str(tmp_path / 'out_only_model')
-    _run_causal_lm(text_model_path, only_model_dir, train_config=train, data_path=data,
-                   checkpoint_config=CheckpointConfig(save_only_model=True))
+    _run_causal_lm(
+        text_model_path,
+        only_model_dir,
+        train_config=train,
+        data_path=data,
+        checkpoint_config=CheckpointConfig(save_only_model=True))
     only_model_files = set(os.listdir(os.path.join(only_model_dir, 'checkpoint-final')))
 
     assert any(f.endswith('.safetensors') for f in only_model_files), \
@@ -309,7 +328,8 @@ def test_report_to_tensorboard_writes_event_file(tmp_path, text_model_path, asse
     data = write_jsonl(tmp_path / 'tb_sft.jsonl', _tiny_sft_rows())
     out_dir = str(tmp_path / 'out_tensorboard')
     history = _run_causal_lm(
-        text_model_path, out_dir,
+        text_model_path,
+        out_dir,
         train_config=TrainConfig(
             learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
         data_path=data,
@@ -333,10 +353,10 @@ def test_dataset_mixing_and_num_proc_train(tmp_path, text_model_path, assert_tra
     data_b = write_jsonl(tmp_path / 'mix_b.jsonl', _tiny_sft_rows())
     out_dir = str(tmp_path / 'out_mixed')
     history = _run_causal_lm(
-        text_model_path, out_dir,
+        text_model_path,
+        out_dir,
         train_config=TrainConfig(
-            learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1,
-            num_train_epochs=1),
+            learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, num_train_epochs=1),
         dataset_config=DatasetConfig(
             dataset=[data_a, data_b], dataset_shuffle=False, train_dataloader_shuffle=False, dataset_num_proc=2))
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
@@ -371,7 +391,8 @@ def test_resume_from_checkpoint_continues_trajectory(tmp_path, text_model_path, 
         else:
             ckpt = CheckpointConfig(save_steps=far)
         return _run_causal_lm(
-            text_model_path, out_dir,
+            text_model_path,
+            out_dir,
             train_config=TrainConfig(
                 learning_rate=lr, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=max_steps),
             dataset_config=dataset_config,
@@ -402,4 +423,3 @@ def test_resume_from_checkpoint_continues_trajectory(tmp_path, text_model_path, 
         assert diff < limit, (f'resumed step {i} loss={r:.6f} diverges from continuous={c:.6f} by {diff:.3e} '
                               f'>= {limit} -- the resumed trajectory left the continuous one (weights or '
                               f'optimizer momentum not restored to their saved values)')
-

@@ -1,10 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import os
 import shutil
-from typing import Dict, List, Optional, Type, Union
-
 from modelscope.hub.utils.utils import get_cache_dir
+from typing import Dict, List, Optional, Type, Union
 
 from swift.dev.utils import get_logger
 
@@ -91,8 +91,7 @@ class MediaDownloader:
         from twinkle.utils import processing_lock
         return processing_lock(key, sticky=True)
 
-    def resolve(self, media_type_or_url: Union[str, List[str]],
-                local_alias: Optional[str]) -> tuple:
+    def resolve(self, media_type_or_url: Union[str, List[str]], local_alias: Optional[str]) -> tuple:
         """Return ``(source, alias, lock_key)``; a media-type id maps to its archive URL here.
 
         ``lock_key`` serialises concurrent downloaders; for a sharded list it is the first URL,

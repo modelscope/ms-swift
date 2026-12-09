@@ -1,14 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import base64
 import math
+import numpy as np
 import os
 import re
-from io import BytesIO
-from typing import Any, Callable, List, TypeVar, Union
-
-import numpy as np
 import torch
+from io import BytesIO
 from PIL import Image
+from typing import Any, Callable, List, TypeVar, Union
 
 from ..utils.url_safety import SafeMediaPath, SafeUrlFetcher
 from .runtime import get_env_args
@@ -23,19 +22,17 @@ def _build_transform(input_size):
     from torchvision.transforms.functional import InterpolationMode
 
     MEAN, STD = IMAGENET_MEAN, IMAGENET_STD
-    transform = T.Compose(
-        [
-            T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
-            T.Resize((input_size, input_size), interpolation=InterpolationMode.BICUBIC),
-            T.ToTensor(),
-            T.Normalize(mean=MEAN, std=STD),
-        ]
-    )
+    transform = T.Compose([
+        T.Lambda(lambda img: img.convert('RGB') if img.mode != 'RGB' else img),
+        T.Resize((input_size, input_size), interpolation=InterpolationMode.BICUBIC),
+        T.ToTensor(),
+        T.Normalize(mean=MEAN, std=STD),
+    ])
     return transform
 
 
 def _find_closest_aspect_ratio(aspect_ratio, target_ratios, width, height, image_size):
-    best_ratio_diff = float("inf")
+    best_ratio_diff = float('inf')
     best_ratio = (1, 1)
     area = width * height
     for ratio in target_ratios:
@@ -55,13 +52,10 @@ def _dynamic_preprocess(image, min_num=1, max_num=12, image_size=448, use_thumbn
     aspect_ratio = orig_width / orig_height
 
     # calculate the existing image aspect ratio
-    target_ratios = {
-        (i, j)
-        for n in range(min_num, max_num + 1)
-        for i in range(1, n + 1)
-        for j in range(1, n + 1)
-        if min_num <= i * j <= max_num
-    }
+    target_ratios = {(i, j)
+                     for n in range(min_num, max_num + 1)
+                     for i in range(1, n + 1)
+                     for j in range(1, n + 1) if min_num <= i * j <= max_num}
     target_ratios = sorted(target_ratios, key=lambda x: x[0] * x[1])
 
     # find the closest aspect ratio to the target
@@ -109,7 +103,7 @@ def rescale_image(img: Image.Image, max_pixels: int) -> Image.Image:
     return T.Resize((int(height_scaled), int(width_scaled)))(img)
 
 
-_T = TypeVar("_T")
+_T = TypeVar('_T')
 
 
 def _check_path(path: str) -> Union[str, None]:
@@ -120,13 +114,13 @@ def _check_path(path: str) -> Union[str, None]:
     if os.path.exists(path):
         return os.path.abspath(path)
     data = path
-    ROOT_IMAGE_DIR = get_env_args("ROOT_IMAGE_DIR", str, None)
+    ROOT_IMAGE_DIR = get_env_args('ROOT_IMAGE_DIR', str, None)
     if ROOT_IMAGE_DIR is not None:
         path = os.path.join(ROOT_IMAGE_DIR, path)
     path = os.path.abspath(os.path.expanduser(path))
     if os.path.exists(path):
         return path
-    if data.startswith("data:"):
+    if data.startswith('data:'):
         return
     try:
         base64.b64decode(data)
@@ -146,9 +140,9 @@ def load_file(path: Union[str, bytes, _T]) -> Union[BytesIO, _T]:
             # An object-store media file: materialize into the persistent cache, then
             # read it like any local file below (SafeMediaPath stays in force on it).
             path = to_local(path)
-        if path.startswith("http"):
-            timeout = float(os.getenv("SWIFT_TIMEOUT", "20"))
-            request_kwargs = {"timeout": timeout} if timeout > 0 else {}
+        if path.startswith('http'):
+            timeout = float(os.getenv('SWIFT_TIMEOUT', '20'))
+            request_kwargs = {'timeout': timeout} if timeout > 0 else {}
             # Untrusted callers supply these URLs (e.g. media URLs in a `swift deploy` request), so the
             # fetch goes through the SSRF guard instead of a bare requests.get.
             res = BytesIO(SafeUrlFetcher.read(path, **request_kwargs))
@@ -157,15 +151,15 @@ def load_file(path: Union[str, bytes, _T]) -> Union[BytesIO, _T]:
             path = _check_path(path)
             if path is None:
                 # base64_str
-                if data.startswith("data:"):
-                    match_ = re.match(r"data:(.+?);base64,(.+)", data)
+                if data.startswith('data:'):
+                    match_ = re.match(r'data:(.+?);base64,(.+)', data)
                     assert match_ is not None
                     data = match_.group(2)
                 data = base64.b64decode(data)
                 res = BytesIO(data)
             else:
                 SafeMediaPath.check(path)
-                with open(path, "rb") as f:
+                with open(path, 'rb') as f:
                     res = BytesIO(f.read())
     elif isinstance(path, bytes):
         res = BytesIO(path)
@@ -176,23 +170,22 @@ def load_image(image: Union[str, bytes, Image.Image]) -> Image.Image:
     image = load_file(image)
     if isinstance(image, BytesIO):
         image = Image.open(image)
-    if image.mode in ("RGBA", "LA", "PA") or "transparency" in image.info:
+    if image.mode in ('RGBA', 'LA', 'PA') or 'transparency' in image.info:
         # Composite onto white instead of dropping the alpha channel, which renders transparent
         # areas as black (the same rule as vLLM's _has_transparency).
-        image = image.convert("RGBA")
-        background = Image.new("RGB", image.size, (255, 255, 255))
-        background.paste(image, mask=image.getchannel("A"))
+        image = image.convert('RGBA')
+        background = Image.new('RGB', image.size, (255, 255, 255))
+        background.paste(image, mask=image.getchannel('A'))
         image = background
-    elif image.mode != "RGB":
-        image = image.convert("RGB")
+    elif image.mode != 'RGB':
+        image = image.convert('RGB')
     return image
 
 
-def load_batch(
-    path_list: List[Union[str, None, Any, BytesIO]], load_func: Callable[[Any], _T] = load_image
-) -> List[_T]:
+def load_batch(path_list: List[Union[str, None, Any, BytesIO]],
+               load_func: Callable[[Any], _T] = load_image) -> List[_T]:
     res = []
-    assert isinstance(path_list, (list, tuple)), f"path_list: {path_list}"
+    assert isinstance(path_list, (list, tuple)), f'path_list: {path_list}'
     for path in path_list:
         if path is None:  # ignore None
             continue
@@ -213,7 +206,7 @@ def load_video_hf(videos: List[str]):
             metadata = None
         else:
             # Case b: Video is provided as a single file path or URL or decoded frames in a np.ndarray or torch.tensor
-            video_load_backend = get_env_args("video_load_backend", str, "pyav")
+            video_load_backend = get_env_args('video_load_backend', str, 'pyav')
             temp_file = None
             if isinstance(video, str):
                 # Same guard as images and audio: the URL goes through the SSRF fetcher and a local
@@ -241,8 +234,7 @@ def _get_index(bound, fps, max_frame, first_idx=0, num_segments=32):
     end_idx = min(round(end * fps), max_frame)
     seg_size = float(end_idx - start_idx) / num_segments
     frame_indices = np.array(
-        [int(start_idx + (seg_size / 2) + np.round(seg_size * idx)) for idx in range(num_segments)]
-    )
+        [int(start_idx + (seg_size / 2) + np.round(seg_size * idx)) for idx in range(num_segments)])
     return frame_indices
 
 
@@ -265,7 +257,7 @@ def load_video_internvl(video: Union[str, bytes], bound=None, num_segments=32):
     images = []
     frame_indices = _get_index(bound, fps, max_frame, first_idx=0, num_segments=num_segments)
     for frame_index in frame_indices:
-        images.append(Image.fromarray(vr[frame_index].asnumpy()).convert("RGB"))
+        images.append(Image.fromarray(vr[frame_index].asnumpy()).convert('RGB'))
     return images
 
 
@@ -273,10 +265,10 @@ def load_video_cogvlm2(video: Union[str, bytes]) -> np.ndarray:
     from decord import VideoReader, bridge, cpu
 
     video_io = load_file(video)
-    bridge.set_bridge("torch")
+    bridge.set_bridge('torch')
     clip_end_sec = 60
     clip_start_sec = 0
-    num_frames = get_env_args("num_frames", int, 24)
+    num_frames = get_env_args('num_frames', int, 24)
     decord_vr = VideoReader(video_io, ctx=cpu(0))
     duration = len(decord_vr)  # duration in terms of frames
     start_frame = int(clip_start_sec * decord_vr.get_avg_fps())
@@ -293,7 +285,7 @@ def load_video_llava(video: Union[str, bytes]) -> np.ndarray:
     video_io = load_file(video)
     container = av.open(video_io)
     total_frames = container.streams.video[0].frames
-    num_frames = get_env_args("num_frames", int, 16)
+    num_frames = get_env_args('num_frames', int, 16)
     indices = np.linspace(0, total_frames - 1, num_frames, dtype=int)
     frames = []
     container.seek(0)
@@ -304,7 +296,7 @@ def load_video_llava(video: Union[str, bytes]) -> np.ndarray:
             break
         if i >= start_index and i in indices:
             frames.append(frame)
-    return np.stack([x.to_ndarray(format="rgb24") for x in frames])
+    return np.stack([x.to_ndarray(format='rgb24') for x in frames])
 
 
 def load_video_minicpmv_mplug_owl3(video: Union[str, bytes], max_num_frames):
@@ -323,7 +315,7 @@ def load_video_minicpmv_mplug_owl3(video: Union[str, bytes], max_num_frames):
     if len(frame_idx) > max_num_frames:
         frame_idx = uniform_sample(frame_idx, max_num_frames)
     frames = vr.get_batch(frame_idx).asnumpy()
-    frames = [Image.fromarray(v.astype("uint8")) for v in frames]
+    frames = [Image.fromarray(v.astype('uint8')) for v in frames]
     return frames
 
 
@@ -362,8 +354,8 @@ def _resample_audio_pyav(audio: np.ndarray, *, orig_sr: float, target_sr: float)
     if len(audio_f32) < min_samples:
         audio_f32 = np.pad(audio_f32, (0, min_samples - len(audio_f32)))
     audio_f32 = audio_f32.reshape(1, -1)
-    resampler = av.AudioResampler(format="fltp", layout="mono", rate=target_sr_int)
-    frame = av.AudioFrame.from_ndarray(audio_f32, format="fltp", layout="mono")
+    resampler = av.AudioResampler(format='fltp', layout='mono', rate=target_sr_int)
+    frame = av.AudioFrame.from_ndarray(audio_f32, format='fltp', layout='mono')
     frame.sample_rate = orig_sr_int
     out_frames = resampler.resample(frame)
     out_frames.extend(resampler.resample(None))
@@ -383,7 +375,7 @@ def _load_audio_soundfile_pyav(path: Union[str, bytes, BytesIO], *, sr: float, m
 
         with soundfile.SoundFile(path) as f:
             native_sr = f.samplerate
-            y = f.read(dtype="float32", always_2d=False).T
+            y = f.read(dtype='float32', always_2d=False).T
 
         if mono and y.ndim > 1:
             y = np.mean(y, axis=tuple(range(y.ndim - 1)))
@@ -399,14 +391,14 @@ def _load_audio_soundfile_pyav(path: Union[str, bytes, BytesIO], *, sr: float, m
         path.seek(0)
         with av.open(path) as container:
             if not container.streams.audio:
-                raise ValueError("No audio stream found.")
+                raise ValueError('No audio stream found.')
             stream = container.streams.audio[0]
-            stream.thread_type = "AUTO"
+            stream.thread_type = 'AUTO'
             native_sr = stream.rate
             target_sr = sr or native_sr
             chunks = []
             needs_resampling = not math.isclose(float(target_sr), float(native_sr), rel_tol=0.0, abs_tol=1e-6)
-            resampler = av.AudioResampler(format="fltp", layout="mono", rate=target_sr) if needs_resampling else None
+            resampler = av.AudioResampler(format='fltp', layout='mono', rate=target_sr) if needs_resampling else None
             for frame in container.decode(stream):
                 if needs_resampling:
                     for out_frame in resampler.resample(frame):
@@ -414,7 +406,7 @@ def _load_audio_soundfile_pyav(path: Union[str, bytes, BytesIO], *, sr: float, m
                 else:
                     chunks.append(frame.to_ndarray())
         if not chunks:
-            raise ValueError("No audio found.")
+            raise ValueError('No audio found.')
         y = np.concatenate(chunks, axis=-1).astype(np.float32)
         if mono and y.ndim > 1:
             y = np.mean(y, axis=0)
@@ -440,22 +432,22 @@ def load_audio(
     return_sr: bool = False,
     mono: bool = True,
 ):
-    backend = get_env_args("swift_audio_load_backend", str, "librosa")
-    if backend == "librosa":
+    backend = get_env_args('swift_audio_load_backend', str, 'librosa')
+    if backend == 'librosa':
         res = _load_audio_librosa(audio, sampling_rate, mono=mono)
-    elif backend == "soundfile_pyav":
+    elif backend == 'soundfile_pyav':
         res = _load_audio_soundfile_pyav(audio, sr=sampling_rate, mono=mono)
     else:
-        raise ValueError(f"Unknown audio load backend {backend!r}. Supported: librosa, soundfile_pyav")
+        raise ValueError(f'Unknown audio load backend {backend!r}. Supported: librosa, soundfile_pyav')
     return res if return_sr else res[0]
 
 
 def _resolve_video_local_path(path: Union[str, bytes]) -> tuple:
     """Return (local_path, is_temp_file). HTTP URLs and raw bytes are written to a temp file."""
-    if isinstance(path, bytes) or (isinstance(path, str) and path.startswith("http")):
+    if isinstance(path, bytes) or (isinstance(path, str) and path.startswith('http')):
         import tempfile
 
-        with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as f:
+        with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as f:
             f.write(load_file(path).read())
             return f.name, True
     checked = _check_path(path) if isinstance(path, str) else None
@@ -469,11 +461,11 @@ def _video_to_ndarrays_local(local_path: str, num_frames: int = -1) -> np.ndarra
 
     cap = cv2.VideoCapture(local_path)
     if not cap.isOpened():
-        raise ValueError(f"Could not open video file {local_path}")
+        raise ValueError(f'Could not open video file {local_path}')
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if total_frames <= 0:
         cap.release()
-        raise ValueError(f"Video file {local_path} has invalid or zero frame count: {total_frames}")
+        raise ValueError(f'Video file {local_path} has invalid or zero frame count: {total_frames}')
     if num_frames <= 0 or num_frames > total_frames:
         num_frames = total_frames
     frame_indices = set(np.linspace(0, total_frames - 1, num_frames, dtype=int))
@@ -487,10 +479,8 @@ def _video_to_ndarrays_local(local_path: str, num_frames: int = -1) -> np.ndarra
                 frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
     cap.release()
     if len(frames) < num_frames:
-        raise ValueError(
-            f"Could not read enough frames from video file {local_path} "
-            f"(expected {num_frames} frames, got {len(frames)})"
-        )
+        raise ValueError(f'Could not read enough frames from video file {local_path} '
+                         f'(expected {num_frames} frames, got {len(frames)})')
     return np.stack(frames)
 
 
@@ -499,23 +489,23 @@ def _video_get_metadata_local(local_path: str, num_frames: int = -1) -> dict:
 
     cap = cv2.VideoCapture(local_path)
     if not cap.isOpened():
-        raise ValueError(f"Could not open video file {local_path}")
+        raise ValueError(f'Could not open video file {local_path}')
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     if total_frames <= 0:
         cap.release()
-        raise ValueError(f"Video file {local_path} has invalid or zero frame count: {total_frames}")
+        raise ValueError(f'Video file {local_path} has invalid or zero frame count: {total_frames}')
     fps = cap.get(cv2.CAP_PROP_FPS)
     duration = total_frames / fps if fps > 0 else 0
     cap.release()
     if num_frames <= 0 or num_frames > total_frames:
         num_frames = total_frames
     return {
-        "total_num_frames": num_frames,
-        "fps": duration / num_frames if num_frames else fps,
-        "duration": duration,
-        "video_backend": "opencv",
-        "frames_indices": list(range(num_frames)),
-        "do_sample_frames": num_frames == total_frames,
+        'total_num_frames': num_frames,
+        'fps': duration / num_frames if num_frames else fps,
+        'duration': duration,
+        'video_backend': 'opencv',
+        'frames_indices': list(range(num_frames)),
+        'do_sample_frames': num_frames == total_frames,
     }
 
 
@@ -538,9 +528,9 @@ def load_video_valley(video: Union[str, bytes]):
 
     video_io = load_file(video)
     video_reader = decord.VideoReader(video_io)
-    decord.bridge.set_bridge("torch")
+    decord.bridge.set_bridge('torch')
     video = video_reader.get_batch(np.linspace(0, len(video_reader) - 1, 8).astype(np.int_)).byte()
-    images = [transforms.ToPILImage()(image.permute(2, 0, 1)).convert("RGB") for image in video]
+    images = [transforms.ToPILImage()(image.permute(2, 0, 1)).convert('RGB') for image in video]
     return images
 
 
@@ -559,7 +549,7 @@ def load_video_ovis2(video_path, num_frames):
                     min(total_frames - 1, int((stride * i + stride * (i + 1)) / 2)) for i in range(num_frames)
                 ]
             frames = [clip.get_frame(index / clip.fps) for index in sampled_indices]
-            frames = [Image.fromarray(frame, mode="RGB") for frame in frames]
+            frames = [Image.fromarray(frame, mode='RGB') for frame in frames]
     finally:
         if temp_file:
             os.remove(temp_file)

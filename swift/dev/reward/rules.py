@@ -5,11 +5,10 @@ import re
 from typing import Any, Dict, List, Optional, Union
 
 from swift.dev.utils.plugin import PluginRegistry
-
-from .code_reward import CodeExecutionReward
-from .reward import RewardRule
 from twinkle.reward import FormatReward, MathReward
 from twinkle.reward.gsm8k import MathVerifyAccuracyReward as _MathVerifyAccuracyReward
+from .code_reward import CodeExecutionReward
+from .reward import RewardRule
 
 
 class MathAccuracy(_MathVerifyAccuracyReward):
@@ -221,8 +220,8 @@ class ToolbenchReward(RewardRule):
             prediction = prediction.replace('<|endoftext|>', '').replace('<|im_end|>', '').strip()
             ref_action, ref_input = ToolbenchReward.parse_output(reference)
             pred_action, pred_input = ToolbenchReward.parse_output(prediction)
-            reward = ToolbenchReward.evaluate_action_reward(
-                [pred_action or 'none'], [ref_action], [pred_input or '{}'], [ref_input])
+            reward = ToolbenchReward.evaluate_action_reward([pred_action or 'none'], [ref_action], [pred_input or '{}'],
+                                                            [ref_input])
             rewards.append(float(reward))
         return rewards
 
@@ -256,5 +255,4 @@ reward_rules = {
 
 #: The 'reward' extension point adopts ``reward_rules`` itself as its registry, so decorator
 #: registration and dict assignment write to one dict.
-REWARD = PluginRegistry.register_kind(
-    'reward', RewardRule, config_field='orm', entries=reward_rules)
+REWARD = PluginRegistry.register_kind('reward', RewardRule, config_field='orm', entries=reward_rules)

@@ -87,8 +87,8 @@ class DistributedConfig(Config):
     # work); 'contiguous' gives each rank one block and leaves the first rank less to do.
     cp_partition_mode: Literal['zigzag', 'contiguous'] = 'zigzag'
     # What the DP optimizer shards; 'optim_grads_params' is ZeRO-3-equivalent.
-    data_parallel_sharding_strategy: Literal['no_shard', 'optim', 'optim_grads', 'optim_grads_params'] = (
-        'optim_grads_params')
+    data_parallel_sharding_strategy: Literal['no_shard', 'optim', 'optim_grads',
+                                             'optim_grads_params'] = ('optim_grads_params')
 
     # === Megatron: pipeline layout ===
     # Interleaved (virtual) stages per rank: shrinks the bubble, costs an activation set per stage.

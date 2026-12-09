@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
-
 import pytest
 
 from tests.v5.feature.examples.conftest import assert_smoke
@@ -30,8 +29,14 @@ def vl_sft_rows(tmp_path, vl_images):
     for i, img in enumerate(vl_images * 2):
         rows.append({
             'messages': [
-                {'role': 'user', 'content': '<image>这张图里有什么？'},
-                {'role': 'assistant', 'content': f'图里是第 {i} 号示例动物。'},
+                {
+                    'role': 'user',
+                    'content': '<image>这张图里有什么？'
+                },
+                {
+                    'role': 'assistant',
+                    'content': f'图里是第 {i} 号示例动物。'
+                },
             ],
             'images': [img],
         })
@@ -48,18 +53,36 @@ def vl_embedding_rows(tmp_path, vl_images):
     positive/negative counterparts (lists of conversations / lists of image-lists)."""
     animal, cat = vl_images
     rows = [{
-        'messages': [{'role': 'user', 'content': '<image>这张图的表示是什么？'}],
+        'messages': [{
+            'role': 'user',
+            'content': '<image>这张图的表示是什么？'
+        }],
         'images': [animal],
-        'positive_messages': [[{'role': 'user', 'content': '<image>同一张图。'}]],
+        'positive_messages': [[{
+            'role': 'user',
+            'content': '<image>同一张图。'
+        }]],
         'positive_images': [[animal]],
-        'negative_messages': [[{'role': 'user', 'content': '<image>另一张不同的图。'}]],
+        'negative_messages': [[{
+            'role': 'user',
+            'content': '<image>另一张不同的图。'
+        }]],
         'negative_images': [[cat]],
     }, {
-        'messages': [{'role': 'user', 'content': '<image>这张图的表示是什么？'}],
+        'messages': [{
+            'role': 'user',
+            'content': '<image>这张图的表示是什么？'
+        }],
         'images': [cat],
-        'positive_messages': [[{'role': 'user', 'content': '<image>同一张图。'}]],
+        'positive_messages': [[{
+            'role': 'user',
+            'content': '<image>同一张图。'
+        }]],
         'positive_images': [[cat]],
-        'negative_messages': [[{'role': 'user', 'content': '<image>另一张不同的图。'}]],
+        'negative_messages': [[{
+            'role': 'user',
+            'content': '<image>另一张不同的图。'
+        }]],
         'negative_images': [[animal]],
     }]
     path = tmp_path / 'vl_emb_rows.jsonl'
@@ -76,28 +99,50 @@ def test_multi_modal_example_smokes(tmp_path, monkeypatch, vl_sft_rows):
     out_dir = str(tmp_path / 'mm_out')
     from swift.dev.cli.sft import sft_main
     history = sft_main([
-        '--model', MODEL_VL,
-        '--task_type', 'causal_lm',
-        '--torch_dtype', 'bfloat16',
-        '--dataset', vl_sft_rows,
-        '--tuner', 'lora',
-        '--lora_rank', '8',
-        '--lora_alpha', '32',
-        '--target_modules', 'all-linear',
-        '--max_steps', '3',
-        '--per_device_train_batch_size', '1',
-        '--gradient_accumulation_steps', '4',
-        '--learning_rate', '1e-4',
-        '--lr_scheduler', 'cosine',
-        '--warmup_ratio', '0.05',
-        '--max_length', '4096',
-        '--logging_steps', '5',
-        '--save_steps', '100',
-        '--save_total_limit', '2',
-        '--split_dataset_ratio', '0',
-        '--dataset_num_proc', '4',
-        '--output_dir', out_dir,
-        '--report_to', 'none',
+        '--model',
+        MODEL_VL,
+        '--task_type',
+        'causal_lm',
+        '--torch_dtype',
+        'bfloat16',
+        '--dataset',
+        vl_sft_rows,
+        '--tuner',
+        'lora',
+        '--lora_rank',
+        '8',
+        '--lora_alpha',
+        '32',
+        '--target_modules',
+        'all-linear',
+        '--max_steps',
+        '3',
+        '--per_device_train_batch_size',
+        '1',
+        '--gradient_accumulation_steps',
+        '4',
+        '--learning_rate',
+        '1e-4',
+        '--lr_scheduler',
+        'cosine',
+        '--warmup_ratio',
+        '0.05',
+        '--max_length',
+        '4096',
+        '--logging_steps',
+        '5',
+        '--save_steps',
+        '100',
+        '--save_total_limit',
+        '2',
+        '--split_dataset_ratio',
+        '0',
+        '--dataset_num_proc',
+        '4',
+        '--output_dir',
+        out_dir,
+        '--report_to',
+        'none',
     ])
     assert_smoke(history, out_dir, 'causal_lm')
 
@@ -109,29 +154,52 @@ def test_multimodal_embedding_example_smokes(tmp_path, monkeypatch, vl_embedding
     out_dir = str(tmp_path / 'mme_out')
     from swift.dev.cli.sft import sft_main
     history = sft_main([
-        '--model', MODEL_VL,
-        '--task_type', 'embedding',
-        '--loss', 'infonce',
-        '--torch_dtype', 'bfloat16',
-        '--dataset', vl_embedding_rows,
-        '--tuner', 'lora',
-        '--lora_rank', '8',
-        '--lora_alpha', '32',
-        '--target_modules', 'all-linear',
-        '--max_steps', '3',
-        '--per_device_train_batch_size', '2',
-        '--gradient_accumulation_steps', '1',
-        '--learning_rate', '1e-4',
-        '--lr_scheduler', 'cosine',
-        '--warmup_ratio', '0.05',
-        '--max_length', '2048',
-        '--logging_steps', '1',
-        '--save_steps', '100',
-        '--save_total_limit', '2',
-        '--split_dataset_ratio', '0',
-        '--dataset_num_proc', '4',
-        '--output_dir', out_dir,
-        '--report_to', 'none',
+        '--model',
+        MODEL_VL,
+        '--task_type',
+        'embedding',
+        '--loss',
+        'infonce',
+        '--torch_dtype',
+        'bfloat16',
+        '--dataset',
+        vl_embedding_rows,
+        '--tuner',
+        'lora',
+        '--lora_rank',
+        '8',
+        '--lora_alpha',
+        '32',
+        '--target_modules',
+        'all-linear',
+        '--max_steps',
+        '3',
+        '--per_device_train_batch_size',
+        '2',
+        '--gradient_accumulation_steps',
+        '1',
+        '--learning_rate',
+        '1e-4',
+        '--lr_scheduler',
+        'cosine',
+        '--warmup_ratio',
+        '0.05',
+        '--max_length',
+        '2048',
+        '--logging_steps',
+        '1',
+        '--save_steps',
+        '100',
+        '--save_total_limit',
+        '2',
+        '--split_dataset_ratio',
+        '0',
+        '--dataset_num_proc',
+        '4',
+        '--output_dir',
+        out_dir,
+        '--report_to',
+        'none',
     ])
     ckpt = assert_smoke(history, out_dir, 'embedding')
     assert ckpt  # the task_type=embedding pin lives in assert_smoke; loss rides the verbatim argv

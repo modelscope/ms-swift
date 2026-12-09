@@ -55,9 +55,9 @@ class SafeUrlFetcher:
     @classmethod
     def read(cls, url: str, **kwargs) -> bytes:
         """Fetch ``url`` and return its body, checking every hop with ``check_url`` and capping the size."""
+        import requests
         from requests.adapters import HTTPAdapter
         from urllib3.util.retry import Retry
-        import requests
 
         kwargs.pop('allow_redirects', None)  # redirects are followed below, one checked hop at a time
         kwargs.pop('stream', None)  # the body is streamed so that the size cap can be enforced while reading
@@ -203,7 +203,8 @@ class SafeMediaPath:
         real_path = os.path.realpath(path)
         # Commas and colons both separate directories: the variable is shared with twinkle's
         # `checked_media_path`, which historically read it colon-separated.
-        for allowed_dir in filter(None, (item.strip() for item in re.split(rf'[,{re.escape(os.pathsep)}]', allowed_dirs))):
+        for allowed_dir in filter(None,
+                                  (item.strip() for item in re.split(rf'[,{re.escape(os.pathsep)}]', allowed_dirs))):
             allowed_dir = os.path.realpath(os.path.expanduser(allowed_dir))
             if real_path == allowed_dir or real_path.startswith(allowed_dir + os.sep):
                 return path

@@ -6,8 +6,7 @@ from .parser import parse_configs
 __all__ = [
     'parse_configs', 'parse_sft_configs', 'sft_main', 'parse_export_configs', 'export_main', 'pt_main',
     'parse_rl_configs', 'rl_main', 'parse_infer_configs', 'infer_main', 'parse_deploy_configs', 'deploy_main',
-    'parse_eval_configs', 'eval_main',
-    'parse_merge_configs', 'merge_main'
+    'parse_eval_configs', 'eval_main', 'parse_merge_configs', 'merge_main'
 ]
 
 

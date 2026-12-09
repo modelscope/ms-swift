@@ -5,17 +5,16 @@
 输出：asset/hero-feather.light.webp / asset/hero-feather.dark.webp，
       由 twinkle-web/scripts/prepare-content.py 的 copy_assets 拷到站点 public/images/。
 """
-from pathlib import Path
-
 import numpy as np
+from pathlib import Path
 from PIL import Image, ImageFilter
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'asset' / 'hero-feather.png'
 OUT = ROOT / 'asset'
 
-LIGHT_BG = (0xef, 0xe9, 0xe4)   # 首页 hero 亮色底（= 原图纸面的淡黄）
-DARK_BG = (0x0b, 0x11, 0x17)    # 首页 hero 暗色底
+LIGHT_BG = (0xef, 0xe9, 0xe4)  # 首页 hero 亮色底（= 原图纸面的淡黄）
+DARK_BG = (0x0b, 0x11, 0x17)  # 首页 hero 暗色底
 WIDTH = 2400
 
 
@@ -39,7 +38,8 @@ def main():
     blueness = img[..., 2] - img[..., 0]
     alpha = smoothstep((blueness + 2) / 18)
     a_img = Image.fromarray((alpha * 255).astype(np.uint8))
-    alpha = np.asarray(a_img.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
+    alpha = np.asarray(a_img.filter(ImageFilter.MinFilter(3)).filter(ImageFilter.GaussianBlur(1.2))).astype(
+        np.float32) / 255
     a = alpha[..., None]
 
     # 亮色版：纸面换成站点浅底，保留投影（按亮度比例缩放底色）。

@@ -1,15 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-from typing import Optional
 
 import torch
-from twinkle.data_format import InputFeature, LossOutput, ModelOutput
-from twinkle.loss import Loss
+from typing import Optional
 
 from swift.dev.model.decision_head import QUESTION_TYPES, masked_softmax
 from swift.dev.utils.naming import register_loss
+from twinkle.data_format import InputFeature, LossOutput, ModelOutput
+from twinkle.loss import Loss
 
-__all__ = ["ScoringLoss", "DistillRPSLoss", "SmoothBrierLoss", "CERPSLoss"]
+__all__ = ['ScoringLoss', 'DistillRPSLoss', 'SmoothBrierLoss', 'CERPSLoss']
 
 
 def _labeled_rows(target: torch.Tensor) -> torch.Tensor:
@@ -24,16 +24,15 @@ def _labeled_mean(per_row: torch.Tensor, labeled: torch.Tensor) -> torch.Tensor:
     return per_row.sum() / total if total else per_row.sum()
 
 
-def _rps_score_term(
-    outputs: ModelOutput, target: torch.Tensor, option_mask: torch.Tensor, *, normalized: bool
-) -> Optional[torch.Tensor]:
-    kinds = outputs.get("kinds")
+def _rps_score_term(outputs: ModelOutput, target: torch.Tensor, option_mask: torch.Tensor, *,
+                    normalized: bool) -> Optional[torch.Tensor]:
+    kinds = outputs.get('kinds')
     if kinds is None:
         return None
-    score_mask = kinds == QUESTION_TYPES["score"]
+    score_mask = kinds == QUESTION_TYPES['score']
     if not bool(score_mask.any()):
         return None
-    probs = masked_softmax(outputs["logits"], option_mask)
+    probs = masked_softmax(outputs['logits'], option_mask)
     gap2 = (probs.cumsum(dim=-1) - target.cumsum(dim=-1)).pow(2)
     if normalized:
         gap2 = gap2[:, :-1]
@@ -46,7 +45,7 @@ def _rps_score_term(
     return _labeled_mean(per_row[score_mask & labeled], labeled)
 
 
-@register_loss("scoring")
+@register_loss('scoring')
 class ScoringLoss(Loss):
     """Masked soft cross-entropy over per-question option sets (mean over questions)."""
 
@@ -54,12 +53,11 @@ class ScoringLoss(Loss):
     require_logps = False
 
     def __call__(self, inputs: InputFeature, outputs: ModelOutput, **kwargs) -> LossOutput:
-        logits = outputs["logits"]  # [total_q, max_opt]
+        logits = outputs['logits']  # [total_q, max_opt]
         if logits is None:
             raise ValueError(
-                'ScoringLoss requires outputs["logits"] (require_logits=True); the forward did not materialize them.'
-            )
-        labels = inputs.get("labels")
+                'ScoringLoss requires outputs["logits"] (require_logits=True); the forward did not materialize them.')
+        labels = inputs.get('labels')
         if labels is None:
             raise ValueError("ScoringLoss requires inputs['labels'] = target_probs [total_q, max_opt].")
         option_mask = self._option_mask(outputs, logits)
@@ -82,14 +80,12 @@ class ScoringLoss(Loss):
 
     @staticmethod
     def _option_mask(outputs: ModelOutput, logits: torch.Tensor) -> torch.Tensor:
-        mask = outputs.get("option_mask")
+        mask = outputs.get('option_mask')
         if mask is None or tuple(mask.shape) != tuple(logits.shape):
-            raise ValueError(
-                "decision outputs must carry option_mask ([total_q, max_opt], True = real option "
-                "slot) with the same shape as logits; pad_option_logits always emits it, so a "
-                f"missing/mismatched mask ({None if mask is None else tuple(mask.shape)} vs "
-                f"{tuple(logits.shape)}) means the head forward is broken."
-            )
+            raise ValueError('decision outputs must carry option_mask ([total_q, max_opt], True = real option '
+                             'slot) with the same shape as logits; pad_option_logits always emits it, so a '
+                             f'missing/mismatched mask ({None if mask is None else tuple(mask.shape)} vs '
+                             f'{tuple(logits.shape)}) means the head forward is broken.')
         return mask
 
     def micro_batch_scale(self, inputs, indices) -> float:
@@ -98,7 +94,7 @@ class ScoringLoss(Loss):
 
     def _masked_soft_ce(self, logits: torch.Tensor, option_mask: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
         """Per-question CE: softmax over real options only, scored against the target dist"""
-        masked_logits = logits.float().masked_fill(~option_mask, float("-inf"))
+        masked_logits = logits.float().masked_fill(~option_mask, float('-inf'))
         # Empty option rows contribute zero; avoid an all -inf log_softmax row.
         masked_logits = masked_logits.masked_fill(~option_mask.any(dim=-1, keepdim=True), 0.0)
         log_probs = torch.log_softmax(masked_logits, dim=-1)
@@ -106,9 +102,8 @@ class ScoringLoss(Loss):
         log_probs = log_probs.masked_fill(~option_mask, 0.0)
         return -(target * log_probs).sum(dim=-1)
 
-    def _extra_loss(
-        self, outputs: ModelOutput, target: torch.Tensor, option_mask: torch.Tensor, **kwargs
-    ) -> Optional[torch.Tensor]:
+    def _extra_loss(self, outputs: ModelOutput, target: torch.Tensor, option_mask: torch.Tensor,
+                    **kwargs) -> Optional[torch.Tensor]:
         """Hook for model-specific additive terms; returns a scalar tensor or None."""
         return None
 
@@ -130,14 +125,14 @@ class _RPSCompositeLoss(ScoringLoss):
         return None if term is None else self.rps_weight * term
 
 
-@register_loss("distill_rps")
+@register_loss('distill_rps')
 class DistillRPSLoss(_RPSCompositeLoss):
     """Soft-target distillation CE + normalized RPS on `score` questions"""
 
     rps_normalized = True
 
 
-@register_loss("smooth_brier")
+@register_loss('smooth_brier')
 class SmoothBrierLoss(ScoringLoss):
     """Label-smoothing CE + Brier score"""
 
@@ -159,7 +154,7 @@ class SmoothBrierLoss(ScoringLoss):
     def _extra_loss(self, outputs, target, option_mask, **kwargs):
         if self.brier_weight == 0:
             return None
-        probs = masked_softmax(outputs["logits"], option_mask)
+        probs = masked_softmax(outputs['logits'], option_mask)
         diff2 = (probs - target).pow(2) * option_mask
         n_real = option_mask.sum(dim=-1).clamp(min=1).to(diff2.dtype)
         per_question_brier = diff2.sum(dim=-1) / n_real
@@ -167,7 +162,7 @@ class SmoothBrierLoss(ScoringLoss):
         return self.brier_weight * _labeled_mean(per_question_brier[labeled], labeled)
 
 
-@register_loss("ce_rps")
+@register_loss('ce_rps')
 class CERPSLoss(_RPSCompositeLoss):
     """Plain CE (no label smoothing) + unnormalized RPS on `score` questions only"""
 

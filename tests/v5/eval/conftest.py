@@ -5,12 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import pytest
 import shutil
 import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-import pytest
 
 #: One real checkpoint for the slow tier; model_type/template are never hardcoded -- swift
 #: auto-resolves both from the model id exactly as ``swift eval`` does.
@@ -34,8 +33,7 @@ QA_PAIRS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-def build_configs(*, eval_overrides: Optional[Dict[str, Any]] = None, sampler: str = 'vllm',
-                  model: str = MODEL):
+def build_configs(*, eval_overrides: Optional[Dict[str, Any]] = None, sampler: str = 'vllm', model: str = MODEL):
     """The dev Configs run_eval needs; returns (model, template, eval, infer) configs so a test can
     drive build_engine_args off the same parsed backend the recipe would see."""
     from swift.dev.config import EvalConfig, InferConfig, ModelConfig, TemplateConfig
@@ -87,7 +85,7 @@ class ScriptedSampler:
         return self._pairs[0][1]
 
     def sample(self, trajectories, *, sampling_params=None, **kwargs):
-        from twinkle.data_format import SampleResponse, SampledSequence
+        from twinkle.data_format import SampledSequence, SampleResponse
         self.calls.append(len(trajectories))
         self.seen_kwargs.append(dict(kwargs))
         responses = []
@@ -150,7 +148,9 @@ def read_jsonl(path: str) -> List[Dict[str, Any]]:
     return rows
 
 
-def run_eval_cli(args: Sequence[str], *, timeout: float = EVAL_TIMEOUT,
+def run_eval_cli(args: Sequence[str],
+                 *,
+                 timeout: float = EVAL_TIMEOUT,
                  env: Optional[Dict[str, str]] = None) -> subprocess.CompletedProcess:
     """Run the real ``swift eval`` command (USE_SWIFT_V5=1); prefer this interpreter's console script,
     fall back to ``python -m swift.dev.cli.eval``. Returns the completed process with captured output."""

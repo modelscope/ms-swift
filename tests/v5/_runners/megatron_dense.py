@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Standalone torchrun entry: run ONE backend on a dense.sh-shaped Megatron LoRA config and dump
 its per-step loss AND learning-rate trajectory.
 
@@ -130,10 +129,14 @@ def _run_dev_cli(model, datasets, out_dir, steps):
 
     StepState.record = patched_record
     try:
-        history = dev_megatron_sft_main(
-            [*_dense_argv(model, datasets, out_dir, steps), '--backend', 'megatron',
-             # Launched under torchrun above: the training mode is local, not the ray default.
-             '--mode', 'local'])
+        history = dev_megatron_sft_main([
+            *_dense_argv(model, datasets, out_dir, steps),
+            '--backend',
+            'megatron',
+            # Launched under torchrun above: the training mode is local, not the ray default.
+            '--mode',
+            'local'
+        ])
     finally:
         StepState.record = orig_record
     if trace and int(os.environ.get('RANK', '0')) == 0:

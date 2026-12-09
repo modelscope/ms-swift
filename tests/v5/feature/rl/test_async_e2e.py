@@ -23,9 +23,14 @@ def test_sync_colocate_is_on_policy_zero_skew(tiny_qwen2_5, rl_data, tmp_path, a
         out_dir=str(tmp_path / 'out_async_none'),
         nproc=1,
         max_steps=6,
-        rlhf_over={'num_generations': 2}, reward_over={'orm': [_varied_content_reward]},
+        rlhf_over={'num_generations': 2},
+        reward_over={'orm': [_varied_content_reward]},
         rollout_over={'sampler_mode': 'colocate'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
 
@@ -33,8 +38,7 @@ def test_sync_colocate_is_on_policy_zero_skew(tiny_qwen2_5, rl_data, tmp_path, a
     assert rc.sampler_mode == 'colocate', f'expected the synchronous colocate regime, got {rc.sampler_mode!r}'
     assert rc.async_mode == 'none', f'expected async_mode none (staleness 0), got {rc.async_mode!r}'
 
-    assert_rl_trained(
-        history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
+    assert_rl_trained(history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
 
     for key in ('version_span_mean', 'max_partial_span'):
         series = [r.get(key) for r in history]
@@ -68,7 +72,11 @@ def test_one_step_off_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp
             'sampler_mode': 'disaggregated',
             'async_mode': 'one_step_off',
         },
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     _assert_overlapping_regime(configs, history, async_mode='one_step_off', max_staleness=1)
@@ -106,7 +114,11 @@ def test_fully_async_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp_
             'async_mode': 'fully_async',
             'max_staleness': 2,
         },
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     _assert_overlapping_regime(configs, history, async_mode='fully_async', max_staleness=2)

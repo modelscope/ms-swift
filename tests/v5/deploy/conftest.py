@@ -2,14 +2,14 @@
 """Deploy suite fixtures: the fast tier asserts on assembled configs; the slow tier spawns a real
 server (run_deploy_process) on one accelerator and drives it over HTTP."""
 from __future__ import annotations
+
 import base64
 import io
 import os
+import pytest
 import socket
 from contextlib import contextmanager
 from typing import Any, Dict, Optional
-
-import pytest
 
 #: One real checkpoint for the whole suite: swift registers it as the multimodal ``qwen3_5`` type and
 #: twinkle maps ``Qwen3.5`` -> ``Qwen3_5Template``, so text and image-text both resolve correctly.
@@ -103,10 +103,13 @@ def live_server():
     from swift.dev.recipe.infer.run_deploy import run_deploy_process
 
     @contextmanager
-    def _launch(*, backend: str = 'vllm', engine_args: Optional[Dict[str, Any]] = None,
-                deploy_overrides: Optional[Dict[str, Any]] = None, adapter_mapping: Optional[Dict[str,
-                                                                                                 str]] = None,
-                timeout: float = SERVER_TIMEOUT, port: Optional[int] = None):
+    def _launch(*,
+                backend: str = 'vllm',
+                engine_args: Optional[Dict[str, Any]] = None,
+                deploy_overrides: Optional[Dict[str, Any]] = None,
+                adapter_mapping: Optional[Dict[str, str]] = None,
+                timeout: float = SERVER_TIMEOUT,
+                port: Optional[int] = None):
         port = port or free_port()
         model_config, template_config, deploy_config = build_configs(deploy_overrides=deploy_overrides, port=port)
         cm = run_deploy_process(

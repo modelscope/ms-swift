@@ -8,9 +8,10 @@ import re
 from pathlib import Path
 
 import swift.dev
+# registers the `param_groups` kind (TrainConfig.param_groups_plugins)
+import swift.dev.builder.optimizer_plugins  # noqa: F401
 import swift.dev.callback  # noqa: F401 -- registers the `callback` kind, whose config_field is TrainConfig.callbacks
 import swift.dev.config as configs
-import swift.dev.builder.optimizer_plugins  # noqa: F401 -- registers the `param_groups` kind (TrainConfig.param_groups_plugins)
 import swift.dev.reward  # noqa: F401 -- importing the declaring module is what registers its kind
 from swift.dev.utils.plugin import PluginRegistry
 
@@ -25,12 +26,16 @@ _ALSO_CANDIDATES = set()
 
 #: Consumed, but not through PluginRegistry -- with the consumer named, so the claim is checkable.
 WIRED_ELSEWHERE = {
-    ('PluginConfig', 'external_plugins'): 'PluginRegistry.load_configured imports every source it names',
-    ('CheckpointConfig', 'trust_remote_plugins'): 'cli/parser.py::_restore_checkpoint_args gates the '
+    ('PluginConfig', 'external_plugins'):
+    'PluginRegistry.load_configured imports every source it names',
+    ('CheckpointConfig', 'trust_remote_plugins'):
+    'cli/parser.py::_restore_checkpoint_args gates the '
     'checkpoint-declared external_plugins import on it, instead of restoring them silently',
-    ('TemplateConfig', 'loss_scale'): "builders/template.py passes it to legacy get_template, whose own "
+    ('TemplateConfig', 'loss_scale'):
+    'builders/template.py passes it to legacy get_template, whose own '
     'loss_scale registry resolves the name',
-    ('InferConfig', 'metric'): "run_infer reads infer_config.metric and hands it to compute_metric (a closed "
+    ('InferConfig', 'metric'):
+    'run_infer reads infer_config.metric and hands it to compute_metric (a closed '
     "'acc' / 'rouge' choice, not a registry lookup)",
 }
 
@@ -41,10 +46,7 @@ UNWIRED = {}
 
 def config_classes():
     """dev's atomic Configs, by name."""
-    return {
-        name: obj
-        for name, obj in vars(configs).items() if dataclasses.is_dataclass(obj) and isinstance(obj, type)
-    }
+    return {name: obj for name, obj in vars(configs).items() if dataclasses.is_dataclass(obj) and isinstance(obj, type)}
 
 
 def dev_sources(exclude=('tests', )):
@@ -109,12 +111,11 @@ def test_every_extension_point_is_selectable_and_consumed():
 def test_no_plugin_field_is_silently_ignored():
     """Every plugin-shaped Config field is either wired, or listed as unwired WITH a reason."""
     kind_fields = {kind.config_field for kind in PluginRegistry.KINDS.values()}
-    unclassified = sorted(
-        pair for pair in candidate_fields()
-        if pair[1] not in kind_fields and pair not in WIRED_ELSEWHERE and pair not in UNWIRED)
+    unclassified = sorted(pair for pair in candidate_fields()
+                          if pair[1] not in kind_fields and pair not in WIRED_ELSEWHERE and pair not in UNWIRED)
     assert not unclassified, (f'these Config fields name an implementation but are classified nowhere: '
-                             f'{unclassified}. Wire them to a plugin kind, or add them to UNWIRED with the '
-                             f'reason they do nothing.')
+                              f'{unclassified}. Wire them to a plugin kind, or add them to UNWIRED with the '
+                              f'reason they do nothing.')
     for pair, reason in {**WIRED_ELSEWHERE, **UNWIRED}.items():
         assert reason.strip(), f'{pair} needs a reason, not an empty string.'
 
@@ -140,31 +141,32 @@ def test_the_tables_still_describe_the_code():
 _TWINKLE_SETTERS = re.compile(r'\.(set_loss|set_template|set_processor|set_optimizer|set_lr_scheduler|add_metric)'
                               r'\(\s*[\'"]')
 
-
 #: Call sites handing a NAME to a twinkle_client HTTP handle, whose setters are name-typed by design
 #: (a class cannot cross HTTP); keyed by the call itself so a new misroute anywhere is still caught.
 _CLIENT_NAME_SETTERS = {
     "builder/remote.py:model.add_metric('EmbeddingMetric', is_training=True)":
-        'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle '
-        '(6e0b5cbbf renamed builders/ -> builder/).',
+    'model is the _RemoteModelAdapter over a twinkle_client MultiLoraTransformersModel handle '
+    '(6e0b5cbbf renamed builders/ -> builder/).',
     "webui/components/training.py:model.add_metric('LossMetric', is_training=True, loss_key=loss_key)":
-        'the isinstance(model, RemoteModel) branch: RemoteModel delegates add_metric to the '
-        'twinkle_client handle, whose setter is name-typed (the keyed LossMetric crosses HTTP '
-        'as its name beside the scalar loss_key).',
-    'recipe/utils.py:sampler.set_template("SwiftTemplate", template_spec=spec)':
-        'Under --mode remote, sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
-        'declared (template_cls: str) and posts the name to the server, which rebuilds the dev '
-        "Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name "
-        "to the server-registered 'SwiftTemplate' (builders/server_plugin.py::register sets "
-        'twinkle.template.SwiftTemplate = Template at worker startup).',
-    "webui/components/resources.py:sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))":
-        'the remote-resource page builds twinkle_client.sampler.vLLMSampler (ClientSampler); its '
-        'set_template is name-typed (template_cls: str) and posts the name beside the serialized '
-        'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
-    "builder/teacher.py:sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))":
-        'the remote teacher sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
-        'name-typed by design and posts the server-registered Template name beside the serialized '
-        'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
+    'the isinstance(model, RemoteModel) branch: RemoteModel delegates add_metric to the '
+    'twinkle_client handle, whose setter is name-typed (the keyed LossMetric crosses HTTP '
+    'as its name beside the scalar loss_key).',
+    "recipe/utils.py:sampler.set_template('SwiftTemplate', template_spec=spec)":
+    'Under --mode remote, sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
+    'declared (template_cls: str) and posts the name to the server, which rebuilds the dev '
+    'Template from the serialized TemplateSpec beside it. 6d82dd8ac switched the posted name '
+    "to the server-registered 'SwiftTemplate' (builders/server_plugin.py::register sets "
+    'twinkle.template.SwiftTemplate = Template at worker startup).',
+    "webui/components/resources.py:sampler.set_template('SwiftTemplate', template_spec="
+    'build_template_spec(template_config, model_config))':
+    'the remote-resource page builds twinkle_client.sampler.vLLMSampler (ClientSampler); its '
+    'set_template is name-typed (template_cls: str) and posts the name beside the serialized '
+    'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
+    "builder/teacher.py:sampler.set_template('SwiftTemplate', template_spec="
+    'build_template_spec(template_config, model_config))':
+    'the remote teacher sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
+    'name-typed by design and posts the server-registered Template name beside the serialized '
+    'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
 }
 
 

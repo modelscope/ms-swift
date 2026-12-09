@@ -4,9 +4,8 @@ and the dev Ray/twinkle runtime cannot safely share one interpreter)."""
 import json
 import math
 import os
-import sys
-
 import pytest
+import sys
 
 from tests.v5._runners import Runners
 
@@ -34,21 +33,29 @@ def _run_parity_side(backend, rl_type, data_path, tmp_path, *, steps=_STEPS, lr=
     runner = Runners.path('rl_parity')
     result_path = str(tmp_path / f'{backend}_{rl_type}.json')
     cmd = [
-        sys.executable, runner,
-        '--backend', backend,
-        '--rl_type', rl_type,
-        '--data', data_path,
-        '--out', result_path,
-        '--out_dir', str(tmp_path / f'{backend}_{rl_type}_out'),
-        '--steps', str(steps),
-        '--lr', str(lr),
-        '--tuner', 'lora',
+        sys.executable,
+        runner,
+        '--backend',
+        backend,
+        '--rl_type',
+        rl_type,
+        '--data',
+        data_path,
+        '--out',
+        result_path,
+        '--out_dir',
+        str(tmp_path / f'{backend}_{rl_type}_out'),
+        '--steps',
+        str(steps),
+        '--lr',
+        str(lr),
+        '--tuner',
+        'lora',
     ]
     proc = Runners.launch(cmd, timeout=timeout)
     if not os.path.exists(result_path):
-        raise AssertionError(
-            f'{backend}/{rl_type} parity runner produced no result (exit={proc.returncode}). '
-            f'stdout tail:\n{proc.stdout[-2000:]}\nstderr tail:\n{proc.stderr[-3000:]}')
+        raise AssertionError(f'{backend}/{rl_type} parity runner produced no result (exit={proc.returncode}). '
+                             f'stdout tail:\n{proc.stdout[-2000:]}\nstderr tail:\n{proc.stderr[-3000:]}')
     with open(result_path) as f:
         return json.load(f)
 
@@ -68,10 +75,11 @@ def test_reference_free_loss_parity_vs_legacy(rl_type, rl_data, tmp_path, reques
     """
     if rl_type in _PARITY_GAP:
         # the marker is set at runtime (not via pytest.param) so the ids stay the historical ones
-        request.node.add_marker(pytest.mark.xfail(
-            reason=f'{rl_type} step-1 dev-vs-legacy parity diverges post-RLHF-refactor '
-                   '(dev ~3.3-3.8 vs legacy ~8.9-9.2, rel ~0.6); registered gap',
-            strict=True))
+        request.node.add_marker(
+            pytest.mark.xfail(
+                reason=f'{rl_type} step-1 dev-vs-legacy parity diverges post-RLHF-refactor '
+                '(dev ~3.3-3.8 vs legacy ~8.9-9.2, rel ~0.6); registered gap',
+                strict=True))
     data_path = rl_data.preference(n=8)
     dev = _run_parity_side('dev', rl_type, data_path, tmp_path)['losses']
     legacy = _run_parity_side('legacy', rl_type, data_path, tmp_path)['losses']
@@ -188,8 +196,7 @@ def test_grpo_reward_path_parity_vs_legacy(tmp_path):
     dev = _grpo_window_points(
         _run_parity_side('dev', 'grpo', data_path, tmp_path, steps=_GRPO_STEPS, lr=_GRPO_LR), 'dev')
     legacy = _grpo_window_points(
-        _run_parity_side('legacy', 'grpo', data_path, tmp_path, steps=_GRPO_STEPS, lr=_GRPO_LR),
-        'legacy')
+        _run_parity_side('legacy', 'grpo', data_path, tmp_path, steps=_GRPO_STEPS, lr=_GRPO_LR), 'legacy')
     print(f'\ngrpo reward path: dev={dev} legacy={legacy}')
 
     for backend, points in (('dev', dev), ('legacy', legacy)):
@@ -207,9 +214,8 @@ def test_grpo_reward_path_parity_vs_legacy(tmp_path):
             f'{backend}/grpo peak window reward {peak:.4f} < {_GRPO_CLIMB_MIN} '
             f'(points={points}) -- the reward path never climbs; the learning loop is broken '
             '(advantage sign / reward channel / mask alignment / weight sync)')
-        assert peak - points[0] >= _GRPO_RISE_MIN, (
-            f'{backend}/grpo climb {peak - points[0]:.4f} < {_GRPO_RISE_MIN} '
-            f'(points={points}) -- the peak is baseline drift, not training')
+        assert peak - points[0] >= _GRPO_RISE_MIN, (f'{backend}/grpo climb {peak - points[0]:.4f} < {_GRPO_RISE_MIN} '
+                                                    f'(points={points}) -- the peak is baseline drift, not training')
 
 
 def test_grpo_reward_path_control_zero_lr_stays_flat(tmp_path):
@@ -220,14 +226,12 @@ def test_grpo_reward_path_control_zero_lr_stays_flat(tmp_path):
     """
     from tests.v5._runners import rl_parity
     data_path = rl_parity._write_grpo_data(str(tmp_path / 'grpo_parity_prompts.jsonl'))
-    points = _grpo_window_points(
-        _run_parity_side('dev', 'grpo', data_path, tmp_path, steps=_GRPO_STEPS, lr=0.0), 'dev')
+    points = _grpo_window_points(_run_parity_side('dev', 'grpo', data_path, tmp_path, steps=_GRPO_STEPS, lr=0.0), 'dev')
     print(f'\ngrpo reward path (lr=0 control): {points}')
     peak = max(points)
     assert peak < _GRPO_CLIMB_MIN, (
         f'lr=0 control peaked at {peak:.4f} (points={points}) -- the main cell\'s peak gate does not '
         'discriminate learning from drift; re-derive the bands')
-
 
 
 def test_full_param_parity_excluded_redundant_anchor():

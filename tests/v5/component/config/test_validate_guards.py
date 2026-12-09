@@ -1,65 +1,26 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Guards of ``swift.dev.config.validate``: each case pins one refusal and its message; the
 oracles are the dataclass defaults and the literal rules stated in each guard's docstring.
 """
 import ast
 import inspect
 import os
-
 import pytest
 
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    MegatronConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
-from swift.dev.config.validate import (
-    _check_attn_dtype_support,
-    _check_attn_impl_availability,
-    _check_enable_kernel,
-    _check_grpo_loss_knobs,
-    _check_grpo_loss_type,
-    _check_hf_sequence_parallel,
-    _check_load_quantization,
-    _check_megatron_microbatch_schedule,
-    _check_megatron_optimizer,
-    _check_megatron_runtime_configs,
-    _check_micro_batch_order,
-    _check_mtp_rollout,
-    _check_multi_turn,
-    _check_offload_knobs,
-    _check_online_rl_val_dataset,
-    _check_optimizer_specific_fields,
-    _check_policy_only_knobs,
-    _check_policy_recipe,
-    _check_ppo_controls,
-    _check_real_groups,
-    _check_remote_mode,
-    _check_resource_mode,
-    _check_reward_channel,
-    _check_rollout_sampler,
-    _check_score_centering,
-    _check_segments,
-    _check_sp_hf_feasibility,
-    _check_spec_backend,
-    _check_streaming_publication,
-    _check_train_mixing,
-    _check_trainable_tokens_head,
-    _check_wd_qk_layernorm,
-    _check_weight_sync_backend,
-    _check_weight_sync_deepspeed,
-)
 import swift.dev.config.validate as validate_module
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, MegatronConfig, ModelConfig,
+                              QuantizeConfig, RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig,
+                              TunerConfig)
+
+from swift.dev.config.validate import (  # isort: skip
+    _check_attn_dtype_support, _check_attn_impl_availability, _check_enable_kernel, _check_grpo_loss_knobs,
+    _check_grpo_loss_type, _check_hf_sequence_parallel, _check_load_quantization, _check_megatron_microbatch_schedule,
+    _check_megatron_optimizer, _check_megatron_runtime_configs, _check_micro_batch_order, _check_mtp_rollout,
+    _check_multi_turn, _check_offload_knobs, _check_online_rl_val_dataset, _check_optimizer_specific_fields,
+    _check_policy_only_knobs, _check_policy_recipe, _check_ppo_controls, _check_real_groups, _check_remote_mode,
+    _check_resource_mode, _check_reward_channel, _check_rollout_sampler, _check_score_centering, _check_segments,
+    _check_sp_hf_feasibility, _check_spec_backend, _check_streaming_publication, _check_train_mixing,
+    _check_trainable_tokens_head, _check_wd_qk_layernorm, _check_weight_sync_backend, _check_weight_sync_deepspeed)
 
 VALIDATE_PY = os.path.join(os.path.dirname(inspect.getfile(validate_module)), 'validate.py')
 
@@ -88,7 +49,6 @@ def _force(obj, name, value):
 #: must name as unknown (the dataclass annotation alone does not enforce it at runtime).
 _LEGAL_QUANT_METHODS = frozenset({'awq', 'gptq', 'gptq_v2', 'bnb', 'hqq', 'eetq', 'quanto', 'fp8'})
 
-
 # --- real / remote / micro-batch order ------------------------------------------------------
 
 
@@ -101,14 +61,16 @@ def test_real_groups_refuses_every_group_breaking_shape():
     with pytest.raises(ValueError, match='num_generations >= 2'):
         _check_real_groups(RLConfig(rl_type='real', num_generations=1), TrainConfig(), None)
     with pytest.raises(ValueError, match='complete generation groups'):
-        _check_real_groups(RLConfig(rl_type='real', num_generations=3), TrainConfig(per_device_train_batch_size=2),
-                           None)
+        _check_real_groups(
+            RLConfig(rl_type='real', num_generations=3), TrainConfig(per_device_train_batch_size=2), None)
     with pytest.raises(ValueError, match='fixed micro-batches'):
-        _check_real_groups(RLConfig(rl_type='real', num_generations=4),
-                           TrainConfig(dynamic_batching=True, per_device_train_batch_size=4), None)
+        _check_real_groups(
+            RLConfig(rl_type='real', num_generations=4),
+            TrainConfig(dynamic_batching=True, per_device_train_batch_size=4), None)
     with pytest.raises(ValueError, match='collected segment rows'):
-        _check_real_groups(RLConfig(rl_type='real', num_generations=4), TrainConfig(per_device_train_batch_size=4),
-                           RolloutConfig(segment_policy='collect'))
+        _check_real_groups(
+            RLConfig(rl_type='real', num_generations=4), TrainConfig(per_device_train_batch_size=4),
+            RolloutConfig(segment_policy='collect'))
 
 
 _REMOTE_BASE = dict(mode='remote', server_base_url='http://h:8000')
@@ -199,8 +161,8 @@ def test_policy_recipe_delegates_to_the_sub_guards():
     with pytest.raises(ValueError, match='needs at least one reward channel'):
         _check_policy_recipe(_grpo(), TrainConfig(), RewardConfig(), None, DistributedConfig())
     with pytest.raises(ValueError, match='num_ppo_epochs must be positive'):
-        _check_policy_recipe(_grpo(num_ppo_epochs=0), TrainConfig(), RewardConfig(orm=['accuracy']), None,
-                            DistributedConfig())
+        _check_policy_recipe(
+            _grpo(num_ppo_epochs=0), TrainConfig(), RewardConfig(orm=['accuracy']), None, DistributedConfig())
 
 
 @pytest.mark.parametrize(
@@ -242,8 +204,8 @@ def test_weight_sync_backend_refuses_shapes_it_cannot_serve(rollout, rl, needle)
 
 def test_weight_sync_backend_passes_the_disjoint_online_shape():
     """An online recipe with a disaggregated sampler on manual resources is the legal shape."""
-    _check_weight_sync_backend(RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='disaggregated'),
-                               RLConfig(rl_type='grpo'))
+    _check_weight_sync_backend(
+        RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
 
 
 @pytest.mark.parametrize(
@@ -259,8 +221,8 @@ def test_weight_sync_backend_passes_the_disjoint_online_shape():
         (dict(resource_mode='estimate', resource_min_hold_steps=0), None, 'resource_min_hold_steps must be >= 1'),
         (dict(resource_mode='estimate', resource_overrides='[]'), None, 'resource_overrides must be a JSON object'),
         (dict(resource_mode='adaptive'), None, 'borrows the trainer GPUs'),
-        (dict(resource_mode='adaptive', offload_model=True, sampler_mode='colocate'), None,
-         'keeps dedicated sampler actors'),
+        (dict(resource_mode='adaptive', offload_model=True,
+              sampler_mode='colocate'), None, 'keeps dedicated sampler actors'),
     ],
 )
 def test_resource_mode_refuses_inconsistent_plans(rollout, rl, needle):
@@ -291,7 +253,8 @@ def test_resource_mode_manual_refuses_dead_knobs_and_adaptive_requires_lmbda_one
     'rollout,mode,needle',
     [
         (dict(parameter_sync_step=0), 'fully_async', 'parameter_sync_step must be >= 1'),
-        (dict(sampler_mode='colocate', parameter_sync_step=2), 'one_step_off', 'colocate needs --parameter_sync_step 1'),
+        (dict(sampler_mode='colocate',
+              parameter_sync_step=2), 'one_step_off', 'colocate needs --parameter_sync_step 1'),
         (_explicit(RolloutConfig(), 'max_staleness'), 'one_step_off', None),
         (_explicit(RolloutConfig(max_staleness=2)), 'one_step_off', None),
         (dict(max_staleness=0), 'fully_async', 'max_staleness must be >= 1 under --async_mode fully_async'),
@@ -416,15 +379,16 @@ def test_segments_refuses_collect_combinations(cfg, rollout, reward, needle):
     'cfg,train,rollout,needle',
     [
         (_grpo(score_centering=True), TrainConfig(), None, 'requires loss_type=gpg'),
-        (_grpo(loss_type=['gpg'], score_centering=True, rollout_importance_sampling_mode='token_mask'),
-         TrainConfig(), None, 'does not compose'),
-        (_grpo(loss_type=['gpg'], score_centering=True, score_centering_top_k=0), TrainConfig(), None, 'in \\[1, 20\\]'),
-        (_grpo(loss_type=['gpg'], score_centering=True, score_centering_top_k=21), TrainConfig(), None, 'in \\[1, 20\\]'),
-        (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(use_liger_kernel=True), None,
-         'disable use_liger_kernel'),
+        (_grpo(loss_type=['gpg'], score_centering=True,
+               rollout_importance_sampling_mode='token_mask'), TrainConfig(), None, 'does not compose'),
+        (_grpo(loss_type=['gpg'], score_centering=True,
+               score_centering_top_k=0), TrainConfig(), None, 'in \\[1, 20\\]'),
+        (_grpo(loss_type=['gpg'], score_centering=True,
+               score_centering_top_k=21), TrainConfig(), None, 'in \\[1, 20\\]'),
+        (_grpo(loss_type=['gpg'],
+               score_centering=True), TrainConfig(use_liger_kernel=True), None, 'disable use_liger_kernel'),
         (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(), RolloutConfig(), None),
-        (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(),
-         RolloutConfig(rollout_sampler='sglang'), None),
+        (_grpo(loss_type=['gpg'], score_centering=True), TrainConfig(), RolloutConfig(rollout_sampler='sglang'), None),
     ],
 )
 def test_score_centering_refuses_what_breaks_the_top_k_term(cfg, train, rollout, needle):
@@ -459,8 +423,8 @@ def test_trainable_tokens_head_has_no_save_lane(tuner, model, needle):
 def test_score_centering_passes_on_the_supported_shape():
     """GPG + vLLM + full logits is the supported shape (Twinkle exposes
     GRPOLoss(score_centering=...))."""
-    _check_score_centering(_grpo(loss_type=['gpg'], score_centering=True, score_centering_top_k=20),
-                           TrainConfig(), RolloutConfig())
+    _check_score_centering(
+        _grpo(loss_type=['gpg'], score_centering=True, score_centering_top_k=20), TrainConfig(), RolloutConfig())
 
 
 def test_score_centering_build_probe(monkeypatch):
@@ -469,6 +433,7 @@ def test_score_centering_build_probe(monkeypatch):
     import swift.dev.config.validate as validate
 
     class _OldLoss:
+
         def __init__(self, beta=None):
             pass
 
@@ -556,10 +521,9 @@ def test_weight_sync_deepspeed_refuses_the_cpu_offload_tier(deepspeed, rl, needl
     [
         (dict(enable_kernel=True), dict(), True, 'not supported on the Megatron backend'),
         (dict(enable_kernel=True), dict(mode='ray'), False, "cannot run under mode='ray'"),
-        (dict(enable_kernel=True, task_type='embedding'), dict(mode='local'), False,
-         'not supported on this build branch'),
-        (dict(enable_kernel=True), dict(mode='local', backend='unsloth'), False,
-         'not supported on this build branch'),
+        (dict(enable_kernel=True,
+              task_type='embedding'), dict(mode='local'), False, 'not supported on this build branch'),
+        (dict(enable_kernel=True), dict(mode='local', backend='unsloth'), False, 'not supported on this build branch'),
         (dict(enable_kernel=True), dict(mode='local'), False, None),
         (dict(), dict(mode='ray'), False, None),
     ],
@@ -589,15 +553,14 @@ def test_enable_kernel_refuses_shapes_where_the_surgery_never_runs(model, distri
         (dict(quant_method='gptq'), TunerConfig(), dict(), False, True,
          'calibrates and exports weights; it is not a training load-time method'),
         (dict(quant_method='gptq'), None, dict(), False, False, None),
-        (dict(quant_method='bnb', quant_bits=4), TunerConfig(), dict(fsdp='fsdp2'), False, True,
-         'requires --bnb_4bit_quant_storage'),
-        (dict(quant_method='bnb', quant_bits=4, bnb_4bit_quant_storage='bfloat16'), TunerConfig(),
-         dict(fsdp='fsdp2'), False, True, None),
+        (dict(quant_method='bnb',
+              quant_bits=4), TunerConfig(), dict(fsdp='fsdp2'), False, True, 'requires --bnb_4bit_quant_storage'),
+        (dict(quant_method='bnb', quant_bits=4,
+              bnb_4bit_quant_storage='bfloat16'), TunerConfig(), dict(fsdp='fsdp2'), False, True, None),
     ],
 )
-def test_load_quantization_refuses_untrainable_or_unshardable_shapes(
-    quant, tuner, distributed, megatron, training, needle
-):
+def test_load_quantization_refuses_untrainable_or_unshardable_shapes(quant, tuner, distributed, megatron, training,
+                                                                     needle):
     """Refuses an unknown method, a Megatron run, full-parameter training on frozen quantized
     weights, an unsupported bit width, a non-BNB method on Unsloth, a calibration method used
     for training, or unshardable FSDP QLoRA storage."""
@@ -686,15 +649,14 @@ def test_megatron_runtime_configs_refuse_megatron_only_options_on_the_hf_side():
     [
         (dict(microbatch_group_size_per_vp_stage=2), dict(), False, 'only implemented by the megatron backend'),
         (dict(microbatch_group_size_per_vp_stage=2), dict(), True, 'requires virtual_pipeline_model_parallel_size'),
-        (dict(microbatch_group_size_per_vp_stage=0), dict(virtual_pipeline_model_parallel_size=2), True,
-         'must be > 0'),
+        (dict(microbatch_group_size_per_vp_stage=0), dict(virtual_pipeline_model_parallel_size=2), True, 'must be > 0'),
         (dict(microbatch_group_size_per_vp_stage=2, gradient_accumulation_steps=1),
          dict(virtual_pipeline_model_parallel_size=2), True, 'must be in \\[pipeline_model_parallel_size'),
         (dict(microbatch_group_size_per_vp_stage=2, gradient_accumulation_steps=3),
-         dict(virtual_pipeline_model_parallel_size=2, pipeline_model_parallel_size=2), True,
-         'which must be 0 or at least'),
-        (dict(microbatch_group_size_per_vp_stage=2, gradient_accumulation_steps=4),
-         dict(virtual_pipeline_model_parallel_size=2), True, None),
+         dict(virtual_pipeline_model_parallel_size=2,
+              pipeline_model_parallel_size=2), True, 'which must be 0 or at least'),
+        (dict(microbatch_group_size_per_vp_stage=2,
+              gradient_accumulation_steps=4), dict(virtual_pipeline_model_parallel_size=2), True, None),
     ],
 )
 def test_megatron_microbatch_schedule_refuses_inconsistent_plans(train, distributed, megatron, needle):
@@ -711,19 +673,19 @@ def test_megatron_microbatch_schedule_refuses_inconsistent_plans(train, distribu
 @pytest.mark.parametrize(
     'train,needle',
     [
-        (dict(weight_decay_incr_style='linear', start_weight_decay=1.0, end_weight_decay=0.1),
-         '0 <= start_weight_decay <= end_weight_decay'),
+        (dict(weight_decay_incr_style='linear', start_weight_decay=1.0,
+              end_weight_decay=0.1), '0 <= start_weight_decay <= end_weight_decay'),
         (dict(weight_decay_incr_style='linear', start_weight_decay=0.1, end_weight_decay=1.0), None),
         (dict(weight_decay_incr_style='constant', start_weight_decay=1.0), 'only apply to a NON-constant'),
         (dict(learning_rate=0), 'learning_rate must be > 0'),
         (dict(min_lr=2e-5), 'min_lr must satisfy 0 <= min_lr <= learning_rate'),
         (dict(lr_warmup_init=2e-5), 'lr_warmup_init must satisfy 0 <= lr_warmup_init <= learning_rate'),
-        (dict(lr_scheduler='cosine_with_min_lr', min_lr=0.0), "needs TrainConfig.min_lr > 0"),
+        (dict(lr_scheduler='cosine_with_min_lr', min_lr=0.0), 'needs TrainConfig.min_lr > 0'),
         (dict(lr_decay_iters=0), 'lr_decay_iters must be > 0 when set'),
         (dict(warmup_steps=10, lr_decay_iters=5), 'must be shorter than lr decay'),
         (dict(lr_decay_style='WSD', lr_wsd_decay_iters=0), 'requires lr_wsd_decay_iters > 0'),
-        (dict(lr_decay_style='WSD', lr_decay_iters=10, lr_wsd_decay_iters=20),
-         'cannot exceed the effective lr decay horizon'),
+        (dict(lr_decay_style='WSD', lr_decay_iters=10,
+              lr_wsd_decay_iters=20), 'cannot exceed the effective lr decay horizon'),
         (dict(lr_wsd_decay_iters=5), 'only apply when lr_decay_style="WSD"'),
         (dict(), None),
     ],
@@ -761,10 +723,8 @@ def test_optimizer_specific_fields_refuse_dead_knobs(train, needle):
     'template,dataset,distributed,megatron,needle',
     [
         (dict(sequence_parallel_size=2), dict(), dict(), True, 'only applies to the transformers backend'),
-        (dict(sequence_parallel_size=2, padding_side='left'), dict(), dict(), False,
-         'requires padding_side="right"'),
-        (dict(sequence_parallel_size=2, padding_free=True), dict(), dict(), False,
-         'requires a flash attention kernel'),
+        (dict(sequence_parallel_size=2, padding_side='left'), dict(), dict(), False, 'requires padding_side="right"'),
+        (dict(sequence_parallel_size=2, padding_free=True), dict(), dict(), False, 'requires a flash attention kernel'),
         (dict(sequence_parallel_size=2), dict(packing=True), dict(), False, 'requires a flash attention kernel'),
         # FSDP and Ulysses are independent mesh dimensions: the combination is accepted.
         (dict(sequence_parallel_size=2), dict(), dict(fsdp='fsdp2'), False, None),
@@ -787,8 +747,8 @@ def test_hf_sequence_parallel_refuses_non_torchrun_and_untiled_worlds(monkeypatc
     """SP is refused in a single process or on a world the SP groups cannot tile; the world size
     is set through WORLD_SIZE, the variable Platform.get_world_size reads."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
-    for world, needle in ((1, 'requires torchrun \\(WORLD_SIZE>=2\\)'),
-                          (3, 'is not divisible by sequence_parallel_size')):
+    for world, needle in ((1, 'requires torchrun \\(WORLD_SIZE>=2\\)'), (3,
+                                                                         'is not divisible by sequence_parallel_size')):
         if world != 1:
             monkeypatch.setenv('WORLD_SIZE', str(world))
         with pytest.raises(ValueError, match=needle):
@@ -815,7 +775,7 @@ def test_spec_backend_refuses_an_engine_older_than_the_verified_one(monkeypatch)
     speculative rollout; the installed version is patched so the result is host-independent."""
     import importlib.metadata
 
-    spec = {"method": "mtp", "num_labels": 2}
+    spec = {'method': 'mtp', 'num_labels': 2}
     monkeypatch.setattr(importlib.metadata, 'version', lambda _name: '0.0.1')
     with pytest.raises(ValueError, match='Speculative decoding needs vLLM >='):
         _check_spec_backend(RolloutConfig(vllm_speculative_config=spec))
@@ -830,7 +790,7 @@ def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
 
     # The engine version has its own guard; keep it out of the way here.
     monkeypatch.setattr(importlib.metadata, 'version', lambda _name: '9999.0')
-    spec = {"method": "mtp", "num_labels": 2}
+    spec = {'method': 'mtp', 'num_labels': 2}
     head = ModelConfig(model='m', mtp_num_layers=1)
 
     _check_mtp_rollout(head, RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec))
@@ -839,17 +799,18 @@ def test_mtp_rollout_refuses_a_draft_the_run_cannot_keep_in_sync(monkeypatch):
     with pytest.raises(ValueError, match="weight_sync_backend='delta_sharded' are mutually exclusive"):
         _check_mtp_rollout(
             head,
-            RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec,
-                          weight_sync_backend='delta_sharded'))
+            RolloutConfig(rollout_sampler='vllm', vllm_speculative_config=spec, weight_sync_backend='delta_sharded'))
     with pytest.raises(ValueError, match='ModelConfig.mtp_num_layers is unset'):
         _check_mtp_rollout(ModelConfig(model='m'), RolloutConfig(vllm_speculative_config=spec))
     # Level 2 discards the weights; vLLM would re-initialise the draft head from its own checkpoint.
     with pytest.raises(ValueError, match='sleep_level <= 1'):
-        _check_mtp_rollout(head, RolloutConfig(sampler_mode='colocate', sleep_level=2,
-                                               vllm_speculative_config=spec))
+        _check_mtp_rollout(head, RolloutConfig(sampler_mode='colocate', sleep_level=2, vllm_speculative_config=spec))
     # A drafter that brings its own checkpoint does not need the trainer-side head.
-    _check_mtp_rollout(ModelConfig(model='m'),
-                       RolloutConfig(vllm_speculative_config={"method": "eagle", "model": "draft"}))
+    _check_mtp_rollout(
+        ModelConfig(model='m'), RolloutConfig(vllm_speculative_config={
+            'method': 'eagle',
+            'model': 'draft'
+        }))
 
 
 # --- weight decay on q/k layernorms ---------------------------------------------------------

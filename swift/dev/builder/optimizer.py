@@ -5,8 +5,8 @@ import math
 from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config.adapter_config import has_adapter
-from swift.dev.utils.naming import parse_optim_args, resolve_galore_target, resolve_optim_target, resolve_scheduler
 from swift.dev.utils import get_logger
+from swift.dev.utils.naming import parse_optim_args, resolve_galore_target, resolve_optim_target, resolve_scheduler
 
 if TYPE_CHECKING:
     from swift.dev.config import DistributedConfig, PluginConfig, TrainConfig, TunerConfig
@@ -260,15 +260,28 @@ def configure_optimizer(model: TrainableModel,
     # merge optim_args into the config instead (Galore maps by constructor key, not field name).
     parsed_optim_args = parse_optim_args(cfg.optim_args)
     if muon_config is not None:
-        muon_config.update({key: value for key, value in parsed_optim_args.items()
-                             if key in ('momentum', 'nesterov', 'newton_schulz_steps', 'qk_clip_tau', 'qk_clip_enabled',
-                                        'rms_scale_factor', 'adamw_betas', 'adamw_eps')})
+        muon_config.update({
+            key: value
+            for key, value in parsed_optim_args.items()
+            if key in ('momentum', 'nesterov', 'newton_schulz_steps', 'qk_clip_tau', 'qk_clip_enabled',
+                       'rms_scale_factor', 'adamw_betas', 'adamw_eps')
+        })
     if galore_config is not None:
-        galore_config.update({field: parsed_optim_args[key] for key, field in {
-            'rank': 'rank', 'update_proj_gap': 'update_proj_gap', 'scale': 'galore_scale',
-            'proj_type': 'proj_type', 'quant': 'proj_quant', 'quant_n_bit': 'proj_bits',
-            'quant_group_size': 'proj_group_size', 'cos_threshold': 'cos_threshold',
-            'gamma_proj': 'gamma_proj', 'queue_size': 'queue_size'}.items() if key in parsed_optim_args})
+        galore_config.update({
+            field: parsed_optim_args[key]
+            for key, field in {
+                'rank': 'rank',
+                'update_proj_gap': 'update_proj_gap',
+                'scale': 'galore_scale',
+                'proj_type': 'proj_type',
+                'quant': 'proj_quant',
+                'quant_n_bit': 'proj_bits',
+                'quant_group_size': 'proj_group_size',
+                'cos_threshold': 'cos_threshold',
+                'gamma_proj': 'gamma_proj',
+                'queue_size': 'queue_size'
+            }.items() if key in parsed_optim_args
+        })
     # optim_args last: the user's explicit escape hatch wins (matches HF's optimizer_kwargs merge).
     opt_kwargs.update(parsed_optim_args)
     if galore_config is not None:

@@ -2,6 +2,7 @@
 import torch
 from types import MethodType
 
+
 def _nemotron_omni_forward(self,
                            input_ids=None,
                            pixel_values=None,
@@ -98,7 +99,6 @@ def _nemotron_omni_forward(self,
     return self._nemotron_omni_original_forward(input_ids=input_ids, inputs_embeds=inputs_embeds, **kwargs)
 
 
-
 def _nemotron_omni_expand_inputs_for_generation(self,
                                                 expand_size=1,
                                                 is_encoder_decoder=False,
@@ -112,7 +112,6 @@ def _nemotron_omni_expand_inputs_for_generation(self,
         expand_size=expand_size, is_encoder_decoder=is_encoder_decoder, input_ids=input_ids, **model_kwargs)
 
 
-
 def patch_nemotron_omni_media(model):
     """Patch this loaded Omni instance only; do not modify the checkpoint or other model classes."""
     if not hasattr(model, '_nemotron_omni_original_forward'):
@@ -122,4 +121,3 @@ def patch_nemotron_omni_media(model):
         model._nemotron_omni_original_expand_inputs_for_generation = model._expand_inputs_for_generation
         model._expand_inputs_for_generation = MethodType(_nemotron_omni_expand_inputs_for_generation, model)
     return model
-

@@ -1,12 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Reranker classify client: posts pairs to the sampler's /twinkle/encode (classify has no OpenAI route)."""
 from __future__ import annotations
+
+import httpx
 import os
 import time
 import uuid
 
-import httpx
 from twinkle.protocol.headers import build_request_headers
 
 # The gateway root INCLUDING its --route_prefix; the sampler hangs off it at /sampler/{MODEL}.
@@ -29,8 +29,15 @@ def encode_classify(pairs: list[tuple[str, str]]) -> list[float]:
     url = f'{BASE_URL}/sampler/{MODEL}/twinkle/encode'
     headers = build_request_headers(uuid.uuid4().hex, f'Bearer {API_KEY}')
     body = {
-        'inputs': [{'messages': [{'role': 'user', 'content': f'{q}{PAIR_SEPARATOR}{p}'}]} for q, p in pairs],
-        'pooling_params': {'task': 'classify'},
+        'inputs': [{
+            'messages': [{
+                'role': 'user',
+                'content': f'{q}{PAIR_SEPARATOR}{p}'
+            }]
+        } for q, p in pairs],
+        'pooling_params': {
+            'task': 'classify'
+        },
         'adapter_name': MODEL,
     }
     # The gateway's /models answers within seconds, but the sampler replica only registers its HTTP route

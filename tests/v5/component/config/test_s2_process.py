@@ -7,52 +7,19 @@ from __future__ import annotations
 
 import dataclasses
 import os
-
 import pytest
 
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-    process_configs,
-)
-from swift.dev.config.process import (
-    _derive_async_mode,
-    _derive_best_model_metric,
-    _derive_bnb_compute_dtype,
-    _derive_eval_schedule,
-    _derive_gradient_accumulation_steps,
-    _derive_grpo_reward_defaults,
-    _derive_grad_accum_dtype,
-    _derive_lr_decay_style,
-    _derive_packing,
-    _derive_per_token_loss,
-    _derive_rl_beta,
-    _derive_rl_loss_scale,
-    _derive_rl_ref_model,
-    _derive_rl_task_type,
-    _derive_sampler_parallel_spec,
-    _derive_ray_world_size,
-    _derive_rl_teacher,
-    _derive_split_dataset_ratio,
-    _derive_streaming_dataloader_workers,
-    _derive_virtual_pipeline,
-    _derive_vit_gradient_checkpointing,
-    _export_model_kwargs,
-    _login_hub,
-    _normalize_recompute_granularity,
-    _prepare_output_dir,
-    _resolve_adapters,
-    _resolve_model,
-    split_served_name,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, QuantizeConfig, RLConfig,
+                              RolloutConfig, TemplateConfig, TrainConfig, TunerConfig, process_configs)
+
+from swift.dev.config.process import (  # isort: skip
+    _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
+    _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
+    _derive_packing, _derive_per_token_loss, _derive_ray_world_size, _derive_rl_beta, _derive_rl_loss_scale,
+    _derive_rl_ref_model, _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec,
+    _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
+    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
+    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -64,22 +31,24 @@ def _explicit(config, *names):
 # --- batch size / steps ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize('world, tp, pp, cp, micro, gbs, expected', [
-    (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: nproc default 1
-    (None, 1, 1, 1, 4, 8, 2),
-    ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over nproc
-    ('4', 2, 1, 1, 2, 16, 4),  # tp=2 halves the data-parallel size
-    ('4', 1, 2, 1, 2, 16, 4),  # pp=2 likewise
-    ('2', 1, 1, 2, 2, 8, 4),  # cp=2 likewise (cp is model-parallel too)
-])
+@pytest.mark.parametrize(
+    'world, tp, pp, cp, micro, gbs, expected',
+    [
+        (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: nproc default 1
+        (None, 1, 1, 1, 4, 8, 2),
+        ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over nproc
+        ('4', 2, 1, 1, 2, 16, 4),  # tp=2 halves the data-parallel size
+        ('4', 1, 2, 1, 2, 16, 4),  # pp=2 likewise
+        ('2', 1, 1, 2, 2, 8, 4),  # cp=2 likewise (cp is model-parallel too)
+    ])
 def test_ga_derivation_from_global_batch_size(monkeypatch, world, tp, pp, cp, micro, gbs, expected):
     """GA = global_batch_size / (micro_batch * data_parallel); WORLD_SIZE takes precedence."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
     if world is not None:
         monkeypatch.setenv('WORLD_SIZE', world)
     train = TrainConfig(global_batch_size=gbs, per_device_train_batch_size=micro)
-    distributed = DistributedConfig(backend='megatron', tensor_model_parallel_size=tp,
-                                    pipeline_model_parallel_size=pp, context_parallel_size=cp)
+    distributed = DistributedConfig(
+        backend='megatron', tensor_model_parallel_size=tp, pipeline_model_parallel_size=pp, context_parallel_size=cp)
     _derive_gradient_accumulation_steps(train, distributed, True)
     assert train.gradient_accumulation_steps == expected
 
@@ -102,13 +71,15 @@ def test_ga_derivation_refusals(monkeypatch):
     with pytest.raises(ValueError, match='divisible by'):
         _derive_gradient_accumulation_steps(train, DistributedConfig(backend='megatron'), True)
 
-    conflicting = _explicit(TrainConfig(global_batch_size=8, per_device_train_batch_size=2,
-                                        gradient_accumulation_steps=3), 'gradient_accumulation_steps')
+    conflicting = _explicit(
+        TrainConfig(global_batch_size=8, per_device_train_batch_size=2, gradient_accumulation_steps=3),
+        'gradient_accumulation_steps')
     with pytest.raises(ValueError, match='conflicts with'):
         _derive_gradient_accumulation_steps(conflicting, DistributedConfig(backend='megatron'), True)
 
-    agreeing = _explicit(TrainConfig(global_batch_size=8, per_device_train_batch_size=2,
-                                     gradient_accumulation_steps=4), 'gradient_accumulation_steps')
+    agreeing = _explicit(
+        TrainConfig(global_batch_size=8, per_device_train_batch_size=2, gradient_accumulation_steps=4),
+        'gradient_accumulation_steps')
     _derive_gradient_accumulation_steps(agreeing, DistributedConfig(backend='megatron'), True)
     assert agreeing.gradient_accumulation_steps == 4
 
@@ -169,12 +140,14 @@ def test_streaming_dataloader_workers_derivation():
 # --- megatron scheduler / pipeline -----------------------------------------------------
 
 
-@pytest.mark.parametrize('scheduler, expected', [
-    ('cosine', 'cosine'),
-    ('linear', 'linear'),
-    ('constant', 'constant'),
-    ('inverse_sqrt', 'inverse-square-root'),  # the mcore spelling of the same curve
-])
+@pytest.mark.parametrize(
+    'scheduler, expected',
+    [
+        ('cosine', 'cosine'),
+        ('linear', 'linear'),
+        ('constant', 'constant'),
+        ('inverse_sqrt', 'inverse-square-root'),  # the mcore spelling of the same curve
+    ])
 def test_lr_decay_style_mapping(scheduler, expected):
     """An unset lr_decay_style is derived from lr_scheduler through the mcore style map."""
     train = TrainConfig(lr_scheduler=scheduler)
@@ -190,8 +163,7 @@ def test_lr_decay_style_explicit_and_conflict(train_scheduler):
     _derive_lr_decay_style(train, True)
     assert train.lr_decay_style == 'linear'
 
-    train = _explicit(TrainConfig(lr_scheduler='cosine', lr_decay_style='linear'), 'lr_scheduler',
-                      'lr_decay_style')
+    train = _explicit(TrainConfig(lr_scheduler='cosine', lr_decay_style='linear'), 'lr_scheduler', 'lr_decay_style')
     with pytest.raises(ValueError, match='conflicts with'):
         _derive_lr_decay_style(train, True)
 
@@ -210,9 +182,11 @@ def test_virtual_pipeline_derivation(monkeypatch):
     two overlaps off and defaults batch_p2p_comm to its complement; a layout not divisible by pp
     is refused."""
     monkeypatch.setattr('swift.dev.config.process._layout_num_stages', lambda layout: {
-        'dummy-circle-4': 4, 'dummy-circle-8': 8}.get(layout))
-    distributed = DistributedConfig(backend='megatron', pipeline_model_parallel_size=2,
-                                    pipeline_model_parallel_layout='dummy-circle-4')
+        'dummy-circle-4': 4,
+        'dummy-circle-8': 8
+    }.get(layout))
+    distributed = DistributedConfig(
+        backend='megatron', pipeline_model_parallel_size=2, pipeline_model_parallel_layout='dummy-circle-4')
     _derive_virtual_pipeline(distributed, True)
     assert distributed.virtual_pipeline_model_parallel_size == 2
     assert distributed.batch_p2p_comm is (not distributed.overlap_p2p_comm)
@@ -225,8 +199,8 @@ def test_virtual_pipeline_derivation(monkeypatch):
     assert distributed.batch_p2p_comm is True
 
     # a layout whose stage count is not divisible by pp is refused
-    distributed = DistributedConfig(backend='megatron', pipeline_model_parallel_size=3,
-                                    pipeline_model_parallel_layout='dummy-circle-8')
+    distributed = DistributedConfig(
+        backend='megatron', pipeline_model_parallel_size=3, pipeline_model_parallel_layout='dummy-circle-8')
     with pytest.raises(ValueError, match='divisible by'):
         _derive_virtual_pipeline(distributed, True)
 
@@ -331,6 +305,7 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
     """The colocate sleep level and the legacy async folding must run inside process_configs,
     which both entry points share -- not only in process_and_validate_configs, or a colocate
     run built in Python keeps its engine resident until the trainer OOMs."""
+
     def run(rollout):
         process_configs(
             ModelConfig(model='m'),
@@ -370,10 +345,15 @@ def test_rm_task_type_derivation():
     assert model.task_type is None
 
 
-@pytest.mark.parametrize('rl_type, expected', [
-    ('grpo', 0.04), ('gkd', 0.5), ('simpo', 2.0), ('rft', 0.0),
-    ('dpo', 0.1),  # not in the table -> the generic 0.1
-])
+@pytest.mark.parametrize(
+    'rl_type, expected',
+    [
+        ('grpo', 0.04),
+        ('gkd', 0.5),
+        ('simpo', 2.0),
+        ('rft', 0.0),
+        ('dpo', 0.1),  # not in the table -> the generic 0.1
+    ])
 def test_rlhf_beta_defaults(rl_type, expected):
     """Each algorithm's default beta (the collected legacy table); explicit wins, and
     --beta 0 is preserved rather than overwritten."""
@@ -429,10 +409,10 @@ def test_mode_defaults_to_ray_on_both_entries():
     from swift.dev.cli.parser import parse_configs
 
     (configs, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
-    (parsed,) = configs
+    (parsed, ) = configs
     assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
     (configs, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
-    (parsed,) = configs
+    (parsed, ) = configs
     assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
 
 
@@ -490,13 +470,15 @@ def test_grpo_reward_defaults():
     assert rl.kl_in_reward is None and rl.scale_rewards is None
 
 
-@pytest.mark.parametrize('rl_type, predict_with_generate, metric', [
-    ('grpo', False, 'reward'),
-    ('ppo', False, None),  # ppo stays unset: loss is not monotone in quality
-    (None, True, 'rouge-l'),
-    (None, False, 'eval_loss'),
-    ('dpo', False, 'eval_loss'),
-])
+@pytest.mark.parametrize(
+    'rl_type, predict_with_generate, metric',
+    [
+        ('grpo', False, 'reward'),
+        ('ppo', False, None),  # ppo stays unset: loss is not monotone in quality
+        (None, True, 'rouge-l'),
+        (None, False, 'eval_loss'),
+        ('dpo', False, 'eval_loss'),
+    ])
 def test_best_model_metric_derivation(rl_type, predict_with_generate, metric):
     """grpo selects reward, generation eval selects rouge-l, plain training selects
     eval_loss (the supervised eval dict publishes prefixed keys), ppo leaves it unset;
@@ -578,6 +560,7 @@ def test_resolve_model_snapshots_and_keeps_id(monkeypatch):
 def test_resolve_adapters_keeps_served_names(monkeypatch):
     """each adapter path is resolved to its local snapshot with the served name re-attached,
     so deploy's routing label survives the resolution."""
+
     def fake_download(path, *, revision=None, use_hf=None, hub_token=None):
         return f'/cache/{path}'
 
@@ -636,7 +619,7 @@ def test_prepare_output_dir_keeps_a_remote_resume_handle_verbatim(tmp_path):
 
 def test_export_model_kwargs_uppercases_into_environ(monkeypatch):
     """model_kwargs entries are exported as UPPERCASE env vars (the twinkle pre-import knobs)."""
-    for key in ('CLI_RUNTIME_TEST',):
+    for key in ('CLI_RUNTIME_TEST', ):
         monkeypatch.delenv(key, raising=False)
     _export_model_kwargs(ModelConfig(model_kwargs={'cli_runtime_test': 'yes'}))
     assert os.environ['CLI_RUNTIME_TEST'] == 'yes'
@@ -647,8 +630,7 @@ def test_login_hub_only_with_token(monkeypatch):
     """a hub_token triggers the hub login; without one the login is never attempted."""
     logins = []
     monkeypatch.setattr('swift.dev.utils.hub.get_hub',
-                        lambda use_hf: type('H', (), {'try_login': staticmethod(
-                            lambda token: logins.append(token))})())
+                        lambda use_hf: type('H', (), {'try_login': staticmethod(lambda token: logins.append(token))})())
     _login_hub(DatasetConfig(hub_token='tok'))
     assert logins == ['tok']
     _login_hub(DatasetConfig())

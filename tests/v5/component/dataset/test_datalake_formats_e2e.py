@@ -8,7 +8,6 @@ Every format is driven through ``load_dataset`` to standard ``messages`` rows; o
 self-written path -- goes all the way to encoded ``input_ids``.
 """
 import os
-
 import pyarrow as pa
 import pyarrow.orc as orc
 import pyarrow.parquet as pq
@@ -21,12 +20,20 @@ needs_model = pytest.mark.skipif(not os.path.isdir(MODEL), reason=f'no local mod
 
 # Response-format rows: the loader auto-detects query/response and converts them to standard messages.
 ROWS = [
-    {'query': 'hello there', 'response': 'hi'},
-    {'query': 'how are you doing', 'response': 'fine thanks'},
-    {'query': 'one more please', 'response': 'done'},
+    {
+        'query': 'hello there',
+        'response': 'hi'
+    },
+    {
+        'query': 'how are you doing',
+        'response': 'fine thanks'
+    },
+    {
+        'query': 'one more please',
+        'response': 'done'
+    },
 ]
 TABLE = pa.table({'query': [r['query'] for r in ROWS], 'response': [r['response'] for r in ROWS]})
-
 
 # ---- writers: one per format, single file and a directory of two shards ------------------------
 
@@ -72,8 +79,13 @@ def assert_standard_messages(dataset):
     assert len(dataset) == len(ROWS)
     assert dataset.column_names == ['messages']
     for i, row in enumerate(ROWS):
-        assert dataset[i]['messages'] == [{'role': 'user', 'content': row['query']},
-                                          {'role': 'assistant', 'content': row['response']}]
+        assert dataset[i]['messages'] == [{
+            'role': 'user',
+            'content': row['query']
+        }, {
+            'role': 'assistant',
+            'content': row['response']
+        }]
 
 
 # ---- format detection: only orc and lance are intercepted -------------------------------------

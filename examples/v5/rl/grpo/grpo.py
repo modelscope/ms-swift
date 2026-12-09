@@ -2,44 +2,25 @@
 
 import math
 
-from twinkle.advantage import GRPOAdvantage
-
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    GenerationConfig,
-    LoggingConfig,
-    ModelConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
+                              ModelConfig, RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig,
+                              TunerConfig)
 from swift.dev.config.process import policy_replay_count
 from swift.dev.recipe.batching import micro_batch_config_from, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.policy.assembly import build_policy_driver, build_policy_objects, policy_group_requests
 from swift.dev.recipe.policy.run_policy import PolicyMetrics, record_reward_metric
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    RolloutStepState,
-    close_driver_preserving_error,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    load_prompt_rows,
-    rollout_batch_geometry,
-)
+from swift.dev.recipe.utils import (Checkpointer, RolloutStepState, close_driver_preserving_error,
+                                    finalize_rl_resources, initialize_rl_devices, load_prompt_rows,
+                                    rollout_batch_geometry)
 from swift.dev.utils.naming import register_loss
 from swift.dev.utils.scoring import copy_inputs
+from twinkle.advantage import GRPOAdvantage
 
 OUTPUT_DIR = 'output/grpo'
-
 
 # CUSTOM LOSS (optional): register a twinkle loss subclass by NAME (@register_loss('my_grpo')) so
 # every transport resolves the same class; `model.set_loss` below selects it.
@@ -50,17 +31,25 @@ OUTPUT_DIR = 'output/grpo'
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as grpo.sh."""
     return RecipeConfigs(
-        model=ModelConfig(model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        model=ModelConfig(
+            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
         template=TemplateConfig(
-            template='qwen3_5', max_length=3072,
-            system='You are a helpful math assistant. Please reason step by step, and put your final answer within \\boxed{}.',
+            template='qwen3_5',
+            max_length=3072,
+            system=
+            'You are a helpful math assistant. Please reason step by step, and put your final answer within \\boxed{}.',
         ),
         dataset=DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#5000']),
         # per_device_train_batch_size x gradient_accumulation_steps x dp = rows per optimizer update.
         # max_steps > 0 is required here: the LR schedule and the loop below both read it.
         train=TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
-            warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True,
+            num_train_epochs=1,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=4,
+            learning_rate=1e-4,
+            warmup_ratio=0.05,
+            max_steps=20,
+            gradient_checkpointing=True,
         ),
         # Execution mode: 'ray' (local actors) or 'remote' (twinkle-server; add server_base_url/api_key).
         # Online RL does not run in mode='local'.
@@ -71,7 +60,11 @@ def build_configs() -> RecipeConfigs:
         # Algorithm knobs: one group = num_generations samples per prompt; beta is the KL weight
         # against the reference model; epsilon is the PPO-style clip range of the GRPO loss.
         rl=RLConfig(
-            rl_type='grpo', num_generations=8, advantage_estimator='grpo', epsilon=0.2, beta=0.04,
+            rl_type='grpo',
+            num_generations=8,
+            advantage_estimator='grpo',
+            epsilon=0.2,
+            beta=0.04,
             max_completion_length=2048,
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
@@ -95,51 +88,84 @@ def main() -> None:
     # DEVICES: start the runtime, plan the placement of the trainer, the sampler and the reference
     # model, and build the template. No GPU work happens in this process under 'ray'.
     template, resource_plan, meshes = initialize_rl_devices(
-        configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
+        configs,
+        output_dir=OUTPUT_DIR,
+        prompt_rows=prompt_rows,
         group_requests=lambda: policy_group_requests(configs),
     )
 
     # BATCH SHAPE: one optimizer update = train_batch_size (= per_device x dp) x ga rows; one
     # delivery batch fills whole updates; max_steps derives from the prompts x group size.
     geometry = rollout_batch_geometry(
-        configs, resource_plan=resource_plan, num_prompts=len(prompt_rows),
-        num_generations=rl.num_generations, num_iterations=repeats, recipe='grpo-example',
+        configs,
+        resource_plan=resource_plan,
+        num_prompts=len(prompt_rows),
+        num_generations=rl.num_generations,
+        num_iterations=repeats,
+        recipe='grpo-example',
     )
     train_batch_size = geometry.train_batch_size
 
     # COMPONENTS: trainer (loss, optimizer, LR schedule attached), sampler, rollout, weight-sync
     # engine, reference model, reward scorers and the advantage estimator -- all from the configs.
     resources = build_policy_objects(
-        configs, template, max_steps=geometry.max_steps, batch_size=geometry.batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=meshes,
+        configs,
+        template,
+        max_steps=geometry.max_steps,
+        batch_size=geometry.batch_size,
+        resource_plan=resource_plan,
+        auxiliary_meshes=meshes,
     )
     model, reference, advantage = resources.model, resources.reference, resources.advantage
     # model.set_loss('my_grpo', epsilon=rl.epsilon, beta=rl.beta)
-    # advantage = MyAdvantage(num_generations=rl.num_generations, scale_rewards='group', remote_group=<the control group>)
+    # advantage = MyAdvantage(num_generations=rl.num_generations, scale_rewards='group',
+    #                         remote_group=<the control group>)
 
     # STREAM: prompt dataloader -> streaming driver. Each iteration samples one batch of
     # trajectories with `orm` scoring applied and returns (rows, facts).
     dataloader = build_prompt_dataloader(
-        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=configs.dataset.train_dataloader_shuffle,
+        prompt_rows,
+        system=configs.template.system,
+        seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle,
         batch_size=geometry.generation_batch_size,
     )
     driver = build_policy_driver(
-        resources, configs, prompt_dataloader=dataloader, batch_size=geometry.batch_size,
-        num_train_epochs=geometry.epochs, max_steps=math.ceil(geometry.max_steps / geometry.steps_per_batch),
+        resources,
+        configs,
+        prompt_dataloader=dataloader,
+        batch_size=geometry.batch_size,
+        num_train_epochs=geometry.epochs,
+        max_steps=math.ceil(geometry.max_steps / geometry.steps_per_batch),
     )
 
     # STEP METRICS + CHECKPOINTS: the recipe's step cadence (loss / lr records to the logging
     # backend, a checkpoint every save_steps and at the end) plus the rollout-level reward records.
     metrics = PolicyMetrics(None, driver)
     state = RolloutStepState(
-        model, train, padding_free=configs.template.padding_free, gradient_accumulation_steps=ga,
-        max_steps=geometry.max_steps, max_grad_norm=resolve_max_grad_norm(train),
-        logging_config=configs.logging, output_dir=OUTPUT_DIR, save_steps=configs.checkpoint.save_steps,
-        extra_metrics_fn=metrics.extra_metrics, extra_metrics_granularity='iteration',
+        model,
+        train,
+        padding_free=configs.template.padding_free,
+        gradient_accumulation_steps=ga,
+        max_steps=geometry.max_steps,
+        max_grad_norm=resolve_max_grad_norm(train),
+        logging_config=configs.logging,
+        output_dir=OUTPUT_DIR,
+        save_steps=configs.checkpoint.save_steps,
+        extra_metrics_fn=metrics.extra_metrics,
+        extra_metrics_granularity='iteration',
     )
     ckpts = Checkpointer(
-        model, state, configs.checkpoint, configs.dataset, configs.distributed, configs.tuner,
-        output_dir=OUTPUT_DIR, component_states=lambda: {'training': {'micro_step': state.micro_step}},
+        model,
+        state,
+        configs.checkpoint,
+        configs.dataset,
+        configs.distributed,
+        configs.tuner,
+        output_dir=OUTPUT_DIR,
+        component_states=lambda: {'training': {
+            'micro_step': state.micro_step
+        }},
     )
     ckpts.snapshot_initial_adapter()
 
@@ -176,9 +202,14 @@ def main() -> None:
                 ref = None
                 if reference is not None:
                     ref = reference.forward_only(
-                        inputs=copy_inputs(rows), output_frame='response', output_fields=('logps',),
-                        temperature=temperature, **batching,
-                        **({'disable_lora': True} if reference is model else {}),
+                        inputs=copy_inputs(rows),
+                        output_frame='response',
+                        output_fields=('logps', ),
+                        temperature=temperature,
+                        **batching,
+                        **({
+                            'disable_lora': True
+                        } if reference is model else {}),
                     )
                 # ADVANTAGE: scores -> per-sample advantages, written onto copies of the rows.
                 targets, summary = advantage(rows, ref_out=ref, scores=facts['scores'], global_step=state.global_step)
@@ -192,7 +223,9 @@ def main() -> None:
                     state.begin_step((hi - lo) // train_batch_size)
                     model.forward_backward(
                         inputs=copy_inputs([targets[index] for index in indices]),
-                        gradient_accumulation_steps=1, temperature=temperature, **batching,
+                        gradient_accumulation_steps=1,
+                        temperature=temperature,
+                        **batching,
                     )
                     state.before_optimizer_step()
                     model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)

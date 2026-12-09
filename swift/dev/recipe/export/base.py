@@ -114,10 +114,9 @@ class StreamingWeightTransform(BaseWeightTransform):
         once.
         """
         import twinkle
+        from swift.dev.utils.scoring import collect
         from twinkle import DeviceGroup
         from twinkle.utils.safetensors import SafetensorLazyLoader, StreamingSafetensorSaver
-
-        from swift.dev.utils.scoring import collect
         from .partition_worker import PARTITION_GROUP, PartitionWorker
 
         # prepare() on the driver only resolves the source directory; the per-tensor work stays in
@@ -128,7 +127,8 @@ class StreamingWeightTransform(BaseWeightTransform):
         world_size = len(partitions)
 
         twinkle.initialize(
-            mode='ray', ncpu_proc_per_node=world_size,
+            mode='ray',
+            ncpu_proc_per_node=world_size,
             groups=[DeviceGroup(name=PARTITION_GROUP, ranks=world_size, device_type='CPU')])
         try:
             worker = PartitionWorker(remote_group=PARTITION_GROUP)

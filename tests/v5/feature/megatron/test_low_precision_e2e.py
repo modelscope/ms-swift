@@ -33,7 +33,6 @@ def tiny_model_dir(tmp_path_factory):
 def single_rank_parallel_state():
     """get_mcore_model reads mpu for pre/post_process, so a real (world-1) group is required."""
     import os
-
     import torch.distributed as dist
     from megatron.core import parallel_state
 
@@ -50,15 +49,13 @@ def _build_decoder_config(model_dir, *, fp8_format):
     """Build the real model and return the config its transformer block reads at forward time
     (hf_to_mcore_config plus the fp8 kwargs the builder forwards under Megatron's names)."""
     import torch
-    from transformers import AutoConfig
-
     from mcore_bridge import ModelConfig, get_mcore_model, hf_to_mcore_config
+    from transformers import AutoConfig
 
     kwargs = hf_to_mcore_config(AutoConfig.from_pretrained(model_dir))
     kwargs.pop('use_cpu_initialization', None)
     if fp8_format is not None:
-        kwargs.update(fp8=fp8_format, fp8_recipe='delayed', fp8_amax_history_len=1024,
-                      fp8_amax_compute_algo='max')
+        kwargs.update(fp8=fp8_format, fp8_recipe='delayed', fp8_amax_history_len=1024, fp8_amax_compute_algo='max')
     config = ModelConfig(use_cpu_initialization=True, params_dtype=torch.bfloat16, bf16=True, **kwargs)
     models = get_mcore_model(config)
     return models[0].decoder.config
@@ -73,9 +70,8 @@ def test_fp8_format_reaches_the_built_models_config(tiny_model_dir, single_rank_
     from megatron.core.enums import Fp8Recipe
 
     config = _build_decoder_config(str(tiny_model_dir), fp8_format='hybrid')
-    assert config.fp8 == 'hybrid', (
-        f'fp8_format was forwarded but the built model reads config.fp8={config.fp8!r}: '
-        'transformer_block would skip get_fp8_context and train in plain bf16')
+    assert config.fp8 == 'hybrid', (f'fp8_format was forwarded but the built model reads config.fp8={config.fp8!r}: '
+                                    'transformer_block would skip get_fp8_context and train in plain bf16')
     assert config.fp8_recipe == Fp8Recipe.delayed, f'fp8_recipe={config.fp8_recipe!r}'
     assert config.fp8_amax_history_len == 1024, (
         f'amax history {config.fp8_amax_history_len} != the requested 1024; legacy defaults differ '

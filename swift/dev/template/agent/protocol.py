@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
+import json
 from dataclasses import dataclass
 from typing import Any, Optional, Union
-
-import json
 
 
 @dataclass

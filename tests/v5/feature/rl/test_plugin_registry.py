@@ -1,17 +1,14 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
-
 import pytest
 
 from swift.dev.utils.plugin import PluginRegistry
 
-_PLUGIN_SOURCE = (
-    "from swift.dev.utils.plugin import PluginRegistry\n"
-    "from swift.dev.reward.reward import RewardRule\n"
-    "@PluginRegistry.register('reward', '{name}')\n"
-    "class {cls}(RewardRule):\n"
-    "    def __call__(self, completions, **kw): return [0.0 for _ in completions]\n"
-)
+_PLUGIN_SOURCE = ('from swift.dev.utils.plugin import PluginRegistry\n'
+                  'from swift.dev.reward.reward import RewardRule\n'
+                  "@PluginRegistry.register('reward', '{name}')\n"
+                  'class {cls}(RewardRule):\n'
+                  '    def __call__(self, completions, **kw): return [0.0 for _ in completions]\n')
 
 
 @pytest.fixture
@@ -69,8 +66,10 @@ class TestRegistrySingleton:
         from swift.dev.reward.reward import RewardRule
 
         with pytest.raises(ValueError, match='accuracy.*is already registered by MathAccuracy'):
+
             @PluginRegistry.register('reward', 'accuracy')
             class Dup(RewardRule):
+
                 def __call__(self, completions, **kw):
                     return [0.0 for _ in completions]
 
@@ -78,6 +77,7 @@ class TestRegistrySingleton:
         """A class that does not subclass the kind's base is rejected AT REGISTRATION -- never
         halfway through a rollout when the plugin is first instantiated."""
         with pytest.raises(TypeError, match='must subclass RewardRule'):
+
             @PluginRegistry.register('reward', 'bad_base_rule')
             class NotAPlugin:
                 pass

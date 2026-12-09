@@ -18,14 +18,23 @@ def test_every_eval_flag_lands_on_eval_config(tmp_path):
     out_dir = tmp_path / 'reports'
     jsonl = tmp_path / 'results.jsonl'
     configs = _parse(
-        '--eval_dataset', 'gsm8k', 'mmlu',
-        '--eval_limit', '5',
-        '--eval_num_proc', '8',
-        '--eval_generation_config', '{"max_tokens": 16, "temperature": 0.0}',
-        '--eval_dataset_args', '{"gsm8k": {"few_shot_num": 2}}',
-        '--extra_eval_args', '{"use_cache": false}',
-        '--eval_output_dir', str(out_dir),
-        '--result_jsonl', str(jsonl),
+        '--eval_dataset',
+        'gsm8k',
+        'mmlu',
+        '--eval_limit',
+        '5',
+        '--eval_num_proc',
+        '8',
+        '--eval_generation_config',
+        '{"max_tokens": 16, "temperature": 0.0}',
+        '--eval_dataset_args',
+        '{"gsm8k": {"few_shot_num": 2}}',
+        '--extra_eval_args',
+        '{"use_cache": false}',
+        '--eval_output_dir',
+        str(out_dir),
+        '--result_jsonl',
+        str(jsonl),
     )
     eval_config = configs['eval_config']
     assert eval_config.eval_dataset == ['gsm8k', 'mmlu']
@@ -62,8 +71,8 @@ def test_pt_backend_is_rewritten_to_transformers():
 
 # --------------------------------------------------------------------------- engine args verbatim
 def test_vllm_engine_args_reach_the_engine_verbatim():
-    configs = _parse('--infer_backend', 'vllm', '--vllm_gpu_memory_utilization', '0.5',
-                     '--vllm_tensor_parallel_size', '2')
+    configs = _parse('--infer_backend', 'vllm', '--vllm_gpu_memory_utilization', '0.5', '--vllm_tensor_parallel_size',
+                     '2')
     engine_args = build_engine_args('vllm', configs['infer_config'], configs['rollout_config'])
     # the vllm_ prefix is stripped, so the engine sees its own flag names
     assert engine_args['gpu_memory_utilization'] == 0.5
@@ -118,7 +127,8 @@ def test_eval_main_threads_backend_engine_args_adapters_and_quantize(monkeypatch
     adapter.mkdir()
     eval_main([
         *BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', '--vllm_gpu_memory_utilization', '0.5',
-        '--adapters', str(adapter)
+        '--adapters',
+        str(adapter)
     ])
     assert captured['backend'] == 'vllm'
     assert captured['engine_args']['gpu_memory_utilization'] == 0.5

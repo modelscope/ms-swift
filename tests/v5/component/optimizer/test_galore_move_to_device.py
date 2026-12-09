@@ -32,6 +32,7 @@ def _projector_device(opt):
 
 def test_move_to_device_gate_both_optimizers():
     import torch
+
     from twinkle.module.optimizer.galore.galore_adamw import GaLoreAdamW
     from twinkle.module.optimizer.galore.galore_adamw8bit import GaLoreAdamW8bit
 
@@ -59,6 +60,7 @@ def test_move_to_device_gate_both_optimizers():
 def test_reverse_unconditional_move_violates_false(monkeypatch):
     """Reverse control: an unconditional-move load_state_dict must violate move_to_device=False."""
     import torch
+
     from twinkle.module.optimizer.galore import galore_projector as gp
     from twinkle.module.optimizer.galore.galore_adamw8bit import GaLoreAdamW8bit
 
@@ -70,15 +72,14 @@ def test_reverse_unconditional_move_violates_false(monkeypatch):
             if isinstance(projector, dict) and projector.get('__galore_projector__'):
                 entry = {**entry, 'projector': gp.GaLoreProjector.from_state_dict(projector)}
             state[pid] = entry
-        super(gp.GaLoreOptimizerStateMixin, self).load_state_dict(
-            {**state_dict, 'state': state}, *args, **kwargs)
+        super(gp.GaLoreOptimizerStateMixin, self).load_state_dict({**state_dict, 'state': state}, *args, **kwargs)
         for param, entry in self.state.items():
             projector = entry.get('projector')
             if isinstance(projector, gp.GaLoreProjector) and projector.ortho_matrix is not None:
                 matrix = projector.ortho_matrix
-                projector.ortho_matrix = ([t.to(device=param.device) for t in matrix]
-                                          if isinstance(matrix, (list, tuple))
-                                          else matrix.to(device=param.device))
+                projector.ortho_matrix = ([t.to(device=param.device)
+                                           for t in matrix] if isinstance(matrix, (list, tuple)) else matrix.to(
+                                               device=param.device))
 
     torch.manual_seed(0)
     q = torch.nn.Parameter(torch.randn(64, 32, device='cuda:0'))

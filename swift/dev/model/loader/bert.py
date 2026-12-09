@@ -11,16 +11,16 @@ from .base import ModelLoader, register_model
 class ModernBertLoader(ModelLoader):
     """A ModernBERT encoder backbone; trained as seq_cls/embedding per the user's ``--task_type``."""
 
-    model_type = "modern_bert"
-    model_cls = "transformers:AutoModel"
-    architectures = ["ModernBertForMaskedLM"]
-    template = "dummy"
-    task_types = ("seq_cls", "embedding")  # an encoder backbone: no generation head
-    requires = ["transformers>=4.48"]
-    tags = ["bert"]
+    model_type = 'modern_bert'
+    model_cls = 'transformers:AutoModel'
+    architectures = ['ModernBertForMaskedLM']
+    template = 'dummy'
+    task_types = ('seq_cls', 'embedding')  # an encoder backbone: no generation head
+    requires = ['transformers>=4.48']
+    tags = ['bert']
     models = [
-        ("answerdotai/ModernBERT-base", "answerdotai/ModernBERT-base"),
-        ("answerdotai/ModernBERT-large", "answerdotai/ModernBERT-large"),
+        ('answerdotai/ModernBERT-base', 'answerdotai/ModernBERT-base'),
+        ('answerdotai/ModernBERT-large', 'answerdotai/ModernBERT-large'),
     ]
 
     def process_config(self, config):
@@ -31,35 +31,35 @@ class ModernBertLoader(ModelLoader):
 
 @register_model
 class GteModernBertLoader(ModelLoader):
-    model_type = "modern_bert_gte"
-    model_cls = "transformers:AutoModel"
-    architectures = ["ModernBertModel"]
-    template = "dummy"
-    task_type = "embedding"
-    requires = ["transformers>=4.48"]
-    tags = ["bert", "embedding"]
-    models = [("iic/gte-modernbert-base", "Alibaba-NLP/gte-modernbert-base")]
+    model_type = 'modern_bert_gte'
+    model_cls = 'transformers:AutoModel'
+    architectures = ['ModernBertModel']
+    template = 'dummy'
+    task_type = 'embedding'
+    requires = ['transformers>=4.48']
+    tags = ['bert', 'embedding']
+    models = [('iic/gte-modernbert-base', 'Alibaba-NLP/gte-modernbert-base')]
 
 
 @register_model
 class GteModernBertRerankerLoader(ModelLoader):
-    model_type = "modern_bert_gte_reranker"
-    model_cls = "transformers:AutoModelForSequenceClassification"
-    architectures = ["ModernBertForSequenceClassification"]
-    template = "bert"
-    task_type = "reranker"
-    requires = ["transformers>=4.48"]
-    tags = ["bert", "reranker"]
-    models = [("iic/gte-reranker-modernbert-base", "Alibaba-NLP/gte-reranker-modernbert-base")]
+    model_type = 'modern_bert_gte_reranker'
+    model_cls = 'transformers:AutoModelForSequenceClassification'
+    architectures = ['ModernBertForSequenceClassification']
+    template = 'bert'
+    task_type = 'reranker'
+    requires = ['transformers>=4.48']
+    tags = ['bert', 'reranker']
+    models = [('iic/gte-reranker-modernbert-base', 'Alibaba-NLP/gte-reranker-modernbert-base')]
 
 
 @register_model
 class BertLoader(ModelLoader):
     """StructBERT backbone; trained as seq_cls/embedding per the user's ``--task_type``."""
 
-    model_type = "bert"
-    model_cls = "transformers:AutoModel"
-    template = "dummy"
-    task_types = ("seq_cls", "embedding")  # an encoder backbone: no generation head
-    tags = ["bert"]
-    models = ["iic/nlp_structbert_backbone_base_std"]
+    model_type = 'bert'
+    model_cls = 'transformers:AutoModel'
+    template = 'dummy'
+    task_types = ('seq_cls', 'embedding')  # an encoder backbone: no generation head
+    tags = ['bert']
+    models = ['iic/nlp_structbert_backbone_base_std']

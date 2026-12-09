@@ -1,10 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
 from __future__ import annotations
+
 import os
+from transformers import PreTrainedModel
 from typing import Any, Dict, List, Optional, Union
 
-from transformers import PreTrainedModel
 from twinkle import DeviceMesh, Platform, remote_class, remote_function
 from twinkle.data_format import InputFeature, Trajectory
 from twinkle.hub import HubOperation
@@ -17,7 +18,7 @@ logger = get_logger()
 
 # Feature keys a sentence-transformers ``Transformer`` module consumes from the encoded batch.
 # Everything else (labels, dataset-specific fields) is dropped before the ST forward.
-_ST_FEATURE_KEYS = ("input_ids", "attention_mask", "token_type_ids", "position_ids")
+_ST_FEATURE_KEYS = ('input_ids', 'attention_mask', 'token_type_ids', 'position_ids')
 
 
 @remote_class()
@@ -41,8 +42,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         *,
         config: Any = None,
         device_mesh: Optional[DeviceMesh] = None,
-        mixed_precision: str = "bf16",
-        strategy: str = "accelerate",
+        mixed_precision: str = 'bf16',
+        strategy: str = 'accelerate',
         ddp_config: Optional[Dict[str, Any]] = None,
         fsdp_config: Optional[Dict[str, Any]] = None,
         grad_scaler_config: Optional[Dict[str, Any]] = None,
@@ -56,7 +57,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         self._reject_router_replay(kwargs)
         # Mirror TwinkleTransformersModel.__init__ plumbing but build a SentenceTransformer;
         # super(PreTrainedModel, self) skips PreTrainedModel's config-requiring __init__ (as the parent does).
-        os.environ["TOKENIZERS_PARALLELISM"] = "true"
+        os.environ['TOKENIZERS_PARALLELISM'] = 'true'
         self._try_init_process_group()
         super(PreTrainedModel, self).__init__()
         self._default_tokenizer = None
@@ -68,7 +69,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         self._memory_efficient_init = memory_efficient_init
         # The inherited _construct_default_optimizer_group reads this (same contract as the parent's
         # ctor arg); a sentence encoder accumulates per token like any causal-LM-shaped model.
-        self._acc_strategy = kwargs.pop("acc_strategy", "token")
+        self._acc_strategy = kwargs.pop('acc_strategy', 'token')
         # model_arch must be set here (the parent's __init__ is skipped): _patch_frozen_towers and the
         # all-linear narrowing read it. Same role normalization as the parent.
         self.model_arch = dict(model_arch or {})
@@ -83,11 +84,11 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         if model_id is not None:
             model_id = HubOperation.download_model(model_id)
         self.model_id = model_id
-        self.tokenizer_id = kwargs.get("tokenizer_id", self.model_id)
+        self.tokenizer_id = kwargs.get('tokenizer_id', self.model_id)
 
         self.model = self._build_sentence_transformer(model_id, sentence_transformer_kwargs or {})
         # hf_config is read by the processor/loss for e.g. pad-token / dtype; expose the backbone's.
-        self.hf_config = getattr(config, "name_or_path", None) and config or self._backbone_config()
+        self.hf_config = getattr(config, 'name_or_path', None) and config or self._backbone_config()
         # The builder threads --gradient_checkpointing straight here; honour the flag.
         if gradient_checkpointing:
             self._enable_gradient_checkpointing(gradient_checkpointing_kwargs)
@@ -114,16 +115,12 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as e:
-            raise ImportError(
-                "SentenceTransformerModel requires the `sentence-transformers` package. "
-                "Install it with `pip install sentence-transformers`."
-            ) from e
+            raise ImportError('SentenceTransformerModel requires the `sentence-transformers` package. '
+                              'Install it with `pip install sentence-transformers`.') from e
         if model_id is None:
-            raise ValueError(
-                "SentenceTransformerModel requires `model_id`; a sentence-transformers "
-                "model is loaded via SentenceTransformer(model_id), not built from config."
-            )
-        st_kwargs.setdefault("trust_remote_code", True)
+            raise ValueError('SentenceTransformerModel requires `model_id`; a sentence-transformers '
+                             'model is loaded via SentenceTransformer(model_id), not built from config.')
+        st_kwargs.setdefault('trust_remote_code', True)
         return SentenceTransformer(model_id, **st_kwargs)
 
     def _first_module(self):
@@ -131,21 +128,21 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         return self.model[0]
 
     def _backbone_config(self):
-        auto_model = getattr(self._first_module(), "auto_model", None)
-        return getattr(auto_model, "config", None)
+        auto_model = getattr(self._first_module(), 'auto_model', None)
+        return getattr(auto_model, 'config', None)
 
     def _enable_gradient_checkpointing(self, gradient_checkpointing_kwargs: Optional[Dict[str, Any]] = None):
         # SentenceTransformer has no top-level gradient_checkpointing_enable; drive the backbone,
         # forwarding kwargs (e.g. use_reentrant) the way TransformersModel does.
-        auto_model = getattr(self._first_module(), "auto_model", None)
-        if auto_model is not None and hasattr(auto_model, "gradient_checkpointing_enable"):
+        auto_model = getattr(self._first_module(), 'auto_model', None)
+        if auto_model is not None and hasattr(auto_model, 'gradient_checkpointing_enable'):
             auto_model.gradient_checkpointing_enable(**(gradient_checkpointing_kwargs or {}))
 
     def gradient_checkpointing_disable(self):
         """Symmetric with :meth:`_enable_gradient_checkpointing`: a ``SentenceTransformer`` has no
         top-level toggle, so drive the backbone. The builder calls this for ``gradient_checkpointing=False``."""
-        auto_model = getattr(self._first_module(), "auto_model", None)
-        if auto_model is not None and hasattr(auto_model, "gradient_checkpointing_disable"):
+        auto_model = getattr(self._first_module(), 'auto_model', None)
+        if auto_model is not None and hasattr(auto_model, 'gradient_checkpointing_disable'):
             auto_model.gradient_checkpointing_disable()
 
     # --- forward --------------------------------------------------------------
@@ -157,19 +154,15 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         the pipeline writes ``sentence_embedding``; pooling + normalization happen inside ST.
         """
         if self.sp_strategy is not None:
-            raise NotImplementedError(
-                "SentenceTransformerModel does not support sequence parallelism: "
-                "a whole-sentence pooling head cannot see a sequence shard."
-            )
-        position_ids = inputs.get("position_ids")
+            raise NotImplementedError('SentenceTransformerModel does not support sequence parallelism: '
+                                      'a whole-sentence pooling head cannot see a sequence shard.')
+        position_ids = inputs.get('position_ids')
         if position_ids is not None and self._is_packed_position_ids(position_ids):
-            raise NotImplementedError(
-                "SentenceTransformerModel does not support padding-free packing: "
-                "the pooling head expects one sequence per batch row."
-            )
+            raise NotImplementedError('SentenceTransformerModel does not support padding-free packing: '
+                                      'the pooling head expects one sequence per batch row.')
         features = {k: inputs[k] for k in _ST_FEATURE_KEYS if k in inputs}
         out_features = self.model(features)
-        return out_features["sentence_embedding"]
+        return out_features['sentence_embedding']
 
     @staticmethod
     def _is_packed_position_ids(position_ids) -> bool:
@@ -188,75 +181,77 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         optimizer_config = self.optimizer_group[adapter_name]
         self._lazy_wrap_model()
         if not inputs:
-            raise ValueError("inputs empty, check your DataLoader outputs")
-        if (isinstance(inputs, dict) and self._not_encoded(inputs)) or (
-            isinstance(inputs, list) and self._not_encoded(inputs[0])
-        ):
+            raise ValueError('inputs empty, check your DataLoader outputs')
+        if (isinstance(inputs, dict) and self._not_encoded(inputs)) or (isinstance(inputs, list)
+                                                                        and self._not_encoded(inputs[0])):
             assert optimizer_config.template is not None, (
-                "Use set_template to add a template when trying to input `List[Trajectory]`"
-            )
+                'Use set_template to add a template when trying to input `List[Trajectory]`')
             if isinstance(inputs, dict):
                 inputs = [inputs]
             inputs = optimizer_config.template.batch_encode(inputs)  # noqa
         processor: InputProcessor = optimizer_config.processor
-        assert isinstance(processor, InputProcessor), "Set a correct `InputProcessor` before forwarding"
+        assert isinstance(processor, InputProcessor), 'Set a correct `InputProcessor` before forwarding'
         inputs = processor(inputs, sp_strategy=self.sp_strategy, model=self.model, hf_config=self.hf_config)
         return optimizer_config, inputs
 
     def forward(self, *, inputs: Union[InputFeature, List[InputFeature], List[Trajectory]], **kwargs):
         self._reject_router_replay(kwargs)
-        adapter_name = kwargs.pop("adapter_name", self._get_default_group())
-        kwargs.pop("task", None)  # a sentence encoder is always the embedding task
+        adapter_name = kwargs.pop('adapter_name', self._get_default_group())
+        kwargs.pop('task', None)  # a sentence encoder is always the embedding task
         self.model.train()
         optimizer_config, inputs = self._prepare_forward(inputs, adapter_name)
-        labels = inputs.pop("labels", None)
+        labels = inputs.pop('labels', None)
         optimizer_config.accumulate_metrics(True)
 
         embeddings = self._encode_sentence_embeddings(inputs)
 
-        inputs["labels"] = labels
-        outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
+        inputs['labels'] = labels
+        outputs = {'embeddings': embeddings, 'logits': None, 'past_key_values': None}
         # Reset explicitly: forward_only records last_forward_training=False, so a training forward
         # after an interleaved eval must set it back or calculate_loss reads the stale eval_status.
         optimizer_config.last_forward_training = True
         optimizer_config.train_status.inputs = inputs
         optimizer_config.train_status.outputs = outputs
         optimizer_config.train_status.forward_kwargs = kwargs
-        optimizer_config.train_status.loss_value = outputs.get("aux_loss", 0)
-        return {"embeddings": embeddings}
+        optimizer_config.train_status.loss_value = outputs.get('aux_loss', 0)
+        return {'embeddings': embeddings}
 
-    @remote_function(dispatch="slice_dp", collect='tensor_dict')
+    @remote_function(dispatch='slice_dp', collect='tensor_dict')
     def forward_only(self, *, inputs: Union[InputFeature, List[InputFeature], List[Trajectory]], **kwargs):
         import torch
 
         self._reject_router_replay(kwargs)
-        adapter_name = kwargs.pop("adapter_name", self._get_default_group())
-        kwargs.pop("task", None)
+        adapter_name = kwargs.pop('adapter_name', self._get_default_group())
+        kwargs.pop('task', None)
         self.model.eval()
         optimizer_config, inputs = self._prepare_forward(inputs, adapter_name)
-        labels = inputs.pop("labels", None)
+        labels = inputs.pop('labels', None)
         optimizer_config.accumulate_metrics(False)
         with torch.inference_mode():
             embeddings = self._encode_sentence_embeddings(inputs)
         # Record into eval_status (this override bypasses _finalize_forward_outputs) so final_eval
         # calculate_loss/metric can read this forward. Keep labels: InfoNCE reads inputs['labels'].
-        inputs["labels"] = labels
-        outputs = {"embeddings": embeddings, "logits": None, "past_key_values": None}
+        inputs['labels'] = labels
+        outputs = {'embeddings': embeddings, 'logits': None, 'past_key_values': None}
         optimizer_config.last_forward_training = False
         optimizer_config.eval_status.inputs = inputs
         optimizer_config.eval_status.outputs = outputs
         optimizer_config.eval_status.forward_kwargs = kwargs
-        optimizer_config.eval_status.loss_value = outputs.get("aux_loss", 0)
-        return {"embeddings": embeddings}
+        optimizer_config.eval_status.loss_value = outputs.get('aux_loss', 0)
+        return {'embeddings': embeddings}
 
-    def _forward_backward_single(self, *, inputs, loss_key, loss_weight, normalize_globally,
-                                 sync_gradients, increment_step, **kwargs):
+    def _forward_backward_single(self, *, inputs, loss_key, loss_weight, normalize_globally, sync_gradients,
+                                 increment_step, **kwargs):
         self._reject_router_replay(kwargs)
         self._reject_micro_batching(kwargs)
         return super()._forward_backward_single(
-            inputs=inputs, loss_key=loss_key, loss_weight=loss_weight,
-            normalize_globally=normalize_globally, sync_gradients=sync_gradients,
-            increment_step=increment_step, **kwargs)
+            inputs=inputs,
+            loss_key=loss_key,
+            loss_weight=loss_weight,
+            normalize_globally=normalize_globally,
+            sync_gradients=sync_gradients,
+            increment_step=increment_step,
+            **kwargs)
 
     @staticmethod
     def _reject_micro_batching(kwargs: Dict[str, Any]) -> None:
@@ -276,11 +271,10 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         }
         requested = sorted(name for name, value in enabled.items() if value)
         if requested:
-            raise ValueError(
-                f'The sentence-transformers pipeline runs each dataloader batch as one forward and '
-                f'cannot micro-batch; the following options were set: {requested}. The embedding '
-                "task declares micro_batchable=False, so a supported recipe does not pass them; "
-                'drop them at the call site.')
+            raise ValueError(f'The sentence-transformers pipeline runs each dataloader batch as one forward and '
+                             f'cannot micro-batch; the following options were set: {requested}. The embedding '
+                             'task declares micro_batchable=False, so a supported recipe does not pass them; '
+                             'drop them at the call site.')
 
     # --- persistence ----------------------------------------------------------
 
@@ -290,17 +284,17 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         Only the model is written (rank-0), matching how sentence-transformers checkpoints are consumed;
         optimizer/scheduler resume is out of scope for this encoder recipe.
         """
-        adapter_name = kwargs.pop("adapter_name", self._get_default_group())
+        adapter_name = kwargs.pop('adapter_name', self._get_default_group())
         optimizer_config = self.optimizer_group[adapter_name]
         if name is None:
-            name = f"checkpoint-step-{optimizer_config.cur_step}"
+            name = f'checkpoint-step-{optimizer_config.cur_step}'
         if output_dir is None:
-            output_dir = "output"
+            output_dir = 'output'
         checkpoint_dir = os.path.join(output_dir, name)
         if interval and optimizer_config.cur_step % interval != 0:
             return checkpoint_dir
         if Platform.get_rank() <= 0:
-            unwrap = getattr(self.strategy, "unwrap_model", None)
+            unwrap = getattr(self.strategy, 'unwrap_model', None)
             st_model = unwrap(self.model) if callable(unwrap) else self.model
             # write_dir yields the real dir locally; a remote output_dir stages,
             # uploads and drops the staging copy.
@@ -308,7 +302,7 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
             with write_dir(checkpoint_dir) as local:
                 self._save_merged_st(st_model, local)
-            logger.info(f"Saved SentenceTransformer checkpoint to: {checkpoint_dir}")
+            logger.info(f'Saved SentenceTransformer checkpoint to: {checkpoint_dir}')
         return checkpoint_dir
 
     def _save_merged_st(self, st_model, checkpoint_dir) -> None:
@@ -322,9 +316,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         PEFT may wrap the whole pipeline or just the leading module's backbone.
         """
         import copy
-        from contextlib import ExitStack, contextmanager
-
         import torch
+        from contextlib import ExitStack, contextmanager
         from peft import PeftModel
         from peft.tuners.lora.layer import LoraLayer
 
@@ -332,7 +325,8 @@ class SentenceTransformerModel(TwinkleTransformersModel):
         def merged_lora_layer(layer):
             """Have one LoRA layer report ``<name>.weight`` as its merged base weight; the copy is
             built on demand and dropped once written, so save never holds a second full model on CPU."""
-            def state_dict(*args, destination=None, prefix="", keep_vars=False):
+
+            def state_dict(*args, destination=None, prefix='', keep_vars=False):
                 merged = copy.deepcopy(layer).cpu()
                 # PEFT's own merge math (scaling, fan_in_fan_out, every LoRA variant), on the copy only.
                 merged.merge()
@@ -350,11 +344,11 @@ class SentenceTransformerModel(TwinkleTransformersModel):
                 if isinstance(layer, LoraLayer):
                     stack.enter_context(merged_lora_layer(layer))
             pipeline = st_model.get_base_model() if isinstance(st_model, PeftModel) else st_model
-            first_module = pipeline[0] if hasattr(pipeline, "__getitem__") else None
-            backbone = getattr(first_module, "auto_model", None)
+            first_module = pipeline[0] if hasattr(pipeline, '__getitem__') else None
+            backbone = getattr(first_module, 'auto_model', None)
             if isinstance(backbone, PeftModel):
                 # The leading module saves its backbone with ``save_pretrained``, which on a PeftModel
                 # writes the adapter only; route it to the (merged-on-save) base model meanwhile.
-                stack.callback(delattr, backbone, "save_pretrained")
+                stack.callback(delattr, backbone, 'save_pretrained')
                 backbone.save_pretrained = backbone.get_base_model().save_pretrained
             pipeline.save(checkpoint_dir)

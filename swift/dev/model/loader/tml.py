@@ -68,29 +68,29 @@ def _set_wrap_classes(model):
 
 @register_model
 class Inkling2LoopLoader(ModelLoader):
-    model_type = "inkling2_loop"
-    model_cls = "transformers:Inkling2LoopForConditionalGeneration"
-    architectures = ["Inkling2LoopForConditionalGeneration"]
-    template = "inkling2_loop"
-    requires = ["transformers>=5.24.0"]
-    tags = ["vision"]
+    model_type = 'inkling2_loop'
+    model_cls = 'transformers:Inkling2LoopForConditionalGeneration'
+    architectures = ['Inkling2LoopForConditionalGeneration']
+    template = 'inkling2_loop'
+    requires = ['transformers>=5.24.0']
+    tags = ['vision']
     is_multimodal = True
     is_moe = True
     # No bridge conversion exists yet (main declares the key without an implementation).
     mcore_model_type = None
-    additional_saved_files = ["generation_config.json"]
-    models = ["thinkingmachines/Inkling-2-Mini"]
+    additional_saved_files = ['generation_config.json']
+    models = ['thinkingmachines/Inkling-2-Mini']
 
     _dequantize_release = False
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model.language_model", "lm_head"],
-            vision_tower="model.vision_tower",
-            aligner="model.vision_tower.merger",
-            lm_head="lm_head",
-            moe_block="Inkling2LoopExperts",
+            language_model=['model.language_model', 'lm_head'],
+            vision_tower='model.vision_tower',
+            aligner='model.vision_tower.merger',
+            lm_head='lm_head',
+            moe_block='Inkling2LoopExperts',
         )
 
     def build_config(self, model_dir, **kwargs):

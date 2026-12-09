@@ -1,9 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-import sys
-from typing import Any, Mapping
 
 import json
+import sys
+from typing import Any, Mapping
 
 from . import model_inspection
 

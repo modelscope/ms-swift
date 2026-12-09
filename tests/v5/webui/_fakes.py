@@ -19,8 +19,7 @@ def node(node_id, type_key, params=None):
 
 
 def edge(edge_id, source, source_port, target, target_port, slot=''):
-    value = {'id': edge_id, 'source': source, 'source_port': source_port,
-             'target': target, 'target_port': target_port}
+    value = {'id': edge_id, 'source': source, 'source_port': source_port, 'target': target, 'target_port': target_port}
     if slot:
         value['slot'] = slot
     return value
@@ -38,7 +37,10 @@ def base_declaration():
         node('ds', 'dataset', {'dataset': ['AI-ModelScope/gsm8k']}),
         node('loader', 'dataloader'),
         node('policy', 'model', {'model': MODEL_ID}),
-        node('policy_q', 'model', {'model': MODEL_ID, 'freeze': True}),
+        node('policy_q', 'model', {
+            'model': MODEL_ID,
+            'freeze': True
+        }),
         node('smp', 'sampler', {'model': MODEL_ID}),
         node('env_res', 'sandbox_env'),
         node('loss_n', 'loss', {'kind': 'grpo'}),
@@ -50,7 +52,10 @@ def base_declaration():
         node('fwd_q', 'model_forward', {'outputs': ['logps']}),
         node('train', 'train_step', {}),
         node('sync', 'weight_sync'),
-        node('chall', 'challenger', {'seed': 'seed task', 'tokenizer': MODEL_ID}),
+        node('chall', 'challenger', {
+            'seed': 'seed task',
+            'tokenizer': MODEL_ID
+        }),
         node('train_q', 'train_step', {}),
     ]
     edges = [
@@ -77,18 +82,38 @@ def base_declaration():
         edge('fq', 'train_q', 'then', 'chall', 'after'),
     ]
     frames = [
-        {'id': 'loop', 'name': 'solver', 'members': ['driver', 'score', 'adv', 'fwd_q', 'train', 'sync'],
-         'sources': ['driver'], 'consumers': ['score', 'adv', 'train', 'sync'],
-         'budget_owner': 'train', 'feedback': ['f1']},
-        {'id': 'loopq', 'name': 'question', 'members': ['chall', 'train_q'],
-         'sources': ['chall'], 'consumers': ['train_q'],
-         'budget_owner': 'train_q', 'feedback': ['fq']},
+        {
+            'id': 'loop',
+            'name': 'solver',
+            'members': ['driver', 'score', 'adv', 'fwd_q', 'train', 'sync'],
+            'sources': ['driver'],
+            'consumers': ['score', 'adv', 'train', 'sync'],
+            'budget_owner': 'train',
+            'feedback': ['f1']
+        },
+        {
+            'id': 'loopq',
+            'name': 'question',
+            'members': ['chall', 'train_q'],
+            'sources': ['chall'],
+            'consumers': ['train_q'],
+            'budget_owner': 'train_q',
+            'feedback': ['fq']
+        },
     ]
     # Derived, not a literal: a hardcoded version rots the moment REGISTRY_VERSION is bumped, and
     # every case built on this fixture then fails on the version gate instead of what it targets.
-    return {'version': REGISTRY_VERSION, 'workflow_id': 'two-loop-test',
-            'resource': {'mode': 'local', 'cards': [0, 1, 2, 3]},
-            'nodes': nodes, 'edges': edges, 'frames': frames}
+    return {
+        'version': REGISTRY_VERSION,
+        'workflow_id': 'two-loop-test',
+        'resource': {
+            'mode': 'local',
+            'cards': [0, 1, 2, 3]
+        },
+        'nodes': nodes,
+        'edges': edges,
+        'frames': frames
+    }
 
 
 def with_second_model(declaration):
@@ -97,7 +122,10 @@ def with_second_model(declaration):
     port (fields declared by its ``outputs`` param); extras reach train_step via the ``lanes`` slot."""
     result = copy.deepcopy(declaration)
     result['nodes'] += [
-        node('policy2', 'model', {'model': MODEL_ID, 'freeze': True}),
+        node('policy2', 'model', {
+            'model': MODEL_ID,
+            'freeze': True
+        }),
         node('fwd', 'model_forward', {'outputs': ['logps']}),
     ]
     result['edges'] += [
@@ -115,9 +143,7 @@ def with_checkpoint(declaration):
     """A loop-free checkpoint consuming the solver loop's step receipt."""
     result = copy.deepcopy(declaration)
     result['nodes'].append(node('ckpt', 'checkpoint'))
-    result['edges'] += [
-        edge('xck', 'train', 'step', 'ckpt', 'step'),
-        edge('e_ck', 'policy', 'model', 'ckpt', 'model')]
+    result['edges'] += [edge('xck', 'train', 'step', 'ckpt', 'step'), edge('e_ck', 'policy', 'model', 'ckpt', 'model')]
     return result
 
 
@@ -125,13 +151,26 @@ def v3_declaration():
     """A v3 GRPO graph: mode params, dataset wired straight into the driver,
     loss/scorer still params of train_step/score."""
     nodes = [
-        node('policy', 'model', {'model': MODEL_ID, 'mode': 'ray'}),
-        node('smp', 'sampler', {'model': MODEL_ID, 'mode': 'ray'}),
+        node('policy', 'model', {
+            'model': MODEL_ID,
+            'mode': 'ray'
+        }),
+        node('smp', 'sampler', {
+            'model': MODEL_ID,
+            'mode': 'ray'
+        }),
         node('ds', 'dataset', {'dataset': ['AI-ModelScope/gsm8k']}),
         node('driver', 'streaming_driver', {'tokenizer': 'tiny/test'}),
-        node('score', 'score', {'scorer': 'math', 'scorer_kwargs': {}}),
+        node('score', 'score', {
+            'scorer': 'math',
+            'scorer_kwargs': {}
+        }),
         node('adv', 'advantage'),
-        node('train', 'train_step', {'tokenizer': MODEL_ID, 'loss': 'grpo', 'loss_kwargs': {}}),
+        node('train', 'train_step', {
+            'tokenizer': MODEL_ID,
+            'loss': 'grpo',
+            'loss_kwargs': {}
+        }),
         node('sync', 'weight_sync'),
     ]
     edges = [
@@ -148,12 +187,17 @@ def v3_declaration():
         edge('f1', 'sync', 'then', 'driver', 'after'),
     ]
     frames = [
-        {'id': 'loop', 'name': 'grpo', 'members': ['driver', 'score', 'adv', 'train', 'sync'],
-         'sources': ['driver'], 'consumers': ['score', 'adv', 'train', 'sync'],
-         'budget_owner': 'train', 'feedback': ['f1']},
+        {
+            'id': 'loop',
+            'name': 'grpo',
+            'members': ['driver', 'score', 'adv', 'train', 'sync'],
+            'sources': ['driver'],
+            'consumers': ['score', 'adv', 'train', 'sync'],
+            'budget_owner': 'train',
+            'feedback': ['f1']
+        },
     ]
-    return {'version': 3, 'workflow_id': 'v3-grpo',
-            'nodes': nodes, 'edges': edges, 'frames': frames}
+    return {'version': 3, 'workflow_id': 'v3-grpo', 'nodes': nodes, 'edges': edges, 'frames': frames}
 
 
 class FakeResource:
@@ -255,15 +299,16 @@ def build_fakes(declaration, *, batches=8, delays=None):
         if lifecycle == 'Resource':
             fakes[graph_node.id] = FakeResource(node_id=graph_node.id)
         elif lifecycle == 'Iterator':
-            fakes[graph_node.id] = FakeIterator(node_id=graph_node.id,
-                                                batches=[f'b{i}' for i in range(batches)])
+            fakes[graph_node.id] = FakeIterator(node_id=graph_node.id, batches=[f'b{i}' for i in range(batches)])
         else:
             descriptor = graph.descriptor(graph_node.id)
-            output_keys = [port.key for port in descriptor.ports_out
-                           if not port.enabled_by
-                           or port.key in (graph_node.params.get('outputs') or [])]
+            output_keys = [
+                port.key for port in descriptor.ports_out
+                if not port.enabled_by or port.key in (graph_node.params.get('outputs') or [])
+            ]
             fakes[graph_node.id] = FakeStage(
-                node_id=graph_node.id, output_keys=output_keys,
+                node_id=graph_node.id,
+                output_keys=output_keys,
                 delay=(delays or {}).get(graph_node.id, 0.0),
                 optimizer_steps=1 if graph_node.type == 'train_step' else 0)
     return graph, fakes
@@ -276,7 +321,8 @@ def build_controller(declaration, *, batches=8, delays=None):
     events = []
     recorded = {}
     controller = DAGController(
-        graph, resolve=fakes.__getitem__,
+        graph,
+        resolve=fakes.__getitem__,
         event=lambda kind, **payload: events.append((kind, payload)),
         record_output=lambda node_id, node_type, output: recorded.__setitem__(node_id, output))
     return controller, fakes, events, recorded

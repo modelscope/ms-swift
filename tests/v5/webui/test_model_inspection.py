@@ -1,23 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import dataclasses
 import os
+import pytest
 import subprocess
 import sys
+import torch
 from types import SimpleNamespace
 
-import pytest
-import torch
-
 from swift.dev.config import ModelConfig, TrainConfig, TunerConfig
-from swift.dev.webui.model_inspection import (
-    StructureNode,
-    _apply_config_training,
-    _clear_cache,
-    _meta_structure,
-    _part_for_path,
-    inspect_model,
-)
 from swift.dev.model.loader import ModelArch
+from swift.dev.webui.model_inspection import (StructureNode, _apply_config_training, _clear_cache, _meta_structure,
+                                              _part_for_path, inspect_model)
 
 
 def _save_tokenizer(directory):
@@ -26,15 +19,20 @@ def _save_tokenizer(directory):
     from transformers import PreTrainedTokenizerFast
     tokenizer = Tokenizer(WordLevel({f'w{i}': i for i in range(64)}, unk_token='w0'))
     PreTrainedTokenizerFast(
-        tokenizer_object=tokenizer, unk_token='w0', pad_token='w0', bos_token_id=1, eos_token_id=2
-    ).save_pretrained(directory)
+        tokenizer_object=tokenizer, unk_token='w0', pad_token='w0', bos_token_id=1,
+        eos_token_id=2).save_pretrained(directory)
 
 
 def _build_text(directory, layers=2):
     import transformers
     config = transformers.Qwen2Config(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=layers,
-        num_attention_heads=4, num_key_value_heads=2, max_position_embeddings=64,
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=layers,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
         tie_word_embeddings=True)
     transformers.Qwen2ForCausalLM(config).save_pretrained(directory)
     _save_tokenizer(directory)
@@ -44,13 +42,28 @@ def _build_text(directory, layers=2):
 def _build_vl(directory):
     import transformers
     text = {
-        'vocab_size': 64, 'hidden_size': 16, 'intermediate_size': 32, 'num_hidden_layers': 2,
-        'num_attention_heads': 4, 'num_key_value_heads': 2, 'max_position_embeddings': 64,
-        'head_dim': 8, 'tie_word_embeddings': True, 'bos_token_id': 1, 'eos_token_id': 2,
+        'vocab_size': 64,
+        'hidden_size': 16,
+        'intermediate_size': 32,
+        'num_hidden_layers': 2,
+        'num_attention_heads': 4,
+        'num_key_value_heads': 2,
+        'max_position_embeddings': 64,
+        'head_dim': 8,
+        'tie_word_embeddings': True,
+        'bos_token_id': 1,
+        'eos_token_id': 2,
     }
     vision = {
-        'depth': 2, 'hidden_size': 16, 'intermediate_size': 32, 'num_heads': 4, 'out_hidden_size': 16,
-        'patch_size': 2, 'temporal_patch_size': 2, 'spatial_merge_size': 2, 'in_channels': 3,
+        'depth': 2,
+        'hidden_size': 16,
+        'intermediate_size': 32,
+        'num_heads': 4,
+        'out_hidden_size': 16,
+        'patch_size': 2,
+        'temporal_patch_size': 2,
+        'spatial_merge_size': 2,
+        'in_channels': 3,
     }
     config = transformers.Qwen2_5_VLConfig(text_config=text, vision_config=vision)
     transformers.Qwen2_5_VLForConditionalGeneration(config).save_pretrained(directory)
@@ -119,8 +132,11 @@ assert 'swift.dev.model.loader' not in sys.modules
 assert 'transformers' not in sys.modules
 assert 'torch' not in sys.modules
 """
-    subprocess.run(
-        [sys.executable, '-c', code, path], check=True, env=os.environ.copy(), capture_output=True, text=True)
+    subprocess.run([sys.executable, '-c', code, path],
+                   check=True,
+                   env=os.environ.copy(),
+                   capture_output=True,
+                   text=True)
 
 
 def test_megatron_static_view_carries_parallel_and_lora_rules(tmp_path):
@@ -129,7 +145,11 @@ def test_megatron_static_view_carries_parallel_and_lora_rules(tmp_path):
         ModelConfig(model=path, model_type='qwen2_5'),
         training=True,
         backend='megatron',
-        parallel={'tp': 2, 'pp': 2, 'sp': True},
+        parallel={
+            'tp': 2,
+            'pp': 2,
+            'sp': True
+        },
         tuner_config=TunerConfig(target_modules=['all-linear']))
     assert result['model']['backend'] == 'megatron'
     assert result['model']['parallel'] == {'tp': 2, 'pp': 2, 'sp': True}
@@ -164,8 +184,12 @@ def test_resolve_reuses_local_hub_cache(tmp_path, monkeypatch):
     snapshot = tmp_path / 'models' / 'Org--Tiny' / 'snapshots' / 'master'
     snapshot.mkdir(parents=True)
     transformers.Qwen2Config(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2,
-        num_attention_heads=4, num_key_value_heads=2).save_pretrained(snapshot)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2).save_pretrained(snapshot)
     monkeypatch.setenv('MODELSCOPE_CACHE', str(tmp_path))
     result = inspect_model(ModelConfig(model='Org/Tiny', model_type='qwen2_5'))
     assert result['model']['model_dir'] == str(snapshot)
@@ -174,8 +198,12 @@ def test_resolve_reuses_local_hub_cache(tmp_path, monkeypatch):
 def test_config_estimates_params_when_weights_are_absent(tmp_path):
     import transformers
     config = transformers.Qwen2Config(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=3,
-        num_attention_heads=4, num_key_value_heads=2)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=3,
+        num_attention_heads=4,
+        num_key_value_heads=2)
     config.save_pretrained(tmp_path)
     _save_tokenizer(tmp_path)
     result = inspect_model(ModelConfig(model=str(tmp_path), model_type='qwen2_5'))
@@ -185,8 +213,7 @@ def test_config_estimates_params_when_weights_are_absent(tmp_path):
 
 def test_config_multimodal_parts_and_estimated_training(tmp_path):
     path = _build_vl(tmp_path)
-    result = inspect_model(
-        ModelConfig(model=path, model_type='qwen2_5_vl'), training=True, tuner_config=TunerConfig())
+    result = inspect_model(ModelConfig(model=path, model_type='qwen2_5_vl'), training=True, tuner_config=TunerConfig())
     assert _node(result, 'llm.decoder')['repeat'] == 2
     assert _node(result, 'vit')['training']['status'] == 'frozen_base'
     assert _node(result, 'aligner')['training']['status'] == 'frozen_base'
@@ -227,8 +254,12 @@ def test_meta_cache_and_training_config_invalidation(tmp_path, monkeypatch):
     def worker(model_config, tuner_config, train_config, **kwargs):
         calls.append(tuner_config.target_modules)
         return {
-            'detail': 'meta', 'requested_detail': 'meta', 'nodes': [], 'warnings': [],
-            'config_fingerprint': 'test', 'summary': {},
+            'detail': 'meta',
+            'requested_detail': 'meta',
+            'nodes': [],
+            'warnings': [],
+            'config_fingerprint': 'test',
+            'summary': {},
         }
 
     monkeypatch.setattr('swift.dev.webui.model_inspection._run_meta_worker', worker)
@@ -237,9 +268,7 @@ def test_meta_cache_and_training_config_invalidation(tmp_path, monkeypatch):
     inspect_model(config, detail='meta', training=True, tuner_config=tuner)
     inspect_model(config, detail='meta', training=True, tuner_config=tuner)
     assert len(calls) == 1
-    inspect_model(
-        config, detail='meta', training=True,
-        tuner_config=TunerConfig(target_modules=['v_proj']))
+    inspect_model(config, detail='meta', training=True, tuner_config=TunerConfig(target_modules=['v_proj']))
     assert len(calls) == 2
 
 
@@ -252,15 +281,15 @@ def test_explicit_lora_matches_peft_trainable_paths(tmp_path):
     path = _build_text(tmp_path)
     tuner = TunerConfig(target_modules=['q_proj', 'v_proj'])
     # Unfold the layer group: this test audits per-path trainable status against PEFT.
-    result = _meta(
-        path, expand='model.layers', training=True, tuner_config=tuner, train_config=None, frozen=False)
+    result = _meta(path, expand='model.layers', training=True, tuner_config=tuner, train_config=None, frozen=False)
     with torch.device('meta'):
         model = AutoModelForCausalLM.from_config(AutoConfig.from_pretrained(path))
         model = get_peft_model(model, _build_adapter_config(tuner))
     expected = {name for name, parameter in model.named_parameters() if parameter.requires_grad}
     assert _trainable_paths(result) == expected
-    assert result['summary']['training']['trainable_params'] == sum(
-        parameter.numel() for parameter in model.parameters() if parameter.requires_grad)
+    assert result['summary']['training']['trainable_params'] == sum(parameter.numel()
+                                                                    for parameter in model.parameters()
+                                                                    if parameter.requires_grad)
     q_proj = _node(result, 'base_model.model.model.layers.0.self_attn.q_proj.base_layer')
     assert q_proj['training']['status'] == 'frozen_base'
     assert result['summary']['training']['adapter_params'] > 0
@@ -270,16 +299,24 @@ def test_multimodal_all_linear_respects_freeze_parts(tmp_path):
     path = _build_vl(tmp_path)
     cases = [
         ({}, {'llm'}),
-        ({'freeze_vit': False}, {'llm', 'vit'}),
-        ({'freeze_aligner': False}, {'llm', 'aligner'}),
+        ({
+            'freeze_vit': False
+        }, {'llm', 'vit'}),
+        ({
+            'freeze_aligner': False
+        }, {'llm', 'aligner'}),
     ]
     for overrides, expected_parts in cases:
         result = _meta(
-            path, model_type='qwen2_5_vl', training=True,
-            tuner_config=TunerConfig(**overrides), train_config=None, frozen=False)
+            path,
+            model_type='qwen2_5_vl',
+            training=True,
+            tuner_config=TunerConfig(**overrides),
+            train_config=None,
+            frozen=False)
         adapter_parts = {
-            node['part'] for node in result['nodes']
-            if node['kind'] == 'adapter' and node['training']['trainable_params']
+            node['part']
+            for node in result['nodes'] if node['kind'] == 'adapter' and node['training']['trainable_params']
         }
         assert adapter_parts == expected_parts
         assert result['summary']['training']['verified']
@@ -288,12 +325,14 @@ def test_multimodal_all_linear_respects_freeze_parts(tmp_path):
 def test_modules_to_save_and_frozen_model_are_verified(tmp_path):
     path = _build_text(tmp_path)
     result = _meta(
-        path, training=True,
+        path,
+        training=True,
         tuner_config=TunerConfig(target_modules=['q_proj'], modules_to_save=['all-norm']),
-        train_config=None, frozen=False)
+        train_config=None,
+        frozen=False)
     assert result['summary']['training']['modules_to_save_params'] > 0
-    assert any(parameter['status'] == 'trainable_copy'
-               for node in result['nodes'] for parameter in node['training']['parameters'])
+    assert any(parameter['status'] == 'trainable_copy' for node in result['nodes']
+               for parameter in node['training']['parameters'])
     frozen = _meta(path, training=True, tuner_config=TunerConfig(), train_config=None, frozen=True)
     assert frozen['summary']['training']['trainable_params'] == 0
     assert frozen['summary']['training']['status'] == 'frozen_base'
@@ -303,11 +342,9 @@ def test_modules_to_save_and_frozen_model_are_verified(tmp_path):
 def test_full_freeze_rules_and_part_priority(tmp_path):
     path = _build_text(tmp_path)
     result = _meta(
-        path, training=True, tuner_config=None,
-        train_config=TrainConfig(freeze_parameters_ratio=1.0), frozen=False)
+        path, training=True, tuner_config=None, train_config=TrainConfig(freeze_parameters_ratio=1.0), frozen=False)
     assert result['summary']['training']['trainable_params'] == 0
-    arch = ModelArch(language_model='model.language_model', vision_tower='model.visual',
-                     aligner='model.visual.merger')
+    arch = ModelArch(language_model='model.language_model', vision_tower='model.visual', aligner='model.visual.merger')
     assert _part_for_path('model.visual.merger.proj', arch) == 'aligner'
     assert _part_for_path('model.visual.blocks.0', arch) == 'vit'
 
@@ -341,8 +378,8 @@ def test_trainable_tokens_marks_only_the_embedding(tmp_path):
 
 def test_config_arch_matches_loader_arch():
     """The dependency-free table must mirror ``loader/*.py`` for the families it covers."""
-    from swift.dev.webui.model_inspection import _config_arch
     from swift.dev.model.loader import MODEL_MAPPING
+    from swift.dev.webui.model_inspection import _config_arch
 
     covered = 0
     for model_type, loader_cls in MODEL_MAPPING.items():

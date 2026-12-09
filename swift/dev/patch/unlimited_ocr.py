@@ -12,11 +12,10 @@
 * A multi-GPU forward aligns tensors before ``torch.cat`` / ``Tensor.masked_scatter_``.
 """
 import sys
-
 import torch
-from twinkle.patch import Patch
 
 from swift.dev.utils import get_logger
+from twinkle.patch import Patch
 
 logger = get_logger()
 
@@ -49,6 +48,7 @@ def _output_to_input_device_hook(module, args, kwargs, output):
 
 
 def _passthrough_4d(origin):
+
     def _prepare_4d_causal_attention_mask(attention_mask, *args, **kwargs):
         if attention_mask is not None and attention_mask.ndim == 4:
             return attention_mask
@@ -72,8 +72,7 @@ def _align_devices_forward(origin_forward):
             if ref_device is None:
                 return origin_cat(tensors, dim, **cat_kwargs)
             aligned = [
-                t.to(ref_device) if isinstance(t, torch.Tensor) and t.device != ref_device else t
-                for t in tensors
+                t.to(ref_device) if isinstance(t, torch.Tensor) and t.device != ref_device else t for t in tensors
             ]
             return origin_cat(aligned, dim, **cat_kwargs)
 
@@ -109,29 +108,27 @@ class UnlimitedOCRPatch(Patch):
     def __call__(self, module, *args, **kwargs):
         inner = module.model
         self._handles.append(inner.embed_tokens.register_forward_hook(_output_clone_hook))
-        for part in (inner.sam_model, getattr(inner, "vision_model", None), inner.projector, inner):
+        for part in (inner.sam_model, getattr(inner, 'vision_model', None), inner.projector, inner):
             if part is not None:
-                self._handles.append(
-                    part.register_forward_hook(_output_to_input_device_hook, with_kwargs=True))
+                self._handles.append(part.register_forward_hook(_output_to_input_device_hook, with_kwargs=True))
 
-        sliding_window = getattr(module.config, "sliding_window_size", None)
+        sliding_window = getattr(module.config, 'sliding_window_size', None)
         if sliding_window is not None:
             module.config._ring_window = sliding_window
-            logger.info("[UnlimitedOCR] R-SWA enabled: ring_window=%d", sliding_window)
+            logger.info('[UnlimitedOCR] R-SWA enabled: ring_window=%d', sliding_window)
             # The decoder's mask helper lives on DeepseekV2Model's module; find it through the MRO.
             for cls in type(inner).__mro__:
-                if cls.__name__ == "DeepseekV2Model":
+                if cls.__name__ == 'DeepseekV2Model':
                     mod = sys.modules[cls.__module__]
-                    if not getattr(mod, "_rswa_patched_global", False):
+                    if not getattr(mod, '_rswa_patched_global', False):
                         self._rswa_module = mod
                         self._origin_rswa = mod._prepare_4d_causal_attention_mask
                         mod._prepare_4d_causal_attention_mask = _passthrough_4d(self._origin_rswa)
                         mod._rswa_patched_global = True
-                        logger.info("[UnlimitedOCR] Patched _prepare_4d_causal_attention_mask in %s",
-                                    cls.__module__)
+                        logger.info('[UnlimitedOCR] Patched _prepare_4d_causal_attention_mask in %s', cls.__module__)
                     break
         else:
-            logger.warning("[UnlimitedOCR] sliding_window_size config not found, R-SWA may not work.")
+            logger.warning('[UnlimitedOCR] sliding_window_size config not found, R-SWA may not work.')
 
         # Bare nn.Parameters concatenated inside forward; a forward hook cannot move them.
         try:
@@ -139,22 +136,21 @@ class UnlimitedOCRPatch(Patch):
             inner.image_newline.data = inner.image_newline.data.to(vision_device)
             inner.view_seperator.data = inner.view_seperator.data.to(vision_device)
         except Exception as e:  # noqa: BLE001 -- device fixup must never break the load
-            logger.warning("[UnlimitedOCR] Failed to fix parameter device: %s", e)
+            logger.warning('[UnlimitedOCR] Failed to fix parameter device: %s', e)
 
-        devices = {str(p.device) for p in module.parameters() if p.device.type == "cuda"}
+        devices = {str(p.device) for p in module.parameters() if p.device.type == 'cuda'}
         if len(devices) > 1:
-            modeling_module = next(
-                (mod for name, mod in sys.modules.items() if "modeling_unlimitedocr" in name), None)
-            model_cls = getattr(modeling_module, "UnlimitedOCRModel", None) if modeling_module else None
-            if model_cls is not None and not getattr(model_cls, "_swift_multi_gpu_patched", False):
+            modeling_module = next((mod for name, mod in sys.modules.items() if 'modeling_unlimitedocr' in name), None)
+            model_cls = getattr(modeling_module, 'UnlimitedOCRModel', None) if modeling_module else None
+            if model_cls is not None and not getattr(model_cls, '_swift_multi_gpu_patched', False):
                 self._model_cls = model_cls
                 self._origin_forward = model_cls.forward
                 model_cls.forward = _align_devices_forward(self._origin_forward)
                 model_cls._swift_multi_gpu_patched = True
-                logger.info("[UnlimitedOCR] Multi-GPU patch applied (%d GPUs).", len(devices))
+                logger.info('[UnlimitedOCR] Multi-GPU patch applied (%d GPUs).', len(devices))
             else:
-                logger.warning("[UnlimitedOCR] Multi-GPU deployment failed to apply patch. If an "
-                               "inference error occurs, check whether `modeling_unlimitedocr` loaded.")
+                logger.warning('[UnlimitedOCR] Multi-GPU deployment failed to apply patch. If an '
+                               'inference error occurs, check whether `modeling_unlimitedocr` loaded.')
         return module
 
     def unpatch(self, module, *args, **kwargs):

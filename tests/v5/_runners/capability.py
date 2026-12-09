@@ -22,11 +22,16 @@ def main(spec: dict) -> None:
     # constructor is what opts out of the training default (Config records the named fields).
     distributed_config = DistributedConfig(mode='local', **spec['distributed'])
     checkpoint_config = CheckpointConfig()
-    process_configs(model_config, template_config, dataset_config, train_config, distributed_config,
-                    checkpoint_config)
+    process_configs(model_config, template_config, dataset_config, train_config, distributed_config, checkpoint_config)
 
-    history = run_sft(model_config, template_config, dataset_config, train_config, distributed_config,
-                      checkpoint_config, output_dir=spec['output_dir'])
+    history = run_sft(
+        model_config,
+        template_config,
+        dataset_config,
+        train_config,
+        distributed_config,
+        checkpoint_config,
+        output_dir=spec['output_dir'])
 
     import torch.distributed as dist
     if not dist.is_initialized() or dist.get_rank() == 0:

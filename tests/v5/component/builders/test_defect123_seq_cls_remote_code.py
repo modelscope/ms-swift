@@ -1,12 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """seq_cls model-class resolution for remote-code reward checkpoints: ``_apply_seq_cls_head`` must
 honor the family loader's declared class when it resolves the config's auto_map and pass
 trust_remote_code; native configs keep AutoModelForSequenceClassification.
 """
-from types import SimpleNamespace
-
 from transformers import AutoModel, AutoModelForSequenceClassification
+from types import SimpleNamespace
 
 
 class _StubLoader:
@@ -19,8 +17,13 @@ class _StubLoader:
 
 
 def _cfg(auto_map):
-    return SimpleNamespace(auto_map=auto_map, pad_token_id=0, num_labels=None, problem_type=None,
-                           tie_word_embeddings=True, text_config=None)
+    return SimpleNamespace(
+        auto_map=auto_map,
+        pad_token_id=0,
+        num_labels=None,
+        problem_type=None,
+        tie_word_embeddings=True,
+        text_config=None)
 
 
 def _mc():

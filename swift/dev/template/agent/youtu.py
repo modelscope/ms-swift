@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from typing import TYPE_CHECKING, List, Optional, Tuple, Union
-
 import json
+from typing import TYPE_CHECKING, List, Optional, Tuple, Union
 
 from .hermes import HermesAgentTemplate
 
@@ -20,30 +19,30 @@ class YoutuAgentTemplate(HermesAgentTemplate):
     def _get_tool_responses(self, tool_messages):
         res_tool = []
         for tool_message in tool_messages:
-            tool_content = tool_message["content"]
-            res_tool.append(f"<tool_response>{tool_content}</tool_response>")
-        return "\n".join(res_tool)
+            tool_content = tool_message['content']
+            res_tool.append(f'<tool_response>{tool_content}</tool_response>')
+        return '\n'.join(res_tool)
 
     def _format_tool_responses(
         self,
         assistant_content: str,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
             return super()._format_tool_responses(assistant_content, tool_messages)
         # For Youtu-LLM, tool responses are placed in user message
-        if hasattr(self, "template_meta"):
+        if hasattr(self, 'template_meta'):
             prompt = self.template_meta.prompt
         else:
-            prompt = ["<|User|>{{QUERY}}<|Assistant|>"]
+            prompt = ['<|User|>{{QUERY}}<|Assistant|>']
         # no separator prefix: the encode loop emits chat_sep after the previous response, and
         # the opener (split out of prompt) right before this round's response
         res = []
         total_tool = self._get_tool_responses(tool_messages)
         for context in prompt:
             if isinstance(context, str):
-                context = context.replace("{{QUERY}}", total_tool)
+                context = context.replace('{{QUERY}}', total_tool)
             res.append(context)
         return assistant_content, res
 
@@ -57,32 +56,26 @@ class YoutuAgentTemplate(HermesAgentTemplate):
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         tool_descs = [json.dumps(self.wrap_tool(tool), ensure_ascii=False) for tool in tools]
-        system = system or ""
+        system = system or ''
         if system:
-            system = f"{system}\n\n"
-        return (
-            f"""{system}<|begin_of_tool_description|>Tool calling capabilities.
+            system = f'{system}\n\n'
+        return (f"""{system}<|begin_of_tool_description|>Tool calling capabilities.
 You may call one or more functions to assist with the user query. You have the following functions available:
-"""
-            + "\n".join([f"```json\n{desc}\n```" for desc in tool_descs])
-            + """
+""" + '\n'.join([f'```json\n{desc}\n```' for desc in tool_descs]) + """
 For tool call returns, you MUST use the following format:
 <tool_call>{"name": "function-name", "arguments": {"param1": "value1", "param2": "value2"}}</tool_call>
-<|end_of_tool_description|>"""
-        )
+<|end_of_tool_description|>""")
 
     def _format_tool_calls(self, tool_call_messages):
         tool_calls = []
         for message in tool_call_messages:
-            tool_call = self._raw_tool_call(message["content"])
-            arguments = tool_call["arguments"]
+            tool_call = self._raw_tool_call(message['content'])
+            arguments = tool_call['arguments']
             if isinstance(arguments, str):
                 # the jinja prints a str arguments verbatim; only a dict goes through tojson
-                rendered = (
-                    '{"name": ' + json.dumps(tool_call["name"], ensure_ascii=False)
-                    + ', "arguments": ' + arguments + "}"
-                )
+                rendered = ('{"name": ' + json.dumps(tool_call['name'], ensure_ascii=False) + ', "arguments": '
+                            + arguments + '}')
             else:
                 rendered = json.dumps(tool_call, ensure_ascii=False)
-            tool_calls.append(f"<tool_call>{rendered}</tool_call>")
-        return "\n".join(tool_calls)
+            tool_calls.append(f'<tool_call>{rendered}</tool_call>')
+        return '\n'.join(tool_calls)

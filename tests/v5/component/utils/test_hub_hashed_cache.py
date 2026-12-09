@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """The rescue's no-op guard requires a complete plain-name build (dataset_info.json under
 <version>/<hash>); ambiguity among hashed builds resolves to most recent + warning, never refusal."""
+import json
 import logging
 import os
-import shutil
-
-import json
 import pytest
+import shutil
 
 
 def _build_hashed_cache(tmp_path, rows=5):
@@ -59,8 +58,8 @@ def test_hashed_only_rescue_loads_real_rows(tmp_path, monkeypatch):
     _point_cache(monkeypatch, cache)
     resolved = hub._resolve_hashed_cache_config('swift/json', 'default')
     assert resolved is not None and resolved[0] == hashed
-    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                         'reuse_dataset_if_exists', _cache_miss_error(hashed))
+    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                         _cache_miss_error(hashed))
     assert ds is not None and ds.num_rows == 5
 
 
@@ -73,8 +72,8 @@ def test_half_built_plain_dir_does_not_block_rescue(tmp_path, monkeypatch):
     # the incomplete plain dir is ignored by the guard
     resolved = hub._resolve_hashed_cache_config('swift/json', 'default')
     assert resolved is not None and resolved[0] == hashed
-    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                         'reuse_dataset_if_exists', _cache_miss_error(hashed))
+    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                         _cache_miss_error(hashed))
     assert ds is not None and ds.num_rows == 5
 
 
@@ -107,8 +106,8 @@ def test_complete_plain_dir_short_circuits_exactly_as_before(tmp_path, monkeypat
     _point_cache(monkeypatch, cache)
     # resolver no-ops (complete plain build present) -> fallback returns None, original error untouched
     assert hub._resolve_hashed_cache_config('swift/json', 'default') is None
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'reuse_dataset_if_exists', _cache_miss_error(hashed)) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                           _cache_miss_error(hashed)) is None
     # and upstream's own reader serves the complete plain cache without any rescue
     with hub._forced_offline():
         ds = datasets.load_dataset('swift/json', name='default', split='train', cache_dir=str(cache))
@@ -132,8 +131,8 @@ def test_ambiguity_picks_most_recent_and_warns(tmp_path, monkeypatch, caplog):
         resolved = hub._resolve_hashed_cache_config('swift/json', 'default')
     assert resolved is not None and resolved[0] == 'default-bbb'  # most recent, never a refusal
     assert any('most recent' in r.message and 'default-bbb' in r.message for r in caplog.records)
-    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                         'reuse_dataset_if_exists', _cache_miss_error('default-bbb'))
+    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                         _cache_miss_error('default-bbb'))
     assert ds is not None and ds.num_rows == 5
 
 
@@ -142,12 +141,12 @@ def test_fallback_guard_rejects_wrong_error_and_mode(tmp_path, monkeypatch):
     from swift.dev.utils import hub
     cache, hashed = _build_hashed_cache(tmp_path)
     _point_cache(monkeypatch, cache)
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'reuse_dataset_if_exists', ConnectionError('offline')) is None
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'reuse_dataset_if_exists', ValueError('unrelated')) is None
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'force_redownload', _cache_miss_error(hashed)) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                           ConnectionError('offline')) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                           ValueError('unrelated')) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'force_redownload',
+                                           _cache_miss_error(hashed)) is None
 
 
 def test_fallback_rescues_the_half_built_leaf_residue(tmp_path, monkeypatch):
@@ -161,12 +160,12 @@ def test_fallback_rescues_the_half_built_leaf_residue(tmp_path, monkeypatch):
     (residue / 'data-train.arrow').write_bytes(b'')  # a half-written shard, no dataset_info.json
 
     missing_info = FileNotFoundError(2, 'No such file or directory', str(residue / 'dataset_info.json'))
-    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                         'reuse_dataset_if_exists', missing_info)
+    ds = hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                         missing_info)
     assert ds is not None and ds.num_rows == 5
 
     other_file = FileNotFoundError(2, 'No such file or directory', str(residue / 'data-train.arrow'))
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'reuse_dataset_if_exists', other_file) is None
-    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False,
-                                           'force_redownload', missing_info) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'reuse_dataset_if_exists',
+                                           other_file) is None
+    assert hub._load_hashed_cache_fallback('swift/json', 'default', 'train', False, 'force_redownload',
+                                           missing_info) is None

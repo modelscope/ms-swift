@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Standalone entry that runs ONE dev transformers-backend SFT shape and reports what it measured.
 
 Run twice over the same two samples: --shape dp2 under torchrun (one sample per rank) and
@@ -26,7 +25,7 @@ def _run(shape, data_path, out_dir):
 
     import swift.dev.builder as builders
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
-                                   TrainConfig, TunerConfig)
+                                  TrainConfig, TunerConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     captured = {}

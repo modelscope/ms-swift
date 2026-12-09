@@ -19,10 +19,8 @@ Run from the repository root (CI does this after every merge to ``main``)::
 from __future__ import annotations
 
 import re
+from doc_common import DOC_PATHS, PROSE, build_tags_legend, extract_block, hub_link, read_doc, replace_block, write_doc
 from typing import Dict, List, Optional, Tuple
-
-from doc_common import (DOC_PATHS, PROSE, build_tags_legend, extract_block, hub_link, read_doc, replace_block,
-                        write_doc)
 
 from swift.dev.dataset.loader import DATASET_MAPPING
 

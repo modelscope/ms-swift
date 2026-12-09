@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
@@ -12,15 +13,8 @@ class MergeCliConfig:
 def parse_merge_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import flag_names, parse_configs_strict, resolve_argv
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        ModelConfig,
-        PluginConfig,
-        RuntimeConfig,
-        TemplateConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, ModelConfig, PluginConfig, RuntimeConfig,
+                                  TemplateConfig, TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags('merge', effective_argv)
@@ -29,8 +23,8 @@ def parse_merge_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         RuntimeConfig
     ]
     configs = parse_configs_strict(classes, effective_argv, command='swift merge', load_args_default=True)
-    names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'checkpoint_config',
-             'tuner_config', 'cli_config', 'runtime_config')
+    names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'checkpoint_config', 'tuner_config',
+             'cli_config', 'runtime_config')
     result = dict(zip(names, configs))
     result['checkpoint_config']._output_dir_explicit = 'output_dir' in flag_names(effective_argv)
     return result

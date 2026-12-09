@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import copy
 from typing import TYPE_CHECKING, Optional
 
@@ -9,27 +10,21 @@ from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import build_policy_stream
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import PolicyResources
-from swift.dev.recipe.utils import (
-    CRITIC_GROUP,
-    REF_GROUP,
-    auxiliary_mesh,
-    build_rl_sampler,
-    resolve_reward_scorers,
-)
+from swift.dev.recipe.utils import CRITIC_GROUP, REF_GROUP, auxiliary_mesh, build_rl_sampler, resolve_reward_scorers
 
 if TYPE_CHECKING:
-    from twinkle import DeviceMesh
-    from twinkle.advantage.base import Advantage
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
     from swift.dev.config import RewardConfig, RLConfig
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
+    from twinkle import DeviceMesh
+    from twinkle.advantage.base import Advantage
 
 
 def needs_critic(rl: RLConfig) -> bool:
     normalize_advantage_estimator(rl)
-    return rl.advantage_estimator == "gae"
+    return rl.advantage_estimator == 'gae'
 
 
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
@@ -45,23 +40,23 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if needs_critic(rl) or (rl.beta and rl.calculate_KL is not False):
         if not disable and (rl.ref_model or needs_critic(rl)):
-            spec = (
-                (rl.reference_parallel_spec or configs.distributed.parallel_spec)
-                if rl.sync_ref_model
-                else rl.ref_parallel_spec
-            )
+            spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
+                    if rl.sync_ref_model else rl.ref_parallel_spec)
             requests.append((REF_GROUP, spec))
     requests.extend(teacher_group_requests(configs))
-    requests.extend((f"reward_{i}", reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
+    requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
     # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
     for index in range(len(split_channel(list(reward.prm))[1])):
-        requests.append((f"prm_{index}", reward.prm_parallel_spec))
+        requests.append((f'prm_{index}', reward.prm_parallel_spec))
     return requests
 
 
-def build_advantage(
-    rl: RLConfig, reward: RewardConfig, *, use_prm: bool, has_teacher: bool, remote_group=None
-) -> Advantage:
+def build_advantage(rl: RLConfig,
+                    reward: RewardConfig,
+                    *,
+                    use_prm: bool,
+                    has_teacher: bool,
+                    remote_group=None) -> Advantage:
     from twinkle.advantage import ESTIMATORS, GAEAdvantage
 
     normalize_rl_type(rl)
@@ -69,10 +64,10 @@ def build_advantage(
     if use_prm:
         common.update(use_prm=True, prm_orm_mix=reward.prm_orm_mix, prm_weights=reward.prm_weights)
     if remote_group is not None:
-        common["remote_group"] = remote_group
+        common['remote_group'] = remote_group
     if needs_critic(rl):
         options = dict(
-            kl_kind="k1",
+            kl_kind='k1',
             gamma=rl.gamma,
             gae_lambda=rl.lam,
             gae_lambda_alpha=rl.lam_alpha,
@@ -88,7 +83,7 @@ def build_advantage(
     options = dict(
         num_generations=rl.num_generations,
         reward_weights=reward.orm_weights,
-        scale_rewards=rl.scale_rewards or "group",
+        scale_rewards=rl.scale_rewards or 'group',
         beta=float(rl.beta or 0.0),
         kl_in_reward=bool(rl.kl_in_reward and rl.beta),
         sdar_loss_coef=rl.sdar_loss_coef,
@@ -97,11 +92,11 @@ def build_advantage(
         segment_discount=rl.segment_discount,
         **common,
     )
-    if rl.advantage_estimator == "gpg":
-        options["f_norm"] = rl.f_norm
-    if rl.advantage_reweight == "rlsd":
+    if rl.advantage_estimator == 'gpg':
+        options['f_norm'] = rl.f_norm
+    if rl.advantage_reweight == 'rlsd':
         options.update(
-            teacher_reweight="rlsd",
+            teacher_reweight='rlsd',
             rlsd_lambda=rl.rlsd_lambda,
             rlsd_lambda_warmup_steps=rl.rlsd_lambda_warmup_steps,
             rlsd_lambda_decay_steps=rl.rlsd_lambda_decay_steps,
@@ -109,13 +104,15 @@ def build_advantage(
             rlsd_negative_only=rl.rlsd_negative_only,
         )
     elif has_teacher and not use_prm and rl.sdar_loss_coef <= 0:
-        options.update(teacher_reweight="expand", teacher_kl_coef=rl.teacher_kl_coef)
+        options.update(teacher_reweight='expand', teacher_kl_coef=rl.teacher_kl_coef)
     return ESTIMATORS[rl.advantage_estimator](**options)
 
 
-def build_critic(
-    configs: RecipeConfigs, template: Template, max_steps: int, *, device_mesh: Optional["DeviceMesh"] = None
-) -> TrainingModel:
+def build_critic(configs: RecipeConfigs,
+                 template: Template,
+                 max_steps: int,
+                 *,
+                 device_mesh: Optional['DeviceMesh'] = None) -> TrainingModel:
     from swift.dev.builder import build_model
     from swift.dev.builder.model import derive_model_config
     from swift.dev.builder.optimizer import configure_optimizer
@@ -129,25 +126,25 @@ def build_critic(
     # The critic keeps the policy's checkpoint when no ORM model seeds it: the copy then keeps the
     # policy's portable id too (repointing it at the resolved snapshot dir would match no family).
     value_config = derive_model_config(configs.model, model=orm_models[0] if orm_models else None)
-    value_config.task_type, value_config.num_labels = "seq_cls", 1
+    value_config.task_type, value_config.num_labels = 'seq_cls', 1
     value_dist = configs.distributed
     # A LoRA policy gets a LoRA critic: the value head rides modules_to_save (fully trainable)
     # while the frozen backbone needs no fp32 buffers; remote attaches its own adapter below.
     value_tuner = None
     critic_train = configs.train
-    if configs.distributed.mode == "remote":
+    if configs.distributed.mode == 'remote':
         from peft import LoraConfig
 
         from swift.dev.builder.adapter import _lora_common_kwargs
         from swift.dev.builder.remote import build_remote_model, configure_remote_processor
 
-        if not has_adapter(configs.tuner) or configs.tuner.tuner != "lora":
-            raise ValueError("A remote critic requires tuner=lora to attach its value head.")
+        if not has_adapter(configs.tuner) or configs.tuner.tuner != 'lora':
+            raise ValueError('A remote critic requires tuner=lora to attach its value head.')
         value = build_remote_model(value_config, configs.distributed)
         value.add_adapter_to_model(
-            "default",
+            'default',
             LoraConfig(**_lora_common_kwargs(configs.tuner, task_type=None)),
-            task="seq_cls",
+            task='seq_cls',
             num_labels=1,
             gradient_accumulation_steps=configs.train.gradient_accumulation_steps,
         )
@@ -158,29 +155,29 @@ def build_critic(
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
         value_dist.nproc_per_node = critic_world
-        value_dist.parallel_spec = rl.critic_parallel_spec or f"dp{critic_world}"
+        value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
         # The per-axis knobs still describe the policy; other readers (processor padding width,
         # DeepSpeed batch size) consult them, so spell the critic's layout there too.
         from twinkle import DeviceMesh
 
         axes = DeviceMesh.parse_spec(value_dist.parallel_spec)
-        value_dist.tensor_model_parallel_size = axes.get("tp_size", 1)
-        value_dist.pipeline_model_parallel_size = axes.get("pp_size", 1)
-        value_dist.context_parallel_size = axes.get("cp_size", 1)
-        value_dist.expert_model_parallel_size = axes.get("ep_size", 1)
-        value_dist.sequence_parallel = bool(axes.get("sequence_parallel", False))
-        if has_adapter(configs.tuner) and configs.tuner.tuner == "lora":
+        value_dist.tensor_model_parallel_size = axes.get('tp_size', 1)
+        value_dist.pipeline_model_parallel_size = axes.get('pp_size', 1)
+        value_dist.context_parallel_size = axes.get('cp_size', 1)
+        value_dist.expert_model_parallel_size = axes.get('ep_size', 1)
+        value_dist.sequence_parallel = bool(axes.get('sequence_parallel', False))
+        if has_adapter(configs.tuner) and configs.tuner.tuner == 'lora':
             value_tuner = configs.tuner
         # Critic storage dtype reuses --actor_param_dtype: under megatron a half dtype keeps fp16
         # master params + bf16 grads + precision-aware Adam state, halving the optimizer buffer.
         from swift.dev.builder.model import is_megatron_backend
 
-        actor_dtype = getattr(rl, "actor_param_dtype", "float32")
+        actor_dtype = getattr(rl, 'actor_param_dtype', 'float32')
         critic_train = configs.train
-        if actor_dtype != "float32" and is_megatron_backend(value_dist):
+        if actor_dtype != 'float32' and is_megatron_backend(value_dist):
             critic_train = copy.copy(configs.train)
-            critic_train.main_params_dtype = "fp16"
-            critic_train.main_grads_dtype = "bf16"
+            critic_train.main_params_dtype = 'fp16'
+            critic_train.main_grads_dtype = 'bf16'
             critic_train.use_precision_aware_optimizer = True
             # exp_avg_dtype / exp_avg_sq_dtype keep what configs.train carries, so the caller
             # controls the precision-aware Adam-state precision.
@@ -193,7 +190,7 @@ def build_critic(
             moe_config=configs.moe,
             device_mesh=device_mesh,
             remote_group=CRITIC_GROUP,
-            instance_id="value",
+            instance_id='value',
             torch_dtype=actor_dtype,
         )
         if value_tuner is not None:
@@ -202,11 +199,9 @@ def build_critic(
             # task_type is the critic's own seq_cls (not the policy template's causal_lm) so the
             # value head lands in modules_to_save and trains whole alongside the LoRA backbone.
             apply_tuner(
-                value, value_tuner, gradient_accumulation_steps=1, task_type="seq_cls", model_config=value_config
-            )
-        value.set_processor(
-            InputProcessor, **input_processor_kwargs(template, configs.template, value_dist, value_config)
-        )
+                value, value_tuner, gradient_accumulation_steps=1, task_type='seq_cls', model_config=value_config)
+        value.set_processor(InputProcessor,
+                            **input_processor_kwargs(template, configs.template, value_dist, value_config))
         value.set_template(template)
     configure_ppo_value_loss(value, rl)
     configure_optimizer(
@@ -231,33 +226,27 @@ def build_policy_objects(
     auxiliary_meshes: Optional[dict[str, Optional[DeviceMesh]]] = None,
     teacher_prompt: bool = False,
 ) -> PolicyResources:
-    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
-
     from swift.dev.builder import build_dp_mesh, build_ref_model
+    from swift.dev.builder.streaming import (CONTROL_GROUP, build_rollout, effective_colocate, inflight_rows,
+                                             rollout_sampling_params)
     from swift.dev.builder.teacher import build_teacher_cluster
-    from swift.dev.builder.streaming import (
-        CONTROL_GROUP,
-        build_rollout,
-        effective_colocate,
-        inflight_rows,
-        rollout_sampling_params,
-    )
     from swift.dev.loss import configure_rl_loss, configure_rl_metrics
     from swift.dev.reward.prm import build_prm_segment
     from swift.dev.utils.scoring import PrivilegedView
+    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
     from twinkle.sampler.vllm_sampler.quant_sync import check_quantized_weight_sync
 
     rl, rollout_config, reward = configs.rl, configs.rollout, configs.reward
     assert rl is not None and rollout_config is not None and reward is not None
     normalize_rl_type(rl)
-    remote = configs.distributed.mode == "remote"
+    remote = configs.distributed.mode == 'remote'
     sp = configs.template.sequence_parallel_size
-    mesh = None if remote or (configs.distributed.mode == "ray" and sp <= 1) else build_dp_mesh(configs.distributed, sp)
+    mesh = None if remote or (configs.distributed.mode == 'ray' and sp <= 1) else build_dp_mesh(configs.distributed, sp)
     check_quantized_weight_sync(template.model_info.config, configs.model.model_type, configs.tuner, rollout_config)
     build_config = configs.model
     resume = configs.checkpoint.resume_from_checkpoint if configs.checkpoint is not None else None
     if resume and not has_adapter(configs.tuner) and not remote:
-        build_config = copy.deepcopy(configs.model) if rl.rl_type == "ppo" else copy.copy(configs.model)
+        build_config = copy.deepcopy(configs.model) if rl.rl_type == 'ppo' else copy.copy(configs.model)
         build_config.model = resume
 
     def metric(model):
@@ -280,8 +269,7 @@ def build_policy_objects(
             template,
             max_steps,
             device_mesh=auxiliary_mesh(CRITIC_GROUP, rl.critic_parallel_spec, auxiliary_meshes),
-        ) if needs_critic(rl) else None
-    )
+        ) if needs_critic(rl) else None)
     colocate = effective_colocate(rollout_config, resource_plan)
     sampler = build_rl_sampler(
         model_config=configs.model,
@@ -296,11 +284,10 @@ def build_policy_objects(
     )
     # The critic holds its own DeviceGroup, so the policy's cards lend to the sampler like any run without one.
     engine, adapter = build_policy_stream(
-        model, sampler, rollout_config, configs.distributed, resource_plan, colocate=colocate
-    )
+        model, sampler, rollout_config, configs.distributed, resource_plan, colocate=colocate)
     params = rollout_sampling_params(rl.max_completion_length, configs.generation)
     if rl.score_centering:
-        params["logprobs"] = rl.score_centering_top_k
+        params['logprobs'] = rl.score_centering_top_k
     worker_group = None if remote else CONTROL_GROUP
     scorer_kwargs = dict(
         reward_config=reward,
@@ -313,7 +300,7 @@ def build_policy_objects(
         worker_group=worker_group,
         quantize_config=configs.quantize,
     )
-    orm_scorers, orm_names = resolve_reward_scorers("orm", **scorer_kwargs)
+    orm_scorers, orm_names = resolve_reward_scorers('orm', **scorer_kwargs)
     scorers = {}
     if rollout_config.sandbox_rewards:
         # The reward models answer the sandbox over the rollout's endpoint; rules stay with the driver.
@@ -331,11 +318,12 @@ def build_policy_objects(
         remote=not remote,
         inflight=inflight_rows(rollout_config, batch_size, max(1, rl.num_generations)),
         seed=configs.train.seed,
-        **({'scorers': scorers} if scorers else {}),
+        **({
+            'scorers': scorers
+        } if scorers else {}),
     )
-    ref_spec = (
-        (rl.reference_parallel_spec or configs.distributed.parallel_spec) if rl.sync_ref_model else rl.ref_parallel_spec
-    )
+    ref_spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
+                if rl.sync_ref_model else rl.ref_parallel_spec)
     reference = None
     if critic is not None or (rl.beta and rl.calculate_KL is not False):
         reference = build_ref_model(
@@ -366,7 +354,7 @@ def build_policy_objects(
         privileged=privileged,
         colocate=colocate,
     )
-    prm_scorers, prm_names = resolve_reward_scorers("prm", **scorer_kwargs)
+    prm_scorers, prm_names = resolve_reward_scorers('prm', **scorer_kwargs)
     return PolicyResources(
         model=model,
         critic=critic,
@@ -390,7 +378,7 @@ def build_policy_objects(
             remote_group=worker_group,
         ),
         privileged=privileged,
-        routing=RoutingReplay(remote_group=worker_group) if rl.router_replay_mode != "disabled" else None,
+        routing=RoutingReplay(remote_group=worker_group) if rl.router_replay_mode != 'disabled' else None,
         traj_filter=TrajectoryFilter(remote_group=worker_group) if critic is not None else None,
         prm_segment=build_prm_segment(reward, rollout_config, remote_group=worker_group),
         traj_update=TrajectoryUpdate(remote_group=worker_group),
@@ -399,15 +387,14 @@ def build_policy_objects(
 
 def group_variance(rewards_block, weights):
     import torch
+
     from twinkle.advantage import nanstd, reduce_rewards
 
     if len(rewards_block) <= 1:
         return 0.0
     matrix = torch.tensor(
-        [
-            [float("nan") if value is None or value != value else float(value) for value in row] or [float("nan")]
-            for row in rewards_block
-        ],
+        [[float('nan') if value is None or value != value else float(value) for value in row] or [float('nan')]
+         for row in rewards_block],
         dtype=torch.float32,
     )
     if weights is not None and matrix.shape[1] != len(weights):
@@ -417,11 +404,10 @@ def group_variance(rewards_block, weights):
 
 
 def on_group(rl: RLConfig, reward: RewardConfig, sampling_params: dict, num_orms: int):
-    if not rl.dynamic_sample and rl.advantage_estimator != "remax":
+    if not rl.dynamic_sample and rl.advantage_estimator != 'remax':
         return None
-    from twinkle.data_format import attach_user_data
-
     from swift.dev.utils.scoring import build_reward_weights
+    from twinkle.data_format import attach_user_data
 
     weights = build_reward_weights(reward.orm_weights, num_orms) if num_orms else None
 
@@ -429,11 +415,10 @@ def on_group(rl: RLConfig, reward: RewardConfig, sampling_params: dict, num_orms
         rows = []
         if rl.dynamic_sample and group_variance([list(sample.orm_reward or ()) for sample in samples], weights) <= 0:
             rows = [copy.deepcopy(row) for _ in range(rl.num_generations)]
-        if rl.advantage_estimator == "remax":
+        if rl.advantage_estimator == 'remax':
             baseline = attach_user_data(
-                copy.deepcopy(row), sampling_params=dict(sampling_params, temperature=0.0, top_p=1.0, top_k=-1)
-            )
-            baseline["role"] = "baseline"
+                copy.deepcopy(row), sampling_params=dict(sampling_params, temperature=0.0, top_p=1.0, top_k=-1))
+            baseline['role'] = 'baseline'
             rows.append(baseline)
         return rows
 

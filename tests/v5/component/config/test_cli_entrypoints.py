@@ -1,24 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Fast entry-point smoke tests for every public v5 command."""
 from __future__ import annotations
-import importlib
 
+import importlib
 import pytest
 
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    MegatronConfig,
-    ModelConfig,
-    MoEConfig,
-    QuantizeConfig,
-    RLConfig,
-    TemplateConfig,
-    TrainConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, MegatronConfig,
+                              ModelConfig, MoEConfig, QuantizeConfig, RLConfig, TemplateConfig, TrainConfig)
 
 
 def _patch_service_runtime(monkeypatch, events):
@@ -58,7 +46,8 @@ def test_service_and_artifact_entrypoints_follow_lifecycle(monkeypatch, tmp_path
     else:
         from swift.dev.cli.export import export_main
 
-        monkeypatch.setattr('swift.dev.recipe.export.run_to_peft_format', lambda *_args, **_kwargs: events.append('recipe'))
+        monkeypatch.setattr('swift.dev.recipe.export.run_to_peft_format',
+                            lambda *_args, **_kwargs: events.append('recipe'))
         export_main([
             '--model', 'm', '--to_peft_format', 'true', '--adapters', 'a', '--load_args', 'false', '--output_dir',
             str(tmp_path / 'out')
@@ -166,8 +155,22 @@ def test_export_merge_then_quantize_chains_model(monkeypatch, tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--adapters', 'a', '--merge_lora', 'true', '--quant_method', 'gptq', '--quant_bits', '4',
-        '--dataset', 'd', '--load_args', 'false', '--output_dir', str(tmp_path / 'out'),
+        '--model',
+        'm',
+        '--adapters',
+        'a',
+        '--merge_lora',
+        'true',
+        '--quant_method',
+        'gptq',
+        '--quant_bits',
+        '4',
+        '--dataset',
+        'd',
+        '--load_args',
+        'false',
+        '--output_dir',
+        str(tmp_path / 'out'),
     ])
     # --load_args false keeps parse off the checkpoint-args restore path, which would otherwise
     # try to fetch the fake model id 'm' from the hub.
@@ -190,9 +193,25 @@ def test_export_to_cached_dataset_forwards_store_flags(monkeypatch, tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--dataset', 'd', '--to_cached_dataset', 'true', '--template_mode', 'rlhf',
-        '--store_format', 'jsonl', '--store_encoded', 'true', '--store_fields', 'input_ids', 'labels',
-        '--load_args', 'false', '--output_dir', str(tmp_path / 'out'),
+        '--model',
+        'm',
+        '--dataset',
+        'd',
+        '--to_cached_dataset',
+        'true',
+        '--template_mode',
+        'rlhf',
+        '--store_format',
+        'jsonl',
+        '--store_encoded',
+        'true',
+        '--store_fields',
+        'input_ids',
+        'labels',
+        '--load_args',
+        'false',
+        '--output_dir',
+        str(tmp_path / 'out'),
     ])
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
 
@@ -217,7 +236,13 @@ def test_export_to_mcore_dispatches_run_convert(monkeypatch, tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--to_mcore', 'true', '--load_args', 'false', '--output_dir',
+        '--model',
+        'm',
+        '--to_mcore',
+        'true',
+        '--load_args',
+        'false',
+        '--output_dir',
         str(tmp_path / 'mcore'),
     ])
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
@@ -242,8 +267,17 @@ def test_export_to_hf_dispatches_run_convert(monkeypatch, tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--mcore_model', '/src/mcore', '--to_hf', 'true', '--safe_serialization', 'true',
-        '--load_args', 'false', '--output_dir',
+        '--model',
+        'm',
+        '--mcore_model',
+        '/src/mcore',
+        '--to_hf',
+        'true',
+        '--safe_serialization',
+        'true',
+        '--load_args',
+        'false',
+        '--output_dir',
         str(tmp_path / 'hf'),
     ])
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
@@ -266,7 +300,14 @@ def test_export_rejects_merge_lora_with_to_mcore(tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--merge_lora', 'true', '--to_mcore', 'true', '--load_args', 'false',
+        '--model',
+        'm',
+        '--merge_lora',
+        'true',
+        '--to_mcore',
+        'true',
+        '--load_args',
+        'false',
     ])
     with pytest.raises(ValueError, match='cannot be combined'):
         run_export_configs(configs)
@@ -277,7 +318,14 @@ def test_export_rejects_both_convert_directions(tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--to_mcore', 'true', '--to_hf', 'true', '--load_args', 'false',
+        '--model',
+        'm',
+        '--to_mcore',
+        'true',
+        '--to_hf',
+        'true',
+        '--load_args',
+        'false',
     ])
     with pytest.raises(ValueError, match='exactly one conversion direction'):
         run_export_configs(configs)
@@ -289,8 +337,16 @@ def test_export_to_hf_requires_safe_serialization(tmp_path):
     from swift.dev.cli.export import parse_export_configs, run_export_configs
 
     configs = parse_export_configs([
-        '--model', 'm', '--mcore_model', '/src/mcore', '--to_hf', 'true', '--safe_serialization', 'false',
-        '--load_args', 'false',
+        '--model',
+        'm',
+        '--mcore_model',
+        '/src/mcore',
+        '--to_hf',
+        'true',
+        '--safe_serialization',
+        'false',
+        '--load_args',
+        'false',
     ])
     with pytest.raises(NotImplementedError, match='always writes safetensors'):
         run_export_configs(configs)

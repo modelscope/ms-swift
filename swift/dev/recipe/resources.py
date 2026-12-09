@@ -1,14 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
 
 if TYPE_CHECKING:
-    from twinkle.advantage.base import Advantage
-    from twinkle.dataloader import DataLoader
-    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
-    from twinkle.teacher import TeacherCluster
-    from twinkle.reward import FunctionWorker, GenerativeWorker
     from twinkle_agentic.async_rl import ClusterAdapter
     from twinkle_agentic.rollout import MultiTurnRollout
 
@@ -17,6 +13,11 @@ if TYPE_CHECKING:
     from swift.dev.reward.prm import PRMSegmentWorker
     from swift.dev.template import Template
     from swift.dev.utils.scoring import PrivilegedView
+    from twinkle.advantage.base import Advantage
+    from twinkle.dataloader import DataLoader
+    from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
+    from twinkle.reward import FunctionWorker, GenerativeWorker
+    from twinkle.teacher import TeacherCluster
 
 
 @dataclass(kw_only=True)
@@ -46,11 +47,8 @@ class OnlineResources:
 
     def closers(self) -> List[Tuple[str, int, Callable[[], None]]]:
         """``owned()`` reduced to what has a ``close``, in the order the teardown should run."""
-        return [
-            (label, id(actor), close)
-            for label, actor in self.owned()
-            if actor is not None and callable(close := getattr(actor, "close", None))
-        ]
+        return [(label, id(actor), close) for label, actor in self.owned()
+                if actor is not None and callable(close := getattr(actor, 'close', None))]
 
 
 @dataclass(kw_only=True)
@@ -72,17 +70,17 @@ class PolicyResources(OnlineResources):
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
-            ("adapter", self.adapter),
-            ("reference", self.reference),
-            ("teacher", self.teacher),
-            ("advantage", self.advantage),
-            ("routing", self.routing),
-            ("privileged", self.privileged),
-            ("traj_filter", self.traj_filter),
-            ("prm_segment", self.prm_segment),
-            ("traj_update", self.traj_update),
-            *((f"orm_scorers[{i}]", scorer) for i, scorer in enumerate(self.orm_scorers)),
-            *((f"prm_scorers[{i}]", scorer) for i, scorer in enumerate(self.prm_scorers)),
+            ('adapter', self.adapter),
+            ('reference', self.reference),
+            ('teacher', self.teacher),
+            ('advantage', self.advantage),
+            ('routing', self.routing),
+            ('privileged', self.privileged),
+            ('traj_filter', self.traj_filter),
+            ('prm_segment', self.prm_segment),
+            ('traj_update', self.traj_update),
+            *((f'orm_scorers[{i}]', scorer) for i, scorer in enumerate(self.orm_scorers)),
+            *((f'prm_scorers[{i}]', scorer) for i, scorer in enumerate(self.prm_scorers)),
         ]
 
 
@@ -96,9 +94,9 @@ class DistillResources(OnlineResources):
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
-            ("adapter", self.adapter),
-            ("teacher", self.teacher),
-            ("privileged", self.privileged),
+            ('adapter', self.adapter),
+            ('teacher', self.teacher),
+            ('privileged', self.privileged),
         ]
 
 
@@ -108,4 +106,4 @@ class RFTResources(OnlineResources):
     orm_scorer_names: list[str]
 
     def owned(self) -> List[Tuple[str, Any]]:
-        return [*((f"orm_scorers[{i}]", scorer) for i, scorer in enumerate(self.orm_scorers))]
+        return [*((f'orm_scorers[{i}]', scorer) for i, scorer in enumerate(self.orm_scorers))]

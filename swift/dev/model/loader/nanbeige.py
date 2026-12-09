@@ -44,14 +44,14 @@ class NanbeigeLoader(ModelLoader):
     stay off because the looped decoder runs the same layers twice. Both are restored after load.
     """
 
-    model_type = "nanbeige"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'nanbeige'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
-    architectures = ["NanbeigeForCausalLM"]
-    template = "nanbeige"
-    additional_saved_files = ["generation_config.json"]
-    tags = ["text-generation"]
-    models = ["nanbeige/Nanbeige4.3-3B"]
+    architectures = ['NanbeigeForCausalLM']
+    template = 'nanbeige'
+    additional_saved_files = ['generation_config.json']
+    tags = ['text-generation']
+    models = ['nanbeige/Nanbeige4.3-3B']
 
     def process_model(self, model):
         model = super().process_model(model)

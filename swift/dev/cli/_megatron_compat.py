@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import os
 from typing import TYPE_CHECKING, Optional, Sequence
 
@@ -38,10 +39,9 @@ def enter_megatron_backend(distributed_config: 'DistributedConfig') -> None:
     # then the visible device count (defaulting to 1 would pin nproc and refuse multi-rank runs).
     from swift.dev.builder.model import _visible_device_count
 
-    distributed_config.nproc_per_node = (distributed_config.nproc_per_node
-                                         or int(os.environ.get('WORLD_SIZE') or 0)
-                                         or int(os.environ.get('NPROC_PER_NODE') or 0)
-                                         or _visible_device_count() or 1)
+    distributed_config.nproc_per_node = (
+        distributed_config.nproc_per_node or int(os.environ.get('WORLD_SIZE') or 0)
+        or int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count() or 1)
 
 
 def _fix_mtp(model_config: 'ModelConfig') -> None:
@@ -82,8 +82,7 @@ def _select_megatron_tuner(tuner: 'TunerConfig') -> Optional['TunerConfig']:
 
 
 def configure_megatron(model_config: 'ModelConfig', train_config: 'TrainConfig',
-                       distributed_config: 'DistributedConfig',
-                       tuner_config: 'TunerConfig') -> Optional['TunerConfig']:
+                       distributed_config: 'DistributedConfig', tuner_config: 'TunerConfig') -> Optional['TunerConfig']:
     """Apply the Megatron training shim in place; return the selected tuner (None for full-param)."""
     enter_megatron_backend(distributed_config)
     # Same fallback order as _derive_gradient_accumulation_steps: WORLD_SIZE (torchrun child)

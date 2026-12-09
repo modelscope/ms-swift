@@ -9,20 +9,12 @@ from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
-
 from .base import BaseWeightTransform
 from .mcore_ckpt import load_mcore_dist_checkpoint, load_source_args, save_mcore_dist_checkpoint
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        CheckpointConfig,
-        ConvertConfig,
-        DistributedConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        TemplateConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, ConvertConfig, DistributedConfig, MegatronConfig, ModelConfig,
+                                  MoEConfig, TemplateConfig)
     from twinkle.model.megatron import MegatronStrategy
 
 logger = get_logger()
@@ -73,12 +65,12 @@ class CheckpointConverter(BaseWeightTransform):
         # (the base then being the HF --model, the way training initializes a Megatron LoRA run).
         if self.convert_config.to_hf and self.convert_config.mcore_model is None \
                 and self.convert_config.mcore_adapter is None:
-            raise ValueError(
-                'Converting to HF needs a Megatron checkpoint: pass --mcore_model, or --mcore_adapter to '
-                'merge an mcore LoRA into the HF base given as --model.')
+            raise ValueError('Converting to HF needs a Megatron checkpoint: pass --mcore_model, or --mcore_adapter to '
+                             'merge an mcore LoRA into the HF base given as --model.')
 
     def skip(self, output_dir: str) -> bool:
-        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with new ones)."""
+        """Refuse to overwrite an existing export unless ``exist_ok`` (a re-run would mix stale shards with
+        new ones)."""
         if os.path.exists(output_dir) and not self.convert_config.exist_ok:
             raise FileExistsError(
                 f'The output directory already exists: {output_dir}. Pass --exist_ok true to overwrite it.')
@@ -262,13 +254,16 @@ class CheckpointConverter(BaseWeightTransform):
             kwargs['attention_backend'] = resolve_megatron_attn_backend(kwargs['attention_backend'])
 
         # The source checkpoint's bridge backend wins: its weights were written by that backend.
-        bridge_backend = source_args.get('bridge_backend') or (
-            self.distributed_config.bridge_backend if self.distributed_config is not None else 'mcore-bridge')
+        bridge_backend = source_args.get('bridge_backend') or (self.distributed_config.bridge_backend if
+                                                               self.distributed_config is not None else 'mcore-bridge')
         torch_dtype = self._dtype(self.model_config.torch_dtype) or processor.model_info.torch_dtype
         return MegatronStrategy(
             processor.model_info.model_dir,
             device_mesh,
-            mixed_precision={torch.float16: 'fp16', torch.float32: 'no'}.get(torch_dtype, 'bf16'),
+            mixed_precision={
+                torch.float16: 'fp16',
+                torch.float32: 'no'
+            }.get(torch_dtype, 'bf16'),
             config=processor.model_info.config,
             bridge_backend=bridge_backend,
             **kwargs)
@@ -323,8 +318,7 @@ class CheckpointConverter(BaseWeightTransform):
                              'ModelConfig) to size the classification head.')
         return task_type, num_labels
 
-    def _parallel_meta(self, strategy: 'MegatronStrategy',
-                       source_args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _parallel_meta(self, strategy: 'MegatronStrategy', source_args: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         """The args-side metadata stored inside the dist checkpoint and mirrored into args.json.
 
         Key set: what the load kernel compares (tp/pp) plus what
@@ -365,6 +359,7 @@ class CheckpointConverter(BaseWeightTransform):
         adapter hyper-parameters come from the source args.json.
         """
         from peft import get_peft_model
+
         from twinkle.patch.megatron_peft import MegatronPeft
 
         # peft-on-mcore compatibility (tied-module detection, merge guard); idempotent.
@@ -381,6 +376,7 @@ class CheckpointConverter(BaseWeightTransform):
     def _lora_config_from_source(self, models: List[Any], source_args: Dict[str, Any]):
         """Source args.json tuner fields -> a peft ``LoraConfig``."""
         from peft import LoraConfig
+
         from twinkle.model.megatron import MegatronModel
 
         target_modules = source_args.get('target_modules', ['all-linear'])
@@ -413,7 +409,10 @@ class CheckpointConverter(BaseWeightTransform):
 
     # -- HF export --------------------------------------------------------------------------
 
-    def _save_hf_weights(self, bridge, models: List[Any], output_dir: str,
+    def _save_hf_weights(self,
+                         bridge,
+                         models: List[Any],
+                         output_dir: str,
                          source_model_dir: Optional[str] = None) -> None:
         """Full HF weights via the bridge backend, mirroring the training path's save call."""
         import inspect
@@ -432,9 +431,9 @@ class CheckpointConverter(BaseWeightTransform):
         FP8 write-back and remote-code ``custom_object_save`` are not supported inputs on this
         path (the precision test rejects FP8 outright).
         """
+        import torch.distributed as dist
         from copy import deepcopy
 
-        import torch.distributed as dist
         from swift.dev.utils import HfConfigFactory, is_master
 
         if is_master():
@@ -472,6 +471,7 @@ class CheckpointConverter(BaseWeightTransform):
         import torch.distributed as dist
         from megatron.core.tensor_parallel.mappings import (gather_from_sequence_parallel_region,
                                                             gather_from_tensor_model_parallel_region)
+
         from swift.dev.utils import HfConfigFactory, to_device
         from twinkle import Platform
 
@@ -516,15 +516,13 @@ class CheckpointConverter(BaseWeightTransform):
             self.distributed_config.cp_partition_mode if self.distributed_config is not None else 'zigzag')
         from swift.dev.processor.base import get_sequence_padding_to
         mg_inputs = to_device(
-            template.data_collator(
-                [inputs],
-                padding_to=get_sequence_padding_to(
-                    tp_size,
-                    bool(getattr(mesh, 'sequence_parallel', False)),
-                    cp_size,
-                    config.attention_backend.name,
-                    fp8_format=getattr(config, 'fp8', None))),
-            compute_device)
+            template.data_collator([inputs],
+                                   padding_to=get_sequence_padding_to(
+                                       tp_size,
+                                       bool(getattr(mesh, 'sequence_parallel', False)),
+                                       cp_size,
+                                       config.attention_backend.name,
+                                       fp8_format=getattr(config, 'fp8', None))), compute_device)
         mg_model.eval()
         # thd
         mg_inputs.pop('text_position_ids', None)
@@ -532,8 +530,8 @@ class CheckpointConverter(BaseWeightTransform):
         mg_modules = _find_modules(mg_language_model, ignore_modules=['visual'])
         for key in ('labels', 'seq_lens', 'attention_mask_2d'):
             mg_inputs.pop(key, None)
-        mg_inputs = _get_batch_on_this_cp_rank(mg_inputs, is_multimodal=is_multimodal, task_type=config.task_type,
-                                              cp_partition_mode=cp_partition_mode)
+        mg_inputs = _get_batch_on_this_cp_rank(
+            mg_inputs, is_multimodal=is_multimodal, task_type=config.task_type, cp_partition_mode=cp_partition_mode)
         _param = next(mg_language_model.parameters())
         mg_dtype = _param.dtype
         mg_device = _param.device
@@ -556,8 +554,7 @@ class CheckpointConverter(BaseWeightTransform):
                     mg_logits = gather_from_tensor_model_parallel_region(mg_logits)
             if cp_size > 1:
                 if mg_logits is not None:
-                    mg_logits = gather_from_sequence_parallel_region(
-                        mg_logits.transpose(0, 1), group=_cp_group())
+                    mg_logits = gather_from_sequence_parallel_region(mg_logits.transpose(0, 1), group=_cp_group())
                     # Contiguous CP already gathers ranks in original token order, so the
                     # zigzag un-balancing must be skipped (it is only correct for zigzag split).
                     if cp_partition_mode != 'contiguous':
@@ -630,8 +627,8 @@ class CheckpointConverter(BaseWeightTransform):
         kwargs: Dict[str, Any] = {}
         # 'auto' spreads the HF side over GPU/CPU/disk (an explicit device_map wins); cpu_load keeps
         # every weight CPU-resident so _model_cpu_forward_context is the sole device owner.
-        if load_model and "device_map" not in (model_config.model_kwargs or {}):
-            kwargs["device_map"] = "cpu" if cpu_load else "auto"
+        if load_model and 'device_map' not in (model_config.model_kwargs or {}):
+            kwargs['device_map'] = 'cpu' if cpu_load else 'auto'
         # patch_offload no-ops accelerate's align-device hook: the bridge-read path never forwards,
         # and the precision test needs the JIT move to be the only placement owner.
         if load_model and patch_offload:
@@ -696,6 +693,7 @@ class CheckpointConverter(BaseWeightTransform):
 
 
 # -- precision-test helpers (module-level, no instance state) ------------------------------------
+
 
 def _get_examples(mm_type: str) -> Dict[str, Any]:
     """One canned sample per modality for the precision test."""
@@ -851,6 +849,7 @@ def _test_params_sum(model) -> None:
     """Sanity-sum every parameter: zero / NaN / inf rows are logged before any diff is trusted."""
     import torch
     from megatron.core import mpu
+
     from twinkle import Platform
 
     compute_device = Platform.get_local_device()
@@ -877,6 +876,7 @@ def _broadcast_mg_logits(mg_logits=None, src_rank=None):
     """Bring the last pipeline stage's logits to every rank."""
     import torch
     import torch.distributed as dist
+
     from twinkle import Platform
 
     if not dist.is_initialized():
@@ -929,12 +929,14 @@ def _forward_step_helper(model, inputs, dtype=None):
     import torch
     from megatron.core import mpu
     from megatron.core.inference.communication_utils import recv_from_prev_pipeline_rank_
+
     # megatron-core 0.18 renamed the send helper (no trailing underscore); import whichever the
     # installed build provides so the import never raises even when the send branch never runs.
     try:
         from megatron.core.inference.communication_utils import send_to_next_pipeline_rank
     except ImportError:
-        from megatron.core.inference.communication_utils import send_to_next_pipeline_rank_ as send_to_next_pipeline_rank
+        from megatron.core.inference.communication_utils import \
+            send_to_next_pipeline_rank_ as send_to_next_pipeline_rank
 
     config = model.config
     dtype = dtype or config.params_dtype
@@ -954,7 +956,10 @@ def _forward_step_helper(model, inputs, dtype=None):
     return output_tensor
 
 
-def _get_batch_on_this_cp_rank(batch: Dict[str, Any], *, is_multimodal: bool, task_type: Optional[str],
+def _get_batch_on_this_cp_rank(batch: Dict[str, Any],
+                               *,
+                               is_multimodal: bool,
+                               task_type: Optional[str],
                                cp_partition_mode: str = 'zigzag'):
     """Slice the batch into this CP rank's chunks.
 

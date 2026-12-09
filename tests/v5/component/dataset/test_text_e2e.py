@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 from datasets import Dataset as HfDataset
 
@@ -12,10 +11,22 @@ needs_model = pytest.mark.skipif(not os.path.isdir(MODEL), reason=f'no local mod
 
 # Response-format rows (auto-detected): varied-length text so the collated batch has to pad.
 ROWS = [
-    {'query': 'hello there, how are you doing today', 'response': 'fine'},
-    {'query': 'hi', 'response': 'ok'},
-    {'query': 'give me a somewhat longer answer please', 'response': 'sure, here is a longer answer for you'},
-    {'query': 'and one more', 'response': 'done'},
+    {
+        'query': 'hello there, how are you doing today',
+        'response': 'fine'
+    },
+    {
+        'query': 'hi',
+        'response': 'ok'
+    },
+    {
+        'query': 'give me a somewhat longer answer please',
+        'response': 'sure, here is a longer answer for you'
+    },
+    {
+        'query': 'and one more',
+        'response': 'done'
+    },
 ]
 
 
@@ -58,8 +69,13 @@ def test_load_jsonl_file_reaches_standard_messages(tmp_path):
     assert val is None, 'no split ratio was asked for'
     assert isinstance(train, HfDataset) and len(train) == len(ROWS)
     first = train[0]['messages']
-    assert first == [{'role': 'user', 'content': ROWS[0]['query']},
-                     {'role': 'assistant', 'content': ROWS[0]['response']}]
+    assert first == [{
+        'role': 'user',
+        'content': ROWS[0]['query']
+    }, {
+        'role': 'assistant',
+        'content': ROWS[0]['response']
+    }]
 
 
 def test_load_csv_file_reaches_standard_messages(tmp_path):

@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
+import json
 import math
 import os
-
-import json
 import pytest
 import torch
 
@@ -91,7 +90,6 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
     left to the slow tests: asserting it here would boot a Ray cluster.
     """
     import twinkle.infra as infra
-
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -120,7 +118,6 @@ def test_initialize_twinkle_forwards_seed_and_full_determinism(monkeypatch):
     later test in the session.
     """
     import twinkle
-
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -213,14 +210,8 @@ def test_run_sft_end_to_end_happy_path(tmp_path):
 
     from modelscope import snapshot_download
 
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     model_path = snapshot_download(MODEL)
@@ -269,14 +260,8 @@ def test_run_sft_short_ga_window_updates(tmp_path):
     """An epoch shorter than GA still performs one backend-owned optimizer update."""
     from modelscope import snapshot_download
 
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     model_path = snapshot_download(MODEL)
@@ -286,14 +271,17 @@ def test_run_sft_short_ga_window_updates(tmp_path):
         for _ in range(2):
             f.write(
                 json.dumps({
-                        'messages': [
-                            {'role': 'user', 'content': 'What is 2+2?'},
-                            {'role': 'assistant', 'content': '2 + 2 equals 4.'},
-                        ]
-                    }
-                )
-                + '\n'
-            )
+                    'messages': [
+                        {
+                            'role': 'user',
+                            'content': 'What is 2+2?'
+                        },
+                        {
+                            'role': 'assistant',
+                            'content': '2 + 2 equals 4.'
+                        },
+                    ]
+                }) + '\n')
 
     history = run_sft(
         ModelConfig(model=model_path, torch_dtype='bfloat16'),
@@ -305,8 +293,8 @@ def test_run_sft_short_ga_window_updates(tmp_path):
         output_dir=str(tmp_path / 'out'),
         _save_final=False,
     )
-    assert len(history) == 1 and history[0]["step"] == 1
-    assert math.isfinite(history[0]["loss"])
+    assert len(history) == 1 and history[0]['step'] == 1
+    assert math.isfinite(history[0]['loss'])
 
 
 @pytest.mark.slow
@@ -444,14 +432,8 @@ def _run_megatron_sft(bridge_backend: str,
     """
     from modelscope import snapshot_download
 
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     model_path = snapshot_download(model_id)
@@ -531,8 +513,13 @@ def test_run_sft_megatron_context_parallel_end_to_end(tmp_path):
     _write_toy_dataset(data_path)
     # bf16 + auto: TE 2.16 has no fp32 backend under CP (flash/fused die on the fp32 dtype
     # filter, unfused does not support CP); auto lets TE pick the fused CP-capable kernel.
-    history = _run_megatron_sft('mcore-bridge', data_path, str(tmp_path / 'out_cp'), context_parallel_size=2,
-                                torch_dtype='bfloat16', model_overrides={'attn_impl': 'auto'})
+    history = _run_megatron_sft(
+        'mcore-bridge',
+        data_path,
+        str(tmp_path / 'out_cp'),
+        context_parallel_size=2,
+        torch_dtype='bfloat16',
+        model_overrides={'attn_impl': 'auto'})
 
     assert history, 'run_sft (megatron cp=2) produced no optimizer steps'
     losses = [r['loss'] for r in history]
@@ -552,10 +539,18 @@ def _write_linear_dataset(path):
     """Eight short rows: enough that a global batch of 4 never wraps or drops."""
     rows = []
     for i in range(8):
-        rows.append({'messages': [
-            {'role': 'user', 'content': f'What is {i}+{i}?'},
-            {'role': 'assistant', 'content': f'{i} + {i} equals {2 * i}.'},
-        ]})
+        rows.append({
+            'messages': [
+                {
+                    'role': 'user',
+                    'content': f'What is {i}+{i}?'
+                },
+                {
+                    'role': 'assistant',
+                    'content': f'{i} + {i} equals {2 * i}.'
+                },
+            ]
+        })
     with open(path, 'w') as f:
         for row in rows:
             f.write(json.dumps(row) + '\n')
@@ -568,9 +563,14 @@ def _linear_sft(tmp_path, name, **kwargs):
     # CP callers must override to bf16 + attn_impl='auto' so TE picks the fused CP-capable kernel.
     overrides = {'attn_impl': 'unfused', **(kwargs.pop('model_overrides', None) or {})}
     return _run_megatron_sft(
-        'mcore-bridge', data_path, str(tmp_path / name),
-        model_id=LINEAR_MODEL, model_type='qwen3_5', template='qwen3_5',
-        model_overrides=overrides, **kwargs)
+        'mcore-bridge',
+        data_path,
+        str(tmp_path / name),
+        model_id=LINEAR_MODEL,
+        model_type='qwen3_5',
+        template='qwen3_5',
+        model_overrides=overrides,
+        **kwargs)
 
 
 @pytest.mark.slow
@@ -581,8 +581,8 @@ def test_run_sft_megatron_linear_attention_cp2_end_to_end(tmp_path):
     bf16 + attn_impl=auto (TE has no fp32 CP backend), world=2 cp=2: exercises the dev-side gdn CP
     chain (pad_cp to 2*cp, ring attention, gdn state split) end to end.
     """
-    history = _linear_sft(tmp_path, 'out_lin_cp', context_parallel_size=2, torch_dtype='bfloat16',
-                          model_overrides={'attn_impl': 'auto'})
+    history = _linear_sft(
+        tmp_path, 'out_lin_cp', context_parallel_size=2, torch_dtype='bfloat16', model_overrides={'attn_impl': 'auto'})
     assert history, 'run_sft (megatron linear-attn cp=2) produced no optimizer steps'
     losses = [r['loss'] for r in history]
     assert all(loss == loss and abs(loss) != float('inf') for loss in losses), f'non-finite loss: {losses}'
@@ -619,13 +619,24 @@ def test_run_sft_megatron_linear_attention_cp2_vs_dp2_step1_in_band(tmp_path):
     /cp_size token-count division leaves the reported loss untouched and only the gradient
     (hence grad_norm) reveals it.
     """
-    cp = _linear_sft(tmp_path, 'out_lin_cp_cmp', context_parallel_size=2, per_device_batch=4, max_steps=1,
-                     torch_dtype='bfloat16', model_overrides={'attn_impl': 'auto'})
+    cp = _linear_sft(
+        tmp_path,
+        'out_lin_cp_cmp',
+        context_parallel_size=2,
+        per_device_batch=4,
+        max_steps=1,
+        torch_dtype='bfloat16',
+        model_overrides={'attn_impl': 'auto'})
     # Two runs in one test: release the first run's Ray session or the second collides on
     # twinkle's deterministic worker-actor name (same pattern as the pp2-step1 differential).
     reset_twinkle_runtime()
-    dp = _linear_sft(tmp_path, 'out_lin_dp_cmp', per_device_batch=2, max_steps=1,
-                     torch_dtype='bfloat16', model_overrides={'attn_impl': 'auto'})
+    dp = _linear_sft(
+        tmp_path,
+        'out_lin_dp_cmp',
+        per_device_batch=2,
+        max_steps=1,
+        torch_dtype='bfloat16',
+        model_overrides={'attn_impl': 'auto'})
     assert cp and dp, f'missing step record: cp={cp} dp={dp}'
     a, b = cp[0]['loss'], dp[0]['loss']
     rel = abs(a - b) / max(abs(b), 1e-8)
@@ -1136,8 +1147,8 @@ def test_run_sft_hf_sp_matches_single(tmp_path, padding_free):
 
     sp2 = _run_hf_sp_shape('sp2', data_path, str(tmp_path / f'sp2_{tag}_out'), str(tmp_path / f'sp2_{tag}'),
                            padding_free, port_offset)
-    single = _run_hf_sp_shape('single', data_path, str(tmp_path / f'single_{tag}_out'),
-                              str(tmp_path / f'single_{tag}'), padding_free, port_offset + 2)
+    single = _run_hf_sp_shape('single', data_path, str(tmp_path / f'single_{tag}_out'), str(tmp_path / f'single_{tag}'),
+                              padding_free, port_offset + 2)
 
     print(f'\nHF sp (padding_free={padding_free}): sp2={[r["losses"] for r in sp2]} single={single[0]["losses"]}')
     for r in sp2:
@@ -1183,11 +1194,21 @@ def test_run_sft_hf_sp_hybrid_dp(tmp_path, padding_free):
     tag = 'pf' if padding_free else 'pad'
 
     hybrid = _run_hf_sp_shape(
-        'sp2', data_path, str(tmp_path / f'hybrid_{tag}_out'), str(tmp_path / f'hybrid_{tag}'), padding_free,
-        port_offset, nproc=4)
+        'sp2',
+        data_path,
+        str(tmp_path / f'hybrid_{tag}_out'),
+        str(tmp_path / f'hybrid_{tag}'),
+        padding_free,
+        port_offset,
+        nproc=4)
     dp2 = _run_hf_sp_shape(
-        'single', data_path, str(tmp_path / f'dp2_{tag}_out'), str(tmp_path / f'dp2_{tag}'), padding_free,
-        port_offset + 2, nproc=2)
+        'single',
+        data_path,
+        str(tmp_path / f'dp2_{tag}_out'),
+        str(tmp_path / f'dp2_{tag}'),
+        padding_free,
+        port_offset + 2,
+        nproc=2)
 
     print(f'\nHF sp hybrid (padding_free={padding_free}): '
           f'hybrid={[r["losses"] for r in hybrid]} dp2={[r["losses"] for r in dp2]}')
@@ -1212,9 +1233,8 @@ def test_run_sft_hf_sp_hybrid_dp(tmp_path, padding_free):
     for h_rank, d_rank in ((0, 0), (2, 1)):
         ref, got = dp2[d_rank]['losses'][0], hybrid[h_rank]['losses'][0]
         rel = abs(got - ref) / max(abs(ref), 1e-8)
-        assert rel < 0.02, (
-            f'hybrid rank{h_rank} loss {got:.6f} != dp2 rank{d_rank} loss {ref:.6f} (rel={rel:.2e}, '
-            'limit 2e-2): same data slice, SP a pure re-partition -- a real gap is a split/gather bug')
+        assert rel < 0.02, (f'hybrid rank{h_rank} loss {got:.6f} != dp2 rank{d_rank} loss {ref:.6f} (rel={rel:.2e}, '
+                            'limit 2e-2): same data slice, SP a pure re-partition -- a real gap is a split/gather bug')
 
 
 @pytest.mark.slow
@@ -1231,12 +1251,17 @@ def test_run_sft_megatron_mtp_end_to_end(tmp_path):
     data_path = str(tmp_path / 'toy_sft.jsonl')
     _write_toy_dataset(data_path)
     history = _run_megatron_sft(
-        'mcore-bridge', data_path, str(tmp_path / 'out_mtp'),
+        'mcore-bridge',
+        data_path,
+        str(tmp_path / 'out_mtp'),
         # 'unfused': this box's driver disables TE's flash/fused kernels. mtp_allow_random_init:
         # the checkpoint ships NO MTP weights and the load fail-louds without this documented opt-in.
-        model_overrides={'mtp_num_layers': 1,
-                         'mtp_loss_scaling_factor': 0.2, 'mtp_allow_random_init': True,
-                         'attn_impl': 'unfused'})
+        model_overrides={
+            'mtp_num_layers': 1,
+            'mtp_loss_scaling_factor': 0.2,
+            'mtp_allow_random_init': True,
+            'attn_impl': 'unfused'
+        })
 
     assert history, 'run_sft (megatron mtp) produced no optimizer steps'
     for record in history:
@@ -1261,12 +1286,20 @@ def test_run_sft_megatron_pp2_step1_loss_matches_dp1(tmp_path):
     _write_toy_dataset(data_path)
     # Same 4 samples per optimizer step on both layouts: DP=2 x per-device 2 == PP=2 (DP=1) x 4
     # (the global batch is per_device * data_world_size, and drop_last keeps whole groups only).
-    dp2 = _run_megatron_sft('mcore-bridge', data_path, str(tmp_path / 'out_dp2'), per_device_batch=2,
-                            model_overrides={'attn_impl': 'unfused'})
+    dp2 = _run_megatron_sft(
+        'mcore-bridge',
+        data_path,
+        str(tmp_path / 'out_dp2'),
+        per_device_batch=2,
+        model_overrides={'attn_impl': 'unfused'})
     reset_twinkle_runtime()
-    pp2 = _run_megatron_sft('mcore-bridge', data_path, str(tmp_path / 'out_pp2'),
-                            per_device_batch=4, pipeline_model_parallel_size=2,
-                            model_overrides={'attn_impl': 'unfused'})
+    pp2 = _run_megatron_sft(
+        'mcore-bridge',
+        data_path,
+        str(tmp_path / 'out_pp2'),
+        per_device_batch=4,
+        pipeline_model_parallel_size=2,
+        model_overrides={'attn_impl': 'unfused'})
 
     dp2_losses = [r['loss'] for r in dp2]
     pp2_losses = [r['loss'] for r in pp2]

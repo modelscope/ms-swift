@@ -28,12 +28,12 @@ def _tiny_sft_rows():
             'content': a
         }]
     } for q, a in (('What is 2+2?', '2 + 2 equals 4.'), ('Say hello.', 'Hello! How can I help you?'),
-                    ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
+                   ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
 
 
 def _run_causal_lm(model_path, data_path, out_dir, train_config):
     """Drive one real causal_lm run_sft on the shared 0.5B with a caller-supplied TrainConfig."""
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig)
+    from swift.dev.config import CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.recipe.sft.run_sft import run_sft
     return run_sft(
         ModelConfig(model=model_path, task_type='causal_lm', torch_dtype='bfloat16'),
@@ -122,12 +122,13 @@ def test_run_embedding_sentence_transformers_end_to_end(tmp_path, tiny_data, ass
         TemplateConfig(max_length=256),
         DatasetConfig(dataset=[data], dataset_shuffle=False),
         TrainConfig(
-            loss='infonce', learning_rate=1e-5, per_device_train_batch_size=2, gradient_accumulation_steps=1,
+            loss='infonce',
+            learning_rate=1e-5,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
             max_steps=3),
         DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
     )
     assert_trained(history, out_dir, 'embedding', max_loss=_EMBEDDING_MAX_LOSS)
-
-

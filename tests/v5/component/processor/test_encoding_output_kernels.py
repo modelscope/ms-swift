@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from twinkle.template.contract import encoding as E
-from twinkle.template.contract import output as O
+from twinkle.template.contract import output as OUT
 
 OPEN, CLOSE = chr(60) + 'think' + chr(62), chr(60) + '/think' + chr(62)
 
@@ -77,22 +77,22 @@ class TestStripSpecialTokens:
 
     def test_strips_each_token(self):
         """Each listed special token is removed from the text."""
-        assert O.strip_special_tokens('a <|x|> b <|y|>', ['<|x|>', '<|y|>']) == 'a  b '
+        assert OUT.strip_special_tokens('a <|x|> b <|y|>', ['<|x|>', '<|y|>']) == 'a  b '
 
     def test_no_tokens_present_is_unchanged(self):
-        assert O.strip_special_tokens('abc', ['<|x|>']) == 'abc'
+        assert OUT.strip_special_tokens('abc', ['<|x|>']) == 'abc'
 
 
 class TestSplitReasoning:
 
     def test_closed_block_splits(self):
         """A closed think block splits into (reasoning, answer)."""
-        assert O.split_reasoning(OPEN + 'r' + CLOSE + 'answer') == ('r', 'answer')
+        assert OUT.split_reasoning(OPEN + 'r' + CLOSE + 'answer') == ('r', 'answer')
 
     def test_unclosed_block_is_all_reasoning(self):
         """A stream cut mid-thought yields the whole text as reasoning with an empty
         answer -- not a crash and not answer leakage."""
-        assert O.split_reasoning(OPEN + 'r still thinking') == ('r still thinking', '')
+        assert OUT.split_reasoning(OPEN + 'r still thinking') == ('r still thinking', '')
 
     def test_no_block_is_all_answer(self):
-        assert O.split_reasoning('plain') == (None, 'plain')
+        assert OUT.split_reasoning('plain') == (None, 'plain')

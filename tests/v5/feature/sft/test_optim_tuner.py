@@ -20,12 +20,12 @@ def _tiny_sft_rows():
             'content': a
         }]
     } for q, a in (('What is 2+2?', '2 + 2 equals 4.'), ('Say hello.', 'Hello! How can I help you?'),
-                    ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
+                   ('Capital of France?', 'The capital of France is Paris.'), ('Name a color.', 'Blue is a color.'))]
 
 
 def _run_causal_lm(model_path, data_path, out_dir, train_config, tuner_config=None):
     """Drive one real causal_lm run_sft on the shared 0.5B with a caller-supplied TrainConfig/tuner."""
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig)
+    from swift.dev.config import CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.recipe.sft.run_sft import run_sft
     return run_sft(
         ModelConfig(model=model_path, task_type='causal_lm', torch_dtype='bfloat16'),
@@ -66,8 +66,7 @@ def test_adamw_trains_full_and_lora(tmp_path, text_model_path, assert_trained, w
     tuner_config = None if tuner == 'full' else TunerConfig(tuner='lora')
     history = _run_causal_lm(
         text_model_path, data, out_dir,
-        TrainConfig(
-            learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
+        TrainConfig(learning_rate=1e-4, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3),
         tuner_config)
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
@@ -87,8 +86,11 @@ def test_adafactor_full_trains(tmp_path, text_model_path, assert_trained, write_
     history = _run_causal_lm(
         text_model_path, data, out_dir,
         TrainConfig(
-            optim='adafactor', learning_rate=1e-3, per_device_train_batch_size=2,
-            gradient_accumulation_steps=1, max_steps=3))
+            optim='adafactor',
+            learning_rate=1e-3,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3))
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
 
@@ -107,8 +109,14 @@ def test_galore_full_trains(tmp_path, text_model_path, assert_trained, write_jso
     history = _run_causal_lm(
         text_model_path, data, out_dir,
         TrainConfig(
-            optim='adamw_torch', use_galore=True, galore_rank=8, galore_update_proj_gap=2, learning_rate=1e-4,
-            per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3))
+            optim='adamw_torch',
+            use_galore=True,
+            galore_rank=8,
+            galore_update_proj_gap=2,
+            learning_rate=1e-4,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3))
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
 
@@ -135,7 +143,6 @@ def test_muon_full_trains(tmp_path, text_model_path, assert_trained, write_jsonl
 def _read_safetensor(ckpt_dir, name):
     """Load one tensor by name from a checkpoint dir, single-file or sharded."""
     import glob
-
     from safetensors import safe_open
 
     for path in glob.glob(glob.escape(ckpt_dir) + '/*.safetensors'):
@@ -163,16 +170,19 @@ def test_full_param_freeze_holds_frozen_weights(tmp_path, text_model_path, asser
     history = _run_causal_lm(
         text_model_path, data, out_dir,
         TrainConfig(
-            learning_rate=1e-3, per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3,
+            learning_rate=1e-3,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=3,
             freeze_parameters=['model.layers.0.']))
     assert_trained(history, out_dir, 'causal_lm', max_loss=_CAUSAL_LM_MAX_LOSS)
 
     ckpt = os.path.join(out_dir, 'checkpoint-final')
     frozen_name = 'model.layers.0.mlp.gate_proj.weight'
     trained_name = 'model.layers.1.mlp.gate_proj.weight'
-    assert torch.equal(
-        _read_safetensor(ckpt, frozen_name), _read_safetensor(text_model_path, frozen_name)
-    ), 'frozen layer 0 weight changed during training -- freeze_parameters had no effect'
+    assert torch.equal(_read_safetensor(ckpt, frozen_name), _read_safetensor(
+        text_model_path,
+        frozen_name)), 'frozen layer 0 weight changed during training -- freeze_parameters had no effect'
     assert not torch.equal(
         _read_safetensor(ckpt, trained_name), _read_safetensor(text_model_path, trained_name)
     ), 'unfrozen layer 1 weight did not move -- the run trained nothing, so the freeze assertion is vacuous'
@@ -197,5 +207,11 @@ def test_qgalore_missing_package_fails_loudly(tmp_path, text_model_path, write_j
         _run_causal_lm(
             text_model_path, data, out_dir,
             TrainConfig(
-                optim='adamw_torch', use_galore=True, galore_quantization=True, galore_rank=8, learning_rate=1e-4,
-                per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=3))
+                optim='adamw_torch',
+                use_galore=True,
+                galore_quantization=True,
+                galore_rank=8,
+                learning_rate=1e-4,
+                per_device_train_batch_size=2,
+                gradient_accumulation_steps=1,
+                max_steps=3))

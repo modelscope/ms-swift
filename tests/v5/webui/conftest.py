@@ -5,10 +5,9 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import pytest
 import sys
 from pathlib import Path
-
-import pytest
 
 #: The nested twinkle checkout this repo carries (sibling of swift/).
 _TWINKLE_SRC = Path(__file__).resolve().parents[3] / 'twinkle' / 'src'
@@ -48,8 +47,7 @@ def _esbuild_available() -> bool:
 
 
 def pytest_configure(config):
-    config.addinivalue_line(
-        'markers', 'requires_node: needs the webui node toolchain (skip when absent)')
+    config.addinivalue_line('markers', 'requires_node: needs the webui node toolchain (skip when absent)')
 
 
 def pytest_collection_modifyitems(config, items):

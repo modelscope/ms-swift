@@ -13,13 +13,13 @@ from swift.dev.recipe.utils import build_rl_sampler
 from swift.dev.template.conventions import PROMPT_INPUT_KEYS
 
 if TYPE_CHECKING:
-    from twinkle import DeviceMesh
-    from twinkle.dataloader import DataLoader
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
+    from twinkle import DeviceMesh
+    from twinkle.dataloader import DataLoader
 
 
 def distill_off_policy_rows(rows: Any) -> Any:
@@ -98,7 +98,8 @@ def initialize_distill_cluster(
 
     sp = template_config.sequence_parallel_size
     remote_run = distributed_config.mode == 'remote'
-    sp_mesh = None if remote_run or (distributed_config.mode == 'ray' and sp <= 1) else build_dp_mesh(distributed_config, sp)
+    sp_mesh = None if remote_run or (distributed_config.mode == 'ray' and sp <= 1) else build_dp_mesh(
+        distributed_config, sp)
     build_config = model_config
     resume = checkpoint_config.resume_from_checkpoint if checkpoint_config is not None else None
     if resume and not has_adapter(configs.tuner) and distributed_config.mode != 'remote':
@@ -128,8 +129,7 @@ def initialize_distill_cluster(
     from swift.dev.recipe.online import build_policy_stream
 
     engine, adapter = build_policy_stream(
-        model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate
-    )
+        model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate)
     params = distill_sampling_params(rl_config, generation_config)
     rollout = build_rollout(
         sampler,

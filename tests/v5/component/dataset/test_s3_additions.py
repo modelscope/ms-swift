@@ -3,22 +3,24 @@ from __future__ import annotations
 
 import json
 import os
-
 import pytest
 from datasets import Dataset as HfDataset
 
 
 def test_arrow_store_honours_streaming(tmp_path):
     """A save_to_disk store loaded with streaming=True must come back as an IterableDataset."""
-    from types import SimpleNamespace
-
     from datasets import IterableDataset
+    from types import SimpleNamespace
 
     from swift.dev.dataset.loader.base import DatasetInfo, DatasetLoader
 
     store = tmp_path / 'store'
-    HfDataset.from_list([{'messages': [{'role': 'user', 'content': f'q{i}'}]} for i in range(3)]).save_to_disk(
-        str(store))
+    HfDataset.from_list([{
+        'messages': [{
+            'role': 'user',
+            'content': f'q{i}'
+        }]
+    } for i in range(3)]).save_to_disk(str(store))
 
     class _StoreOnly(DatasetLoader):
 
@@ -73,9 +75,18 @@ class _PassthroughTemplate:
 def test_swiftdataset_getitem_bounds():
     from swift.dev.dataset import SwiftDataset
 
-    ds = SwiftDataset(HfDataset.from_list([{'messages': [{'role': 'user', 'content': 'a'}]},
-                                           {'messages': [{'role': 'user', 'content': 'b'}]}]),
-                      _PassthroughTemplate())
+    ds = SwiftDataset(
+        HfDataset.from_list([{
+            'messages': [{
+                'role': 'user',
+                'content': 'a'
+            }]
+        }, {
+            'messages': [{
+                'role': 'user',
+                'content': 'b'
+            }]
+        }]), _PassthroughTemplate())
     assert ds[0]['input_ids'] == [1] and ds[1]['input_ids'] == [1]
     # negative index keeps the underlying HF Dataset's python semantics: the LAST row
     assert ds[-1]['input_ids'] == [1]
@@ -96,14 +107,32 @@ def test_standard_rows_convert_to_themselves():
 
     standard = [{
         'messages': [
-            {'role': 'system', 'content': 'sys'},
-            {'role': 'user', 'content': 'q'},
-            {'role': 'assistant', 'content': 'a'},
+            {
+                'role': 'system',
+                'content': 'sys'
+            },
+            {
+                'role': 'user',
+                'content': 'q'
+            },
+            {
+                'role': 'assistant',
+                'content': 'a'
+            },
         ],
-        'images': [{'bytes': None, 'path': 'http://x/a.png'}],
+        'images': [{
+            'bytes': None,
+            'path': 'http://x/a.png'
+        }],
     }, {
-        'messages': [{'role': 'user', 'content': 'q2'}],
-        'images': [{'bytes': None, 'path': 'http://x/b.png'}],
+        'messages': [{
+            'role': 'user',
+            'content': 'q2'
+        }],
+        'images': [{
+            'bytes': None,
+            'path': 'http://x/b.png'
+        }],
     }]
     rows = [dict(r) for r in Preprocessor()(HfDataset.from_list(standard), load_from_cache_file=False)]
     assert rows == standard
@@ -118,8 +147,7 @@ def test_converted_rows_are_stable_on_a_second_pass():
     first = [dict(r) for r in Preprocessor()(HfDataset.from_list(alpaca), load_from_cache_file=False)]
     expected = [{'messages': [{'role': 'user', 'content': 'q\nctx'}, {'role': 'assistant', 'content': 'a'}]}]
     assert first == expected
-    second = [dict(r) for r in
-              Preprocessor()(HfDataset.from_list(first), load_from_cache_file=False)]
+    second = [dict(r) for r in Preprocessor()(HfDataset.from_list(first), load_from_cache_file=False)]
     assert second == expected
 
 
@@ -136,8 +164,13 @@ def test_store_empty_and_single_row_roundtrips(tmp_path, backend):
     empty = write_dataset_store([], str(tmp_path / 'empty') + suffix, backend=backend)
     assert len(load_dataset_store(empty)) == 0
 
-    one = write_dataset_store([{'input_ids': [1, 2], 'labels': [-100, 2], 'lengths': [2]}],
-                              str(tmp_path / 'one') + suffix, backend=backend)
+    one = write_dataset_store([{
+        'input_ids': [1, 2],
+        'labels': [-100, 2],
+        'lengths': [2]
+    }],
+                              str(tmp_path / 'one') + suffix,
+                              backend=backend)
     loaded = load_dataset_store(one)
     assert len(loaded) == 1
     assert loaded[0]['input_ids'] == [1, 2] and loaded[0]['lengths'] == [2]
@@ -149,8 +182,12 @@ def test_store_large_field_roundtrips_untruncated(tmp_path):
     from swift.dev.dataset.storage import load_dataset_store, write_dataset_store
 
     payload = ('swift' * 1_000_000)  # 5 MB
-    path = write_dataset_store([{'input_ids': list(range(64)), 'text': payload}],
-                               str(tmp_path / 'big') + '.jsonl', backend='jsonl')
+    path = write_dataset_store([{
+        'input_ids': list(range(64)),
+        'text': payload
+    }],
+                               str(tmp_path / 'big') + '.jsonl',
+                               backend='jsonl')
     loaded = load_dataset_store(path)
     assert len(loaded) == 1 and loaded[0]['text'] == payload
 
@@ -165,7 +202,13 @@ def test_store_numeric_and_nested_columns_keep_their_values(tmp_path):
         'lengths': [2],
         'score': 0.125,
         'counts': 3,
-        'tags': [{'name': 'a', 'weight': 0.5}, {'name': 'b', 'weight': 1.5}],
+        'tags': [{
+            'name': 'a',
+            'weight': 0.5
+        }, {
+            'name': 'b',
+            'weight': 1.5
+        }],
     }]
     path = write_dataset_store(rows, str(tmp_path / 'types'), backend='arrow')
     row = load_dataset_store(path)[0]
@@ -217,9 +260,24 @@ def test_malformed_rows_are_dropped_and_counted_not_silent():
     from swift.dev.dataset import Preprocessor
 
     rows = [  # key-homogeneous: from_list infers columns per row set and drops stragglers
-        {'messages': [{'role': 'user', 'content': 'good'}]},  # converts
-        {'messages': [{'role': 'bogus_role', 'content': 'x'}]},  # rejected by the message check
-        {'messages': [{'role': 'user', 'content': 'good2'}]},  # converts
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'good'
+            }]
+        },  # converts
+        {
+            'messages': [{
+                'role': 'bogus_role',
+                'content': 'x'
+            }]
+        },  # rejected by the message check
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'good2'
+            }]
+        },  # converts
     ]
     pre = Preprocessor(traceback_limit=5)
     out = pre(HfDataset.from_list(rows), load_from_cache_file=False)
@@ -254,6 +312,7 @@ class _CountingStream:
 
 
 class _Sliced:
+
     def __init__(self, src, *, take=None, skip=None):
         self._src = src
         self._take = take
@@ -292,6 +351,8 @@ def test_streaming_split_semantics():
     # a budget whose ratio floors to zero rows: no val split at all
     train, val = DatasetLoader.split_streaming(_CountingStream(100), 10, 0.05)
     assert val is None and len(list(train)) == 10
+
+
 # --- a streaming SFT run, end to end -----------------------------------------------------------
 
 
@@ -300,14 +361,8 @@ def test_streaming_split_semantics():
 def test_streaming_sft_end_to_end(tmp_path):
     """A streaming dataset trains end to end: iterable load (steps come from max_steps),
     on-the-fly encode, and the loop stops at max_steps with finite losses."""
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
     from tests.v5.tiny import TinyData, TinyModel
 
@@ -317,9 +372,15 @@ def test_streaming_sft_end_to_end(tmp_path):
         ModelConfig(model=model_dir, model_type='qwen2'),
         TemplateConfig(template='qwen2_5', max_length=512),
         DatasetConfig(dataset=[data_path], streaming=True, dataset_shuffle=True, data_seed=42),
-        TrainConfig(learning_rate=1e-4, optim='adamw', lr_scheduler='cosine', warmup_ratio=0.0,
-                    per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2,
-                    max_grad_norm=1.0),
+        TrainConfig(
+            learning_rate=1e-4,
+            optim='adamw',
+            lr_scheduler='cosine',
+            warmup_ratio=0.0,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            max_steps=2,
+            max_grad_norm=1.0),
         # In-process single-card run (accel(1), TinyModel): ray is the default, so local mode
         # must be named explicitly.
         DistributedConfig(mode='local'),
@@ -342,6 +403,8 @@ def test_streaming_megatron_keeps_the_exact_batch_invariant():
     assert _drop_last(megatron) is True, 'a streaming megatron run must drop the partial tail batch'
     global_batch, _ = _twinkle_loader_layout(megatron, 4)
     assert global_batch == 8, 'the loader batch is the per-device size scaled by the DP width'
+
+
 # --- cached_dataset x fresh-encode mixing -------------------------------------------------------
 
 
@@ -399,7 +462,6 @@ def test_concat_with_cached_aligns_schemas_onto_the_cache():
 
 # --- max_pixels bounds the measured image grid ---------------------------------------------------
 
-
 MM_MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MM_MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
 
@@ -412,7 +474,6 @@ def test_max_pixels_bounds_the_measured_image_grid(tmp_path):
 
     from swift.model import get_model_processor
     from swift.template import get_template
-
     from tests.v5.component.dataset.test_multimodal_e2e import make_image, mm_row
 
     processor = get_model_processor(MM_MODEL, load_model=False, model_type=MM_MODEL_TYPE)[1]
@@ -424,8 +485,7 @@ def test_max_pixels_bounds_the_measured_image_grid(tmp_path):
         if max_pixels is not None:
             template.max_pixels = max_pixels
         with torch.device('meta'):
-            template.model = get_model_processor(
-                MM_MODEL, model_type=MM_MODEL_TYPE, return_dummy_model=True)[0]
+            template.model = get_model_processor(MM_MODEL, model_type=MM_MODEL_TYPE, return_dummy_model=True)[0]
         template.set_mode('train')
         encoded = template.encode(row)
         grids[max_pixels] = encoded['image_grid_thw']
@@ -451,13 +511,16 @@ def test_messages_repair_preprocessor_fixes_and_drops(tmp_path):
             return messages.replace("'", '"')
 
     rows = [
-        {'messages': "[{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]"},
-        {'messages': ''},  # nothing to repair -> dropped
+        {
+            'messages': "[{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]"
+        },
+        {
+            'messages': ''
+        },  # nothing to repair -> dropped
     ]
     out = SingleQuoteRepair()(HfDataset.from_list(rows), load_from_cache_file=False)
     kept = [dict(r) for r in out]
-    assert kept == [{'messages': [{'role': 'user', 'content': 'q'},
-                                  {'role': 'assistant', 'content': 'a'}]}]
+    assert kept == [{'messages': [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'a'}]}]
 
 
 def test_messages_repair_base_is_abstract():

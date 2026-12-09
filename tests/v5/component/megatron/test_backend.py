@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
 import os
-
 import pytest
 import torch
 
@@ -36,8 +35,8 @@ def test_megatron_step1_loss_matches_hf_bf16_reference():
     from modelscope import snapshot_download
 
     import twinkle
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -100,8 +99,8 @@ def test_megatron_bridge_step1_loss_matches_hf_bf16_reference():
     from modelscope import snapshot_download
 
     import twinkle
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -164,12 +163,11 @@ def test_megatron_bridge_save_produces_loadable_hf_checkpoint(tmp_path):
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
     import os
-
     from modelscope import snapshot_download
 
     import twinkle
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -349,9 +347,10 @@ def test_megatron_bridge_rejects_explicit_provider_option_it_cannot_apply(monkey
 
     with pytest.raises(NotImplementedError, match='explicitly requested model options.*future_knob'):
         MegatronBridgeBackend().build_model_config(
-            SimpleNamespace(name_or_path='/tmp/model'), {}, strategy,
+            SimpleNamespace(name_or_path='/tmp/model'), {},
+            strategy,
             future_knob=True,
-            _strict_model_kwargs=('future_knob',))
+            _strict_model_kwargs=('future_knob', ))
 
 
 def test_megatron_bridge_shim_per_adapter_state_dict_is_isolated():
@@ -359,8 +358,8 @@ def test_megatron_bridge_shim_per_adapter_state_dict_is_isolated():
     HF PEFT keys without adapter-name suffix); unsupported kwargs fail fast and a missing
     adapter name raises."""
     import torch.nn as nn
-
     from peft import LoraConfig, get_peft_model
+
     from twinkle.model.megatron.bridge.megatron_bridge import _MCoreCompatBridgeShim
 
     class _Tiny(nn.Module):
@@ -411,8 +410,8 @@ def test_megatron_bridge_shim_rejects_sharded_peft_save(monkeypatch):
     rank-local params, sharded under TP/PP and not gathered by this shim (DP replicates them,
     so DP-only is fine)."""
     import torch.nn as nn
-
     from peft import LoraConfig, get_peft_model
+
     from twinkle.model.megatron.bridge.megatron_bridge import _MCoreCompatBridgeShim
 
     class _Tiny(nn.Module):
@@ -493,13 +492,7 @@ class _FakeModel:
 def _TunerCfg(**overrides):
     """The real TunerConfig with LoRA defaults."""
     from swift.dev.config import TunerConfig
-    return TunerConfig(
-        tuner='lora',
-        lora_rank=8,
-        lora_alpha=16,
-        lora_dropout=0.0,
-        modules_to_save=[],
-        **overrides)
+    return TunerConfig(tuner='lora', lora_rank=8, lora_alpha=16, lora_dropout=0.0, modules_to_save=[], **overrides)
 
 
 @pytest.mark.slow
@@ -516,8 +509,8 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
 
     import twinkle
     from swift.dev.builder.adapter import apply_tuner
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -618,8 +611,8 @@ def test_megatron_bridge_lora_save_produces_loadable_peft_adapter(tmp_path):
 
     import twinkle
     from swift.dev.builder.adapter import apply_tuner
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -693,8 +686,8 @@ def test_megatron_bridge_lora_resume_restores_adapter_bit_identical(tmp_path):
 
     import twinkle
     from swift.dev.builder.adapter import apply_tuner
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -786,8 +779,8 @@ def test_megatron_bridge_lora_non_default_adapter_save_isolated(tmp_path):
 
     import twinkle
     from swift.dev.builder.adapter import _build_adapter_config
-    from twinkle.model.megatron import MegatronModel
     from twinkle import DeviceGroup, DeviceMesh
+    from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))

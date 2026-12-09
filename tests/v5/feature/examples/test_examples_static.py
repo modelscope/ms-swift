@@ -1,10 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
 import re
 from pathlib import Path
 
-import pytest
-
 EXAMPLES = Path(__file__).parents[4] / 'examples'
+
 
 #: The set of subcommands a USE_SWIFT_V5=1 script may invoke. Read from the router itself so this
 #: test cannot drift from the real dispatch table.
@@ -82,9 +82,8 @@ def test_v5_examples_only_call_routed_subcommands():
         for sub in _invoked_subcommands(text):
             if sub not in routes:
                 offenders.append(f'{sh.relative_to(EXAMPLES)}: swift {sub}')
-    assert not offenders, (
-        'v5-flagged examples invoke subcommands with no dev route (they would raise at '
-        f'resolve_route): {offenders}')
+    assert not offenders, ('v5-flagged examples invoke subcommands with no dev route (they would raise at '
+                           f'resolve_route): {offenders}')
 
 
 def test_retired_and_legacy_only_entries_never_riding_the_v5_flag():
@@ -151,9 +150,8 @@ def test_v5_examples_survive_the_legacy_flag_gate():
                 reject_legacy_only_flags(command, argv)
             except ValueError as exc:
                 failures.append(f'{sh.relative_to(EXAMPLES)}: {exc}')
-    assert not failures, (
-        'v5-flagged examples use options the dev CLI refuses at parse time (they die before the '
-        f'first training step): {failures}')
+    assert not failures, ('v5-flagged examples use options the dev CLI refuses at parse time (they die before the '
+                          f'first training step): {failures}')
 
 
 def test_rl_examples_use_the_single_temperature():

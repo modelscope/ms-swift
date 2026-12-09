@@ -1,15 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """balance_lanes must plan collected multi-row groups instead of skipping DP balance."""
-from types import SimpleNamespace as NS
-
 import pytest
+from types import SimpleNamespace as NS
 
 from swift.dev.recipe.batching import _group_rows, balance_lanes
 
 
 def _state(dp=2, balance=True):
-    return NS(dp_balance=balance, padding_free=True,
-              model=NS(device_mesh=NS(data_world_size=dp)))
+    return NS(dp_balance=balance, padding_free=True, model=NS(device_mesh=NS(data_world_size=dp)))
 
 
 def test_group_rows_counts_consecutive_episode_runs():

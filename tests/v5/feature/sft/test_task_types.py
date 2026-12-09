@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
-
 import pytest
 import torch
 
@@ -40,7 +39,15 @@ def _read_safetensor(ckpt_dir, key):
     raise KeyError(f'{key} not found in {ckpt_dir}')
 
 
-def _train(recipe, task_type, assert_trained, *, model_path, data_path, out_dir, model_kwargs=None, loss=None,
+def _train(recipe,
+           task_type,
+           assert_trained,
+           *,
+           model_path,
+           data_path,
+           out_dir,
+           model_kwargs=None,
+           loss=None,
            distributed=None):
     """Shared driver: run a task_type's real recipe on a tiny dataset and assert the trained contract.
 
@@ -88,7 +95,10 @@ def test_run_seq_cls_single_label_end_to_end(tmp_path, text_model_path, tiny_dat
         model_path=text_model_path,
         data_path=tiny_data.seq_cls('single_label', 'single'),
         out_dir=str(tmp_path / 'out_seq_cls_single'),
-        model_kwargs={'num_labels': 2, 'problem_type': 'single_label_classification'})
+        model_kwargs={
+            'num_labels': 2,
+            'problem_type': 'single_label_classification'
+        })
 
 
 @pytest.mark.slow
@@ -104,7 +114,10 @@ def test_run_seq_cls_regression_end_to_end(tmp_path, text_model_path, tiny_data,
         model_path=text_model_path,
         data_path=tiny_data.seq_cls('regression', 'regression'),
         out_dir=str(tmp_path / 'out_seq_cls_regression'),
-        model_kwargs={'num_labels': 1, 'problem_type': 'regression'})
+        model_kwargs={
+            'num_labels': 1,
+            'problem_type': 'regression'
+        })
 
 
 @pytest.mark.slow
@@ -198,7 +211,6 @@ def test_run_seq_cls_lora_saves_classification_head(tmp_path, text_model_path, t
     assert torch.isfinite(head).all() and head.abs().sum() > 0, f'saved head is degenerate: {head_saved[0]}'
 
 
-
 # Megatron backend x task heads: the megatron scheduler reduces the head output per task
 # (reranker: last valid token + explicit loss_instance); the transformers e2e cannot see this path.
 
@@ -213,11 +225,16 @@ def _megatron_distributed():
 def test_run_seq_cls_megatron_end_to_end(tmp_path, text_model_path, tiny_data, assert_trained):
     from swift.dev.recipe.sft.run_sft import run_seq_cls
     _train(
-        run_seq_cls, 'seq_cls', assert_trained,
+        run_seq_cls,
+        'seq_cls',
+        assert_trained,
         model_path=text_model_path,
         data_path=tiny_data.seq_cls('single_label', 'single'),
         out_dir=str(tmp_path / 'out_seq_cls_meg'),
-        model_kwargs={'num_labels': 2, 'problem_type': 'single_label_classification'},
+        model_kwargs={
+            'num_labels': 2,
+            'problem_type': 'single_label_classification'
+        },
         distributed=_megatron_distributed())
 
 
@@ -226,7 +243,9 @@ def test_run_seq_cls_megatron_end_to_end(tmp_path, text_model_path, tiny_data, a
 def test_run_embedding_megatron_end_to_end(tmp_path, text_model_path, tiny_data, assert_trained):
     from swift.dev.recipe.sft.run_sft import run_embedding
     _train(
-        run_embedding, 'embedding', assert_trained,
+        run_embedding,
+        'embedding',
+        assert_trained,
         model_path=text_model_path,
         data_path=tiny_data.embedding(),
         out_dir=str(tmp_path / 'out_embedding_meg'),
@@ -239,7 +258,9 @@ def test_run_embedding_megatron_end_to_end(tmp_path, text_model_path, tiny_data,
 def test_run_reranker_megatron_end_to_end(tmp_path, text_model_path, tiny_data, assert_trained):
     from swift.dev.recipe.sft.run_sft import run_reranker
     _train(
-        run_reranker, 'reranker', assert_trained,
+        run_reranker,
+        'reranker',
+        assert_trained,
         model_path=text_model_path,
         data_path=tiny_data.reranker(),
         out_dir=str(tmp_path / 'out_reranker_meg'),

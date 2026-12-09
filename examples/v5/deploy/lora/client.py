@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-
 from openai import OpenAI
 
 # The gateway root INCLUDING its --route_prefix; the OpenAI SDK appends /chat/completions itself.

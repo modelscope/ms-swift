@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING
 
 from twinkle import remote_class
@@ -10,7 +11,7 @@ if TYPE_CHECKING:
     from swift.dev.config import RLConfig
 
 
-@remote_class(execute="first")
+@remote_class(execute='first')
 class PolicyGAE(GAEAdvantage):
     """Keep value targets from GAE; teacher regularization changes only actor advantages."""
 
@@ -20,7 +21,7 @@ class PolicyGAE(GAEAdvantage):
 
     def _estimate(self, trajs, rollout_logps, scores, *, ref_out, teacher_out, old_out, value_out, global_step=0):
         cfg = self.rl_config
-        old_logps = self._lane("old_out", old_out, "logps", trajs) if old_out is not None else rollout_logps
+        old_logps = self._lane('old_out', old_out, 'logps', trajs) if old_out is not None else rollout_logps
         rows, summary = super()._estimate(
             trajs,
             old_logps,
@@ -32,23 +33,23 @@ class PolicyGAE(GAEAdvantage):
             global_step=global_step,
         )
         if teacher_out is not None:
-            teacher_logps = self._lane("teacher_out", teacher_out, "logps", trajs)
+            teacher_logps = self._lane('teacher_out', teacher_out, 'logps', trajs)
             updates = []
             for index, (row, teacher, old) in enumerate(zip(rows, teacher_logps, old_logps)):
-                if len(teacher) != len(row["advantages"]) or len(old) != len(teacher):
-                    raise ValueError("Teacher, policy and GAE advantages must have identical response-token frames.")
-                advantage = row["advantages"]
-                if cfg.teacher_kl_coef and cfg.sdar_loss_coef <= 0 and not summary["unscored_flags"][index]:
+                if len(teacher) != len(row['advantages']) or len(old) != len(teacher):
+                    raise ValueError('Teacher, policy and GAE advantages must have identical response-token frames.')
+                advantage = row['advantages']
+                if cfg.teacher_kl_coef and cfg.sdar_loss_coef <= 0 and not summary['unscored_flags'][index]:
                     advantage = [a + cfg.teacher_kl_coef * (t - p) for a, t, p in zip(advantage, teacher, old)]
                 updates.append(dict(row, advantages=advantage, teacher_logps=teacher))
             rows = updates
-        elif "teacher_kl_coef" in getattr(cfg, "_explicit_fields", ()) or cfg.sdar_loss_coef > 0:
+        elif 'teacher_kl_coef' in getattr(cfg, '_explicit_fields', ()) or cfg.sdar_loss_coef > 0:
             # Only a coefficient the USER set names a teacher signal: the field defaults to 1.0 and
             # PolicyGAE is also selected for teacher-less PPO asking only for off-policy metrics.
-            raise ValueError("Configured teacher signal requires a teacher lane.")
+            raise ValueError('Configured teacher signal requires a teacher lane.')
         if cfg.log_rollout_offpolicy_metrics:
-            summary["rollout_correction"] = self._correction(old_logps, rollout_logps)
-        advantages = [row["advantages"] for row in rows]
+            summary['rollout_correction'] = self._correction(old_logps, rollout_logps)
+        advantages = [row['advantages'] for row in rows]
         summary.update(
             mean_advantage=_mean(advantages),
             absmean_advantage=_absmean(advantages),

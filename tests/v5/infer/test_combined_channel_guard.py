@@ -2,9 +2,8 @@
 """Reward-channel fail-loud guard: ``_combined`` checks each scorer column (a dead column must raise
 and be named, a single unparseable row is a skip), labels PRM vs ORM correctly, and ``--mode remote``
 is refused with the shared ``REMOTE_MODE_REFUSAL`` constant."""
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.cli.infer import _guard_interactive
 from swift.dev.config import InferConfig
@@ -91,10 +90,9 @@ def test_orm_only_dead_scorer_says_orm():
 
 
 def test_remote_refusal_constant_matches_original_wording():
-    expected = (
-        '--mode remote does not apply to swift infer: remote generation is an OpenAI call '
-        'against a `swift deploy` server (/chat/completions for text, /infer for token ids and '
-        'logprobs). Drop --mode remote and use a local sampler, or call the server directly.')
+    expected = ('--mode remote does not apply to swift infer: remote generation is an OpenAI call '
+                'against a `swift deploy` server (/chat/completions for text, /infer for token ids and '
+                'logprobs). Drop --mode remote and use a local sampler, or call the server directly.')
     assert REMOTE_MODE_REFUSAL == expected
 
 

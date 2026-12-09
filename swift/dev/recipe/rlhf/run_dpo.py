@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # The offline RLHF family: the run_dpo main plus the family's own training loop.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, List, Optional
 
 from swift.dev.recipe.configs import RecipeConfigs
@@ -8,44 +9,32 @@ from swift.dev.recipe.supervised import run_supervised
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        LoggingConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RLConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, MegatronConfig,
+                                  ModelConfig, MoEConfig, QuantizeConfig, RewardConfig, RLConfig, TemplateConfig,
+                                  TrainConfig, TunerConfig)
 
 logger = get_logger()
 
 #: rl_types this recipe handles (the online types have their own recipes).
-_OFFLINE_TYPES = frozenset({"dpo", "kto", "cpo", "orpo", "simpo", "rm"})
+_OFFLINE_TYPES = frozenset({'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'})
 
 
 def run_dpo(
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    dataset_config: "DatasetConfig",
-    train_config: "TrainConfig",
-    distributed_config: "DistributedConfig",
-    checkpoint_config: "CheckpointConfig",
-    rl_config: "RLConfig",
-    reward_config: Optional["RewardConfig"] = None,
-    tuner_config: Optional["TunerConfig"] = None,
-    logging_config: Optional["LoggingConfig"] = None,
-    quantize_config: Optional["QuantizeConfig"] = None,
-    megatron_config: Optional["MegatronConfig"] = None,
-    moe_config: Optional["MoEConfig"] = None,
+    model_config: 'ModelConfig',
+    template_config: 'TemplateConfig',
+    dataset_config: 'DatasetConfig',
+    train_config: 'TrainConfig',
+    distributed_config: 'DistributedConfig',
+    checkpoint_config: 'CheckpointConfig',
+    rl_config: 'RLConfig',
+    reward_config: Optional['RewardConfig'] = None,
+    tuner_config: Optional['TunerConfig'] = None,
+    logging_config: Optional['LoggingConfig'] = None,
+    quantize_config: Optional['QuantizeConfig'] = None,
+    megatron_config: Optional['MegatronConfig'] = None,
+    moe_config: Optional['MoEConfig'] = None,
     *,
-    output_dir: str = "output",
+    output_dir: str = 'output',
     _save_final: bool = True,
 ) -> List[dict]:
     """Assemble and run an offline preference optimisation from atomic Configs; returns loss history.
@@ -60,11 +49,9 @@ def run_dpo(
 
     rl_type = rl_config.rl_type
     if rl_type not in _OFFLINE_TYPES:
-        raise ValueError(
-            f"run_dpo handles the offline preference types {sorted(_OFFLINE_TYPES)}, got "
-            f"rl_type={rl_type!r}. Use the policy recipe (rl_type=grpo/ppo/real) or "
-            "run_distill instead."
-        )
+        raise ValueError(f'run_dpo handles the offline preference types {sorted(_OFFLINE_TYPES)}, got '
+                         f'rl_type={rl_type!r}. Use the policy recipe (rl_type=grpo/ppo/real) or '
+                         'run_distill instead.')
     configs = RecipeConfigs(
         model=model_config,
         template=template_config,
@@ -80,7 +67,7 @@ def run_dpo(
         megatron=megatron_config,
         moe=moe_config,
     )
-    cluster, reference = build_preference_objects(configs, recipe="run_dpo", output_dir=output_dir)
+    cluster, reference = build_preference_objects(configs, recipe='run_dpo', output_dir=output_dir)
     encoder = PreferenceBatchEncoder(
         cluster.model,
         cluster.template,

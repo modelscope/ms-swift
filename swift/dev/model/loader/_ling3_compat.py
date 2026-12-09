@@ -108,7 +108,6 @@ def _validate_packed_params(hidden_states, position_ids, attention_mask, kwargs,
             or not bool(consecutive.all())):
         raise ValueError('Ling3 packed positions must reset to zero and increase consecutively')
 
-
     params = get_packed_seq_params(position_ids)
     for name, value in supplied.items():
         expected = params['cu_seq_lens_q'] if name == 'cu_seqlens' else params[name]
@@ -659,4 +658,3 @@ def patch_module_forward(module, new_forward):
         module._old_forward = new_forward_wrapped
     else:
         module.forward = new_forward_wrapped
-

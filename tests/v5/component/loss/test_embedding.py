@@ -1,19 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import math
-
 import numpy as np
 import pytest
 import torch
 
-from swift.loss.embedding import (
-    ContrastiveLoss,
-    CosineSimilarityLoss,
-    InfonceLoss,
-    OnlineContrastiveLoss,
-    SiameseDistanceMetric,
-    _parse_multi_negative_sentences,
-    _parse_pair_sentence,
-)
+from swift.loss.embedding import (ContrastiveLoss, CosineSimilarityLoss, InfonceLoss, OnlineContrastiveLoss,
+                                  SiameseDistanceMetric, _parse_multi_negative_sentences, _parse_pair_sentence)
 
 
 class _Trainer:
@@ -30,6 +22,7 @@ def _unit(c):
 
 
 # ---- The pair contract: _parse_pair_sentence and the distance metrics ----------------------
+
 
 def test_pair_rows_are_split_even_odd():
     hidden = torch.tensor([[1., 0], [0, 1], [1, 1], [0, 0]])
@@ -93,10 +86,14 @@ def test_online_contrastive_loss_mines_the_hard_pairs():
     """Positive distances [0.8, 0.2], negative distances [0.1, 0.9]: every pair survives mining on its
     own side, giving 0.8^2 + 0.2^2 + relu(0.5 - 0.1)^2 = 0.84."""
     hidden = torch.tensor([
-        [1., 0], _unit(0.2),  # positive pair, cosine distance 0.8
-        [1., 0], _unit(0.8),  # positive pair, cosine distance 0.2
-        [1., 0], _unit(0.9),  # negative pair, cosine distance 0.1
-        [1., 0], _unit(0.1),  # negative pair, cosine distance 0.9
+        [1., 0],
+        _unit(0.2),  # positive pair, cosine distance 0.8
+        [1., 0],
+        _unit(0.8),  # positive pair, cosine distance 0.2
+        [1., 0],
+        _unit(0.9),  # negative pair, cosine distance 0.1
+        [1., 0],
+        _unit(0.1),  # negative pair, cosine distance 0.9
     ])
     loss = _loss(OnlineContrastiveLoss)(hidden, torch.tensor([1., 1, 0, 0]))
     assert float(loss) == pytest.approx(0.84, abs=1e-4)
@@ -111,6 +108,7 @@ def test_online_contrastive_loss_selects_nothing_from_one_pair_of_each():
 
 
 # ---- The infonce contract: _parse_multi_negative_sentences ---------------------------------
+
 
 def test_a_single_query_spans_to_the_end_of_the_batch():
     sentences = torch.arange(5.).reshape(5, 1).expand(5, 2)
@@ -149,12 +147,12 @@ def test_a_query_without_negatives_is_refused():
 # ---- InfonceLoss: one query ----------------------------------------------------------------
 
 # A query: an anchor, its positive (cosine 0.8), and two orthogonal negatives.
-_ONE_QUERY = {
-    'last_hidden_state': torch.tensor([[1., 0, 0, 0], [0.8, 0.6, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])}
+_ONE_QUERY = {'last_hidden_state': torch.tensor([[1., 0, 0, 0], [0.8, 0.6, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])}
 _ONE_QUERY_LABELS = torch.tensor([1, 0, 0, 0])
 # The same query with a negative that outscores the positive (0.9 vs 0.6).
 _ONE_QUERY_HARD = {
-    'last_hidden_state': torch.tensor([[1., 0, 0, 0], [0.6, 0.8, 0, 0], [0.9, 0.435889894, 0, 0], [0, 0, 1, 0]])}
+    'last_hidden_state': torch.tensor([[1., 0, 0, 0], [0.6, 0.8, 0, 0], [0.9, 0.435889894, 0, 0], [0, 0, 1, 0]])
+}
 
 
 def test_infonce_loss_on_a_clean_query_is_near_zero():
@@ -206,13 +204,11 @@ def test_the_dd_block_adds_document_document_candidates(monkeypatch):
 # ---- InfonceLoss: two queries --------------------------------------------------------------
 
 # Two queries of anchor + positive + negative. The label vector is one entry shorter per query.
-_TWO_QUERIES = {
-    'last_hidden_state': torch.tensor([[1., 0], [0.8, 0.6], [0, 1], [1., 0], [0.6, 0.8], [0, 1]])}
+_TWO_QUERIES = {'last_hidden_state': torch.tensor([[1., 0], [0.8, 0.6], [0, 1], [1., 0], [0.6, 0.8], [0, 1]])}
 _TWO_QUERIES_LABELS = torch.tensor([1, 0, 1, 0])
 # Query 1 is anchor + positive + two negatives (4 rows), query 2 is anchor + positive + one negative
 # (3 rows): 7 rows, 7 - 2 = 5 labels.
-_UNEVEN = {
-    'last_hidden_state': torch.tensor([[1., 0], [0.8, 0.6], [0, 1], [0, 0], [1., 0], [0.6, 0.8], [0, 1]])}
+_UNEVEN = {'last_hidden_state': torch.tensor([[1., 0], [0.8, 0.6], [0, 1], [0, 0], [1., 0], [0.6, 0.8], [0, 1]])}
 _UNEVEN_LABELS = torch.tensor([1, 0, 0, 1, 0])
 
 
@@ -279,6 +275,7 @@ def test_uneven_queries_with_every_component_on(monkeypatch):
 
 # ---- InfonceLoss: the distributed in-batch path --------------------------------------------
 
+
 def test_in_batch_negatives_gather_across_ranks(monkeypatch):
     """In-batch negatives are supposed to come from every rank: the local loss must equal the loss on
     the gathered batch."""
@@ -291,16 +288,15 @@ def test_in_batch_negatives_gather_across_ranks(monkeypatch):
     other_labels = torch.tensor([1, 0])
 
     # the reference is the same batch scored by plain, single-process code
-    gathered = _loss(InfonceLoss)(
-        {'last_hidden_state': torch.cat([local['last_hidden_state'], other])},
-        torch.cat([local_labels, other_labels]))
+    gathered = _loss(InfonceLoss)({
+        'last_hidden_state': torch.cat([local['last_hidden_state'], other])
+    }, torch.cat([local_labels, other_labels]))
 
     monkeypatch.setattr(embedding, 'get_dist_setting', lambda: (0, 0, 2, 2))
     # accelerate's gather_object flattens one level: a per-rank batch of [1, L, D] arrives as [L, D],
     # and a per-rank label vector of [L] arrives as L scalars.
-    monkeypatch.setattr(
-        embedding, 'gather_object',
-        lambda obj: [*obj, *other.unsqueeze(0)] if obj.dim() == 3 else [*obj, *other_labels])
+    monkeypatch.setattr(embedding, 'gather_object', lambda obj: [*obj, *other.unsqueeze(0)]
+                        if obj.dim() == 3 else [*obj, *other_labels])
 
     local_loss = float(_loss(InfonceLoss)(local, local_labels))
     assert local_loss == pytest.approx(float(gathered), rel=1e-4)

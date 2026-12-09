@@ -3,9 +3,8 @@
 max_length tokens of the full render, and the system-only split prefix (inputs.messages == []) must
 render without indexing messages[0]."""
 import os
-import time
-
 import pytest
+import time
 
 FAMILIES = {
     'qwen2_5': ('Qwen/Qwen2.5-0.5B-Instruct', 'qwen2'),
@@ -23,8 +22,7 @@ def _templates(family):
 
     model_id, model_type = FAMILIES[family]
     _, proc = get_model_processor(TinyModel.tokenizer_dir(model_id), model_type=model_type, load_model=False)
-    truncated = build_template(
-        TemplateConfig(template=family, max_length=MAXLEN, truncation_strategy='left'), proc)
+    truncated = build_template(TemplateConfig(template=family, max_length=MAXLEN, truncation_strategy='left'), proc)
     full = build_template(TemplateConfig(template=family, max_length=None), proc)
     return truncated, full
 
@@ -38,18 +36,33 @@ def _row():
             'description': 'Get the current weather for a city',
             'parameters': {
                 'type': 'object',
-                'properties': {'city': {'type': 'string', 'description': 'city name'}},
+                'properties': {
+                    'city': {
+                        'type': 'string',
+                        'description': 'city name'
+                    }
+                },
                 'required': ['city'],
             },
         },
     }]
     return {
         'messages': [
-            {'role': 'system', 'content': system},
-            {'role': 'user', 'content': 'What is 2+2?'},
-            {'role': 'assistant', 'content': 'It is 4.'},
+            {
+                'role': 'system',
+                'content': system
+            },
+            {
+                'role': 'user',
+                'content': 'What is 2+2?'
+            },
+            {
+                'role': 'assistant',
+                'content': 'It is 4.'
+            },
         ],
-        'tools': tools,
+        'tools':
+        tools,
     }
 
 

@@ -3,7 +3,6 @@
 the loss, checked against an independent plain-HF oracle plus a dropped-micro-batch reverse control."""
 import json
 import os
-
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -11,10 +10,34 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _rows(tmp_path):
     data = [
-        {'messages': [{'role': 'user', 'content': 'This product is wonderful, I love it.'}], 'label': 1},
-        {'messages': [{'role': 'user', 'content': 'Terrible quality, it broke immediately.'}], 'label': 0},
-        {'messages': [{'role': 'user', 'content': 'Absolutely fantastic experience overall.'}], 'label': 1},
-        {'messages': [{'role': 'user', 'content': 'Worst purchase I have ever made.'}], 'label': 0},
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'This product is wonderful, I love it.'
+            }],
+            'label': 1
+        },
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'Terrible quality, it broke immediately.'
+            }],
+            'label': 0
+        },
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'Absolutely fantastic experience overall.'
+            }],
+            'label': 1
+        },
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'Worst purchase I have ever made.'
+            }],
+            'label': 0
+        },
     ]
     path = tmp_path / 'seq_cls_micro.jsonl'
     with open(path, 'w') as f:
@@ -24,19 +47,22 @@ def _rows(tmp_path):
 
 
 def _train(model_path, data_path, out_dir, dump_dir):
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig,
-                                  ModelConfig, TemplateConfig, TrainConfig)
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                                  TemplateConfig, TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_seq_cls
 
     os.environ['SWIFT_TRAIN_TENSOR_DUMP'] = str(dump_dir)
     try:
         history = run_seq_cls(
-            ModelConfig(model=model_path, task_type='seq_cls', torch_dtype='float32',
-                        num_labels=2, problem_type='single_label_classification'),
+            ModelConfig(
+                model=model_path,
+                task_type='seq_cls',
+                torch_dtype='float32',
+                num_labels=2,
+                problem_type='single_label_classification'),
             TemplateConfig(template='qwen2_5', max_length=128),
             DatasetConfig(dataset=[data_path], dataset_shuffle=False),
-            TrainConfig(learning_rate=1e-6, per_device_train_batch_size=1,
-                        gradient_accumulation_steps=2, max_steps=2),
+            TrainConfig(learning_rate=1e-6, per_device_train_batch_size=1, gradient_accumulation_steps=2, max_steps=2),
             # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
             # nproc_per_node to size the Ray 'model' DeviceGroup.
             DistributedConfig(mode='local'),

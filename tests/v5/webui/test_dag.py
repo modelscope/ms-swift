@@ -5,9 +5,8 @@ import copy
 import time
 
 from swift.dev.webui.dag import DAGError
-
-from ._fakes import (base_declaration, build_controller, edge, node, overlapping,
-                      run_in_thread, wait_for, with_checkpoint)
+from ._fakes import (base_declaration, build_controller, edge, node, overlapping, run_in_thread, wait_for,
+                     with_checkpoint)
 
 
 class TestFrameClicks:
@@ -63,16 +62,14 @@ class TestLoopFreeClicks:
     """Clicks on loop-free targets: prerequisites once, then the target alone."""
 
     def test_target_downstream_never_runs(self):
-        controller, fakes, _events, _recorded = build_controller(
-            with_checkpoint(base_declaration()))
+        controller, fakes, _events, _recorded = build_controller(with_checkpoint(base_declaration()))
         controller.run_component('train')
         # The click reached the training step but never its downstream.
         assert len(fakes['train'].invocations) == 1
         assert fakes['ckpt'].invocations == []
 
     def test_reclick_runs_the_target_alone(self):
-        controller, fakes, _events, _recorded = build_controller(
-            with_checkpoint(base_declaration()))
+        controller, fakes, _events, _recorded = build_controller(with_checkpoint(base_declaration()))
         controller.run_component('ckpt')
         assert fakes['driver'].takes == 1 and fakes['chall'].takes == 1
         controller.run_component('ckpt')
@@ -86,13 +83,18 @@ class TestParallelism:
     def _parallel_declaration(self):
         declaration = copy.deepcopy(base_declaration())
         declaration['nodes'] += [
-            node('policy2', 'model', {'model': 'Qwen/Qwen2.5-0.5B-Instruct', 'freeze': True}),
-            node('fwd', 'model_forward', {'outputs': ['logps']})]
+            node('policy2', 'model', {
+                'model': 'Qwen/Qwen2.5-0.5B-Instruct',
+                'freeze': True
+            }),
+            node('fwd', 'model_forward', {'outputs': ['logps']})
+        ]
         declaration['edges'] += [
             edge('e17', 'policy2', 'model', 'fwd', 'model'),
             edge('e18', 'driver', 'trajectory', 'fwd', 'trajectory'),
             edge('e19', 'fwd', 'out', 'train', 'lanes', slot='old_logps'),
-            edge('x4', 'policy2', 'model', 'sync', 'model')]
+            edge('x4', 'policy2', 'model', 'sync', 'model')
+        ]
         for frame in declaration['frames']:
             if frame['id'] == 'loop':
                 frame['members'].append('fwd')
@@ -100,14 +102,20 @@ class TestParallelism:
 
     def test_independent_branches_overlap(self):
         controller, fakes, _events, _recorded = build_controller(
-            self._parallel_declaration(), delays={'score': 0.3, 'fwd': 0.3})
+            self._parallel_declaration(), delays={
+                'score': 0.3,
+                'fwd': 0.3
+            })
         controller.run_component('train')
         assert overlapping(fakes['score'].spans[0], fakes['fwd'].spans[0]), \
             'score and fwd must run concurrently'
 
     def test_dependent_branch_waits(self):
         controller, fakes, _events, _recorded = build_controller(
-            self._parallel_declaration(), delays={'score': 0.3, 'fwd': 0.3})
+            self._parallel_declaration(), delays={
+                'score': 0.3,
+                'fwd': 0.3
+            })
         controller.run_component('train')
         assert fakes['adv'].spans[0][0] >= fakes['score'].spans[0][1] - 1e-6
 
@@ -117,7 +125,12 @@ class TestPauseResumeStop:
 
     def test_pause_drains_then_resume_completes(self):
         controller, fakes, events, _recorded = build_controller(
-            base_declaration(), delays={'score': 0.4, 'adv': 0.4, 'train': 0.4, 'sync': 0.4})
+            base_declaration(), delays={
+                'score': 0.4,
+                'adv': 0.4,
+                'train': 0.4,
+                'sync': 0.4
+            })
         result = {}
 
         worker = run_in_thread(lambda: result.update(receipt=controller.run_component('sync')))
@@ -135,7 +148,11 @@ class TestPauseResumeStop:
 
     def test_stop_blocks_new_nodes_only(self):
         controller, fakes, _events, _recorded = build_controller(
-            base_declaration(), delays={'score': 0.3, 'adv': 0.3, 'train': 0.3})
+            base_declaration(), delays={
+                'score': 0.3,
+                'adv': 0.3,
+                'train': 0.3
+            })
         result = {}
         worker = run_in_thread(lambda: result.update(receipt=controller.run_component('sync')))
         time.sleep(0.1)
@@ -151,8 +168,7 @@ class TestCrossFrameDependency:
     """A consuming round forces the producing loop to turn once more."""
 
     def test_producer_freshens_per_consuming_round(self):
-        controller, fakes, _events, _recorded = build_controller(
-            base_declaration(), batches=5)
+        controller, fakes, _events, _recorded = build_controller(base_declaration(), batches=5)
         receipt = controller.run()
         assert receipt['exhausted']
         # The producer turned once per consuming round -- no stale reads.

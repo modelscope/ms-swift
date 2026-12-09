@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import numbers
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Set, Tuple
@@ -78,7 +79,7 @@ TASK_KEY_SPEC: Dict[str, TaskKeySpec] = {
         present=('label', ),
         types={'label': (_is_bool_like, 'a bool (or 0/1 int)')},
         doc='KTO: the dialogue plus a boolean good/bad label. KTO is unpaired and never reads a '
-        "rejected side; the KL reference point is synthesized from mismatched batch completions."),
+        'rejected side; the KL reference point is synthesized from mismatched batch completions.'),
     'seq_cls':
     TaskKeySpec(
         required=('messages', ),
@@ -155,8 +156,9 @@ def validate_standard_row(row: Dict[str, Any], task_type: Optional[str] = None, 
               f'got {_brief(messages)}.')
     for message in messages:
         if message.get('role') not in _STANDARD_ROLES:
-            _fail(task_type, objective, spec, f"message role {message.get('role')!r} is not one of "
-                  f'{sorted(_STANDARD_ROLES)}: {_brief(message)}.')
+            _fail(
+                task_type, objective, spec, f"message role {message.get('role')!r} is not one of "
+                f'{sorted(_STANDARD_ROLES)}: {_brief(message)}.')
         if message.get('content') is None:
             _fail(task_type, objective, spec, f"a message's 'content' is None: {_brief(message)}.")
 
@@ -164,9 +166,10 @@ def validate_standard_row(row: Dict[str, Any], task_type: Optional[str] = None, 
     # instead of mid-encode (forward-moved from StdTemplateInputs.from_dict's bare assert).
     for kind in sorted(_inline_media_kinds(messages)):
         if row.get(kind):
-            _fail(task_type, objective, spec, f"the row carries media BOTH inline in 'messages' and in the "
-                  f"top-level '{kind}' column. Use one form only: inline content parts (canonical) or "
-                  f"'<{kind[:-1]}>' placeholders plus the '{kind}' column.")
+            _fail(
+                task_type, objective, spec, f"the row carries media BOTH inline in 'messages' and in the "
+                f"top-level '{kind}' column. Use one form only: inline content parts (canonical) or "
+                f"'<{kind[:-1]}>' placeholders plus the '{kind}' column.")
 
     for key in spec.required:
         if _is_absent(row.get(key)):

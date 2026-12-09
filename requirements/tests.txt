@@ -1,8 +1,8 @@
 expecttest
+flake8
+isort>=4.3.21
 modelscope
 pre-commit
 pytest
-flake8
-isort>=4.3.21
-yapf==0.30.0 # use fix version to ensure consistent auto-styling
 scikit-learn
+yapf==0.30.0 # use fix version to ensure consistent auto-styling

@@ -7,4 +7,6 @@ from .run_deploy import build_server_config, run_deploy, run_deploy_process, sto
 from .run_eval import run_eval
 from .run_infer import run_infer
 
-__all__ = ['infer_cli', 'run_infer', 'run_deploy', 'run_deploy_process', 'build_server_config', 'run_eval', 'stop_deployment']
+__all__ = [
+    'infer_cli', 'run_infer', 'run_deploy', 'run_deploy_process', 'build_server_config', 'run_eval', 'stop_deployment'
+]

@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.recipe.utils import close_driver_preserving_error
 

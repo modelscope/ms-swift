@@ -4,12 +4,10 @@ scores->score on both edge sides, and the v3/v4 ancestor chain lands on v6 traje
 from __future__ import annotations
 
 import copy
-
 import pytest
 
 from swift.dev.webui.graph import Graph, GraphUpgrade, GraphValidationError
 from swift.dev.webui.registry import REGISTRY, REGISTRY_VERSION, validate_registry
-
 from ._fakes import base_declaration, edge, v3_declaration
 
 
@@ -47,8 +45,7 @@ def test_v5_declaration_upgrades_unattended_into_a_buildable_v6_graph():
     for e in candidate['edges']:
         assert e['source_port'] not in ('traj', 'scores')
         assert e['target_port'] not in ('traj', 'scores')
-    renames = {(c.get('edge'), c.get('port'), c.get('to')) for c in preview['changes']
-               if c.get('action') == 'rename'}
+    renames = {(c.get('edge'), c.get('port'), c.get('to')) for c in preview['changes'] if c.get('action') == 'rename'}
     assert ('e4', 'traj', 'trajectory') in renames
     assert ('e_sc', 'scores', 'score') in renames
     graph = GraphUpgrade.confirm(preview)

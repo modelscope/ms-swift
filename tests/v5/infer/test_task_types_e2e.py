@@ -2,7 +2,6 @@
 """Slow GPU tier (run with ``-m slow``): pooling task types must build the template in an inference
 mode -- train-mode encoders demand positive/negative messages an inference row does not carry."""
 import json
-
 import pytest
 
 from tests.v5.tiny import TinyData, TinyModel

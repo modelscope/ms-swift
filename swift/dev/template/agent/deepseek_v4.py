@@ -1,14 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from typing import Any, Dict, List, Optional, Tuple, Union
-
-import json
 
 from ..utils import Prompt
 from .base import BaseAgentTemplate
 from .protocol import Function
 
-DSML_TOKEN = "｜DSML｜"
+DSML_TOKEN = '｜DSML｜'
 
 TOOLS_TEMPLATE = """## Tools
 
@@ -53,24 +52,23 @@ def _encode_arguments_to_dsml(arguments: Dict[str, Any]) -> str:
     """Encode tool call arguments dict into DSML parameter lines."""
     lines = []
     for k, v in arguments.items():
-        is_str = "true" if isinstance(v, str) else "false"
+        is_str = 'true' if isinstance(v, str) else 'false'
         val = v if isinstance(v, str) else _to_json(v)
         lines.append(f'<{DSML_TOKEN}parameter name="{k}" string="{is_str}">{val}</{DSML_TOKEN}parameter>')
-    return "\n".join(lines)
+    return '\n'.join(lines)
 
 
 class DeepSeekV4AgentTemplate(BaseAgentTemplate):
-    tool_call_start = f"<{DSML_TOKEN}tool_calls>"
+    tool_call_start = f'<{DSML_TOKEN}tool_calls>'
 
     def get_toolcall(self, response: str) -> List[Function]:
         # Parse DSML tool calls from model output
         # Pattern: <｜DSML｜invoke name="tool_name">...params...</｜DSML｜invoke>
         invoke_pattern = re.compile(
-            rf'<{re.escape(DSML_TOKEN)}invoke\s+name="([^"]+)">\s*(.*?)\s*</{re.escape(DSML_TOKEN)}invoke>', re.DOTALL
-        )
+            rf'<{re.escape(DSML_TOKEN)}invoke\s+name="([^"]+)">\s*(.*?)\s*</{re.escape(DSML_TOKEN)}invoke>', re.DOTALL)
         param_pattern = re.compile(
             rf'<{re.escape(DSML_TOKEN)}parameter\s+name="([^"]+)"\s+string="(true|false)">'
-            rf"(.*?)</{re.escape(DSML_TOKEN)}parameter>",
+            rf'(.*?)</{re.escape(DSML_TOKEN)}parameter>',
             re.DOTALL,
         )
 
@@ -83,7 +81,7 @@ class DeepSeekV4AgentTemplate(BaseAgentTemplate):
                 param_name = pm.group(1)
                 is_string = pm.group(2)
                 param_value = pm.group(3)
-                if is_string == "false":
+                if is_string == 'false':
                     try:
                         param_value = json.loads(param_value)
                     except json.JSONDecodeError:
@@ -97,22 +95,22 @@ class DeepSeekV4AgentTemplate(BaseAgentTemplate):
         return functions
 
     def _get_tool_responses(self, tool_messages):
-        return "".join(f"<tool_result>{tool_message['content']}</tool_result>" for tool_message in tool_messages)
+        return ''.join(f"<tool_result>{tool_message['content']}</tool_result>" for tool_message in tool_messages)
 
     def _format_tool_responses(
         self,
         assistant_content: str,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         with_action = self.keyword.action in assistant_content and self.keyword.action_input in assistant_content
         if with_action:
             return super()._format_tool_responses(assistant_content, tool_messages)
         # The engine emits chat_sep (eos) after the tool-call turn; the official encoding merges
         # tool results into a USER block starting at <｜User｜> with no separator of its own.
         res = [
-            "<｜User｜>",
+            '<｜User｜>',
             self._get_tool_responses(tool_messages),
-            "<｜Assistant｜>",
+            '<｜Assistant｜>',
         ]
         return assistant_content, res
 
@@ -123,28 +121,28 @@ class DeepSeekV4AgentTemplate(BaseAgentTemplate):
             tool_schemas.append(_to_json(tool))
 
         tools_section = TOOLS_TEMPLATE.format(
-            tool_schemas="\n".join(tool_schemas),
+            tool_schemas='\n'.join(tool_schemas),
             dsml_token=DSML_TOKEN,
         )
 
-        system = system or ""
-        return f"{system}\n\n{tools_section}" if system else tools_section
+        system = system or ''
+        return f'{system}\n\n{tools_section}' if system else tools_section
 
     def _format_tool_calls(self, tool_call_messages) -> str:
         invocations = []
         for message in tool_call_messages:
-            tool_call = self._parse_tool_call(message["content"])
-            name = tool_call["name"]
-            arguments = tool_call["arguments"]
+            tool_call = self._parse_tool_call(message['content'])
+            name = tool_call['name']
+            arguments = tool_call['arguments']
             if isinstance(arguments, str):
                 arguments = json.loads(arguments)
             dsml_args = _encode_arguments_to_dsml(arguments)
             invocations.append(f'<{DSML_TOKEN}invoke name="{name}">\n{dsml_args}\n</{DSML_TOKEN}invoke>')
 
-        tool_calls_str = "\n".join(invocations)
-        return f"<{DSML_TOKEN}tool_calls>\n{tool_calls_str}\n</{DSML_TOKEN}tool_calls>"
+        tool_calls_str = '\n'.join(invocations)
+        return f'<{DSML_TOKEN}tool_calls>\n{tool_calls_str}\n</{DSML_TOKEN}tool_calls>'
 
     def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
         # Official encoding prepends '\n\n' unconditionally: the blank line separates the
         # (possibly empty) response/think part from the DSML block.
-        return "\n\n" + tool_content
+        return '\n\n' + tool_content

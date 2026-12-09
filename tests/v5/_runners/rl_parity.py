@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Standalone entry running ONE offline-preference RLHF side (legacy|dev) and writing its
 per-step loss (and grpo reward) trajectory to --out. Each side needs its own plain process
 (no torchrun): the HF/TRL and Ray/twinkle stacks cross-contaminate globals in one interpreter.
@@ -37,8 +36,10 @@ def grpo_content_reward(completions, **kwargs):
     else:
         from twinkle.data_format import last_assistant_text
         texts = [last_assistant_text(row) for row in completions]
-        prompt_side = [{'role': m.get('role'), 'content': str(m.get('content'))[:200]}
-                       for m in completions[0].get('messages', []) if m.get('role') != 'assistant']
+        prompt_side = [{
+            'role': m.get('role'),
+            'content': str(m.get('content'))[:200]
+        } for m in completions[0].get('messages', []) if m.get('role') != 'assistant']
     _dump_completions(texts, prompt_side)
     return [_answer_phrase_score(text) for text in texts]
 
@@ -72,10 +73,15 @@ def _write_grpo_data(path, n: int = 32) -> str:
                  'What is half of twelve?', 'Add 7 and 6.', 'What is 3 squared?', 'Subtract 9 from 20.',
                  'Multiply 4 by 4.', 'What is 15 divided by 5?', 'Sum 8 and 8.', 'What is 5 plus 9?',
                  'Count 6 times 3.', 'What is 21 minus 11?', 'Double the number seven.', 'What follows 12 + 12?')
-    rows = [{'messages': [
-        {'role': 'system', 'content': QWEN_SYSTEM},
-        {'role': 'user', 'content': f'Solve: {questions[i % len(questions)]} Show your reasoning.'}]}
-        for i in range(n)]
+    rows = [{
+        'messages': [{
+            'role': 'system',
+            'content': QWEN_SYSTEM
+        }, {
+            'role': 'user',
+            'content': f'Solve: {questions[i % len(questions)]} Show your reasoning.'
+        }]
+    } for i in range(n)]
     with open(path, 'w', encoding='utf-8') as f:
         for row in rows:
             f.write(json.dumps(row, ensure_ascii=False) + chr(10))
@@ -98,32 +104,56 @@ def _run_legacy(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0):
         os.environ['CUDA_VISIBLE_DEVICES'] = visible.split(',')[0] if visible else '0'
     from swift import rlhf_main
     argv = [
-        '--rlhf_type', rl_type,
-        '--model', _model_path(),
-        '--template', 'qwen2_5',
-        '--dataset', data,
-        '--torch_dtype', 'bfloat16',
-        '--max_length', '1024',
-        '--learning_rate', str(lr),
-        '--lr_scheduler_type', 'constant',
-        '--warmup_ratio', str(warmup),
-        '--per_device_train_batch_size', '1',
-        '--gradient_accumulation_steps', '1',
-        '--max_steps', str(steps),
-        '--seed', str(seed),
-        '--data_seed', str(seed),
-        '--dataset_shuffle', 'false',
-        '--train_dataloader_shuffle', 'false',
-        '--logging_steps', '1',
-        '--split_dataset_ratio', '0.0',
+        '--rlhf_type',
+        rl_type,
+        '--model',
+        _model_path(),
+        '--template',
+        'qwen2_5',
+        '--dataset',
+        data,
+        '--torch_dtype',
+        'bfloat16',
+        '--max_length',
+        '1024',
+        '--learning_rate',
+        str(lr),
+        '--lr_scheduler_type',
+        'constant',
+        '--warmup_ratio',
+        str(warmup),
+        '--per_device_train_batch_size',
+        '1',
+        '--gradient_accumulation_steps',
+        '1',
+        '--max_steps',
+        str(steps),
+        '--seed',
+        str(seed),
+        '--data_seed',
+        str(seed),
+        '--dataset_shuffle',
+        'false',
+        '--train_dataloader_shuffle',
+        'false',
+        '--logging_steps',
+        '1',
+        '--split_dataset_ratio',
+        '0.0',
         # In grpo beta is the KL coefficient, not the contrast temperature: dev runs beta=0.0
         # (no reference model), so legacy must match or the KL drag flatlines the reward path.
-        '--beta', str(0.0 if rl_type == 'grpo' else BETA),
-        '--rpo_alpha', str(RPO_ALPHA),
-        '--output_dir', out_dir,
-        '--report_to', 'none',
-        '--add_version', 'false',
-        '--save_steps', '100000',
+        '--beta',
+        str(0.0 if rl_type == 'grpo' else BETA),
+        '--rpo_alpha',
+        str(RPO_ALPHA),
+        '--output_dir',
+        out_dir,
+        '--report_to',
+        'none',
+        '--add_version',
+        'false',
+        '--save_steps',
+        '100000',
     ]
     if tuner == 'lora':
         argv += ['--tuner_type', 'lora', '--lora_rank', '8', '--lora_alpha', '32', '--target_modules', 'all-linear']
@@ -134,16 +164,26 @@ def _run_legacy(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0):
         # Rollout on with colocated vLLM and the shared ORM; num_generations>1 + temperature>0 so
         # group completions differ (a greedy/single-sample group has std=0 -> advantage 0).
         argv += [
-            '--use_vllm', 'true',
-            '--vllm_mode', 'colocate',
-            '--vllm_gpu_memory_utilization', '0.4',
-            '--max_completion_length', '64',
-            '--num_generations', '4',
-            '--temperature', '1.0',
-            '--per_device_train_batch_size', '4',
-            '--generation_batch_size', '16',
-            '--external_plugins', _reward_plugin_path(),
-            '--reward_funcs', REWARD_FUNC_NAME,
+            '--use_vllm',
+            'true',
+            '--vllm_mode',
+            'colocate',
+            '--vllm_gpu_memory_utilization',
+            '0.4',
+            '--max_completion_length',
+            '64',
+            '--num_generations',
+            '4',
+            '--temperature',
+            '1.0',
+            '--per_device_train_batch_size',
+            '4',
+            '--generation_batch_size',
+            '16',
+            '--external_plugins',
+            _reward_plugin_path(),
+            '--reward_funcs',
+            REWARD_FUNC_NAME,
         ]
     msg = rlhf_main(argv)
     history = msg['log_history']
@@ -171,7 +211,8 @@ def _reward_plugin_path():
     import textwrap
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '_rl_parity_reward_plugin.py')
     with open(path, 'w') as f:
-        f.write(textwrap.dedent(f'''
+        f.write(
+            textwrap.dedent(f'''
             import json
             import os
 
@@ -237,7 +278,11 @@ def _run_dev(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0, samp
         max_steps=steps,
         train_over=train_over,
         template_over={'max_length': 1024},
-        dataset_over={'data_seed': seed, 'train_dataloader_shuffle': False, 'dataset_shuffle': False},
+        dataset_over={
+            'data_seed': seed,
+            'train_dataloader_shuffle': False,
+            'dataset_shuffle': False
+        },
         rlhf_over=rlhf_over,
         reward_over=reward_over,
         generation_over=generation_over,
@@ -294,12 +339,18 @@ def main():
 
     if args.backend == 'legacy':
         losses, rewards, extra = _run_legacy(
-            args.data, args.out_dir, args.tuner, args.rl_type, args.steps, args.lr, seed=args.seed,
-            warmup=args.warmup)
+            args.data, args.out_dir, args.tuner, args.rl_type, args.steps, args.lr, seed=args.seed, warmup=args.warmup)
     else:
         losses, rewards, extra = _run_dev(
-            args.data, args.out_dir, args.tuner, args.rl_type, args.steps, args.lr, seed=args.seed,
-            warmup=args.warmup, sampler_mode=args.sampler_mode)
+            args.data,
+            args.out_dir,
+            args.tuner,
+            args.rl_type,
+            args.steps,
+            args.lr,
+            seed=args.seed,
+            warmup=args.warmup,
+            sampler_mode=args.sampler_mode)
 
     result = {
         'backend': args.backend,
@@ -314,8 +365,7 @@ def main():
         result['driver' if args.rl_type == 'grpo' else 'components'] = extra
     with open(args.out, 'w') as f:
         json.dump(result, f)
-    print(f'RUNNER_DONE backend={args.backend} rl_type={args.rl_type} losses={losses} rewards={rewards}',
-          flush=True)
+    print(f'RUNNER_DONE backend={args.backend} rl_type={args.rl_type} losses={losses} rewards={rewards}', flush=True)
     _cleanup_output_dir(args.out_dir)
 
 

@@ -178,19 +178,27 @@ def _python_source(code: str, test_input: str) -> str:
     """
     return ''.join([
         'import sys, io\n',
-        'sys.stdin = io.StringIO(', repr(test_input), ')\n',
+        'sys.stdin = io.StringIO(',
+        repr(test_input),
+        ')\n',
         '_cap = io.StringIO()\n',
         '_real = sys.stdout\n',
         'sys.stdout = _cap\n',
         'try:\n',
-        '    exec(compile(', repr(code), ', "<user_code>", "exec"), {"__name__": "__main__"})\n',
+        '    exec(compile(',
+        repr(code),
+        ', "<user_code>", "exec"), {"__name__": "__main__"})\n',
         'except BaseException:\n',
         '    pass\n',
         'finally:\n',
         '    sys.stdout = _real\n',
-        'sys.stdout.write(', repr(_STDOUT_BEGIN + '\n'), ')\n',
+        'sys.stdout.write(',
+        repr(_STDOUT_BEGIN + '\n'),
+        ')\n',
         'sys.stdout.write(_cap.getvalue())\n',
-        'sys.stdout.write(', repr('\n' + _STDOUT_END + '\n'), ')\n',
+        'sys.stdout.write(',
+        repr('\n' + _STDOUT_END + '\n'),
+        ')\n',
     ])
 
 
@@ -208,8 +216,14 @@ def _shell_source(spec: _ShellLang, code: str, test_input: str) -> str:
     inp = f'in_{uid}.txt'
     sentinel = f'TWINKLE_CODE_EOF_{uid}'
     parts: List[str] = [
-        f"cat > {src} <<'{sentinel}'\n", code, '\n', f'{sentinel}\n',
-        f"cat > {inp} <<'{sentinel}'\n", test_input, '\n', f'{sentinel}\n',
+        f"cat > {src} <<'{sentinel}'\n",
+        code,
+        '\n',
+        f'{sentinel}\n',
+        f"cat > {inp} <<'{sentinel}'\n",
+        test_input,
+        '\n',
+        f'{sentinel}\n',
     ]
     run_block = [
         f"printf '%s\\n' '{_STDOUT_BEGIN}'\n",
@@ -233,8 +247,7 @@ def _build_run(language: str, code: str, test_input: str) -> Tuple[str, str]:
     return 'shell', _shell_source(_SHELL_LANGS[lang], code, test_input)
 
 
-def _execute_one(env: Any, episode_id: str, code: str, test_input: str, language: str,
-                 timeout: int) -> Optional[str]:
+def _execute_one(env: Any, episode_id: str, code: str, test_input: str, language: str, timeout: int) -> Optional[str]:
     """Run one program against one test case in the episode's session; blocking, hence the executor.
 
     Returns the program's captured stdout, or None when the wrapper never completed -- a timeout, a build
@@ -276,10 +289,13 @@ class CodeExecutionReward(RewardRule):
                 template=self.sandbox_template,
                 max_sessions=self.max_concurrency,
                 command_timeout=self.timeout,
-                metadata={'run': 'swift', 'reward': 'code_execution'})
+                metadata={
+                    'run': 'swift',
+                    'reward': 'code_execution'
+                })
         from twinkle_agentic.envs import LocalEnv
-        return LocalEnv(max_sessions=self.max_concurrency, command_timeout=self.timeout,
-                        memory_limit_gb=self.memory_limit_gb)
+        return LocalEnv(
+            max_sessions=self.max_concurrency, command_timeout=self.timeout, memory_limit_gb=self.memory_limit_gb)
 
     @staticmethod
     def _close_env(env: Any) -> None:
@@ -324,7 +340,6 @@ class CodeExecutionReward(RewardRule):
             raise ValueError("the 'code_execution' reward scores code against test cases, but neither a "
                              "'test_cases' column (JSON '{\"inputs\": [...], \"outputs\": [...]}') nor an "
                              "OpenR1 'verification_info' column was provided.")
-        n = len(trajectories)
         lang_col = [lang or self.language for _cases, lang in specs]
         for lang in set(lang_col):
             _check_language(lang)

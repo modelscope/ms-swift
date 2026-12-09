@@ -4,10 +4,10 @@ oracles; single-point data/parameter reverse controls, no product source edited.
 
 import numpy as np
 import torch
-from twinkle.advantage import GAEAdvantage
-from twinkle.loss.value import PPOValueLoss
 
 from swift.dev.recipe.policy.run_policy import train_mini_batches
+from twinkle.advantage import GAEAdvantage
+from twinkle.loss.value import PPOValueLoss
 
 TOL = 1e-6
 
@@ -15,31 +15,28 @@ MEASUREMENTS = []
 
 
 def _record(tag, expected, measured, tol, reverse_measured=None, reverse_msg=None):
-    MEASUREMENTS.append(
-        {
-            "tag": tag,
-            "expected": float(expected),
-            "measured": float(measured),
-            "tol": tol,
-            "reverse_measured": None if reverse_measured is None else float(reverse_measured),
-            "reverse_red": reverse_msg,
-        }
-    )
+    MEASUREMENTS.append({
+        'tag': tag,
+        'expected': float(expected),
+        'measured': float(measured),
+        'tol': tol,
+        'reverse_measured': None if reverse_measured is None else float(reverse_measured),
+        'reverse_red': reverse_msg,
+    })
 
 
 def _close(measured, expected, tol, tag):
     assert abs(float(measured) - float(expected)) <= tol, (
-        f"{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}"
-    )
+        f'{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}')
 
 
 def _red(fn, tag):
     try:
         fn()
     except AssertionError as exc:
-        assert tag in str(exc), f"{tag}: red for the wrong reason: {exc}"
+        assert tag in str(exc), f'{tag}: red for the wrong reason: {exc}'
         return str(exc)
-    raise AssertionError(f"{tag}: reverse control did NOT go red")
+    raise AssertionError(f'{tag}: reverse control did NOT go red')
 
 
 def _value_loss_oracle(values, old_values, returns, mask, clip, vf_coef):
@@ -49,7 +46,7 @@ def _value_loss_oracle(values, old_values, returns, mask, clip, vf_coef):
     r = np.asarray(returns, dtype=np.float32)
     m = np.asarray(mask, dtype=bool)
     clipped = ov + np.clip(v - ov, -clip, clip)
-    per_token = 0.5 * np.maximum((v - r) ** 2, (clipped - r) ** 2)
+    per_token = 0.5 * np.maximum((v - r)**2, (clipped - r)**2)
     return float(vf_coef * per_token[m].mean())
 
 
@@ -57,7 +54,7 @@ def _unclipped_value_loss_oracle(values, returns, mask, vf_coef):
     v = np.asarray(values, dtype=np.float32)
     r = np.asarray(returns, dtype=np.float32)
     m = np.asarray(mask, dtype=bool)
-    return float(vf_coef * (0.5 * (v - r) ** 2)[m].mean())
+    return float(vf_coef * (0.5 * (v - r)**2)[m].mean())
 
 
 def _gae_hand_oracle(rewards, values, gamma, lam):
@@ -77,7 +74,7 @@ def _gae_hand_oracle(rewards, values, gamma, lam):
 
 
 def test_value_clip_binds_closed_form():
-    tag = "a4.value_clip_binds"
+    tag = 'a4.value_clip_binds'
     # Row 0 moves +0.9, row 1 -0.7 (beyond the 0.2 clip) and returns lie beyond the moved values,
     # so clipping pulls the estimate away from the target and the max picks the clipped branch.
     labels = torch.tensor([[-100, 3, 4, 5, 6], [-100, 7, 8, 9, 10]])
@@ -88,55 +85,60 @@ def test_value_clip_binds_closed_form():
     mask = (labels != -100).numpy()
     clip = 0.2
     loss_fn = PPOValueLoss(cliprange_value=clip, vf_coef=1.0)
-    out = loss_fn({"labels": labels}, {"values": values}, old_values=old_values, returns=returns)
+    out = loss_fn({'labels': labels}, {'values': values}, old_values=old_values, returns=returns)
     expected = _value_loss_oracle(values.detach().numpy(), old_values.numpy(), returns.numpy(), mask, clip, 1.0)
     unclipped = _unclipped_value_loss_oracle(values.detach().numpy(), returns.numpy(), mask, 1.0)
-    _close(out["loss"].item(), expected, TOL, tag)
+    _close(out['loss'].item(), expected, TOL, tag)
     # the clip must actually BIND: clipped != unclipped by a wide margin on this construction
-    assert abs(expected - unclipped) > 1e-3, f"{tag}: construction does not exercise the clip"
-    assert abs(out["loss"].item() - unclipped) > 1e-3, f"{tag}: product ignored the value clip"
-    assert out["loss"].requires_grad and out["loss"].grad_fn is not None, f"{tag}: loss detached"
-    out["loss"].backward()
-    assert values.grad is not None and torch.isfinite(values.grad).all(), f"{tag}: no finite grad"
-    _record(tag, expected, out["loss"].item(), TOL)
+    assert abs(expected - unclipped) > 1e-3, f'{tag}: construction does not exercise the clip'
+    assert abs(out['loss'].item() - unclipped) > 1e-3, f'{tag}: product ignored the value clip'
+    assert out['loss'].requires_grad and out['loss'].grad_fn is not None, f'{tag}: loss detached'
+    out['loss'].backward()
+    assert values.grad is not None and torch.isfinite(values.grad).all(), f'{tag}: no finite grad'
+    _record(tag, expected, out['loss'].item(), TOL)
     # vf_coef scales the whole loss
-    out_half = PPOValueLoss(cliprange_value=clip, vf_coef=0.5)(
-        {"labels": labels}, {"values": values.detach()}, old_values=old_values, returns=returns
-    )
-    _close(out_half["loss"].item(), 0.5 * expected, TOL, f"{tag}.vf_coef")
-    _record(f"{tag}.vf_coef", 0.5 * expected, out_half["loss"].item(), TOL)
+    out_half = PPOValueLoss(
+        cliprange_value=clip, vf_coef=0.5)({
+            'labels': labels
+        }, {
+            'values': values.detach()
+        },
+                                           old_values=old_values,
+                                           returns=returns)
+    _close(out_half['loss'].item(), 0.5 * expected, TOL, f'{tag}.vf_coef')
+    _record(f'{tag}.vf_coef', 0.5 * expected, out_half['loss'].item(), TOL)
     # reverse control: shrink BOTH moves INSIDE the clip range (single point: the move magnitude
     # 0.9/0.7 -> 0.1); then clipped == unclipped and the "clip binds" assertion must go RED.
     values_in = old_values + torch.tensor([[0.0, 0.1, 0.1, 0.1, 0.1], [0.0, -0.1, -0.1, -0.1, -0.1]])
-    out_in = loss_fn({"labels": labels}, {"values": values_in}, old_values=old_values, returns=returns)
+    out_in = loss_fn({'labels': labels}, {'values': values_in}, old_values=old_values, returns=returns)
     exp_in = _value_loss_oracle(values_in.numpy(), old_values.numpy(), returns.numpy(), mask, clip, 1.0)
-    _close(out_in["loss"].item(), exp_in, TOL, tag)  # closed form still holds
+    _close(out_in['loss'].item(), exp_in, TOL, tag)  # closed form still holds
     unclipped_in = _unclipped_value_loss_oracle(values_in.numpy(), returns.numpy(), mask, 1.0)
 
     def _binds():
-        assert abs(out_in["loss"].item() - unclipped_in) > 1e-3, f"{tag}: product ignored the value clip"
+        assert abs(out_in['loss'].item() - unclipped_in) > 1e-3, f'{tag}: product ignored the value clip'
 
     msg = _red(_binds, tag)
-    MEASUREMENTS[-2]["reverse_measured"] = float(out_in["loss"].item())
-    MEASUREMENTS[-2]["reverse_red"] = msg
+    MEASUREMENTS[-2]['reverse_measured'] = float(out_in['loss'].item())
+    MEASUREMENTS[-2]['reverse_red'] = msg
 
 
 # --- GAE and the critic see the same advantages / returns ----------------------------------------
 
 
 def test_gae_critic_sync_identity_and_value_target():
-    tag = "a4.gae_critic_sync"
+    tag = 'a4.gae_critic_sync'
     rewards = [0.2, -0.1, 1.0, 0.4]
     values = [0.1, 0.2, 0.3, 0.5]
     gamma, lam = 0.9, 0.8
-    est = GAEAdvantage(gamma=gamma, gae_lambda=lam, normalize=False, kl_kind="k1")
+    est = GAEAdvantage(gamma=gamma, gae_lambda=lam, normalize=False, kl_kind='k1')
     adv, ret = est.token_advantages([rewards], [values])
     exp_adv, exp_ret = _gae_hand_oracle(rewards, values, gamma, lam)
     for t in range(4):
-        _close(adv[0][t], exp_adv[t], TOL, f"{tag}.adv{t}")
-        _close(ret[0][t], exp_ret[t], TOL, f"{tag}.ret{t}")
+        _close(adv[0][t], exp_adv[t], TOL, f'{tag}.adv{t}')
+        _close(ret[0][t], exp_ret[t], TOL, f'{tag}.ret{t}')
         # sync identity: the critic target minus the GAE advantage is exactly the value estimate
-        _close(ret[0][t] - adv[0][t], values[t], TOL, f"{tag}.identity{t}")
+        _close(ret[0][t] - adv[0][t], values[t], TOL, f'{tag}.identity{t}')
     _record(tag, exp_ret[0], ret[0][0], TOL)
     # At values == old_values (first PPO epoch) the value loss must equal 0.5 * mean(exp_adv^2)
     # from the hand recursion: the critic regresses onto GAE's own bootstrap, not a drifted target.
@@ -144,19 +146,23 @@ def test_gae_critic_sync_identity_and_value_target():
     v = torch.tensor([[0.0] + values])
     old_v = torch.tensor([[0.0] + values])
     returns_t = torch.tensor([[0.0] + ret[0]])
-    out = PPOValueLoss(cliprange_value=0.2)({"labels": labels}, {"values": v}, old_values=old_v, returns=returns_t)
-    expected = 0.5 * float(np.mean(np.asarray(exp_adv, dtype=np.float32) ** 2))
-    _close(out["loss"].item(), expected, TOL, f"{tag}.value_target")
-    _record(f"{tag}.value_target", expected, out["loss"].item(), TOL)
+    out = PPOValueLoss(cliprange_value=0.2)({'labels': labels}, {'values': v}, old_values=old_v, returns=returns_t)
+    expected = 0.5 * float(np.mean(np.asarray(exp_adv, dtype=np.float32)**2))
+    _close(out['loss'].item(), expected, TOL, f'{tag}.value_target')
+    _record(f'{tag}.value_target', expected, out['loss'].item(), TOL)
     # reverse control: perturb ONE return by +0.5 (single point) -> the hand-recursion target RED
     returns_bad = returns_t.clone()
     returns_bad[0, 1] += 0.5
-    out_bad = PPOValueLoss(cliprange_value=0.2)(
-        {"labels": labels}, {"values": v}, old_values=old_v, returns=returns_bad
-    )
-    msg = _red(lambda: _close(out_bad["loss"].item(), expected, TOL, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = float(out_bad["loss"].item())
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    out_bad = PPOValueLoss(cliprange_value=0.2)({
+        'labels': labels
+    }, {
+        'values': v
+    },
+                                                old_values=old_v,
+                                                returns=returns_bad)
+    msg = _red(lambda: _close(out_bad['loss'].item(), expected, TOL, tag), tag)
+    MEASUREMENTS[-1]['reverse_measured'] = float(out_bad['loss'].item())
+    MEASUREMENTS[-1]['reverse_red'] = msg
 
 
 # --- the critic optimizer never writes back into the actor ---------------------------------------
@@ -170,7 +176,7 @@ class _ToyModel:
         self.name = name
         self.weight = torch.nn.Parameter(torch.tensor([1.0, -2.0]))
         self.opt = torch.optim.SGD([self.weight], lr=lr)
-        self.device_mesh = type("Mesh", (), {"data_world_size": 1})()
+        self.device_mesh = type('Mesh', (), {'data_world_size': 1})()
         self.actor = actor
         self.leak = leak
         self.tasks = []
@@ -191,6 +197,7 @@ class _ToyModel:
 
 
 class _ToyState:
+
     def __init__(self, model, max_steps=2):
         self.model = model
         self.ga = 1
@@ -226,7 +233,7 @@ class _ToyState:
         self.global_step += 1
 
     def record_rollout_training(self, indices):
-        raise AssertionError("a4.critic_no_writeback: critic lane must not record rollout replay")
+        raise AssertionError('a4.critic_no_writeback: critic lane must not record rollout replay')
 
     def rollout_memory_metrics(self):
         pass
@@ -244,46 +251,45 @@ def _policy_only_reference(w0, lr, steps):
 
 
 def test_critic_update_does_not_write_actor():
-    tag = "a4.critic_no_writeback"
+    tag = 'a4.critic_no_writeback'
     from swift.dev.config import RLConfig
 
-    rl = RLConfig(rl_type="ppo", advantage_estimator="gae")
-    actor = _ToyModel("actor", lr=0.1)
-    critic = _ToyModel("critic", lr=0.05, actor=actor)
+    rl = RLConfig(rl_type='ppo', advantage_estimator='gae')
+    actor = _ToyModel('actor', lr=0.1)
+    critic = _ToyModel('critic', lr=0.05, actor=actor)
     state = _ToyState(actor, max_steps=2)
-    trajs = [{"labels": [1, 2], "response_token_ids": [1, 2]} for _ in range(4)]
+    trajs = [{'labels': [1, 2], 'response_token_ids': [1, 2]} for _ in range(4)]
     lengths = [2] * 4
     w0 = actor.weight.detach().numpy().copy()
     c0 = critic.weight.detach().numpy().copy()
     steps = train_mini_batches(state, rl, trajs, lengths, train_batch_size=2, temperature=1.0, repeats=1, critic=critic)
-    assert steps == 2, f"{tag}: expected 2 optimizer steps, got {steps}"
+    assert steps == 2, f'{tag}: expected 2 optimizer steps, got {steps}'
     # actor weights must equal the INDEPENDENT policy-only SGD reference exactly
     ref = _policy_only_reference(w0, 0.1, 2)
     got = actor.weight.detach().numpy().astype(np.float64)
     _close(np.abs(got - ref).max(), 0.0, 1e-6, tag)
     _record(tag, float(ref[0]), float(got[0]), 1e-6)
     # the critic DID move (its own lane ran) and saw task='value' on the original rows
-    assert np.abs(critic.weight.detach().numpy() - c0).max() > 1e-6, f"{tag}: critic never updated"
-    assert critic.tasks == ["value", "value"], f"{tag}: critic tasks {critic.tasks}"
-    assert all(t is None for t in actor.tasks), f"{tag}: actor lane must not carry task=value"
+    assert np.abs(critic.weight.detach().numpy() - c0).max() > 1e-6, f'{tag}: critic never updated'
+    assert critic.tasks == ['value', 'value'], f'{tag}: critic tasks {critic.tasks}'
+    assert all(t is None for t in actor.tasks), f'{tag}: actor lane must not carry task=value'
     # The weight equality above is the binding write-back check. Reverse control: single-point
     # defect -- the critic optimizer ALSO steps the actor (leak=True).
-    actor_r = _ToyModel("actor", lr=0.1)
-    critic_r = _ToyModel("critic", lr=0.05, actor=actor_r, leak=True)
+    actor_r = _ToyModel('actor', lr=0.1)
+    critic_r = _ToyModel('critic', lr=0.05, actor=actor_r, leak=True)
     state_r = _ToyState(actor_r, max_steps=2)
     w0r = actor_r.weight.detach().numpy().copy()
     train_mini_batches(state_r, rl, trajs, lengths, train_batch_size=2, temperature=1.0, repeats=1, critic=critic_r)
     ref_r = _policy_only_reference(w0r, 0.1, 2)
     got_r = actor_r.weight.detach().numpy().astype(np.float64)
     msg = _red(lambda: _close(np.abs(got_r - ref_r).max(), 0.0, 1e-6, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = float(got_r[0])
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    MEASUREMENTS[-1]['reverse_measured'] = float(got_r[0])
+    MEASUREMENTS[-1]['reverse_red'] = msg
     # restore GREEN: the clean actor/critic pair above already passed; re-run one clean step
-    actor_g = _ToyModel("actor", lr=0.1)
-    critic_g = _ToyModel("critic", lr=0.05, actor=actor_g)
+    actor_g = _ToyModel('actor', lr=0.1)
+    critic_g = _ToyModel('critic', lr=0.05, actor=actor_g)
     state_g = _ToyState(actor_g, max_steps=1)
     train_mini_batches(
-        state_g, rl, trajs[:2], lengths[:2], train_batch_size=2, temperature=1.0, repeats=1, critic=critic_g
-    )
+        state_g, rl, trajs[:2], lengths[:2], train_batch_size=2, temperature=1.0, repeats=1, critic=critic_g)
     ref_g = _policy_only_reference(w0, 0.1, 1)
     _close(np.abs(actor_g.weight.detach().numpy().astype(np.float64) - ref_g).max(), 0.0, 1e-6, tag)

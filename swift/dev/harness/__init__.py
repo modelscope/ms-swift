@@ -27,6 +27,7 @@ harness = PluginRegistry.register_kind('harness', HarnessPlugin, config_field='h
 # The built-in programs, under the names the config accepts.
 @PluginRegistry.register('harness', 'codex')
 class _Codex(HarnessPlugin):
+
     def build(self) -> CliAgent:
         from twinkle_agentic.harness.codex import CodexAgent
         return CodexAgent()
@@ -34,6 +35,7 @@ class _Codex(HarnessPlugin):
 
 @PluginRegistry.register('harness', 'ms_agent')
 class _MSAgent(HarnessPlugin):
+
     def build(self) -> CliAgent:
         from twinkle_agentic.harness.ms_agent import MsAgent
         return MsAgent()

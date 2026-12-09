@@ -1,20 +1,19 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from typing import Optional
-
 import torch
 import transformers
 from packaging import version
 from torch import nn
 from transformers.activations import ACT2FN
+from typing import Optional
 
 from swift.dev.utils import get_env_args, get_logger
 from .base import ModelLoader, register_model
 
 logger = get_logger()
 
-transformers_5 = version.parse(transformers.__version__) >= version.parse("5.0.0.dev")
+transformers_5 = version.parse(transformers.__version__) >= version.parse('5.0.0.dev')
 
 if transformers_5:
     from transformers.conversion_mapping import register_checkpoint_conversion_mapping
@@ -78,42 +77,41 @@ class Xing4_0Loader(ModelLoader):
     the classes keeps the loading path, and therefore remote-code saving, unchanged.
     """
 
-    model_type = "xing4_0"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'xing4_0'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
-    architectures = ["Xing4_0ForCausalLM"]
-    template = "xing4_0"
-    requires = ["transformers>=5.14"]
+    architectures = ['Xing4_0ForCausalLM']
+    template = 'xing4_0'
+    requires = ['transformers>=5.14']
     is_moe = True
-    models = ["XingChen-AGI/Xing4.0-29B-A4B"]
+    models = ['XingChen-AGI/Xing4.0-29B-A4B']
 
     def build_model(self, model_dir: str, config, processor, **kwargs):
-        self._patch_remote_code(model_dir, kwargs.get("experts_impl"))
+        self._patch_remote_code(model_dir, kwargs.get('experts_impl'))
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def build_model_from_config(self, config, processor, **kwargs):
-        self._patch_remote_code(self.model_info.model_dir, kwargs.get("experts_impl"))
+        self._patch_remote_code(self.model_info.model_dir, kwargs.get('experts_impl'))
         return super().build_model_from_config(config, processor, **kwargs)
 
     @staticmethod
     def _patch_remote_code(model_dir: str, experts_impl: Optional[str] = None) -> None:
         import sys
-
         from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
-        model_cls = get_class_from_dynamic_module("modeling_xing4_0.Xing4_0ForCausalLM", model_dir)
+        model_cls = get_class_from_dynamic_module('modeling_xing4_0.Xing4_0ForCausalLM', model_dir)
         modeling_module = sys.modules[model_cls.__module__]
         stacked_experts = transformers_5 and get_env_args(
-            "swift_xing4_0_stacked_experts", bool, default_value=experts_impl not in (None, "eager"))
-        compile_mhc = get_env_args("swift_xing4_0_compile_mhc", bool, False)
+            'swift_xing4_0_stacked_experts', bool, default_value=experts_impl not in (None, 'eager'))
+        compile_mhc = get_env_args('swift_xing4_0_compile_mhc', bool, False)
         patch_options = (stacked_experts, compile_mhc)
-        previous_options = getattr(modeling_module, "_swift_patch_options", None)
+        previous_options = getattr(modeling_module, '_swift_patch_options', None)
         if previous_options is not None:
             if previous_options != patch_options:
                 raise ValueError(
-                    f"Xing4.0 remote code was already patched with (stacked_experts, compile_mhc)="
-                    f"{previous_options}, but this load requests {patch_options}. "
-                    "Use a separate process for different patch options; existing models share these classes.")
+                    f'Xing4.0 remote code was already patched with (stacked_experts, compile_mhc)='
+                    f'{previous_options}, but this load requests {patch_options}. '
+                    'Use a separate process for different patch options; existing models share these classes.')
             return
 
         # Stacking only pays off with a grouped expert backend, so it follows `--experts_impl`:
@@ -130,7 +128,7 @@ class Xing4_0Loader(ModelLoader):
             # subclass it and each runs the check at instantiation, so the attribute reaches both.
             modeling_module.Xing4_0PreTrainedModel._can_set_experts_implementation_cached_value = True
         elif not transformers_5:
-            logger.warning("The stacked-experts patch of Xing4.0 needs transformers>=5, skipped.")
+            logger.warning('The stacked-experts patch of Xing4.0 needs transformers>=5, skipped.')
         # Off by default: torch.compile fuses the mHC `collapsed` reduction and shifts its bf16
         # result by 1 ULP, which 38 layers of backward amplify into a ~6% (grouped) / ~33% (eager)
         # grad_norm deviation. Opt in for ~34% more end-to-end speed when that trade is acceptable.
@@ -146,14 +144,14 @@ class Xing4_0Loader(ModelLoader):
         # mapping merges them into the stacked tensors on load and splits them back inside
         # `save_pretrained`, so an exported model still loads with the unpatched remote code.
         register_checkpoint_conversion_mapping(
-            "Xing4_0ForCausalLM", [
+            'Xing4_0ForCausalLM', [
                 WeightConverter(
-                    source_patterns=["mlp.experts.*.gate_proj.weight", "mlp.experts.*.up_proj.weight"],
-                    target_patterns="mlp.experts.gate_up_proj",
+                    source_patterns=['mlp.experts.*.gate_proj.weight', 'mlp.experts.*.up_proj.weight'],
+                    target_patterns='mlp.experts.gate_up_proj',
                     operations=[MergeModulelist(dim=0), Concatenate(dim=1)]),
                 WeightConverter(
-                    source_patterns="mlp.experts.*.down_proj.weight",
-                    target_patterns="mlp.experts.down_proj",
+                    source_patterns='mlp.experts.*.down_proj.weight',
+                    target_patterns='mlp.experts.down_proj',
                     operations=[MergeModulelist(dim=0)]),
             ],
             overwrite=True)

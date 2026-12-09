@@ -4,6 +4,7 @@ from typing import List, Tuple
 
 from twinkle.utils import to_device  # noqa: F401
 
+
 def get_n_params_grads(model) -> Tuple[List[int], List[int]]:
     """Per-parameter element counts and trainable-element counts.
 

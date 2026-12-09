@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import json
 import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -19,8 +20,12 @@ class CompletionLog:
     """
 
     @remote_function(dispatch='all', collect='first', lazy_collect=False)
-    def __call__(self, trajs: Sequence[Dict[str, Any]], *, step: int,
-                 path: Optional[str] = None, scores: Optional[Sequence[Dict[str, Any]]] = None,
+    def __call__(self,
+                 trajs: Sequence[Dict[str, Any]],
+                 *,
+                 step: int,
+                 path: Optional[str] = None,
+                 scores: Optional[Sequence[Dict[str, Any]]] = None,
                  **kwargs) -> List[Tuple[List[dict], str]]:
         if scores is not None and len(scores) != len(trajs):
             raise ValueError(f'scores carries {len(scores)} rows for {len(trajs)} trajectories.')
@@ -39,16 +44,20 @@ class CompletionLog:
                 traj_rewards = traj.get('rewards') or {}
                 rewards = dict((source.get('rewards') or {}).get('orm') or {})
                 rewards.update({key: value for key, value in traj_rewards.items() if key not in ('orm', 'baseline')})
-                lines.append(json.dumps({
-                    'step': step,
-                    'prompt': messages[:first],
-                    'completion': completion,
-                    'reasoning_content': assistant.get('reasoning_content'),
-                    'messages': messages,
-                    'completion_length': len(traj.get('response_token_ids') or []),
-                    'truncated': bool(traj.get('truncated')),
-                    'rewards': rewards,
-                }, ensure_ascii=False, default=str))
+                lines.append(
+                    json.dumps(
+                        {
+                            'step': step,
+                            'prompt': messages[:first],
+                            'completion': completion,
+                            'reasoning_content': assistant.get('reasoning_content'),
+                            'messages': messages,
+                            'completion_length': len(traj.get('response_token_ids') or []),
+                            'truncated': bool(traj.get('truncated')),
+                            'rewards': rewards,
+                        },
+                        ensure_ascii=False,
+                        default=str))
         if path is not None:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, 'a', encoding='utf-8') as stream:

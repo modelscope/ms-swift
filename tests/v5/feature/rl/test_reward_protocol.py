@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import asyncio
-
 import pytest
 
 
@@ -14,7 +13,7 @@ class TestComputeAdvantages:
         (a population-std fork would give sqrt(1.25) and shift every value)."""
         from twinkle.advantage import compute_advantages
 
-        std = (5.0 / 3.0) ** 0.5
+        std = (5.0 / 3.0)**0.5
         oracle = [(r - 2.5) / std for r in (1.0, 2.0, 3.0, 4.0)]
         assert list(compute_advantages([1.0, 2.0, 3.0, 4.0], num_generations=4,
                                        scale_rewards='group')) == pytest.approx(oracle)
@@ -27,12 +26,14 @@ class TestComputeAdvantages:
         out = list(compute_advantages([0.0, 2.0, 10.0, 30.0], num_generations=2, scale_rewards='none'))
         assert out == pytest.approx([-1.0, 1.0, -10.0, 10.0])
 
-    @pytest.mark.parametrize('kwargs', [
-        dict(reward_weights=[1.0, 2.0]),  # 2 weights for 1 function
-        dict(advantage_estimator='nope'),  # unknown estimator
-        dict(num_generations=3),  # 4 rewards do not split into groups of 3
-        dict(kl_in_reward=True, beta=0.1),  # KL-in-reward without kl_values
-    ])
+    @pytest.mark.parametrize(
+        'kwargs',
+        [
+            dict(reward_weights=[1.0, 2.0]),  # 2 weights for 1 function
+            dict(advantage_estimator='nope'),  # unknown estimator
+            dict(num_generations=3),  # 4 rewards do not split into groups of 3
+            dict(kl_in_reward=True, beta=0.1),  # KL-in-reward without kl_values
+        ])
     def test_validation_rejects_bad_knobs(self, kwargs):
         from twinkle.advantage import compute_advantages
 
@@ -41,25 +42,30 @@ class TestComputeAdvantages:
 
 
 # The estimator family, each resolved through compute_advantages, hand-computed
-@pytest.mark.parametrize('estimator, kwargs, oracle', [
-    # rloo: r_i - mean(other three) = [1-3, 2-7/3, 3-5/3, 4-1]
-    ('rloo', {}, [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0]),
-    # reinforce++: plain group centering, no length term
-    ('reinforce_plus_plus', {}, [-1.5, -0.5, 0.5, 1.5]),
-    # opo: length-weighted baseline = sum(r*l)/sum(l) = 30/10 = 3 -> r - 3
-    ('opo', dict(response_lengths=[1, 2, 3, 4]), [-2.0, -1.0, 0.0, 1.0]),
-    # gpg: group-centered (f_norm=1 default)
-    ('gpg', {}, [-1.5, -0.5, 0.5, 1.5]),
-    # remax: reward - baseline, baselines all 0 -> reward itself
-    ('remax', dict(reward_baselines=[0.0, 0.0, 0.0, 0.0]), [1.0, 2.0, 3.0, 4.0]),
-])
+@pytest.mark.parametrize(
+    'estimator, kwargs, oracle',
+    [
+        # rloo: r_i - mean(other three) = [1-3, 2-7/3, 3-5/3, 4-1]
+        ('rloo', {}, [-2.0, -2.0 / 3.0, 2.0 / 3.0, 2.0]),
+        # reinforce++: plain group centering, no length term
+        ('reinforce_plus_plus', {}, [-1.5, -0.5, 0.5, 1.5]),
+        # opo: length-weighted baseline = sum(r*l)/sum(l) = 30/10 = 3 -> r - 3
+        ('opo', dict(response_lengths=[1, 2, 3, 4]), [-2.0, -1.0, 0.0, 1.0]),
+        # gpg: group-centered (f_norm=1 default)
+        ('gpg', {}, [-1.5, -0.5, 0.5, 1.5]),
+        # remax: reward - baseline, baselines all 0 -> reward itself
+        ('remax', dict(reward_baselines=[0.0, 0.0, 0.0, 0.0]), [1.0, 2.0, 3.0, 4.0]),
+    ])
 def test_advantage_estimator_family(estimator, kwargs, oracle):
     """Every estimator resolves through the same entry and matches its hand-computed formula
     (scale='none' isolates the estimator from the std normalization)."""
     from twinkle.advantage import compute_advantages
 
-    out = compute_advantages([1.0, 2.0, 3.0, 4.0], num_generations=4, scale_rewards='none',
-                             advantage_estimator=estimator, **kwargs)
+    out = compute_advantages([1.0, 2.0, 3.0, 4.0],
+                             num_generations=4,
+                             scale_rewards='none',
+                             advantage_estimator=estimator,
+                             **kwargs)
     assert list(out) == pytest.approx(oracle)
 
 
@@ -91,11 +97,13 @@ class TestGetRewardFuncs:
 
 
 # is_registered_reward: the input states every channel dispatches on
-@pytest.mark.parametrize('spec, expected', [
-    ('accuracy', True),  # a registered rule name
-    ('not_a_registered_reward', False),  # an unknown string is a MODEL id, never a rule
-    (None, False),
-])
+@pytest.mark.parametrize(
+    'spec, expected',
+    [
+        ('accuracy', True),  # a registered rule name
+        ('not_a_registered_reward', False),  # an unknown string is a MODEL id, never a rule
+        (None, False),
+    ])
 def test_is_registered_reward_string_states(spec, expected):
     from swift.dev.reward.reward import is_registered_reward
 
@@ -103,8 +111,8 @@ def test_is_registered_reward_string_states(spec, expected):
 
 
 def test_is_registered_reward_class_and_callable_states():
-    from swift.dev.reward.rules import MathAccuracy
     from swift.dev.reward.reward import RewardRule, is_registered_reward
+    from swift.dev.reward.rules import MathAccuracy
 
     assert is_registered_reward(RewardRule) is True  # a Reward subclass is a rule
     assert is_registered_reward(MathAccuracy) is True
@@ -169,11 +177,10 @@ class _StubPrivilegedTemplate:
         self.rows.append(row)
         # The align-check compares each trainable label against the student's response id verbatim,
         # so the trainable tail must BE those ids; truncating to _trainable makes a count mismatch.
-        messages = row.get("messages") or []
-        from_row = (messages[-1].get("content")
-                    if messages and messages[-1].get("role") == "assistant" else None)
+        messages = row.get('messages') or []
+        from_row = (messages[-1].get('content') if messages and messages[-1].get('role') == 'assistant' else None)
         response_ids = self._response_ids if self._response_ids is not None else (from_row or [])
-        labels = [-100] * 2 + list(response_ids)[: self._trainable]
+        labels = [-100] * 2 + list(response_ids)[:self._trainable]
         return {'input_ids': [1, 2, 3, 4, 5], 'labels': labels}
 
 
@@ -216,23 +223,30 @@ class TestEncodePrivilegedFeature:
 
         template = _StubPrivilegedTemplate(trainable_positions=2)
         feature = encode_privileged_feature(
-            template,
-            [{'role': 'user', 'content': 'original question'}],
+            template, [{
+                'role': 'user',
+                'content': 'original question'
+            }],
             teacher_prompt='privileged teacher hint',
             response_ids=[21, 22])
         assert feature['labels'] == [-100, -100, 21, 22]
         row = template.rows[0]
         assert row['messages'] == [
-            {'role': 'user', 'content': 'privileged teacher hint'},
-            {'role': 'assistant', 'content': [21, 22]},  # ids verbatim, not text
+            {
+                'role': 'user',
+                'content': 'privileged teacher hint'
+            },
+            {
+                'role': 'assistant',
+                'content': [21, 22]
+            },  # ids verbatim, not text
         ]
 
     def test_requires_a_user_turn(self):
         from swift.dev.utils.scoring import encode_privileged_feature
 
         with pytest.raises(ValueError, match='user turn'):
-            encode_privileged_feature(_StubPrivilegedTemplate(), [{'role': 'system', 'content': 's'}],
-                                      'teacher', [1])
+            encode_privileged_feature(_StubPrivilegedTemplate(), [{'role': 'system', 'content': 's'}], 'teacher', [1])
 
 
 # Channel split and companion alignment
@@ -262,21 +276,26 @@ class TestResolveChannelCompanions:
 
         companions = ChannelCompanions(model_types=['a', 'b'])  # 2 entries, 0 model ids
         with pytest.raises(ValueError, match='model_type'):
-            resolve_channel(['accuracy'], companions, channel='orm', sampler_model=None,
-                            backend='transformers')
+            resolve_channel(['accuracy'], companions, channel='orm', sampler_model=None, backend='transformers')
 
     def test_more_than_one_model_id_rejected(self):
         from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
 
         with pytest.raises(ValueError, match='at most one reward model'):
-            resolve_channel(['accuracy', 'model/a', 'model/b'], ChannelCompanions(), channel='orm',
-                            sampler_model=None, backend='transformers')
+            resolve_channel(['accuracy', 'model/a', 'model/b'],
+                            ChannelCompanions(),
+                            channel='orm',
+                            sampler_model=None,
+                            backend='transformers')
 
     def test_rules_only_plan_preserves_typed_order(self):
         """The plan keeps the user's typed order (that is what *_weights align against)."""
         from swift.dev.reward.scorer import ChannelCompanions, resolve_channel
 
-        plan = resolve_channel(['format', 'accuracy'], ChannelCompanions(), channel='orm',
-                               sampler_model=None, backend='transformers')
+        plan = resolve_channel(['format', 'accuracy'],
+                               ChannelCompanions(),
+                               channel='orm',
+                               sampler_model=None,
+                               backend='transformers')
         assert plan.entries == ['format', 'accuracy']  # typed names preserved, in order
         assert plan.rules == plan.entries and plan.specs == []  # all rules, no model specs

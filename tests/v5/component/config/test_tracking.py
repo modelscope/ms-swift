@@ -1,13 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Fast tests for the dev training tracker lifecycle."""
 from __future__ import annotations
+
 import json
 import math
+import pytest
 import sys
 from types import ModuleType, SimpleNamespace
-
-import pytest
 
 from swift.dev.config import LoggingConfig
 from swift.dev.recipe.supervised import fit_supervised
@@ -30,8 +29,7 @@ class _TensorBoardWriter:
 
 def test_step_schedule_and_non_finite_loss_filter(tmp_path):
     tracker = RunTracker(
-        LoggingConfig(
-            report_to=['none'], logging_steps=3, logging_first_step=True, logging_nan_inf_filter=True),
+        LoggingConfig(report_to=['none'], logging_steps=3, logging_first_step=True, logging_nan_inf_filter=True),
         str(tmp_path))
 
     assert tracker.should_log(1)
@@ -98,14 +96,19 @@ def test_wandb_unique_prompts_are_logged_once(tmp_path):
     writer = SimpleNamespace(records=[])
     writer.Table = lambda **kwargs: kwargs
     writer.log = lambda metrics, step: writer.records.append((metrics, step))
-    tracker = RunTracker(
-        LoggingConfig(report_to=['none'], wandb_log_unique_prompts=True), str(tmp_path))
+    tracker = RunTracker(LoggingConfig(report_to=['none'], wandb_log_unique_prompts=True), str(tmp_path))
     tracker._writers['wandb'] = writer
     # The tracker receives the rows CompletionLog already built -- a (prompt, decoded completion)
     # pair per sample -- so the decoding is the caller's job, not the tracker's.
     rows = [
-        ([{'role': 'user', 'content': 'one'}], 'a'),
-        ([{'role': 'user', 'content': 'two'}], 'b'),
+        ([{
+            'role': 'user',
+            'content': 'one'
+        }], 'a'),
+        ([{
+            'role': 'user',
+            'content': 'two'
+        }], 'b'),
     ]
 
     tracker.log_prompts(rows, 1)
@@ -167,8 +170,11 @@ def _run_epochs(tmp_path, *, num_epochs, max_steps, logging_strategy='steps'):
     state = _epoch_loop_state(tracker, max_steps=max_steps)
     dataloader = [[{'input_ids': [i]}] for i in range(4)]  # ga=1 -> 4 updates per epoch
     fit_supervised(
-        state, dataloader, SimpleNamespace(num_train_epochs=num_epochs),
-        start_epoch=0, update_step=lambda group: state.record())
+        state,
+        dataloader,
+        SimpleNamespace(num_train_epochs=num_epochs),
+        start_epoch=0,
+        update_step=lambda group: state.record())
     tracker.close()  # flush the async jsonl backend so the artifact is complete on disk
     return _raw_train_steps(tmp_path)
 
@@ -187,13 +193,11 @@ def test_epoch_end_fanout_survives_persist_false(tmp_path, monkeypatch):
     tensorboard = ModuleType('torch.utils.tensorboard')
     tensorboard.SummaryWriter = _TensorBoardWriter
     monkeypatch.setitem(sys.modules, 'torch.utils.tensorboard', tensorboard)
-    tracker = RunTracker(
-        LoggingConfig(report_to=['tensorboard'], logging_strategy='epoch'), str(tmp_path))
+    tracker = RunTracker(LoggingConfig(report_to=['tensorboard'], logging_strategy='epoch'), str(tmp_path))
     state = _epoch_loop_state(tracker, max_steps=0)
     dataloader = [[{'input_ids': [i]}] for i in range(4)]
     fit_supervised(
-        state, dataloader, SimpleNamespace(num_train_epochs=2),
-        start_epoch=0, update_step=lambda group: state.record())
+        state, dataloader, SimpleNamespace(num_train_epochs=2), start_epoch=0, update_step=lambda group: state.record())
     writer = tracker._writers['tensorboard']
     # epoch strategy: no per-step fan-out, only the two epoch-boundary emissions (steps 4 and 8).
     fanned_steps = [step for (_key, _value, step) in writer.records]

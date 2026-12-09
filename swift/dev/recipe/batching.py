@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
@@ -13,15 +14,15 @@ if TYPE_CHECKING:
 logger = get_logger()
 
 
-def micro_batch_config_from(train_config: "TrainConfig") -> Dict[str, Any]:
+def micro_batch_config_from(train_config: 'TrainConfig') -> Dict[str, Any]:
     """Derive the model's micro-batching options from ``train_config``.
 
     Pass every knob: ``micro_batch_order`` always applies; the dynamic fields ride along only
     when ``dynamic_batching`` is on.
     """
     options: Dict[str, Any] = {
-        "micro_batch_size": train_config.per_device_train_batch_size,
-        "micro_batch_order": train_config.micro_batch_order,
+        'micro_batch_size': train_config.per_device_train_batch_size,
+        'micro_batch_order': train_config.micro_batch_order,
     }
     if train_config.dynamic_batching:
         options.update(
@@ -46,19 +47,21 @@ def balance_update(
     kept, no metrics) when ``state.dp_balance`` is off, ``lengths`` is None, or DP=1 / uneven
     batches. The PPO value model is never reordered: its token mean is not permutation-invariant.
     """
-    if not getattr(state, "dp_balance", False) or lengths is None:
+    if not getattr(state, 'dp_balance', False) or lengths is None:
         return update, {}
     from twinkle.model import MicroBatchConfig
     from twinkle.model.dp_balance import plan_dp_balance_for_lengths
 
     if len(lengths) != len(update):
-        raise ValueError(f"batch balancing needs one row length per trajectory ({len(lengths)} for {len(update)}).")
+        raise ValueError(f'batch balancing needs one row length per trajectory ({len(lengths)} for {len(update)}).')
     plan = plan_dp_balance_for_lengths(
         lengths,
         state.model.device_mesh.data_world_size,
         padding_free=state.padding_free,
         micro_batch_config=MicroBatchConfig.from_kwargs(dict(micro_batch_kwargs or {})),
-        **({"group_size": group_size} if group_size > 1 else {}),
+        **({
+            'group_size': group_size
+        } if group_size > 1 else {}),
     )
     return [update[index] for index in plan.order], dict(plan.metrics)
 
@@ -98,7 +101,7 @@ def balance_lanes(
     ``group_size`` episodes move as blocks. ``(trajs, None, None)`` keeps the caller's order when
     balancing is off, lengths are missing, or groups cannot stay whole on equal ranks.
     """
-    if not getattr(state, "dp_balance", False) or not lengths:
+    if not getattr(state, 'dp_balance', False) or not lengths:
         return trajs, None, None
     if len(lengths) != len(trajs):
         raise ValueError(f'lane balancing needs one row length per trajectory ({len(lengths)} for {len(trajs)}).')
@@ -115,9 +118,10 @@ def balance_lanes(
             state.model.device_mesh.data_world_size,
             padding_free=state.padding_free,
             micro_batch_config=MicroBatchConfig.from_kwargs(dict(micro_batch_kwargs or {})),
-            group_size=group_size, group_rows=rows)
+            group_size=group_size,
+            group_rows=rows)
     except ValueError as exc:
-        logger.warning("DP lane balancing skipped for this batch (%s); the forwards keep the caller order.", exc)
+        logger.warning('DP lane balancing skipped for this batch (%s); the forwards keep the caller order.', exc)
         return trajs, None, None
     restore = [0] * len(plan.order)
     for position, index in enumerate(plan.order):

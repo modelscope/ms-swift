@@ -1,15 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
 import os
+import torch
 from contextvars import ContextVar
 from functools import wraps
-from types import MethodType
-
-import torch
 from torch import nn
 from transformers import PreTrainedModel
-from twinkle.model.host_embedding import HostEmbedding as _HostEmbeddingProxy
+from types import MethodType
+
 from swift.dev.utils import get_env_args, get_logger
+from twinkle.model.host_embedding import HostEmbedding as _HostEmbeddingProxy
 
 logger = get_logger()
 _QWEN4_EXP_PLE_INPUT_IDS = ContextVar('qwen4_exp_ple_input_ids', default=None)

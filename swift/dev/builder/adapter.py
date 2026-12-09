@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, List, Optional
 
 if TYPE_CHECKING:
@@ -8,15 +9,15 @@ if TYPE_CHECKING:
 
 # tuners that are peft-backed and reachable from dev. Anything else fails fast in apply_tuner
 # rather than being silently downgraded to LoRA.
-SUPPORTED_TUNER_TYPES = ("lora", "trainable_tokens")
+SUPPORTED_TUNER_TYPES = ('lora', 'trainable_tokens')
 
 #: Classification-head module names added to ``modules_to_save`` so a fresh seq_cls / reranker
 #: head is trained AND saved. All backend variants are listed because the model cannot be probed
 #: here (under Ray it is a proxy); peft matches by name suffix, so unused entries are no-ops.
-_SEQ_CLS_HEAD_MODULES = ("score", "classifier", "output_layer")
+_SEQ_CLS_HEAD_MODULES = ('score', 'classifier', 'output_layer')
 #: task_types that ride a separate classification head needing the modules_to_save treatment above.
 #: generative_reranker keeps the CausalLM vocab head (no new module); the PPO value critic rides seq_cls.
-_HEAD_SAVING_TASK_TYPES = ("seq_cls", "reranker")
+_HEAD_SAVING_TASK_TYPES = ('seq_cls', 'reranker')
 
 
 def _resolve_target_modules(cfg: TunerConfig):
@@ -24,8 +25,8 @@ def _resolve_target_modules(cfg: TunerConfig):
     as a bare string."""
     target_modules = cfg.target_regex or cfg.target_modules
     # peft accepts a str ('all-linear'/regex) or a list of module names.
-    if isinstance(target_modules, list) and len(target_modules) == 1 and target_modules[0] == "all-linear":
-        target_modules = "all-linear"
+    if isinstance(target_modules, list) and len(target_modules) == 1 and target_modules[0] == 'all-linear':
+        target_modules = 'all-linear'
     return target_modules
 
 
@@ -35,25 +36,22 @@ def is_base_modifying_init(init_weights) -> bool:
     The pissa family (pissa / pissa_niter_[N] / olora / corda / lora_ga) and 'loftq' modify the base
     weight, so an adapter trained with one only fits the residual base it produced.
     """
-    return isinstance(init_weights, str) and (
-        init_weights.startswith(("pissa", "corda")) or init_weights in ("olora", "lora_ga", "loftq")
-    )
+    return isinstance(init_weights, str) and (init_weights.startswith(
+        ('pissa', 'corda')) or init_weights in ('olora', 'lora_ga', 'loftq'))
 
 
 def _resolve_init_weights(cfg: TunerConfig):
     """swift spells it init_weights and accepts the strings 'true'/'false'; peft wants a bool there
     and keeps the real strategy names ('gaussian'/'pissa'/'olora'/...) as-is."""
     init_weights = cfg.init_weights
-    if isinstance(init_weights, str) and init_weights.lower() in {"true", "false"}:
-        return init_weights.lower() == "true"
+    if isinstance(init_weights, str) and init_weights.lower() in {'true', 'false'}:
+        return init_weights.lower() == 'true'
     # LoRA-GA needs the lora_ga_* parameters (rejected as unsupported) and a separate weight-init pass
     # dev does not run; peft would only raise a confusing error, so reject here with the actual reason.
-    if isinstance(init_weights, str) and init_weights.lower().replace("-", "_") == "lora_ga":
-        raise ValueError(
-            "init_weights='lora-ga' (LoRA-GA) is not supported by dev: it needs the lora_ga_* parameters "
-            "(rejected as unsupported) and a separate weight-initialization pass dev does not run. Use a "
-            "supported init_weights ('true'/'false'/'gaussian'/'pissa'/'pissa_niter_[N]'/'olora')."
-        )
+    if isinstance(init_weights, str) and init_weights.lower().replace('-', '_') == 'lora_ga':
+        raise ValueError("init_weights='lora-ga' (LoRA-GA) is not supported by dev: it needs the lora_ga_* parameters "
+                         '(rejected as unsupported) and a separate weight-initialization pass dev does not run. Use a '
+                         "supported init_weights ('true'/'false'/'gaussian'/'pissa'/'pissa_niter_[N]'/'olora').")
     return init_weights
 
 
@@ -67,23 +65,23 @@ def _lora_common_kwargs(cfg: TunerConfig, task_type: Optional[str] = None) -> di
     if task_type in _HEAD_SAVING_TASK_TYPES:
         modules_to_save += [name for name in _SEQ_CLS_HEAD_MODULES if name not in modules_to_save]
     kwargs = {
-        "r": cfg.lora_rank,
-        "lora_alpha": cfg.lora_alpha,
-        "lora_dropout": cfg.lora_dropout,
-        "bias": cfg.lora_bias,
-        "target_modules": _resolve_target_modules(cfg),
-        "modules_to_save": (modules_to_save or None),
-        "use_rslora": cfg.use_rslora,
-        "use_dora": cfg.use_dora,
-        "init_lora_weights": _resolve_init_weights(cfg),
+        'r': cfg.lora_rank,
+        'lora_alpha': cfg.lora_alpha,
+        'lora_dropout': cfg.lora_dropout,
+        'bias': cfg.lora_bias,
+        'target_modules': _resolve_target_modules(cfg),
+        'modules_to_save': (modules_to_save or None),
+        'use_rslora': cfg.use_rslora,
+        'use_dora': cfg.use_dora,
+        'init_lora_weights': _resolve_init_weights(cfg),
     }
     # Newer peft additions that default to "unset"; only pass them when requested so an older peft
     # is not handed an unknown kwarg.
     if cfg.target_parameters:
         # requires peft>=0.17.0
-        kwargs["target_parameters"] = cfg.target_parameters
+        kwargs['target_parameters'] = cfg.target_parameters
     if cfg.trainable_token_indices:
-        kwargs["trainable_token_indices"] = cfg.trainable_token_indices
+        kwargs['trainable_token_indices'] = cfg.trainable_token_indices
     return kwargs
 
 
@@ -97,12 +95,12 @@ def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None):
     """
     tuner = cfg.tuner
 
-    if tuner == "lora":
+    if tuner == 'lora':
         from peft import LoraConfig
 
         return LoraConfig(**_lora_common_kwargs(cfg, task_type=task_type))
 
-    if tuner == "trainable_tokens":
+    if tuner == 'trainable_tokens':
         from peft import TrainableTokensConfig
 
         # Standalone TrainableTokens spells the indices token_indices (LoRA's passthrough field is
@@ -110,30 +108,28 @@ def _build_adapter_config(cfg: TunerConfig, *, task_type: Optional[str] = None):
         if not cfg.trainable_token_indices:
             raise ValueError('tuner="trainable_tokens" requires trainable_token_indices.')
         kwargs = {}
-        if cfg.target_regex or cfg.target_modules != ["all-linear"]:
-            kwargs["target_modules"] = _resolve_target_modules(cfg)
+        if cfg.target_regex or cfg.target_modules != ['all-linear']:
+            kwargs['target_modules'] = _resolve_target_modules(cfg)
         return TrainableTokensConfig(token_indices=cfg.trainable_token_indices, **kwargs)
 
-    if tuner == "full":
+    if tuner == 'full':
         # The recipes test has_adapter() before calling; reaching here with 'full' is a caller
         # that still reads a non-None TunerConfig as "has an adapter".
         raise NotImplementedError(
             'tuner="full" is full-parameter training and installs no adapter: pass tuner_config=None '
             'and skip apply_tuner (recipes test swift.dev.config.has_adapter(tuner_config)).')
-    raise NotImplementedError(
-        f"tuner={tuner!r} is not supported by dev; "
-        f"supported: {', '.join(SUPPORTED_TUNER_TYPES)}. "
-        f'(DoRA/rsLoRA are LoRA flags -- use tuner="lora" with '
-        f"use_dora/use_rslora; QLoRA is LoRA + a quantized base model via "
-        f'QuantizeConfig; LoRA+ is the "lorap" optimizer, not a tuner.)'
-    )
+    raise NotImplementedError(f'tuner={tuner!r} is not supported by dev; '
+                              f"supported: {', '.join(SUPPORTED_TUNER_TYPES)}. "
+                              f'(DoRA/rsLoRA are LoRA flags -- use tuner="lora" with '
+                              f'use_dora/use_rslora; QLoRA is LoRA + a quantized base model via '
+                              f'QuantizeConfig; LoRA+ is the "lorap" optimizer, not a tuner.)')
 
 
 def apply_tuner(
     model: TrainableModel,
     tuner_cfg: TunerConfig,
     *,
-    adapter_name: str = "default",
+    adapter_name: str = 'default',
     gradient_accumulation_steps: int = 1,
     task_type: Optional[str] = None,
     model_config: Optional[ModelConfig] = None,
@@ -146,9 +142,13 @@ def apply_tuner(
     from .remote import RemoteModel, apply_remote_tuner
 
     if isinstance(model, RemoteModel):
-        apply_remote_tuner(model, tuner_cfg, gradient_accumulation_steps,
-                           task_type=task_type, model_config=model_config,
-                           adapter_name=adapter_name)
+        apply_remote_tuner(
+            model,
+            tuner_cfg,
+            gradient_accumulation_steps,
+            task_type=task_type,
+            model_config=model_config,
+            adapter_name=adapter_name)
         return
     adapter_config = _build_adapter_config(tuner_cfg, task_type=task_type)
     model.add_adapter_to_model(
@@ -197,7 +197,7 @@ def add_trained_adapter(model: Any,
                         adapter_name: str,
                         *,
                         task_type: Optional[str] = None,
-                        model_config: Optional["ModelConfig"] = None) -> None:
+                        model_config: Optional['ModelConfig'] = None) -> None:
     """Load a trained adapter, frozen, onto a model built for inference.
 
     A checkpoint with an attached readout head (:func:`attached_head_checkpoint`) goes through the
@@ -211,9 +211,8 @@ def add_trained_adapter(model: Any,
         model.add_adapter_to_model(adapter_name, adapter, is_trainable=False)
         return
     if task_type in (None, 'causal_lm', 'embedding', 'generative_reranker'):
-        raise ValueError(
-            f"adapter {adapter!r} carries a trained task_head.safetensors, but task_type={task_type!r} "
-            "has no readout head to restore it into.")
+        raise ValueError(f'adapter {adapter!r} carries a trained task_head.safetensors, but task_type={task_type!r} '
+                         'has no readout head to restore it into.')
     model.add_adapter_to_model(
         adapter_name, adapter, is_trainable=False, **_remote_task_head_kwargs(task_type, model_config))
 
@@ -235,15 +234,14 @@ def configure_frozen_adapter(model: Any,
     from swift.dev.processor import InputProcessor, processor_kwargs
 
     if len(adapters) > 1:
-        raise ValueError(f"{role}_adapters currently supports exactly one adapter per auxiliary model.")
+        raise ValueError(f'{role}_adapters currently supports exactly one adapter per auxiliary model.')
     if adapters and attached_head_checkpoint(adapters[0]):
         if task is None:
-            raise ValueError(
-                f"{role} adapter {adapters[0]!r} carries a trained task_head.safetensors but no readout "
-                "task was declared for it; pass task=<seq_cls|reranker> so the head is attached.")
+            raise ValueError(f'{role} adapter {adapters[0]!r} carries a trained task_head.safetensors but no readout '
+                             'task was declared for it; pass task=<seq_cls|reranker> so the head is attached.')
         from peft import PeftConfig
 
-        adapter_name = f"{role}_adapter"
+        adapter_name = f'{role}_adapter'
         adapter_config = PeftConfig.from_pretrained(adapters[0])
         adapter_config.target_modules = _trained_lora_target_modules(adapters[0])
         model.add_adapter_to_model(adapter_name, adapter_config, is_trainable=False, task=task, num_labels=num_labels)
@@ -251,7 +249,7 @@ def configure_frozen_adapter(model: Any,
         model.set_template(template, adapter_name=adapter_name)
         return model
     if adapters:
-        adapter_name = f"{role}_adapter"
+        adapter_name = f'{role}_adapter'
         model.add_adapter_to_model(adapter_name, adapters[0], is_trainable=False)
         model.set_processor(InputProcessor, adapter_name=adapter_name, **processor_kwargs(template))
         model.set_template(template, adapter_name=adapter_name)

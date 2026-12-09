@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
 #: Smallest viable text model shared by every task_type: a classification head builds on any causal
@@ -91,6 +90,7 @@ def seq_cls_rows(kind):
     ``kind='single_label'`` emits an integer class index; ``kind='regression'`` emits the same target
     as a float (a num_labels=1 head fits it with MSE). One scalar label per sequence.
     """
+
     def label_of(gold):
         return gold if kind == 'single_label' else float(gold)
 
@@ -101,9 +101,18 @@ def embedding_rows():
     """embedding rows: anchor review vs a sentiment-matching positive and an opposite negative
     (InfoNCE needs a real contrast signal, not a constant 'unrelated' string)."""
     return [{
-        'messages': [{'role': 'user', 'content': text}],
-        'positive_messages': [[{'role': 'user', 'content': _POSITIVE_DOC if gold == 1 else _NEGATIVE_DOC}]],
-        'negative_messages': [[{'role': 'user', 'content': _NEGATIVE_DOC if gold == 1 else _POSITIVE_DOC}]],
+        'messages': [{
+            'role': 'user',
+            'content': text
+        }],
+        'positive_messages': [[{
+            'role': 'user',
+            'content': _POSITIVE_DOC if gold == 1 else _NEGATIVE_DOC
+        }]],
+        'negative_messages': [[{
+            'role': 'user',
+            'content': _NEGATIVE_DOC if gold == 1 else _POSITIVE_DOC
+        }]],
     } for text, gold in SENTIMENT]
 
 

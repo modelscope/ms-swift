@@ -26,6 +26,7 @@ def test_any_tokenizer_raising_not_implemented_is_refused():
     from swift.dev.builder.model import _add_special_tokens_or_refuse
 
     class _Stub:
+
         def add_special_tokens(self, d):
             raise NotImplementedError('grown vocabularies are not supported')
 
@@ -37,6 +38,7 @@ def test_ordinary_tokenizer_grows_and_reports_the_count():
     from swift.dev.builder.model import _add_special_tokens_or_refuse
 
     class _Ordinary:
+
         def add_special_tokens(self, d):
             return len(d['additional_special_tokens'])
 

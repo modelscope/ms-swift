@@ -6,10 +6,10 @@ told explicitly; RL batches carry mtp_labels separately because labels are poppe
 computation.
 """
 from __future__ import annotations
-import tempfile
-from types import SimpleNamespace
 
 import pytest
+import tempfile
+from types import SimpleNamespace
 
 # === The config contract (pure function of the Configs, no I/O) ===
 
@@ -84,12 +84,11 @@ def test_lora_plus_joint_training_warns_instead_of_failing():
     ('all-linear'); undecidable here, so warn and let twinkle re-check against the built model."""
     from swift.dev.config import ModelConfig, TunerConfig
     from swift.dev.config.validate import _check_mtp
-    messages = _warnings_from(
-        lambda: _check_mtp(
-            ModelConfig(model='dummy', mtp_num_layers=1),
-            is_megatron=True,
-            tuner_config=TunerConfig(tuner='lora'),
-        ))
+    messages = _warnings_from(lambda: _check_mtp(
+        ModelConfig(model='dummy', mtp_num_layers=1),
+        is_megatron=True,
+        tuner_config=TunerConfig(tuner='lora'),
+    ))
     assert any('mtp_num_layers' in message for message in messages)
 
 
@@ -145,12 +144,11 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
     if bridge_fields is None or megatron_fields is None:
         pytest.skip('mcore-bridge / megatron-core sources not available for a static field check')
 
-    forwarded = set(
-        _mtp_kwargs(
-            mtp_num_layers=2,
-            mtp_loss_scaling_factor=0.2,
-            mtp_decoder_input_detach=True,
-        ))
+    forwarded = set(_mtp_kwargs(
+        mtp_num_layers=2,
+        mtp_loss_scaling_factor=0.2,
+        mtp_decoder_input_detach=True,
+    ))
     accepted = bridge_fields | megatron_fields
     # mtp_freeze is a bridge ModelConfig field: twinkle reads it non-destructively (get, not pop)
     # and forwards it, so the bridge owns the build-time freeze.
@@ -166,6 +164,7 @@ def test_the_bridge_config_declares_every_knob_the_builder_forwards():
 def _bridge_config_source():
     import importlib.util
     from pathlib import Path
+
     # find_spec locates the installed package without executing __init__ (which would pull in
     # megatron.core / CUDA); fall back to the in-repo layout.
     spec = importlib.util.find_spec('mcore_bridge')
@@ -180,9 +179,8 @@ def _bridge_config_source():
 
 def _megatron_transformer_config_source():
     """megatron is a namespace package, so ``__file__`` is None and ``__path__`` is the way in."""
-    from pathlib import Path
-
     import megatron
+    from pathlib import Path
     for root in getattr(megatron, '__path__', []):
         candidate = Path(root) / 'core' / 'transformer' / 'transformer_config.py'
         if candidate.exists():
@@ -508,8 +506,10 @@ def test_the_family_spelled_methods_are_recognised_as_model_native():
     """vLLM names the same idea per family ('qwen3_next_mtp', 'deepseek_mtp'), not only 'mtp'."""
     from swift.dev.config import RolloutConfig, validate_configs
     configs = _configs()
-    configs['rollout_config'] = RolloutConfig(
-        vllm_speculative_config={'method': 'qwen3_next_mtp', 'num_speculative_tokens': 1})
+    configs['rollout_config'] = RolloutConfig(vllm_speculative_config={
+        'method': 'qwen3_next_mtp',
+        'num_speculative_tokens': 1
+    })
     with pytest.raises(ValueError, match='mtp_num_layers is unset'):
         validate_configs(**configs)
 
@@ -565,24 +565,27 @@ def test_colocate_sleep_may_offload_but_not_discard():
 def test_a_frozen_head_with_a_full_finetune_warns_about_drift():
     """A LoRA run never moves the base weights, so its frozen head stays valid; a full one drifts."""
     messages = _warnings_from(
-        lambda: _validate_rollout(
-            model={'mtp_num_layers': 1, 'mtp_freeze': True}, vllm_speculative_config=_MTP_SPEC))
+        lambda: _validate_rollout(model={
+            'mtp_num_layers': 1,
+            'mtp_freeze': True
+        }, vllm_speculative_config=_MTP_SPEC))
     assert any('acceptance rate decays' in message for message in messages)
 
 
 def test_a_trained_head_does_not_warn_about_drift():
     """The default: the head rides the same weight sync as the policy, so nothing goes stale."""
-    messages = _warnings_from(
-        lambda: _validate_rollout(model={'mtp_num_layers': 1}, vllm_speculative_config=_MTP_SPEC))
+    messages = _warnings_from(lambda: _validate_rollout(model={'mtp_num_layers': 1}, vllm_speculative_config=_MTP_SPEC))
     assert not any('acceptance rate decays' in message for message in messages)
 
 
 def test_deeper_drafting_than_the_heads_is_warned():
-    messages = _warnings_from(
-        lambda: _validate_rollout(
-            model={'mtp_num_layers': 1},
-            vllm_speculative_config={'method': 'mtp', 'num_speculative_tokens': 3},
-        ))
+    messages = _warnings_from(lambda: _validate_rollout(
+        model={'mtp_num_layers': 1},
+        vllm_speculative_config={
+            'method': 'mtp',
+            'num_speculative_tokens': 3
+        },
+    ))
     assert any('exceeds mtp_num_layers' in message for message in messages)
 
 

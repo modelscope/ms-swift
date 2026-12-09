@@ -35,8 +35,7 @@ def test_torch_tensors_are_scored_the_same_as_numpy():
 def test_a_positive_ranked_third_scores_a_third():
     """Grouping is by the next positive, so uneven queries are not reshaped; NDCG discounts
     rather than reciprocates."""
-    result = _reranker()._calculate_metrics(
-        np.array([0.1, 0.9, 0.2, 0.8, 0.3]), np.array([1, 0, 0, 1, 0]))
+    result = _reranker()._calculate_metrics(np.array([0.1, 0.9, 0.2, 0.8, 0.3]), np.array([1, 0, 0, 1, 0]))
     assert result['mrr'] == pytest.approx(2 / 3)
     assert result['ndcg'] == pytest.approx(0.75)
 
@@ -54,8 +53,7 @@ def test_a_query_with_a_single_candidate_is_skipped():
 
 def test_a_degenerate_query_is_skipped_while_the_others_still_count():
     """A trailing one-item query must not be averaged in as a zero -- the mean stays over two queries."""
-    result = _reranker()._calculate_metrics(
-        np.array([0.1, 0.9, 0.2, 0.8, 0.3, 0.5]), np.array([1, 0, 0, 1, 0, 1]))
+    result = _reranker()._calculate_metrics(np.array([0.1, 0.9, 0.2, 0.8, 0.3, 0.5]), np.array([1, 0, 0, 1, 0, 1]))
     assert result['mrr'] == pytest.approx(2 / 3)
     assert result['ndcg'] == pytest.approx(0.75)
 

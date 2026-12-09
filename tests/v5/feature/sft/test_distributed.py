@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-import os
-
 import json
+import os
 import pytest
 import torch
 
@@ -21,15 +20,14 @@ def _write_toy_dataset(path):
     with open(path, 'w') as f:
         for user, assistant in _TOY_ROWS:
             f.write(
-                json.dumps({
-                    'messages': [{
+                json.dumps(
+                    {'messages': [{
                         'role': 'user',
                         'content': user
                     }, {
                         'role': 'assistant',
                         'content': assistant
-                    }]
-                }) + '\n')
+                    }]}) + '\n')
 
 
 @pytest.mark.slow
@@ -47,15 +45,8 @@ def test_run_sft_hf_ray_launch_end_to_end(tmp_path):
 
     from modelscope import snapshot_download
 
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
+                                  TrainConfig, TunerConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     model_path = snapshot_download(MODEL_TEXT)

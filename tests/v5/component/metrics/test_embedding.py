@@ -104,8 +104,7 @@ def test_use_batch_false_with_uneven_queries_scores_them_separately(monkeypatch)
 def test_compute_metrics_reads_an_eval_prediction_directly():
     """The HF hook path: the whole validation set arrives at once, without ``update``."""
     prediction = EvalPrediction(
-        predictions=np.array([[1., 0], [0.8, 0.6], [0, 1], [0, 0]]),
-        label_ids=np.array([1, 0, 0, 0]))
+        predictions=np.array([[1., 0], [0.8, 0.6], [0, 1], [0, 0]]), label_ids=np.array([1, 0, 0, 0]))
     result = _infonce().compute_metrics(prediction)
     assert result['margin'] == pytest.approx(0.8)
     assert result['mean_neg'] == pytest.approx(0.0)
@@ -145,6 +144,7 @@ def test_the_embedding_mixin_accumulates_batches_and_resets():
 
 # ---- PairedMetrics (needs scikit-learn) ---------------------------------------------------------
 
+
 def test_paired_metrics_correlates_the_labels_with_each_distance():
     """When the labels *are* the cosine scores, the cosine correlation must be exactly 1: that is what
     makes the other distances comparable to it."""
@@ -157,8 +157,14 @@ def test_paired_metrics_correlates_the_labels_with_each_distance():
     result = PairedMetrics(_Args(), object())._calculate_metrics(predictions, labels)
 
     assert set(result) == {
-        'pearson_cosine', 'pearson_euclidean', 'pearson_manhattan', 'pearson_dot_product',
-        'spearman_cosine', 'spearman_euclidean', 'spearman_manhattan', 'spearman_dot_product',
+        'pearson_cosine',
+        'pearson_euclidean',
+        'pearson_manhattan',
+        'pearson_dot_product',
+        'spearman_cosine',
+        'spearman_euclidean',
+        'spearman_manhattan',
+        'spearman_dot_product',
     }
     assert result['pearson_cosine'] == pytest.approx(1.0)
     assert result['spearman_cosine'] == pytest.approx(1.0)
@@ -170,7 +176,6 @@ def test_paired_metrics_reads_an_eval_prediction_directly():
     from swift.metrics.embedding import PairedMetrics
 
     prediction = EvalPrediction(
-        predictions=np.array([[1., 0], [1, 0], [1, 0], [0, 1], [1, 0], [0.6, 0.8]]),
-        label_ids=np.array([1., 0, 0.6]))
+        predictions=np.array([[1., 0], [1, 0], [1, 0], [0, 1], [1, 0], [0.6, 0.8]]), label_ids=np.array([1., 0, 0.6]))
     result = PairedMetrics(_Args(), object()).compute_metrics(prediction)
     assert result['pearson_cosine'] == pytest.approx(1.0)

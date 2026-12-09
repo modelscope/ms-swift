@@ -1,22 +1,22 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Generic runtime helpers for dev templates; do not import legacy ``swift.utils`` here."""
 
 from __future__ import annotations
+
 import logging
 import os
 import time
+import torch
 from collections.abc import Mapping
 from functools import wraps
+from transformers.utils import strtobool
 from typing import Any, Callable, Optional, TypeVar
 
-import torch
-from transformers.utils import strtobool
-
-_T = TypeVar("_T")
+_T = TypeVar('_T')
 
 
 class _OnceLogger(logging.LoggerAdapter):
+
     def __init__(self, logger):
         super().__init__(logger, {})
         self._seen = set()
@@ -35,7 +35,7 @@ class _OnceLogger(logging.LoggerAdapter):
         self._once(logging.WARNING, message, *args, **kwargs)
 
 
-_LOGGER = _OnceLogger(logging.getLogger("swift.dev.template"))
+_LOGGER = _OnceLogger(logging.getLogger('swift.dev.template'))
 
 
 def get_logger():
@@ -62,7 +62,9 @@ def upper_bound(lo: int, hi: int, condition: Callable[[int], bool]) -> int:
 
 
 def retry_decorator(retry: int = 3):
+
     def decorate(func):
+
         @wraps(func)
         def wrapped(*args, **kwargs):
             last = None
@@ -81,8 +83,8 @@ def retry_decorator(retry: int = 3):
 
 
 def remove_response(messages) -> Optional[str]:
-    if messages and messages[-1].get("role") == "assistant":
-        return messages.pop()["content"]
+    if messages and messages[-1].get('role') == 'assistant':
+        return messages.pop()['content']
     return None
 
 

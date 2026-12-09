@@ -2,18 +2,12 @@
 from __future__ import annotations
 
 import importlib.util
+import pytest
 import sys
 from pathlib import Path
 
-import pytest
-
-from swift.dev.model.loader import (
-    MODEL_MAPPING,
-    family_task_type,
-    family_task_types,
-    get_model_loader,
-    resolve_family_task_types,
-)
+from swift.dev.model.loader import (MODEL_MAPPING, family_task_type, family_task_types, get_model_loader,
+                                    resolve_family_task_types)
 from swift.dev.model.loader.base import _iter_ids
 
 HEADS = {'causal_lm', 'seq_cls', 'embedding', 'reranker', 'generative_reranker', 'decision'}
@@ -24,6 +18,7 @@ def _ids(loader_cls) -> list:
 
 
 class TestFamilyTaskTypes:
+
     @pytest.mark.parametrize('model_type, expected', [
         ('qwen3_emb', ('embedding', )),
         ('qwen3_reranker', ('reranker', )),
@@ -52,8 +47,11 @@ class TestFamilyTaskTypes:
         assert 'vision' in loader_cls.tags
 
     def test_every_family_answers_with_known_heads(self):
-        unknown = {model_type: family_task_types(cls) for model_type, cls in MODEL_MAPPING.items()
-                   if not family_task_types(cls) or not set(family_task_types(cls)) <= HEADS}
+        unknown = {
+            model_type: family_task_types(cls)
+            for model_type, cls in MODEL_MAPPING.items()
+            if not family_task_types(cls) or not set(family_task_types(cls)) <= HEADS
+        }
         assert not unknown, unknown
 
     def test_task_dedicated_checkpoints_never_report_causal_lm(self):
@@ -80,6 +78,7 @@ class TestFamilyTaskTypes:
 
 
 class TestCatalogEntry:
+
     def test_unknown_id_is_none_not_a_guess(self):
         assert resolve_family_task_types('some-unknown-org/unknown-model-xyz') is None
 

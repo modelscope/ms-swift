@@ -4,14 +4,13 @@
 Assertions are about availability (finite loss + checkpoint), not numbers; random weights make
 loss values meaningless. ``CombinationPolicy.for_model`` is the only place deciding what runs.
 """
+import json
 import os
+import pytest
 import sys
 from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Dict, FrozenSet, List, Tuple
-
-import json
-import pytest
 
 from tests.v5._runners import Runners
 from tests.v5.tiny import TinyData, TinyModel
@@ -220,12 +219,10 @@ class CapabilityRun:
             # VL checkpoints: only the depth shrinks (tower/merger geometry is wired to the text
             # sizes) and the full processor is saved beside the weights.
             from tests.v5.tiny_loader import build_tiny_multimodal
-            model_dir = build_tiny_multimodal(
-                tmp_path / 'model', model_type=spec.model_type, model_id=spec.model_id)
+            model_dir = build_tiny_multimodal(tmp_path / 'model', model_type=spec.model_type, model_id=spec.model_id)
         else:
             model_dir = TinyModel.build(
-                tmp_path / 'model', tokenizer_id=spec.model_id, builder=loader_builder(spec.model_type),
-                **spec.extra)
+                tmp_path / 'model', tokenizer_id=spec.model_id, builder=loader_builder(spec.model_type), **spec.extra)
         # 64 short rows so packing yields >= GPUS packs for every family; ShardedBatchSampler drops
         # global batches narrower than the DP world size ("Epoch 0 yielded no training batches").
         data_path = TinyData.sft(tmp_path / 'data.jsonl', n=64)
@@ -288,18 +285,21 @@ class CapabilityRun:
 _XFAIL_REASONS = {
     # Upstream geometry gap: the shrunk MLA block trips an sdpa shape mismatch on the DP2
     # training path (single-process forward is fine).
-    'deepseek-moe': 'registered upstream gap: shrunk DeepSeek-V2.5 MLA/MoE geometry hits an sdpa '
-                    'shape mismatch on the DP2 training path (GPU re-verify owed)',
+    'deepseek-moe':
+    'registered upstream gap: shrunk DeepSeek-V2.5 MLA/MoE geometry hits an sdpa '
+    'shape mismatch on the DP2 training path (GPU re-verify owed)',
     # Product gap: the builder derives find_unused_parameters = not gradient_checkpointing (default
     # True), so DDP aborts on the unused vision tower parameters.
-    'internvl': 'registered product gap: text-only SFT leaves the InternVL vision tower unused and '
-                'DDP find_unused_parameters resolves False (gradient_checkpointing default True); '
-                'the knob/tower-freezing is not wired for this family',
+    'internvl':
+    'registered product gap: text-only SFT leaves the InternVL vision tower unused and '
+    'DDP find_unused_parameters resolves False (gradient_checkpointing default True); '
+    'the knob/tower-freezing is not wired for this family',
     # Remote-code family gap: the loader now uses AutoModelForCausalLM + trust_remote_code;
     # tiny-checkpoint training is unverified without the 2-GPU run (owed).
-    'minicpm-v': 'registered remote-code gap: MiniCPM-V class lives in the checkpoint auto_map; '
-                 'loader now uses AutoModelForCausalLM + trust_remote_code, tiny-checkpoint '
-                 'training unverified (GPU re-verify owed)',
+    'minicpm-v':
+    'registered remote-code gap: MiniCPM-V class lives in the checkpoint auto_map; '
+    'loader now uses AutoModelForCausalLM + trust_remote_code, tiny-checkpoint '
+    'training unverified (GPU re-verify owed)',
 }
 _XFAIL_SPECS = frozenset(_XFAIL_REASONS)
 
@@ -317,8 +317,10 @@ def _case_marks(case):
 
 
 _CASES = [(spec, switches) for spec in MODELS for switches in CombinationPolicy.for_model(spec)]
-CASES = [pytest.param(spec, switches, id=_case_id((spec, switches)), marks=_case_marks((spec, switches)))
-         for spec, switches in _CASES]
+CASES = [
+    pytest.param(spec, switches, id=_case_id((spec, switches)), marks=_case_marks((spec, switches)))
+    for spec, switches in _CASES
+]
 
 
 @pytest.mark.slow
@@ -359,8 +361,8 @@ def test_every_spec_builds_and_supports_only_known_switches():
 def test_combination_policy_generates_the_expected_grid():
     """The policy's grid on an all-supports spec: every parallel dimension x orthogonal widths up
     to MAX_ORTHOGONAL, minus the packing/padding_free mutual exclusion."""
-    spec = ModelSpec(name='all', model_type='qwen2', model_id='m', template='t',
-                     supports=frozenset(PARALLEL) | set(ORTHOGONAL))
+    spec = ModelSpec(
+        name='all', model_type='qwen2', model_id='m', template='t', supports=frozenset(PARALLEL) | set(ORTHOGONAL))
     combos = CombinationPolicy.for_model(spec)
 
     # MAX_ORTHOGONAL=1 -> singles + pairs-with-one-parallel; no combo mixes packing+padding_free.

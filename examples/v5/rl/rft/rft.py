@@ -4,36 +4,17 @@ import torch
 
 from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    GenerationConfig,
-    LoggingConfig,
-    ModelConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
+                              ModelConfig, RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig,
+                              TunerConfig)
 from swift.dev.recipe.batching import optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.online import publish_policy, reclaim_training_devices
 from swift.dev.recipe.rft.assembly import build_rft_driver, initialize_rft_cluster, rft_group_requests
 from swift.dev.recipe.rft.run_rft import RFTSelector, rft_kept_per_prompt
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    StepState,
-    close_driver_preserving_error,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    load_prompt_rows,
-    resolve_generation_batch_size,
-    resolve_rollout_max_steps,
-    rollout_step_budget,
-)
+from swift.dev.recipe.utils import (Checkpointer, StepState, close_driver_preserving_error, finalize_rl_resources,
+                                    initialize_rl_devices, load_prompt_rows, resolve_generation_batch_size,
+                                    resolve_rollout_max_steps, rollout_step_budget)
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import copy_inputs, weighted_rewards
 
@@ -44,16 +25,22 @@ logger = get_logger()
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as rft.sh."""
     return RecipeConfigs(
-        model=ModelConfig(model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        model=ModelConfig(
+            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
         template=TemplateConfig(
-            template='qwen3_5', max_length=3072,
+            template='qwen3_5',
+            max_length=3072,
             system='You are a helpful math assistant. Solve the problem step by step and put your '
-                   'final answer within \\boxed{}.',
+            'final answer within \\boxed{}.',
         ),
         dataset=DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000']),
         train=TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=1,
-            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True,
+            num_train_epochs=1,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            learning_rate=1e-4,
+            warmup_ratio=0.05,
+            gradient_checkpointing=True,
         ),
         distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_total_limit=2),
@@ -63,7 +50,10 @@ def build_configs() -> RecipeConfigs:
         # Algorithm knobs: rft_num_samples = completions per prompt per round; rft_select = the
         # rejection rule; rft_iterations = rounds. No beta / epsilon: no KL term, no clipping.
         rl=RLConfig(
-            rl_type='rft', rft_num_samples=8, rft_select='best_of_n', rft_iterations=3,
+            rl_type='rft',
+            rft_num_samples=8,
+            rft_select='best_of_n',
+            rft_iterations=3,
             max_completion_length=2048,
         ),
         # Each round publishes once at its start: the whole prompt set is generated under ONE policy.
@@ -81,7 +71,9 @@ def main() -> None:
 
     prompt_rows = load_prompt_rows(configs.dataset)
     template, resource_plan, _ = initialize_rl_devices(
-        configs, output_dir=OUTPUT_DIR, prompt_rows=prompt_rows,
+        configs,
+        output_dir=OUTPUT_DIR,
+        prompt_rows=prompt_rows,
         group_requests=lambda: rft_group_requests(configs.reward),
     )
 
@@ -90,38 +82,68 @@ def main() -> None:
     dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
     train_batch_size = train.per_device_train_batch_size * dp
     generation_batch_size = resolve_generation_batch_size(
-        rollout.generation_batch_size, num_prompts=len(prompt_rows), num_generations=num_samples,
-        num_iterations=1, train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
+        rollout.generation_batch_size,
+        num_prompts=len(prompt_rows),
+        num_generations=num_samples,
+        num_iterations=1,
+        train_batch_size=train_batch_size,
+        gradient_accumulation_steps=ga)
     max_steps = resolve_rollout_max_steps(
         train.max_steps,
         rollout_step_budget(
-            num_prompts=len(prompt_rows), num_generations=kept_per_prompt, train_batch_size=train_batch_size,
-            gradient_accumulation_steps=ga, num_train_epochs=rl.rft_iterations, num_iterations=1,
+            num_prompts=len(prompt_rows),
+            num_generations=kept_per_prompt,
+            train_batch_size=train_batch_size,
+            gradient_accumulation_steps=ga,
+            num_train_epochs=rl.rft_iterations,
+            num_iterations=1,
             generation_batch_size=generation_batch_size),
         recipe='rft-example')
 
     # COMPONENTS: policy + weight-syncable sampler + ORM scorers. NO reference (no KL term) and NO
     # critic (no value baseline): rejection sampling needs neither.
     cluster = initialize_rft_cluster(
-        configs, template=template, max_steps=max_steps, resource_plan=resource_plan,
+        configs,
+        template=template,
+        max_steps=max_steps,
+        resource_plan=resource_plan,
         inflight=generation_batch_size * num_samples)
 
     # Every round reads the whole prompt set in order. The selector owns the rejection rule AND the
     # round-level reward metric (train/total_reward: one value per round).
     dataloader = build_prompt_dataloader(
-        prompt_rows, system=configs.template.system, seed=configs.dataset.data_seed, shuffle=False, batch_size=generation_batch_size)
+        prompt_rows,
+        system=configs.template.system,
+        seed=configs.dataset.data_seed,
+        shuffle=False,
+        batch_size=generation_batch_size)
     selector = RFTSelector(
-        num_generations=num_samples, rft_select=rl.rft_select,
-        rft_threshold=rl.rft_threshold, rft_top_k=rl.rft_top_k,
+        num_generations=num_samples,
+        rft_select=rl.rft_select,
+        rft_threshold=rl.rft_threshold,
+        rft_top_k=rl.rft_top_k,
         rft_max_samples_per_prompt=rl.rft_max_samples_per_prompt,
-        reward_scorer_names=cluster.orm_scorer_names, reward_weights=configs.reward.orm_weights)
+        reward_scorer_names=cluster.orm_scorer_names,
+        reward_weights=configs.reward.orm_weights)
     state = StepState(
-        cluster.model, train, padding_free=configs.template.padding_free, gradient_accumulation_steps=ga,
-        max_steps=max_steps, max_grad_norm=resolve_max_grad_norm(train), logging_config=configs.logging,
-        output_dir=OUTPUT_DIR, extra_metrics_fn=selector.step_telemetry)
+        cluster.model,
+        train,
+        padding_free=configs.template.padding_free,
+        gradient_accumulation_steps=ga,
+        max_steps=max_steps,
+        max_grad_norm=resolve_max_grad_norm(train),
+        logging_config=configs.logging,
+        output_dir=OUTPUT_DIR,
+        extra_metrics_fn=selector.step_telemetry)
     ckpts = Checkpointer(
-        cluster.model, state, configs.checkpoint, configs.dataset, configs.distributed, configs.tuner,
-        output_dir=OUTPUT_DIR, component_states=lambda: {})
+        cluster.model,
+        state,
+        configs.checkpoint,
+        configs.dataset,
+        configs.distributed,
+        configs.tuner,
+        output_dir=OUTPUT_DIR,
+        component_states=lambda: {})
     ckpts.snapshot_initial_adapter()
 
     state.handler.on_train_begin()
@@ -133,7 +155,10 @@ def main() -> None:
             # prompt set, then the rejection rule; only kept trajectories are materialised.
             publish_policy(cluster.engine, rollout, colocate=cluster.colocate)
             driver = build_rft_driver(
-                configs, cluster=cluster, prompt_dataloader=dataloader, num_samples=num_samples,
+                configs,
+                cluster=cluster,
+                prompt_dataloader=dataloader,
+                num_samples=num_samples,
                 window=generation_batch_size)
             try:
                 trajs, orm_rows, lengths = [], [], []
@@ -147,9 +172,8 @@ def main() -> None:
                 # An unparseable judge verdict (None) rides as nan through the metric fold and the
                 # weighted sum alike.
                 rewards_matrix = torch.tensor(
-                    [[float('nan') if value is None or value != value else float(value) for value in (row or ())]
-                     or [float('nan')]
-                     for row in orm_rows],
+                    [[float('nan') if value is None or value != value else float(value)
+                      for value in (row or ())] or [float('nan')] for row in orm_rows],
                     dtype=torch.float32)
                 # The WHOLE rollout (before rejection) feeds the reward metric: train/total_reward
                 # tracks sample quality, not just the kept winners.
@@ -170,14 +194,16 @@ def main() -> None:
             update_batch_size = train_batch_size * ga
             dropped = len(kept_trajs) % update_batch_size
             if dropped:
-                logger.warning(f'Dropping {dropped} RFT samples that cannot fill an optimizer batch of {update_batch_size}.')
+                logger.warning(
+                    f'Dropping {dropped} RFT samples that cannot fill an optimizer batch of {update_batch_size}.')
             micro_batch_size = train_batch_size // cluster.model.device_mesh.data_world_size
             for start, end in optimizer_batch_slices(len(kept_trajs), train_batch_size, ga):
                 if state.reached_max():
                     break
                 state.begin_step((end - start) // train_batch_size)
                 cluster.model.forward_backward(
-                    inputs=copy_inputs(kept_trajs[start:end]), gradient_accumulation_steps=1,
+                    inputs=copy_inputs(kept_trajs[start:end]),
+                    gradient_accumulation_steps=1,
                     micro_batch_size=micro_batch_size)
                 state.before_optimizer_step()
                 cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
@@ -188,9 +214,8 @@ def main() -> None:
             if state.reached_max() or state.should_stop():
                 break
         if state.global_step == 0:
-            raise RuntimeError(
-                f'RFT took 0 optimizer steps across {rl.rft_iterations} round(s); no round kept enough '
-                f'completions to fill a train_batch_size={train_batch_size} mini-batch.')
+            raise RuntimeError(f'RFT took 0 optimizer steps across {rl.rft_iterations} round(s); no round kept enough '
+                               f'completions to fill a train_batch_size={train_batch_size} mini-batch.')
         state.handler.on_train_end()
         ckpts.final()
     finally:

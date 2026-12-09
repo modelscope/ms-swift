@@ -1,14 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from concurrent.futures import Future
-
 import torch
+from concurrent.futures import Future
 
 
 class _PairedTemplate:
 
     def encode(self, row):
-        return {'chosen_input_ids': row.get('chosen_ids', []),
-                'chosen_labels': list(row.get('chosen_ids', []))}
+        return {'chosen_input_ids': row.get('chosen_ids', []), 'chosen_labels': list(row.get('chosen_ids', []))}
 
 
 def _encoder():
@@ -24,8 +22,7 @@ def test_sequence_logps_materialises_a_future_and_sums_the_response_positions():
 
 
 def test_sequence_logps_plain_tensor_path_is_unchanged():
-    out = _encoder()._sequence_logps(torch.tensor([[9.0, 9.0, 1.0, 2.0]]),
-                                     [{'labels': [-100, -100, 5, 6]}])
+    out = _encoder()._sequence_logps(torch.tensor([[9.0, 9.0, 1.0, 2.0]]), [{'labels': [-100, -100, 5, 6]}])
     torch.testing.assert_close(out, torch.tensor([3.0]))
 
 

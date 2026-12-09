@@ -36,6 +36,7 @@ return serializable grouping rules that twinkle applies worker-side on both back
 capability, not a hook.
 """
 from __future__ import annotations
+
 import json
 import os
 import sys
@@ -126,10 +127,9 @@ class PluginKind:
 
 #: Modules whose import declares swift's built-in plugin kinds; must be imported BEFORE any user
 #: plugin file so its ``@register`` calls find the kinds declared.
-_BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm',
-                         'swift.dev.builder.sandbox',
-                         'swift.dev.callback', 'swift.dev.builder.optimizer_plugins',
-                         'swift.dev.harness', 'swift.dev.episode_end')
+_BUILTIN_KIND_MODULES = ('swift.dev.reward.rules', 'swift.dev.reward.prm', 'swift.dev.builder.sandbox',
+                         'swift.dev.callback', 'swift.dev.builder.optimizer_plugins', 'swift.dev.harness',
+                         'swift.dev.episode_end')
 
 
 def _declare_builtin_kinds() -> None:
@@ -181,8 +181,7 @@ class PluginRegistry:
         with PluginRegistry._LOCK:
             existing = PluginRegistry.KINDS.get(name)
             if existing is None:
-                return PluginRegistry.register_kind(name, base, config_field=config_field,
-                                                    entries=entries)
+                return PluginRegistry.register_kind(name, base, config_field=config_field, entries=entries)
             if existing.base != base:
                 raise ValueError(f'plugin kind `{name}` is already registered with base '
                                  f'{existing.base_names}, not the requested base.')

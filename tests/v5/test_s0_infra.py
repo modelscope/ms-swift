@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
+import pytest
 import subprocess
 import time
 from pathlib import Path
-
-import pytest
 
 from tests.v5._runners import Runners
 from tests.v5._twinkle_runtime import reset_twinkle_runtime
@@ -50,9 +49,15 @@ def _run_reclaim_subprocess(tmp_path: Path, *, fail: bool) -> Path:
     # on PYTHONPATH to import the conftest plugin.
     env = dict(os.environ, PYTHONPATH=str(REPO_ROOT) + os.pathsep + os.environ.get('PYTHONPATH', ''))
     proc = subprocess.run([
-        PYTEST_BIN, str(case_file), '-p', 'tests.v5.conftest', '--basetemp', str(basetemp),
-        '-q', '--no-header', '-p', 'no:cacheprovider'],
-        cwd=REPO_ROOT, capture_output=True, text=True, timeout=600, env=env)
+        PYTEST_BIN,
+        str(case_file), '-p', 'tests.v5.conftest', '--basetemp',
+        str(basetemp), '-q', '--no-header', '-p', 'no:cacheprovider'
+    ],
+                          cwd=REPO_ROOT,
+                          capture_output=True,
+                          text=True,
+                          timeout=600,
+                          env=env)
     expected_code = 1 if fail else 0
     assert proc.returncode == expected_code, f'unexpected exit {proc.returncode}\n{proc.stdout[-800:]}'
     return basetemp / 'test_heavy0'
@@ -126,6 +131,7 @@ def test_loader_builder_keeps_family_hooks(tmp_path):
     """loader_builder('qwen2') walks the registered loader's full chain (config -> processor ->
     model) then shrinks, so the tiny checkpoint is still built by qwen2's own loader."""
     from transformers import AutoConfig, AutoModelForCausalLM
+
     from tests.v5.tiny_loader import loader_builder
     model_dir = TinyModel.build(tmp_path / 'dense', builder=loader_builder('qwen2'))
     config = AutoConfig.from_pretrained(model_dir)
@@ -139,6 +145,7 @@ def test_loader_builder_shrinks_moe_geometry(tmp_path):
     """loader_builder('qwen3_moe') shrinks a real MoE geometry: the config starts from the real
     Qwen3-30B-A3B snapshot, a family the loader genuinely knows."""
     from transformers import AutoConfig, AutoModelForCausalLM
+
     from tests.v5.tiny_loader import loader_builder
     model_dir = TinyModel.build(
         tmp_path / 'moe',
@@ -159,6 +166,7 @@ def test_shrink_truncates_per_layer_lists(tmp_path):
     """Per-layer lists follow the layer count down; unrelated lists stay untouched. transformers>=4.54
     validates ``len(layer_types) == num_hidden_layers`` at SAVE time, so the assertion is the save."""
     from transformers import Qwen3Config
+
     from tests.v5.tiny_loader import shrink
     config = Qwen3Config(num_hidden_layers=24)
     config.layer_types = ['full_attention', 'sliding_attention'] * 12
@@ -181,37 +189,34 @@ def test_launch_timeout_kills_the_process_group():
 def test_rendezvous_port_zero_two_ranks():
     """The c10d ``port=0`` rendezvous stands up two real ranks; NOT ``--master_port=0`` -- that
     exports MASTER_PORT=0 so rank 1 dials port 0 and hangs."""
-    res = Runners.launch([
-        TORCHRUN_BIN, '--nproc_per_node=2', *Runners.RENDEZVOUS, Runners.path('rendezvous_smoke')],
-        timeout=300)
-    assert res.returncode == 0, f'torchrun failed\nstdout tail:\n{res.stdout[-800:]}\nstderr tail:\n{res.stderr[-2000:]}'
+    res = Runners.launch([TORCHRUN_BIN, '--nproc_per_node=2', *Runners.RENDEZVOUS,
+                          Runners.path('rendezvous_smoke')],
+                         timeout=300)
+    assert res.returncode == 0, (f'torchrun failed\nstdout tail:\n{res.stdout[-800:]}\n'
+                                 f'stderr tail:\n{res.stderr[-2000:]}')
     assert 'rank0 rendezvous-ok' in res.stdout
     assert 'rank1 rendezvous-ok' in res.stdout
 
 
 _ROW_SHAPES = {
-    'sft': lambda row: (
-        set(row) == {'messages'}
-        and [turn['role'] for turn in row['messages']] == ['user', 'assistant']),
-    'pretrain': lambda row: (
-        set(row) == {'messages'}
-        and [turn['role'] for turn in row['messages']] == ['assistant']),
-    'preference': lambda row: (
-        set(row) == {'messages', 'rejected_response'}
-        and [turn['role'] for turn in row['messages']] == ['user', 'assistant']
-        and isinstance(row['rejected_response'], str)),
-    'prompt_only': lambda row: (
-        set(row) == {'messages'}
-        and [turn['role'] for turn in row['messages']] == ['user']),
-    'seq_cls': lambda row: (
-        set(row) == {'messages', 'label'}
-        and [turn['role'] for turn in row['messages']] == ['user']
-        and isinstance(row['label'], int)),
-    'embedding': lambda row: (
-        set(row) == {'messages', 'positive_messages', 'negative_messages'}
-        and [turn['role'] for turn in row['messages']] == ['user']
-        and all(isinstance(group, list) and group for group in
-                (row['positive_messages'], row['negative_messages']))),
+    'sft':
+    lambda row: (set(row) == {'messages'} and [turn['role'] for turn in row['messages']] == ['user', 'assistant']),
+    'pretrain':
+    lambda row: (set(row) == {'messages'} and [turn['role'] for turn in row['messages']] == ['assistant']),
+    'preference':
+    lambda row: (set(row) == {'messages', 'rejected_response'} and [turn['role'] for turn in row['messages']] ==
+                 ['user', 'assistant'] and isinstance(row['rejected_response'], str)),
+    'prompt_only':
+    lambda row: (set(row) == {'messages'} and [turn['role'] for turn in row['messages']] == ['user']),
+    'seq_cls':
+    lambda row:
+    (set(row) == {'messages', 'label'} and [turn['role']
+                                            for turn in row['messages']] == ['user'] and isinstance(row['label'], int)),
+    'embedding':
+    lambda row:
+    (set(row) == {'messages', 'positive_messages', 'negative_messages'} and [turn['role']
+                                                                             for turn in row['messages']] == ['user']
+     and all(isinstance(group, list) and group for group in (row['positive_messages'], row['negative_messages']))),
 }
 
 

@@ -2,16 +2,15 @@
 # The server must already be running (see serve.sh); this client only issues remote HTTP calls.
 
 import os
-
 from peft import LoraConfig
 from transformers import AutoTokenizer
+from twinkle_client import init_twinkle_client
+from twinkle_client.model import MultiLoraTransformersModel
+from twinkle_client.sampler import vLLMSampler
 
 from twinkle import get_logger
 from twinkle.dataloader import DataLoader
 from twinkle.dataset import Dataset, DatasetMeta
-from twinkle_client import init_twinkle_client
-from twinkle_client.model import MultiLoraTransformersModel
-from twinkle_client.sampler import vLLMSampler
 
 logger = get_logger()
 
@@ -33,16 +32,24 @@ data_slice = int(os.environ.get('TWINKLE_DATA_SLICE', '200'))
 # Per-adapter personas: each LoRA learns a DIFFERENT identity so sampling A vs B is distinguishable
 # (the un-adapted base answers with its own pretrained identity as a control).
 ADAPTER_PERSONAS = {
-    'assistant': {'model_name': 'twinkle助手', 'model_author': 'ModelScope社区'},
-    'coder': {'model_name': 'twinkle代码助手', 'model_author': 'ModelScope社区'},
+    'assistant': {
+        'model_name': 'twinkle助手',
+        'model_author': 'ModelScope社区'
+    },
+    'coder': {
+        'model_name': 'twinkle代码助手',
+        'model_author': 'ModelScope社区'
+    },
 }
 
 
 def build_dataloader(adapter_name):
     # Self-cognition dataset encoded server-side; one dataloader per adapter so each trains its
     # own persona from row 0.
-    persona = ADAPTER_PERSONAS.get(
-        adapter_name, {'model_name': f'twinkle模型（{adapter_name}）', 'model_author': 'ModelScope社区'})
+    persona = ADAPTER_PERSONAS.get(adapter_name, {
+        'model_name': f'twinkle模型（{adapter_name}）',
+        'model_author': 'ModelScope社区'
+    })
     dataset = Dataset(dataset_meta=DatasetMeta('ms://swift/self-cognition', data_slice=range(data_slice)))
     dataset.set_template(template_cls, model_id=f'ms://{base_model}', max_length=512)
     dataset.map('SelfCognitionProcessor', init_args=persona)
@@ -98,19 +105,26 @@ def sample(adapter_uri=None, tokenizer=None):
 
     # Probe both identity and name questions: at small step counts the persona name may only
     # surface on a name-eliciting prompt; the base model is the third-identity control.
-    trajectories = [
-        {
-            'messages': [
-                {'role': 'system', 'content': 'You are a helpful assistant.'},
-                {'role': 'user', 'content': prompt},
-            ]
-        } for prompt in ('你是谁？', '你叫什么名字？')
-    ]
+    trajectories = [{
+        'messages': [
+            {
+                'role': 'system',
+                'content': 'You are a helpful assistant.'
+            },
+            {
+                'role': 'user',
+                'content': prompt
+            },
+        ]
+    } for prompt in ('你是谁？', '你叫什么名字？')]
     # max_tokens must clear Qwen3.5's thinking preamble: a 64-token window stops mid-thought;
     # 512 tokens reaches the identity statement.
     responses = sampler.sample(
         inputs=trajectories,
-        sampling_params={'max_tokens': 512, 'temperature': 0.0},
+        sampling_params={
+            'max_tokens': 512,
+            'temperature': 0.0
+        },
         adapter_uri=adapter_uri,
     )
 

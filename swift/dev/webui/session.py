@@ -27,8 +27,8 @@ PREFIX = '[workflow] '
 #: nested lists keep the generic opaque-payload cap (16).
 HISTORY_PREVIEW_LIMIT = 512
 
-STATES = ('idle', 'running', 'pausing', 'paused', 'stopping', 'stopped', 'failed',
-          'reset_required', 'releasing', 'released')
+STATES = ('idle', 'running', 'pausing', 'paused', 'stopping', 'stopped', 'failed', 'reset_required', 'releasing',
+          'released')
 
 #: Preview page bounds: one lane page, bounded for the stdout channel.
 PREVIEW_LIMIT_MAX = 1000
@@ -73,9 +73,15 @@ class GraphSession:
         # Events from parallel builds must be written as whole lines; seq stays in write order.
         with self._event_lock:
             self._seq += 1
-            row = {'event': kind, 'epoch': self.epoch, 'revision': self.revision,
-                   'seq': self._seq, 'request_id': self._request_id,
-                   'state': self.state, **payload}
+            row = {
+                'event': kind,
+                'epoch': self.epoch,
+                'revision': self.revision,
+                'seq': self._seq,
+                'request_id': self._request_id,
+                'state': self.state,
+                **payload
+            }
             try:
                 sys.stdout.write(PREFIX + json.dumps(row, ensure_ascii=False, default=str) + '\n')
                 sys.stdout.flush()
@@ -105,9 +111,8 @@ class GraphSession:
             if self._fingerprints.get(node_id) != fingerprint:
                 if self._has_training_state and self._affects_training(node):
                     self.state = 'reset_required'
-                    raise ComponentError(
-                        f'{node_id}: construction changed with training state present -- '
-                        'reset_required; confirm the reset to rebuild')
+                    raise ComponentError(f'{node_id}: construction changed with training state present -- '
+                                         'reset_required; confirm the reset to rebuild')
                 self._invalidate(node_id)
             else:
                 return self._residents[node_id]
@@ -143,10 +148,14 @@ class GraphSession:
             for edge in (source if isinstance(source, list) else [source]):
                 upstream_ids.append(edge.source)
         upstream_ids.extend(source_id for source_id, _port in self._graph.scope_of(node.id).values())
-        return json.dumps({'params': node.params,
-                           'code': node.code,
-                           'upstream': [self._fingerprints.get(src, '') for src in upstream_ids]},
-                          sort_keys=True, default=str)
+        return json.dumps(
+            {
+                'params': node.params,
+                'code': node.code,
+                'upstream': [self._fingerprints.get(src, '') for src in upstream_ids]
+            },
+            sort_keys=True,
+            default=str)
 
     def _affects_training(self, node: NodeSpec) -> bool:
         return node.type in ('model', 'train_step')
@@ -196,8 +205,11 @@ class GraphSession:
         retained residents through the update-time snapshot)."""
         if self._controller is None:
             self._controller = DAGController(
-                self._graph, resolve=self.resolve, event=self.event,
-                record_output=self.record_output, sources=self._sources,
+                self._graph,
+                resolve=self.resolve,
+                event=self.event,
+                record_output=self.record_output,
+                sources=self._sources,
                 outputs=self._retained_outputs)
             self._retained_outputs = None
         return self._controller
@@ -233,8 +245,7 @@ class GraphSession:
         the result rides the ``run_end`` event."""
         with self._run_lock:
             if self._active:
-                return {'ok': False, 'error': 'busy: a run is already active',
-                        'state': self.state}
+                return {'ok': False, 'error': 'busy: a run is already active', 'state': self.state}
             if self.state in ('releasing', 'released'):
                 return {'ok': False, 'error': f'session is {self.state}', 'state': self.state}
             self._active = True
@@ -254,21 +265,18 @@ class GraphSession:
         # this point targets THIS run and must survive the execution thread's start.
         self.controller().reset_control()
         self.state = 'running'
-        self.emit('run_begin', request_id=request_id, target=target or '', mode=mode,
-                  observe=observe)
+        self.emit('run_begin', request_id=request_id, target=target or '', mode=mode, observe=observe)
         self._executor.submit(self._drive, target, mode, steps, observe, request_id)
         return {'ok': True, 'accepted': True, 'state': self.state, 'request_id': request_id}
 
-    def _drive(self, target: Optional[str], mode: str, steps: Optional[Any],
-               observe: bool, request_id: str) -> None:
+    def _drive(self, target: Optional[str], mode: str, steps: Optional[Any], observe: bool, request_id: str) -> None:
         """The execution thread body: drive one controller call to its end."""
         try:
             controller = self.controller()
             if mode == 'full':
                 result = controller.run(target, steps=_optional_int(steps, 'steps'))
             else:
-                result = controller.run_component(target, steps=_optional_int(steps, 'steps'),
-                                                  observe=observe)
+                result = controller.run_component(target, steps=_optional_int(steps, 'steps'), observe=observe)
             self._has_training_state = True
             self.state = 'stopped' if result.get('state') == 'stopped' else 'idle'
             self.emit('run_end', request_id=request_id, state=self.state, result=_bound(result))
@@ -354,21 +362,32 @@ class GraphSession:
         """
         node_id = str(cmd.get('node_id', ''))
         if not node_id:
-            return {'ok': True, 'nodes': {
-                nid: {'type': row['type'], 'lanes': sorted(row['output'])}
-                for nid, row in self._outputs.items()}}
+            return {
+                'ok': True,
+                'nodes': {
+                    nid: {
+                        'type': row['type'],
+                        'lanes': sorted(row['output'])
+                    }
+                    for nid, row in self._outputs.items()
+                }
+            }
         if node_id not in self._outputs:
-            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first',
-                    'reason': 'no_output'}
+            return {'ok': False, 'error': f'{node_id}: no recorded output; run the node first', 'reason': 'no_output'}
         row = self._outputs[node_id]
         lane = str(cmd.get('lane', ''))
         if not lane:
-            return {'ok': True, 'node': node_id, 'type': row['type'],
-                    'lanes': {key: _lane_summary(_lane_payload(value))
-                              for key, value in row['output'].items()}}
+            return {
+                'ok': True,
+                'node': node_id,
+                'type': row['type'],
+                'lanes': {
+                    key: _lane_summary(_lane_payload(value))
+                    for key, value in row['output'].items()
+                }
+            }
         if lane not in row['output']:
-            return {'ok': False,
-                    'error': f'{node_id}.{lane}: 未声明输出通道；可用 {sorted(row["output"])}'}
+            return {'ok': False, 'error': f'{node_id}.{lane}: 未声明输出通道；可用 {sorted(row["output"])}'}
         offset = _bounded_int(cmd.get('offset'), 'offset', 0, minimum=0)
         limit = _bounded_int(cmd.get('limit'), 'limit', 20, minimum=1, maximum=PREVIEW_LIMIT_MAX)
         # The lane's top-level payload only; the page's rows are dereferenced below, so one click
@@ -376,10 +395,17 @@ class GraphSession:
         value = _lane_payload(row['output'][lane])
         if isinstance(value, (list, tuple)):
             rows = [_bound(_deref(item)) for item in value[offset:offset + limit]]
-            return {'ok': True, 'node': node_id, 'type': row['type'], 'lane': lane,
-                    'offset': offset, 'limit': limit, 'total': len(value), 'rows': rows}
-        return {'ok': True, 'node': node_id, 'type': row['type'], 'lane': lane,
-                'value': _bound(value)}
+            return {
+                'ok': True,
+                'node': node_id,
+                'type': row['type'],
+                'lane': lane,
+                'offset': offset,
+                'limit': limit,
+                'total': len(value),
+                'rows': rows
+            }
+        return {'ok': True, 'node': node_id, 'type': row['type'], 'lane': lane, 'value': _bound(value)}
 
     def _update(self, cmd: Dict[str, Any]) -> Dict[str, Any]:
         """A new declaration revision (edit-then-continue): revalidate; only
@@ -398,9 +424,12 @@ class GraphSession:
         except GraphValidationError as exc:
             return {'ok': False, 'error': str(exc)}
         if plan.signature() != self._device_plan.signature():
-            return {'ok': False, 'state': 'rebuild_required',
-                    'error': '资源分配（资源页选择或组件占卡）已变更：DeviceGroup 在 '
-                             'twinkle.initialize 时一次性声明，不可运行期改组 -- 请重建会话'}
+            return {
+                'ok': False,
+                'state': 'rebuild_required',
+                'error': '资源分配（资源页选择或组件占卡）已变更：DeviceGroup 在 '
+                'twinkle.initialize 时一次性声明，不可运行期改组 -- 请重建会话'
+            }
         self._graph = graph
         self._declaration = graph.to_dict()
         self._device_plan = plan
@@ -425,8 +454,7 @@ class GraphSession:
                     pass
         # A revision rebuilds the controller; residents, cursors and retained outputs stay so
         # control-wired producers keep their ports across clicks.
-        self._retained_outputs = (self._controller.snapshot_outputs()
-                                  if self._controller is not None else None)
+        self._retained_outputs = (self._controller.snapshot_outputs() if self._controller is not None else None)
         self._controller = None
         self.emit('update', revision=self.revision)
         return {'ok': True, 'revision': self.revision, 'state': self.state}
@@ -503,8 +531,7 @@ def _bound(value: Any, depth: int = 0) -> Any:
             if str(key) == 'history' and isinstance(item, (list, tuple)):
                 # The curve channel: keep the TAIL so a long run's curve shows the recent window,
                 # not a frozen head.
-                bounded[str(key)] = [_bound(point, depth + 1)
-                                     for point in list(item)[-HISTORY_PREVIEW_LIMIT:]]
+                bounded[str(key)] = [_bound(point, depth + 1) for point in list(item)[-HISTORY_PREVIEW_LIMIT:]]
             else:
                 bounded[str(key)] = _bound(item, depth + 1)
         return bounded
@@ -519,8 +546,7 @@ def _bound(value: Any, depth: int = 0) -> Any:
     return str(value)[:256]
 
 
-def _bounded_int(value: Any, name: str, default: int, *, minimum: int = 0,
-                 maximum: Optional[int] = None) -> int:
+def _bounded_int(value: Any, name: str, default: int, *, minimum: int = 0, maximum: Optional[int] = None) -> int:
     try:
         result = int(value if value is not None else default)
     except (TypeError, ValueError):
@@ -578,13 +604,12 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
         os.environ['TWINKLE_SERVER_URL'] = target.server_url
         if target.server_api_key:
             os.environ['TWINKLE_SERVER_TOKEN'] = target.server_api_key
-        init_twinkle_client(base_url=target.server_url,
-                            api_key=target.server_api_key or None)
+        init_twinkle_client(base_url=target.server_url, api_key=target.server_api_key or None)
         device_groups = [DeviceGroup(name=NUMERIC_GROUP, ranks=1, device_type='CPU')]
-        twinkle.initialize(mode='ray', nproc_per_node=1, groups=device_groups,
-                           name='webui_session')
+        twinkle.initialize(mode='ray', nproc_per_node=1, groups=device_groups, name='webui_session')
         print(f'[workflow-bootstrap] remote target: {target.server_url!r} '
-              f'(served engines; CPU-only local runtime)', file=sys.stderr)
+              f'(served engines; CPU-only local runtime)',
+              file=sys.stderr)
         return
     if graph.resource.mode == 'cluster':
         # RAY_ADDRESS makes twinkle.initialize attach to the cluster; workers inherit this
@@ -594,10 +619,13 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
         # Ray's local slots map onto exactly the selected physical cards.
         os.environ['CUDA_VISIBLE_DEVICES'] = ','.join(str(card) for card in graph.resource.cards)
     device_groups = [
-        DeviceGroup(name=group.name, ranks=list(group.ranks),
-                    device_type=Platform.get_platform().__name__,
-                    gpus_per_worker=group.gpus_per_worker, shared=False)
-        for group in plan.groups]
+        DeviceGroup(
+            name=group.name,
+            ranks=list(group.ranks),
+            device_type=Platform.get_platform().__name__,
+            gpus_per_worker=group.gpus_per_worker,
+            shared=False) for group in plan.groups
+    ]
     device_groups.append(DeviceGroup(name=NUMERIC_GROUP, ranks=1, device_type='CPU'))
     twinkle.initialize(
         mode='ray',
@@ -607,9 +635,10 @@ def _bootstrap(declaration: Dict[str, Any]) -> None:
     )
     # The CPU group's ranks stay the integer process count (twinkle's
     # DeviceGroup contract); the GPU groups carry explicit rank lists.
-    print(f'[workflow-bootstrap] device groups: '
-          f'{[(group.name, group.ranks, group.gpus_per_worker) for group in device_groups]}',
-          file=sys.stderr)
+    print(
+        f'[workflow-bootstrap] device groups: '
+        f'{[(group.name, group.ranks, group.gpus_per_worker) for group in device_groups]}',
+        file=sys.stderr)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -629,8 +658,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         with open(args[0], encoding='utf-8') as f:
             declaration = json.load(f)
     if not declaration:
-        print('usage: python -m swift.dev.webui.session graph.json',
-              file=sys.stderr)
+        print('usage: python -m swift.dev.webui.session graph.json', file=sys.stderr)
         return 2
     try:
         _bootstrap(declaration)
@@ -640,9 +668,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         # EOF: emit one error event on the protocol channel, then exit cleanly non-zero.
         import traceback
         traceback.print_exc()
-        sys.stdout.write(PREFIX + json.dumps(
-            {'event': 'error', 'stage': 'bootstrap', 'error': str(exc)},
-            ensure_ascii=False, default=str) + '\n')
+        sys.stdout.write(
+            PREFIX
+            + json.dumps({
+                'event': 'error',
+                'stage': 'bootstrap',
+                'error': str(exc)
+            }, ensure_ascii=False, default=str) + '\n')
         sys.stdout.flush()
         return 1
     session.emit('session', state='idle', nodes=len(session._graph.nodes))
@@ -658,8 +690,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not isinstance(cmd, dict):
                 # A legal JSON non-object has no .get; reject cleanly instead of an uncaught
                 # AttributeError killing the resident session mid-protocol.
-                reply = {'event': 'reply', 'ok': False,
-                         'error': 'command must be a JSON object'}
+                reply = {'event': 'reply', 'ok': False, 'error': 'command must be a JSON object'}
             else:
                 op = str(cmd.get('op', cmd.get('command', '')))
                 try:
@@ -668,8 +699,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # A validation / control error is a clean reply, not a dead session: the
                     # process must keep driving the next command.
                     result = {'ok': False, 'error': str(exc)}
-                reply = {'event': 'reply', 'op': op,
-                         'request_id': str(cmd.get('request_id', '')), **result}
+                reply = {'event': 'reply', 'op': op, 'request_id': str(cmd.get('request_id', '')), **result}
         try:
             sys.stdout.write(PREFIX + json.dumps(reply, ensure_ascii=False, default=str) + '\n')
             sys.stdout.flush()

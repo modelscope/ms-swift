@@ -1,19 +1,19 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
+import numpy as np
 import os
 import sys
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional, Union
-
-import numpy as np
 from datasets import Dataset as HfDataset
 from datasets import IterableDataset as HfIterableDataset
-from twinkle.dataloader.random_state import derive_seed
+from typing import Any, Dict, List, Optional, Union
 
 from swift.dev.utils import get_logger
+from twinkle.dataloader.random_state import derive_seed
 from .._diagnostics import note_row_error
 
-__all__ = ["MessagesRepairPreprocessor", "Preprocessor"]
+__all__ = ['MessagesRepairPreprocessor', 'Preprocessor']
 
 logger = get_logger()
 
@@ -36,14 +36,14 @@ class Preprocessor:
 
     # Columns whose Arrow type must be pinned rather than inferred: inference sees only the rows in
     # hand, so two shards of one dataset can infer types that only fail to align at concatenation.
-    MESSAGE_COLUMNS = ("messages", "rejected_messages", "positive_messages", "negative_messages")
+    MESSAGE_COLUMNS = ('messages', 'rejected_messages', 'positive_messages', 'negative_messages')
     # Media as {bytes, path} structs, the shape cast_mm_data normalises images to: an all-None-bytes
     # shard infers a different type than one with real bytes.
-    MEDIA_COLUMNS = ("images", "rejected_images")
+    MEDIA_COLUMNS = ('images', 'rejected_images')
     # Videos/audios stay plain path-string lists; pinned for the same reason. No rejected_* variant:
     # the preference schema carries rejected_images only (the four keys cast_mm_data handles).
-    MEDIA_PATH_COLUMNS = ("videos", "audios")
-    FREEFORM_COLUMNS = ("objects", "chat_template_kwargs")
+    MEDIA_PATH_COLUMNS = ('videos', 'audios')
+    FREEFORM_COLUMNS = ('objects', 'chat_template_kwargs')
 
     def __init__(
         self,
@@ -137,9 +137,9 @@ class Preprocessor:
         dataset = self.resolve_features(dataset)
         self._feature_columns = list(dataset.features)
 
-        map_kwargs: Dict[str, Any] = {"batched": True}
+        map_kwargs: Dict[str, Any] = {'batched': True}
         if isinstance(dataset, HfDataset):
-            map_kwargs["batch_size"] = batch_size if batch_size is not None else 1000
+            map_kwargs['batch_size'] = batch_size if batch_size is not None else 1000
             # A live pydevd/debugpy session breaks spawned map workers (debugger socket of THIS
             # process); fall back to the in-process map instead of crashing.
             if num_proc >= 2 and 'pydevd' in sys.modules:
@@ -149,26 +149,26 @@ class Preprocessor:
                 num_proc = 1
             # num_proc <= 1 maps in-process: a spawned worker rebuilds an UNPATCHED ArrowWriter
             # (see _pin_message_columns_for_pool) and fails on mixed-type message content.
-            map_kwargs["num_proc"] = num_proc if num_proc >= 2 else None
+            map_kwargs['num_proc'] = num_proc if num_proc >= 2 else None
             if num_proc >= 2:
                 dataset = self._pin_message_columns_for_pool(dataset)
-            map_kwargs["load_from_cache_file"] = load_from_cache_file
+            map_kwargs['load_from_cache_file'] = load_from_cache_file
             if not dataset.cache_files:
-                map_kwargs["cache_file_name"] = self.map_cache_path(dataset)
+                map_kwargs['cache_file_name'] = self.map_cache_path(dataset)
         else:
-            map_kwargs["batch_size"] = batch_size if batch_size is not None else 16
+            map_kwargs['batch_size'] = batch_size if batch_size is not None else 16
 
         lock_key = f'dataset_preprocess/{getattr(dataset, "_fingerprint", "unknown")}/{type(self).__name__}'
         with self.pin_features(), self.serialised(lock_key, sticky=True):
             mapped = dataset.map(
                 self.batched_preprocess,
-                fn_kwargs={"strict": strict},
+                fn_kwargs={'strict': strict},
                 remove_columns=self._feature_columns,
                 with_indices=True,
                 **map_kwargs,
             )
         if isinstance(mapped, HfDataset) and len(mapped) != len(dataset):
-            logger.info(f"Dataset filtered, origin length: {len(dataset)}, filtered length: {len(mapped)}")
+            logger.info(f'Dataset filtered, origin length: {len(dataset)}, filtered length: {len(mapped)}')
         return mapped
 
     def prepare_dataset(self, dataset):
@@ -198,10 +198,25 @@ class Preprocessor:
             return
 
         pinned = {
-            **{name: ListFeature(Json()) for name in self.MESSAGE_COLUMNS},
-            **{name: ListFeature({"bytes": Value("binary"), "path": Value("string")}) for name in self.MEDIA_COLUMNS},
-            **{name: ListFeature(Value("string")) for name in self.MEDIA_PATH_COLUMNS},
-            **{name: Json() for name in self.FREEFORM_COLUMNS},
+            **{
+                name: ListFeature(Json())
+                for name in self.MESSAGE_COLUMNS
+            },
+            **{
+                name: ListFeature({
+                    'bytes': Value('binary'),
+                    'path': Value('string')
+                })
+                for name in self.MEDIA_COLUMNS
+            },
+            **{
+                name: ListFeature(Value('string'))
+                for name in self.MEDIA_PATH_COLUMNS
+            },
+            **{
+                name: Json()
+                for name in self.FREEFORM_COLUMNS
+            },
         }
         original_init = ArrowWriter.__init__
 
@@ -233,7 +248,7 @@ class Preprocessor:
             return dataset
         import multiprocess
 
-        if multiprocess.get_start_method() == "fork":
+        if multiprocess.get_start_method() == 'fork':
             return dataset
         features = dataset.features.copy()  # Features.copy() keeps the class (a plain dict breaks cast)
         changed = False
@@ -245,9 +260,8 @@ class Preprocessor:
             changed = True
         return dataset.cast(features) if changed else dataset
 
-    def batched_preprocess(
-        self, batch: Dict[str, List[Any]], indices: List[int], *, strict: bool
-    ) -> Dict[str, List[Any]]:
+    def batched_preprocess(self, batch: Dict[str, List[Any]], indices: List[int], *,
+                           strict: bool) -> Dict[str, List[Any]]:
         """The function handed to ``dataset.map``: transform a column-batch, isolating per-row errors."""
         new_rows: List[Dict[str, Any]] = []
         rows = self.batched_to_rows(batch)
@@ -263,7 +277,7 @@ class Preprocessor:
                 new_rows += out
             except Exception as e:  # noqa
                 if strict:
-                    logger.warning("Encountered a malformed row; pass `strict=False` to skip such rows.")
+                    logger.warning('Encountered a malformed row; pass `strict=False` to skip such rows.')
                     raise
                 from swift.dev.template import MaxLengthError
 
@@ -271,11 +285,11 @@ class Preprocessor:
                     # It encoded fine, it just does not fit: dropping it is the intended outcome, so
                     # it spends no traceback budget that real data errors need.
                     continue
-                note_row_error(self, "👆 There are errors in the dataset. This row will be dropped.")
+                note_row_error(self, '👆 There are errors in the dataset. This row will be dropped.')
         return self.rows_to_batched(new_rows)
 
     @staticmethod
-    def serialised(key: str = "dataset_preprocess", sticky: bool = False):
+    def serialised(key: str = 'dataset_preprocess', sticky: bool = False):
         """Let one rank run the pass and write its cache first, then the rest read it.
 
         ``sticky`` is set when the key already identifies the result; see
@@ -294,9 +308,9 @@ class Preprocessor:
         """
         from modelscope.hub.utils.utils import get_cache_dir
 
-        directory = os.path.join(get_cache_dir(), "datasets", "map_cache")
+        directory = os.path.join(get_cache_dir(), 'datasets', 'map_cache')
         os.makedirs(directory, exist_ok=True)
-        return os.path.join(directory, f"{dataset._fingerprint}.arrow")
+        return os.path.join(directory, f'{dataset._fingerprint}.arrow')
 
     @staticmethod
     def resolve_features(dataset):
@@ -320,7 +334,7 @@ class Preprocessor:
         An empty result is zero rows via an empty ``messages`` column.
         """
         if not rows:
-            return {"messages": []}
+            return {'messages': []}
         keys: List[str] = []
         for row in rows:
             for key in row:
@@ -342,19 +356,19 @@ class Preprocessor:
     @staticmethod
     def check_messages(row: Dict[str, Any]) -> None:
         """Validate a standard row's ``messages``: known roles, non-null content, no stray keys."""
-        messages = row.get("messages")
+        messages = row.get('messages')
         if messages is None:
             return
-        assert len(messages) > 0, f"messages: {messages}"
+        assert len(messages) > 0, f'messages: {messages}'
         # reasoning_content is a first-class per-message field folded into the think block at encode
         # time; it must survive the stray-key clean alongside loss/loss_scale.
-        allowed_message_keys = {"role", "content", "loss", "loss_scale", "reasoning_content"}
-        allowed_roles = {"system", "user", "assistant", "tool_call", "tool_response", "tool"}
+        allowed_message_keys = {'role', 'content', 'loss', 'loss_scale', 'reasoning_content'}
+        allowed_roles = {'system', 'user', 'assistant', 'tool_call', 'tool_response', 'tool'}
         for message in messages:
             for key in set(message.keys()) - allowed_message_keys:
                 message.pop(key)
-            assert message["role"] in allowed_roles, f"message: {message}"
-            assert message["content"] is not None, f"message: {message}"
+            assert message['role'] in allowed_roles, f'message: {message}'
+            assert message['content'] is not None, f'message: {message}'
 
     @staticmethod
     def check_objects(row: Dict[str, Any]) -> None:
@@ -363,11 +377,11 @@ class Preprocessor:
         A box of the wrong length walks ``zip(bbox[::2], bbox[1::2])`` into silently wrong
         coordinates, and swapped corners (``x1 > x2``) normalise into a negative-area region.
         """
-        objects = row.get("objects")
+        objects = row.get('objects')
         if not objects:
             return
-        for bbox in objects.get("bbox") or []:
-            assert len(bbox) in {2, 4}, f"bbox must hold a point or a box, got len {len(bbox)}: {bbox}"
+        for bbox in objects.get('bbox') or []:
+            assert len(bbox) in {2, 4}, f'bbox must hold a point or a box, got len {len(bbox)}: {bbox}'
             if len(bbox) == 2:
                 continue
             if bbox[0] > bbox[2]:
@@ -378,16 +392,16 @@ class Preprocessor:
     @staticmethod
     def cast_mm_data(row: Dict[str, Any]) -> None:
         """Normalise multimodal columns to the list-of-dict / list-of-str layout the encoder expects."""
-        for key in ["images", "rejected_images"]:
+        for key in ['images', 'rejected_images']:
             images = row.get(key)
             if images is None:
                 continue
             if isinstance(images, str) or (isinstance(images, list) and images and isinstance(images[0], str)):
                 images = [images] if isinstance(images, str) else images
-                row[key] = [{"bytes": None, "path": image} for image in images]
+                row[key] = [{'bytes': None, 'path': image} for image in images]
             elif isinstance(images, dict):
                 row[key] = [images]
-        for key in ["videos", "audios"]:
+        for key in ['videos', 'audios']:
             mm_data = row.get(key)
             if isinstance(mm_data, str):
                 row[key] = [mm_data]
@@ -408,8 +422,8 @@ class MessagesRepairPreprocessor(Preprocessor):
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.standardise(row)
-        messages = self.converter.parse_literal(self.repair(row.get("messages")))
+        messages = self.converter.parse_literal(self.repair(row.get('messages')))
         if not messages:
             return None
-        row["messages"] = messages
+        row['messages'] = messages
         return super().preprocess(row)

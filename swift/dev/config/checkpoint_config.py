@@ -65,39 +65,48 @@ class CheckpointConfig(Config):
 # Keys shared with the writer (recipe/utils.py::write_ckpt_args_json); applied regardless of the
 # reader's current value. Entry: field name, or (json_key, field_name) for a historical spelling.
 CHECKPOINT_FORCE_LOAD_FIELDS = {
-    'model_config': ('task_type',),
+    'model_config': ('task_type', ),
     'quantize_config': ('bnb_4bit_quant_type', 'bnb_4bit_use_double_quant'),
     # freeze_* also steer a full-parameter run's tower freeze; restoring them keeps a resumed run
     # frozen the way the checkpoint was trained.
     'tuner_config': (('tuner_type', 'tuner'), 'freeze_llm', 'freeze_vit', 'freeze_aligner'),
     'rl_config': (
-        'rl_type', 'teacher_model', 'teacher_adapters', 'teacher_model_type', 'teacher_model_revision',
-        'teacher_backend', 'teacher_deepspeed', 'offload_teacher_model', 'teacher_model_parallel_spec',
-        'teacher_sampler_parallel_spec', 'teacher_tags',
-        'teacher_tag_key', 'gkd_logits_topk', 'lmbda', 'sft_alpha',
-        '_teacher_dynamic_self', '_teacher_use_disable_adapter',
+        'rl_type',
+        'teacher_model',
+        'teacher_adapters',
+        'teacher_model_type',
+        'teacher_model_revision',
+        'teacher_backend',
+        'teacher_deepspeed',
+        'offload_teacher_model',
+        'teacher_model_parallel_spec',
+        'teacher_sampler_parallel_spec',
+        'teacher_tags',
+        'teacher_tag_key',
+        'gkd_logits_topk',
+        'lmbda',
+        'sft_alpha',
+        '_teacher_dynamic_self',
+        '_teacher_use_disable_adapter',
     ),
 }
 # DatasetConfig fields restored only under --load_data_args (the reader writes them onto its
 # DatasetConfig directly).
-CHECKPOINT_DATA_FIELDS = (
-    'dataset', 'val_dataset', 'cached_dataset', 'cached_val_dataset', 'split_dataset_ratio', 'data_seed',
-    'dataset_num_proc', 'load_from_cache_file', 'dataset_shuffle', 'val_dataset_shuffle', 'streaming', 'interleave_prob',
-    'stopping_strategy', 'shuffle_buffer_size', 'download_mode', 'columns', 'strict', 'remove_unused_columns',
-    'disable_auto_column_mapping', 'model_name', 'model_author', 'custom_dataset_info')
+CHECKPOINT_DATA_FIELDS = ('dataset', 'val_dataset', 'cached_dataset', 'cached_val_dataset', 'split_dataset_ratio',
+                          'data_seed', 'dataset_num_proc', 'load_from_cache_file', 'dataset_shuffle',
+                          'val_dataset_shuffle', 'streaming', 'interleave_prob', 'stopping_strategy',
+                          'shuffle_buffer_size', 'download_mode', 'columns', 'strict', 'remove_unused_columns',
+                          'disable_auto_column_mapping', 'model_name', 'model_author', 'custom_dataset_info')
 # Keys applied only when the reader's own value is None/empty, indexed by _config_mapping's
 # '<prefix>_config' names.
 CHECKPOINT_LOAD_FIELDS = {
-    'model_config': (
-        'model', 'model_type', 'model_revision', 'torch_dtype', 'attn_impl', 'experts_impl',
-        'new_special_tokens', 'num_labels', 'problem_type', 'rope_scaling', 'max_model_len'),
+    'model_config': ('model', 'model_type', 'model_revision', 'torch_dtype', 'attn_impl', 'experts_impl',
+                     'new_special_tokens', 'num_labels', 'problem_type', 'rope_scaling', 'max_model_len'),
     'plugin_config': (
         # `external_plugins` is deliberately absent: restoring it would execute attacker-chosen code.
         # See CheckpointConfig.trust_remote_plugins and cli/parser.py::_restore_checkpoint_args.
     ),
-    'quantize_config': (
-        'quant_method', 'quant_bits', 'hqq_axis', 'bnb_4bit_compute_dtype', 'bnb_4bit_quant_storage'),
-    'template_config': (
-        'template', 'system', 'truncation_strategy', 'use_chat_template', 'response_prefix'),
-    'generation_config': ('temperature',),
+    'quantize_config': ('quant_method', 'quant_bits', 'hqq_axis', 'bnb_4bit_compute_dtype', 'bnb_4bit_quant_storage'),
+    'template_config': ('template', 'system', 'truncation_strategy', 'use_chat_template', 'response_prefix'),
+    'generation_config': ('temperature', ),
 }

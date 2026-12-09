@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import numpy as np
 import os
 import platform
 import re
@@ -12,17 +13,16 @@ from datasets import IterableDataset as HfIterableDataset
 from datasets import concatenate_datasets, interleave_datasets
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Type, Union
 
-import numpy as np
-
-from swift.dev.utils.tags import validate_tags
 from swift.dev.utils import get_logger
 from swift.dev.utils.storage import is_remote_url, to_local
+from swift.dev.utils.tags import validate_tags
 from ..storage import STORAGE_MAPPING, detect_storage_format
 
 __all__ = [
     'DATASET_MAPPING', 'DATASET_TYPE', 'DatasetInfo', 'DatasetLoader', 'SubsetMeta', 'get_dataset_loader',
     'load_dataset', 'match_dataset_type', 'register_dataset', 'register_dataset_info'
 ]
+
 
 def served_as_requested(dataset, **kwargs):
     """A store that materialises a table still serves a streaming request as a stream: the flag is this
@@ -349,15 +349,15 @@ class DatasetLoader:
         elif isinstance(preprocessor, str):
             preprocessor = self.import_cls(preprocessor)
         if isinstance(preprocessor, type):
-            preprocessor = preprocessor(columns=columns, seed=self._kwargs.get("seed", 42))
+            preprocessor = preprocessor(columns=columns, seed=self._kwargs.get('seed', 42))
         self._bind_augment_configs(preprocessor)
         return preprocessor
 
     def _bind_augment_configs(self, preprocessor: Any) -> None:
-        augment_configs = self._kwargs.get("augment_configs")
+        augment_configs = self._kwargs.get('augment_configs')
         if not augment_configs:
             return
-        channel = getattr(preprocessor, "augment_channel", None)
+        channel = getattr(preprocessor, 'augment_channel', None)
         config = augment_configs.get(channel) if channel is not None else None
         if config is None:
             # The decision_* knobs were set, but this family's preprocessor declares no augment
@@ -365,9 +365,10 @@ class DatasetLoader:
             logger.warning(
                 'the decision_* augment knobs are set, but dataset %s resolves to a %s preprocessor '
                 'with no decision channel, so the augmentation is skipped. Use a decision dataset.',
-                self._dataset_info.dataset, type(preprocessor).__name__)
+                self._dataset_info.dataset,
+                type(preprocessor).__name__)
             return
-        preprocessor.bind_augment(config, self._kwargs.get("seed", 42))
+        preprocessor.bind_augment(config, self._kwargs.get('seed', 42))
 
     def build_dataset(self, subset: SubsetMeta, split: str, **kwargs) -> DATASET_TYPE:
         """Fetch one (subset, split) as rows, before any preprocessing.
@@ -388,8 +389,7 @@ class DatasetLoader:
                 return self.load_from_hub(info.dataset, subset.subset, split, use_hf=True, **kwargs)
             use_hf = info.source == 'hf'
             dataset_id = self.resolve_id(use_hf=use_hf) or info.dataset
-            return self.load_from_hub(
-                dataset_id, subset.subset, split, use_hf=use_hf, revision=info.revision, **kwargs)
+            return self.load_from_hub(dataset_id, subset.subset, split, use_hf=use_hf, revision=info.revision, **kwargs)
 
     @staticmethod
     def serialised(key: str, sticky: bool = False):
@@ -636,9 +636,8 @@ class DatasetLoader:
             else:
                 # Any other 'x://' prefix is not a hub selector; silently carrying it on would
                 # mis-split on the ':' and ship a garbage id/subset to the hub downloader.
-                raise ValueError(
-                    f"Unknown hub prefix {hub!r} in dataset entry {entry!r}: only 'hf://' and 'ms://' "
-                    'are understood (or a bare dataset id / an existing path).')
+                raise ValueError(f"Unknown hub prefix {hub!r} in dataset entry {entry!r}: only 'hf://' and 'ms://' "
+                                 'are understood (or a bare dataset id / an existing path).')
 
         entry, sample_count = DatasetLoader.split_sample_count(entry)
         if os.path.exists(entry):
@@ -688,12 +687,12 @@ class DatasetLoader:
         An in-memory dataset writes its Arrow file to a temp directory defaulting to ``/tmp`` --
         routinely a small tmpfs in a container, where a real dataset fills it and the run dies.
         """
-        import tempfile
-
         import datasets.arrow_dataset
         import datasets.config
         import datasets.fingerprint
+        import tempfile
         from modelscope.hub.utils.utils import get_cache_dir
+
         def temporary_cache_files_directory(prefix: Optional[str] = None) -> str:
             prefix = prefix or datasets.config.TEMP_CACHE_DIR_PREFIX
             if prefix not in cls._temp_dirs:
@@ -758,9 +757,8 @@ def load_dataset(
         dataset, entry_subsets, sample_count, entry_use_hf = DatasetLoader.parse_dataset_syntax(entry)
         if is_remote_url(dataset):
             if streaming:
-                raise ValueError(
-                    f'streaming=True cannot read {dataset}: an object-store dataset is materialized '
-                    'into the local cache first. Drop streaming, or point --dataset at a local copy.')
+                raise ValueError(f'streaming=True cannot read {dataset}: an object-store dataset is materialized '
+                                 'into the local cache first. Drop streaming, or point --dataset at a local copy.')
             # Materialize the object-store dataset into the persistent local cache once;
             # everything downstream (detect_source, the format readers) sees a local path.
             dataset = to_local(dataset)

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Token-in-token-out client: the lightweight sampler path plus the --enable_data_plane RL-rollout path.
 
 The template is pinned server-side from ``TemplateConfig``; the client must NOT call ``set_template``.
@@ -9,10 +8,10 @@ from __future__ import annotations
 import asyncio
 import os
 import time
-
-from twinkle.data_format import InputFeature
 from twinkle_client import DataPlaneClient, init_twinkle_client
 from twinkle_client.sampler import vLLMSampler
+
+from twinkle.data_format import InputFeature
 
 # Gateway root including route_prefix; twinkle_client appends '/api/v1' unless present, so the server
 # MUST run with --route_prefix /api/v1 for the sampler and data-plane paths to resolve.
@@ -32,7 +31,11 @@ def sample_token_in_token_out(sampler: vLLMSampler, prompt_token_ids: list[int])
     """Lightweight path: token ids in, trainable features out, no data plane."""
     responses = sampler.sample(
         [InputFeature(input_ids=list(prompt_token_ids))],
-        sampling_params={'max_tokens': 64, 'temperature': 1.0, 'logprobs': 1},
+        sampling_params={
+            'max_tokens': 64,
+            'temperature': 1.0,
+            'logprobs': 1
+        },
     )
     for response in responses:
         for sequence in response.sequences:
@@ -44,12 +47,18 @@ def sample_token_in_token_out(sampler: vLLMSampler, prompt_token_ids: list[int])
     return responses
 
 
-async def rollout_to_data_plane(sampler: vLLMSampler, data_plane: DataPlaneClient, prompt_token_ids: list[int],
+async def rollout_to_data_plane(sampler: vLLMSampler,
+                                data_plane: DataPlaneClient,
+                                prompt_token_ids: list[int],
                                 num_generations: int = 4):
     """RL-rollout path: returns a DataRef for ``model.forward_backward_from_data_plane``; caller releases it."""
     ref = await sampler.asample_to_data_plane(
         [InputFeature(input_ids=list(prompt_token_ids))],
-        sampling_params={'max_tokens': 512, 'temperature': 1.0, 'logprobs': 1},
+        sampling_params={
+            'max_tokens': 512,
+            'temperature': 1.0,
+            'logprobs': 1
+        },
         num_samples=num_generations,
         group_ids=['group-0'],
     )
@@ -61,8 +70,7 @@ async def rollout_to_data_plane(sampler: vLLMSampler, data_plane: DataPlaneClien
     # same ref; the trainer reads them via kwarg_fields={'advantages': 'advantage', ...}.
     rewards = [1.0 if (row.get('decoded') or '').strip() else 0.0 for row in rows]
     mean = sum(rewards) / len(rewards) if rewards else 0.0
-    return await data_plane.aappend(
-        ref, [{'reward': float(r), 'advantage': float(r - mean)} for r in rewards])
+    return await data_plane.aappend(ref, [{'reward': float(r), 'advantage': float(r - mean)} for r in rewards])
 
 
 def connect_sampler(model: str, timeout: float = 600.0) -> vLLMSampler:

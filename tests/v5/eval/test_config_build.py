@@ -61,8 +61,13 @@ def test_build_task_config_maps_onto_evalscope_fields():
         work_dir='/tmp/eval_out',
         limit=7,
         eval_batch_size=4,
-        dataset_args={'gsm8k': {'few_shot_num': 2}},
-        generation_config={'max_tokens': 32, 'temperature': 0.0},
+        dataset_args={'gsm8k': {
+            'few_shot_num': 2
+        }},
+        generation_config={
+            'max_tokens': 32,
+            'temperature': 0.0
+        },
     )
     assert task_config['work_dir'] == '/tmp/eval_out'
     assert task_config['limit'] == 7
@@ -117,6 +122,7 @@ def test_evaluator_requires_resolvable_model_id():
 # --------------------------------------------------------------------------- adapter guards
 def _sampler_model_api(*, continuous: bool, explicit_generation_keys):
     from twinkle_agentic.evaluator.evalscope_adapter import SamplerModelAPI
+
     from .conftest import make_scripted_sampler
     return SamplerModelAPI(
         make_scripted_sampler(continuous=continuous),

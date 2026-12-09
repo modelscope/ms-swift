@@ -6,36 +6,36 @@ from .base import ModelArch, ModelLoader, register_model
 
 @register_model
 class MiMoV2Loader(ModelLoader):
-    model_type = "mimo_v2"
-    model_cls = "transformers:AutoModelForCausalLM"
+    model_type = 'mimo_v2'
+    model_cls = 'transformers:AutoModelForCausalLM'
     trust_remote_code = True
-    architectures = ["MiMoV2ForCausalLM"]
-    template = "mimo_v2"
+    architectures = ['MiMoV2ForCausalLM']
+    template = 'mimo_v2'
     is_multimodal = True
     is_moe = True
     mcore_model_type = 'mimo_v2'
-    requires = ["transformers>=4.57", "qwen_vl_utils>0.0.6", "decord", "torchaudio"]
-    tags = ["vision", "video", "audio"]
+    requires = ['transformers>=4.57', 'qwen_vl_utils>0.0.6', 'decord', 'torchaudio']
+    tags = ['vision', 'video', 'audio']
     models = [
-        "XiaomiMiMo/MiMo-V2.5",
+        'XiaomiMiMo/MiMo-V2.5',
     ]
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model", "lm_head"],
-            aligner="visual.merger",
-            vision_tower=["visual", "audio_encoder"],
+            language_model=['model', 'lm_head'],
+            aligner='visual.merger',
+            vision_tower=['visual', 'audio_encoder'],
         )
 
     def process_model(self, model):
-        audio_dir = os.path.join(self.model_info.model_dir, "audio_tokenizer")
-        if (os.path.isfile(os.path.join(audio_dir, "model.safetensors"))
-                and hasattr(model, "load_audio_tokenizer") and getattr(model, "audio_tokenizer", None) is None):
+        audio_dir = os.path.join(self.model_info.model_dir, 'audio_tokenizer')
+        if (os.path.isfile(os.path.join(audio_dir, 'model.safetensors')) and hasattr(model, 'load_audio_tokenizer')
+                and getattr(model, 'audio_tokenizer', None) is None):
             import torch
 
             # Dataset encoders build the language model on meta; only the audio tokenizer needs real weights.
-            with torch.device("cpu"):
+            with torch.device('cpu'):
                 model.load_audio_tokenizer(audio_dir)
             model.audio_tokenizer.eval().requires_grad_(False)
         return model
@@ -53,10 +53,10 @@ class MiMoV2Loader(ModelLoader):
 class MiMoV26Loader(MiMoV2Loader):
     """The MiMo-V2.6 checkpoints, which use the `mimo_v2_6` chat format (no injected system)."""
 
-    model_type = "mimo_v2_6"
+    model_type = 'mimo_v2_6'
     architectures = []
-    template = "mimo_v2_6"
+    template = 'mimo_v2_6'
     models = [
-        "XiaomiMiMo/MiMo-V2.6-Flash-RL",
-        "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+        'XiaomiMiMo/MiMo-V2.6-Flash-RL',
+        'XiaomiMiMo/MiMo-V2.6-Pro-RL',
     ]

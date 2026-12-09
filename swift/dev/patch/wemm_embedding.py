@@ -18,7 +18,7 @@ from types import MethodType
 
 from twinkle.patch import Patch
 
-_ARCHITECTURES = ["Qwen3_5ForConditionalGeneration"]
+_ARCHITECTURES = ['Qwen3_5ForConditionalGeneration']
 
 
 class WeMMEmbeddingPatch(Patch):
@@ -32,14 +32,14 @@ class WeMMEmbeddingPatch(Patch):
     def __call__(self, module, *args, **kwargs):
         module.config.architectures = list(_ARCHITECTURES)
 
-        inner = getattr(module, "model", None) or module
-        visual = getattr(inner, "visual", None)
-        if visual is not None and hasattr(inner, "origin_forward"):
+        inner = getattr(module, 'model', None) or module
+        visual = getattr(inner, 'visual', None)
+        if visual is not None and hasattr(inner, 'origin_forward'):
             deepspeed_forward = inner.forward.__func__
             original_forward = inner.origin_forward.__func__
 
             def wemm_forward(self, *args, **kwargs):
-                if kwargs.get("input_ids") is None and kwargs.get("inputs_embeds") is not None:
+                if kwargs.get('input_ids') is None and kwargs.get('inputs_embeds') is not None:
                     return original_forward(self, *args, **kwargs)
                 return deepspeed_forward(self, *args, **kwargs)
 
@@ -55,16 +55,16 @@ class WeMMEmbeddingPatch(Patch):
             if len(args) > 1:
                 save_dir = args[1]
             else:
-                save_dir = kwargs.get("save_directory") or kwargs.get("output_dir")
+                save_dir = kwargs.get('save_directory') or kwargs.get('output_dir')
                 if save_dir is None and args:
                     save_dir = args[0]
             if save_dir:
-                config_path = os.path.join(str(save_dir), "config.json")
+                config_path = os.path.join(str(save_dir), 'config.json')
                 if os.path.exists(config_path):
-                    with open(config_path, "r", encoding="utf-8") as f:
+                    with open(config_path, 'r', encoding='utf-8') as f:
                         saved_config = json.load(f)
-                    saved_config["architectures"] = list(_ARCHITECTURES)
-                    with open(config_path, "w", encoding="utf-8") as f:
+                    saved_config['architectures'] = list(_ARCHITECTURES)
+                    with open(config_path, 'w', encoding='utf-8') as f:
                         json.dump(saved_config, f, indent=2, ensure_ascii=False)
             return result
 

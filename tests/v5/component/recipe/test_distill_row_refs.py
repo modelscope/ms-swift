@@ -8,8 +8,7 @@ ray = pytest.importorskip('ray')
 
 @pytest.fixture(scope='module')
 def ray_cluster():
-    ray.init(address='local', num_cpus=2, include_dashboard=False, ignore_reinit_error=True,
-             logging_level='ERROR')
+    ray.init(address='local', num_cpus=2, include_dashboard=False, ignore_reinit_error=True, logging_level='ERROR')
     yield
     ray.shutdown()
 

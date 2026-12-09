@@ -8,7 +8,6 @@ rather than fails.
 """
 import json
 import os
-
 import pytest
 
 from tests.v5.tiny import TinyData
@@ -268,6 +267,7 @@ def test_multimodal_store_fields_allow_list_warns_about_vision_columns(tmp_path,
     rows would then reach the model as image placeholders with no ``pixel_values`` (the
     all-or-nothing ``_not_encoded`` guard skips the re-encode), so the allow-list must warn."""
     import logging
+
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
     from swift.dev.dataset.storage import load_dataset_store
     from swift.dev.recipe.export.cached_dataset import export_cached_dataset

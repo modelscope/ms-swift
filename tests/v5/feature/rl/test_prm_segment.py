@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.reward.prm import DelimiterPRMScorer, PRMSegmentWorker, build_prm_segment
 
@@ -38,8 +37,9 @@ def test_custom_delimiter():
     assert pred(None, _traj('reasoning\n')) is False  # bare newline is not the custom marker
 
 
-@pytest.mark.parametrize('args', [None, SimpleNamespace(prm_step_delimiter=None),
-                                  SimpleNamespace(prm_step_delimiter='')])
+@pytest.mark.parametrize('args',
+                         [None, SimpleNamespace(prm_step_delimiter=None),
+                          SimpleNamespace(prm_step_delimiter='')])
 def test_default_delimiter_variants(args):
     pred = DelimiterPRMScorer(args).build()
     assert pred(None, _traj('done\n')) is True
@@ -59,8 +59,8 @@ def test_guard_delimiter_turn_rejected():
 
 
 def test_guard_delimiter_delimiter_ok():
-    worker = build_prm_segment(_reward(prm_scorer='delimiter', prm_step_delimiter='###'),
-                               SimpleNamespace(max_turns=None))
+    worker = build_prm_segment(
+        _reward(prm_scorer='delimiter', prm_step_delimiter='###'), SimpleNamespace(max_turns=None))
     assert isinstance(worker, PRMSegmentWorker)
     assert worker(None, _traj('x###')) is True
 

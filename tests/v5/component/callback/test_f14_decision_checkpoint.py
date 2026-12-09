@@ -5,11 +5,11 @@ counts as saved via any(); an OSError from the sidecar write propagates AND is l
 CPU-only L1.
 """
 import logging
-
 import pytest
 
 
 class _SidecarModel:
+
     def __init__(self, answer):
         self.answer = answer
         self.calls = []
@@ -27,6 +27,7 @@ def log_records():
     records = []
 
     class _Capture(logging.Handler):
+
         def emit(self, record):
             records.append(record)
 
@@ -81,6 +82,7 @@ def test_r13_oserror_propagates_and_is_logged(log_records):
 
 def test_reverse_no_sidecar_face_is_a_noop(log_records):
     """Contrast: a model WITHOUT the sidecar face (remote handle) writes nothing and logs nothing."""
+
     class _Remote:
         pass
 

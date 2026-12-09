@@ -1,12 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
 
 def test_g3_compat_is_idempotent_and_accepts_both_spellings():
     import transformers.utils.generic as generic
+
     from swift.dev.model.loader.base import ModelLoader
 
     ModelLoader.compat_check_model_inputs()
@@ -18,8 +18,8 @@ def test_g3_compat_is_idempotent_and_accepts_both_spellings():
     def original(self, x=None):
         return x
 
-    bare = generic.check_model_inputs(original)          # 5.x spelling
-    factory = generic.check_model_inputs()(original)     # 4.57 spelling
+    bare = generic.check_model_inputs(original)  # 5.x spelling
+    factory = generic.check_model_inputs()(original)  # 4.57 spelling
     for decorated in (bare, factory):
         assert callable(decorated)
         assert decorated.__wrapped__ is original
@@ -27,6 +27,7 @@ def test_g3_compat_is_idempotent_and_accepts_both_spellings():
 
 def test_g3_asr_build_config_runs_compat_first(tmp_path):
     import transformers.utils.generic as generic
+
     from swift.dev.model.loader.qwen import Qwen3ASRLoader
 
     loader = Qwen3ASRLoader(model_info=None)
@@ -39,25 +40,56 @@ def test_g3_asr_build_config_runs_compat_first(tmp_path):
     assert getattr(generic.check_model_inputs, '_swift_compat', False) is True
 
 
-@pytest.mark.parametrize('auto_map,rope_scaling,rope_theta,expected_scaling,expected_theta', [
-    # remote-code injected default -> None: kills InternLM2 _init_rope KeyError('type') /
-    # 'Unknown RoPE scaling type default' (the checkpoint declared none).
-    ({'AutoModel': 'modeling_x.X'}, {'rope_type': 'default', 'rope_theta': 1000000}, None, None, 1000000),
-    # remote-code real scaling -> legacy 'type' alias added so 4.x readers resolve it.
-    ({'AutoModel': 'modeling_x.X'}, {'rope_type': 'dynamic', 'factor': 2.0}, None,
-     {'rope_type': 'dynamic', 'factor': 2.0, 'type': 'dynamic'}, None),
-    # remote-code legacy 'type'-only -> 5.x 'rope_type' alias added.
-    ({'AutoModel': 'modeling_x.X'}, {'type': 'linear', 'factor': 2.0}, None,
-     {'type': 'linear', 'factor': 2.0, 'rope_type': 'linear'}, None),
-    # native (no auto_map) default dict stays a dict: kills the qwen2 rope_parameters['rope_type']
-    # NoneType-subscript regression (transformers-native rope init needs the dict).
-    (None, {'rope_type': 'default', 'rope_theta': 1000000.0}, None,
-     {'rope_type': 'default', 'rope_theta': 1000000.0}, None),
-    # no rope_scaling at all -> untouched.
-    ({'AutoModel': 'modeling_x.X'}, None, 10000, None, 10000),
-])
+@pytest.mark.parametrize(
+    'auto_map,rope_scaling,rope_theta,expected_scaling,expected_theta',
+    [
+        # remote-code injected default -> None: kills InternLM2 _init_rope KeyError('type') /
+        # 'Unknown RoPE scaling type default' (the checkpoint declared none).
+        ({
+            'AutoModel': 'modeling_x.X'
+        }, {
+            'rope_type': 'default',
+            'rope_theta': 1000000
+        }, None, None, 1000000),
+        # remote-code real scaling -> legacy 'type' alias added so 4.x readers resolve it.
+        ({
+            'AutoModel': 'modeling_x.X'
+        }, {
+            'rope_type': 'dynamic',
+            'factor': 2.0
+        }, None, {
+            'rope_type': 'dynamic',
+            'factor': 2.0,
+            'type': 'dynamic'
+        }, None),
+        # remote-code legacy 'type'-only -> 5.x 'rope_type' alias added.
+        ({
+            'AutoModel': 'modeling_x.X'
+        }, {
+            'type': 'linear',
+            'factor': 2.0
+        }, None, {
+            'type': 'linear',
+            'factor': 2.0,
+            'rope_type': 'linear'
+        }, None),
+        # native (no auto_map) default dict stays a dict: kills the qwen2 rope_parameters['rope_type']
+        # NoneType-subscript regression (transformers-native rope init needs the dict).
+        (None, {
+            'rope_type': 'default',
+            'rope_theta': 1000000.0
+        }, None, {
+            'rope_type': 'default',
+            'rope_theta': 1000000.0
+        }, None),
+        # no rope_scaling at all -> untouched.
+        ({
+            'AutoModel': 'modeling_x.X'
+        }, None, 10000, None, 10000),
+    ])
 def test_rope_scaling_compat_remote_code_only(auto_map, rope_scaling, rope_theta, expected_scaling, expected_theta):
     from transformers import PretrainedConfig
+
     from swift.dev.model.loader.base import ModelLoader
 
     config = PretrainedConfig()
@@ -123,4 +155,3 @@ def test_15f3_derive_model_config_repoints_both_fields():
     assert same.model == cfg.model and same is not cfg
     # the resolution precedence the repoint exists for (builder/model.py): portable id first
     assert (getattr(derived, '_model_id_or_path', None) or derived.model) == 'Qwen/Qwen3-Embedding-0.6B'
-

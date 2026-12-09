@@ -9,9 +9,35 @@ _REMOVAL_NOTE = re.compile(r'已移除|[Rr]emoved|[Rr]etired|no longer|there is 
 
 # Flags of OTHER tools, never swift Config fields (docker/ray/pip/uv/twinkle-server/rocm-smi/CANN/venv).
 _EXTERNAL_FLAGS = {
-    'gpus', 'ipc', 'privileged', 'device', 'shm', 'ulimit', 'security', 'cap', 'name', 'network',
-    'net', 'uts', 'env', 'group', 'head', 'num', 'config', 'torch', 'no', 'extra', 'without',
-    'image_type', 'python_version', 'soc_version', 'arch', 'showtopo', 'showmeminfo', 'format', 'help',
+    'gpus',
+    'ipc',
+    'privileged',
+    'device',
+    'shm',
+    'ulimit',
+    'security',
+    'cap',
+    'name',
+    'network',
+    'net',
+    'uts',
+    'env',
+    'group',
+    'head',
+    'num',
+    'config',
+    'torch',
+    'no',
+    'extra',
+    'without',
+    'image_type',
+    'python_version',
+    'soc_version',
+    'arch',
+    'showtopo',
+    'showmeminfo',
+    'format',
+    'help',
 }
 # Excluded by design: migration.mdx lists old names next to replacements; amd-support.mdx's v4 block
 # is only pinned by a real GPU run.
@@ -20,10 +46,10 @@ _EXCLUDED_PAGES = ('migration.mdx', 'platforms/amd-support.mdx')
 
 def _universe():
     from swift.dev import config as C
-    from swift.dev.cli.legacy_coverage import LEGACY_ALIASES
-    from swift.dev.cli.rl import RlCliCompatConfig
     from swift.dev.cli.infer import InferCliConfig
+    from swift.dev.cli.legacy_coverage import LEGACY_ALIASES
     from swift.dev.cli.merge import MergeCliConfig
+    from swift.dev.cli.rl import RlCliCompatConfig
     fields = set()
     for name in dir(C):
         obj = getattr(C, name)

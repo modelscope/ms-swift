@@ -2,14 +2,13 @@
 """A parameter the webui node declares must reach the object it configures, or be refused."""
 import json
 import os
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.webui.component import ComponentError
 from swift.dev.webui.components.data import DataloaderComponent, StreamingDriverComponent
-from swift.dev.webui.components.training import CheckpointStage, WeightSyncStage
 from swift.dev.webui.components.resources import ApiEndpointComponent
+from swift.dev.webui.components.training import CheckpointStage, WeightSyncStage
 
 
 def test_api_endpoint_reads_its_key_from_the_named_env_var(monkeypatch):
@@ -53,17 +52,28 @@ def test_dataloader_forwards_shuffle_and_scopes_drop_last_to_rows(monkeypatch):
     import swift.dev.builder as builder
 
     built = {}
-    monkeypatch.setattr(
-        builder, 'build_prompt_dataloader',
-        lambda rows, **kwargs: built.setdefault('prompts', dict(kwargs, rows=rows)))
+    monkeypatch.setattr(builder, 'build_prompt_dataloader',
+                        lambda rows, **kwargs: built.setdefault('prompts', dict(kwargs, rows=rows)))
     monkeypatch.setattr('twinkle.dataloader.DataLoader', lambda dataset, **kwargs: built.setdefault('rows', kwargs))
     monkeypatch.setattr('twinkle.dataset.Dataset', lambda *args, **kwargs: None)
     monkeypatch.setattr('twinkle.dataset.DatasetMeta', lambda **kwargs: None)
 
     # the prompts face feeds the builder the RAW rows (prompt_row strips the assistant tail and
     # keeps the reward columns at draw time); 'prompts' is only the pre-stripped message view
-    prompts = {'data': {'prompts': [[{'role': 'user', 'content': 'q'}]],
-                        'rows': [{'messages': [{'role': 'user', 'content': 'q'}]}]}}
+    prompts = {
+        'data': {
+            'prompts': [[{
+                'role': 'user',
+                'content': 'q'
+            }]],
+            'rows': [{
+                'messages': [{
+                    'role': 'user',
+                    'content': 'q'
+                }]
+            }]
+        }
+    }
     DataloaderComponent('dl', {'shuffle': False}).start(prompts)
     assert built['prompts']['shuffle'] is False
     assert built['prompts']['rows'] is prompts['data']['rows']
@@ -80,8 +90,12 @@ def test_dataloader_forwards_shuffle_and_scopes_drop_last_to_rows(monkeypatch):
 def test_streaming_driver_refuses_training_side_rl_fields():
     """The streaming driver refuses every RLConfig field it does not read; a training-side field
     (loss, beta) must not be accepted and silently ignored."""
-    driver = StreamingDriverComponent(
-        'sd', {'rl_config': {'num_generations': 4, 'max_completion_length': 3072, 'beta': 0.1}})
+    driver = StreamingDriverComponent('sd',
+                                      {'rl_config': {
+                                          'num_generations': 4,
+                                          'max_completion_length': 3072,
+                                          'beta': 0.1
+                                      }})
     # Many-port inputs arrive as (slot, value) pairs -- the loop's slot_values contract.
     inputs = {'engine': [('s', object())], 'prompts': SimpleNamespace(type='dataloader', obj=object())}
     with pytest.raises(ComponentError, match="'beta'"):

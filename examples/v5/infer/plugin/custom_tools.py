@@ -5,6 +5,7 @@
 and ``tool_info()`` (the OpenAI-shaped function schema).
 """
 from __future__ import annotations
+
 import ast
 import operator
 from typing import Any, Dict, List

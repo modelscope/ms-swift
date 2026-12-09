@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Execs the docs' plugin blocks against the real product registry; entries added by the exec are
 removed afterwards (other chains share this tree)."""
+import pytest
 import re
 from pathlib import Path
-
-import pytest
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -72,8 +71,8 @@ def test_plugin_docstring_names_reward_rule():
 def test_en_docs_reverse_perturbed_membership_flips_the_boundary(registry_snapshot):
     """Reverse: membership ``in`` -> ``not in`` in a scratch copy; the matching answer must score 0.0."""
     source = _first_python_block('docs/v5/source_en/interfaces/plugins.mdx')
-    perturbed = source.replace('answer in self.completion(t)', 'answer not in self.completion(t)').replace(
-        "'math_bonus'", "'math_bonus_f13_rev'")
+    perturbed = source.replace('answer in self.completion(t)',
+                               'answer not in self.completion(t)').replace("'math_bonus'", "'math_bonus_f13_rev'")
     assert perturbed != source
     _exec_block(perturbed)
     rule = registry_snapshot['math_bonus_f13_rev'](args=None)

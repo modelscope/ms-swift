@@ -35,15 +35,24 @@ def test_15f1d_policy_transformers_passes(order):
 
 
 def test_15f1e_micro_batch_config_from():
-    assert micro_batch_config_from(
-        TrainConfig(micro_batch_order='descending', per_device_train_batch_size=3)) == {
-            'micro_batch_size': 3, 'micro_batch_order': 'descending'}
+    assert micro_batch_config_from(TrainConfig(micro_batch_order='descending', per_device_train_batch_size=3)) == {
+        'micro_batch_size': 3,
+        'micro_batch_order': 'descending'
+    }
     dynamic = micro_batch_config_from(
-        TrainConfig(micro_batch_order='descending', per_device_train_batch_size=3, dynamic_batching=True,
-                    max_tokens_per_micro_batch=512, packing_algorithm='kk'))
+        TrainConfig(
+            micro_batch_order='descending',
+            per_device_train_batch_size=3,
+            dynamic_batching=True,
+            max_tokens_per_micro_batch=512,
+            packing_algorithm='kk'))
     assert dynamic == {
-        'micro_batch_size': 3, 'micro_batch_order': 'descending',
-        'dynamic_batching': True, 'max_tokens_per_micro_batch': 512, 'packing_algorithm': 'kk'}
+        'micro_batch_size': 3,
+        'micro_batch_order': 'descending',
+        'dynamic_batching': True,
+        'max_tokens_per_micro_batch': 512,
+        'packing_algorithm': 'kk'
+    }
 
 
 def _tools_config(**over):
@@ -61,8 +70,7 @@ def test_15f7_sandbox_env_name_unread_by_default_kind():
 
 
 def test_15f7_openenv_client_reads_name_only():
-    _check_rollout_tools(
-        _tools_config(sandbox_kind='openenv_client', sandbox_env_name='x'), RLConfig(rl_type='grpo'))
+    _check_rollout_tools(_tools_config(sandbox_kind='openenv_client', sandbox_env_name='x'), RLConfig(rl_type='grpo'))
     # kwargs stay unread even for the client family
     with pytest.raises(ValueError, match='does not read'):
         _check_rollout_tools(

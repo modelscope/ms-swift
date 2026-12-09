@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import torch
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional
-
-import torch
 
 from ..base import Template
 from ..constant import MLLMTemplateType
@@ -13,40 +12,38 @@ from ..utils import Context, Prompt, findall
 
 @dataclass
 class HunYuanVLTemplateMeta(TemplateMeta):
-    prefix: Prompt = field(default_factory=lambda: ["<｜hy_begin▁of▁sentence｜>"])
-    prompt: Prompt = field(default_factory=lambda: ["{{QUERY}}<｜hy_User｜>"])
-    chat_sep: Optional[Prompt] = field(default_factory=lambda: ["<｜hy_Assistant｜><｜hy_begin▁of▁sentence｜>"])
-    suffix: Prompt = field(default_factory=lambda: ["<｜hy_Assistant｜>"])
+    prefix: Prompt = field(default_factory=lambda: ['<｜hy_begin▁of▁sentence｜>'])
+    prompt: Prompt = field(default_factory=lambda: ['{{QUERY}}<｜hy_User｜>'])
+    chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<｜hy_Assistant｜><｜hy_begin▁of▁sentence｜>'])
+    suffix: Prompt = field(default_factory=lambda: ['<｜hy_Assistant｜>'])
     system_prefix: Optional[Prompt] = field(
-        default_factory=lambda: ["<｜hy_begin▁of▁sentence｜>{{SYSTEM}}<｜hy_place▁holder▁no▁3｜>"]
-    )
+        default_factory=lambda: ['<｜hy_begin▁of▁sentence｜>{{SYSTEM}}<｜hy_place▁holder▁no▁3｜>'])
 
 
 class HunYuanVLTemplate(Template):
     image_token_id = 120120
-    placeholder_tokens = ["<｜hy_place▁holder▁no▁102｜>"]
+    placeholder_tokens = ['<｜hy_place▁holder▁no▁102｜>']
 
     # support_padding_free = True  # position_ids with batch_dim of 0 does not support padding_free
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "image"
-        if self.mode == "vllm":
-            return ["<｜hy_place▁holder▁no▁100｜><｜hy_place▁holder▁no▁102｜><｜hy_place▁holder▁no▁101｜>"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'image'
+        if self.mode == 'vllm':
+            return ['<｜hy_place▁holder▁no▁100｜><｜hy_place▁holder▁no▁102｜><｜hy_place▁holder▁no▁101｜>']
         return [[-100]]
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        input_ids = encoded["input_ids"]
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
+        input_ids = encoded['input_ids']
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
         idx_list = findall(input_ids, -100)
         processor = self.processor
         images = inputs.images
         if images:
-            image_inputs = processor.image_processor(images=images, return_tensors="pt")
-            image_grid_thw = image_inputs["image_grid_thw"]
+            image_inputs = processor.image_processor(images=images, return_tensors='pt')
+            image_grid_thw = image_inputs['image_grid_thw']
             merge_size = processor.image_processor.merge_size
 
             def _get_new_tokens(i):
@@ -56,13 +53,12 @@ class HunYuanVLTemplate(Template):
                 img_tokens: List[int] = [self.image_token_id] * (patch_h * (patch_w + 1) + 2)
                 return img_tokens
 
-            encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
-                input_ids, labels, loss_scale, idx_list, _get_new_tokens
-            )
-            encoded["pixel_values"] = image_inputs["pixel_values"]
-            encoded["image_grid_thw"] = image_grid_thw
+            encoded['input_ids'], encoded['labels'], encoded['loss_scale'] = self._extend_tokens(
+                input_ids, labels, loss_scale, idx_list, _get_new_tokens)
+            encoded['pixel_values'] = image_inputs['pixel_values']
+            encoded['image_grid_thw'] = image_grid_thw
 
-            input_ids = encoded["input_ids"]
+            input_ids = encoded['input_ids']
             position_ids = torch.arange(len(input_ids))
             position_ids_w = torch.arange(len(input_ids))
             position_ids_h = torch.arange(len(input_ids))
@@ -77,27 +73,26 @@ class HunYuanVLTemplate(Template):
                 image_token_pos_indices = torch.where(torch.tensor(input_ids) == self.image_token_id)
                 start_pos = image_token_pos_indices[0][image_tokens_cumsum[i]] + 1
                 replace_num = (patch_w + 1) * patch_h
-                position_ids_w[start_pos : start_pos + replace_num] = torch.tensor(
-                    list(range(patch_w + 1)) * patch_h, dtype=torch.int64
-                )
+                position_ids_w[start_pos:start_pos + replace_num] = torch.tensor(
+                    list(range(patch_w + 1)) * patch_h, dtype=torch.int64)
                 patch_h_list = []
                 for h in range(patch_h):
                     patch_h_list += [h] * (patch_w + 1)
-                position_ids_h[start_pos : start_pos + replace_num] = torch.tensor(patch_h_list, dtype=torch.int64)
-                position_ids_t[start_pos : start_pos + replace_num] = 0
+                position_ids_h[start_pos:start_pos + replace_num] = torch.tensor(patch_h_list, dtype=torch.int64)
+                position_ids_t[start_pos:start_pos + replace_num] = 0
             position_ids = torch.stack([position_ids, position_ids_w, position_ids_h, position_ids_t]).unsqueeze(0)
-            encoded["position_ids"] = position_ids
+            encoded['position_ids'] = position_ids
             attention_mask = torch.tensor(input_ids).ne(processor.pad_id)
-            encoded["attention_mask"] = attention_mask
+            encoded['attention_mask'] = attention_mask
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         if not self.is_training:
             return inputs
 
-        input_ids = inputs["input_ids"]
-        pixel_values = inputs.get("pixel_values")
-        image_grid_thw = inputs.get("image_grid_thw")
+        input_ids = inputs['input_ids']
+        pixel_values = inputs.get('pixel_values')
+        image_grid_thw = inputs.get('image_grid_thw')
         base_model = self.get_base_model(model)
         inputs_embeds = base_model.model.embed_tokens(input_ids)
 
@@ -106,14 +101,14 @@ class HunYuanVLTemplate(Template):
             image_embeds = base_model.vit(pixel_values, image_grid_thw)
             image_embeds = image_embeds.to(input_ids.device, non_blocking=True)
             image_mask, _ = base_model.get_placeholder_mask(
-                input_ids, inputs_embeds=inputs_embeds, image_features=image_embeds
-            )
+                input_ids, inputs_embeds=inputs_embeds, image_features=image_embeds)
             inputs_embeds = inputs_embeds.masked_scatter(image_mask, image_embeds)
-        return {"inputs_embeds": inputs_embeds}
+        return {'inputs_embeds': inputs_embeds}
 
-    def _pad_3d_position_ids(
-        self, position_ids: List[torch.Tensor], padding_value: float = 0.0, batch_dim: int = 1
-    ) -> torch.Tensor:
+    def _pad_3d_position_ids(self,
+                             position_ids: List[torch.Tensor],
+                             padding_value: float = 0.0,
+                             batch_dim: int = 1) -> torch.Tensor:
         batch_dim = 0
         return super()._pad_3d_position_ids(position_ids, padding_value, batch_dim)
 
@@ -122,6 +117,7 @@ register_template(HunYuanVLTemplateMeta(MLLMTemplateType.hunyuan_ocr, template_c
 
 
 class HY4FlashTemplate(Template):
+
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think:opensource>'):
         super()._add_non_thinking_prefix(inputs, thinking_prefix=thinking_prefix)
 
@@ -169,9 +165,9 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
             ids, labels, scales, mm_mask = self._extend_tokens(ids, labels, scales, indices, expand, mm_mask=mm_mask)
             encoded.update(values)
         encoded.update(input_ids=ids, labels=labels, loss_scale=scales)
-        encoded['mm_token_type_ids'] = torch.tensor([
-            (1 if token == self.image_token_id else 2) if masked else 0 for token, masked in zip(ids, mm_mask)
-        ], dtype=torch.long)
+        encoded['mm_token_type_ids'] = torch.tensor([(1 if token == self.image_token_id else 2) if masked else 0
+                                                     for token, masked in zip(ids, mm_mask)],
+                                                    dtype=torch.long)
         return encoded
 
     def _get_position_ids(self, inputs):
@@ -180,21 +176,28 @@ class HY4FlashVLTemplate(HY4FlashTemplate):
         model = self.get_base_model(self._get_model())
         owner = model if hasattr(model, 'get_rope_index') else model.model
         positions, _ = owner.get_rope_index(
-            inputs['input_ids'], mm_token_type_ids=inputs['mm_token_type_ids'],
-            image_grid_thw=inputs.get('image_grid_thw'), video_grid_thw=inputs.get('video_grid_thw'),
+            inputs['input_ids'],
+            mm_token_type_ids=inputs['mm_token_type_ids'],
+            image_grid_thw=inputs.get('image_grid_thw'),
+            video_grid_thw=inputs.get('video_grid_thw'),
             attention_mask=inputs.get('attention_mask'),
         )
         return {'position_ids': self._concat_text_position_ids(positions)}
 
 
 for name, template_cls in (('hy_v4_flash', HY4FlashTemplate), ('hy_v4_flash_vl', HY4FlashVLTemplate)):
-    register_template(TemplateMeta(
-        name, prefix=[],
-        system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
-        prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
-        response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
-        chat_sep=['<｜hy_end:opensource｜>'], suffix=['<｜hy_end:opensource｜>'],
-        default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
-        thinking_prefix='<think:opensource>', non_thinking_prefix='<think:opensource></think:opensource>',
-        train_final_think_block='<think:opensource></think:opensource>', template_cls=template_cls,
-    ))
+    register_template(
+        TemplateMeta(
+            name,
+            prefix=[],
+            system_prefix=['<｜hy_start:opensource｜>system<｜hy_middle:opensource｜>{{SYSTEM}}<｜hy_end:opensource｜>'],
+            prompt=['<｜hy_start:opensource｜>user<｜hy_middle:opensource｜>{{QUERY}}<｜hy_end:opensource｜>'],
+            response_opener=['<｜hy_start:opensource｜>assistant<｜hy_middle:opensource｜>'],
+            chat_sep=['<｜hy_end:opensource｜>'],
+            suffix=['<｜hy_end:opensource｜>'],
+            default_system='<｜reasoning_mode:opensource｜>reasoning_effort:no_think',
+            thinking_prefix='<think:opensource>',
+            non_thinking_prefix='<think:opensource></think:opensource>',
+            train_final_think_block='<think:opensource></think:opensource>',
+            template_cls=template_cls,
+        ))

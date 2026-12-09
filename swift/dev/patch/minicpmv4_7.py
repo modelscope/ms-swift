@@ -6,6 +6,7 @@ registered a forward hook that concatenates them back; the hook is installed onl
 active, so a plain load stays untouched.
 """
 import torch
+
 from twinkle.patch import Patch
 
 
@@ -21,8 +22,7 @@ class MiniCPMV47MergerLeafPatch(Patch):
         if not is_deepspeed_zero3_enabled():
             return module
         merger = module.model.merger
-        self._handle = merger.register_forward_hook(
-            lambda mod, inputs, output: (torch.cat(output, dim=0), ))
+        self._handle = merger.register_forward_hook(lambda mod, inputs, output: (torch.cat(output, dim=0), ))
         return module
 
     def unpatch(self, module, *args, **kwargs):

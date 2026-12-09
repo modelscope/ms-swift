@@ -4,11 +4,9 @@ encode-mode/loader-layout resolution, prompt-side dataset builders, trajectory s
 frozen-auxiliary config shrinking, reference/reward model dispatch, engine-arg shaping,
 sampling-param mapping and RL sampler placement.
 """
+import pytest
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
-
-import pytest
-
 
 # ---------------------------------------------------------------- param groups
 
@@ -115,8 +113,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     sp_mesh = SimpleNamespace(data_world_size=2)
     assert dataset_module._twinkle_loader_layout(
         DistributedConfig(mode='local'), 4, device_mesh=sp_mesh) == (8, sp_mesh)
-    assert dataset_module._twinkle_loader_layout(
-        DistributedConfig(mode='ray'), 4, device_mesh=sp_mesh) == (8, None)
+    assert dataset_module._twinkle_loader_layout(DistributedConfig(mode='ray'), 4, device_mesh=sp_mesh) == (8, None)
 
 
 # ---------------------------------------------------------------- prompt-side dataset
@@ -148,9 +145,8 @@ def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
 
 
 def test_build_prompt_dataloader_guards_and_iterates():
-    from twinkle.data_format import user_data_get
-
     from swift.dev.builder.dataset import build_prompt_dataloader
+    from twinkle.data_format import user_data_get
 
     with pytest.raises(ValueError, match='at least one prompt'):
         build_prompt_dataloader([], seed=0)
@@ -159,13 +155,24 @@ def test_build_prompt_dataloader_guards_and_iterates():
         build_prompt_dataloader(rows, seed=0, batch_size=0)
 
     # raw rows in, shaped when drawn: the prompt columns stay top-level, every other column is packed
-    loader = build_prompt_dataloader(
-        [
-            {'messages': [{'role': 'user', 'content': 'a'}], 'solution': '4'},
-            {'messages': [{'role': 'user', 'content': 'b'}], 'solution': '5'},
-        ],
-        seed=42,
-        batch_size=2)
+    loader = build_prompt_dataloader([
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'a'
+            }],
+            'solution': '4'
+        },
+        {
+            'messages': [{
+                'role': 'user',
+                'content': 'b'
+            }],
+            'solution': '5'
+        },
+    ],
+                                     seed=42,
+                                     batch_size=2)
     batch = next(iter(loader))
     # rows carry messages, their labels packed into user_data, and a partial batch is never dropped
     assert len(batch) == 2
@@ -253,15 +260,27 @@ def test_build_ref_model_three_branches(monkeypatch):
     # disable_adapter without the policy model is a hard error (the shared-weights view IS the ref)
     with pytest.raises(ValueError, match='needs the policy model'):
         model_module.build_ref_model(
-            name='ref', model_id=None, model_config=ModelConfig(model='m'), template=None,
-            distributed_config=DistributedConfig(), disable_adapter=True)
+            name='ref',
+            model_id=None,
+            model_config=ModelConfig(model='m'),
+            template=None,
+            distributed_config=DistributedConfig(),
+            disable_adapter=True)
     policy = object()
     assert model_module.build_ref_model(
-        name='ref', model_id=None, model_config=ModelConfig(model='m'), template=None,
-        distributed_config=DistributedConfig(), policy_model=policy, disable_adapter=True) is policy
+        name='ref',
+        model_id=None,
+        model_config=ModelConfig(model='m'),
+        template=None,
+        distributed_config=DistributedConfig(),
+        policy_model=policy,
+        disable_adapter=True) is policy
     # an empty model_id means the channel is off
     assert model_module.build_ref_model(
-        name='ref', model_id=None, model_config=ModelConfig(model='m'), template=None,
+        name='ref',
+        model_id=None,
+        model_config=ModelConfig(model='m'),
+        template=None,
         distributed_config=DistributedConfig()) is None
 
     # the real build path: frozen dist config, its own remote group named after the channel,
@@ -291,8 +310,13 @@ def test_build_ref_model_three_branches(monkeypatch):
 
     monkeypatch.setattr(model_module, 'build_model', fake_build_model)
     frozen = model_module.build_ref_model(
-        name='teacher', model_id='teacher-id', model_config=ModelConfig(model='policy-id'), template='T',
-        distributed_config=DistributedConfig(backend='megatron'), adapters=['/tmp/a'], model_type='qwen2',
+        name='teacher',
+        model_id='teacher-id',
+        model_config=ModelConfig(model='policy-id'),
+        template='T',
+        distributed_config=DistributedConfig(backend='megatron'),
+        adapters=['/tmp/a'],
+        model_type='qwen2',
         template_config=TemplateConfig())
     assert isinstance(frozen, _Frozen)
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
@@ -308,23 +332,29 @@ def test_build_ref_model_three_branches(monkeypatch):
     # must supply it to reach the 'exactly one frozen adapter' guard under test.
     with pytest.raises(ValueError, match='exactly one frozen adapter'):
         model_module.build_ref_model(
-            name='teacher', model_id='t', model_config=ModelConfig(model='m'), template=None,
-            distributed_config=DistributedConfig(), adapters=['a', 'b'], template_config=TemplateConfig())
+            name='teacher',
+            model_id='t',
+            model_config=ModelConfig(model='m'),
+            template=None,
+            distributed_config=DistributedConfig(),
+            adapters=['a', 'b'],
+            template_config=TemplateConfig())
 
 
 # ---------------------------------------------------------------- reward model dispatch
 
 
 def test_build_reward_model_dispatches_by_kind(monkeypatch):
-    from twinkle.reward import FunctionWorker, GenerativeWorker
-
     from swift.dev.builder import reward as reward_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.reward.scorer import ApiJudgeReward, RewardModel, RewardSpec
+    from twinkle.reward import FunctionWorker, GenerativeWorker
 
     common = dict(
-        model_config=ModelConfig(model='policy'), template_config=TemplateConfig(),
-        distributed_config=DistributedConfig(), rollout_config=SimpleNamespace())
+        model_config=ModelConfig(model='policy'),
+        template_config=TemplateConfig(),
+        distributed_config=DistributedConfig(),
+        rollout_config=SimpleNamespace())
 
     # api judge: no engine at all, a FunctionWorker around the endpoint client (the OpenAI client
     # it builds insists on a key, so give the env a fake one)
@@ -400,8 +430,14 @@ def test_to_sampling_params_maps_and_rejects():
     from swift.dev.config import GenerationConfig
 
     gen = GenerationConfig(
-        max_new_tokens=64, temperature=0.7, top_k=20, top_p=0.9, repetition_penalty=1.1,
-        stop_words=['<|end|>'], logprobs=True, top_logprobs=5)
+        max_new_tokens=64,
+        temperature=0.7,
+        top_k=20,
+        top_p=0.9,
+        repetition_penalty=1.1,
+        stop_words=['<|end|>'],
+        logprobs=True,
+        top_logprobs=5)
     params = to_sampling_params(gen)
     assert params.max_tokens == 64 and params.temperature == 0.7
     assert params.top_k == 20 and params.top_p == 0.9 and params.repetition_penalty == 1.1
@@ -427,11 +463,23 @@ def test_rollout_sampling_params_shares_the_infer_mapping():
     from swift.dev.config import GenerationConfig
 
     gen = GenerationConfig(
-        max_new_tokens=64, temperature=0.7, top_k=0, top_p=0.9, repetition_penalty=1.1,
-        stop_words=['<|end|>'], logprobs=True, top_logprobs=5)
+        max_new_tokens=64,
+        temperature=0.7,
+        top_k=0,
+        top_p=0.9,
+        repetition_penalty=1.1,
+        stop_words=['<|end|>'],
+        logprobs=True,
+        top_logprobs=5)
     expected = {
-        'max_tokens': 64, 'temperature': 0.7, 'top_k': -1, 'top_p': 0.9, 'repetition_penalty': 1.1,
-        'stop': ['<|end|>'], 'logprobs': 5}
+        'max_tokens': 64,
+        'temperature': 0.7,
+        'top_k': -1,
+        'top_p': 0.9,
+        'repetition_penalty': 1.1,
+        'stop': ['<|end|>'],
+        'logprobs': 5
+    }
     assert rollout_sampling_params(64, gen) == expected == sampling_params_dict(gen, max_tokens=64)
     # no budget: no OVERRIDE is applied -- max_new_tokens still maps to max_tokens=64 through
     # the shared mapping (the unset key is the override, not the mapped generation knob).
@@ -494,7 +542,8 @@ def test_sampled_texts_groups_per_input():
     from swift.dev.builder.sampler import sampled_texts
 
     responses = [
-        SimpleNamespace(sequences=[SimpleNamespace(decoded='a1'), SimpleNamespace(decoded='a2')]),
+        SimpleNamespace(sequences=[SimpleNamespace(
+            decoded='a1'), SimpleNamespace(decoded='a2')]),
         SimpleNamespace(sequences=[SimpleNamespace(decoded='b1')]),
     ]
     assert sampled_texts(responses) == [['a1', 'a2'], ['b1']]
@@ -523,40 +572,34 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     # colocate: sleep knob pinned; the sampler keeps its own group and replica mesh (device overlap
     # with the MODEL is decided by the group plan, not by dropping remote_group here).
     rollout = RolloutConfig(rollout_sampler='vllm', vllm_data_parallel_size=2)
-    recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=rollout, template=template, colocate=True)
+    recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=rollout, template=template, colocate=True)
     kw = calls[-1]
     assert kw['engine_args']['enable_sleep_mode'] is True
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
     # disaggregated: its own DP-sized mesh in the sampler group
-    recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=rollout, template=template)
+    recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=rollout, template=template)
     kw = calls[-1]
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
     # sglang reads its own replica knob and pins the memory saver instead of sleep mode
     sg = RolloutConfig(rollout_sampler='sglang', sglang_dp_size=3)
-    recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=sg, template=template, colocate=True)
+    recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=sg, template=template, colocate=True)
     kw = calls[-1]
     assert kw['engine_args']['enable_memory_saver'] is True and 'enable_sleep_mode' not in kw['engine_args']
 
     # the replay knob rides the value passed in -- it must NOT be read from
     # rollout_config.enable_sampling_replay, a field RolloutConfig does not have
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template,
-        enable_sampling_replay=True)
+        model_config=model_config, rollout_config=RolloutConfig(), template=template, enable_sampling_replay=True)
     assert calls[-1]['engine_args']['enable_sampling_replay'] is True
-    recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template)
+    recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=RolloutConfig(), template=template)
     assert 'enable_sampling_replay' not in calls[-1]['engine_args']
 
     # a resource plan sizes the replica pool and stamps the elastic instance id
     plan = SimpleNamespace(sampler=SimpleNamespace(replica_count=4))
     recipe_utils.build_rl_sampler(
-        model_config=model_config, rollout_config=RolloutConfig(), template=template,
-        resource_plan=plan)
+        model_config=model_config, rollout_config=RolloutConfig(), template=template, resource_plan=plan)
     kw = calls[-1]
     assert kw['instance_id'] == 'adaptive-sampler' and kw['device_mesh'].data_world_size == 4
 
@@ -583,8 +626,8 @@ def test_build_model_torch_dtype_overrides_on_a_copy(monkeypatch, tmp_path):
     assert mc.torch_dtype == 'bfloat16'
 
 
-@pytest.mark.parametrize("mode", ["local", "ray"])
-@pytest.mark.parametrize("world,sp", [(2, 2), (4, 2), (4, 4)])
+@pytest.mark.parametrize('mode', ['local', 'ray'])
+@pytest.mark.parametrize('world,sp', [(2, 2), (4, 2), (4, 4)])
 def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
@@ -598,7 +641,7 @@ def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
     assert mesh.mesh.size == world
 
 
-@pytest.mark.parametrize("spec", ["dp1fsdp4ul1", "dp1fsdp4ul4"])
+@pytest.mark.parametrize('spec', ['dp1fsdp4ul1', 'dp1fsdp4ul4'])
 def test_parallel_spec_rejects_mismatched_sp(spec):
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
@@ -618,7 +661,7 @@ def test_parallel_spec_accepts_matching_sp():
     assert mesh.data_world_size == 2
 
 
-@pytest.mark.parametrize("mode", ["ray", "local"])
+@pytest.mark.parametrize('mode', ['ray', 'local'])
 def test_hf_sp_loader_mesh_ownership(mode):
     from swift.dev.builder.dataset import _twinkle_loader_layout
     from swift.dev.config import DistributedConfig

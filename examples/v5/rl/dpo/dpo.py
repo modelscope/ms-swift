@@ -3,28 +3,13 @@
 import math
 
 from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RewardConfig,
-    RLConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                              QuantizeConfig, RewardConfig, RLConfig, TemplateConfig, TrainConfig, TunerConfig)
+from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.rlhf.assembly import build_preference_objects
 from swift.dev.recipe.rlhf.encoder import PreferenceBatchEncoder
-from swift.dev.recipe.batching import grouped_training_batches
-from swift.dev.recipe.utils import (
-    Checkpointer,
-    StepState,
-    write_ckpt_args_json,
-)
+from swift.dev.recipe.utils import Checkpointer, StepState, write_ckpt_args_json
 
 
 def build_configs() -> dict:
@@ -32,22 +17,35 @@ def build_configs() -> dict:
     return {
         # attn_impl pinned to flash_attention_2: the default SDPA path lands on a cuDNN attention
         # kernel whose bf16 backward returns NaN on longer rows (measured on this box).
-        'model_config': ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16',
-                                    attn_impl='flash_attention_2'),
-        'template_config': TemplateConfig(max_length=2048),
+        'model_config':
+        ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+        'template_config':
+        TemplateConfig(max_length=2048),
         # A preference dataset: each row carries a prompt plus chosen/rejected responses.
-        'dataset_config': DatasetConfig(dataset=['hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000']),
-        'train_config': TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
-            learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
-        'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
-        'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
-        'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        'dataset_config':
+        DatasetConfig(dataset=['hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000']),
+        'train_config':
+        TrainConfig(
+            num_train_epochs=1,
+            per_device_train_batch_size=1,
+            gradient_accumulation_steps=8,
+            learning_rate=1e-4,
+            warmup_ratio=0.05,
+            gradient_checkpointing=True),
+        'distributed_config':
+        DistributedConfig(mode='ray', parallel_spec='dp2'),
+        'checkpoint_config':
+        CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
+        'logging_config':
+        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        'tuner_config':
+        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         # rl_type selects the preference objective; beta is the implicit KL strength -- larger
         # beta keeps the policy closer to the reference.
-        'rl_config': RLConfig(rl_type='dpo', beta=0.1),
-        'quantize_config': QuantizeConfig(),
+        'rl_config':
+        RLConfig(rl_type='dpo', beta=0.1),
+        'quantize_config':
+        QuantizeConfig(),
     }
 
 
@@ -64,30 +62,55 @@ def main() -> None:
     # (with LoRA: the policy itself with the adapter disabled).
     cluster, reference = build_preference_objects(
         RecipeConfigs(
-            model=model_config, template=template_config, dataset=dataset_config, train=train_config,
-            distributed=distributed_config, checkpoint=checkpoint_config, rl=rl_config,
-            reward=RewardConfig(), tuner=tuner_config, logging=logging_config, quantize=quantize_config,
-            megatron=None, moe=None,
+            model=model_config,
+            template=template_config,
+            dataset=dataset_config,
+            train=train_config,
+            distributed=distributed_config,
+            checkpoint=checkpoint_config,
+            rl=rl_config,
+            reward=RewardConfig(),
+            tuner=tuner_config,
+            logging=logging_config,
+            quantize=quantize_config,
+            megatron=None,
+            moe=None,
         ),
-        recipe='run_dpo', output_dir=output_dir)
+        recipe='run_dpo',
+        output_dir=output_dir)
     model, dataloader = cluster.model, cluster.dataloader
     ga = train_config.gradient_accumulation_steps
 
     # PREFERENCE ENCODER: interleaves chosen/rejected into 2B sequences and adds ref_logps from a
     # reference forward when the objective needs them (DPO does; cpo/orpo/simpo do not).
     encoder = PreferenceBatchEncoder(
-        model, cluster.template, rl_type=rl_config.rl_type, reference=reference,
+        model,
+        cluster.template,
+        rl_type=rl_config.rl_type,
+        reference=reference,
         calculate_kl=bool(rl_config.calculate_KL is not False),
         data_parallel_size=(model.device_mesh.data_world_size if distributed_config.mode == 'ray' else 1))
 
     # STEP CADENCE + CHECKPOINT components: identical to the SFT example (see train/lora/train.py
     # for the per-line commentary); the preference loop differs only in the encoder seam above.
     state = StepState(
-        model, train_config, gradient_accumulation_steps=ga, max_steps=cluster.total_opt_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=logging_config,
-        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    ckpts = Checkpointer(model, state, checkpoint_config, dataset_config, distributed_config, tuner_config,
-                         output_dir=output_dir, dataloader=dataloader)
+        model,
+        train_config,
+        gradient_accumulation_steps=ga,
+        max_steps=cluster.total_opt_steps,
+        max_grad_norm=resolve_max_grad_norm(train_config),
+        logging_config=logging_config,
+        output_dir=output_dir,
+        save_steps=checkpoint_config.save_steps)
+    ckpts = Checkpointer(
+        model,
+        state,
+        checkpoint_config,
+        dataset_config,
+        distributed_config,
+        tuner_config,
+        output_dir=output_dir,
+        dataloader=dataloader)
     ckpts.snapshot_initial_adapter()
     state.publish_state()
     state.handler.on_train_begin()
@@ -115,8 +138,15 @@ def main() -> None:
 
     state.handler.on_train_end()
     ckpt_dir = ckpts.final()
-    write_ckpt_args_json(ckpt_dir, cluster.processor, model_config, template_config, tuner_config,
-                         quantize_config, dataset_config=dataset_config, task_type=cluster.task_type)
+    write_ckpt_args_json(
+        ckpt_dir,
+        cluster.processor,
+        model_config,
+        template_config,
+        tuner_config,
+        quantize_config,
+        dataset_config=dataset_config,
+        task_type=cluster.task_type)
     state.finish_metrics(status='loop_completed')
     state.tracker.close()
     print(f'DPO finished: {state.global_step} optimizer steps; checkpoint at {ckpt_dir}')

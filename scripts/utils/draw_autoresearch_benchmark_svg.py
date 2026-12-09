@@ -17,48 +17,82 @@ FONT = "system-ui,-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-
 W, H = 1200, 560
 
 _T = {
-    'en': dict(
+    'en':
+    dict(
         title='JEV-9B automated tuning',
         sub='8 GPUs · Initial research results; follow-up training recorded separately',
-        p_eff='Research cost', p_acc='Common evaluation: accuracy (%)', p_sub='Selected subtask gaps (percentage points)',
-        wall='Research time (hours)', samples='Training examples (×10k)',
-        tb='TrainBench + ms-swift', cx='codex + custom training code',
-        faster='About 55% less time', fewer='About 1/8.7 as many samples',
-        m_weighted='choice+score', m_exact='choice', m_score='score', m_noul='noul',
-        tb_wins='+ TrainBench higher', cx_wins='− codex higher',
+        p_eff='Research cost',
+        p_acc='Common evaluation: accuracy (%)',
+        p_sub='Selected subtask gaps (percentage points)',
+        wall='Research time (hours)',
+        samples='Training examples (×10k)',
+        tb='TrainBench + ms-swift',
+        cx='codex + custom training code',
+        faster='About 55% less time',
+        fewer='About 1/8.7 as many samples',
+        m_weighted='choice+score',
+        m_exact='choice',
+        m_score='score',
+        m_noul='noul',
+        tb_wins='+ TrainBench higher',
+        cx_wins='− codex higher',
         subtasks=[
-            ('goal-directed planning', 5.4), ('graph navigation', 3.6), ('evidence sufficiency', 1.7), ('record eligibility', 1.5),
-            ('table lookup', -3.7), ('state reconstruction', -5.2), ('instruction execution', -5.5),
-            ('policy applicability', -6.9), ('state perturbation', -7.1),
+            ('goal-directed planning', 5.4),
+            ('graph navigation', 3.6),
+            ('evidence sufficiency', 1.7),
+            ('record eligibility', 1.5),
+            ('table lookup', -3.7),
+            ('state reconstruction', -5.2),
+            ('instruction execution', -5.5),
+            ('policy applicability', -6.9),
+            ('state perturbation', -7.1),
         ],
-        note='Of 17 subtasks, TrainBench scores higher on 4, codex on 9, and 4 tie; 9 are shown. Overall accuracy: McNemar p=0.18.',
+        note=('Of 17 subtasks, TrainBench scores higher on 4, codex on 9, and 4 tie; 9 are shown. Overall accuracy: '
+              'McNemar p=0.18.'),
         per_round='Total training steps',
         cx_round='codex: 7,222',
         tb_round='TrainBench: about 1,656',
-        legend_x=700, sub_label_size=11,
+        legend_x=700,
+        sub_label_size=11,
     ),
-
-    'zh': dict(
+    'zh':
+    dict(
         title='JEV-9B 自动调优',
         sub='8 卡 GPU · 首次研究结果；后续续训另计',
-        p_eff='研究开销', p_acc='统一评测准确率（%）', p_sub='代表子任务差异（百分点）',
-        wall='研究用时（小时）', samples='累计训练样本（万次）',
-        tb='TrainBench + ms-swift', cx='codex + 自研训练代码',
-        faster='用时减少约 55%', fewer='累计样本约为 1/8.7',
-        m_weighted='choice+score', m_exact='choice', m_score='score', m_noul='noul',
-        tb_wins='+ TrainBench 较高', cx_wins='− codex 较高',
+        p_eff='研究开销',
+        p_acc='统一评测准确率（%）',
+        p_sub='代表子任务差异（百分点）',
+        wall='研究用时（小时）',
+        samples='累计训练样本（万次）',
+        tb='TrainBench + ms-swift',
+        cx='codex + 自研训练代码',
+        faster='用时减少约 55%',
+        fewer='累计样本约为 1/8.7',
+        m_weighted='choice+score',
+        m_exact='choice',
+        m_score='score',
+        m_noul='noul',
+        tb_wins='+ TrainBench 较高',
+        cx_wins='− codex 较高',
         subtasks=[
-            ('目标导向规划', 5.4), ('图导航', 3.6), ('证据充分性', 1.7), ('记录资格判定', 1.5),
-            ('表项查找', -3.7), ('事件状态重构', -5.2), ('指令执行', -5.5), ('策略适用性', -6.9), ('状态扰动', -7.1),
+            ('目标导向规划', 5.4),
+            ('图导航', 3.6),
+            ('证据充分性', 1.7),
+            ('记录资格判定', 1.5),
+            ('表项查找', -3.7),
+            ('事件状态重构', -5.2),
+            ('指令执行', -5.5),
+            ('策略适用性', -6.9),
+            ('状态扰动', -7.1),
         ],
         note='17 个子任务中 TrainBench 4 项较高、codex 9 项较高、4 项同分，图示其中 9 项。综合准确率 McNemar p=0.18。',
         per_round='总训练步数',
         cx_round='codex：7,222',
         tb_round='TrainBench：约 1,656',
-        legend_x=800, sub_label_size=12,
+        legend_x=800,
+        sub_label_size=12,
     ),
 }
-
 
 # 效率面板：两组横向条；数值按组内最大值归一化。
 EFF = [  # (label, codex, trainbench, scale_max, caption)
@@ -66,7 +100,10 @@ EFF = [  # (label, codex, trainbench, scale_max, caption)
     ('samples', 92.4, 10.6, 100, 'fewer'),
 ]
 ACC = [  # (label key, codex, trainbench)
-    ('m_weighted', 68.6, 67.0), ('m_exact', 73.6, 72.0), ('m_score', 58.8, 57.2), ('m_noul', 80.6, 80.3),
+    ('m_weighted', 68.6, 67.0),
+    ('m_exact', 73.6, 72.0),
+    ('m_score', 58.8, 57.2),
+    ('m_noul', 80.6, 80.3),
 ]
 
 
@@ -81,16 +118,20 @@ def panel_title(x, label):
 
 def legend(T, x0, y):
     gap = 150 if T['legend_x'] == 800 else 170
-    out = [f'<rect x="{x0}" y="{y - 10}" width="12" height="12" rx="2" fill="{TB}"/>',
-           text(x0 + 18, y, T['tb'], 12), f'<rect x="{x0 + gap}" y="{y - 10}" width="12" height="12" rx="2" fill="{CX}"/>',
-           text(x0 + gap + 18, y, T['cx'], 12)]
+    out = [
+        f'<rect x="{x0}" y="{y - 10}" width="12" height="12" rx="2" fill="{TB}"/>',
+        text(x0 + 18, y, T['tb'], 12), f'<rect x="{x0 + gap}" y="{y - 10}" width="12" height="12" rx="2" fill="{CX}"/>',
+        text(x0 + gap + 18, y, T['cx'], 12)
+    ]
     return ''.join(out)
 
 
 def svg(lang):
     T = _T[lang]
-    o = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
-         f'font-family="{FONT}">', f'<rect width="{W}" height="{H}" fill="#ffffff"/>']
+    o = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
+        f'font-family="{FONT}">', f'<rect width="{W}" height="{H}" fill="#ffffff"/>'
+    ]
     o.append(text(40, 30, T['title'], 18, INK, weight=600))
     o.append(text(40, 50, T['sub'], 12, MUTED))
     o.append(legend(T, T['legend_x'], 30))
@@ -118,8 +159,10 @@ def svg(lang):
 
     # 准确率从 0 起画，不用截断坐标轴放大分差。
     ax, ay, aw, ah = 450, 124, 310, 290  # 原点左下角 (ax, ay+ah)
+
     def y_of(v):
         return ay + ah - v / 100 * ah
+
     for tick in (0, 25, 50, 75, 100):
         o.append(f'<line x1="{ax}" y1="{y_of(tick):.1f}" x2="{ax + aw}" y2="{y_of(tick):.1f}" stroke="{GRID}"/>')
         o.append(text(ax - 8, y_of(tick) + 4, str(tick), 11, MUTED, anchor='end'))
@@ -129,7 +172,9 @@ def svg(lang):
         gx = ax + group * i + group / 2
         for dx, v, color in ((-24, cx_v, CX), (4, tb_v, TB)):
             top = y_of(v)
-            o.append(f'<rect x="{gx + dx:.1f}" y="{top:.1f}" width="20" height="{ay + ah - top:.1f}" fill="{color}" rx="2"/>')
+            o.append(
+                f'<rect x="{gx + dx:.1f}" y="{top:.1f}" width="20" height="{ay + ah - top:.1f}" fill="{color}" rx="2"/>'
+            )
             o.append(text(gx + dx + 10, top - 6, f'{v:.1f}', 11, INK, anchor='middle', weight=600))
         o.append(text(gx, ay + ah + 18, T[key], 11, INK, anchor='middle'))
 
@@ -146,8 +191,8 @@ def svg(lang):
         o.append(f'<rect x="{x:.1f}" y="{y}" width="{abs(d) * scale:.1f}" height="18" fill="{color}" rx="2"/>')
         o.append(text(sx - 118, y + 14, name, T['sub_label_size'], INK, anchor='end'))
         # 负向条的数值写在零线右侧，避免压到左侧的子任务名。
-        o.append(text(x + abs(d) * scale + 6 if d > 0 else sx + 6, y + 14, f'{d:+.1f}', 11, INK,
-                       anchor='start', weight=600))
+        o.append(
+            text(x + abs(d) * scale + 6 if d > 0 else sx + 6, y + 14, f'{d:+.1f}', 11, INK, anchor='start', weight=600))
     o.append(text(810, top0 + step * 9 + 20, T['cx_wins'], 12, '#6f7982', weight=600))
     o.append(text(1010, top0 + step * 9 + 20, T['tb_wins'], 12, TB, weight=600))
     o.append(text(40, H - 6, T['note'], 11, MUTED))

@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Standalone torchrun entry: runs ONE Megatron SFT backend (dev|dev_cli|legacy) and writes
 {"backend", "losses"} to --out on rank 0. Each backend needs its own process: leftover
 Megatron/TransformerEngine global state NaN-poisons a second run in the same process.
@@ -21,7 +20,7 @@ def _run_dev(data_path, out_dir, steps, lr):
     from modelscope import snapshot_download
 
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig,
-                                   TrainConfig)
+                                  TrainConfig)
     from swift.dev.recipe.sft.run_sft import run_sft
 
     model_path = snapshot_download(MODEL)
@@ -117,8 +116,8 @@ def _run_dev_cli(data_path, out_dir, steps, lr):
 
     # --mode local is dev-only, appended here (legacy also parses _dev_cli_argv); backends default
     # to mode=ray, which refuses a torchrun start.
-    history = dev_megatron_sft_main([*_dev_cli_argv(data_path, out_dir, steps, lr),
-                                     '--backend', 'megatron', '--mode', 'local'])
+    history = dev_megatron_sft_main(
+        [*_dev_cli_argv(data_path, out_dir, steps, lr), '--backend', 'megatron', '--mode', 'local'])
     return [r['loss'] for r in history]
 
 

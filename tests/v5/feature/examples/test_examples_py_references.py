@@ -3,12 +3,11 @@ import ast
 import importlib
 import importlib.util
 import inspect
+import pytest
 import subprocess
 import sys
 from functools import lru_cache
 from pathlib import Path
-
-import pytest
 
 # Anchor at examples/v5 (the dev-CLI examples); the clean-interpreter PYTHONPATH below points at
 # the repo root (EXAMPLES.parents[1]) so `import swift`/`twinkle` still resolve.
@@ -50,9 +49,15 @@ result = None
 {check_code}
 print("RESULT:", result)
 '''
-    proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300,
-                          env={'PATH': '/usr/local/bin:/usr/bin:/bin', 'PYTHONPATH': str(EXAMPLES.parents[1]),
-                               'HOME': '/root'})
+    proc = subprocess.run([sys.executable, '-c', script],
+                          capture_output=True,
+                          text=True,
+                          timeout=300,
+                          env={
+                              'PATH': '/usr/local/bin:/usr/bin:/bin',
+                              'PYTHONPATH': str(EXAMPLES.parents[1]),
+                              'HOME': '/root'
+                          })
     assert proc.returncode == 0, f'{rel} failed to import in a clean interpreter:\n{proc.stderr[-3000:]}'
     return proc.stdout.strip().splitlines()[-1]
 
@@ -213,8 +218,7 @@ def test_bind_control_rejects_an_unknown_keyword():
     """Oracle control: a non-existent keyword on a real recipe function must fail the bind."""
     fn = _resolve_obj('swift.dev.recipe.batching.micro_batch_config_from')
     sig = inspect.signature(fn)
-    params = [p for p in sig.parameters.values()
-              if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+    params = [p for p in sig.parameters.values() if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
     assert params, 'control needs a named parameter to bind'
     bogus = 'f11_no_such_keyword_xyz'
     assert bogus not in sig.parameters

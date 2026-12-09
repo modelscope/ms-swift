@@ -71,9 +71,7 @@ def test_nlg_metrics_decodes_serialized_rows():
     """The end-to-end path: serialized predictions in, percentage scores out."""
     _require_scorers()
     metrics = NlgMetrics(_Args(), object())
-    prediction = EvalPrediction(
-        predictions=_pack(['我喜欢吃苹果', '今天天气很好']),
-        label_ids=_pack(['我喜欢吃苹果', '今天天气很差']))
+    prediction = EvalPrediction(predictions=_pack(['我喜欢吃苹果', '今天天气很好']), label_ids=_pack(['我喜欢吃苹果', '今天天气很差']))
     result = metrics.compute_metrics(prediction)
 
     assert set(result) == _SCORES

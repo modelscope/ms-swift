@@ -30,14 +30,22 @@ class RowEncoder:
     pass through untouched.
     """
 
-    def __init__(self, tokenizer: str, template_kv: dict, model_kv: dict, fmt: str, data_parallel_size: int = 1,
+    def __init__(self,
+                 tokenizer: str,
+                 template_kv: dict,
+                 model_kv: dict,
+                 fmt: str,
+                 data_parallel_size: int = 1,
                  node_id: str = 'encode'):
         from .resources import build_template_from
         self.node_id = node_id
         self.fmt = fmt
         self.data_parallel_size = int(data_parallel_size or 1)
         self.template = build_template_from(
-            str(tokenizer or ''), dict(template_kv or {}), node_id, model_kv=dict(model_kv or {}),
+            str(tokenizer or ''),
+            dict(template_kv or {}),
+            node_id,
+            model_kv=dict(model_kv or {}),
             task_type=format_task(fmt, model_kv))
 
     @remote_function(execute='first', collect='first')
@@ -75,9 +83,8 @@ class RowEncoder:
         feature = dict((encoded or {}).get(name) or {})
         feature.pop('length', None)
         if 'input_ids' not in feature:
-            raise ValueError(
-                f'{self.node_id}: the {what} row produced no {name!r} sequence; '
-                f'{what} training needs that side of every row')
+            raise ValueError(f'{self.node_id}: the {what} row produced no {name!r} sequence; '
+                             f'{what} training needs that side of every row')
         return feature
 
     def _preference_pairs(self, rows: List[dict]) -> List[dict]:
@@ -104,9 +111,8 @@ class RowEncoder:
         labels: List[bool] = []
         for row, kl_completion in zip(rows, mismatched_completions(completions)):
             pair = kto_sample_from_row({**row, 'rejected_response': kl_completion})
-            encoded = encode_kto_pair(
-                self.template, lambda: self.template.encode(pair),
-                lambda: self.template.encode(kto_sample_from_row(row)))
+            encoded = encode_kto_pair(self.template, lambda: self.template.encode(pair),
+                                      lambda: self.template.encode(kto_sample_from_row(row)))
             features.append(self._side(encoded, 'chosen', 'KTO'))
             kl_features.append(self._side(encoded, 'rejected', 'KTO'))
             labels.append(bool(encoded['label']))

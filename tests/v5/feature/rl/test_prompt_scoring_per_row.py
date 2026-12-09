@@ -6,6 +6,7 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _engine_and_template(model_path):
     import torch
+
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
@@ -41,8 +42,7 @@ def _hf_oracle(model_path, prompt_ids):
     picked = logprobs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
     values, indices = logprobs.topk(5, dim=-1)
     del model
-    return ([None] + picked.tolist(),
-            [None] + [list(zip(i, v)) for i, v in zip(indices.tolist(), values.tolist())])
+    return ([None] + picked.tolist(), [None] + [list(zip(i, v)) for i, v in zip(indices.tolist(), values.tolist())])
 
 
 def _assert_matches_oracle(resp, oracle_chosen, oracle_topk, label):
@@ -73,15 +73,18 @@ def test_variable_length_batch_matches_per_row_no_padding_oracle(tiny_qwen2_5):
         oracles = [_hf_oracle(tiny_qwen2_5, p) for p in prompts]
 
         params = SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=5)
-        responses = engine.generate_batch(prompts, params, logprobs=False,
-                                          include_prompt_logprobs=True, topk_prompt_logprobs=5)
+        responses = engine.generate_batch(
+            prompts, params, logprobs=False, include_prompt_logprobs=True, topk_prompt_logprobs=5)
         for i, resp in enumerate(responses):
             _assert_matches_oracle(resp, *oracles[i], label=f'batched row {i}')
 
         # Batch-composition invariance: the same prompt scored ALONE must be identical.
         for i, p in enumerate(prompts):
-            alone = engine.generate_batch([p], params, logprobs=False,
-                                          include_prompt_logprobs=True, topk_prompt_logprobs=5)[0]
+            alone = engine.generate_batch([p],
+                                          params,
+                                          logprobs=False,
+                                          include_prompt_logprobs=True,
+                                          topk_prompt_logprobs=5)[0]
             assert alone.prompt_logprobs == responses[i].prompt_logprobs, \
                 f'row {i}: score depends on batch neighbours (per-row independence violated)'
     finally:
@@ -93,14 +96,14 @@ def test_reverse_old_batched_mask_scores_an_extra_position(tiny_qwen2_5, monkeyp
     """Reverse control: the old left-pad batched mask (``attention[row, 1:]``) scores one extra
     position on every short row and must be detected by the length contract."""
     import torch
+
     from twinkle.data_format.sampling import SamplingParams
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     def _old_prompt_logprobs(self, inputs, topk):
         # old left-pad batched body, injected at the test boundary only
         with torch.inference_mode():
-            logits = self.model(input_ids=inputs['input_ids'],
-                                attention_mask=inputs['attention_mask']).logits
+            logits = self.model(input_ids=inputs['input_ids'], attention_mask=inputs['attention_mask']).logits
         logprobs = torch.log_softmax(logits[:, :-1].float(), dim=-1)
         targets = inputs['input_ids'][:, 1:]
         picked = logprobs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)
@@ -110,18 +113,16 @@ def test_reverse_old_batched_mask_scores_an_extra_position(tiny_qwen2_5, monkeyp
             out.append([None] + picked[row][mask].tolist())
             if topk:
                 values, indices = logprobs[row][mask].topk(topk, dim=-1)
-                alternatives.append([None] + [list(zip(i, v)) for i, v in
-                                              zip(indices.tolist(), values.tolist())])
+                alternatives.append([None] + [list(zip(i, v)) for i, v in zip(indices.tolist(), values.tolist())])
         return out, alternatives
 
     engine, template = _engine_and_template(tiny_qwen2_5)
     try:
-        prompts = [_prompt_ids(template, t) for t in
-                   ['Hi.', 'What is the capital of France? Answer briefly.']]
+        prompts = [_prompt_ids(template, t) for t in ['Hi.', 'What is the capital of France? Answer briefly.']]
         params = SamplingParams(max_tokens=1, temperature=0.0, prompt_logprobs=5)
         monkeypatch.setattr(TransformersEngine, '_prompt_logprobs', _old_prompt_logprobs)
-        responses = engine.generate_batch(prompts, params, logprobs=False,
-                                          include_prompt_logprobs=True, topk_prompt_logprobs=5)
+        responses = engine.generate_batch(
+            prompts, params, logprobs=False, include_prompt_logprobs=True, topk_prompt_logprobs=5)
         short = responses[0]
         # The old mask scores len(real)+1 positions on the short (left-padded) row: the oracle
         # length contract is violated -- this is the RED the forward test above would report.
