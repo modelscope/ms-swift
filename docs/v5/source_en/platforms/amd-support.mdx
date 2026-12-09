@@ -1,10 +1,10 @@
 ---
-title: 🖥️ AMD GPU Support
+title: AMD GPU Support
 description: Install and run training, inference and deployment on AMD GPUs (ROCm builds of PyTorch / vLLM).
 ---
 
-## 🧰 1. Environment setup
-### 🧰 1.1 Base environment
+## 1. Environment setup
+### 1.1 Base environment
 Pull the ms-swift image adapted for the AMD ROCm ecosystem and start the container with the following commands.
 
 To run a newer version of ms-swift, upgrade with pip or install from source. Add `--no-deps` when installing to avoid problems caused by automatically upgrading other dependencies.
@@ -23,7 +23,7 @@ docker run -it --network=host --ipc=host --privileged --group-add video \
     /bin/bash
 ```
 
-### 🔍 1.2 Environment check
+### 1.2 Environment check
 
 - Confirm that pytorch in the container recognizes the AMD GPU.
 
@@ -151,9 +151,9 @@ GPU[7]          : VRAM Total Used Memory (B): 297623552
 ================================== End of ROCm SMI Log ===================================
 ```
 
-## 💡 2. Run examples
+## 2. Run examples
 
-### 📄 2.1 Full-parameter fine-tuning of Qwen3.5 with ms-swift Megatron
+### 2.1 Full-parameter fine-tuning of Qwen3.5 with ms-swift Megatron
 AMD GPUs have relatively large memory, so the following arguments can be tuned together to raise training throughput.
 - Parallelism tuning (TP/PP/EP, etc.): the large per-GPU memory lets users reduce the communication overhead of parallel splitting as much as possible (priority PP/EP > TP)
 - Disable optimizer cpu offload when memory allows: set `--optimizer_cpu_offload false`
@@ -246,7 +246,7 @@ export NCCL_IB_GID_INDEX=3
 ...
 ```
 
-### 🎯 2.2 Reinforcement learning training of Qwen3.5 with ms-swift Megatron
+### 2.2 Reinforcement learning training of Qwen3.5 with ms-swift Megatron
 
 ```bash
 # single-node training example
@@ -316,7 +316,7 @@ swift rl \
 ```
 
 
-## ⚠️ Known issues
+## Known issues
 - Reinforcement learning training:
   - When vLLM is used as the inference engine in reinforcement learning training, vLLM>=0.11.0 is required. Use ROCm7.0 or the image we provide to avoid the sleep mode memory leak problem.
   - When training on multiple GPUs/Nodes with [Ray](../interfaces/mp-separation.mdx) instead of `torchrun`, do not set `CUDA_VISIBLE_DEVICES`/`HIP_VISIBLE_DEVICES` and similar variables, to avoid conflicts.

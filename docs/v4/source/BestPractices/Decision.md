@@ -420,7 +420,7 @@ USE_SWIFT_V5=0 swift sft \
 - `--task_type decision` — 路由到 `ScoringTrainer` + decision data collator
 - `--adapters` — 发布为 adapter 的模型传该 adapter 路径以续训（is_trainable=True）
 - 头制品不在底座目录的模型（adapter-only 仓库）需先导出环境变量指向头制品，见[头制品环境变量覆盖](#头制品环境变量覆盖)
-- 使用 branch 缓存机制的模型还需 `export MSO_BRANCH_CKPT=1` 且 `--gradient_checkpointing false`，见[下方说明](#omnijev-msol_branch_ckpt-与-gradient_checkpointing-互斥说明)
+- 使用 branch 缓存机制的模型还需 `export MSO_BRANCH_CKPT=1` 且 `--gradient_checkpointing false`，见[下方说明](#omnijev-mso-branch-ckpt-gradient-checkpointing)
 - `--split_dataset_ratio 0` — 示例脚本默认关闭验证集切分；如需训练后温度校准，改为 `0.1` 或显式传 `--val_dataset`
 
 ### THX-02
@@ -807,7 +807,7 @@ USE_SWIFT_V5=0 swift infer \
 ```
 
 - 头制品不在底座目录的模型（adapter-only 仓库）需先导出环境变量指向头制品，见[头制品环境变量覆盖](#头制品环境变量覆盖)；
-- 使用 branch 缓存机制的模型还需 `export MSO_BRANCH_CKPT=1`，见[下方说明](#omnijev-msol_branch_ckpt-与-gradient_checkpointing-互斥说明)；
+- 使用 branch 缓存机制的模型还需 `export MSO_BRANCH_CKPT=1`，见[下方说明](#omnijev-mso-branch-ckpt-gradient-checkpointing)；
 - 各模型的训练命令见 `examples/v4/train/decision/<model_type>.sh`。
 
 模型返回 per-option 概率（在各问题自己的选项集上 softmax），而非生成文本。每条记录的推理输出是一个列表，每问题一项：

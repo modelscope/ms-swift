@@ -59,11 +59,28 @@ def run_deploy(
 
     _validate(deploy_config, quantize_config, backend)
     _warn_unapplied_generation_defaults(generation_config)
+    import ipaddress
+
+    try:
+        loopback = ipaddress.ip_address(deploy_config.host).is_loopback
+    except ValueError:
+        loopback = deploy_config.host == 'localhost'
     if deploy_config.api_key is None:
-        logger.warning(
-            "run_deploy is starting WITHOUT api_key: anyone who can reach the port can use the "
-            "model. Set DeployConfig.api_key before exposing it beyond localhost."
-        )
+        if not loopback:
+            # api_key is the allowlist: whoever holds it may call the deployment. Without one, a
+            # non-loopback listener would serve every route to anyone who can reach the port.
+            raise ValueError(
+                f'run_deploy refuses to listen on {deploy_config.host!r} without api_key: set DeployConfig.api_key '
+                '(the callers that hold it are the allowlist) or keep the default host 127.0.0.1.'
+            )
+        logger.warning('run_deploy is starting WITHOUT api_key: anyone on this machine can use the model.')
+
+    # Requests carry local media paths, so serving confines them to the working directory and the
+    # object-store cache. Set SWIFT_MEDIA_ALLOWED_DIRS to widen this; on a cluster the deployment
+    # attaches to (ray_address) the variable has to be set for the workers, not only for this process.
+    from twinkle.utils.storage import remote_cache_root
+
+    os.environ.setdefault('SWIFT_MEDIA_ALLOWED_DIRS', f'{os.getcwd()},{remote_cache_root()}')
 
     public_name = _public_name(deploy_config, model_config)
     # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches;

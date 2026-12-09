@@ -14,7 +14,9 @@ class DeployConfig(Config):
     merge_lora: bool = False  # merge a single adapter into the base weights before serving
 
     # === Address ===
-    host: str = '0.0.0.0'
+    # Loopback by default; a non-loopback host requires api_key (the callers that hold it are the
+    # allowlist) since every route is served without a login otherwise.
+    host: str = '127.0.0.1'
     port: int = 8000
     # Bearer token per request; None serves unauthenticated (only safe off-network).
     api_key: Optional[str] = None

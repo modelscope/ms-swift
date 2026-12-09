@@ -124,3 +124,18 @@ def test_media_path_guard_realpath(tmp_path, monkeypatch):
         SafeMediaPath.check(str(root / '..' / 'secret.png'))
     monkeypatch.delenv('SWIFT_MEDIA_ALLOWED_DIRS')
     assert SafeMediaPath.check(str(outside)) == str(outside)  # unset = training default, pass-through
+
+
+@pytest.mark.parametrize('separator', [',', ':', ',:'])
+def test_media_path_guard_accepts_comma_and_colon_separators(tmp_path, monkeypatch, separator):
+    # The variable is shared with twinkle's checked_media_path, which historically read it
+    # colon-separated; both forms (and a mix) must honour every listed root.
+    first = tmp_path / 'first'
+    second = tmp_path / 'second'
+    first.mkdir()
+    second.mkdir()
+    monkeypatch.setenv('SWIFT_MEDIA_ALLOWED_DIRS', f'{first}{separator}{second}')
+    assert SafeMediaPath.check(str(first / 'a.png')) == str(first / 'a.png')
+    assert SafeMediaPath.check(str(second / 'b.png')) == str(second / 'b.png')
+    with pytest.raises(ValueError, match='outside'):
+        SafeMediaPath.check(str(tmp_path / 'secret.png'))

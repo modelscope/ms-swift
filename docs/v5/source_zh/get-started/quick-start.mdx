@@ -1,43 +1,43 @@
 ---
-title: ⚡ 快速启动
+title: 快速启动
 description: 了解 ms-swift 的基本使用方法
 ---
 
-ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致力于以简洁的API 支持大模型的训练与训练后操作，并 day0 保持新模型和新算法的高效更新。
-到目前为止，ms-swift 已支持纯文本和多模态大模型逾千个，原生支持 基于 ray 的 Agentic RL，可组合多种 harness 与沙箱进行异步强化学习训练。
+ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致力于以简洁的 API 支持大模型的训练与训练后操作，并 day0 保持新模型和新算法的高效更新。
+到目前为止，ms-swift 已支持纯文本和多模态大模型逾千个，原生支持基于 ray 的 Agentic RL，可组合多种 harness 与沙箱进行异步强化学习训练。
 
 **为什么选择 ms-swift？**
 
 - **写单机代码，训任意规模**：同一份代码从单卡扩展到大规模集群化训练，分布式与采样调度通过配置驱动。
-- **稳定性与速度**：支持 Async RL，Delta同步，低精度训练，训练集群自动扩缩容等技术，提供高效稳定的训练
+- **稳定性与速度**：支持 Async RL，Delta 同步，低精度训练，训练集群自动扩缩容等技术，提供高效稳定的训练
 - **训练技术**：原生支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类监督训练，强化学习和蒸馏方案，在新算法兼容上仍极具扩展性
-- **丰富的训练后端**：支持transformers，megatron，unsloth，sentence-transformers 等框架模型的训练，并且具有兼容更多模型框架的能力
+- **丰富的训练后端**：支持 transformers，megatron，unsloth，sentence-transformers 等框架模型的训练，并且具有兼容更多模型框架的能力
 - **数据集**：内置 150+ 任务数据集，支持数据湖格式（Data Lake），并支持新数据集动态添加
-- **硬件支持**：丰富的硬件支持，除NVIDIA GPU外，还支持AMD GPU，昇腾 NPU，昆仑芯 XPU，平头哥，沐曦，Apple MPS 等生态
+- **硬件支持**：丰富的硬件支持，除 NVIDIA GPU 外，还支持 AMD GPU，昇腾 NPU，昆仑芯 XPU，平头哥，沐曦，Apple MPS 等生态
 - **训练即服务**：在算力集群部署一个 API 化的训练服务，使用者可远端连接，本地无需显卡即可训练大模型，适合希望开放训练服务的个人和厂商
 
 ## 推荐的使用方式
 
-1. **命令行**：一条命令完成训练，支持预训练，微调，RLHF 与 Agentic 训练，并提供性能优化。适合训练流程稳定、习惯命令行的开发者，见[命令行参数](../interfaces/cli.mdx)。
-2. **TrainBench AutoResearch**：从一句实验需求开始，由 agent 访谈目标，设计数据与训练方案，发起训练与评测，并对照指标迭代到达标。适合希望把实验循环整体交给 agent 的开发者，见[AutoResearch](/zh/webui/features#autoresearch)。
-3. **TrainBench 拖拽编排**：在画布上连接模型，数据，采样，loss，reward 等组件并运行，节点输出可逐步查看。适合希望控制算法每一步，或想理解训练机制的开发者，见[拖拽编排](/zh/webui/features#拖拽编排)。
-4. **Python train-loop**：直接用 Python 组装组件并编写训练循环，定制性最强。ms-swift 5 的训练 API 不要求感知分布式，理解和编码成本并不高，见[组件与 MP 分离](../interfaces/mp-separation.mdx)。
+1. **命令行**：一条命令完成训练，支持预训练，微调，RLHF 与 Agentic 训练，并提供性能优化。适合训练流程稳定、习惯命令行的开发者，见 [命令行参数](../interfaces/cli.mdx)。
+2. **TrainBench AutoResearch**：从一句实验需求开始，由 agent 访谈目标，设计数据与训练方案，发起训练与评测，并对照指标迭代到达标。适合希望把实验循环整体交给 agent 的开发者，见 [AutoResearch](/zh/webui/features#autoresearch)。
+3. **TrainBench 拖拽编排**：在画布上连接模型，数据，采样，loss，reward 等组件并运行，节点输出可逐步查看。适合希望控制算法每一步，或想理解训练机制的开发者，见 [拖拽编排](/zh/webui/features#拖拽编排)。
+4. **Python train-loop**：直接用 Python 组装组件并编写训练循环，定制性最强。ms-swift 5 的训练 API 不要求感知分布式，理解和编码成本并不高，见 [组件与 MP 分离](../interfaces/mp-separation.mdx)。
 
-以上四种方式共用同一套组件，均支持本地训练和[远程训练服务](../interfaces/server-client.mdx)，API 相同，可按硬件情况选择。另提供 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 供 AI 编程助手读取，覆盖命令行参数，组件，自定义数据，插件，Ray，服务端与客户端和 recipe 入口。
+以上四种方式共用同一套组件，均支持本地训练和 [远程训练服务](../interfaces/server-client.mdx)，API 相同，可按硬件情况选择。另提供 [skills/swift-usage](https://github.com/modelscope/ms-swift/tree/main/skills/swift-usage) 供 AI 编程助手读取，覆盖命令行参数，组件，自定义数据，插件，Ray，服务端与客户端和 recipe 入口。
 
-## 📦 环境安装与样例
+## 环境安装与样例
 
-在 ms-swift 的架构体系中涉及到以下python包：
+在 ms-swift 的架构体系中涉及到以下 python 包：
 
-- ms-swift: 提供了完整的大模型训练工具集，除命令行式训练外，还支持简洁的代码式训练，方便vibe coding和实验
+- ms-swift: 提供了完整的大模型训练工具集，除命令行式训练外，还支持简洁的代码式训练，方便 vibe coding 和实验
 - twinkle-kit: 底层算法组件库，自动随 ms-swift 安装
 
 SaaS 功能：
 
 - twinkle-server: 服务化训练框架，可以将 ms-swift 所有支持的训练类型和模型转换为远端 HTTP 训练模式
-- twinkle-client: 远程训练SDK，原生完整支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类训练方案
+- twinkle-client: 远程训练 SDK，原生完整支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类训练方案
 
-### 🏋️ 本地训练
+### 本地训练
 
 在训练机器上安装 ms-swift：
 
@@ -45,9 +45,9 @@ SaaS 功能：
 pip install 'ms-swift>=5.0.0'
 ```
 
-使用开发分支时，按[源码安装](./installation.mdx#源码安装)说明从各自仓库进行安装。
+使用开发分支时，按 [源码安装](./installation.mdx#源码安装) 说明从各自仓库进行安装。
 
-完整环境要求见[安装](./installation.mdx)，容器启动见 [Docker](./docker.mdx)，模型选择和数据来源见[模型与数据集](./models-and-datasets.mdx)。
+完整环境要求见 [安装](./installation.mdx)，容器启动见 [Docker](./docker.mdx)，模型选择和数据来源见 [模型与数据集](./models-and-datasets.mdx)。
 
 ms-swift 支持的训练算法包括：
 
@@ -215,13 +215,13 @@ if __name__ == '__main__':
     main()
 ```
 
-### 🌐 部署训练服务
+### 部署训练服务
 
 ```bash
 pip install twinkle-server ms-swift
 ```
 
-注意 twinkle-server 是专用的训练服务化基础设施，和`swift deploy`不同，该命令是 ms-swift 提供的采样服务命令。
+注意 twinkle-server 是专用的训练服务化基础设施，和 `swift deploy` 不同，该命令是 ms-swift 提供的采样服务命令。
 
 训练模型和采样引擎都由下面的 `server_config.yaml` 描述：
 
@@ -284,7 +284,7 @@ CUDA_VISIBLE_DEVICES=0,1 ray start --head --num-gpus=2
 TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-server launch --config server_config.yaml
 ```
 
-### 📡 客户端远程训练
+### 客户端远程训练
 
 客户端需要 `twinkle-client` 连接服务，以及 `ms-swift` 提供的数据集，模板配置和奖励函数：
 
@@ -292,7 +292,7 @@ TWINKLE_WORKER_SETUP_HOOK=swift.dev.builder.server_plugin:register twinkle-serve
 pip install twinkle-client ms-swift
 ```
 
-将以下代码保存为 `client_grpo.py`。数据集，模板和奖励都来自 ms-swift：`prompt_rows_from_dataset` 读取 GSM8K 的 `grpo` 视图（答案保留在 `solution` 列）并把它打包进 `user_data`，`configure_remote_processor` 把 ms-swift 的 `TemplateSpec` 发给模型服 务，`set_template` 把同一份 spec 钉到 sampler，训练和采样编码一致，`MathAccuracy` 按 `solution` 打分。每一轮先把当前权重发布给 sampler，再采样 ，打分，按组归一化得到 advantage，最后更新：
+将以下代码保存为 `client_grpo.py`。数据集，模板和奖励都来自 ms-swift：`prompt_rows_from_dataset` 读取 GSM8K 的 `grpo` 视图（答案保留在 `solution` 列）并把它打包进 `user_data`，`configure_remote_processor` 把 ms-swift 的 `TemplateSpec` 发给模型服务，`set_template` 把同一份 spec 钉到 sampler，训练和采样编码一致，`MathAccuracy` 按 `solution` 打分。每一轮先把当前权重发布给 sampler，再采样，打分，按组归一化得到 advantage，最后更新：
 
 ```python
 import os
@@ -379,7 +379,7 @@ python client_grpo.py
 
 twinkle-server 也支持 tinker 语法，详见 [tinker cookbook](https://github.com/thinking-machines-lab/tinker-cookbook)。
 
-## 🚀 了解更多
+## 了解更多
 
 - [在线学习](../algorithms/online-rl.mdx)：GRPO 原理，奖励与采样调度。
 - [组件与 MP 分离](../interfaces/mp-separation.mdx)：复用组件和修改训练循环。

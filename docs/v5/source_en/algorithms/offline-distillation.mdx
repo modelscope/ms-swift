@@ -1,9 +1,9 @@
 ---
-title: ⚗️ Offline Distillation Explained
+title: Offline Distillation Explained
 description: The distillation principle from one-hot labels to the teacher distribution, the trade-off between output distillation and logits distillation, the engineering constraints of each stage of the offline distillation data pipeline, and an analysis of a set of training regression curves.
 ---
 
-## 📖 Background
+## Background
 
 Knowledge distillation trains a student model with the output distribution of a teacher model as the supervision signal. It was proposed by Hinton et al. in [Distilling the Knowledge in a Neural Network](https://arxiv.org/abs/1503.02531): the teacher distribution carries more information than a one-hot label. It indicates the correct answer and also indicates how close each wrong answer is to the correct one. Kim and Rush applied the method to sequence generation in [Sequence-Level Knowledge Distillation](https://arxiv.org/abs/1606.07947), training the student on teacher-generated sequences in place of reference translations and obtaining lower error on machine translation tasks.
 
@@ -11,7 +11,7 @@ In 2025, the [R1](https://arxiv.org/abs/2501.12948) reasoning data (800k samples
 
 The cost of offline distillation is concentrated in data: the coverage of the prompt set decides the capability ceiling, teacher generation and filtering decide the data quality, and student training and evaluation decide whether the effect can be verified. This page goes through the engineering constraints of each stage in pipeline order and presents a set of measured training regression curves.
 
-## ⚗️ The relation between SFT and distillation
+## The relation between SFT and distillation
 
 For a single annotated sequence, the cross-entropy loss of SFT is
 
@@ -30,7 +30,7 @@ which is equivalent to minimizing the KL divergence between the one-hot distribu
 
 Offline distillation has fixed data, dense signals, and stable training. Its limitation is that the student only sees states on teacher trajectories during training. Once the student makes a mistake early in inference that the teacher would not make, all later positions are outside the training distribution. This problem is called exposure bias and needs online distillation to handle.
 
-## ⚗️ Output distillation and logits distillation
+## Output distillation and logits distillation
 
 By information content, logits distillation is better than output distillation that uses only text. In practice output distillation is more common, for three reasons:
 
@@ -40,21 +40,21 @@ By information content, logits distillation is better than output distillation t
 
 The [DeepSeek-V4](https://arxiv.org/abs/2606.19348) technical report points out that using only the log-ratio on student-sampled tokens as the advantage gives a gradient estimate of high variance, and its full-vocabulary online distillation uses the full logits. With teacher weights available and enough GPU memory, logits distillation has a higher ceiling. When only text is available, output distillation is still an effective baseline.
 
-## 📚 Data pipeline
+## Data pipeline
 
-### 💬 Prompt set
+### Prompt set
 
 The prompt set is decided before the teacher is chosen. Data from a single source pulls the student's capability in one direction: data generated only on GSM8K is effective on GSM8K and may fall below the original model on MMLU.
 
 In practice, first decide the capability matrix (the proportions and difficulty distributions of math, code, instruction following, multi-turn dialogue, and domain knowledge), then organize prompts by the matrix. The difficulty distribution decides the teacher's accuracy. With only easy problems the teacher is always right and the student learns only smooth reasoning paths. With only hard problems the teacher's error rate is high and wrong data enters the training set. In measured runs the teacher accuracy is kept between 60% and 85%, and a verifier then filters out wrong samples.
 
-### ⚗️ Teacher generation
+### Teacher generation
 
 The controllable variables are temperature, the number of samples per prompt, the system prompt, and the maximum output length. Reasoning tasks use temperature 0.7 to 1.0 with 4 to 8 samples per prompt, kept after verifier filtering, which is equivalent to rejection sampling. For open-ended dialogue tasks, keeping a single reply per prompt is usually enough.
 
 The system prompt and chat template must be consistent between teacher generation and student inference. If the teacher is asked to write the answer into `\boxed{}`, and all student training data are replies with `\boxed{}`, but the system prompt at inference time does not contain that requirement, the training and inference distributions are inconsistent. The special tokens of the chat template need to be consistent as well.
 
-### 🧹 Filtering and verification
+### Filtering and verification
 
 Filtering has two layers. Format and completeness: a reply whose length reaches the limit is most likely truncated, and a reply without `\boxed{}` most likely did not reach a conclusion. Both kinds are dropped directly. Correctness: tasks with a reference answer are compared by a verifier. Math tasks use [math-verify](https://github.com/huggingface/Math-Verify) (more tolerant of equivalent forms than string matching), code tasks run unit tests, and tasks without a reference answer are scored by teacher self-assessment or a reward model.
 
@@ -62,11 +62,11 @@ The verifier needs a timeout guard. In one regression, sympy fell into an unboun
 
 After filtering, bucket by the original difficulty of the prompt and count the retention rate before and after filtering. An abnormally low retention rate in one difficulty bucket means the teacher's accuracy is insufficient at that difficulty. Replace the teacher or lower the difficulty.
 
-### 📚 Data format and loss mask
+### Data format and loss mask
 
 Offline distillation data is usually stored as messages-format JSONL, where the last assistant message is the teacher output. The `solution` column of the dataset is provided only to the verifier and does not appear in the student-visible input. Data whose prompt contains the reference answer at the end makes the student depend on a hint that does not exist at inference time. In multi-turn tool-call trajectories, the observations returned by tools are not generated by the model, so the label at those positions should be `-100`.
 
-### 🧑‍🎓 Student training
+### Student training
 
 Training arguments are the same as SFT. The distillation-related arguments are as follows:
 
@@ -74,11 +74,11 @@ Training arguments are the same as SFT. The distillation-related arguments are a
 - Learning rate and epochs: LoRA commonly uses 1e-4, and full-parameter fine-tuning is on the order of 1e-5. After 2 to 3 epochs on distillation data the student starts to memorize the teacher's wording and the held-out score stops rising.
 - `max_length`: must cover the teacher's longest output. A long chain of thought can reach 8000 tokens. When truncated at 4096, exactly the concluding part at the end is cut off, and the student learns to stop in the middle of reasoning. Raise `max_length` or filter out overly long samples.
 
-### 📏 Evaluation
+### Evaluation
 
 The training loss only reflects how well the student fits the teacher data. Evaluation includes at least: held-out task scores, a comparison with the original student under the same sampling settings, and the average output length (inference cost). The third item is often ignored: when the teacher's replies average 8000 tokens, the student learns replies of similar length and the inference cost rises accordingly.
 
-## 📈 Training curve analysis
+## Training curve analysis
 
 The following data comes from the SFT path of a recent training regression. It applies equally to judging the effect of distillation.
 
@@ -92,7 +92,7 @@ A rising loss needs an explanation before it is judged. In the seq_cls task, los
 
 The decision model converged from 1.1 to below 1e-4 (30 steps, effective batch 16). The data is small, and the task goal is for the model to memorize a scoring head, so this shape is the expected result.
 
-## ⚗️ Online distillation methods
+## Online distillation methods
 
 The ceiling of offline distillation is decided by two things: the teacher's capability on the data distribution, and the student's ability to recover on its own outside teacher trajectories. The second cannot be provided by offline methods. When the student enters a state at inference time that never appeared in the teacher data, the way to proceed from there is not covered by offline data. When such errors are critical to the task, use online distillation:
 
@@ -103,11 +103,11 @@ The ceiling of offline distillation is decided by two things: the teacher's capa
 
 The engineering cost of online methods is higher than offline: an online sampling engine is needed, the teacher keeps participating in the training loop, and sampling and training run on separate GPUs or share GPUs. When choosing, compare three things: whether the data quality meets the requirements of offline training, whether the student's own errors are critical enough to need on-policy, and the share of teacher generation versus student training in the total budget.
 
-## 🧩 Component-level implementation
+## Component-level implementation
 
 The following code comes from [examples/v5/train/lora/train.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/train/lora/train.py) and [examples/v5/rl/gkd/gkd.py](https://github.com/modelscope/ms-swift/blob/main/examples/v5/rl/gkd/gkd.py), trimmed to the arguments of this page. The training loop is written in the script: components are built from Config objects and then driven directly. This corresponds to the student training and online distillation methods sections above.
 
-### 📚 Data
+### Data
 
 Messages-format JSONL, one sample per line. The `solution` column is read by the verifier during filtering, and only `messages` takes part in encoding during training:
 
@@ -115,7 +115,7 @@ Messages-format JSONL, one sample per line. The `solution` column is read by the
 {"messages": [{"role": "user", "content": "计算 17×23，把最终答案放在 \\boxed{} 中。"}, {"role": "assistant", "content": "17×23 = 17×20 + 17×3 = 340 + 51 = \\boxed{391}"}], "solution": "391"}
 ```
 
-### 🧑‍🎓 Student SFT
+### Student SFT
 
 ```python
 import math
@@ -211,7 +211,7 @@ def main() -> None:
 
 Several places in the loop correspond to the training experience above: `attn_impl='flash_attention_2'` is the workaround for the NaN in the cuDNN SDPA backward. `TemplateConfig(max_length=8192)` covers the teacher's longest output. `lr_scheduler='cosine'` together with `warmup_ratio=0.05` and 2 epochs corresponds to the stopping point before the student starts to memorize the teacher's wording. Inside `forward_backward`, loss is computed only at positions whose label is not `-100`, which excludes the observation positions in tool-call trajectories from the gradient. When logits distillation is needed, this loop is not changed. Go through GKD below with `lmbda=0` instead, where the teacher distribution replaces one-hot as the target.
 
-### ⚗️ Online distillation
+### Online distillation
 
 GKD adds a teacher on the same set of components. The teacher is an independent frozen Ray actor that exclusively occupies a group of DeviceGroup and shares the tokenizer with the student. Every trajectory of the student is re-scored by the teacher with `forward_only(return_logits=True)`. This forward is initiated by the driver through `teacher_signal`, and the returned full-vocabulary logits are passed as references to the training ranks with the training kwargs. The driver does not hold teacher tensors:
 
@@ -253,6 +253,6 @@ OPSD reuses the same loop and `teacher_signal`. The differences are on the teach
 
 This path has no reward channel. The loss itself is the disagreement between teacher and student, and a falling loss is the convergence signal. The surrogate gradient of the k3 form is `exp(teacher_logp - student_logp) - 1`. When the teacher and the student disagree strongly on individual tokens, the exponential term amplifies the gradient: with lr 1e-4 the step-2 grad_norm was 13323, which is why the example script uses 2e-5.
 
-## 🔗 References
+## References
 
 For example scripts and data format see [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and [Custom datasets](../interfaces/custom-dataset.mdx). For the engineering structure of the online path see [Online RL](./online-rl.mdx).

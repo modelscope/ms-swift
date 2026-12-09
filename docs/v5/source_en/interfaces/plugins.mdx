@@ -1,5 +1,5 @@
 ---
-title: 🔌 Plugins
+title: Plugins
 description: How to register and load rewards, process reward segmentation, callbacks, parameter grouping, tools, harnesses, samplers, models, chat templates, Agent templates, datasets, format converters, storage formats, loss_scale policies and losses.
 ---
 
@@ -9,7 +9,7 @@ The load order is: `--external_plugins` imports the Python file and runs the reg
 
 ms-swift 5 supports code-style training: assemble Config, builders and recipe directly in Python, with the training loop fully visible. The API does not require understanding the distributed machinery; parallelism and remote execution are handled by the framework. In this form, customizing the training loop needs no plugins at all. Call components directly in the loop; see [M/P separation and component-based training](./mp-separation.mdx#component-based-grpo-training).
 
-## 🧩 Extension point overview
+## Extension point overview
 
 All extension points are registered in the same `--external_plugins` file; the only difference is which registry is used. The first seven use `PluginRegistry.register(kind, name)`, and the rest use their own registration function or mapping table.
 
@@ -33,7 +33,7 @@ All extension points are registered in the same `--external_plugins` file; the o
 
 The following name tables are fixed and cannot be extended through plugins: optimizer (`--optim`), lr_scheduler (`--lr_scheduler`), tuner (`--tuner`), quantization method (`--quant_method`) and evaluation metrics. Optimizer parameter grouping can be changed through `param_groups` plugins.
 
-## 🏅 Custom rewards
+## Custom rewards
 
 A reward rule is a `RewardRule` subclass. `__call__` receives a list of trajectories and returns a list of scores of the same length and in the same order as the input. Each trajectory is a dict; `self.completion(t)` returns the reply text and `self.column(t, 'solution')` returns an extra column of the dataset. For the field structure see [Custom datasets](./custom-dataset.mdx).
 
@@ -97,7 +97,7 @@ Built-in rewards:
 | `soft_overlong` | Linear negative reward inside the penalty interval; fixed at -1 beyond the upper limit | `response_token_ids`; `soft_max_length`, `soft_cache_length` |
 | `code_execution` | Execute the code in the reply; the score is the fraction of test cases that pass | `test_cases` + `language`, or `verification_info`; `code_language`, `code_timeout`, `code_max_concurrency`, `code_memory_limit_gb`, `code_sandbox_template` |
 
-## 🏅 Process reward segmentation
+## Process reward segmentation
 
 A process reward model (PRM) scores step by step, and `prm_scorer` decides where the trajectory is split into steps. `build()` returns a `(sample, traj) -> bool` predicate; returning `True` means a step ends at that position, and returning `None` means no segmentation.
 
@@ -134,7 +134,7 @@ class StepFormat(RewardRule):
 
 Segmentation only decides when intermediate trajectories are scored; it does not replace the PRM model, which is likewise passed through `--prm`.
 
-## 🧩 Training callbacks
+## Training callbacks
 
 A callback is a `TrainCallback` subclass. Override only the events you need; the rest keep the default empty implementations. Add it to the same plugin file:
 
@@ -176,7 +176,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 Built-in callbacks: `early_stop` stops training after the monitored metric fails to improve over several consecutive evaluations; `perf_log` records throughput over a `logging_steps` window; `graceful_exit` turns SIGTERM/SIGINT into "finish the current step, save a checkpoint, then exit". See [callbacks/base.py](https://github.com/modelscope/ms-swift/blob/main/swift/dev/callback/base.py) for the authoritative signatures.
 
-## 🧩 Optimizer parameter grouping
+## Optimizer parameter grouping
 
 ```python
 from swift.dev.builder.optimizer_plugins import ParamGroupsPlugin
@@ -218,7 +218,7 @@ class MyAgent(HarnessPlugin):
         return MyCliAgent(...)
 ```
 
-## 🧩 Sampler
+## Sampler
 
 `--sampler` selects the sampling engine for inference and rollout: `vllm`, `sglang`, `transformers` (alias `pt`), and `openai`, which does not start a local service and uses the address of a standard OpenAI service directly (see [Command-line arguments](./cli.mdx)). A custom sampler subclasses `Sampler` and is passed as a source file path or a class, for example `--sampler ./my_sampler.py`; engine arguments are passed through as-is via `--engine_kwargs`. The `sampler` kind is declared only at first resolution and does not exist yet when the plugin file is imported, so a custom sampler should not use `@PluginRegistry.register('sampler', ...)`; pass the path directly.
 
@@ -265,7 +265,7 @@ swift sft --model Qwen/Qwen3.5-4B \
 
 `register_loss` also attaches the class to the `twinkle.loss` namespace, so that `--mode ray` workers can resolve it by class name after re-importing the plugin. With `--mode remote`, the server must also be able to import the same plugin file.
 
-## 🧮 Custom loss_scale policies
+## Custom loss_scale policies
 
 loss_scale decides the loss weight of each token; see [Custom datasets](./custom-dataset.mdx#supervised-fine-tuning) for details. A policy is a `LossScale` subclass; `get_loss_scale(context, **kwargs)` splits a piece of reply text into segments and returns the weight of each segment:
 
@@ -286,7 +286,7 @@ loss_scale_map['keyword'] = KeywordLossScale
 
 Use it with `--loss_scale keyword`. It can also be chained with the base policy and other policies using `+`, for example `last_round+hermes+keyword`; each policy processes the output of the previous one, and the weights are multiplied. Built-in policies: `base`, `ignore_empty_think`, `react`, `hermes`, `qwen`, `agentflan`, `alpha_umi`.
 
-## 📝 Agent templates
+## Agent templates
 
 An Agent template renders `tools`, `tool_call` and `tool_response` messages into the model's own tool call format. It is selected with `--agent_template`; when not set, the default declared in the model's `TemplateMeta` is used. A custom template is a `BaseAgentTemplate` subclass: `_format_tools` combines tools and system into the complete system message, `_format_tool_calls` renders consecutive `tool_call` messages as assistant text, `_format_tool_responses` renders tool returns, and `get_toolcall` parses the tool name and arguments from the model output (used for inference and deployment). Registering is writing into the mapping table:
 
@@ -303,7 +303,7 @@ agent_template_map['my_agent'] = MyAgentTemplate
 
 Built-in names: `react_en`, `react_zh`, `qwen_en`, `qwen_zh`, `qwen_en_parallel`, `qwen_zh_parallel`, `qwen3_coder`, `qwen3`, `qwen3_5`, `hermes`, `hunyuan_hermes`, `hy_v3`, `hy_v3_preview`, `toolbench`, `chatglm4`, `glm4`, `glm4_5`, `glm4_7`, `glm5_1`, `glm_ocr`, `llama3`, `llama4`, `deepseek_v3_1`, `deepseek_v4`, `minimax_m2`, `minimax_m3`, `seed_oss`, `gemma4`, `react_grpo`, `mistral`, `youtu`, `kimi_k25`, `kimi_k3`, `minicpm5`.
 
-## 📚 Data format converters and storage formats
+## Data format converters and storage formats
 
 A format converter recognizes raw data by column names and rewrites it into the standard `messages`. A `FormatConverter` subclass decorated with `@register_format` declares `format_name` and the detection priority `priority`, and implements `detect(columns)` and `convert(row)`. Set `format_name` on a `DatasetLoader` subclass to always use it; otherwise it is auto-detected by priority. See [Custom datasets](./custom-dataset.mdx) for the built-in converters and detection rules.
 
@@ -325,7 +325,7 @@ class MyStorage(DatasetStorage):
         ...
 ```
 
-## 📝 Models and chat templates
+## Models and chat templates
 
 A custom model family is a `ModelLoader` subclass decorated with `@register_model`. Declare `model_type`, the checkpoints it covers in `models`, the template it uses in `template`, and the transformers class in `model_cls`; override `build_config`, `build_processor` or `build_model` when the AutoModel path is not enough. Register a custom chat template with `register_template`; `prefix`, `prompt` and `chat_sep` describe the conversation format. Both the model and the template must be registered once in each of the two registries, `swift.model` and `swift.dev.template`; neither is derived from the other. See [examples/v5/train/custom/model_template](https://github.com/modelscope/ms-swift/tree/main/examples/v5/train/custom/model_template) for a complete example:
 
@@ -373,7 +373,7 @@ swift sft --model Qwen/Qwen2.5-0.5B-Instruct \
     --output_dir output/custom-model
 ```
 
-## 🧩 Loading and reuse
+## Loading and reuse
 
 `--external_plugins` accepts local `.py` files, local directories, and `hf://` / `ms://` plugin ids. Directories and remote sources are resolved by twinkle's `load_module`; ms-swift does not build a separate loader. Importing a plugin executes code, so load only trusted sources and pin versions.
 

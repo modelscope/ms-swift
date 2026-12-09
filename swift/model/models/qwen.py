@@ -52,7 +52,10 @@ def _try_import_flash_linear_attention_kernels() -> None:
     global causal_conv1d, chunk_gated_delta_rule
     if causal_conv1d is None:
         try:
-            from fla.modules.convolution import causal_conv1d as _causal_conv1d
+            try:
+                from fla.modules.causal_conv1d import causal_conv1d as _causal_conv1d
+            except ImportError:
+                from fla.modules.convolution import causal_conv1d as _causal_conv1d
             causal_conv1d = _causal_conv1d
         except Exception:
             pass
@@ -2252,12 +2255,14 @@ register_model(
         MLLMModelType.qwen4_moe, [
             ModelGroup([
                 Model('Qwen/Qwen4-35B-A3B', 'Qwen/Qwen4-35B-A3B'),
+                Model('Qwen/Qwen4-35B-A3B-FP8', 'Qwen/Qwen4-35B-A3B-FP8'),
             ], TemplateType.qwen4_moe),
         ],
         Qwen4MoeLoader,
         model_arch=ModelArch.qwen2_vl,
         architectures=['Qwen4MoeForConditionalGeneration'],
-        requires=['transformers>=5.26.0', 'qwen_vl_utils>=0.0.14', 'decord'],
+        additional_saved_files=['qwen4_detector.py', 'tokenizer-compat', 'video_preprocessor_config.json'],
+        requires=['transformers>=5.26.0', 'qwen_vl_utils>=0.0.14', 'decord', 'tiktoken', 'xgrammar'],
         tags=['vision', 'video']))
 
 

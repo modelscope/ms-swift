@@ -137,6 +137,7 @@ def process_configs(
         # only in the CLI path would be a no-op for recipes built in Python.
         _derive_async_mode(rollout_config)
         _derive_colocate_sleep_level(rollout_config)
+        _derive_sampler_parallel_spec(rollout_config)
 
 
 def process_and_validate_configs(
@@ -633,6 +634,61 @@ def _derive_colocate_sleep_level(rollout_config: "RolloutConfig") -> None:
     if "sleep_level" in _changed_fields(rollout_config):
         return
     rollout_config.sleep_level = 1
+
+
+# The sampler is the one GPU role laid out through its engine's own knobs rather than a DeviceMesh
+# spec; these tables let --sampler_parallel_spec name the layout in the same grammar as every
+# other role, and land on whichever engine rollout_sampler selected.
+_SAMPLER_SPEC_AXES = (('tp', 'tp_size'), ('pp', 'pp_size'), ('dp', 'dp_size'))
+_SAMPLER_ENGINE_FIELDS = {
+    'vllm': {
+        'tp': 'vllm_tensor_parallel_size',
+        'pp': 'vllm_pipeline_parallel_size',
+        'dp': 'vllm_data_parallel_size'
+    },
+    'sglang': {
+        'tp': 'sglang_tp_size',
+        'pp': 'sglang_pp_size',
+        'dp': 'sglang_dp_size'
+    },
+}
+
+
+def _derive_sampler_parallel_spec(rollout_config: "RolloutConfig") -> None:
+    """Split ``sampler_parallel_spec`` into the selected engine's own tp/pp/dp knobs.
+
+    A training-only axis (cp/ep/...) or the ``sp`` flag is refused: the sampler engine has no such
+    dimension, and silently dropping it would hide a typo. An engine knob the user set to a
+    DIFFERENT value is a conflict; one left at its default is overwritten. Idempotent: the
+    explicit-field set does not grow on a second run, so the overwritten knobs never trip the
+    conflict check.
+    """
+    spec = rollout_config.sampler_parallel_spec
+    if spec is None:
+        return
+    from twinkle import DeviceMesh
+    from .validate import _changed_fields
+
+    axes = DeviceMesh.parse_spec(spec)
+    supported = {kwarg for _, kwarg in _SAMPLER_SPEC_AXES}
+    rejected = sorted(key for key in axes if key not in supported)
+    if rejected:
+        raise ValueError(
+            f"sampler_parallel_spec={spec!r}: the sampler engine has no {rejected} axis; only tp/pp/dp apply."
+        )
+    fields = _SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler]
+    changed = set(_changed_fields(rollout_config))
+    for axis, kwarg in _SAMPLER_SPEC_AXES:
+        if kwarg not in axes:
+            continue
+        name = fields[axis]
+        current = getattr(rollout_config, name)
+        if name in changed and current != axes[kwarg]:
+            raise ValueError(
+                f"sampler_parallel_spec={spec!r} and --{name}={current} specify different sampler "
+                f"{axis.upper()} values. Keep one spelling."
+            )
+        setattr(rollout_config, name, axes[kwarg])
 
 
 def _derive_rl_task_type(model_config: "ModelConfig", rl_config: Optional["RLConfig"]) -> None:

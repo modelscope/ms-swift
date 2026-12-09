@@ -58,6 +58,7 @@ class RolloutConfig(Config):
     # Which engine backs the independent-process samplers; 'vllm' and 'sglang' are both wired
     # (weight-sync via CheckpointEngineManager). 'transformers' cannot be weight-synced.
     rollout_sampler: Literal['vllm', 'sglang'] = 'vllm'
+    sampler_parallel_spec: Optional[str] = None
 
     # === Async & Scheduling ===
     # How far the rollout may run ahead (off-policy degree); async_generate is the legacy alias.

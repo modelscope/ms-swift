@@ -1,9 +1,9 @@
 ---
-title: 🐳 Docker Images
+title: Docker Images
 description: Use ModelScope images to prepare CUDA, training, and serving environments.
 ---
 
-## 📦 Image sources
+## Image sources
 
 The ms-swift images are built from the [docker directory](https://github.com/modelscope/modelscope/tree/master/docker) of the ModelScope repository. `build_image.py` assembles the tags, and the Dockerfiles are split by platform: `Dockerfile.ubuntu` / `Dockerfile.ubuntu_base` are the base images for NVIDIA GPU, and `Dockerfile.amd`, `ascend/`, and `Metax/` correspond to AMD, Ascend, and MetaX respectively. The images come with CUDA, PyTorch, vLLM, ModelScope, and ms-swift preinstalled, and the tag carries the versions of these components in order.
 
@@ -18,7 +18,7 @@ modelscope-registry.us-west-1.cr.aliyuncs.com/modelscope-repo/modelscope:ubuntu2
 
 The image already contains ms-swift and its dependencies. Run the SFT or GRPO examples in [Quick start](./quick-start.mdx) directly. Install the sampler, the math reward, and other task dependencies according to the corresponding example.
 
-## 📦 Main packages
+## Main packages
 
 | Software | Version |
 |---|---|
