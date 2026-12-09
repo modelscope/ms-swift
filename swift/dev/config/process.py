@@ -754,8 +754,9 @@ def _derive_rl_ref_model(
         rl_config.ref_model = None
     elif rl_type in RL_TYPES_USING_REF_MODEL and (tuner == "full" or rl_config.ref_adapters):
         rl_config.ref_model = rl_config.ref_model or model_config.model
-        rl_config.ref_model_type = rl_config.ref_model_type or model_config.model_type
-        rl_config.ref_model_revision = rl_config.ref_model_revision or model_config.model_revision
+        if model_config._is_same_checkpoint(rl_config.ref_model):
+            rl_config.ref_model_type = rl_config.ref_model_type or model_config.model_type
+            rl_config.ref_model_revision = rl_config.ref_model_revision or model_config.model_revision
     if (
         getattr(rl_config, "sync_ref_model", False)
         and rl_type in POLICY_RL_TYPES

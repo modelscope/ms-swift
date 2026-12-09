@@ -312,7 +312,7 @@ def test_distillation_family_and_self_distill():
         _check_distillation(RLConfig(rl_type='mopd', _teacher_use_disable_adapter=True), policy)
     with pytest.raises(ValueError, match='heterogeneous teachers'):
         _check_distillation(RLConfig(rl_type='mopd', teacher_model=['t'], teacher_model_type='qwen3'), policy)
-    # K distinct same-family teachers stay valid (teacher_model_type unset inherits the policy family).
+    # K distinct teacher checkpoints can defer model-type detection until loading.
     _check_distillation(RLConfig(rl_type='mopd', teacher_model=['a', 'b'], lmbda=1.0), policy)
 
     from swift.dev.config.validate import _check_rlsd, _check_sdar, _check_self_distillation

@@ -618,8 +618,9 @@ def build_ref_model(
     group ``name`` sized by the GIVEN ``device_mesh`` (None = single rank) with the single frozen
     adapter installed. ``model_type`` / ``model_revision`` override the policy's metadata;
     ``instance_id`` disambiguates same-group actors; ``deepspeed`` is the teacher-only engine
-    config. On megatron, an auxiliary of the policy's own family shares the policy's
-    ``megatron_config`` / ``moe_config`` / ``train_config`` so the logps stay comparable.
+    config. An auxiliary with a separate checkpoint resolves its own model type and revision
+    unless explicitly supplied. A reference or teacher using the policy's checkpoint shares
+    its Megatron, MoE and Megatron training settings.
     """
     if disable_adapter:
         if policy_model is None:
@@ -627,6 +628,17 @@ def build_ref_model(
         return policy_model
     if not model_id:
         return None
+    same_checkpoint = model_config._is_same_checkpoint(model_id)
+    config = copy.copy(model_config)
+    config.model = model_id
+    if not same_checkpoint:
+        config._model_id_or_path = model_id
+        config.model_type = None
+        config.model_revision = None
+    if model_type is not None:
+        config.model_type = model_type
+    if model_revision is not None:
+        config.model_revision = model_revision
     if distributed_config.mode == 'remote':
         # mode='remote': the auxiliary is another served-model handle; a frozen adapter preload
         # is the server deployment's own configuration, so refusing it here keeps knobs from
@@ -642,12 +654,6 @@ def build_ref_model(
                 f'{name}: --mode remote does not support frozen adapter lists ({list(adapters)!r}): a '
                 'served auxiliary carries its adapter in the server-side deployment. Bake it into '
                 'the served model, or run mode=ray.')
-        config = copy.copy(model_config)
-        config.model = model_id
-        if model_type is not None:
-            config.model_type = model_type
-        if model_revision is not None:
-            config.model_revision = model_revision
         frozen = build_remote_model(config, distributed_config)
         # set_template/set_processor are TrainingRequests: the served auxiliary needs a training
         # record -- an untrained LoRA (zero B matrices = base-model forward) that nothing steps.
@@ -664,26 +670,19 @@ def build_ref_model(
         raise ValueError(f'{name}: build_ref_model needs template_config: the frozen processor pads like the policy.')
     from swift.dev.processor import InputProcessor, input_processor_kwargs
 
-    config = copy.copy(model_config)
-    config.model = model_id
-    if model_type is not None:
-        config.model_type = model_type
-    if model_revision is not None:
-        config.model_revision = model_revision
     dist = frozen_auxiliary_distributed_config(
         distributed_config,
         device_mesh.world_size if device_mesh else 1,
         parallel_spec=parallel_spec,
         deepspeed=deepspeed,
     )
-    same_family = model_type is None
     frozen = build_model(
         config,
         dist,
-        train_config if is_megatron_backend(dist) and same_family else None,
+        train_config if is_megatron_backend(dist) and same_checkpoint else None,
         device_mesh=device_mesh,
-        megatron_config=megatron_config if same_family else None,
-        moe_config=moe_config if same_family else None,
+        megatron_config=megatron_config if same_checkpoint else None,
+        moe_config=moe_config if same_checkpoint else None,
         remote_group=name,
         instance_id=instance_id,
     )
