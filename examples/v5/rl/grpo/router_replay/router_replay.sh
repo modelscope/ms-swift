@@ -23,7 +23,7 @@
 #         recomputing -- switch to R2 in that case.
 #
 # Hard constraints (validate refuses the illegal ones up front; the model/engine ones are loud runtime errors):
-#   - GRPO-ONLY. R2/R3 replay is driven inside GRPOLoop; the RFT/GKD/OPSD/PPO loops build their own
+#   - GRPO-ONLY. R2/R3 replay is driven inside GRPOLoop; the RFT/GKD/PPO loops build their own
 #     forward_backward kwargs without it, so `--router_replay_mode` on a non-GRPO run is rejected.
 #   - MoE-ONLY. A dense policy has no expert routing to record, so R2 on a dense model raises at runtime.
 #   - CHORD-INCOMPATIBLE. CHORD's auxiliary SFT rows carry no expert routing, so they cannot share the replay

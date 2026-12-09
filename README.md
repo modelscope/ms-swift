@@ -45,7 +45,7 @@
 - **Configure distributed training from the CLI.** Select the transformers or Megatron backend with `--backend` and the execution mode with `--mode`. Megatron parallelism (TP / PP / CP / EP / VPP) is configured through the same training commands.
 - **Write custom training loops.** The Python API in `swift.dev` exposes configuration classes such as `ModelConfig`, `TrainConfig` and `RolloutConfig`, plus builders for composing models, losses, rewards and samplers.
 - **Train without a local GPU.** `--mode remote` connects to a twinkle-server that runs the model and sampler while the driver stays local. Use a self-hosted server or the ModelScope and Tinker services; available models and resources depend on the service.
-- **Run online RL and distillation.** GRPO and its variants (DAPO / GSPO / CISPO / CHORD / DRO), PPO, RFT, GKD, OPSD and MOPD support workflows with asynchronous sampling, delta weight sync and adaptive sampler scaling. Agentic RL adds multi-turn tool calls, sandboxes (AgentENV / OpenEnv / local workspace) and external agent harnesses through plugins.
+- **Run online RL and distillation.** GRPO and its variants (DAPO / GSPO / CISPO / CHORD / DRO), PPO, RFT and GKD support workflows with asynchronous sampling, delta weight sync and adaptive sampler scaling. GKD covers full-vocabulary/model-teacher, top-k/sampler-teacher, privileged-view and multi-teacher routing through one recipe. Agentic RL adds multi-turn tool calls, sandboxes (AgentENV / OpenEnv / local workspace) and external agent harnesses through plugins.
 - **Train preference and scoring models.** DPO / ORPO / SimPO / KTO / CPO / RM cover preference learning. SFT also supports embedding, reranker, generative reranker, sequence classification and decision-scoring tasks.
 - **Evaluate and serve checkpoints.** Use vLLM / SGLang / transformers for sampling, deploy OpenAI-compatible endpoints, evaluate with EvalScope / OpenCompass, export GPTQ / AWQ / FP8 / BNB quantized models, or push weights to ModelScope or Hugging Face. [TrainBench](#trainbench-webui) provides training management, AutoResearch and drag-and-drop workflow orchestration.
 
@@ -112,106 +112,30 @@ In AutoResearch, you set the goal and target metric; the agent iterates on data 
 
 ### Using Python
 
-Use `swift.dev` for custom training loops. The MOPD example below trains a student with two frozen teachers and a vLLM sampler.
-
-<details><summary>Complete MOPD Python example</summary>
-
+Use `swift.dev` Config objects with the same recipes as the CLI. This example runs full-vocab GKD with a frozen model teacher; the recipe builds the teacher inside the same job.
 
 ```python
-# pip install vllm
-# CUDA_VISIBLE_DEVICES=0,1 python mopd.py
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.config import (
-    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
-    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.distill.signal import teacher_signal
-from swift.dev.recipe.batching import optimizer_batch_slices
-from swift.dev.recipe.utils import (
-    initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
-from swift.dev.utils.scoring import copy_inputs
+    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig,
+    RewardConfig, RolloutConfig, TemplateConfig, TrainConfig,
+)
+from swift.dev.recipe.distill import run_gkd
 
-
-def main():
-    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
-    template_config = TemplateConfig(max_length=8192)
-    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
-    train_config = TrainConfig(
-        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
-    generation_batch_size = 16  # prompts rolled out per batch
-    rollout_config = RolloutConfig(
-        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
-        generation_batch_size=generation_batch_size)
-    # Two frozen teachers score the student's own rollouts; the weights are normalized to sum 1.
-    rl_config = RLConfig(
-        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
-        max_completion_length=2048)
-
-    # 1. Prompts: the rows the student rolls out on.
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
-
-    # 2. Devices: the template, the device-group plan and twinkle (Ray) itself.
-    template, resource_plan, teacher_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=RewardConfig(), tuner_config=TunerConfig(),
-        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    # 3. Cluster: the student (LoRA), the vLLM sampler, the frozen teachers, and the worker that
-    #    turns each teacher forward into the training signal.
-    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
-    batch_size = stream_batch_size(
-        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
-    cluster = initialize_distill_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
-        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
-
-    # 4. Driver: streams the student's rollouts, `batch_size` rows per batch.
-    dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    driver = build_distill_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=train_config.max_steps * train_batch_size // batch_size)
-
-    # 5. Loop: roll out, score with the teachers, update, publish the weights to the sampler.
-    cluster.engine.sync_weights()
-    for trajs, _ in driver:
-        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
-            update = trajs[lo:hi]
-            signal = teacher_signal(cluster, update, True)
-            cluster.model.forward_backward(
-                inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                micro_batch_size=train_config.per_device_train_batch_size, **signal)
-            cluster.model.clip_grad_and_step(
-                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
-            print(cluster.model.calculate_metric(is_training=True))
-        cluster.engine.sync_weights()
-
-
-if __name__ == '__main__':
-    main()
+run_gkd(
+    ModelConfig(model='Qwen/Qwen3.5-4B'),
+    TemplateConfig(max_length=8192),
+    DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
+    TrainConfig(max_steps=2, per_device_train_batch_size=2),
+    DistributedConfig(mode='ray', nproc_per_node=2),
+    CheckpointConfig(output_dir='output/gkd'),
+    RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+    RLConfig(rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
+            lmbda=1.0, num_generations=1, max_completion_length=1024),
+    reward_config=RewardConfig(),
+)
 ```
 
-</details>
-
-For component APIs and custom losses or rewards, see [Components and MP separation](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/mp-separation/).
+For top-k sampler teachers, privileged views, multi-teacher routing, and GRPO teacher variants, see `examples/v5/rl/gkd/` and `examples/v5/rl/grpo/teacher/`.
 
 ---
 
@@ -313,8 +237,6 @@ Choose a training method below. Backend, parallelism and launch options are cove
 | [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) (DAPO / GSPO / CISPO / CHORD / DRO variants through flags) | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | ✅ |
 | [RFT](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | ✅ |
 | [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | ✅ |
-| [OPSD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | ✅ |
-| [MOPD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | ✅ |
 | [Agentic RL](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic) (multi-turn tools, sandboxes, external harnesses) | `swift rl --rl_type grpo --tools ... --max_turns N` | — | ✅ |
 
 Non-training features:

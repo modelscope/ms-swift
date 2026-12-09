@@ -370,7 +370,7 @@ def test_rm_task_type_derivation():
 
 
 @pytest.mark.parametrize('rl_type, expected', [
-    ('grpo', 0.04), ('gkd', 0.5), ('simpo', 2.0), ('opsd', 0.0), ('mopd', 0.0), ('rft', 0.0),
+    ('grpo', 0.04), ('gkd', 0.5), ('simpo', 2.0), ('rft', 0.0),
     ('dpo', 0.1),  # not in the table -> the generic 0.1
 ])
 def test_rlhf_beta_defaults(rl_type, expected):
@@ -676,15 +676,15 @@ def test_rlhf_teacher_self_distillation_detection():
     is set and the teacher list drops to None; a str teacher_model is listified; a distinct
     teacher keeps the list."""
     model = ModelConfig(model='m')
-    rl = RLConfig(rl_type='opsd', teacher_model='m')
+    rl = RLConfig(rl_type='gkd', teacher_model='m')
     _derive_rl_teacher(model, TunerConfig(tuner='lora'), rl)
     assert rl._teacher_use_disable_adapter is True and rl.teacher_model is None
 
-    rl = RLConfig(rl_type='opsd', teacher_model='other')
+    rl = RLConfig(rl_type='gkd', teacher_model='other')
     _derive_rl_teacher(model, None, rl)
     assert rl.teacher_model == ['other'] and not getattr(rl, '_teacher_use_disable_adapter', False)
 
-    rl = RLConfig(rl_type='opsd', teacher_model='m', teacher_adapters='t')
+    rl = RLConfig(rl_type='gkd', teacher_model='m', teacher_adapters='t')
     _derive_rl_teacher(model, None, rl)
     assert rl.teacher_model == ['m'] and rl.teacher_adapters == ['t']  # adapters: not self-distill
 

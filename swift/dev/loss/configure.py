@@ -153,6 +153,7 @@ def configure_decision_metric(model: TrainableModel) -> None:
     model.remove_metric(Accuracy)
 
 
+# RFT is absent on purpose -- it does plain cross-entropy SFT on the filtered set.
 _RL_LOSS_NAME = {
     "grpo": "grpo",
     "dpo": "dpo",
@@ -165,10 +166,6 @@ _RL_LOSS_NAME = {
     # The declared contract: a PPO policy trains with GRPOLoss (sequence-mean aggregation); twinkle's
     # by-name PPOLoss registration serves the webui loss component only.
     "ppo": "grpo",
-    # Self-distillation: OPSD (single privileged teacher) and MOPD (K weighted teachers). RFT is absent
-    # on purpose -- it does plain cross-entropy SFT on the filtered set (configure_loss), not an RL loss.
-    "opsd": "opsd",
-    "mopd": "mopd",
 }
 
 
@@ -263,8 +260,8 @@ def configure_rl_metrics(model: TrainableModel, rl_config: "RLConfig", sampling_
         # Paired preference objectives: forward beta only when set so twinkle's default stands.
         kwargs = {"beta": rl_config.beta} if rl_config.beta is not None else {}
         model.add_metric(DPOMetric.__name__, is_training=True, **kwargs)
-    # gkd / opsd / mopd / kto / rm: no algorithm-specific component (the training loss IS the
-    # teacher-student divergence for the distill family; kto is unpaired; rm is a score head).
+    # gkd / kto / rm: no algorithm-specific component (the training loss IS the teacher-student
+    # divergence for gkd; kto is unpaired; rm is a score head).
 
 
 def configure_ppo_value_metric(value_model: TrainableModel, rl_config: "RLConfig") -> None:
@@ -295,7 +292,7 @@ def _rl_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "
     ``grpo_loss_type`` is the resolved GRPO variant, whose own hyperparameters are read only by its
     loss subclass.
     """
-    if rl_type in ("grpo", "gkd", "ppo", "opsd", "mopd"):
+    if rl_type in ("grpo", "gkd", "ppo"):
         return _online_loss_kwargs(rl_type, rl_config, grpo_loss_type)
     return _preference_loss_kwargs(rl_type, rl_config)
 
@@ -303,11 +300,6 @@ def _rl_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "
 def _online_loss_kwargs(rl_type: str, rl_config: "RLConfig", grpo_loss_type: str = "grpo") -> Dict[str, Any]:
     """kwargs for the on-policy losses (GRPO/PPO clip params, GKD's temperature); grpo/gkd read beta."""
     kwargs: Dict[str, Any] = {}
-    if rl_type in ("opsd", "mopd"):
-        # The sampled-token k3 surrogate reads ONLY the divergence direction: no distillation
-        # temperature and no reference-KL term; ``beta`` is rejected at validate time.
-        kwargs["reverse"] = rl_config.opsd_reverse
-        return kwargs
     if rl_type == "gkd":
         if rl_config.beta is not None:
             kwargs["beta"] = rl_config.beta

@@ -319,7 +319,7 @@ def test_rl_mode_remote_survives_parse_for_every_family():
     sampler owns its own placement)."""
     from swift.dev.cli.rl import parse_rl_configs
 
-    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
         configs = parse_rl_configs([
             '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', rl_type, '--mode', 'remote'])
         assert configs['distributed_config'].mode == 'remote', rl_type
@@ -359,7 +359,7 @@ _DISPATCH_KEYWORDS = ('reward_config', 'tuner_config', 'generation_config', 'log
 def _online_recipes():
     from swift.dev.recipe.distill import run_distill
     from swift.dev.recipe.rft import run_rft
-    return {'rft': run_rft, 'distill(gkd/opsd/mopd)': run_distill}
+    return {'rft': run_rft, 'distill(gkd)': run_distill}
 
 
 def _positionals(recipe):

@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from tests.v5.feature.rl.conftest import rl_configs, run_rl
+from tests.v5.feature.rl.conftest import read_args_json, rl_configs, run_rl
 from twinkle.data_format import ground_truth, last_assistant_text
 
 _LN2 = math.log(2.0)
@@ -121,6 +121,7 @@ def test_grpo_e2e_colocate_vllm(tiny_qwen2_5, rl_data, tmp_path, assert_rl_train
         # temperature>0 so the group's completions differ (greedy would make them identical -> std=0 ->
         # no gradient); a short completion budget keeps the rollout cheap on one card.
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
     assert_rl_trained(
@@ -165,51 +166,111 @@ def test_gkd_e2e_separate_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, t
         dataset=rl_data.prompt_only(n=4),
         out_dir=out_dir,
         max_steps=2,
-        rlhf_over={'teacher_model': [tiny_qwen2_5_teacher], 'lmbda': 1.0},
+        rlhf_over={'teacher_model': [tiny_qwen2_5_teacher], 'teacher_backend': 'model', 'lmbda': 1.0,
+                   'num_generations': 1},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
         # The 2-card design (policy+sampler share one card, teacher on its own) pins colocate explicitly.
         rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'gkd', max_loss=20.0)
+    ckpt = os.path.join(configs['checkpoint_config'].output_dir, 'checkpoint-final')
+    args = read_args_json(ckpt)
+    assert args.get('teacher_model') == [tiny_qwen2_5_teacher], (
+        f'checkpoint args.json lost teacher_model: {args.get("teacher_model")!r}')
+    assert args.get('teacher_backend') == 'model', (
+        f'checkpoint args.json lost teacher_backend: {args.get("teacher_backend")!r}')
 
 
 @pytest.mark.slow
-@pytest.mark.accel(1)
-def test_opsd_e2e_privileged_self_teacher(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
-    """OPSD end to end: teacher_model=None resolves to the privileged-prompt SELF teacher -- the
-    same policy scores each rollout on the plain and the privileged prompt, so the divergence is
-    non-zero even with shared weights."""
-    out_dir = str(tmp_path / 'out_opsd')
-    configs = rl_configs(
-        rl_type='opsd',
-        model=tiny_qwen2_5,
-        model_type='qwen2',
-        template='qwen2_5',
-        dataset=rl_data.opsd(n=4),
-        out_dir=out_dir,
-        max_steps=2,
-        rlhf_over={'lmbda': 1.0, 'opsd_reverse': True},
+@pytest.mark.accel(2)
+@pytest.mark.timeout(1200)
+def test_gkd_model_teacher_checkpoint_resume_restores_teacher_config(
+        tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained):
+    """A resumed GKD run restores the teacher identity/backend from the checkpoint args.json."""
+    from swift.dev.cli.parser import _restore_checkpoint_args
+
+    data = rl_data.prompt_only(n=4)
+    configs_a = rl_configs(
+        rl_type='gkd', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5', dataset=data,
+        out_dir=str(tmp_path / 'phase_a'), max_steps=1,
+        rlhf_over={'teacher_model': [tiny_qwen2_5_teacher], 'teacher_backend': 'model', 'lmbda': 1.0,
+                   'num_generations': 1},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate'},
+    )
+    assert_rl_trained(run_rl(configs_a), configs_a, 'gkd[phase-a]', max_loss=20.0)
+    checkpoint = os.path.join(configs_a['checkpoint_config'].output_dir, 'checkpoint-final')
+
+    configs_b = rl_configs(
+        rl_type='gkd', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5', dataset=data,
+        out_dir=str(tmp_path / 'phase_b'), max_steps=2,
+        rlhf_over={'lmbda': 1.0, 'num_generations': 1},
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate'},
+        ckpt_over={'resume_from_checkpoint': checkpoint, 'load_args': True},
+    )
+    _restore_checkpoint_args(list(configs_b.values()), default_load_args=True)
+    assert configs_b['rl_config'].teacher_model == [tiny_qwen2_5_teacher], (
+        f'resume did not restore teacher_model: {configs_b["rl_config"].teacher_model!r}')
+    assert configs_b['rl_config'].teacher_backend == 'model', (
+        f'resume did not restore teacher_backend: {configs_b["rl_config"].teacher_backend!r}')
+    resumed = run_rl(configs_b)
+    assert [row['step'] for row in resumed] == [2], resumed
+    assert_rl_trained(resumed, configs_b, 'gkd[resumed]', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(2)
+@pytest.mark.timeout(1800)
+def test_gkd_e2e_real_half_b_teacher(text_model_path, rl_data, tmp_path, assert_rl_trained):
+    """Real 0.5B policy and a distinct 0.5B base teacher exercise full-vocab loading and loss."""
+    from modelscope import snapshot_download
+
+    teacher = snapshot_download('Qwen/Qwen2.5-0.5B')
+    configs = rl_configs(
+        rl_type='gkd', model=text_model_path, model_type='qwen2', template='qwen2_5',
+        dataset=rl_data.prompt_only(n=4), out_dir=str(tmp_path / 'out_gkd_real_half_b'), max_steps=2,
+        rlhf_over={
+            'teacher_model': [teacher], 'teacher_backend': 'model', 'lmbda': 1.0, 'num_generations': 1,
+        },
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate'},
     )
     history = run_rl(configs)
-    assert_rl_trained(history, configs, 'opsd', max_loss=20.0)
+    assert_rl_trained(history, configs, 'gkd[real-0.5B-teacher]', max_loss=20.0)
 
 
 @pytest.mark.slow
-# accel(2): MOPD always builds K separate frozen teachers on the shared 'teacher' DeviceGroup (disjoint
-# from the trainer/sampler), so it needs the policy card plus one teacher card regardless of K.
 @pytest.mark.accel(2)
-def test_mopd_e2e_multi_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, tiny_qwen2_5_teacher2, rl_data, tmp_path,
-                                assert_rl_trained):
-    """MOPD end to end: two DISTINCT frozen teachers blended by normalized ``teacher_weights``.
+@pytest.mark.timeout(3600)
+def test_gkd_e2e_real_7b_student_teacher(rl_data, tmp_path, assert_rl_trained):
+    """A real 7B policy distills from a distinct 0.5B teacher through full-vocab logits."""
+    from modelscope import snapshot_download
 
-    All K teachers share ONE 'teacher' DeviceGroup, so each needs a distinct ``instance_id`` or
-    twinkle's actor name collides (``ActorAlreadyExistsError``) on the second.
-    """
-    out_dir = str(tmp_path / 'out_mopd')
+    student = snapshot_download('Qwen/Qwen2.5-7B-Instruct')
+    teacher = snapshot_download('Qwen/Qwen2.5-0.5B')
     configs = rl_configs(
-        rl_type='mopd',
+        rl_type='gkd', model=student, model_type='qwen2', template='qwen2_5',
+        dataset=rl_data.prompt_only(n=4), out_dir=str(tmp_path / 'out_gkd_real_7b'), max_steps=2,
+        rlhf_over={
+            'teacher_model': [teacher], 'teacher_backend': 'model', 'lmbda': 1.0, 'num_generations': 1,
+        },
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate'},
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, 'gkd[real-7B-student]', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(2)
+def test_gkd_e2e_separate_sampler_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path,
+                                         assert_rl_trained):
+    """Top-k GKD through a real, independently placed vLLM teacher sampler."""
+    out_dir = str(tmp_path / 'out_gkd_sampler_teacher')
+    configs = rl_configs(
+        rl_type='gkd',
         model=tiny_qwen2_5,
         model_type='qwen2',
         template='qwen2_5',
@@ -217,17 +278,64 @@ def test_mopd_e2e_multi_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, tiny_qwen2_5
         out_dir=out_dir,
         max_steps=2,
         rlhf_over={
-            'teacher_model': [tiny_qwen2_5_teacher, tiny_qwen2_5_teacher2],
-            'teacher_weights': [0.6, 0.4],
+            'teacher_model': [tiny_qwen2_5_teacher],
+            'teacher_backend': 'sampler',
+            'teacher_sampler_parallel_spec': 'tp1dp1',
+            'gkd_logits_topk': 8,
             'lmbda': 1.0,
+            'num_generations': 1,
         },
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
-        # The 2-card design (policy+sampler share one card, the K teachers on their own group) pins
-        # colocate explicitly.
-        rollout_over={'sampler_mode': 'colocate'},
+        rollout_over={'sampler_mode': 'colocate', 'vllm_engine_kwargs': {'max_logprobs': 20}},
     )
     history = run_rl(configs)
-    assert_rl_trained(history, configs, 'mopd', max_loss=20.0)
+    assert_rl_trained(history, configs, 'gkd[sampler-teacher]', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(2)
+def test_gkd_e2e_sglang_sampler_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path,
+                                       assert_rl_trained):
+    """Top-k GKD through an independently placed SGLang teacher sampler."""
+    configs = rl_configs(
+        rl_type='gkd', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
+        dataset=rl_data.prompt_only(n=4), out_dir=str(tmp_path / 'out_gkd_sglang_teacher'), max_steps=2,
+        rlhf_over={
+            'teacher_model': [tiny_qwen2_5_teacher], 'teacher_backend': 'sampler',
+            'teacher_sampler_parallel_spec': 'tp1dp1', 'gkd_logits_topk': 8, 'lmbda': 1.0,
+            'num_generations': 1,
+        },
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={
+            'sampler_mode': 'colocate', 'rollout_sampler': 'sglang',
+            'sglang_mem_fraction_static': 0.4, 'sglang_context_length': 512,
+            'sglang_disable_cuda_graph': True,
+        },
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, 'gkd[sglang-sampler-teacher]', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(1)
+def test_gkd_e2e_colocated_dynamic_self_sampler(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
+    """A dynamic self sampler teacher shares the colocated rollout engine and still trains."""
+    out_dir = str(tmp_path / 'out_gkd_self_sampler')
+    configs = rl_configs(
+        rl_type='gkd',
+        model=tiny_qwen2_5,
+        model_type='qwen2',
+        template='qwen2_5',
+        dataset=rl_data.prompt_only(n=4),
+        out_dir=out_dir,
+        max_steps=2,
+        rlhf_over={'teacher_backend': 'sampler', 'gkd_logits_topk': 8, 'lmbda': 1.0,
+                   'num_generations': 1},
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate', 'vllm_engine_kwargs': {'max_logprobs': 20}},
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, 'gkd[self-sampler]', max_loss=20.0)
 
 
 @pytest.mark.slow
@@ -430,18 +538,19 @@ def test_grpo_teacher_disable_adapter_base_resolves_shared(tiny_qwen2_5, rl_data
 
 
 @pytest.mark.slow
-# accel(2): a DISTINCT frozen teacher is a Ray actor on its OWN disjoint DeviceGroup (TEACHER_GROUP),
+# accel(2): a DISTINCT frozen teacher is a Ray actor on its OWN disjoint DeviceGroup (teacher_0),
 # planned after the trainer+sampler ranks -- the policy card plus one teacher card.
 @pytest.mark.accel(2)
 def test_grpo_teacher_independent_frozen_places_own_group(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data,
-                                                          tmp_path, assert_rl_trained, capfd):
+                                                          tmp_path, assert_rl_trained):
     """A DISTINCT teacher checkpoint must NOT fold: it stays a separate frozen actor on its own
     teacher DeviceGroup (visible in the initialize log), forwarding WITHOUT disable_lora."""
     configs = rl_configs(
         rl_type='grpo', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
         dataset=rl_data.prompt_only(n=4),
         out_dir=str(tmp_path / 'out_teacher_b'), max_steps=2,
-        rlhf_over={'num_generations': 4, 'teacher_model': [tiny_qwen2_5_teacher]},
+        rlhf_over={'num_generations': 4, 'teacher_model': [tiny_qwen2_5_teacher],
+                   'teacher_backend': 'model'},
         reward_over={'orm': [_varied_content_reward]},
         generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
         # The 2-card design (policy+sampler share one card, the distinct teacher on its own group) pins
@@ -452,13 +561,16 @@ def test_grpo_teacher_independent_frozen_places_own_group(tiny_qwen2_5, tiny_qwe
     assert rl_cfg.teacher_model == [tiny_qwen2_5_teacher] and not rl_cfg._teacher_use_disable_adapter, (
         'a DISTINCT teacher checkpoint must stay a separate teacher (not folded to the adapter-disabled '
         f'base): teacher_model={rl_cfg.teacher_model!r}, flag={rl_cfg._teacher_use_disable_adapter}')
+    from types import SimpleNamespace
+
+    from swift.dev.builder.teacher import teacher_group_requests
+
+    planned = teacher_group_requests(
+        SimpleNamespace(rl=rl_cfg, distributed=configs['distributed_config']))
+    assert [name for name, _, _ in planned] == ['teacher_0'], (
+        'a distinct frozen teacher must be planned on its own teacher_0 DeviceGroup.')
     assert_rl_trained(history, configs, 'grpo', max_loss=50.0,
                       require_keys=('train/approx_kl', 'train/clip_ratio'))
-    captured = capfd.readouterr()
-    device_groups = captured.err + captured.out
-    assert "('teacher'," in device_groups, (
-        'a distinct frozen teacher must be placed on its OWN teacher DeviceGroup, but no such group was '
-        f'planned -- the teacher was dropped or misresolved. captured: {device_groups[-2000:]}')
 
 
 @pytest.mark.slow
@@ -481,7 +593,7 @@ def test_grpo_teacher_privileged_prompt_policy_self_grades(tiny_qwen2_5, rl_data
 
     configs = rl_configs(
         rl_type='grpo', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
-        dataset=rl_data.opsd(n=4),  # rows carry the teacher_prompt column
+        dataset=rl_data.privileged(n=4),  # rows carry the teacher_prompt column
         out_dir=str(tmp_path / 'out_teacher_c'), max_steps=2,
         rlhf_over={'num_generations': 4},
         reward_over={'orm': [_tallying_varied_reward]},
@@ -515,7 +627,7 @@ def test_grpo_rlsd_sdar_teacher_signal_reweighting(mode_over, tiny_qwen2_5, rl_d
     advantage non-zero so lora_B still moves."""
     configs = rl_configs(
         rl_type='grpo', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
-        dataset=rl_data.opsd(n=4),  # rows carry the teacher_prompt column -> the privileged teacher lane
+        dataset=rl_data.privileged(n=4),  # rows carry the teacher_prompt column -> the privileged teacher lane
         out_dir=str(tmp_path / 'out_rlsd'), max_steps=2,
         rlhf_over={'num_generations': 4, **mode_over},
         reward_over={'orm': [_varied_content_reward]},

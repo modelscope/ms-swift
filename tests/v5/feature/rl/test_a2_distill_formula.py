@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 import torch
-from twinkle.loss import GKDLoss, MOPDLoss, OPSDLoss
+from twinkle.loss import GKDLoss, OPSDLoss
 
 TOL_ZERO = 1e-6
 TOL = 1e-5
@@ -92,6 +92,24 @@ def _gkd_oracle(student, teacher, labels, beta, temperature=1.0):
     return float((np.float32(beta) * _kl_np(pt, lt, lm) + np.float32(1 - beta) * _kl_np(ps, ls, lm)).mean())
 
 
+def _gkd_topk_oracle(student, teacher, labels, k, beta, temperature=1.0):
+    s = _valid_rows(student.numpy(), labels)
+    t = _valid_rows(teacher.numpy(), labels)
+    indices = np.argsort(-t, axis=-1)[:, :k]
+    teacher_lp = _log_softmax_np(t)
+    teacher_lp = np.take_along_axis(teacher_lp, indices, axis=-1) / np.float32(temperature)
+    s = np.take_along_axis(s, indices, axis=-1) / np.float32(temperature)
+    ls, lt = _log_softmax_np(s), _log_softmax_np(teacher_lp)
+    ps, pt = _softmax_np(s), _softmax_np(teacher_lp)
+    if beta == 0.0:
+        return float(_kl_np(pt, lt, ls).mean())
+    if beta == 1.0:
+        return float(_kl_np(ps, ls, lt).mean())
+    m = (np.float32(beta) * pt + np.float32(1 - beta) * ps).astype(np.float32)
+    lm = np.log(m)
+    return float((np.float32(beta) * _kl_np(pt, lt, lm) + np.float32(1 - beta) * _kl_np(ps, ls, lm)).mean())
+
+
 # --- GKD teacher == student => 0 for every beta -------------------------------------------------
 
 
@@ -149,6 +167,92 @@ def test_gkd_temperature_scaling():
     msg = _red(lambda: _close(out_t2, expected_t1, TOL, tag), tag)
     MEASUREMENTS[-1]["reverse_measured"] = out_t2
     MEASUREMENTS[-1]["reverse_red"] = msg
+
+
+def test_gkd_response_framed_full_vocab_matches_tensor_and_numpy_oracle():
+    student, teacher, labels = _case()
+    mask = labels != -100
+    rows = [teacher[index][mask[index]] for index in range(teacher.shape[0])]
+    for beta in (0.0, 0.5, 1.0):
+        expected = _gkd_oracle(student, teacher, labels, beta, temperature=2.0)
+        listed = GKDLoss(beta=beta, temperature=2.0)(
+            {'labels': labels}, {'logits': student}, teacher_logits=rows)['loss'].item()
+        dense = GKDLoss(beta=beta, temperature=2.0)(
+            {'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
+        _close(listed, expected, TOL, f'a2.gkd_response_full.beta{beta}')
+        _close(listed, dense, TOL, f'a2.gkd_response_dense_parity.beta{beta}')
+        _record(f'a2.gkd_response_full.beta{beta}', expected, listed, TOL)
+    short = [row[:-1] for row in rows]
+    with pytest.raises(ValueError, match='do not cover exactly'):
+        GKDLoss()({'labels': labels}, {'logits': student}, teacher_logits=short)
+
+
+def test_gkd_response_frame_excludes_demonstration_tokens():
+    student, teacher, labels = _case(batch=1, seq=5)
+    completion = torch.tensor([[0, 0, 1, 1, 0]])
+    response = (labels != -100) & (completion != 0)
+    effective_labels = labels.masked_fill(completion == 0, -100)
+    rows = [teacher[index][response[index]] for index in range(teacher.shape[0])]
+    expected = _gkd_oracle(student, teacher, effective_labels, beta=0.5, temperature=2.0)
+    measured = GKDLoss(beta=0.5, temperature=2.0)(
+        {'labels': labels, 'completion_mask': completion}, {'logits': student}, teacher_logits=rows)['loss'].item()
+    _close(measured, expected, TOL, 'a2.gkd_response_demonstration_mask')
+
+    values, indices = torch.log_softmax(teacher, dim=-1).topk(3, dim=-1)
+    topk_rows = [values[index][response[index]] for index in range(values.shape[0])]
+    index_rows = [indices[index][response[index]] for index in range(indices.shape[0])]
+    expected_topk = _gkd_topk_oracle(student, teacher, effective_labels, 3, beta=0.5, temperature=2.0)
+    measured_topk = GKDLoss(beta=0.5, temperature=2.0)(
+        {'labels': labels, 'completion_mask': completion}, {'logits': student},
+        teacher_topk_logprobs=topk_rows, teacher_topk_indices=index_rows)['loss'].item()
+    _close(measured_topk, expected_topk, TOL, 'a2.gkd_response_topk_demonstration_mask')
+
+
+def test_gkd_response_framed_topk_matches_numpy_oracle():
+    student, teacher, labels = _case()
+    k = 3
+    teacher_lp = torch.log_softmax(teacher, dim=-1)
+    values, indices = teacher_lp.topk(k, dim=-1)
+    mask = labels != -100
+    rows = [values[index][mask[index]] for index in range(values.shape[0])]
+    index_rows = [indices[index][mask[index]] for index in range(indices.shape[0])]
+    for beta in (0.0, 0.5, 1.0):
+        expected = _gkd_topk_oracle(student, teacher, labels, k, beta, temperature=2.0)
+        listed = GKDLoss(beta=beta, temperature=2.0)(
+            {'labels': labels}, {'logits': student}, teacher_topk_logprobs=rows,
+            teacher_topk_indices=index_rows)['loss'].item()
+        _close(listed, expected, TOL, f'a2.gkd_response_topk.beta{beta}')
+        _record(f'a2.gkd_response_topk.beta{beta}', expected, listed, TOL)
+    short = [row[:-1] for row in rows]
+    short_indices = [row[:-1] for row in index_rows]
+    with pytest.raises(ValueError, match='do not cover exactly'):
+        GKDLoss()({'labels': labels}, {'logits': student}, teacher_topk_logprobs=short,
+                  teacher_topk_indices=short_indices)
+
+
+@pytest.mark.parametrize('student_width,teacher_width', [(6, 8), (8, 6)])
+def test_gkd_vocab_width_mismatch_copies_the_wider_tail_like_v4(student_width, teacher_width):
+    student, teacher, labels = _case(vocab=8)
+    student = student[..., :student_width]
+    teacher = teacher[..., :teacher_width]
+    width = max(student_width, teacher_width)
+    expanded_student = torch.zeros((*student.shape[:2], width))
+    expanded_teacher = torch.zeros((*teacher.shape[:2], width))
+    expanded_student[..., :student_width] = student
+    expanded_teacher[..., :teacher_width] = teacher
+    if student_width < teacher_width:
+        expanded_student[..., student_width:] = teacher[..., student_width:]
+    else:
+        expanded_teacher[..., teacher_width:] = student[..., teacher_width:]
+    expected = _gkd_oracle(expanded_student, expanded_teacher, labels, beta=0.5, temperature=2.0)
+    measured = GKDLoss(beta=0.5, temperature=2.0)(
+        {'labels': labels}, {'logits': student}, teacher_logits=teacher)['loss'].item()
+    _close(measured, expected, TOL, f'a2.gkd_vocab_{student_width}_{teacher_width}')
+    mask = labels != -100
+    rows = [teacher[index][mask[index]] for index in range(teacher.shape[0])]
+    listed = GKDLoss(beta=0.5, temperature=2.0)(
+        {'labels': labels}, {'logits': student}, teacher_logits=rows)['loss'].item()
+    _close(listed, expected, TOL, f'a2.gkd_response_vocab_{student_width}_{teacher_width}')
 
 
 # --- OPSD teacher == student => 0; gradient pulls student toward teacher -------------------------
@@ -215,78 +319,3 @@ def test_opsd_k3_onpolicy_band():
     off_policy = sampled_mean(pt)
     msg = _red(lambda: _close(off_policy, kl_true, band, tag), tag)
     _record(tag, kl_true, on_policy, band, off_policy, msg)
-
-
-# --- MOPD weight normalization + weighted probability mixture closed form ------------------------
-
-
-def _mopd_case():
-    student, _, labels = _case(batch=2, seq=4)
-    labels[:, :1] = -100
-    labels[:, 1:] = torch.randint(0, 8, (2, 3), generator=torch.Generator().manual_seed(1))
-    lp = torch.log_softmax(student, dim=-1)
-    pol = lp.gather(-1, labels.clamp(min=0).unsqueeze(-1)).squeeze(-1) * (labels != -100)
-    lp_np = _log_softmax_np(student.numpy())
-    lab = labels.numpy()
-    s_tok = np.array(
-        [[lp_np[i, j, lab[i, j]] for j in range(lab.shape[1]) if lab[i, j] != -100] for i in range(2)], dtype=np.float32
-    )
-    # two disagreeing teachers, response-only per-sample channels
-    t1 = [[-0.9, -1.4, -0.7], [-1.1, -0.8, -1.6]]
-    t2 = [[-2.4, -0.6, -2.2], [-0.5, -2.3, -0.9]]
-    return student, labels, pol, s_tok, t1, t2
-
-
-def _mopd_oracle(s_tok, channels, weights):
-    w = np.asarray(weights, dtype=np.float32)
-    w = w / w.sum()
-    t = np.asarray(channels, dtype=np.float32)  # [K, B, n]
-    mix = np.log((w[:, None, None] * np.exp(t)).sum(axis=0))
-    r = (mix - s_tok).astype(np.float32)
-    return float((np.exp(r) - r - np.float32(1.0)).mean())
-
-
-def test_mopd_weight_normalization_and_mixture():
-    _, labels, pol, s_tok, t1, t2 = _mopd_case()
-    tag = "a2.mopd_mixture"
-    channels = [t1, t2]
-    # unnormalized [2, 6] == normalized [0.25, 0.75] == closed-form mixture log(w1 p1 + w2 p2)
-    expected = _mopd_oracle(s_tok, channels, [0.25, 0.75])
-    out_26 = MOPDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=channels, teacher_weights=[2.0, 6.0])[
-        "loss"
-    ].item()
-    out_norm = MOPDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=channels, teacher_weights=[0.25, 0.75])[
-        "loss"
-    ].item()
-    _close(out_26, expected, TOL, tag)
-    _close(out_norm, expected, TOL, tag)
-    _record(tag, expected, out_26, TOL)
-    # None -> uniform 1/K
-    tag_u = "a2.mopd_uniform"
-    expected_u = _mopd_oracle(s_tok, channels, [0.5, 0.5])
-    out_u = MOPDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=channels)["loss"].item()
-    _close(out_u, expected_u, TOL, tag_u)
-    _record(tag_u, expected_u, out_u, TOL)
-    # K=1, w=[1] degenerates to the single-teacher closed form (log(1*p) = log p)
-    tag_k1 = "a2.mopd_k1_degenerate"
-    expected_k1 = _mopd_oracle(s_tok, [t1], [1.0])
-    out_k1 = MOPDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=[t1], teacher_weights=[1.0])["loss"].item()
-    _close(out_k1, expected_k1, TOL, tag_k1)
-    _record(tag_k1, expected_k1, out_k1, TOL)
-    # reverse control: the GEOMETRIC mean (sum_k w_k log p_k) must NOT match the mixture product
-    w = np.array([0.25, 0.75], dtype=np.float32)
-    t = np.asarray(channels, dtype=np.float32)
-    geo = (w[:, None, None] * t).sum(axis=0)
-    r = (geo - s_tok).astype(np.float32)
-    geo_oracle = float((np.exp(r) - r - np.float32(1.0)).mean())
-    msg = _red(lambda: _close(out_26, geo_oracle, TOL, tag), tag)
-    MEASUREMENTS[-3]["reverse_measured"] = out_26
-    MEASUREMENTS[-3]["reverse_red"] = msg
-
-
-def test_mopd_weight_validation():
-    _, labels, pol, _, t1, t2 = _mopd_case()
-    channels = [t1, t2]
-    for weights in ([-1.0, 2.0], [0.0, 0.0], [1.0]):
-        with pytest.raises(ValueError):
-            MOPDLoss()({"labels": labels}, {"logps": pol}, teacher_logps=channels, teacher_weights=weights)

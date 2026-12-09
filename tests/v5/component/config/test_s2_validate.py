@@ -290,30 +290,12 @@ def test_prm_channel_and_scorer_knobs():
 
 
 def test_distillation_family_and_self_distill():
-    """lmbda in [0,1]; offload/deepspeed need a distinct teacher; opsd/mopd refuse a beta
-    (no KL term); GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD
-    needs the orm channel."""
+    """GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD needs ORM."""
     with pytest.raises(ValueError, match='lmbda'):
         _check_distillation(RLConfig(rl_type='gkd', lmbda=1.5))
-    with pytest.raises(ValueError, match='distinct local teacher_model'):
-        _check_distillation(RLConfig(rl_type='gkd', offload_teacher_model=True))
-    with pytest.raises(ValueError, match='beta'):
-        _check_distillation(RLConfig(rl_type='opsd', beta=0.1))
     with pytest.raises(ValueError, match='sft_alpha'):
         _check_distillation(RLConfig(rl_type='gkd', sft_alpha=-1))
     _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1, distill_temperature=1.0))
-
-    # MOPD's teacher contradictions fire at validate time: a teacher equal to the policy is the
-    # self-distillation MOPD rejects, and a different teacher family is unsupported heterogeneity.
-    policy = ModelConfig(model='student', model_type='qwen2_5_vl')
-    with pytest.raises(ValueError, match='does not apply here'):
-        _check_distillation(RLConfig(rl_type='mopd', teacher_model=['student']), policy)
-    with pytest.raises(ValueError, match='does not apply here'):
-        _check_distillation(RLConfig(rl_type='mopd', _teacher_use_disable_adapter=True), policy)
-    with pytest.raises(ValueError, match='heterogeneous teachers'):
-        _check_distillation(RLConfig(rl_type='mopd', teacher_model=['t'], teacher_model_type='qwen3'), policy)
-    # K distinct same-family teachers stay valid (teacher_model_type unset inherits the policy family).
-    _check_distillation(RLConfig(rl_type='mopd', teacher_model=['a', 'b'], lmbda=1.0), policy)
 
     from swift.dev.config.validate import _check_rlsd, _check_sdar, _check_self_distillation
     with pytest.raises(ValueError, match='orm channel'):
@@ -757,7 +739,7 @@ def test_save_total_limit_bounds():
 def test_rlhf_reference_and_layout_gates():
     """a ref model passed to an algorithm that never loads one is refused; ref_adapters
     without a ref model is refused; padding_free/packing is wired for every RLHF type including
-    ppo/opsd/mopd; an unwired algorithm is still refused; RL requires right padding."""
+    ppo/gkd; an unwired algorithm is still refused; RL requires right padding."""
     with pytest.raises(ValueError, match='ref_adapters requires'):
         _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_adapters=['a']))
     with pytest.raises(ValueError, match='not used by rl_type'):
@@ -779,9 +761,9 @@ def test_rlhf_reference_and_layout_gates():
     _check_rl_ref_model(lora,
                         RLConfig(rl_type='grpo', beta=0.04, ref_adapters=['a'], ref_model='m'))
 
-    # ppo/opsd/mopd implement the variable-length training path, so padding_free AND packing
+    # ppo/gkd implement the variable-length training path, so padding_free AND packing
     # are legal for them.
-    for rl_type in ('ppo', 'opsd', 'mopd', 'grpo'):
+    for rl_type in ('ppo', 'gkd', 'grpo'):
         _check_rl_padding_free(TemplateConfig(padding_free=True), DatasetConfig(), RLConfig(rl_type=rl_type))
         _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
     # an algorithm outside the wired set is still refused fail-closed, naming the feature.
@@ -992,7 +974,7 @@ def test_remote_rl_allows_every_recipe_algorithm_with_defaults():
     """EVERY rl_type passes with default knobs -- the policy, the critic, the frozen reference /
     teacher / reward models are each a served-model handle. A run WITH a rollout needs an
     adapter (full-parameter is refused by ``_check_remote_mode``), so the default here is lora."""
-    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
         _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig())
 
 

@@ -7,14 +7,12 @@ from typing import TYPE_CHECKING, Any, Callable, List, Optional
 from swift.dev.recipe.batching import balance_update, optimizer_batch_slices
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS,
     build_distill_driver,
     distill_encode_row,
     distill_group_requests,
     distill_off_policy_rows,
     initialize_distill_cluster,
 )
-from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.online import fit_rollout
 from swift.dev.recipe.resources import DistillResources
 from swift.dev.recipe.utils import (
@@ -27,6 +25,7 @@ from swift.dev.recipe.utils import (
     rollout_batch_geometry,
     rollout_component_states,
     resume_training,
+    write_ckpt_args_json,
 )
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.scoring import copy_inputs
@@ -65,6 +64,8 @@ def train_distill_rows(
     use_student: bool,
     *,
     train_batch_size: int,
+    topk: Optional[int],
+    sft_alpha: float,
     save: Optional[Callable[[str], Any]],
 ) -> int:
     """Submit full GA updates, dropping the tail; both models split micro-batches internally.
@@ -91,8 +92,10 @@ def train_distill_rows(
             None if lengths is None else lengths[lo:hi],
             micro_batch_kwargs={"micro_batch_size": micro_batch_size},
         )
-        # The driver issues the teacher forward; its logits / logps stay references inside these kwargs.
-        signal = teacher_signal(cluster, update, use_student)
+        if cluster.teacher is None:
+            raise ValueError('GKD teacher cluster is not configured.')
+        scores = cluster.teacher.score_gkd(copy_inputs(update), topk=topk)
+        signal = scores.gkd_kwargs(topk=topk, apply_sft_loss=sft_alpha > 0 and not use_student)
         # Mirror the SFT per-step callback dispatch: fan on_step_begin / on_pre_optimizer_step /
         # on_optimizer_step, not only on_step_end via step_tail.
         state.publish_state()
@@ -103,7 +106,7 @@ def train_distill_rows(
         state.handler.on_pre_optimizer_step()
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
         state.handler.on_optimizer_step()
-        state.record(extra_metrics=balance_metrics)
+        state.record(extra_metrics={**balance_metrics, **scores.metrics})
         optimizer_steps += 1
         state.step_tail(save=save)
     return optimizer_steps
@@ -129,7 +132,7 @@ def run_distill(
     output_dir: str = "output",
     _save_final: bool = True,
 ) -> List[dict]:
-    """The distillation family's five-segment main (gkd / opsd / mopd via ``rl_config.rl_type``)."""
+    """The GKD main: on-policy rollout plus optional off-policy dataset completions."""
     configs = RecipeConfigs(
         model=model_config,
         template=template_config,
@@ -147,16 +150,15 @@ def run_distill(
         megatron=megatron_config,
         moe=moe_config,
     )
-    if rl_config.rl_type not in DISTILL_SIGNALS:
-        raise ValueError(f"run_distill expects rl_type gkd/opsd/mopd, got {rl_config.rl_type!r}.")
-    signal = DISTILL_SIGNALS[rl_config.rl_type]
+    if rl_config.rl_type != 'gkd':
+        raise ValueError(f"run_distill expects rl_type gkd, got {rl_config.rl_type!r}.")
     if not 0.0 <= rl_config.lmbda <= 1.0:
         raise ValueError(f"distillation lmbda must be in [0, 1], got {rl_config.lmbda}.")
     # segment 1: prompts (the resource estimator reads the prompt lengths off the loaded rows).
     raw_rows = load_prompt_rows(dataset_config)
     # segment 2: devices (configs + template + twinkle + perf; an estimate rewrites the parallel sizes).
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        configs, output_dir=output_dir, prompt_rows=raw_rows, group_requests=lambda: distill_group_requests(rl_config)
+        configs, output_dir=output_dir, prompt_rows=raw_rows, group_requests=lambda: distill_group_requests(configs)
     )
     # The OFF-POLICY rows: the dataset rows that carry their own assistant completion. They stay the
     # loaded dataset (a filtered view); an off-policy block encodes its rows as it draws them.
@@ -166,13 +168,6 @@ def run_distill(
             f"{rl_config.rl_type} with lmbda < 1 distils some rounds on the dataset's own "
             "completions, but no dataset row carries an assistant completion. Add "
             "completions, or set lmbda=1 for purely on-policy distillation."
-        )
-    if rl_config.rl_type == "opsd" and "teacher_prompt" not in getattr(raw_rows, "column_names", ()):
-        # Without a privileged teacher view the distillation signal would be identically zero.
-        raise ValueError(
-            "OPSD requires a per-sample `teacher_prompt` dataset column carrying the "
-            "privileged context (reference/rubric). None of the rows provide it. Add it "
-            "via a dataset plugin (see examples/rl/opsd), or use --rl_type gkd."
         )
     remote_run = distributed_config.mode == "remote"
     # Distillation replays each batch once (no num_iterations analogue).
@@ -191,8 +186,6 @@ def run_distill(
         configs,
         template=template,
         max_steps=max_steps,
-        signal=signal,
-        train_batch_size=train_batch_size,
         batch_size=batch_size,
         resource_plan=resource_plan,
         auxiliary_meshes=auxiliary_meshes,
@@ -230,7 +223,7 @@ def run_distill(
     # The driver's state is what a resume hands back; the off-policy stream position is this
     # recipe's own, saved beside the rollout state and restored before the loop resumes.
     off_policy = build_lazy_dataloader(
-        off_policy_rows, distill_encode_row(template), seed=dataset_config.data_seed,
+        off_policy_rows, distill_encode_row(template, rl_config.teacher_tag_key), seed=dataset_config.data_seed,
         shuffle=dataset_config.train_dataloader_shuffle)
     # The lmbda draw sequence: block ``d`` draws from ``Random(seed + d)``, so the count replays it.
     draws = 0
@@ -251,6 +244,9 @@ def run_distill(
             OFF_POLICY_STATE_KEY: {
                 "draws": draws, "loader": off_policy.get_state(), "steps_left": off_steps_left},
         },
+        args_writer=lambda path: write_ckpt_args_json(
+            path, None, model_config, template_config, tuner_config, quantize_config,
+            dataset_config=dataset_config, task_type=model_config.task_type, rl_config=rl_config),
     )
     # Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot.
     ckpts.snapshot_initial_adapter()
@@ -294,7 +290,6 @@ def run_distill(
             {
                 "model": cluster.model,
                 "sampler": cluster.sampler,
-                **{f"teacher_{index}": teacher for index, teacher in enumerate(cluster.teachers)},
             }
         )
     ):
@@ -324,7 +319,10 @@ def run_distill(
             if len(rows) < width:
                 # The dataset is shorter than a block: every row of it is already in hand.
                 off_steps_left = 0
-            train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=ckpts.save)
+            train_distill_rows(
+                cluster, state, rows, None, False, train_batch_size=train_batch_size,
+                topk=rl_config.gkd_logits_topk, sft_alpha=rl_config.sft_alpha, save=ckpts.save
+            )
         return False
 
     def train_batch(batch, batch_facts):
@@ -334,7 +332,10 @@ def run_distill(
             lengths = [
                 p + r for p, r in zip(batch_facts.get("prompt_lengths") or (), batch_facts.get("response_lengths") or ())
             ]
-            train_distill_rows(cluster, state, batch, lengths, True, train_batch_size=train_batch_size, save=ckpts.save)
+            train_distill_rows(
+                cluster, state, batch, lengths, True, train_batch_size=train_batch_size,
+                topk=rl_config.gkd_logits_topk, sft_alpha=rl_config.sft_alpha, save=ckpts.save
+            )
         finally:
             training_driver_batch = False
 
@@ -375,57 +376,7 @@ def run_gkd(
     rl_config: "RLConfig",
     **kwargs: Any,
 ) -> List[dict]:
-    """GKD: on-policy distillation against a teacher's full-vocab logits (signal='logits')."""
-    return run_distill(
-        model_config,
-        template_config,
-        dataset_config,
-        train_config,
-        distributed_config,
-        checkpoint_config,
-        rollout_config,
-        rl_config,
-        **kwargs,
-    )
-
-
-def run_opsd(
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    dataset_config: "DatasetConfig",
-    train_config: "TrainConfig",
-    distributed_config: "DistributedConfig",
-    checkpoint_config: "CheckpointConfig",
-    rollout_config: "RolloutConfig",
-    rl_config: "RLConfig",
-    **kwargs: Any,
-) -> List[dict]:
-    """OPSD: on-policy self-distillation under a privileged teacher view (signal='logps')."""
-    return run_distill(
-        model_config,
-        template_config,
-        dataset_config,
-        train_config,
-        distributed_config,
-        checkpoint_config,
-        rollout_config,
-        rl_config,
-        **kwargs,
-    )
-
-
-def run_mopd(
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    dataset_config: "DatasetConfig",
-    train_config: "TrainConfig",
-    distributed_config: "DistributedConfig",
-    checkpoint_config: "CheckpointConfig",
-    rollout_config: "RolloutConfig",
-    rl_config: "RLConfig",
-    **kwargs: Any,
-) -> List[dict]:
-    """MOPD: multi-teacher on-policy distillation, K weighted teacher channels (signal='multi_logps')."""
+    """GKD with an explicit model or sampler teacher backend."""
     return run_distill(
         model_config,
         template_config,

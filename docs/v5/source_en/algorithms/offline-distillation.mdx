@@ -127,7 +127,6 @@ from swift.dev.config import (
 )
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
@@ -213,17 +212,44 @@ Several places in the loop correspond to the training experience above: `attn_im
 
 ### Online distillation
 
-GKD adds a teacher on the same set of components. The teacher is an independent frozen Ray actor that exclusively occupies a group of DeviceGroup and shares the tokenizer with the student. Every trajectory of the student is re-scored by the teacher with `forward_only(return_logits=True)`. This forward is initiated by the driver through `teacher_signal`, and the returned full-vocabulary logits are passed as references to the training ranks with the training kwargs. The driver does not hold teacher tensors:
+GKD reuses the same shared teacher components. `teacher_backend` defaults to `sampler`, where top-k distillation uses the inference engine's `prompt_logprobs`. Full-vocabulary distillation requires explicit `teacher_backend='model'`. Each sample is scored by exactly one teacher; multiple teachers are routed with `teacher_tags` and `teacher_tag_key`. A privileged view may replace the teacher-side prompt or image inputs, but student and teacher response token ids must match exactly.
 
 ```python
 'rl_config': RLConfig(
     rl_type='gkd',
-    teacher_model=['Qwen/Qwen3.5-9B'],  # An independent teacher needs an extra set of GPUs; the same as --model means self-distillation with the adapter disabled
-    lmbda=0.5,          # Each turn uses the student's own samples with this probability, otherwise the completion from the dataset
-    beta=0.5,           # 0 is forward KL, 1 is reverse KL, 0.5 is symmetric JSD
+    teacher_model=['Qwen/Qwen3.5-9B'],
+    teacher_backend='model',  # Required for full-vocab; omit for default sampler top-k
+    gkd_logits_topk=None,     # None means full-vocab; a positive integer selects teacher top-K support
+    lmbda=0.5,                # Each turn uses the student's own samples with this probability
+    beta=0.5,                 # 0 is forward KL, 1 is reverse KL, 0.5 is symmetric JSD
     num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
 'reward_config': RewardConfig(),  # Distillation does not use the reward channel
 ```
+
+The backend choice determines which teacher distribution is available:
+
+| Parameter | Contract |
+|---|---|
+| `teacher_backend='sampler'` | Default. Uses `prompt_logprobs`; set a positive `gkd_logits_topk`. The engine `max_logprobs` must be at least this value. |
+| `teacher_backend='model'` | Runs a frozen teacher forward. Leave `gkd_logits_topk=None` for full-vocabulary logits, or set a positive integer to truncate the teacher support. |
+| `teacher_model_parallel_spec` | Model-teacher training mesh. In P0 it must match the effective policy layout; unset inherits it. |
+| `teacher_sampler_parallel_spec` | Sampler-teacher inference mesh. Only TP/DP are accepted; PP is fixed to 1. Unset inherits the student sampler TP/DP. |
+| `teacher_tags` + `teacher_tag_key` | Required for multiple teachers. Each sample routes to exactly one teacher; unknown or missing tags fail fast. |
+
+A sampler-teacher configuration uses the same recipe with a smaller teacher footprint:
+
+```python
+'rl_config': RLConfig(
+    rl_type='gkd',
+    teacher_model=['Qwen/Qwen3.5-9B'],
+    teacher_backend='sampler',
+    gkd_logits_topk=64,
+    teacher_sampler_parallel_spec='tp4dp2',
+    lmbda=0.5,
+    num_generations=1, max_completion_length=2048),
+```
+
+The same teacher components also serve GRPO OPD-RL, RLSD and SDAR. GRPO accepts a teacher-only run without ORM/PRM rewards when the teacher signal is the learning objective. For v4 argument mapping and additional constraints see [Distillation migration](../Distillation-Migration.md).
 
 The teacher signal in the training loop (on-policy turn):
 
@@ -232,26 +258,15 @@ for trajs, batch_facts in driver:
     for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, ga):
         update, balance_metrics = balance_update(state, trajs[lo:hi], lengths[lo:hi],
                                                  micro_batch_kwargs={'micro_batch_size': micro_batch_size})
-        # use_student=True: the teacher scores the response tokens sampled by the student itself, with no SFT term attached
-        signal = teacher_signal(cluster, update, use_student=True)
+        scores = cluster.teacher.score_gkd(update, topk=rl_config.gkd_logits_topk)
+        signal = scores.gkd_kwargs(topk=rl_config.gkd_logits_topk,
+                                   apply_sft_loss=rl_config.sft_alpha > 0 and not use_student)
         cluster.model.forward_backward(inputs=copy_inputs(update), gradient_accumulation_steps=1,
                                        micro_batch_size=micro_batch_size, **signal)
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
 ```
 
-OPSD reuses the same loop and `teacher_signal`. The differences are on the teacher-side input and the loss: the dataset gains a `teacher_prompt` column. After `distill_encode_row` reads that column, it is encoded into the teacher-side input through `attach_user_data`, and the student-side input is unchanged. With `rl_type='opsd'`, the teacher returns only the logp of the response tokens and does not pass full-vocabulary logits, and the loss is the k3 form on the sampled tokens.
-
-```python
-'rl_config': RLConfig(
-    rl_type='opsd',
-    teacher_model=['Qwen/Qwen3.5-4B'],  # Frozen teacher, 4B like --model; holds its own set of GPUs
-    lmbda=1.0,          # Purely on-policy: every turn uses the student's own samples
-    opsd_reverse=True,  # reverse-KL direction
-    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
-'train_config': TrainConfig(learning_rate=2e-5, ...),  # The k3 form tolerates a narrower range of lr than JSD
-```
-
-This path has no reward channel. The loss itself is the disagreement between teacher and student, and a falling loss is the convergence signal. The surrogate gradient of the k3 form is `exp(teacher_logp - student_logp) - 1`. When the teacher and the student disagree strongly on individual tokens, the exponential term amplifies the gradient: with lr 1e-4 the step-2 grad_norm was 13323, which is why the example script uses 2e-5.
+Privileged GKD also uses `rl_type='gkd'`: add `teacher_prompt` or `teacher_images` columns to the dataset, and the shared teacher component encodes those privileged inputs on the teacher side while leaving student inputs unchanged. OPSD is no longer a separate algorithm entry; v4 OPSD usage migrates to privileged GKD. MOPD no longer uses a weighted mixture: each sample routes to exactly one teacher.
 
 ## References
 

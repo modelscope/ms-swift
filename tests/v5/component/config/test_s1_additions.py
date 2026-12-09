@@ -120,11 +120,9 @@ def test_sft_main_still_refuses_unknown_task_type(monkeypatch):
     ('real', 'policy.run_policy'),
     ('rft', 'rft.run_rft'),
     ('gkd', 'distill.run_distill'),
-    ('opsd', 'distill.run_distill'),
-    ('mopd', 'distill.run_distill'),
 ])
 def test_run_rl_configs_dispatches_the_remaining_families(monkeypatch, rl_type, recipe):
-    """All thirteen rl_types dispatch on run_rl_configs: the offline RLHF family (dpo/kto/cpo/
+    """All eleven rl_types dispatch on run_rl_configs: the offline RLHF family (dpo/kto/cpo/
     orpo/simpo/rm) through rlhf.run_dpo, the policy family (grpo/ppo/real) through
     policy.run_policy, and the remaining online types through their own recipe module."""
     expected = object()

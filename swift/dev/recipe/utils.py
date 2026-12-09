@@ -133,9 +133,6 @@ def finalize_rl_resources(
 
 MODEL_GROUP = "model"
 SAMPLER_GROUP = "sampler"
-#: A separate frozen teacher (a GRPO RLSD/SDAR or a distillation teacher) is its own Ray DeviceGroup;
-#: a disable_adapter / dynamic-self teacher reuses the policy actor and plans no group.
-TEACHER_GROUP = "teacher"
 #: A FULL-PARAMETER frozen reference is an independent weight copy: its own DeviceGroup. A LoRA /
 #: disable_adapter reference reuses the policy's base and plans no group.
 REF_GROUP = "ref"
@@ -342,6 +339,7 @@ def write_ckpt_args_json(
     dataset_config: Optional["DatasetConfig"] = None,
     *,
     task_type: Optional[str] = None,
+    rl_config: Optional["RLConfig"] = None,
 ) -> None:
     """Write the self-describing args.json ``swift infer`` reads back from the checkpoint.
 
@@ -371,6 +369,7 @@ def write_ckpt_args_json(
         # that froze a tower keeps its full TunerConfig (select_tuner), so the freeze knobs persist.
         "tuner_config": tuner_config,
         "template_config": template_config,
+        "rl_config": rl_config,
     }
     args: Dict[str, Any] = {
         # swift_version gates model_type loading in BaseArguments.load_args_from_ckpt
@@ -385,7 +384,7 @@ def write_ckpt_args_json(
         for entry in names:
             key, field_name = entry if isinstance(entry, tuple) else (entry, entry)
             value = getattr(config, field_name, None)
-            if value is not None:
+            if value is not None or (config_name == 'rl_config' and key == 'gkd_logits_topk'):
                 args[key] = value
     # load keys: the reader applies these only when its own value is None/empty.
     for config_name, names in CHECKPOINT_LOAD_FIELDS.items():
@@ -413,7 +412,9 @@ def write_ckpt_args_json(
         # tuner_config is absent exactly on full-parameter runs, whose checkpoints infer must read
         # back as full too (the reader force-loads tuner_type over its own default 'lora').
         args["tuner_type"] = "full"
-    args = {key: value for key, value in args.items() if value is not None}
+    # None is meaningful here: it selects full-vocab GKD rather than top-k.
+    nullable_rl_keys = {'gkd_logits_topk'} if rl_config is not None else set()
+    args = {key: value for key, value in args.items() if value is not None or key in nullable_rl_keys}
     # write_dir takes the local dir directly; an oss:// / s3:// ckpt_dir stages, uploads
     # and drops the staging copy, so run-level metadata reaches the store too.
     from swift.dev.utils.storage import write_dir
@@ -1531,7 +1532,7 @@ def initialize_rl_devices(
     *,
     output_dir: str = "output",
     prompt_rows: Sequence[Dict[str, Any]] = (),
-    group_requests: Callable[[], List[Tuple[str, Optional[str]]]],
+    group_requests: Callable[[], List[Tuple[Any, ...]]],
 ) -> Tuple[Template, Optional[RLResourcePlan], Dict[str, Optional[DeviceMesh]]]:
     """Prepare the configs, build the template, and initialize twinkle + perf for an online-RL run.
 
@@ -1611,10 +1612,25 @@ def initialize_rl_devices(
                 f"for the vLLM serving stack only (got {backend!r})."
             )
         return template, None, {}
-    requests = group_requests()
+    raw_requests = group_requests()
+    requests = []
+    group_widths = {}
+    for request in raw_requests:
+        if len(request) == 2:
+            name, spec = request
+            width = 1
+        elif len(request) == 3:
+            name, spec, width = request
+        else:
+            raise ValueError(f'group request must be (name, spec) or (name, spec, width), got {request!r}.')
+        if width < 1:
+            raise ValueError(f'group {name!r} has invalid gpus_per_worker={width}.')
+        requests.append((name, spec))
+        group_widths[name] = width
     # One mesh per auxiliary, built once so the group's rank count and the model's sharding cannot
     # drift; an estimate plan rewrites the specs, so the dict is dropped and re-derived at the build.
     auxiliary_meshes: Dict[str, Any] = {name: (DeviceMesh.from_spec(spec) if spec else None) for name, spec in requests}
+    expected_group_sizes = {name: (mesh.world_size if mesh else 1) for name, mesh in auxiliary_meshes.items()}
     resource_plan = estimate_plan(
         model_config=model_config,
         distributed_config=distributed_config,
@@ -1639,6 +1655,15 @@ def initialize_rl_devices(
         )
     else:
         groups = resource_device_groups(resource_plan)
+        missing = sorted(set(auxiliary_meshes) - {name for name, _ in groups})
+        if missing:
+            raise ValueError(f'the adaptive resource plan dropped required auxiliary groups: {missing}.')
+        resized = {
+            name: (len(ranks), expected_group_sizes[name])
+            for name, ranks in groups if name in expected_group_sizes and len(ranks) != expected_group_sizes[name]
+        }
+        if resized:
+            raise ValueError(f'the adaptive resource plan changed required auxiliary group sizes: {resized}.')
         auxiliary_meshes = {}
         logger.info("RL resource plan:\n%s", resource_plan.describe())
     if distributed_config.mode != "ray":
@@ -1654,7 +1679,11 @@ def initialize_rl_devices(
         # A sampler group's workers each span the engine's parallel width; every other group is one
         # GPU per rank.
         sampler_group = group_name in (SAMPLER_GROUP,) or group_name.startswith("sampler_")
-        width = sampler_width if sampler_group else 1
+        width = group_widths.get(group_name, sampler_width if sampler_group else 1)
+        if len(ranks) % width:
+            raise ValueError(
+                f'DeviceGroup {group_name!r} has {len(ranks)} ranks, not divisible by its worker width {width}.'
+            )
         device_groups.append(
             DeviceGroup(
                 name=group_name,
@@ -1867,15 +1896,6 @@ def resolve_reward_scorers(
         )
         names.append(spec.display_name)
     return scorers, names
-
-
-def teacher_group(index: int) -> str:
-    """The DeviceGroup name for the ``index``-th frozen teacher when MOPD SPREADS its K apart.
-
-    A spread placement gives each teacher its own group (a parallel ``forward_only``); the packed
-    placement builds all K into the single shared :data:`TEACHER_GROUP` and scores them serially.
-    """
-    return f"teacher_{index}"
 
 
 def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[dict]:
@@ -2820,23 +2840,6 @@ def _register_swanlab_notification(swanlab: Any, config: "LoggingConfig") -> Non
     swanlab.register_callbacks([callback])
 
 
-def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optional[str]:
-    """Resolve the one teacher id a single-teacher algorithm distils from, or ``None`` for no teacher.
-
-    ``None``/empty passes through to the caller's own no-teacher semantics; more than one entry
-    is rejected rather than silently training on the first.
-    """
-    if not teacher_model:
-        return None
-    if len(teacher_model) != 1:
-        raise ValueError(
-            f"{algo} distils from a single teacher but RLConfig.teacher_model has "
-            f"{len(teacher_model)} entries ({list(teacher_model)}); pass exactly one, or use "
-            "--rl_type mopd to distil from multiple teachers."
-        )
-    return teacher_model[0]
-
-
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
     """Flush asynchronous writes before the optional synchronous final checkpoint."""
     if enabled:
@@ -2868,6 +2871,7 @@ class Checkpointer:
         output_dir: str,
         dataloader: Any = None,
         component_states: Optional[Callable[[], Dict[str, dict]]] = None,
+        args_writer: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.model, self.state = model, state
         self.knobs = build_save_knobs(
@@ -2875,6 +2879,7 @@ class Checkpointer:
         )
         self._dataloader = dataloader
         self._component_states = component_states
+        self._args_writer = args_writer
 
     def save(self, name: str, is_final: bool = False) -> str:
         """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
@@ -2888,7 +2893,7 @@ class Checkpointer:
             dataloader_state = get_state() if get_state is not None else {}
             consumed = int(dataloader_state.get("consumed_train_samples", 0))
             components = {"dataloader": dataloader_state}
-        return save_training_step(
+        ckpt_dir = save_training_step(
             self.model,
             state.handler,
             name,
@@ -2897,6 +2902,9 @@ class Checkpointer:
             component_states=components,
             is_final=is_final,
         )
+        if self._args_writer is not None and not self.knobs.remote:
+            self._args_writer(ckpt_dir)
+        return ckpt_dir
 
     def snapshot_initial_adapter(self) -> None:
         """Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot."""

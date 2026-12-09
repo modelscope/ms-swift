@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-from typing import TYPE_CHECKING, Optional, get_args
+from typing import TYPE_CHECKING, Any, Dict, Optional, get_args
 
 from swift.dev.utils.logger import get_logger
 from .adapter_config import has_adapter
@@ -280,7 +280,7 @@ def _check_remote_mode(
     auxiliary_layouts = [
         (f"rl_config.{name}", getattr(rl_config, name, None))
         # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
-        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_parallel_spec", "critic_parallel_spec")
+        for name in ("ref_parallel_spec", "reference_parallel_spec", "teacher_model_parallel_spec", "teacher_sampler_parallel_spec", "critic_parallel_spec")
     ] + [(f"reward_config.{name}", getattr(reward_config, name, None))
          for name in ("orm_parallel_spec", "prm_parallel_spec")]
     spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)
@@ -538,6 +538,7 @@ def _check_rl_advanced(
     normalize_advantage_estimator(rl_config)
     cfg = rl_config
     _check_policy_only_knobs(cfg)
+    _check_distill_only_knobs(cfg)
     if reward_config is not None and reward_config.env_reward_weight < 0:
         raise ValueError(
             f"env_reward_weight must be non-negative (1.0 folds the env-family rewards -- the env "
@@ -561,18 +562,34 @@ def _check_rl_advanced(
         _check_preference_reference(cfg)
         _check_dpo_loss(cfg)
     _check_auxiliary_adapters(cfg, reward_config)
+    _check_teacher_config(cfg, distributed_config, rollout_config)
 
 
 #: Knobs whose only implementation is the shared policy recipe.
 _POLICY_ONLY_KNOBS = (
     "chord_sft_dataset",
     "advantage_reweight",
+    "rlsd_lambda",
+    "rlsd_reweight_clip_range",
+    "rlsd_lambda_warmup_steps",
+    "rlsd_lambda_decay_steps",
+    "rlsd_negative_only",
     "sdar_loss_coef",
+    "sdar_gate_beta",
     "dynamic_sample",
     "sync_ref_model",
     "router_replay_mode",
     "enable_sampling_replay",
     "score_centering",
+    "teacher_kl_coef",
+)
+
+_DISTILL_ONLY_KNOBS = (
+    "lmbda",
+    "sft_alpha",
+    "gkd_logits_topk",
+    "distill_temperature",
+    "sampling_temperature",
 )
 
 
@@ -602,6 +619,18 @@ def _check_policy_only_knobs(cfg: "RLConfig") -> None:
         raise ValueError(
             f"{requested} are implemented only by the shared policy recipes "
             f"{sorted(POLICY_RL_TYPES)}; got rl_type={cfg.rl_type!r}."
+        )
+
+
+def _check_distill_only_knobs(cfg: "RLConfig") -> None:
+    """Refuse GKD objective knobs on other algorithm families."""
+    if cfg.rl_type in DISTILL_RL_TYPES:
+        return
+    requested = sorted(name for name in _DISTILL_ONLY_KNOBS if _user_set(cfg, name))
+    if requested:
+        raise ValueError(
+            f"{requested} are implemented only by the distillation family {sorted(DISTILL_RL_TYPES)}; "
+            f"got rl_type={cfg.rl_type!r}."
         )
 
 
@@ -647,7 +676,8 @@ def _check_reward_channel(
 ) -> None:
     """A policy run needs a reward channel; the sandbox env counts as one."""
     env_channel = _env_channel(rollout_config)
-    if env_channel or (reward_config and (reward_config.orm or reward_config.prm)):
+    teacher_signal = bool(cfg.teacher_model or cfg._teacher_use_disable_adapter or cfg._teacher_dynamic_self)
+    if teacher_signal or env_channel or (reward_config and (reward_config.orm or reward_config.prm)):
         return
     consequence = (
         "the GAE anchors would all be zero"
@@ -655,9 +685,9 @@ def _check_reward_channel(
         else "every group folds NaN into its advantage"
     )
     raise ValueError(
-        f"rl_type={cfg.rl_type} needs at least one reward channel: pass --orm (models or "
-        "rule plugins) or --prm, or wire the sandbox env (--tools sandbox: the env session "
-        f"rewards plus the dataset's terminal checks column). Without one {consequence}."
+        f"rl_type={cfg.rl_type} needs at least one reward channel or teacher: pass --orm (models or "
+        "rule plugins) or --prm, wire the sandbox env (--tools sandbox: the env session "
+        f"rewards plus the dataset's terminal checks column), or set --teacher_model. Without one {consequence}."
     )
 
 
@@ -850,7 +880,7 @@ def _check_resource_mode(rollout_config: Optional["RolloutConfig"], rl_config: O
             'complete trainer world; set sampler_mode="disaggregated" instead of configuring the '
             "legacy exclusive colocate path."
         )
-    if rl_config.rl_type in {"gkd", "opsd", "mopd"} and rl_config.lmbda != 1.0:
+    if rl_config.rl_type in DISTILL_RL_TYPES and rl_config.lmbda != 1.0:
         raise ValueError(
             'resource_mode="adaptive" requires lmbda=1 for distillation recipes: off-policy '
             "dataset rounds use the synchronous round loop and have no streaming publish boundary "
@@ -882,7 +912,7 @@ def _sync_only_feature(rl_config: Optional["RLConfig"]) -> bool:
     """
     if rl_config is None:
         return True
-    if rl_config.rl_type in {"gkd", "opsd", "mopd"}:
+    if rl_config.rl_type in DISTILL_RL_TYPES:
         return rl_config.lmbda != 1.0
     return False
 
@@ -929,7 +959,7 @@ def _check_async_mode(rollout_config: Optional["RolloutConfig"], rl_config: Opti
     if rl_type not in _ASYNC_RLHF_TYPES:
         raise ValueError(
             f"{flag} is only implemented for the online loops that roll out per prompt batch and "
-            f"train on the collected samples (grpo/ppo/gkd/opsd/mopd); got rl_type={rl_type!r}. The "
+            f"train on the collected samples (grpo/ppo/gkd); got rl_type={rl_type!r}. The "
             "other recipes override the training loop (or never roll out) and would silently ignore it. "
             "Remove the async setting."
         )
@@ -962,7 +992,7 @@ def _check_async_mode(rollout_config: Optional["RolloutConfig"], rl_config: Opti
             "generation pass cannot be pre-submitted ahead. Remove the async setting or pick another "
             "advantage_estimator."
         )
-    if rl_type in {"gkd", "opsd", "mopd"} and rl_config.lmbda != 1.0:
+    if rl_type in DISTILL_RL_TYPES and rl_config.lmbda != 1.0:
         raise ValueError(
             f"{flag} overlaps generation with training by pre-submitting the next prompt batch, "
             f"which only purely on-policy distillation can do; rl_type={rl_type!r} with "
@@ -1252,7 +1282,9 @@ def _check_grpo_controls(cfg: "RLConfig") -> None:
     policy_clip_range(cfg)
     # GRPO's advantage is group-relative: one generation per prompt has no baseline and degenerates to
     # raw-reward REINFORCE (legacy rejects it too). A teacher (OPD-RL) is exempt.
-    has_teacher = bool(cfg.teacher_model or cfg.teacher_adapters or cfg._teacher_use_disable_adapter)
+    has_teacher = bool(
+        cfg.teacher_model or cfg.teacher_adapters or cfg._teacher_use_disable_adapter or cfg._teacher_dynamic_self
+    )
     if cfg.advantage_estimator != "gae" and cfg.num_generations < 2 and not has_teacher:
         raise ValueError(
             f"GRPO requires num_generations >= 2 (got {cfg.num_generations}): its advantage is "
@@ -1662,31 +1694,11 @@ def _check_sdar(cfg: "RLConfig") -> None:
 
 
 def _check_distillation(cfg: "RLConfig", model_config: Optional["ModelConfig"] = None) -> None:
-    """Validate the on-policy distillation family (gkd / opsd / mopd).
-
-    lmbda/distinct-teacher shared; JSD knobs GKD-only; OPSD/MOPD refuse non-zero beta (no KL term);
-    MOPD's single-teacher and heterogeneous-teacher contradictions are refused HERE, before any
-    model or teacher actor is built (the assembly keeps its own copy of the same contracts).
-    """
-    if cfg.rl_type not in ("gkd", "opsd", "mopd"):
-        return
-    if cfg.rl_type == "mopd":
-        _check_mopd_teacher(cfg, model_config)
-    if not 0.0 <= cfg.lmbda <= 1.0:
-        raise ValueError(f"{cfg.rl_type} lmbda must be in [0, 1].")
-    if cfg.offload_teacher_model and cfg.teacher_model is None:
-        raise ValueError("offload_teacher_model requires a distinct local teacher_model.")
-    if cfg.teacher_deepspeed and cfg.teacher_model is None:
-        raise ValueError("teacher_deepspeed requires a distinct local teacher_model.")
-    if cfg.rl_type in ("opsd", "mopd"):
-        if cfg.beta not in (None, 0, 0.0):
-            raise ValueError(
-                f"{cfg.rl_type} v1 has no reference-KL term; beta={cfg.beta!r} would be ignored. "
-                "Leave beta unset/0 -- self-distillation pulls the student toward the teacher directly."
-            )
-        return
+    """Validate the single GKD family shared by full-vocab, top-k and privileged views."""
     if cfg.rl_type != "gkd":
         return
+    if not 0.0 <= cfg.lmbda <= 1.0:
+        raise ValueError("gkd lmbda must be in [0, 1].")
     if cfg.sft_alpha < 0:
         raise ValueError("GKD sft_alpha must be >= 0.")
     if cfg.distill_temperature <= 0:
@@ -1695,37 +1707,173 @@ def _check_distillation(cfg: "RLConfig", model_config: Optional["ModelConfig"] =
         raise ValueError("GKD gkd_logits_topk must be >= 1 when set.")
 
 
-def _check_mopd_teacher(cfg: "RLConfig", model_config: Optional["ModelConfig"]) -> None:
-    """MOPD's teacher contradictions, at validate time instead of after the actors are built.
+def _effective_model_axes(distributed_config: "DistributedConfig") -> Dict[str, Any]:
+    """Canonical training axes from either parallel_spec or the legacy per-axis fields."""
+    from twinkle import DeviceMesh
 
-    (1) the single teacher IS the policy -- MOPD distils from K separate domain teachers, so this
-    is contradictory; (2) an explicit ``teacher_model_type`` differing from the policy family --
-    the teacher forward assumes the policy-side batch layout, so a heterogeneous teacher is not
-    supported. An unset ``teacher_model_type`` inherits the policy family and stays valid.
-    """
-    self_teacher = getattr(cfg, "_teacher_use_disable_adapter", False) or (
-        cfg.teacher_model
-        and len(cfg.teacher_model) == 1
-        and model_config is not None
-        and cfg.teacher_model[0] == model_config.model
-    )
-    if self_teacher:
-        raise ValueError(
-            "mopd distils from K separate domain teachers, so a single teacher equal to the policy "
-            "model (the self-distillation derivation that would reuse the policy actor) does not apply "
-            "here. List distinct teacher checkpoints in --teacher_model."
+    if distributed_config.parallel_spec:
+        return DeviceMesh.parse_spec(distributed_config.parallel_spec)
+    axes = {}
+    for name, value in (
+        ("tensor_model_parallel_size", "tp_size"),
+        ("pipeline_model_parallel_size", "pp_size"),
+        ("context_parallel_size", "cp_size"),
+        ("expert_model_parallel_size", "ep_size"),
+        ("expert_tensor_parallel_size", "etp_size"),
+        ("virtual_pipeline_model_parallel_size", "vpp_size"),
+    ):
+        size = getattr(distributed_config, name, None)
+        if size is not None and size > 1:
+            axes[value] = size
+    if distributed_config.sequence_parallel:
+        axes["sequence_parallel"] = True
+    world_size = distributed_config.nproc_per_node
+    if world_size:
+        # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
+        # None consumes additional ranks, so only TP/PP/CP reduce the residual DP size.
+        occupied = 1
+        for key in ('tp_size', 'pp_size', 'cp_size'):
+            occupied *= int(axes.get(key, 1))
+        dp_size = int(world_size) // occupied
+        if dp_size > 1:
+            axes["dp_size"] = dp_size
+    return axes
+
+
+def _check_teacher_config(
+    cfg: "RLConfig",
+    distributed_config: Optional["DistributedConfig"],
+    rollout_config: Optional["RolloutConfig"],
+) -> None:
+    """Teacher backend, routing and parallel contracts shared by GKD and GRPO."""
+    from twinkle import DeviceMesh
+
+    teachers = cfg.teacher_model or []
+    if cfg.rl_type not in DISTILL_RL_TYPES | POLICY_RL_TYPES:
+        teacher_fields = (
+            "teacher_model",
+            "teacher_adapters",
+            "teacher_model_type",
+            "teacher_model_revision",
+            "teacher_deepspeed",
+            "offload_teacher_model",
+            "teacher_tags",
+            "teacher_tag_key",
+            "teacher_backend",
+            "teacher_model_parallel_spec",
+            "teacher_sampler_parallel_spec",
         )
-    if (
-        cfg.teacher_model_type is not None
-        and model_config is not None
-        and cfg.teacher_model_type != model_config.model_type
+        requested = sorted(name for name in teacher_fields if _user_set(cfg, name))
+        if requested:
+            raise ValueError(
+                f"{requested} are implemented only by GKD and the policy recipes; got rl_type={cfg.rl_type!r}."
+            )
+        return
+    remote = distributed_config is not None and distributed_config.mode == 'remote'
+    if remote and teachers and (cfg.teacher_model_revision is not None or cfg.teacher_model_type is not None):
+        raise ValueError(
+            'remote teacher model revision and type are server-owned; unset teacher_model_revision and '
+            'teacher_model_type or run mode=ray.'
+        )
+    if remote and (
+        cfg.teacher_model_parallel_spec is not None or cfg.teacher_sampler_parallel_spec is not None
+    ):
+        raise ValueError('remote teacher parallel specs are server-owned; unset them or run mode=ray.')
+    teacher_active = bool(teachers or cfg._teacher_dynamic_self or cfg._teacher_use_disable_adapter)
+    if teacher_active and not teachers and cfg.teacher_backend == 'sampler':
+        if rollout_config is None or rollout_config.async_mode != 'none' or rollout_config.parameter_sync_step != 1:
+            raise ValueError(
+                'dynamic self-teacher with teacher_backend=sampler requires async_mode=none and '
+                'parameter_sync_step=1 so every score uses the current policy weights.'
+            )
+        if cfg.rl_type == 'gkd' and cfg.lmbda != 1.0:
+            raise ValueError(
+                'dynamic self-teacher with teacher_backend=sampler requires lmbda=1; off-policy '
+                'updates would score against stale sampler weights.'
+            )
+    if cfg.rl_type in POLICY_RL_TYPES and not teacher_active:
+        teacher_knobs = (
+            'teacher_backend', 'teacher_kl_coef', 'advantage_reweight', 'rlsd_lambda',
+            'rlsd_reweight_clip_range', 'rlsd_lambda_warmup_steps', 'rlsd_lambda_decay_steps',
+            'rlsd_negative_only', 'sdar_loss_coef', 'sdar_gate_beta'
+        )
+        requested = sorted(name for name in teacher_knobs if name in _changed_fields(cfg))
+        if requested:
+            raise ValueError(
+                f'{requested} require a teacher_model or dynamic self-teacher; this policy run has neither.'
+            )
+    if remote and cfg.teacher_backend == 'model' and teachers and (
+        cfg.teacher_adapters or cfg.teacher_deepspeed or cfg.offload_teacher_model
     ):
         raise ValueError(
-            f"heterogeneous teachers are not supported yet: teacher_model_type={cfg.teacher_model_type!r} "
-            f"differs from the policy family ({model_config.model_type!r}), and the teacher forward "
-            "assumes the policy-side batch layout, so it would crash on the packed 4D attention mask. "
-            "Use a same-family teacher checkpoint; teacher_model_type unset inherits the policy family."
+            'remote model teachers are server-owned; teacher_adapters, teacher_deepspeed and '
+            'offload_teacher_model require mode=ray.'
         )
+    if remote and cfg.teacher_backend == 'sampler' and cfg._teacher_use_disable_adapter:
+        raise ValueError(
+            'remote sampler dynamic self-teacher cannot disable the policy adapter; run mode=ray '
+            'or use teacher_backend=model.'
+        )
+    if cfg.teacher_tags is not None:
+        if len(teachers) < 2:
+            if cfg.teacher_tags:
+                raise ValueError("teacher_tags is only valid with multiple teacher_model entries.")
+        else:
+            if len(cfg.teacher_tags) != len(teachers):
+                raise ValueError("teacher_tags must have one tag list per teacher_model entry.")
+            seen = set()
+            for index, tags in enumerate(cfg.teacher_tags):
+                if isinstance(tags, str) or not isinstance(tags, (list, tuple)) or not tags:
+                    raise ValueError(f"teacher_tags[{index}] must be a non-empty list of tags.")
+                for tag in tags:
+                    tag = str(tag)
+                    if tag in seen:
+                        raise ValueError(f"teacher tag {tag!r} is assigned to more than one teacher.")
+                    seen.add(tag)
+    elif len(teachers) > 1:
+        raise ValueError("multiple teacher_model entries require teacher_tags.")
+    if cfg.teacher_backend == "sampler":
+        if cfg.rl_type == "gkd" and cfg.gkd_logits_topk is None:
+            raise ValueError(
+                "teacher_backend='sampler' cannot provide full-vocab GKD logits; set "
+                "teacher_backend='model' or choose a positive gkd_logits_topk."
+            )
+        if cfg.teacher_model_parallel_spec is not None:
+            raise ValueError("teacher_model_parallel_spec is only valid with teacher_backend='model'.")
+        if cfg.teacher_deepspeed or cfg.offload_teacher_model:
+            raise ValueError("teacher_deepspeed/offload_teacher_model require teacher_backend='model'.")
+        if cfg.teacher_sampler_parallel_spec is not None:
+            axes = DeviceMesh.parse_spec(cfg.teacher_sampler_parallel_spec)
+            rejected = sorted(set(axes) - {"tp_size", "dp_size"})
+            if rejected:
+                raise ValueError(
+                    f"teacher_sampler_parallel_spec={cfg.teacher_sampler_parallel_spec!r}: only tp/dp "
+                    f"are supported for the teacher sampler; got {rejected}."
+                )
+    elif cfg.teacher_backend == "model":
+        if cfg.teacher_sampler_parallel_spec is not None:
+            raise ValueError("teacher_sampler_parallel_spec is only valid with teacher_backend='sampler'.")
+        if distributed_config is not None and cfg.teacher_model_parallel_spec is not None:
+            requested = {
+                key: value
+                for key, value in DeviceMesh.parse_spec(cfg.teacher_model_parallel_spec).items() if value != 1
+            }
+            effective = {key: value for key, value in _effective_model_axes(distributed_config).items() if value != 1}
+            if requested != effective:
+                raise ValueError(
+                    "teacher_model_parallel_spec must match the policy training layout in P0; "
+                    "different student/teacher Megatron parallel layouts are not supported yet."
+                )
+    else:
+        raise ValueError(f"Unknown teacher_backend={cfg.teacher_backend!r}.")
+    if (cfg._teacher_use_disable_adapter or not teachers) and (
+        cfg.teacher_model_parallel_spec is not None or cfg.teacher_sampler_parallel_spec is not None
+    ):
+        raise ValueError("dynamic self-teacher reuses the policy topology; teacher parallel specs must be unset.")
+    if not teachers and (cfg.teacher_model_type is not None or cfg.teacher_model_revision is not None):
+        raise ValueError("dynamic self-teacher reuses the policy model; teacher model type/revision must be unset.")
+    if (cfg.teacher_deepspeed or cfg.offload_teacher_model) and not teachers:
+        raise ValueError("teacher_deepspeed/offload_teacher_model require a distinct teacher_model.")
 
 
 def _check_auxiliary_adapters(cfg: "RLConfig", reward_config: Optional["RewardConfig"] = None) -> None:

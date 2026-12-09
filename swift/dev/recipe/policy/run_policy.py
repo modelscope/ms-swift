@@ -35,6 +35,7 @@ from swift.dev.recipe.utils import (
     save_training_checkpoint,
     save_training_step,
     snapshot_initial_adapter,
+    write_ckpt_args_json,
 )
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.storage import local_run_dir
@@ -277,16 +278,7 @@ def prepare_policy_batch(
             **batching,
             **({"disable_lora": True} if resources.reference is resources.model else {}),
         )
-    teacher = None
-    if resources.teacher is not None or resources.privileged is not None:
-        model = resources.teacher if resources.teacher is not None else resources.model
-        view = collect(resources.privileged(lane)) if resources.privileged is not None else lane
-        teacher = model.forward_only(
-            inputs=view,
-            **scoring,
-            **batching,
-            **({"disable_lora": True} if resources.teacher is resources.model else {}),
-        )
+    teacher = resources.teacher.score_logps(lane) if resources.teacher is not None else None
     old = None
     if rl.rollout_importance_sampling_mode or rl.log_rollout_offpolicy_metrics:
         old = resources.model.forward_only(inputs=lane, **scoring, **batching)
@@ -299,6 +291,8 @@ def prepare_policy_batch(
         scores=scores,
         global_step=state.global_step,
     )
+    if teacher is not None:
+        summary.update(teacher.metrics)
     if pad:
         if len(targets) != len(lane):
             raise ValueError("DP pad strip requires the estimator to preserve row count.")
@@ -422,6 +416,7 @@ class PolicyMetrics:
         self.versions: list[int] = []
         #: What the last advantage call reported, logged under ``advantage/``.
         self.advantage_summary: dict = {}
+        self.teacher_summary: dict = {}
         #: The rollout-side importance-sampling correction, logged under ``rollout_correction/``.
         self.correction: dict = {}
         #: How many prepared batches (rollout iterations) this run has folded.
@@ -434,6 +429,7 @@ class PolicyMetrics:
         self.versions[:] = list(version_spans)
         self.iteration += 1
         self.advantage_summary.clear()
+        self.teacher_summary.clear()
         for source, key in (("absmean_advantage", "absmean"), ("zero_advantage_rows", "zero_rows")):
             if source in summary:
                 self.advantage_summary[key] = summary[source]
@@ -442,6 +438,8 @@ class PolicyMetrics:
         for key, value in summary.items():
             if key.startswith("unscored_"):
                 self.advantage_summary[key] = value
+            elif key.startswith("teacher_"):
+                self.teacher_summary[key] = value
         if self.critic is not None:
             # The critic estimator reports flags per row instead of per-lane counts, and the reward
             # it used is its own total (the critic's scores are not an ORM score column).
@@ -457,6 +455,7 @@ class PolicyMetrics:
         driver = driver if driver is not None else self.driver
         extra = self.reward_metric.calculate()
         extra.update({f"advantage/{key}": value for key, value in self.advantage_summary.items()})
+        extra.update(self.teacher_summary)
         extra.update({f"rollout_correction/{key}": value for key, value in self.correction.items()})
         if self.versions:
             versions = self.versions
@@ -505,6 +504,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
     # The prompt rows stay the loaded (arrow-backed) dataset: the estimator samples them by index and
     # the dataloader reads each row when it is drawn, so no prompt list is ever built.
     prompt_rows = load_prompt_rows(configs.dataset)
+    columns = set(getattr(prompt_rows, 'column_names', ()) or ())
+    teacher_view = bool({'teacher_prompt', 'teacher_images'}.intersection(columns))
+    if teacher_view and not rl.teacher_model:
+        rl._teacher_dynamic_self = True
     template, resource_plan, meshes = initialize_rl_devices(
         configs,
         output_dir=output_dir,
@@ -529,7 +532,7 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
         batch_size=batch_size,
         resource_plan=resource_plan,
         auxiliary_meshes=meshes,
-        teacher_prompt="teacher_prompt" in getattr(prompt_rows, "column_names", ()),
+        teacher_prompt=teacher_view,
     )
     remote = configs.distributed.mode == "remote"
     dataloader = build_prompt_dataloader(
@@ -625,6 +628,10 @@ def run_policy(configs: RecipeConfigs, *, output_dir: str = "output", _save_fina
                     state.global_step,
                     async_save=checkpoint.async_save and not is_final,
                 )
+        if not remote:
+            write_ckpt_args_json(
+                path, None, configs.model, configs.template, configs.tuner, configs.quantize,
+                dataset_config=configs.dataset, task_type=configs.model.task_type, rl_config=rl)
         return path
 
     ema = None

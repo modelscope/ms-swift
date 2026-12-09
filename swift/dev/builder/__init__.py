@@ -39,6 +39,7 @@ from .sampler import (
 )
 from .sandbox import TOOL, build_env_pool, build_tools, resolve_tool_plugins
 from .template import build_template, build_template_from_spec, build_template_spec
+from .teacher import build_teacher_cluster, teacher_group_requests, teacher_sampler_layout
 
 __all__ = [
     "SUPPORTED_TUNER_TYPES",
@@ -75,6 +76,9 @@ __all__ = [
     "build_template",
     "build_template_from_spec",
     "build_template_spec",
+    "build_teacher_cluster",
+    "teacher_group_requests",
+    "teacher_sampler_layout",
     "TOOL",
     "build_env_pool",
     "build_tools",

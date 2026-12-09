@@ -371,12 +371,15 @@ def test_distillation_submits_one_teacher_signal_batch_per_update(monkeypatch):
     recipe = import_module("swift.dev.recipe.distill.run_distill")
     model = Model(2)
     progress = state(model)
-    # The driver-side teacher_signal is stubbed at its seam; this test pins the micro-batch slicing.
-    monkeypatch.setattr(recipe, "teacher_signal", lambda cluster, rows, use_student: {"teacher_logits": tuple(rows)})
+
+    class Teacher:
+        def score_gkd(self, rows, *, topk):
+            return SimpleNamespace(gkd_kwargs=lambda **kwargs: {"teacher_logits": tuple(rows)}, metrics={})
+
     assert (
         recipe.train_distill_rows(
-            SimpleNamespace(model=model), progress, list(range(44)), None, True,
-            train_batch_size=4, save=None
+            SimpleNamespace(model=model, teacher=Teacher()), progress, list(range(44)), None, True,
+            train_batch_size=4, topk=None, sft_alpha=0.0, save=None
         )
         == 2
     )
@@ -401,7 +404,7 @@ def test_distill_entry_budgets_updates_across_prompt_loader_batches(monkeypatch,
     # initialize_rl_devices takes the RecipeConfigs positional first, then keywords.
     monkeypatch.setattr(recipe, "initialize_rl_devices", lambda *args, **kwargs: (None, None, None))
     monkeypatch.setattr(recipe, "distill_off_policy_rows", lambda rows: rows)
-    monkeypatch.setattr(recipe, "distill_encode_row", lambda template: (lambda row, return_length=True: row))
+    monkeypatch.setattr(recipe, "distill_encode_row", lambda template, tag_key='dataset': (lambda row, return_length=True: row))
     # The DP size resolves through resolve_rl_dp_size; one rank keeps the hand-computed budget unchanged.
     monkeypatch.setattr("swift.dev.builder.resolve_rl_dp_size", lambda *args: 1)
 
@@ -461,8 +464,16 @@ def test_online_updates_drop_all_samples_outside_full_ga_windows(recipe_name, co
         )
     elif recipe_name == "distill":
         recipe = import_module("swift.dev.recipe.distill.run_distill")
-        monkeypatch.setattr(recipe, "teacher_signal", lambda cluster, rows, use_student: {"teacher_logits": tuple(rows)})
-        recipe.train_distill_rows(cluster, progress, rows, [1] * count, True, train_batch_size=4, save=None)
+
+        class Teacher:
+            def score_gkd(self, rows, *, topk):
+                return SimpleNamespace(gkd_kwargs=lambda **kwargs: {"teacher_logits": tuple(rows)}, metrics={})
+
+        distill_cluster = SimpleNamespace(model=progress.model, teacher=Teacher())
+        recipe.train_distill_rows(
+            distill_cluster, progress, rows, [1] * count, True, train_batch_size=4,
+            topk=None, sft_alpha=0.0, save=None
+        )
     else:
         recipe = import_module("swift.dev.recipe.rft.run_rft")
         recipe.train_selected_samples(cluster, progress, rows, [1] * count, 4, 0)
@@ -486,14 +497,14 @@ def test_online_recipe_positional_prefix_is_identical():
     # or swallowed parameter stays import-green, so only a signature cross-check catches it.
     import inspect
 
-    from swift.dev.recipe.distill.run_distill import run_gkd, run_mopd, run_opsd
+    from swift.dev.recipe.distill.run_distill import run_gkd
     from swift.dev.recipe.rft.run_rft import run_rft
 
     expected = [
         'model_config', 'template_config', 'dataset_config', 'train_config',
         'distributed_config', 'checkpoint_config', 'rollout_config', 'rl_config',
     ]
-    for fn in (run_rft, run_gkd, run_opsd, run_mopd):
+    for fn in (run_rft, run_gkd):
         params = list(inspect.signature(fn).parameters.values())
         positional = [p.name for p in params
                       if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)]

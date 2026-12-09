@@ -495,13 +495,13 @@ See [generation_config](https://huggingface.co/docs/transformers/main_classes/te
 
 Used by `swift rl`. Besides this section, it also accepts training, sampling, and reward arguments.
 
-- 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'opsd', 'mopd', 'rft'. Default: 'dpo'.
+- 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'rft'. Default: 'dpo'.
 - ref_model: id or path of the reference model. Needs to be passed when using dpo, kto, ppo, grpo, etc. with full-parameter training. Default: None, set to `--model`.
 - ref_adapters: list of adapter paths of the reference model. When using LoRA weights produced by SFT for DPO/KTO/GRPO, set `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`. When resuming training in that scenario, set `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`. Default: `[]`.
 - ref_model_type: same as model_type, acting on the reference model. Default: None.
 - ref_model_revision: same as model_revision, acting on the reference model. Default: None.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None.
-- 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for opsd, mopd, rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
+- 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
 - max_completion_length: maximum number of generated tokens. Default: 512. `--response_length` on the command line is its alias. In multi-turn training, the generation length per turn is controlled by `max_new_tokens`. The two are independent.
 - label_smoothing: label smoothing coefficient of DPO. Default: 0.
 - rpo_alpha: from the [RPO paper](https://arxiv.org/abs/2404.19733). Controls the weight of the NLL term (that is, the SFT loss) in the loss, `loss = dpo_loss + rpo_alpha * sft_loss`. The paper recommends 1.0. Default: None, which introduces no SFT loss.
@@ -591,7 +591,7 @@ For the meaning of the arguments see [the TRL PPO trainer documentation](https:/
 - log_rollout_offpolicy_metrics: when rollout_importance_sampling_mode is not set, whether to record the training-inference mismatch diagnostic metrics (KL, PPL, etc.). When the mode is set, the metrics are recorded automatically. Default: False.
 - off_policy_sequence_mask_delta: Off-Policy Sequence Masking threshold, from the [paper](https://arxiv.org/abs/2512.02556). When set, `mean(old_policy_logps - policy_logps)` is computed for each sequence. If the value is greater than the threshold and the advantage of the sequence is negative, the sequence does not take part in the loss computation. Default: None.
 - router_replay_mode: router replay mode when training an MoE model. Options are 'disabled', 'R2', 'R3'. Default: 'disabled'. R3 replays the routing exported by the sampler, so the sampler-side vLLM engine must enable `enable_return_routed_experts` in `vllm_engine_kwargs` (e.g. `--vllm_engine_kwargs '{"enable_return_routed_experts": true}'`); without it the engine exports no routing and training fails loudly instead of degrading. R2 is not supported with `--mode remote`.
-- actor_param_dtype: [v5] storage precision of the policy parameters during online training (grpo/ppo/real/gkd/opsd/mopd). Options are 'float32', 'float16', 'bfloat16'. Default: 'float32'. The compute precision is still decided by `torch_dtype`. The two are independent, and half-precision storage usually takes the same type as the compute precision (for example `--torch_dtype float16 --actor_param_dtype float16`). Under LoRA the base is frozen, and half precision saves about half of the GPU memory (for example, a 30B MoE). The cost is that the merged weights published to the sampling engine carry half-precision rounding. This argument does not take effect under full-parameter training, the megatron backend, or remote mode, and setting it explicitly is rejected.
+- actor_param_dtype: [v5] storage precision of the policy parameters during online training (grpo/ppo/real/gkd). Options are 'float32', 'float16', 'bfloat16'. Default: 'float32'. The compute precision is still decided by `torch_dtype`. The two are independent, and half-precision storage usually takes the same type as the compute precision (for example `--torch_dtype float16 --actor_param_dtype float16`). Under LoRA the base is frozen, and half precision saves about half of the GPU memory (for example, a 30B MoE). The cost is that the merged weights published to the sampling engine carry half-precision rounding. This argument does not take effect under full-parameter training, the megatron backend, or remote mode, and setting it explicitly is rejected.
 - enable_sampling_replay: [v5] whether to enable sampling replay. Default: False.
 
 ### CHORD arguments
@@ -614,18 +614,19 @@ For the meaning of the arguments see [the TRL PPO trainer documentation](https:/
 
 ### Teacher model arguments
 
-The teacher model arguments are used in gkd, opsd, mopd, rft, and grpo (rlsd, sdar).
+The teacher model arguments are used in gkd, rft, and grpo (OPD-RL, RLSD, SDAR).
 
-- teacher_model: list of teacher model ids or paths. Several teachers correspond to teacher_weights in list order. Default: None.
+- teacher_backend: [v5] teacher scoring backend: 'sampler' or 'model'. Default: 'sampler'. Full-vocab GKD (gkd_logits_topk unset) must explicitly select 'model'.
+- teacher_model: list of teacher model ids or paths. Multiple teachers are routed per sample by teacher_tags; they are never mixed with weights. Default: None.
 - teacher_adapters: list of LoRA weight paths loaded by teacher_model. Default: `[]`. When specified explicitly together with teacher_model, an independent frozen teacher model is loaded even if teacher_model and model are the same, instead of reusing by disabling the adapter.
 - teacher_model_type: same as model_type, acting on the teacher model. Default: None.
 - teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
-- teacher_deepspeed: same as deepspeed, acting on the teacher model. Default: None, which uses the deepspeed configuration of the training model.
-- offload_teacher_model: offload the teacher model to save GPU memory, and load it when sampling or computing logps. Effective only when teacher_model is set. Default: False.
-- teacher_weights: [v5] list of weights of several teachers. Default: None, with equal weights for all teachers.
-- teacher_parallel_spec: [v5] parallel spec of the teacher model. Default: None.
-- auxiliary_placement: [v5] placement of auxiliary models (reference model, teacher model, reward model). 'pack' puts several auxiliary models on the same set of GPUs, and 'spread' spreads them across different GPUs. Default: 'pack'.
-- opsd_reverse: [v5] whether to reverse the roles of teacher and student in the opsd algorithm. Default: True.
+- teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which uses the training model's deepspeed configuration.
+- offload_teacher_model: offload the model teacher to CPU between scoring forwards. Model backend only. Default: False.
+- teacher_tags: [v5] route tags positional with teacher_model, for example `'[["math"],["code"]]'`. Required only for multiple teachers; tags must be non-empty, unique, and non-overlapping.
+- teacher_tag_key: [v5] dataset column used for per-sample routing. Default: 'dataset'.
+- teacher_model_parallel_spec: [v5] training parallel spec for a model teacher. P0 requires the effective policy layout; None inherits it.
+- teacher_sampler_parallel_spec: [v5] inference parallel spec for a sampler teacher. Only tp/dp are accepted and PP is fixed to 1. None inherits the student sampler's TP/DP.
 
 ### RFT arguments
 

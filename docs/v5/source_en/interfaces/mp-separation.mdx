@@ -136,7 +136,7 @@ There are only three rules for connections:
 
 Run semantics: clicking any node runs all of its preceding nodes. Nodes without dependencies run in parallel (for example, the model and the dataset are built at the same time), and nodes with dependencies run in wire order up to the clicked node. Resource-group nodes are built once per session; clicking again does not rebuild the model or dataset. The actual output of a finished node can be inspected, for example the trajectories delivered by streaming_driver, the advantage values written back by advantage, or the training receipt of train_step.
 
-The canvas provides GRPO, PPO, RFT, OPSD, RSI, SFT, DPO, KTO, Embedding, Reranker, SeqCls and Decision scaffolds, each generating two topologies by training type (LoRA / full-parameter). After loading, nodes can be added or removed and wires can be changed, which is equivalent to changing one component or one call line in the script below. For offline algorithms, the data format is declared explicitly through the `format` argument of the `encode` node and is not inferred from the row shape.
+The canvas provides GRPO, PPO, RFT, RSI, SFT, DPO, KTO, Embedding, Reranker, SeqCls and Decision scaffolds, each generating two topologies by training type (LoRA / full-parameter). After loading, nodes can be added or removed and wires can be changed, which is equivalent to changing one component or one call line in the script below. For offline algorithms, the data format is declared explicitly through the `format` argument of the `encode` node and is not inferred from the row shape.
 
 ## Component-based GRPO training
 

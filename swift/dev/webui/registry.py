@@ -10,7 +10,7 @@ ADVANTAGE_OPTIONS = ('grpo', 'grpo_passk', 'gae', 'rloo', 'remax', 'gpg', 'opo',
 #: registry's webui-facing mirror, NOT the dev recipe's own loss mapping.
 LOSS_OPTIONS = ('cross_entropy', 'channel', 'mse', 'chunked_cross_entropy', 'grpo', 'ppo',
                 'ppo_value', 'gspo', 'sapo', 'cispo', 'dis', 'bnpo', 'dr_grpo', 'real', 'gpg',
-                'gkd', 'opsd', 'mopd', 'kl_cov', 'clip_cov', 'geo_mean', 'dpo', 'kto',
+                'gkd', 'kl_cov', 'clip_cov', 'geo_mean', 'dpo', 'kto',
                 'cpo', 'orpo', 'simpo', 'dro', 'dppo_kl', 'dppo_tv', 'infonce', 'contrastive',
                 'online_contrastive', 'cosine_similarity', 'pointwise_reranker',
                 'listwise_reranker', 'seq_cls', 'reward', 'scoring', 'distill_rps',

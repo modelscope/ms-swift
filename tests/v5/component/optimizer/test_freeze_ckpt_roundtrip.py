@@ -5,7 +5,7 @@ import json
 import os
 
 from swift.dev.cli.parser import _restore_checkpoint_args, select_tuner
-from swift.dev.config import CheckpointConfig, ModelConfig, TemplateConfig, TunerConfig
+from swift.dev.config import CheckpointConfig, ModelConfig, RLConfig, TemplateConfig, TunerConfig
 from swift.dev.recipe.utils import write_ckpt_args_json
 
 FREEZE_KEYS = ('freeze_llm', 'freeze_vit', 'freeze_aligner')
@@ -71,6 +71,51 @@ def test_freeze_keys_roundtrip_through_restore(tmp_path):
     assert not set(FREEZE_KEYS) & set(reader_tuner._explicit_fields)
     # ...and the restored config survives the full->None fold (the resume keeps its towers frozen).
     assert select_tuner(reader_tuner) is reader_tuner
+
+
+def test_teacher_config_roundtrip_through_restore(tmp_path):
+    ckpt = str(tmp_path)
+    writer_rl = RLConfig(
+        rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', gkd_logits_topk=None, lmbda=0.5,
+        teacher_deepspeed='zero2', offload_teacher_model=True)
+    write_ckpt_args_json(
+        ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl)
+    with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
+        args = json.load(f)
+    assert args['teacher_model'] == ['teacher']
+    assert args['teacher_backend'] == 'model'
+    assert args['gkd_logits_topk'] is None
+    assert args['lmbda'] == 0.5
+    assert args['teacher_deepspeed'] == 'zero2'
+    assert args['offload_teacher_model'] is True
+
+    reader_rl = RLConfig(rl_type='gkd')
+    configs = [ModelConfig(model=ckpt), reader_rl, CheckpointConfig()]
+    _restore_checkpoint_args(configs, default_load_args=True)
+    assert reader_rl.teacher_model == ['teacher']
+    assert reader_rl.teacher_backend == 'model'
+    assert reader_rl.gkd_logits_topk is None
+    assert reader_rl.lmbda == 0.5
+    assert reader_rl.teacher_deepspeed == 'zero2'
+    assert reader_rl.offload_teacher_model is True
+
+
+def test_dynamic_self_teacher_flags_roundtrip_through_restore(tmp_path):
+    ckpt = str(tmp_path)
+    writer_rl = RLConfig(
+        rl_type='grpo', teacher_model=None, _teacher_dynamic_self=True, _teacher_use_disable_adapter=True)
+    write_ckpt_args_json(ckpt, None, ModelConfig(model=ckpt), TemplateConfig(), rl_config=writer_rl)
+    with open(os.path.join(ckpt, 'args.json'), encoding='utf-8') as f:
+        args = json.load(f)
+    assert args['_teacher_dynamic_self'] is True
+    assert args['_teacher_use_disable_adapter'] is True
+
+    reader_rl = RLConfig(rl_type='grpo')
+    configs = [ModelConfig(model=ckpt), reader_rl, CheckpointConfig()]
+    _restore_checkpoint_args(configs, default_load_args=True)
+    assert reader_rl.teacher_model is None
+    assert reader_rl._teacher_dynamic_self is True
+    assert reader_rl._teacher_use_disable_adapter is True
 
 
 def test_default_full_roundtrip_still_folds_to_none(tmp_path):

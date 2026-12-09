@@ -41,9 +41,7 @@ The table below lists all scaffold commands. The variant column is the sub-comma
 | PPO Proximal Policy Optimization | `swift rl` | `--rl_type ppo` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#5000` | — | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
 | GRPO Group Relative Policy Optimization | `swift rl` | `--rl_type grpo` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#5000` | — | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
 | RFT Rejection Sampling Fine-tuning | `swift rl` | `--rl_type rft` | `causal_lm` | `grpo` `rlvr` `math` | `AI-MO/NuminaMath-TIR#2000` | — | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
-| GKD online distillation | `swift rl` | `--rl_type gkd` | `causal_lm` | | `AI-ModelScope/alpaca-gpt4-data-zh#5000` | — | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
-| OPSD online self-distillation | `swift rl` | `--rl_type opsd` | `causal_lm` | | `AI-MO/NuminaMath-TIR#2000` | — | [opsd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) |
-| MOPD multi-teacher online distillation | `swift rl` | `--rl_type mopd` | `causal_lm` | | `AI-MO/NuminaMath-TIR#2000` | — | [mopd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) |
+| GKD full-vocab / top-k / multi-teacher distillation | `swift rl` | `--rl_type gkd` | `causal_lm` | | `AI-MO/NuminaMath-TIR#2000` | — | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
 | Inference (generation) | `swift infer` | — | `causal_lm` | | `AI-ModelScope/alpaca-gpt4-data-zh#500` | — | [infer](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/transformers) |
 | Inference (reward model scoring) | `swift infer` | `--task_type seq_cls` | `causal_lm` `seq_cls` | `dpo` `rlhf` `pairwise` | `hjh0119/shareAI-Llama3-DPO-zh-en-emoji#200` | — | [reward_model](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/reward_model) |
 | Inference (embedding) | `swift infer` | `--task_type embedding` | `causal_lm` `embedding` | `similarity` `embedding` | `sentence-transformers/stsb:positive#200` | — | [embedding](https://github.com/modelscope/ms-swift/tree/main/examples/v5/infer/embedding) |
@@ -2496,11 +2494,14 @@ if __name__ == '__main__':
 
 ```bash
 # pip install vllm
-CUDA_VISIBLE_DEVICES=0,1 \
+# Model teacher needs two additional cards for the two-rank training group.
+CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift rl \
     --rl_type gkd \
     --model <model> \
     --teacher_model Qwen/Qwen3.5-9B \
+    --teacher_backend model \
+    --nproc_per_node 2 \
     --dataset '<dataset>' \
     --tuner lora \
     --target_modules all-linear \
@@ -2538,7 +2539,6 @@ from swift.dev.config import (
 )
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS,
     build_distill_driver,
     distill_group_requests,
     distill_off_policy_rows,
@@ -2576,7 +2576,7 @@ def build_configs() -> RecipeConfigs:
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         rl=RLConfig(
-            rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'],
+            rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
             lmbda=0.5, beta=0.5, num_generations=1, sampling_temperature=1.0,
             max_completion_length=2048),
         rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
@@ -2595,7 +2595,7 @@ def main() -> None:
 
     template, resource_plan, auxiliary_meshes = initialize_rl_devices(
         configs, output_dir=output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
+        group_requests=lambda: distill_group_requests(configs))
     dataset_rows = distill_off_policy_rows(prompt_rows)
     if rl_config.lmbda < 1.0 and not dataset_rows:
         raise ValueError(
@@ -2623,8 +2623,8 @@ def main() -> None:
     max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='gkd-example')
 
     cluster = initialize_distill_cluster(
-        configs, template=template, max_steps=max_steps, signal=DISTILL_SIGNALS[rl_config.rl_type],
-        train_batch_size=train_batch_size, batch_size=batch_size,
+        configs, template=template, max_steps=max_steps,
+        batch_size=batch_size,
         resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
 
     dataloader = build_prompt_dataloader(
@@ -2661,7 +2661,9 @@ def main() -> None:
                 return True
             rows = [dataset_rows[(dataset_offset + i) % len(dataset_rows)] for i in range(batch_size)]
             dataset_offset = (dataset_offset + batch_size) % len(dataset_rows)
-            train_distill_rows(cluster, state, rows, None, False, train_batch_size=train_batch_size, save=save)
+            train_distill_rows(
+                cluster, state, rows, None, False, train_batch_size=train_batch_size,
+                topk=rl_config.gkd_logits_topk, sft_alpha=rl_config.sft_alpha, save=save)
         return False
 
     sync_every = rollout_config.parameter_sync_step
@@ -2692,7 +2694,8 @@ def main() -> None:
                         p + r for p, r in zip(facts.get('prompt_lengths') or (), facts.get('response_lengths') or ())
                     ]
                     train_distill_rows(
-                        cluster, state, rows, lengths, True, train_batch_size=train_batch_size, save=save)
+                        cluster, state, rows, lengths, True, train_batch_size=train_batch_size,
+                        topk=rl_config.gkd_logits_topk, sft_alpha=rl_config.sft_alpha, save=save)
                     batches += 1
                     roll = train_off_policy()
                     finished = not roll or state.reached_max() or state.should_stop()
@@ -2706,7 +2709,7 @@ def main() -> None:
         state.handler.on_train_end()
         save_final_checkpoint(cluster.model, save, enabled=True)
     finally:
-        owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
+        owned = [('teacher', cluster.teacher)]
         finalize_rl_resources(
             state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
             rollout=cluster.rollout, remote_run=False, driver=driver, recipe='GKD-example',
@@ -2715,424 +2718,6 @@ def main() -> None:
                 if actor is not None and callable(close := getattr(actor, 'close', None))
             ])
     print(f'GKD finished: {state.global_step} optimizer steps')
-
-if __name__ == '__main__':
-    main()
-```
-
-#### swift rl --rl_type opsd
-
-```bash
-# pip install vllm
-CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
-    --rl_type opsd \
-    --model <model> \
-    --teacher_model <model> \
-    --external_plugins examples/v5/rl/opsd/opsd_plugin.py \
-    --dataset '<dataset>' \
-    --tuner lora \
-    --target_modules all-linear \
-    --lmbda 1.0 \
-    --num_generations 1 \
-    --sampler_mode colocate \
-    --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 2048 \
-    --max_length 8192 \
-    --output_dir output/opsd
-```
-
-```python
-import math
-from pathlib import Path
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
-from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import effective_colocate
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
-from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS,
-    build_distill_driver,
-    distill_group_requests,
-    initialize_distill_cluster,
-)
-from swift.dev.recipe.distill.run_distill import train_distill_rows
-from swift.dev.recipe.online import publish_policy, reclaim_training_devices
-from swift.dev.recipe.utils import (
-    StepState,
-    build_save_knobs,
-    close_driver_preserving_error,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    prompt_rows_from_dataset,
-    resolve_generation_batch_size,
-    resolve_rollout_max_steps,
-    rollout_step_budget,
-    save_final_checkpoint,
-    save_training_step,
-    snapshot_initial_adapter,
-    stream_batch_size,
-)
-from swift.dev.utils.plugin import PluginRegistry
-
-def build_configs() -> RecipeConfigs:
-    """The run as typed Config objects -- the same knob values as opsd.sh."""
-    return RecipeConfigs(
-        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
-        template=TemplateConfig(max_length=8192),
-        dataset=DatasetConfig(dataset=['<dataset>']),
-        train=TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=4, gradient_accumulation_steps=1,
-            learning_rate=2e-5, warmup_ratio=0.05, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
-        checkpoint=CheckpointConfig(output_dir='output/opsd', save_steps=100, save_total_limit=2, save_only_model=True),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        rl=RLConfig(
-            rl_type='opsd', teacher_model=['<model>'],
-            lmbda=1.0, opsd_reverse=True, num_generations=1, sampling_temperature=1.0,
-            max_completion_length=2048),
-        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
-        reward=RewardConfig(),
-        quantize=QuantizeConfig(),
-    )
-
-def main() -> None:
-    configs = build_configs()
-    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
-    checkpoint_config, dataset_config = configs.checkpoint, configs.dataset
-    output_dir = checkpoint_config.output_dir
-    ga = train_config.gradient_accumulation_steps
-
-    PluginRegistry.load_external([str(Path(__file__).resolve().parent / 'opsd_plugin.py')])
-
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
-    if not any((extra or {}).get('teacher_prompt') for extra in extras):
-        raise ValueError(
-            'OPSD requires a per-sample `teacher_prompt` dataset column carrying the privileged '
-            'context (reference / rubric); no row provides one. Add it with a dataset plugin '
-            '(opsd_plugin.py next to this file), or use rl_type gkd.')
-
-    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        configs, output_dir=output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
-    train_batch_size = train_config.per_device_train_batch_size * dp
-    generation_batch_size = resolve_generation_batch_size(
-        rollout_config.generation_batch_size, num_prompts=len(prompts),
-        num_generations=rl_config.num_generations, num_iterations=1,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
-    colocate = effective_colocate(rollout_config, resource_plan)
-    batch_size = stream_batch_size(
-        colocate=colocate, generation_batch_size=generation_batch_size,
-        num_generations=max(1, rl_config.num_generations), train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga)
-    epochs = math.ceil(train_config.num_train_epochs)
-    budget = rollout_step_budget(
-        num_prompts=len(prompts), num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
-        num_train_epochs=epochs, generation_batch_size=generation_batch_size,
-        stream_batch_rows=batch_size)
-    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='opsd-example')
-
-    cluster = initialize_distill_cluster(
-        configs, template=template, max_steps=max_steps, signal=DISTILL_SIGNALS[rl_config.rl_type],
-        train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
-
-    dataloader = build_prompt_dataloader(
-        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    steps_per_batch = max(1, batch_size // (train_batch_size * ga))
-    driver = build_distill_driver(
-        configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
-
-    state = StepState(
-        cluster.model, train_config, padding_free=configs.template.padding_free,
-        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
-        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, configs.distributed, configs.tuner,
-                                  output_dir=output_dir)
-
-    def save(name: str, is_final: bool = False) -> str:
-        state.publish_state()
-        return save_training_step(cluster.model, state.handler, name, save_knobs,
-                                  consumed_train_samples=state.global_step, is_final=is_final)
-
-    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
-
-    sync_every = rollout_config.parameter_sync_step
-    lent = False
-
-    def mark_lent() -> None:
-        nonlocal lent
-        lent = True
-
-    def sync() -> None:
-        publish_policy(cluster.engine, rollout_config, colocate=cluster.colocate, on_lend=mark_lent)
-
-    def reclaim() -> None:
-        nonlocal lent
-        if lent:
-            reclaim_training_devices(cluster.model, cluster.sampler, rollout_config)
-            lent = False
-
-    batches = 0
-    state.handler.on_train_begin()
-    try:
-        try:
-            sync()  # INITIAL PUBLICATION: the sampler must start from the student's weights (a
-            for rows, facts in driver:
-                reclaim()
-                lengths = [
-                    p + r for p, r in zip(facts.get('prompt_lengths') or (), facts.get('response_lengths') or ())
-                ]
-                train_distill_rows(cluster, state, rows, lengths, True, train_batch_size=train_batch_size, save=save)
-                batches += 1
-                finished = state.reached_max() or state.should_stop()
-                if not finished and batches % sync_every == 0:
-                    sync()
-                if finished:
-                    break
-        finally:
-            close_driver_preserving_error(driver)
-            reclaim()
-        state.handler.on_train_end()
-        save_final_checkpoint(cluster.model, save, enabled=True)
-    finally:
-        owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
-        finalize_rl_resources(
-            state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
-            rollout=cluster.rollout, remote_run=False, driver=driver, recipe='OPSD-example',
-            auxiliary_closers=[
-                (label, id(actor), close) for label, actor in owned
-                if actor is not None and callable(close := getattr(actor, 'close', None))
-            ])
-    print(f'OPSD finished: {state.global_step} optimizer steps')
-
-if __name__ == '__main__':
-    main()
-```
-
-#### swift rl --rl_type mopd
-
-```bash
-# pip install vllm
-CUDA_VISIBLE_DEVICES=0,1 \
-swift rl \
-    --rl_type mopd \
-    --model <model> \
-    --teacher_model Qwen/Qwen3.5-4B Qwen/Qwen3.5-9B \
-    --teacher_weights 0.7 0.3 \
-    --dataset '<dataset>' \
-    --tuner lora \
-    --target_modules all-linear \
-    --lmbda 1.0 \
-    --num_generations 1 \
-    --sampler_mode colocate \
-    --vllm_gpu_memory_utilization 0.5 \
-    --max_completion_length 2048 \
-    --max_length 8192 \
-    --output_dir output/mopd
-```
-
-```python
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
-from swift.dev.builder.optimizer import resolve_max_grad_norm
-from swift.dev.builder.streaming import effective_colocate
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
-from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS,
-    build_distill_driver,
-    distill_group_requests,
-    initialize_distill_cluster,
-)
-from swift.dev.recipe.distill.run_distill import train_distill_rows
-from swift.dev.recipe.online import publish_policy, reclaim_training_devices
-from swift.dev.recipe.utils import (
-    StepState,
-    build_save_knobs,
-    close_driver_preserving_error,
-    finalize_rl_resources,
-    initialize_rl_devices,
-    prompt_rows_from_dataset,
-    resolve_generation_batch_size,
-    resolve_rollout_max_steps,
-    rollout_step_budget,
-    save_final_checkpoint,
-    save_training_step,
-    snapshot_initial_adapter,
-    stream_batch_size,
-)
-
-def build_configs() -> RecipeConfigs:
-    """The run as typed Config objects -- the same knob values as mopd.sh."""
-    return RecipeConfigs(
-        model=ModelConfig(attn_impl='flash_attention_2', model='<model>', torch_dtype='bfloat16'),
-        template=TemplateConfig(
-            max_length=8192,
-            system='You are a helpful math assistant. Solve the problem step by step and put your '
-                   'final answer within \\boxed{}.'),
-        dataset=DatasetConfig(dataset=['<dataset>']),
-        train=TrainConfig(
-            num_train_epochs=1, per_device_train_batch_size=4, gradient_accumulation_steps=1,
-            learning_rate=2e-5, warmup_ratio=0.05, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
-        checkpoint=CheckpointConfig(output_dir='output/mopd', save_steps=100, save_total_limit=2, save_only_model=True),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        rl=RLConfig(
-            rl_type='mopd',
-            teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-            teacher_weights=[0.7, 0.3],
-            lmbda=1.0, opsd_reverse=True, num_generations=1, sampling_temperature=1.0,
-            max_completion_length=2048),
-        rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
-        reward=RewardConfig(),
-        quantize=QuantizeConfig(),
-    )
-
-def main() -> None:
-    configs = build_configs()
-    train_config, rollout_config, rl_config = configs.train, configs.rollout, configs.rl
-    checkpoint_config, dataset_config = configs.checkpoint, configs.dataset
-    output_dir = checkpoint_config.output_dir
-    ga = train_config.gradient_accumulation_steps
-
-    prompt_rows, prompts, extras = prompt_rows_from_dataset(configs.dataset, system=configs.template.system)
-
-    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
-        configs, output_dir=output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    dp = resolve_rl_dp_size(configs.distributed, configs.template.sequence_parallel_size)
-    train_batch_size = train_config.per_device_train_batch_size * dp
-    generation_batch_size = resolve_generation_batch_size(
-        rollout_config.generation_batch_size, num_prompts=len(prompts),
-        num_generations=rl_config.num_generations, num_iterations=1,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga)
-    colocate = effective_colocate(rollout_config, resource_plan)
-    batch_size = stream_batch_size(
-        colocate=colocate, generation_batch_size=generation_batch_size,
-        num_generations=max(1, rl_config.num_generations), train_batch_size=train_batch_size,
-        gradient_accumulation_steps=ga)
-    epochs = math.ceil(train_config.num_train_epochs)
-    budget = rollout_step_budget(
-        num_prompts=len(prompts), num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size, gradient_accumulation_steps=ga,
-        num_train_epochs=epochs, generation_batch_size=generation_batch_size,
-        stream_batch_rows=batch_size)
-    max_steps = resolve_rollout_max_steps(train_config.max_steps, budget, recipe='mopd-example')
-
-    cluster = initialize_distill_cluster(
-        configs, template=template, max_steps=max_steps, signal=DISTILL_SIGNALS[rl_config.rl_type],
-        train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=auxiliary_meshes)
-
-    dataloader = build_prompt_dataloader(
-        prompt_rows, system=configs.template.system, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    steps_per_batch = max(1, batch_size // (train_batch_size * ga))
-    driver = build_distill_driver(
-        configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=epochs, max_steps=math.ceil(max_steps / steps_per_batch))
-
-    state = StepState(
-        cluster.model, train_config, padding_free=configs.template.padding_free,
-        dp_balance=train_config.dp_balance, gradient_accumulation_steps=ga, max_steps=max_steps,
-        max_grad_norm=resolve_max_grad_norm(train_config), logging_config=configs.logging,
-        output_dir=output_dir, save_steps=checkpoint_config.save_steps)
-    save_knobs = build_save_knobs(checkpoint_config, dataset_config, configs.distributed, configs.tuner,
-                                  output_dir=output_dir)
-
-    def save(name: str, is_final: bool = False) -> str:
-        state.publish_state()
-        return save_training_step(cluster.model, state.handler, name, save_knobs,
-                                  consumed_train_samples=state.global_step, is_final=is_final)
-
-    snapshot_initial_adapter(cluster.model, save_knobs.initial_adapter_dir)
-
-    sync_every = rollout_config.parameter_sync_step
-    lent = False
-
-    def mark_lent() -> None:
-        nonlocal lent
-        lent = True
-
-    def sync() -> None:
-        publish_policy(cluster.engine, rollout_config, colocate=cluster.colocate, on_lend=mark_lent)
-
-    def reclaim() -> None:
-        nonlocal lent
-        if lent:
-            reclaim_training_devices(cluster.model, cluster.sampler, rollout_config)
-            lent = False
-
-    batches = 0
-    state.handler.on_train_begin()
-    try:
-        try:
-            sync()  # INITIAL PUBLICATION: the sampler must start from the student's weights (a
-            for rows, facts in driver:
-                reclaim()
-                lengths = [
-                    p + r for p, r in zip(facts.get('prompt_lengths') or (), facts.get('response_lengths') or ())
-                ]
-                train_distill_rows(cluster, state, rows, lengths, True, train_batch_size=train_batch_size, save=save)
-                batches += 1
-                finished = state.reached_max() or state.should_stop()
-                if not finished and batches % sync_every == 0:
-                    sync()
-                if finished:
-                    break
-        finally:
-            close_driver_preserving_error(driver)
-            reclaim()
-        state.handler.on_train_end()
-        save_final_checkpoint(cluster.model, save, enabled=True)
-    finally:
-        owned = [(f'teachers[{index}]', teacher) for index, teacher in enumerate(cluster.teachers)]
-        finalize_rl_resources(
-            state, model=cluster.model, sampler=cluster.sampler, engine=cluster.engine,
-            rollout=cluster.rollout, remote_run=False, driver=driver, recipe='MOPD-example',
-            auxiliary_closers=[
-                (label, id(actor), close) for label, actor in owned
-                if actor is not None and callable(close := getattr(actor, 'close', None))
-            ])
-    print(f'MOPD finished: {state.global_step} optimizer steps')
 
 if __name__ == '__main__':
     main()

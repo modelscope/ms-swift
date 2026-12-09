@@ -145,9 +145,19 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
     """Process, validate, bootstrap, and execute an already parsed RLHF Config set."""
     from swift.dev.config import DISTILL_RL_TYPES, POLICY_RL_TYPES, PREFERENCE_RL_TYPES, process_and_validate_configs
 
-    process_and_validate_configs(configs)
-    # One entry per family; GRPO/PPO/REAL share run_policy.
     rl_type = configs["rl_config"].rl_type
+
+    def infer_dataset_self_teacher():
+        if rl_type in POLICY_RL_TYPES and not configs["rl_config"].teacher_model:
+            from swift.dev.recipe.utils import load_prompt_rows
+
+            prompt_rows = load_prompt_rows(configs["dataset_config"])
+            columns = set(getattr(prompt_rows, 'column_names', ()) or ())
+            if {'teacher_prompt', 'teacher_images'}.intersection(columns):
+                configs["rl_config"]._teacher_dynamic_self = True
+
+    process_and_validate_configs(configs, before_validate=infer_dataset_self_teacher)
+    # One entry per family; GRPO/PPO/REAL share run_policy.
     if rl_type in POLICY_RL_TYPES:
         from swift.dev.recipe.configs import RecipeConfigs
         from swift.dev.recipe.policy import run_policy
@@ -199,7 +209,7 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
     else:
         raise ValueError(
             f"--rl_type {rl_type!r} has no recipe. Supported: grpo / ppo / real, rft, the "
-            "distillation family gkd / opsd / mopd, and the offline RLHF family "
+            "distillation family gkd, and the offline RLHF family "
             "dpo / kto / cpo / orpo / simpo / rm."
         )
     # The online family entries (distill / rft) share one positional shape.

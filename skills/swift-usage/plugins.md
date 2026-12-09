@@ -144,7 +144,7 @@ from swift.dev.dataset.loader import DatasetLoader, register_dataset
 class MyLoader(DatasetLoader):
     dataset_type = 'my_math'
     # build the rows in code (stream from a hub dataset, derive columns, ...) — see
-    # examples/rl/opsd/opsd_plugin.py for the full pattern
+    # examples/v5/infer/plugin/custom_plugins.py for the full pattern
 
 # register_dataset is keyed by cls.dataset_type: use it bare (@register_dataset)
 # or register_dataset(MyLoader) — a first name argument is NOT part of the signature

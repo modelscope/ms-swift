@@ -161,6 +161,10 @@ _CLIENT_NAME_SETTERS = {
         'the remote-resource page builds twinkle_client.sampler.vLLMSampler (ClientSampler); its '
         'set_template is name-typed (template_cls: str) and posts the name beside the serialized '
         'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
+    "builder/teacher.py:sampler.set_template('SwiftTemplate', template_spec=build_template_spec(template_config, model_config))":
+        'the remote teacher sampler is twinkle_client.sampler.vLLMSampler; its set_template is '
+        'name-typed by design and posts the server-registered Template name beside the serialized '
+        'TemplateSpec, the same HTTP contract as the recipe/utils.py entry above.',
 }
 
 

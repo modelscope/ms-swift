@@ -45,7 +45,7 @@
 - **通过命令行配置分布式训练。** 用 `--backend` 选择 transformers 或 Megatron 后端，`--mode` 选择运行方式。Megatron 的 TP / PP / CP / EP / VPP 并行也通过同一套训练命令配置。
 - **编写自定义训练循环。** `swift.dev` 提供 `ModelConfig`、`TrainConfig`、`RolloutConfig` 等配置类，以及用于组装模型、loss、reward 和采样器的 builder。
 - **本地没有 GPU 也能训练。** `--mode remote` 连接 twinkle-server，模型和采样器在服务端运行，driver 留在本地。可自建服务，或使用 ModelScope、Tinker 服务；可用模型和资源取决于服务配置。
-- **运行在线 RL 与蒸馏。** 支持 GRPO 及其变体（DAPO / GSPO / CISPO / CHORD / DRO）、PPO、RFT、GKD、OPSD 和 MOPD，并提供异步采样、delta 权重同步与采样器自适应扩缩容。Agentic RL 可通过插件接入多轮工具调用、沙箱（AgentENV / OpenEnv / 本地工作区）和外部 agent harness。
+- **运行在线 RL 与蒸馏。** 支持 GRPO 及其变体（DAPO / GSPO / CISPO / CHORD / DRO）、PPO、RFT 和 GKD，并提供异步采样、delta 权重同步与采样器自适应扩缩容。GKD 通过同一 recipe 覆盖全词表/model teacher、top-k/sampler teacher、privileged view 与多教师路由。Agentic RL 可通过插件接入多轮工具调用、沙箱（AgentENV / OpenEnv / 本地工作区）和外部 agent harness。
 - **训练偏好与打分模型。** DPO / ORPO / SimPO / KTO / CPO / RM 用于偏好学习；SFT 还支持 Embedding、Reranker、生成式 Reranker、序列分类与决策打分。
 - **评测和部署 checkpoint。** 支持 vLLM / SGLang / transformers 采样、OpenAI 兼容接口部署、EvalScope / OpenCompass 评测、GPTQ / AWQ / FP8 / BNB 量化导出，以及向 ModelScope 或 Hugging Face 推送权重。[TrainBench](#trainbenchwebui) 提供训练管理、AutoResearch 与拖拽式工作流编排。
 
@@ -112,105 +112,30 @@ trainbench
 
 ### 使用 Python
 
-使用 `swift.dev` 编写自定义训练循环。下面的 MOPD 示例结合两个冻结的教师模型和 vLLM 采样器，训练学生模型。
-
-<details><summary>完整 MOPD Python 示例</summary>
-
+使用 `swift.dev` 的 Config 对象调用与 CLI 相同的 recipe。下面的示例使用冻结的 model teacher 运行 full-vocab GKD；teacher 由 recipe 在同一作业内构建。
 
 ```python
-# pip install vllm
-# CUDA_VISIBLE_DEVICES=0,1 python mopd.py
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.config import (
-    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
-    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.distill.signal import teacher_signal
-from swift.dev.recipe.batching import optimizer_batch_slices
-from swift.dev.recipe.utils import (
-    initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
-from swift.dev.utils.scoring import copy_inputs
+    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig,
+    RewardConfig, RolloutConfig, TemplateConfig, TrainConfig,
+)
+from swift.dev.recipe.distill import run_gkd
 
-
-def main():
-    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
-    template_config = TemplateConfig(max_length=8192)
-    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
-    train_config = TrainConfig(
-        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
-    generation_batch_size = 16  # 每个批次 rollout 的 prompt 数
-    rollout_config = RolloutConfig(
-        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
-        generation_batch_size=generation_batch_size)
-    # 两个冻结的教师为学生自己的 rollout 打分；权重归一化后求和为 1。
-    rl_config = RLConfig(
-        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
-        max_completion_length=2048)
-
-    # 1. prompt：学生模型要 rollout 的数据行。
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
-
-    # 2. 设备：模板，设备组规划与 twinkle（Ray）本身。
-    template, resource_plan, teacher_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=RewardConfig(), tuner_config=TunerConfig(),
-        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    # 3. 集群：学生（LoRA），vLLM 采样器，冻结的教师（由循环里的 `teacher_signal` 发起教师 forward）。
-    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
-    batch_size = stream_batch_size(
-        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
-    cluster = initialize_distill_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
-        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
-
-    # 4. driver：流式产出学生的 rollout，每批 `batch_size` 行。
-    dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    driver = build_distill_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=train_config.max_steps * train_batch_size // batch_size)
-
-    # 5. 循环：rollout，教师打分，更新，把权重发布给采样器。
-    cluster.engine.sync_weights()
-    for trajs, _ in driver:
-        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
-            update = trajs[lo:hi]
-            signal = teacher_signal(cluster, update, True)
-            cluster.model.forward_backward(
-                inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                micro_batch_size=train_config.per_device_train_batch_size, **signal)
-            cluster.model.clip_grad_and_step(
-                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
-            print(cluster.model.calculate_metric(is_training=True))
-        cluster.engine.sync_weights()
-
-
-if __name__ == '__main__':
-    main()
+run_gkd(
+    ModelConfig(model='Qwen/Qwen3.5-4B'),
+    TemplateConfig(max_length=8192),
+    DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
+    TrainConfig(max_steps=2, per_device_train_batch_size=2),
+    DistributedConfig(mode='ray', nproc_per_node=2),
+    CheckpointConfig(output_dir='output/gkd'),
+    RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+    RLConfig(rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
+            lmbda=1.0, num_generations=1, max_completion_length=1024),
+    reward_config=RewardConfig(),
+)
 ```
 
-</details>
-
-组件 API 与自定义 loss、reward 见[组件与 MP 分离](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/mp-separation/)。
+top-k sampler teacher、privileged view、多教师路由和 GRPO teacher 变式见 `examples/v5/rl/gkd/` 与 `examples/v5/rl/grpo/teacher/`。
 
 ---
 
@@ -312,8 +237,6 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 | [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo)（DAPO / GSPO / CISPO / CHORD / DRO 等变体通过参数开启） | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | ✅ |
 | [RFT](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | ✅ |
 | [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | ✅ |
-| [OPSD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | ✅ |
-| [MOPD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | ✅ |
 | [Agentic RL](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic)（多轮工具，沙箱，外部 harness） | `swift rl --rl_type grpo --tools ... --max_turns N` | — | ✅ |
 
 非训练功能：

@@ -7,6 +7,7 @@ if TYPE_CHECKING:
     from twinkle.advantage.base import Advantage
     from twinkle.dataloader import DataLoader
     from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
+    from twinkle.teacher import TeacherCluster
     from twinkle.reward import FunctionWorker, GenerativeWorker
     from twinkle_agentic.async_rl import ClusterAdapter
     from twinkle_agentic.rollout import MultiTurnRollout
@@ -58,7 +59,7 @@ class PolicyResources(OnlineResources):
     critic: Optional[TrainingModel] = None
     adapter: Optional[ClusterAdapter] = None
     reference: Optional[TrainingModel] = None
-    teacher: Optional[TrainingModel] = None
+    teacher: Optional[TeacherCluster] = None
     orm_scorers: list[FunctionWorker | GenerativeWorker] = field(default_factory=list)
     orm_names: list[str] = field(default_factory=list)
     prm_scorers: list[FunctionWorker] = field(default_factory=list)
@@ -87,19 +88,17 @@ class PolicyResources(OnlineResources):
 
 @dataclass(kw_only=True)
 class DistillResources(OnlineResources):
-    """The distillation cluster; ``teacher_options`` describes the teachers for :func:`teacher_signal`."""
+    """The distillation cluster; GKD consumes the shared teacher component directly."""
 
-    teachers: list[TrainingModel]
-    signal: str
-    teacher_options: dict[str, Any]
+    teacher: Optional[TeacherCluster] = None
     adapter: Optional[ClusterAdapter] = None
     privileged: Optional[PrivilegedView] = None
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
             ("adapter", self.adapter),
+            ("teacher", self.teacher),
             ("privileged", self.privileged),
-            *((f"teachers[{i}]", teacher) for i, teacher in enumerate(self.teachers)),
         ]
 
 

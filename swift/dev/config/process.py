@@ -2,7 +2,7 @@
 from __future__ import annotations
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Callable, Optional
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -146,6 +146,7 @@ def process_and_validate_configs(
     add_version: Optional[bool] = None,
     create_output_dir: bool = True,
     resolve_model: bool = True,
+    before_validate: Optional[Callable[[], None]] = None,
 ) -> None:
     """Process, validate, and initialize a parsed Config mapping."""
     from .distributed_config import DistributedConfig
@@ -168,6 +169,8 @@ def process_and_validate_configs(
         plugin_config=configs.get("plugin_config"),
         reward_config=configs.get("reward_config"),
     )
+    if before_validate is not None:
+        before_validate()
     validate_configs(
         configs["model_config"],
         configs["template_config"],
@@ -704,9 +707,9 @@ def _derive_rl_task_type(model_config: "ModelConfig", rl_config: Optional["RLCon
         model_config.num_labels = 1
 
 
-# rl_type -> its default `beta` (KL / deviation-from-reference weight). opsd/mopd are self-distillation
-# (no reference-KL term by default) and rft is plain rejection-sampling SFT, so all three take 0.
-_RL_BETA_DEFAULTS = {"grpo": 0.04, "gkd": 0.5, "simpo": 2.0, "opsd": 0.0, "mopd": 0.0, "rft": 0.0}
+# rl_type -> its default `beta` (KL / deviation-from-reference weight). rft is plain
+# rejection-sampling SFT, so it takes 0.
+_RL_BETA_DEFAULTS = {"grpo": 0.04, "gkd": 0.5, "simpo": 2.0, "rft": 0.0}
 
 
 def _derive_rl_beta(rl_config: Optional["RLConfig"]) -> None:
@@ -785,9 +788,14 @@ def _derive_rl_teacher(
         value = getattr(rl_config, field)
         if isinstance(value, str):
             setattr(rl_config, field, [value])
-    # teacher_model is a list (shared with MOPD); self-distillation is when the one teacher IS the student.
-    if rl_config.teacher_model == [model_config.model] and has_adapter(tuner_config) and not rl_config.teacher_adapters:
-        rl_config._teacher_use_disable_adapter = True
+    # A single teacher equal to the policy is the dynamic self-teacher; LoRA scores its base view.
+    if (
+        len(rl_config.teacher_model or []) == 1
+        and rl_config.teacher_model[0] == model_config.model
+        and not rl_config.teacher_adapters
+    ):
+        rl_config._teacher_dynamic_self = True
+        rl_config._teacher_use_disable_adapter = has_adapter(tuner_config)
         rl_config.teacher_model = None
 
 

@@ -70,6 +70,13 @@ CHECKPOINT_FORCE_LOAD_FIELDS = {
     # freeze_* also steer a full-parameter run's tower freeze; restoring them keeps a resumed run
     # frozen the way the checkpoint was trained.
     'tuner_config': (('tuner_type', 'tuner'), 'freeze_llm', 'freeze_vit', 'freeze_aligner'),
+    'rl_config': (
+        'rl_type', 'teacher_model', 'teacher_adapters', 'teacher_model_type', 'teacher_model_revision',
+        'teacher_backend', 'teacher_deepspeed', 'offload_teacher_model', 'teacher_model_parallel_spec',
+        'teacher_sampler_parallel_spec', 'teacher_tags',
+        'teacher_tag_key', 'gkd_logits_topk', 'lmbda', 'sft_alpha', 'distill_temperature',
+        '_teacher_dynamic_self', '_teacher_use_disable_adapter',
+    ),
 }
 # DatasetConfig fields restored only under --load_data_args (the reader writes them onto its
 # DatasetConfig directly).

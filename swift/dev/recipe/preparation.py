@@ -44,6 +44,7 @@ def prepare_template(
         configs.quantize,
         dataset_config=configs.dataset,
         task_type=task_type,
+        rl_config=configs.rl,
     )
     return processor, template
 

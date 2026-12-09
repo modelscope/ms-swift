@@ -1,16 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-# ruff: noqa: C901
 from __future__ import annotations
+
 import copy
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.recipe.configs import RecipeConfigs
 from swift.dev.recipe.preparation import prepare_training_model
 from swift.dev.recipe.resources import DistillResources
-from swift.dev.recipe.utils import TEACHER_GROUP, auxiliary_mesh, build_rl_sampler, teacher_group
+from swift.dev.recipe.utils import build_rl_sampler
 from swift.dev.template.conventions import PROMPT_INPUT_KEYS
-from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from twinkle import DeviceMesh
@@ -18,59 +17,47 @@ if TYPE_CHECKING:
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
-    from swift.dev.config import (
-        RLConfig,
-    )
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
-
-logger = get_logger()
-
-#: Each signal form's teacher count and GKD-only knobs, keyed by the recipe's rl_type.
-DISTILL_SIGNALS = {"gkd": "logits", "opsd": "logps", "mopd": "multi_logps"}
 
 
 def distill_off_policy_rows(rows: Any) -> Any:
     """The off-policy dataset rows that carry their own assistant completion, as a filtered view."""
 
     def _has_completion(row: Dict[str, Any]) -> bool:
-        messages = row.get("messages") if isinstance(row, dict) else None
-        return bool(messages) and messages[-1].get("role") == "assistant"
+        messages = row.get('messages') if isinstance(row, dict) else None
+        return bool(messages) and messages[-1].get('role') == 'assistant'
 
     if isinstance(rows, (list, tuple)):
         return [row for row in rows if _has_completion(row)]
     return rows.filter(_has_completion, load_from_cache_file=False)
 
 
-def distill_encode_row(template: Any) -> Callable[..., Dict[str, Any]]:
-    """Per-row encoder of the off-policy stream: one completion row -> one trainable feature.
-
-    Encoded lazily when the row is drawn; keeps the same keys a rollout trajectory carries.
-    """
+def distill_encode_row(template: Any, tag_key: str = 'dataset') -> Callable[..., Dict[str, Any]]:
+    """Per-row encoder of the off-policy stream: one completion row -> one trainable feature."""
     from twinkle.data_format import attach_user_data, ground_truth, pack_value
 
     def encode(row: Dict[str, Any], return_length: bool = False) -> Dict[str, Any]:
         encoded = dict(template.encode(row))
-        # The teacher view re-encodes the conversation, so keep only the raw prompt inputs; any
-        # other dataset column would be rejected by the collator as unbatchable model payload.
         for key in PROMPT_INPUT_KEYS:
             if row.get(key) is not None:
                 encoded.setdefault(key, copy.deepcopy(row[key]))
-        encoded["messages"] = copy.deepcopy(row["messages"])
-        teacher_prompt = ground_truth(row, "teacher_prompt")
+        encoded['messages'] = copy.deepcopy(row['messages'])
+        teacher_prompt = ground_truth(row, 'teacher_prompt')
         if teacher_prompt is not None:
             encoded = attach_user_data(encoded, teacher_prompt=pack_value(teacher_prompt))
+        teacher_images = ground_truth(row, 'teacher_images')
+        if teacher_images is not None:
+            encoded = attach_user_data(encoded, teacher_images=pack_value(teacher_images))
+        if row.get(tag_key) is not None:
+            encoded[tag_key] = row[tag_key]
         return encoded
 
     return encode
 
 
 def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str, Any]:
-    """SamplingParams dict for the on-policy distillation rollout (shared by gkd/opsd/mopd).
-
-    The student samples at ``sampling_temperature`` (unset falls back to ``distill_temperature``),
-    never at ``GenerationConfig.temperature``.
-    """
+    """SamplingParams for on-policy GKD; the student never uses GenerationConfig.temperature."""
     from swift.dev.builder.streaming import rollout_sampling_params
 
     sampling_temperature = rl_config.sampling_temperature
@@ -79,30 +66,10 @@ def distill_sampling_params(rl_config: Any, generation_config: Any) -> Dict[str,
     return rollout_sampling_params(rl_config.max_completion_length, generation_config, temperature=sampling_temperature)
 
 
-def distill_group_requests(rl_config: "RLConfig") -> List[Tuple[str, Optional[str]]]:
-    """The frozen-teacher DeviceGroups this run needs -> ``[(name, teacher_parallel_spec)]``.
+def distill_group_requests(configs: RecipeConfigs) -> List[tuple]:
+    from swift.dev.builder.teacher import teacher_group_requests
 
-    Must mirror the teacher builds in :func:`initialize_distill_cluster`: adapter-disabled /
-    dynamic-self teachers plan no group; MOPD ``spread`` gives each teacher its own group,
-    ``pack`` shares one.
-    """
-    if rl_config.rl_type == "mopd":
-        spread = rl_config.auxiliary_placement == "spread"
-        return (
-            [
-                (teacher_group(index), rl_config.teacher_parallel_spec)
-                for index in range(len(rl_config.teacher_model or []))
-            ]
-            if spread
-            else [(TEACHER_GROUP, rl_config.teacher_parallel_spec)]
-        )
-    from swift.dev.recipe.utils import single_teacher_id
-
-    separate = (
-        not rl_config._teacher_use_disable_adapter
-        and single_teacher_id(rl_config.teacher_model, algo="distill") is not None
-    )
-    return [(TEACHER_GROUP, rl_config.teacher_parallel_spec)] if separate else []
+    return teacher_group_requests(configs)
 
 
 def initialize_distill_cluster(
@@ -110,13 +77,11 @@ def initialize_distill_cluster(
     *,
     template: Template,
     max_steps: int,
-    signal: str,
-    train_batch_size: int,
     batch_size: int,
     resource_plan: Optional[RLResourcePlan] = None,
     auxiliary_meshes: Optional[Dict[str, Optional[DeviceMesh]]] = None,
 ) -> DistillResources:
-    """Assemble the policy, the teacher placement and the teacher-signal options against the resolved budget."""
+    """Assemble the policy, student rollout and shared teacher cluster against the resolved budget."""
     model_config = configs.model
     template_config = configs.template
     train_config = configs.train
@@ -124,30 +89,20 @@ def initialize_distill_cluster(
     checkpoint_config = configs.checkpoint
     rollout_config = configs.rollout
     rl_config = configs.rl
-    tuner_config = configs.tuner
     generation_config = configs.generation
     assert rl_config is not None and rollout_config is not None
     from swift.dev.builder import build_dp_mesh
-    from swift.dev.builder.streaming import (
-        CONTROL_GROUP,
-        effective_colocate,
-        build_rollout,
-        inflight_rows,
-    )
+    from swift.dev.builder.streaming import CONTROL_GROUP, build_rollout, effective_colocate, inflight_rows
+    from swift.dev.builder.teacher import build_teacher_cluster
     from swift.dev.loss import configure_rl_loss
-    from swift.dev.utils.scoring import PrivilegedView
+    from twinkle.processor import PrivilegedView
 
     sp = template_config.sequence_parallel_size
-    # mode='remote' runs ONE client process: the student AND every teacher are served-model handles.
-    remote_run = distributed_config.mode == "remote"
-    # build_dp_mesh is the only seam that reads and validates parallel_spec on the local path, so
-    # it must not be gated behind SP>1; ray keeps the gate (see its docstring) so no ray chain moves.
-    sp_mesh = (
-        None if remote_run or (distributed_config.mode == "ray" and sp <= 1) else build_dp_mesh(distributed_config, sp)
-    )
+    remote_run = distributed_config.mode == 'remote'
+    sp_mesh = None if remote_run or (distributed_config.mode == 'ray' and sp <= 1) else build_dp_mesh(distributed_config, sp)
     build_config = model_config
     resume = checkpoint_config.resume_from_checkpoint if checkpoint_config is not None else None
-    if resume and not has_adapter(tuner_config) and distributed_config.mode != "remote":
+    if resume and not has_adapter(configs.tuner) and distributed_config.mode != 'remote':
         build_config = copy.deepcopy(model_config)
         build_config.model = resume
     model = prepare_training_model(
@@ -159,7 +114,6 @@ def initialize_distill_cluster(
         configure_loss=lambda model: configure_rl_loss(model, rl_config),
         build_config=build_config,
     )
-
     colocate = effective_colocate(rollout_config, resource_plan)
     sampler = build_rl_sampler(
         model_config=model_config,
@@ -177,8 +131,6 @@ def initialize_distill_cluster(
         model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate
     )
     params = distill_sampling_params(rl_config, generation_config)
-    # One rollout for every on-policy generation; under ray an actor on the CPU rollout group,
-    # remotely an in-process object over the client sampler handle.
     rollout = build_rollout(
         sampler,
         template,
@@ -188,174 +140,29 @@ def initialize_distill_cluster(
         inflight=inflight_rows(rollout_config, batch_size, max(1, rl_config.num_generations)),
         seed=train_config.seed,
     )
-
-    teachers, teacher_options = _build_teachers(
-        configs, model=model, template=template, signal=signal, auxiliary_meshes=auxiliary_meshes
+    privileged = PrivilegedView(template=template, remote_group=None if remote_run else CONTROL_GROUP)
+    teacher = build_teacher_cluster(
+        configs,
+        template=template,
+        model=model,
+        sampler=sampler,
+        auxiliary_meshes=auxiliary_meshes,
+        privileged=privileged,
+        colocate=colocate,
     )
-    # OPSD re-encodes every row under its privileged teacher_prompt. That reads the row's contents,
-    # which under ray travel as references, so it runs on a carrier actor like the policy path's.
-    privileged = (
-        PrivilegedView(template=template, remote_group=None if remote_run else CONTROL_GROUP)
-        if signal == "logps" else None
-    )
+    if teacher is None:
+        raise ValueError('GKD requires a teacher_model or a dynamic self-teacher.')
     return DistillResources(
         model=model,
         sampler=sampler,
         rollout=rollout,
         engine=engine,
         adapter=adapter,
-        teachers=teachers,
-        signal=signal,
+        teacher=teacher,
         privileged=privileged,
-        teacher_options={
-            **teacher_options,
-            "template": template,
-            "gkd_logits_topk": rl_config.gkd_logits_topk,
-            "sft_alpha": rl_config.sft_alpha,
-            "train_batch_size": train_batch_size,
-        },
         sampling_params=params,
         colocate=colocate,
     )
-
-
-def _build_teachers(
-    configs: RecipeConfigs,
-    *,
-    model: TrainingModel,
-    template: Template,
-    signal: str,
-    auxiliary_meshes: Optional[Dict[str, Optional[DeviceMesh]]],
-) -> Tuple[List[TrainingModel], Dict[str, Any]]:
-    """Resolve the bare frozen teachers plus the options describing them to the teacher signal.
-
-    GKD/OPSD build one teacher (adapter-disabled base, separate frozen model, or the student's
-    current weights); MOPD builds K.
-    """
-    from swift.dev.builder import build_ref_model
-    from swift.dev.recipe.utils import single_teacher_id
-
-    model_config, template_config = configs.model, configs.template
-    rl_config, tuner_config, distributed_config = configs.rl, configs.tuner, configs.distributed
-    assert rl_config is not None
-    if signal == "multi_logps":
-        if rl_config._teacher_use_disable_adapter:
-            raise ValueError(
-                "MOPD distils from K separate domain teachers; _teacher_use_disable_adapter "
-                "(a single adapter-disabled base) is an OPSD/GKD self-distillation mode and "
-                "does not apply here."
-            )
-        if rl_config.teacher_adapters:
-            raise ValueError(
-                "MOPD builds each teacher as a distinct full model and does not apply "
-                "per-teacher adapters; teacher_adapters would be ambiguous. Remove it, or use "
-                "OPSD for a single adapter-based teacher."
-            )
-        if rl_config.offload_teacher_model:
-            raise ValueError(
-                "offload_teacher_model is not supported for MOPD: it keeps K teachers resident "
-                "on their own DeviceGroup to score every trajectory. Leave it off."
-            )
-        teacher_models = rl_config.teacher_model
-        if not teacher_models:
-            raise ValueError(
-                "MOPD needs at least one teacher: set RLConfig.teacher_model to a list of "
-                "model ids (one per domain expert)."
-            )
-        spread = rl_config.auxiliary_placement == "spread"
-        spec = rl_config.teacher_parallel_spec
-        teachers = [
-            build_ref_model(
-                name=(teacher_group(index) if spread else TEACHER_GROUP),
-                model_id=model_id,
-                model_config=model_config,
-                template=template,
-                template_config=template_config,
-                distributed_config=distributed_config,
-                device_mesh=auxiliary_mesh((teacher_group(index) if spread else TEACHER_GROUP), spec, auxiliary_meshes),
-                parallel_spec=spec,
-                policy_model=model,
-                model_type=rl_config.teacher_model_type,
-                model_revision=rl_config.teacher_model_revision,
-                instance_id=f"teacher{index}",
-                deepspeed=rl_config.teacher_deepspeed,
-                megatron_config=configs.megatron,
-                moe_config=configs.moe,
-                train_config=configs.train,
-            )
-            for index, model_id in enumerate(teacher_models)
-        ]
-        weights = None if rl_config.teacher_weights is None else list(rl_config.teacher_weights)
-        if weights is not None and len(weights) != len(teachers):
-            raise ValueError(
-                f"teacher_weights has {len(weights)} entries but {len(teachers)} teachers were "
-                "built; they must match, or leave teacher_weights unset for uniform weights."
-            )
-        # pack shares the ONE teacher group (serial forwards); spread gives each its own (parallel).
-        teacher_groups = [(teacher_group(index) if spread else TEACHER_GROUP) for index in range(len(teachers))]
-        return teachers, {"teacher_groups": teacher_groups, "teacher_weights": weights}
-
-    # GKD / OPSD: one teacher, three shapes.
-    if signal == "logits" and rl_config.offload_teacher_model and rl_config._teacher_use_disable_adapter:
-        raise ValueError(
-            "offload_teacher_model requires a distinct frozen teacher model, not the "
-            "adapter-disabled base of the student (which has no separate weights to offload)."
-        )
-    if signal == "logps" and rl_config.offload_teacher_model:
-        raise ValueError(
-            "offload_teacher_model is GKD-only: its full-vocab teacher forward wraps "
-            "reload/offload, while OPSD scores response-only teacher_logps via a chunked "
-            "forward_only with no offload hook. Leave it off."
-        )
-    if rl_config._teacher_use_disable_adapter:
-        if not has_adapter(tuner_config):
-            raise ValueError(
-                "rl_config._teacher_use_disable_adapter=True requires a LoRA student "
-                "(tuner_config), since it distils from the adapter-disabled base of that "
-                "same model."
-            )
-        # the teacher IS the policy actor with its adapter off -- the teacher forward runs with disable_lora
-        return [model], {"disable_lora": True}
-    teacher_model = single_teacher_id(rl_config.teacher_model, algo="distill")
-    if teacher_model is None:
-        if signal == "logits":
-            raise ValueError(
-                "GKD needs a teacher: set RLConfig.teacher_model, or use a LoRA student "
-                "with _teacher_use_disable_adapter=True to distil from its own frozen base."
-            )
-        # OPSD's default: dynamic self-distillation -- the student's CURRENT weights score the
-        # privileged view on the policy actor (no separate group, adapters ON).
-        return [model], {}
-    offload = bool(signal == "logits" and rl_config.offload_teacher_model)
-    if offload and distributed_config.mode == "remote":
-        # The CPU-offload hook toggles the LOCAL teacher's residency; a served teacher's memory
-        # is the server's, so the knob has no consumer remotely.
-        raise ValueError(
-            "--mode remote does not support --offload_teacher_model (the teacher's CPU offload is "
-            "a local memory hook on the in-process teacher). Drop it, or run mode=ray."
-        )
-    teacher = build_ref_model(
-        name=TEACHER_GROUP,
-        model_id=teacher_model,
-        model_config=model_config,
-        template=template,
-        template_config=template_config,
-        distributed_config=distributed_config,
-        device_mesh=auxiliary_mesh(TEACHER_GROUP, rl_config.teacher_parallel_spec, auxiliary_meshes),
-        parallel_spec=rl_config.teacher_parallel_spec,
-        adapters=tuple(rl_config.teacher_adapters or ()),
-        policy_model=model,
-        model_type=rl_config.teacher_model_type,
-        model_revision=rl_config.teacher_model_revision,
-        deepspeed=rl_config.teacher_deepspeed,
-        megatron_config=configs.megatron,
-        moe_config=configs.moe,
-        train_config=configs.train,
-    )
-    if offload:
-        # GKD's full-vocab memory hook: keep the teacher on CPU between forwards.
-        teacher.offload_to_cpu()
-    return [teacher], {"offload": offload}
 
 
 def build_distill_driver(

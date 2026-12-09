@@ -12,11 +12,9 @@ from swift.dev.recipe.resources import PolicyResources
 from swift.dev.recipe.utils import (
     CRITIC_GROUP,
     REF_GROUP,
-    TEACHER_GROUP,
     auxiliary_mesh,
     build_rl_sampler,
     resolve_reward_scorers,
-    single_teacher_id,
 )
 
 if TYPE_CHECKING:
@@ -34,7 +32,8 @@ def needs_critic(rl: RLConfig) -> bool:
     return rl.advantage_estimator == "gae"
 
 
-def policy_group_requests(configs: RecipeConfigs) -> list[tuple[str, Optional[str]]]:
+def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
+    from swift.dev.builder.teacher import teacher_group_requests
     from swift.dev.reward.scorer import split_channel
 
     rl, reward = configs.rl, configs.reward
@@ -52,9 +51,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple[str, Optional[st
                 else rl.ref_parallel_spec
             )
             requests.append((REF_GROUP, spec))
-    teacher = single_teacher_id(rl.teacher_model, algo="policy teacher signal")
-    if teacher and not rl._teacher_use_disable_adapter:
-        requests.append((TEACHER_GROUP, rl.teacher_parallel_spec))
+    requests.extend(teacher_group_requests(configs))
     requests.extend((f"reward_{i}", reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
     # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
     for index in range(len(split_channel(list(reward.prm))[1])):
@@ -237,6 +234,7 @@ def build_policy_objects(
     from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
 
     from swift.dev.builder import build_dp_mesh, build_ref_model
+    from swift.dev.builder.teacher import build_teacher_cluster
     from swift.dev.builder.streaming import (
         CONTROL_GROUP,
         build_rollout,
@@ -334,26 +332,17 @@ def build_policy_objects(
             moe_config=configs.moe,
             train_config=configs.train,
         )
-    teacher = build_ref_model(
-        name=TEACHER_GROUP,
-        model_id=single_teacher_id(rl.teacher_model, algo="policy teacher signal"),
-        model_config=configs.model,
-        template=template,
-        template_config=configs.template,
-        distributed_config=configs.distributed,
-        device_mesh=auxiliary_mesh(TEACHER_GROUP, rl.teacher_parallel_spec, auxiliary_meshes),
-        parallel_spec=rl.teacher_parallel_spec,
-        adapters=tuple(rl.teacher_adapters or ()),
-        policy_model=model,
-        disable_adapter=rl._teacher_use_disable_adapter,
-        model_type=rl.teacher_model_type,
-        model_revision=rl.teacher_model_revision,
-        deepspeed=rl.teacher_deepspeed,
-        megatron_config=configs.megatron,
-        moe_config=configs.moe,
-        train_config=configs.train,
-    )
     worker_group = None if remote else CONTROL_GROUP
+    privileged = PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None
+    teacher = build_teacher_cluster(
+        configs,
+        template=template,
+        model=model,
+        sampler=sampler,
+        auxiliary_meshes=auxiliary_meshes,
+        privileged=privileged,
+        colocate=colocate,
+    )
     scorer_kwargs = dict(
         reward_config=reward,
         model_config=configs.model,
@@ -389,7 +378,7 @@ def build_policy_objects(
             has_teacher=teacher is not None or teacher_prompt,
             remote_group=worker_group,
         ),
-        privileged=PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None,
+        privileged=privileged,
         routing=RoutingReplay(remote_group=worker_group) if rl.router_replay_mode != "disabled" else None,
         traj_filter=TrajectoryFilter(remote_group=worker_group) if critic is not None else None,
         prm_segment=build_prm_segment(reward, rollout_config, remote_group=worker_group),

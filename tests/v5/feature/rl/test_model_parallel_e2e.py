@@ -109,6 +109,54 @@ def test_grpo_megatron_pp2_trains(tiny_qwen2_5, rl_data, tmp_path, assert_rl_tra
 
 
 @pytest.mark.slow
+@pytest.mark.accel(4)
+@pytest.mark.timeout(2400)
+@pytest.mark.parametrize('name,dist_over', [
+    ('tp2_sp', {'tensor_model_parallel_size': 2, 'sequence_parallel': True}),
+    ('cp2', {'context_parallel_size': 2}),
+    ('pp2', {'pipeline_model_parallel_size': 2}),
+], ids=['tp2-sp', 'cp2', 'pp2'])
+def test_gkd_megatron_teacher_same_layout_trains(
+        tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained, name, dist_over):
+    """A frozen Megatron teacher shares each student layout and trains through real response logits."""
+    configs = rl_configs(
+        rl_type='gkd', model=tiny_qwen2_5, model_type='qwen2', template='qwen2_5',
+        dataset=rl_data.prompt_only(n=4), out_dir=str(tmp_path / f'out_gkd_{name}'),
+        backend='megatron', nproc=2, max_steps=2,
+        model_over={'torch_dtype': 'bfloat16', 'attn_impl': 'auto'},
+        train_over=_megatron_train_over(), dist_over=dist_over,
+        rlhf_over={'teacher_model': [tiny_qwen2_5_teacher], 'teacher_backend': 'model', 'lmbda': 1.0,
+                   'num_generations': 1},
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate', 'generation_batch_size': 4},
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, f'gkd[megatron-{name}]', max_loss=20.0)
+
+
+@pytest.mark.slow
+@pytest.mark.accel(4)
+@pytest.mark.timeout(2400)
+def test_gkd_megatron_teacher_ep2_moe_trains(
+        tiny_qwen3_moe, tiny_qwen3_moe_teacher, rl_data, tmp_path, assert_rl_trained):
+    """A frozen Qwen3-MoE teacher shares the student's real EP2 layout and trains."""
+    configs = rl_configs(
+        rl_type='gkd', model=tiny_qwen3_moe, model_type='qwen3_moe', template='qwen3',
+        dataset=rl_data.prompt_only(n=4), out_dir=str(tmp_path / 'out_gkd_ep2_moe'),
+        backend='megatron', nproc=2, max_steps=2,
+        model_over={'torch_dtype': 'bfloat16', 'attn_impl': 'auto'},
+        train_over=_megatron_train_over(),
+        dist_over={'expert_model_parallel_size': 2},
+        rlhf_over={'teacher_model': [tiny_qwen3_moe_teacher], 'teacher_backend': 'model', 'lmbda': 1.0,
+                   'num_generations': 1},
+        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rollout_over={'sampler_mode': 'colocate', 'generation_batch_size': 4},
+    )
+    history = run_rl(configs)
+    assert_rl_trained(history, configs, 'gkd[megatron-ep2-moe]', max_loss=20.0)
+
+
+@pytest.mark.slow
 @pytest.mark.accel(3)
 @pytest.mark.timeout(1800)
 def test_ppo_megatron_critic_own_group_trains(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):

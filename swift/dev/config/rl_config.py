@@ -11,7 +11,7 @@ F_DIVERGENCE_TYPE = Literal["reverse_kl", "forward_kl", "js_divergence", "alpha_
 
 # Recipe families: a new on-policy algorithm joins POLICY_RL_TYPES, not each validator gate.
 POLICY_RL_TYPES = frozenset({"grpo", "ppo", "real"})
-DISTILL_RL_TYPES = frozenset({"gkd", "opsd", "mopd"})
+DISTILL_RL_TYPES = frozenset({"gkd"})
 PREFERENCE_RL_TYPES = frozenset({"dpo", "kto", "cpo", "orpo", "simpo", "rm"})
 #: Algorithms that train against a separate reference model; the others fold the reference into
 #: their loss (CPO/ORPO/SimPO) or use the adapter-disabled base under LoRA. process and validate read this.
@@ -32,7 +32,7 @@ class RLConfig(Config):
     # === Core ===
     # Which algorithm the RL command runs.
     rl_type: Literal[
-        "dpo", "orpo", "simpo", "kto", "cpo", "rm", "ppo", "grpo", "gkd", "opsd", "mopd", "rft", "real"
+        "dpo", "orpo", "simpo", "kto", "cpo", "rm", "ppo", "grpo", "gkd", "rft", "real"
     ] = "dpo"
     ref_model: Optional[str] = None
     ref_adapters: List[str] = field(default_factory=list)
@@ -182,23 +182,23 @@ class RLConfig(Config):
     center_rewards_coefficient: Optional[float] = None
 
     # === Teacher Model ===
-    # Always a list; GKD/OPSD distil from exactly ONE (assembly rejects more), MOPD reads all.
+    # Teacher scoring backend; sampler is the single-command default, model is required for full-vocab GKD.
+    teacher_backend: Literal["sampler", "model"] = "sampler"
+    # Always a list; multiple teachers are routed per sample by teacher_tags.
     teacher_model: Optional[List[str]] = None
     teacher_adapters: List[str] = field(default_factory=list)
     teacher_model_type: Optional[str] = None
     teacher_model_revision: Optional[str] = None
     teacher_deepspeed: Optional[str] = None
     offload_teacher_model: bool = False
-    # Per-teacher fusion weights for MOPD, positional with teacher_model; normalized to sum 1 in
-    # MOPDLoss (length mismatch fails at loss time). None = 1/K each.
-    teacher_weights: Optional[List[float]] = None
-    # Parallel layout for the teacher DeviceGroup (gkd/opsd/mopd); None = single rank, serial.
-    teacher_parallel_spec: Optional[str] = None
-    # How MOPD's K teachers are PLACED: 'pack' (default) shares one group (card-frugal, serial);
-    # 'spread' gives each its own group (concurrent at K x the GPUs).
-    auxiliary_placement: Literal["pack", "spread"] = "pack"
-    # OPSD divergence direction (OPSDLoss.reverse); True = the paper's teacher - student.
-    opsd_reverse: bool = True
+    # Per-teacher route tags, positional with teacher_model; required only for multiple teachers.
+    teacher_tags: Optional[List[List[str]]] = None
+    # Dataset column used to route each sample to exactly one teacher.
+    teacher_tag_key: str = "dataset"
+    # Model-teacher training DeviceMesh; None inherits the policy layout. P0 requires identical layout.
+    teacher_model_parallel_spec: Optional[str] = None
+    # Sampler-teacher inference topology; only tp/dp are accepted and pipeline parallel is fixed to 1.
+    teacher_sampler_parallel_spec: Optional[str] = None
 
     # === RFT / RAFT / ReST (rejection-sampling fine-tuning) ===
     # Completions sampled per prompt each iteration; None reuses num_generations.
@@ -227,6 +227,7 @@ class RLConfig(Config):
     # Replay the sampler's per-token distribution in the training forward so the GRPO ratio is
     # measured against the exact support set (GRPO-only; no KL penalty, no multi-turn).
     enable_sampling_replay: bool = False
-    # Teacher outputs obtained by disabling the policy's adapter instead of loading a second model;
-    # only valid when the teacher is exactly the base model of a LoRA policy. Private.
+    # Private resolved state: an explicit teacher_model == model became a dynamic self-teacher.
+    _teacher_dynamic_self: bool = False
+    # LoRA dynamic self-teacher scores the adapter-disabled base view. Private.
     _teacher_use_disable_adapter: bool = False

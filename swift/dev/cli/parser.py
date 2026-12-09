@@ -39,6 +39,20 @@ def _mapping_hint(annotation):
     return mapping, str in args
 
 
+def _nested_list_hint(annotation):
+    """Return a list annotation whose items are lists, including its Optional wrapper."""
+    if get_origin(annotation) is list:
+        args = get_args(annotation)
+        return annotation if len(args) == 1 and get_origin(args[0]) is list else None
+    if get_origin(annotation) is Union:
+        for arg in get_args(annotation):
+            nested = _nested_list_hint(arg)
+            if nested is not None:
+                return nested
+        return None
+    return None
+
+
 @contextmanager
 def _patch_type_hints():
     """Present unsupported container annotations to ``HfArgumentParser`` as CLI-friendly types."""
@@ -61,6 +75,10 @@ def _patch_type_hints():
                 continue
             if get_origin(v) is list and get_args(v) == (Any, ):
                 hints[k] = List[str]
+                continue
+            nested_list = _nested_list_hint(v)
+            if nested_list is not None:
+                hints[k] = Optional[str] if type(None) in get_args(v) else str
                 continue
             union_args = get_args(v)
             mapping, _ = _mapping_hint(v)
@@ -151,6 +169,21 @@ def _restore_config_types(config) -> None:
     hints = get_type_hints(type(config))
     for config_field in fields(config):
         annotation = hints.get(config_field.name, config_field.type)
+        nested_list = _nested_list_hint(annotation)
+        if nested_list is not None:
+            value = getattr(config, config_field.name)
+            if value is None:
+                continue
+            try:
+                if isinstance(value, str):
+                    value = json_parse_to_dict(value)
+                if not isinstance(value, list):
+                    raise TypeError('expected a JSON array')
+                item_type = get_args(nested_list)[0]
+                setattr(config, config_field.name, [_coerce_mapping_item(row, item_type) for row in value])
+            except (TypeError, ValueError) as error:
+                raise TypeError(f'Invalid --{config_field.name}: {error}') from error
+            continue
         mapping, allow_string = _mapping_hint(annotation)
         if mapping is None:
             _restore_scalar_or_list(config, config_field.name, annotation)
@@ -534,7 +567,7 @@ def _restore_checkpoint_args(configs: Sequence[Any], *, default_load_args: bool)
             continue
         for entry in names:
             key, field_name = entry if isinstance(entry, tuple) else (entry, entry)
-            if old_args.get(key) is not None:
+            if key in old_args and (old_args[key] is not None or key == 'gkd_logits_topk'):
                 setattr(config, field_name, old_args[key])
     for config_name, names in load_fields.items():
         config = mapped.get(config_name)

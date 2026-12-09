@@ -361,7 +361,7 @@ def test_remote_rl_loss_ppo_uses_the_shared_surrogate_with_cliprange():
     assert model.losses == [('GRPOLoss', {'epsilon': 0.15})]
 
 
-def test_remote_rl_loss_kto_gkd_opsd_mopd_rm_forward_their_own_knobs():
+def test_remote_rl_loss_kto_gkd_rm_forward_their_own_knobs():
     model = _RecordingModel()
     configure_rl_loss(
         model, RLConfig(rl_type='kto', beta=0.2, desirable_weight=1.4, undesirable_weight=0.8))
@@ -371,14 +371,6 @@ def test_remote_rl_loss_kto_gkd_opsd_mopd_rm_forward_their_own_knobs():
     configure_rl_loss(
         model, RLConfig(rl_type='gkd', beta=0.1, distill_temperature=2.0, sft_alpha=0.3))
     assert model.losses == [('GKDLoss', {'beta': 0.1, 'temperature': 2.0, 'sft_alpha': 0.3})]
-
-    model = _RecordingModel()
-    configure_rl_loss(model, RLConfig(rl_type='opsd', opsd_reverse=False))
-    assert model.losses == [('OPSDLoss', {'reverse': False})]
-
-    model = _RecordingModel()
-    configure_rl_loss(model, RLConfig(rl_type='mopd'))
-    assert model.losses == [('MOPDLoss', {'reverse': True})]
 
     model = _RecordingModel()
     configure_rl_loss(model, RLConfig(rl_type='rm'))
@@ -423,7 +415,7 @@ def test_remote_rl_loss_names_resolve_on_the_server_face():
     from twinkle.loss import Loss
     from twinkle.utils import construct_class
 
-    for rl_type in ('grpo', 'ppo', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'gkd', 'opsd', 'mopd', 'rm'):
+    for rl_type in ('grpo', 'ppo', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'gkd', 'rm'):
         model = _RecordingModel()
         configure_rl_loss(model, RLConfig(rl_type=rl_type))
         for name, _ in model.losses:
@@ -467,7 +459,7 @@ def test_remote_rl_metrics_for_ppo_and_the_preference_family():
     configure_rl_metrics(model, RLConfig(rl_type='orpo'))  # beta unset: kwarg not forwarded
     assert model.metrics == [('DPOMetric', {'is_training': True})]
 
-    for rl_type in ('kto', 'rm', 'gkd', 'opsd', 'mopd'):  # no algorithm-specific component
+    for rl_type in ('kto', 'rm', 'gkd'):  # no algorithm-specific component
         model = _RecordingModel()
         configure_rl_metrics(model, RLConfig(rl_type=rl_type))
         assert model.metrics == [], rl_type

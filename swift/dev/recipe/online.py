@@ -148,6 +148,10 @@ def fit_rollout(  # noqa: C901
         sync()
     batches = 0
     try:
+        if not initial_outside:
+            sync()
+            if colocate:
+                reclaim()
         if before_rollout is not None and not before_rollout():
             return
         if not initial_outside:

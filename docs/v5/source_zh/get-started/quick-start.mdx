@@ -10,7 +10,7 @@ ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致�
 
 - **写单机代码，训任意规模**：同一份代码从单卡扩展到大规模集群化训练，分布式与采样调度通过配置驱动。
 - **稳定性与速度**：支持 Async RL，Delta 同步，低精度训练，训练集群自动扩缩容等技术，提供高效稳定的训练
-- **训练技术**：原生支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类监督训练，强化学习和蒸馏方案，在新算法兼容上仍极具扩展性
+- **训练技术**：原生支持 PT，SFT，GRPO，PPO，GKD，teacher-based RL 等各类监督训练，强化学习和蒸馏方案，在新算法兼容上仍极具扩展性
 - **丰富的训练后端**：支持 transformers，megatron，unsloth，sentence-transformers 等框架模型的训练，并且具有兼容更多模型框架的能力
 - **数据集**：内置 150+ 任务数据集，支持数据湖格式（Data Lake），并支持新数据集动态添加
 - **硬件支持**：丰富的硬件支持，除 NVIDIA GPU 外，还支持 AMD GPU，昇腾 NPU，昆仑芯 XPU，平头哥，沐曦，Apple MPS 等生态
@@ -35,7 +35,7 @@ ms-swift 是魔搭社区提供的一站式大模型训练框架。ms-swift 致�
 SaaS 功能：
 
 - twinkle-server: 服务化训练框架，可以将 ms-swift 所有支持的训练类型和模型转换为远端 HTTP 训练模式
-- twinkle-client: 远程训练 SDK，原生完整支持 PT，SFT，GRPO，PPO，OPD，MOPD，OPSD 等各类训练方案
+- twinkle-client: 远程训练 SDK，原生完整支持 PT，SFT，GRPO，PPO，GKD，teacher-based RL 等各类训练方案
 
 ### 本地训练
 
@@ -64,9 +64,7 @@ ms-swift 支持的训练算法包括：
 | PPO 近端策略优化 | `swift rl --rl_type ppo` | [PPO](https://arxiv.org/abs/1707.06347) | [ppo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/ppo) |
 | GRPO 组相对策略优化 | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | [grpo](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) |
 | RFT 拒绝采样微调 | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | [rft](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) |
-| GKD 在线蒸馏 | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
-| OPSD 在线自蒸馏 | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | [opsd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) |
-| MOPD 多教师在线蒸馏 | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | [mopd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) |
+| GKD full-vocab / top-k / 多教师蒸馏 | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | [gkd](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) |
 
 非训练功能：
 
@@ -120,99 +118,25 @@ swift rl \
     --output_dir output/grpo
 ```
 
-代码式 MOPD（多教师蒸馏）例子：
+代码式 GKD 例子（model teacher 的两卡训练组额外需要两张 GPU）：
 ```python
-# A simple mopd code example
-# pip install vllm
-# CUDA_VISIBLE_DEVICES=0,1 python mopd.py: GPU0 trains, GPU1 runs the vLLM sampler.
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.config import (
     CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
-    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.distill.signal import teacher_signal
-from swift.dev.recipe.batching import optimizer_batch_slices
-from swift.dev.recipe.utils import (
-    initialize_rl_devices, prompt_rows_from_dataset, stream_batch_size)
-from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.utils.scoring import copy_inputs
+    RolloutConfig, TemplateConfig, TrainConfig)
+from swift.dev.recipe.distill import run_gkd
 
-
-def main():
-    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
-    template_config = TemplateConfig(max_length=8192)
-    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
-    train_config = TrainConfig(
-        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    # nproc_per_node = trainer GPUs; the sampler takes the GPU right after them.
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
-    generation_batch_size = 16  # prompts rolled out per batch
-    rollout_config = RolloutConfig(
-        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
-        generation_batch_size=generation_batch_size)
-    # Two frozen teachers score the student's own rollouts; the weights are normalized to sum 1.
-    rl_config = RLConfig(
-        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
-        max_completion_length=2048)
-
-    # The recipe APIs take one RecipeConfigs, not the individual config objects.
-    configs = RecipeConfigs(
-        model=model_config, template=template_config, dataset=dataset_config, train=train_config,
-        distributed=distributed_config, checkpoint=checkpoint_config, tuner=TunerConfig(),
-        rl=rl_config, rollout=rollout_config, reward=RewardConfig())
-
-    # 1. Prompts: the rows the student rolls out on.
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
-
-    # 2. Devices: the template, the device-group plan and twinkle (Ray) itself.
-    template, resource_plan, teacher_meshes = initialize_rl_devices(
-        configs, output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    # 3. Cluster: the student (LoRA), the vLLM sampler and the frozen teachers (the loop's
-    #    teacher_signal issues their forward).
-    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
-    batch_size = stream_batch_size(
-        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
-    cluster = initialize_distill_cluster(
-        configs, template=template, max_steps=train_config.max_steps,
-        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
-
-    # 4. Driver: streams the student's rollouts, `batch_size` rows per batch.
-    dataloader = build_prompt_dataloader(
-        prompt_rows, system=template_config.system, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    driver = build_distill_driver(
-        configs, cluster=cluster, prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=train_config.max_steps * train_batch_size // batch_size)
-
-    # 5. Loop: roll out, score with the teachers, update, publish the weights to the sampler.
-    cluster.engine.sync_weights()
-    for trajs, _ in driver:
-        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
-            update = trajs[lo:hi]
-            signal = teacher_signal(cluster, update, True)
-            cluster.model.forward_backward(
-                inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                micro_batch_size=train_config.per_device_train_batch_size, **signal)
-            cluster.model.clip_grad_and_step(
-                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
-            print(cluster.model.calculate_metric(is_training=True))
-        cluster.engine.sync_weights()
-    driver.close()
-
-
-if __name__ == '__main__':
-    main()
+run_gkd(
+    ModelConfig(model='Qwen/Qwen3.5-4B'),
+    TemplateConfig(max_length=8192),
+    DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
+    TrainConfig(max_steps=2, per_device_train_batch_size=2),
+    DistributedConfig(mode='ray', nproc_per_node=2),
+    CheckpointConfig(output_dir='output/gkd'),
+    RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+    RLConfig(rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
+            lmbda=1.0, num_generations=1, max_completion_length=1024),
+    reward_config=RewardConfig(),
+)
 ```
 
 ### 部署训练服务

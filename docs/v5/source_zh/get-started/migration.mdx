@@ -25,7 +25,7 @@ pip install 'ms-swift>=5.0.0'
 - **默认 Ray**：pt / sft / rl / infer / deploy / export 不写 `--mode` 时以 ray 运行，本进程只做驱动（eval / merge 没有 `--mode` 参数）；`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。ray 下 `--nproc_per_node` 缺省取 `NPROC_PER_NODE` 或可见设备数。
 - **同一命令远程训练**：`--mode remote` 连接训练服务（twinkle-server），本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见 [服务端与客户端](../interfaces/server-client.mdx)。
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
-- **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
+- **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_model_parallel_spec`，`--teacher_sampler_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
 - **按 token 预算的动态批处理**：`--dynamic_batching`，`--max_tokens_per_micro_batch`，`--micro_batch_order`，更新量仍由 batch，DP 与梯度累积决定；`--packing_algorithm` 选择装箱算法。
 - **新的优化参数**：`--trainable_token_indices`（配合 `--tuner trainable_tokens` 学习新特殊 token），`--param_groups_plugins`（自定义参数分组，例如按塔设置学习率），`--lorap_emb_lr`，`--qk_clip_enabled`/`--qk_clip_tau`，`--dp_balance`，`--label_smoothing_factor`，`--acc_strategy`。
 - **MTP 训练改为显式开关**（Megatron 后端）：`--enable_mtp_training`，另有 `--mtp_freeze`，`--mtp_decoder_input_detach`，`--mtp_allow_random_init` 控制训练范围。
@@ -38,7 +38,8 @@ pip install 'ms-swift>=5.0.0'
 - **资源调度**：`--resource_mode manual|estimate|adaptive`，按显存估算或训练中动态调整采样副本；`--rollout_num_workers` 拆分 rollout 的 CPU 副本。
 - **过程奖励（PRM）通道**：`--prm`，`--prm_weights`，`--prm_scorer`，`--prm_step_delimiter`，`--prm_orm_mix`，与结果奖励按比例逐 token 融合。
 - **多轮，沙箱与 harness**：`--tools`，`--max_turns`，`--max_trajectory_tokens`，`--sandbox_kind` 及 `--sandbox_*`（AgentENV，OpenEnv，本地工作区），`--harness`（codex，ms_agent 等外部 agent 程序），`--segment_policy`，见 [Agentic 训练](../algorithms/agentic.mdx)。
-- **新的算法与目标**：`--rl_type` 新增 `opsd`，`mopd`，`rft`；GRPO 变体新增 `dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov`；`--enable_sampling_replay` 复用采样 token 训练。
+- **新的算法与目标**：`--rl_type` 新增 `rft`；GKD 与 GRPO 共用由 `--teacher_backend` 选择的 model 或 sampler teacher；GRPO 变体新增 `dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov`；`--enable_sampling_replay` 复用采样 token 训练。
+- **蒸馏迁移**：OPSD 与 MOPD 已并入 GKD。privileged view 使用 `teacher_prompt` / `teacher_images`，多教师逐样本路由使用多个 `teacher_model` 与 `teacher_tags`，full-vocab logits 使用 `teacher_backend=model`。详见[蒸馏迁移](../Distillation-Migration.md)。
 - **奖励源混排**：`--orm`/`--prm` 的每一项可以是规则名，奖励模型 id 或插件注册名，模型 id 的 LoRA，模板，类型由 `--orm_adapters`，`--orm_template`，`--orm_model_type` 等伴随列表给出；`--judge_template` 配置生成式评审模型；`--env_reward_weight`，`--code_*` 接入环境奖励与代码沙箱奖励。
 
 ### 推理
@@ -134,7 +135,7 @@ swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
 | `--reward_adapters`，`--reward_model_type`，`--reward_model_revision`，`--reward_template` | `--orm_adapters`，`--orm_model_type`，`--orm_model_revision`，`--orm_template`（PRM 同名 `prm_*`） |
 | `--reward_model_plugin` | 奖励模型打分内置，直接配置 `--orm`/`--prm` |
 | `--use_vllm` | `--rollout_sampler vllm` |
-| `--vllm_server_*`，`--teacher_model_server`，`--teacher_tag_key` | RL 任务在作业内按 `--parallel_spec` 启动采样器与教师模型，不再指向外部 rollout 服务 |
+| `--vllm_server_*`，`--teacher_model_server` | RL 任务在作业内按 `--parallel_spec` 启动采样器与教师模型，不再指向外部 rollout 服务；`--teacher_tag_key` 保留用于多教师路由 |
 | `--gym_env`，`--use_gym_env`，`--multi_turn_scheduler`，`--completion_length_limit_scope` | `--sandbox_*`，`--max_turns`，`--max_trajectory_tokens`，`--harness` |
 | `--steps_per_generation`，`--num_mini_batches` | `--num_iterations`，`--per_device_train_batch_size` |
 | `--seq_kd` | 用 GKD（`--rl_type gkd`）表达序列级蒸馏 |

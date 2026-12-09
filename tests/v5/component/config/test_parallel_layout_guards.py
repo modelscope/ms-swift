@@ -4,6 +4,8 @@
 gate must read parallel_spec too, sampling replay x CP is refused at config time, and remote
 mode refuses auxiliary parallel layouts (naming the knob) without over-refusing plain remote RL.
 """
+from types import SimpleNamespace
+
 import pytest
 
 from swift.dev.config import DistributedConfig, RewardConfig, RLConfig, TunerConfig
@@ -60,7 +62,8 @@ def test_sampling_replay_keeps_accepting_a_parallel_spec_without_cp():
     {"reward_config": RewardConfig(orm=["orm-model"], orm_parallel_spec="dp2")},
     {"rl_config": RLConfig(rl_type="grpo", reference_parallel_spec="dp2")},
     {"rl_config": RLConfig(rl_type="grpo", ref_parallel_spec="dp2")},
-    {"rl_config": RLConfig(rl_type="grpo", teacher_parallel_spec="dp2")},
+    {"rl_config": RLConfig(rl_type="grpo", teacher_model_parallel_spec="dp2")},
+    {"rl_config": RLConfig(rl_type="grpo", teacher_sampler_parallel_spec="dp2")},
 ])
 def test_remote_mode_refuses_an_auxiliary_parallel_layout(spelled):
     kwargs = {"rl_config": None, "reward_config": None, "tuner_config": None, "rollout_config": None}
@@ -73,3 +76,25 @@ def test_remote_mode_refuses_an_auxiliary_parallel_layout(spelled):
 def test_remote_mode_keeps_a_frozen_reward_model_without_a_layout():
     _check_remote_mode(DistributedConfig(**REMOTE), RLConfig(rl_type="grpo"),
                        reward_config=RewardConfig(prm=["prm-model"]), tuner_config=TunerConfig())
+
+
+@pytest.mark.parametrize("distributed,expected_dp", [
+    ({"nproc_per_node": 2, "expert_model_parallel_size": 2}, 2),
+    ({"nproc_per_node": 4, "tensor_model_parallel_size": 2, "expert_model_parallel_size": 2}, 2),
+    ({"nproc_per_node": 4, "pipeline_model_parallel_size": 2, "expert_model_parallel_size": 2}, 2),
+    ({"nproc_per_node": 4, "context_parallel_size": 2, "expert_model_parallel_size": 2}, 2),
+    ({"nproc_per_node": 4, "expert_model_parallel_size": 2, "expert_tensor_parallel_size": 2}, 4),
+    ({"nproc_per_node": 4, "pipeline_model_parallel_size": 2, "virtual_pipeline_model_parallel_size": 2}, 2),
+])
+def test_non_world_axes_do_not_reduce_the_data_parallel_world(distributed, expected_dp):
+    from twinkle import DeviceMesh
+
+    from swift.dev.builder.teacher import _model_parallel_spec
+    from swift.dev.config.validate import _effective_model_axes
+
+    dist = DistributedConfig(**distributed)
+    axes = _effective_model_axes(dist)
+    assert axes['dp_size'] == expected_dp
+    mesh = DeviceMesh.from_spec(_model_parallel_spec(SimpleNamespace(distributed=dist)))
+    assert mesh.world_size == distributed['nproc_per_node']
+    assert mesh.mesh.shape[mesh.mesh_dim_names.index('dp')] == expected_dp

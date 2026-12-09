@@ -124,7 +124,7 @@ def loop(monkeypatch):
         log.append("publish")
 
     monkeypatch.setattr(online, "publish_policy", publish)
-    monkeypatch.setattr(online, "reclaim_training_devices", lambda *args, **kwargs: None)
+    monkeypatch.setattr(online, "reclaim_training_devices", lambda *args, **kwargs: log.append("reclaim"))
     monkeypatch.setattr(online, "close_driver_preserving_error", lambda driver: driver.close())
     return log
 
@@ -155,6 +155,47 @@ def test_a_resumed_run_applies_the_driver_state_after_the_first_publication(loop
     _fit(state, _Driver(loop, DRIVER_STATE), loop)
     tail = loop[loop.index("close") + 1:]  # what the second run appended
     assert tail == ["publish", "batch", "train", "state", "close"]
+
+
+def test_before_rollout_updates_are_published_before_the_first_delivery(loop):
+    """The initial reclaim sleeps a colocated sampler; off-policy training must be followed by a
+    publication that both updates the rollout weights and wakes that sampler."""
+    state = _rollout_state()
+    driver = _Driver(loop, DRIVER_STATE)
+
+    def train_batch(rows, facts):
+        loop.append("train")
+        state.global_step += 1
+
+    online.fit_rollout(
+        state,
+        driver,
+        sampler=None,
+        engine=None,
+        rollout_config=SimpleNamespace(parameter_sync_step=1),
+        colocate=True,
+        train_batch=train_batch,
+        before_rollout=lambda: loop.append("before") or True,
+    )
+    assert loop == [
+        "publish", "reclaim", "before", "publish", "batch", "reclaim", "train", "before", "state", "close"
+    ]
+
+
+def test_before_rollout_can_stop_without_a_superfluous_publication(loop):
+    state = _rollout_state()
+    driver = _Driver(loop, DRIVER_STATE)
+    online.fit_rollout(
+        state,
+        driver,
+        sampler=None,
+        engine=None,
+        rollout_config=SimpleNamespace(parameter_sync_step=1),
+        colocate=True,
+        train_batch=lambda *_args: None,
+        before_rollout=lambda: False,
+    )
+    assert loop == ["publish", "reclaim", "state", "close"]
 
 
 def test_a_failed_state_read_before_close_does_not_mask_the_training_error(loop):

@@ -19,7 +19,6 @@ PLUGIN_FILES = [
     ('infer/plugin/custom_plugins.py', 'reward', 'length_bonus'),
     ('infer/plugin/custom_plugins.py', 'tool', 'word_count'),
     ('infer/plugin/custom_tools.py', 'tool', 'calculator'),
-    ('rl/opsd/opsd_plugin.py', 'dataset', None),  # names asserted dynamically below
     ('train/plugins/my_plugin.py', 'callback', 'progress_printer'),
 ]
 
@@ -72,20 +71,6 @@ print("RESULT:", type(item).__name__)
         proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
         assert proc.returncode == 0, f'{rel} failed load_external + get({kind},{name}):\n{proc.stderr[-3000:]}'
         assert proc.stdout.strip().splitlines()[-1].startswith('RESULT:'), proc.stdout[-500:]
-
-
-def test_opsd_plugin_imports_and_registers():
-    """opsd_plugin.py imports in a clean interpreter and executes its ``@register_dataset`` decorators."""
-    script = f'''
-import importlib.util
-spec = importlib.util.spec_from_file_location("m", r"{EXAMPLES / 'rl/opsd/opsd_plugin.py'}")
-m = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(m)
-print("RESULT: imported")
-'''
-    proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300)
-    assert proc.returncode == 0, f'opsd_plugin failed to import:\n{proc.stderr[-3000:]}'
-    assert 'RESULT: imported' in proc.stdout
 
 
 @pytest.mark.parametrize('rel', IMPORT_ONLY_FILES)
@@ -218,7 +203,8 @@ def test_example_py_audit_coverage_is_exhaustive():
     """The parametrized audit covers EVERY .py under examples/v5; no new file slips past it."""
     on_disk = sorted(p.relative_to(EXAMPLES).as_posix() for p in EXAMPLES.rglob('*.py'))
     assert ALL_PY_FILES == on_disk
-    assert len(on_disk) >= 61, f'examples/v5 shrank to {len(on_disk)} files; re-adjudicate the audit scope'
+    # OPSD/MOPD were folded into GKD/GRPO, so their three Python examples were removed.
+    assert len(on_disk) >= 58, f'examples/v5 shrank to {len(on_disk)} files; re-adjudicate the audit scope'
     for rel in on_disk:
         ast.parse((EXAMPLES / rel).read_text())  # every file must at least parse
 

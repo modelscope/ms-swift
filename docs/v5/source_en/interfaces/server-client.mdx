@@ -398,6 +398,8 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 
 Saving on the server returns a `twinkle://` URI, which denotes a managed remote checkpoint and not a client file path. Prefer server storage. Only when both ends really share a file system can a directory passed by the client become a usable server path. Resuming training needs the adapter, the optimizer state and the algorithm progress; an adapter used only for sampling is not enough to resume training equivalently.
 
+The current remote `SaveRequest` transmits `consumed_train_samples` but not `component_states`. Resume therefore restores the cumulative sample counter through `skip_consumed_samples`, not the full streaming driver or weight-manager state. Positions beyond that cumulative counter are not restored.
+
 One base model can host several named LoRA adapters. The session / token identifies the caller, `per_token_model_limit` limits the number of model handles per token, `max_loras` limits the resident adapter capacity per instance, and the RPS / TPS in `queue_config` constrain request resources. Multi-tenancy does not mean unlimited concurrency or fully independent base weights. Set capacity, access permissions and data retention rules, and call `remove_adapter()` after training to release the handle.
 
 Production deployments need `persistence.mode: redis`, API key authentication, TLS and a trusted network. The single-machine localhost example is not open to the public internet. Do not treat API session persistence as a backup of the model's optimizer state. For observability, `telemetry` pushes traces, metrics and logs to a Collector over OTLP; connect Grafana to view them.

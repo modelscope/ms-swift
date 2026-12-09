@@ -103,7 +103,7 @@ RLHF_REMOVED_EVAL_FIELDS: Tuple[str, ...] = ('num_generations_eval',)
 # HTTP serving knobs retired with the server rollout path: an RL run starts its sampler/teacher inside
 # the job per its own parallel spec, so there is no user-facing server address to point at.
 RLHF_REMOVED_SERVER_FIELDS: Tuple[str, ...] = (
-    'teacher_model_server', 'teacher_tag_key', 'vllm_server_base_url', 'vllm_server_group_port',
+    'teacher_model_server', 'vllm_server_base_url', 'vllm_server_group_port',
     'vllm_server_host', 'vllm_server_pass_dataset', 'vllm_server_port', 'vllm_server_timeout')
 # eval scores an in-process sampler and starts no HTTP deployment; the server knobs it once accepted
 # through DeployConfig belong to `swift deploy`, not here.

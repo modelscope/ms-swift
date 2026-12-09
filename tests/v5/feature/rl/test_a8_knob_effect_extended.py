@@ -8,7 +8,7 @@ import time
 
 import pytest
 import torch
-from twinkle.loss import CPOLoss, DPOLoss, GKDLoss, KTOLoss, MOPDLoss, OPSDLoss, ORPOLoss, SimPOLoss
+from twinkle.loss import CPOLoss, DPOLoss, GKDLoss, KTOLoss, OPSDLoss, ORPOLoss, SimPOLoss
 
 THRESH = 1e-4
 MASK_TOL = 1e-6
@@ -201,13 +201,6 @@ def _opsd_setup():
     return logits, labels, mask, teacher
 
 
-def test_opsd_reverse_knob():
-    logits, labels, _, teacher = _opsd_setup()
-    d = OPSDLoss(reverse=True)({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
-    p = OPSDLoss(reverse=False)({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
-    assert abs(d - p) > THRESH
-
-
 def test_opsd_mask_strict():
     logits, labels, mask, teacher = _opsd_setup()
     base = OPSDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
@@ -215,40 +208,6 @@ def test_opsd_mask_strict():
         pert = logits.clone()
         pert[~mask] += 3.0
     got = OPSDLoss()({"labels": labels}, {"logits": pert}, teacher_logps=teacher)["loss"].item()
-    assert abs(base - got) <= MASK_TOL
-
-
-# ---- MOPD ----
-def _mopd_setup():
-    logits, labels, mask = _unpaired(seed=9, b=2)
-    with torch.no_grad():
-        base = torch.log_softmax(logits, -1).gather(-1, labels.clamp(0).unsqueeze(-1)).squeeze(-1)
-        t1, t2 = (base + 0.4).contiguous(), (base - 0.6).contiguous()
-    return logits, labels, mask, t1, t2
-
-
-def test_mopd_teacher_weights_knob():
-    logits, labels, _, t1, t2 = _mopd_setup()
-    d = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
-    p = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.9, 0.1])[
-        "loss"
-    ].item()
-    assert abs(d - p) > THRESH
-
-
-def test_mopd_mask_strict():
-    logits, labels, mask, t1, t2 = _mopd_setup()
-    base = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
-    with torch.no_grad():
-        pert = logits.clone()
-        pert[~mask] += 3.0
-    got = MOPDLoss()({"labels": labels}, {"logits": pert}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
     assert abs(base - got) <= MASK_TOL
 
 
@@ -287,24 +246,3 @@ def test_reverse_gkd_temperature(monkeypatch):
         return GKDLoss(**kw)({"labels": glab}, {"logits": gl}, teacher_logits=teacher)["loss"].item()
 
     _reverse(monkeypatch, GKDLoss, "temperature", 1.0, build, {"temperature": 1.0}, {"temperature": 2.0})
-
-
-def test_reverse_mopd_weights(monkeypatch):
-    logits, labels, _, t1, t2 = _mopd_setup()
-
-    def build(kw):
-        return MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=kw["w"])[
-            "loss"
-        ].item()
-
-    token = f"{os.getpid()}_{time.time_ns()}"
-    orig = MOPDLoss._normalize_teacher_weights
-
-    def neutral(self, teacher_weights, num_teachers, device, dtype):
-        print(f"A8_REVERSE_INJECT token={token} inside=MOPDLoss._normalize_teacher_weights")
-        return orig(self, None, num_teachers, device, dtype)
-
-    monkeypatch.setattr(MOPDLoss, "_normalize_teacher_weights", neutral)
-    assert abs(build({"w": [0.5, 0.5]}) - build({"w": [0.9, 0.1]})) <= THRESH
-    monkeypatch.undo()
-    assert abs(build({"w": [0.5, 0.5]}) - build({"w": [0.9, 0.1]})) > THRESH

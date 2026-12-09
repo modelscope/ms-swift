@@ -35,7 +35,6 @@ from swift.dev.config.validate import (
     _check_megatron_optimizer,
     _check_megatron_runtime_configs,
     _check_micro_batch_order,
-    _check_mopd_teacher,
     _check_mtp_rollout,
     _check_multi_turn,
     _check_offload_knobs,
@@ -436,24 +435,6 @@ def test_score_centering_refuses_what_breaks_the_top_k_term(cfg, train, rollout,
         return
     with pytest.raises(ValueError, match=needle):
         _check_score_centering(cfg, train, rollout)
-
-
-@pytest.mark.parametrize(
-    'cfg,model,needle',
-    [
-        (_grpo(teacher_model=['Qwen/Qwen3-0.6B']), ModelConfig(model='Qwen/Qwen3-0.6B'), 'K separate domain teachers'),
-        (_grpo(teacher_model_type='llama'), ModelConfig(model='m', model_type='qwen3'), 'heterogeneous teachers'),
-        (_grpo(teacher_model=['a', 'b']), ModelConfig(model='m', model_type='qwen3'), None),
-        (_grpo(teacher_model_type='qwen3'), ModelConfig(model='m', model_type='qwen3'), None),
-    ],
-)
-def test_mopd_teacher_refuses_self_and_heterogeneous_teachers(cfg, model, needle):
-    """Refuses a single teacher equal to the policy, or a teacher from another family."""
-    if needle is None:
-        _check_mopd_teacher(cfg, model)
-        return
-    with pytest.raises(ValueError, match=needle):
-        _check_mopd_teacher(cfg, model)
 
 
 @pytest.mark.parametrize(
