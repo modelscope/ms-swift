@@ -265,6 +265,11 @@ _TASK_ORACLES = {
     "yufeng_xguard": _yufeng_xguard_task_cases,
 }
 
+#: templates whose own inference recipe encodes ``add_generation_prompt=False``. WeMM-Embedding's
+#: README and its sentence-transformers module both do, so a trailing generation prompt is not part
+#: of the reference for its inference cases; the generic oracle would otherwise demand one.
+_INFER_WITHOUT_GENERATION_PROMPT = {"wemm_embedding"}
+
 #: template -> substitute repository for loading the tokenizer/processor: gme-Qwen2-VL's remote code
 #: pins transformers<4.52, but it shares the Qwen2-VL tokenizer byte for byte.
 _PROCESSOR_SUBSTITUTE = {"qwen2_gme": "Qwen/Qwen2-VL-2B-Instruct"}
@@ -708,6 +713,10 @@ def _matrix_report(templates, case_specs):
 
         for case, (messages, intent, add_generation_prompt) in case_specs.items():
             prefer_parts = case.startswith("mm_")
+            if add_generation_prompt and template in _INFER_WITHOUT_GENERATION_PROMPT:
+                # The family's own recipe renders no generation prompt at inference, so the oracle
+                # must not either; dev already matches that recipe.
+                add_generation_prompt = False
             if case.startswith("train_tool") and not getattr(dev_template.template_meta, "agent_template", None):
                 skips.append(f"{template} / {case}: template declares no agent_template (tool rendering not covered)")
                 continue
