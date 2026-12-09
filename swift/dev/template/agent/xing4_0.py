@@ -17,6 +17,7 @@ class Xing4_0AgentTemplate(BaseAgentTemplate):
     """
 
     supports_tool_schema = True
+    tool_call_start = "<tool_call>"
 
     @staticmethod
     def _find_function_call(single_content: str, tool_schemas: Optional[dict] = None) -> Optional[Function]:
