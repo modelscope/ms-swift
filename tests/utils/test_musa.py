@@ -12,7 +12,8 @@ from swift.cli.utils import (is_torch_musa_installed, is_torchada_available, syn
                              try_use_single_device_mode)
 from swift.utils import torch_utils
 
-_DEVICE_ENV_KEYS = ('CUDA_VISIBLE_DEVICES', 'MUSA_VISIBLE_DEVICES', 'LOCAL_RANK', 'SWIFT_SINGLE_DEVICE_MODE')
+_DEVICE_ENV_KEYS = ('CUDA_VISIBLE_DEVICES', 'MUSA_VISIBLE_DEVICES', 'ASCEND_RT_VISIBLE_DEVICES', 'LOCAL_RANK',
+                    'SWIFT_SINGLE_DEVICE_MODE')
 
 # Stub torchada that records the state it is imported in, so the tests can check what `import swift` did before it.
 _STUB_TORCHADA = """import os, sys
