@@ -320,6 +320,129 @@ register_template(TeleChatTemplateMeta(LLMTemplateType.telechat))
 telechat_system = "你是中国电信星辰语义大模型，英文名是TeleChat，你是由中电信人工智能科技有限公司和中国电信人工智能研究院（TeleAI）研发的人工智能助手。"  # noqa: E501
 register_template(TeleChatTemplateMeta(LLMTemplateType.telechat2, default_system=telechat_system))
 
+# Flint's `chat_template.jinja` writes role markers without any separator, keeps optional reasoning
+# inline at the start of the assistant turn, and ends a turn with `<|end_of_text|>`. There is no
+# thinking switch and no default system prompt: the model decides per turn whether to reason.
+class FlintTemplate(Template):
+    # The checkpoint's four `eos_token_id` entries: the end of turn, plus the three role markers
+    # that also end a turn. All four must be dropped from the answer, but the generic stop handling
+    # only knows `tokenizer.eos_token_id` and the template suffix, i.e. `<|end_of_text|>`.
+    stop_tokens = ["<|end_of_text|>", "<|user|>", "<|observation|>", "<|developer|>"]
+
+    def decode_generate_ids(self, generate_ids, **kwargs):
+        stop_token_ids = {self._tokenize(token)[0] for token in self.stop_tokens}
+        while generate_ids and generate_ids[-1] in stop_token_ids:
+            generate_ids = generate_ids[:-1]
+        return super().decode_generate_ids(generate_ids, **kwargs)
+
+
+register_template(
+    TemplateMeta(
+        LLMTemplateType.flint,
+        prefix=[],
+        system_prefix=["<|system|>{{SYSTEM}}"],
+        prompt=["<|user|>{{QUERY}}<|assistant|>"],
+        chat_sep=[],
+        suffix=["<|end_of_text|>"],
+        # No BOS for chat, matching the reference tokenizer (`add_bos_token: false`).
+        auto_add_bos=False,
+        template_cls=FlintTemplate,
+        agent_template="flint",
+        # Generation already stops on the role markers through the checkpoint's `eos_token_id`,
+        # and FlintTemplate drops them from the response; nothing to add.
+    )
+)
+
+
+class Xing4_0Template(Template):
+    """ref: https://modelscope.cn/models/XingChen-AGI/Xing4.0-29B-A4B (chat_template.jinja)"""
+
+    def __init__(self, *args, **kwargs):
+        if not kwargs.get("use_chat_template", True) and kwargs.get("enable_thinking") is None:
+            meta = kwargs.get("template_meta") if "template_meta" in kwargs else args[1]
+            kwargs["enable_thinking"] = meta.default_enable_thinking
+        super().__init__(*args, **kwargs)
+
+    def _get_preserve_thinking(self, inputs=None):
+        # The official jinja drops the reasoning of historical turns; match it so the rendered
+        # prompt is byte-for-byte identical to chat_template.jinja in every mode.
+        if self._get_chat_template_arg("preserve_thinking", inputs) is None and self.preserve_thinking is None:
+            return False
+        return super()._get_preserve_thinking(inputs)
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # The jinja splits assistant turns at the last user message: earlier ones close the thinking
+        # channel with a bare `</think>`, later ones (tool-call turns included) open and close it.
+        return self._get_last_user_index(messages)
+
+
+register_template(
+    TemplateMeta(
+        LLMTemplateType.xing4_0,
+        prefix=["<_system>"],
+        system_prefix=["<_system>{{SYSTEM}}"],
+        prompt=["<_user>{{QUERY}}"],
+        # the opener belongs to the response, so a run of consecutive user turns gets one only
+        # before the answer
+        response_opener=["<_bot>"],
+        chat_sep=["<_end>\n"],
+        suffix=["<_end>\n"],
+        template_cls=Xing4_0Template,
+        agent_template="xing4_0",
+        is_thinking=True,
+        default_enable_thinking=True,
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="</think>",
+        history_thinking_prefix="</think>",
+        # an assistant turn at or after the last user message opens and closes the thinking channel
+        train_final_think_block="<think>\n\n</think>",
+    )
+)
+
+
+class Olmo3Template(Template):
+    # Packed/padding-free paths do not preserve Olmo3's separate
+    # sliding-window and full-attention masks.
+    support_padding_free = False
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        # The official Think template uses its own function_calls/environment
+        # protocol. Do not silently apply another model's agent format to it.
+        if inputs.is_multimodal:
+            raise ValueError("olmo3 only supports text conversations; images, videos and audio are not supported.")
+        if inputs.tools or inputs.extra_kwargs.get("functions") is not None or any(
+            message["role"] not in {"user", "assistant"}
+            or any(message.get(key) is not None for key in ["functions", "function_calls", "tool_calls"])
+            for message in inputs.messages
+        ):
+            raise ValueError("olmo3 currently supports text-only user/assistant conversations without tools.")
+        super()._preprocess_inputs(inputs)
+
+
+# https://huggingface.co/allenai/Olmo-3-7B-Think/blob/main/chat_template.jinja
+_OLMO3_NO_TOOLS = " You do not currently have access to any functions. <functions></functions>"
+register_template(
+    ChatmlTemplateMeta(
+        LLMTemplateType.olmo3,
+        template_cls=Olmo3Template,
+        # An explicitly empty system still receives the official function notice.
+        prefix=["<|im_start|>system\n" + _OLMO3_NO_TOOLS + "<|im_end|>\n"],
+        system_prefix=["<|im_start|>system\n{{SYSTEM}}" + _OLMO3_NO_TOOLS + "<|im_end|>\n"],
+        default_system=(
+            "You are OLMo, a helpful function-calling AI assistant built by Ai2. "
+            "Your date cutoff is November 2024, and your model weights are available at "
+            "https://huggingface.co/allenai."
+        ),
+        # Historical assistant turns end in im_end; the final response ends in EOS.
+        suffix=[["eos_token_id"]],
+        auto_add_bos=False,
+        is_thinking=True,
+        force_thinking=True,
+        thinking_prefix="<think>",
+    )
+)
+
+
 DBRX_SYSTEM = (
     "You are DBRX, created by Databricks. You were last updated in December 2023. "
     "You answer questions based on information available up to that point.\n"

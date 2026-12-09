@@ -182,25 +182,8 @@ DEV_ONLY_TEMPLATES = {
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
 #: first: a name that lands in neither set still fails, which is what keeps the coverage honest.
-LEGACY_ONLY_TEMPLATES = {
-    'deepseek_v41',
-    'deepseek_v4_flash',
-    'flint',
-    'glm5_3',
-    'glm5_next',
-    'llava_onevision2',
-    'minicpm5_2b',
-    'minicpm_ocr',
-    'minicpmv4_7',
-    'monkeyocrv2',
-    'moss_vl',
-    'muse_glimmer',
-    'olmo3',
-    'qwen3_5_emb',
-    'spark2_5',
-    'wemm_embedding',
-    'xing4_0',
-}
+#: Every legacy family is now onboarded, so the set is empty.
+LEGACY_ONLY_TEMPLATES: set = set()
 
 
 def test_dev_registry_covers_every_legacy_template():

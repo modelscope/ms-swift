@@ -60,7 +60,11 @@ class KimiK25Loader(ModelLoader):
     requires = ["transformers>=5.16", "tiktoken"]
     tags = ["vision"]
     is_multimodal = True
-    models = [("moonshotai/Kimi-K2.5", "moonshotai/Kimi-K2.5")]
+    models = [
+        ("moonshotai/Kimi-K2.5", "moonshotai/Kimi-K2.5"),
+        ("moonshotai/Kimi-K2.6", "moonshotai/Kimi-K2.6"),
+        ("moonshotai/Kimi-K2.7-Code", "moonshotai/Kimi-K2.7-Code"),
+    ]
 
     @property
     def model_arch(self) -> ModelArch:

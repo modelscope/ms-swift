@@ -1456,3 +1456,57 @@ class Qwen3TTSLoader(ModelLoader):
         # Applied persistently (not via apply_context): the forward swap must survive the load context.
         apply_patch(model, Qwen3TTSTrainingPatch())
         return model
+
+
+@register_model
+class Qwen3_5EmbLoader(Qwen3_5Loader):
+    """UEmbed: Qwen3.5 loading with the embedding chat template.
+
+    The checkpoint reads one token in front of a trailing run of ``num_eos_tokens`` end tokens, which
+    ``sparse_info.json`` states. v4 pooled inside an HF forward hook; v5 pools in the processor,
+    which moves its endpoint back by the template's ``num_eos_tokens``. ``task_type="embedding"``
+    makes the embedding task install its feature-extraction patch, and vLLM's
+    ``UEmbedForConditionalGeneration`` alias comes from the ``vllm.general_plugins`` entry point.
+    """
+
+    model_type = "qwen3_5_emb"
+    template = "qwen3_5_emb"
+    architectures = []  # template variant of qwen3_5
+    task_type = "embedding"
+    # `sparse_info.json` states the pooling offset; without it a re-loaded export pools on the
+    # last end token instead of the token in front of the run.
+    additional_saved_files = ["sparse_info.json", "sparse_weights.pt"]
+    models = ["iic/UEmbed-2B"]
+
+
+@register_model
+class WeMMEmbeddingLoader(Qwen3_5EmbLoader):
+    """WeMM-Embedding: the Qwen3.5 stack behind a ``WeMMEmbedding`` head; the checkpoint keeps both
+    architecture names, so reverse-lookup for ``Qwen3_5ForConditionalGeneration`` resolves to either
+    this family or ``qwen3_5``."""
+
+    model_type = "wemm_embedding"
+    template = "wemm_embedding"
+    architectures = ["WeMMEmbedding", "Qwen3_5ForConditionalGeneration"]
+    tags = ["vision", "video", "embedding"]
+    models = [
+        ("Tencent-Hunyuan/WeMM-Embedding-2B", "tencent/WeMM-Embedding-2B"),
+        ("Tencent-Hunyuan/WeMM-Embedding-4B", "tencent/WeMM-Embedding-4B"),
+        ("Tencent-Hunyuan/WeMM-Embedding-9B", "tencent/WeMM-Embedding-9B"),
+    ]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model", "lm_head"],
+            aligner=["model.visual.merger"],
+            vision_tower=["model.visual"],
+        )
+
+    def process_model(self, model):
+        from twinkle.patch import apply_patch
+
+        from swift.dev.patch.wemm_embedding import WeMMEmbeddingPatch
+
+        apply_patch(model, WeMMEmbeddingPatch())
+        return model

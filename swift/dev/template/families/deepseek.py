@@ -1,7 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import math
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 import numpy as np
 import torch
@@ -16,7 +16,7 @@ from ..constant import LLMTemplateType, MLLMTemplateType, TemplateCapability
 from ..inputs import StdTemplateInputs
 from ..register import TemplateMeta, register_template
 from ..runtime import get_env_args, get_logger
-from ..utils import Prompt, findall
+from ..utils import Context, Prompt, findall
 
 logger = get_logger()
 
@@ -653,8 +653,22 @@ REASONING_EFFORT_MAX = (
     "considered alternative, and rejected hypothesis to ensure absolutely no assumption is left unchecked.\n\n"
 )
 
+REASONING_EFFORT_BEYOND_MAX = (
+    "Reasoning Effort: Beyond maximum \u2014 exhaustive, relentless, and uncompromising.\n"
+    "You MUST reason with the utmost depth and rigor, leaving absolutely nothing to chance: "
+    "exhaustively decompose the problem into its most fundamental components, trace every causal chain "
+    "to its root, and resolve the underlying cause rather than any surface symptom.\n"
+    "Do not stop reasoning until you have independently verified the solution from multiple angles and "
+    "are certain that no assumption remains unchecked and no error remains undiscovered.\n\n"
+)
+
+
 
 class DeepseekV4Template(DeepseekV3_1Template):
+    # V4-Pro (preview) ships two thinking levels; `high` adds no prefix.
+    reasoning_effort_prompts = {"high": "", "max": REASONING_EFFORT_MAX}
+    default_reasoning_effort = "high"
+
     def _remove_thinking_content(self, content, thinking_suffix="</think>"):
         _, closed, answer = content.rpartition(thinking_suffix)
         return self.template_meta.history_thinking_prefix + (answer if closed else answer.strip())
@@ -666,26 +680,47 @@ class DeepseekV4Template(DeepseekV3_1Template):
 
     def init_env_args(self):
         super().init_env_args()
-        # reasoning_effort: "max", "high", or None
-        self.reasoning_effort = get_env_args("reasoning_effort", str, None)
+        # reasoning_effort: "max" or "high"; every accepted level is a thinking level.
+        self.reasoning_effort = self._check_reasoning_effort(get_env_args("reasoning_effort", str, None))
         if self.reasoning_effort is None:
-            self.reasoning_effort = "high" if self.enable_thinking else None
-        self.enable_thinking = self.reasoning_effort in ("max", "high")
+            self.reasoning_effort = self.default_reasoning_effort if self.enable_thinking else None
+        self.enable_thinking = self.reasoning_effort in self.reasoning_effort_prompts
         self.chat_template_kwargs["reasoning_effort"] = self.reasoning_effort
+
+    def _check_reasoning_effort(self, reasoning_effort):
+        """Drop an unknown level so that it falls back to the default instead of disabling thinking.
+
+        Every accepted level is a thinking level, so an unrecognized value would otherwise be
+        indistinguishable from "thinking off" and silently turn reasoning off.
+        """
+        if reasoning_effort is not None and reasoning_effort not in self.reasoning_effort_prompts:
+            logger.warning(
+                f"Ignoring unknown reasoning_effort: {reasoning_effort!r}. "
+                f"Expected one of {list(self.reasoning_effort_prompts)}."
+            )
+            return None
+        return reasoning_effort
+
+    def _get_reasoning_effort(self, inputs=None):
+        reasoning_effort = None if inputs is None else inputs.chat_template_kwargs.get("reasoning_effort")
+        reasoning_effort = self._check_reasoning_effort(reasoning_effort)
+        if reasoning_effort is None:
+            reasoning_effort = self.reasoning_effort
+        return reasoning_effort
 
     def _get_enable_thinking(self, inputs=None):
         reasoning_effort = None if inputs is None else inputs.chat_template_kwargs.get("reasoning_effort")
+        reasoning_effort = self._check_reasoning_effort(reasoning_effort)
         if reasoning_effort is not None:
-            return reasoning_effort in ("max", "high")
+            return reasoning_effort in self.reasoning_effort_prompts
         return super()._get_enable_thinking(inputs)
 
     def _get_system(self, inputs):
         system = super()._get_system(inputs)
-        reasoning_effort = inputs.chat_template_kwargs.get("reasoning_effort")
-        if reasoning_effort is None:
-            reasoning_effort = self.reasoning_effort
-        if reasoning_effort == "max" and self._get_enable_thinking(inputs):
-            system = REASONING_EFFORT_MAX + (system or "")
+        if self._get_enable_thinking(inputs):
+            prefix = self.reasoning_effort_prompts.get(self._get_reasoning_effort(inputs)) or ""
+            if prefix:
+                system = prefix + (system or "")
         return system
 
     def _fold_reasoning_content(self, inputs) -> None:
@@ -752,6 +787,303 @@ register_template(
         default_enable_thinking=True,
     )
 )
+
+
+class DeepseekV4FlashTemplate(DeepseekV4Template):
+    # V4-Flash-0731 ships three thinking levels and shifts the prefixes one level down: what `max`
+    # meant in the preview release is `high` here, and `max` gets a stronger text. `low` is the
+    # default and adds no prefix (it is still a thinking level).
+    reasoning_effort_prompts = {"low": "", "high": REASONING_EFFORT_MAX, "max": REASONING_EFFORT_BEYOND_MAX}
+    default_reasoning_effort = "low"
+
+
+register_template(
+    DeepseekV2_5TemplateMeta(
+        LLMTemplateType.deepseek_v4_flash,
+        agent_template="deepseek_v4",
+        is_thinking=True,
+        template_cls=DeepseekV4FlashTemplate,
+        thinking_prefix="<think>",
+        non_thinking_prefix="</think>",
+        default_enable_thinking=True,
+        history_thinking_prefix="</think>",
+    )
+)
+
+
+class DeepseekV41Template(DeepseekV3_1Template):
+    """DeepSeek-V4.1 prompt protocol and official ViT patch preprocessing."""
+
+    # Unlike V3.1 (`thinking`), the V4.1 jinja switches on `enable_thinking`.
+    jinja_enable_thinking_key = "enable_thinking"
+    # V4.1 shares V4's block placement and whitespace-preserving stripping.
+    _is_add_non_thinking_round = Template._is_add_non_thinking_round
+    _remove_thinking_content = DeepseekV4Template._remove_thinking_content
+
+    IMAGE_PLACEHOLDER = "<\uff5cdeepseek_image\uff5c>"
+    TEXT = -1
+    IMAGE_START = 0
+    IMAGE = 1
+    IMAGE_NEW_LINE = 2
+    IMAGE_END = 3
+    placeholder_tokens = [IMAGE_PLACEHOLDER]
+    # `image_token_types` is a per-token int64 tensor, so it concatenates with the packed row
+    # (see Template.packing_row / gather_keys) instead of needing a batch dimension.
+    support_padding_free = True
+
+    def init_env_args(self):
+        super().init_env_args()
+        effort = get_env_args("reasoning_effort", str, None)
+        if effort is not None and effort.isdecimal():
+            effort = int(effort)
+        self.reasoning_effort = self._check_reasoning_effort(effort)
+        self.chat_template_kwargs["reasoning_effort"] = self.reasoning_effort
+
+    def _check_reasoning_effort(self, reasoning_effort):
+        if reasoning_effort is None:
+            return None
+        if isinstance(reasoning_effort, str):
+            reasoning_effort = {"low": 50, "high": 75, "max": 100}.get(reasoning_effort, reasoning_effort)
+        if type(reasoning_effort) is not int or not 1 <= reasoning_effort <= 100:
+            raise ValueError("DeepSeek-V4.1 reasoning_effort must be an integer in [1, 100] or low/high/max.")
+        return reasoning_effort
+
+    def _get_reasoning_effort(self, inputs=None):
+        effort = None if inputs is None else inputs.chat_template_kwargs.get("reasoning_effort")
+        if effort is None:
+            effort = self.reasoning_effort
+        return self._check_reasoning_effort(effort)
+
+    def _get_system(self, inputs):
+        system = super()._get_system(inputs)
+        effort = self._get_reasoning_effort(inputs)
+        if self._get_enable_thinking(inputs):
+            effort = 75 if effort is None else effort
+            system = (
+                f"Reasoning Effort: {effort} "
+                "(range 1-100, the higher the value, the more thorough the reasoning)\n\n" + (system or "")
+            )
+        if system is not None:
+            system = "<\uff5cSystem\uff5c>" + system
+        return system
+
+    def _add_non_thinking_prefix(self, inputs, thinking_prefix="<think>") -> None:
+        # The jinja keeps only the closing marker on assistant turns before the last query and writes
+        # the full empty block on the ones after it; a tool result counts as a query, and historical
+        # tool turns keep their reasoning, so they need the explicit delimiters too.
+        messages = inputs.messages
+        last_query = -1
+        for i, message in enumerate(messages):
+            if message["role"] in ("user", "tool"):
+                last_query = i
+        thinking = self._get_enable_thinking(inputs)
+        for i, message in enumerate(messages):
+            if message["role"] != "assistant":
+                continue
+            content = message["content"]
+            first = content[0] if isinstance(content, list) and content else content
+            if not isinstance(first, str) or first.startswith((thinking_prefix, "</think>")):
+                continue
+            prefix = "<think></think>" if thinking and i > last_query else "</think>"
+            if isinstance(content, list):
+                content[0] = prefix + first
+            else:
+                message["content"] = prefix + first
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        # The jinja joins consecutive user turns -- and a user turn following a tool result -- into
+        # one block, and every reasoning-free assistant turn carries explicit channel delimiters;
+        # v5's base does neither.
+        messages = []
+        for message in inputs.messages:
+            previous = messages[-1] if messages else None
+            if (
+                previous is not None
+                and message["role"] == "user"
+                and isinstance(message.get("content"), str)
+                and previous["role"] in ("user", "tool")
+            ):
+                content = previous.get("content")
+                if previous["role"] == "user" and isinstance(content, str):
+                    messages[-1] = {**previous, "content": content + "\n\n" + message["content"]}
+                    continue
+                if previous["role"] == "tool":
+                    joined = "\n\n" + message["content"]
+                    messages[-1] = {**previous, "content": content + [joined] if isinstance(content, list) else str(content) + joined}
+                    continue
+            messages.append(message)
+        inputs.messages = messages
+        self._add_non_thinking_prefix(inputs)
+        return super()._swift_encode(inputs)
+
+    def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
+        res = super()._data_collator_mm_data(batch)
+        # `image_token_types` is a per-token tensor aligned with `input_ids`, so it pads with the batch
+        types = [row["image_token_types"] for row in batch if row.get("image_token_types") is not None]
+        if types:
+            max_len = max(item.shape[-1] for item in types)
+            padding_side = self.padding_side if self.is_training else "left"
+            res["image_token_types"] = torch.concat(
+                [
+                    F.pad(
+                        item, (0, max_len - item.shape[-1]) if padding_side == "right" else (max_len - item.shape[-1], 0)
+                    )
+                    for item in types
+                ]
+            )
+        return res
+
+    # V4.1 keeps every turn when tools are defined, same as V4.
+    _remove_history_thinking = DeepseekV4Template._remove_history_thinking
+
+    def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
+        super()._swift_prepare_inputs(inputs)
+        if self.template_backend != "swift":
+            return
+        messages = inputs.messages
+        start = 0
+        while start < len(messages):
+            # Find the next assistant; system messages may occur in any round.
+            end = start
+            while end < len(messages) and messages[end]["role"] != "assistant":
+                end += 1
+            queries = messages[start:end]
+            if not any(message["role"] == "system" for message in queries):
+                start = end + 1
+                continue
+
+            prompt = []
+            if start > 0 and queries[0]["role"] != "tool":
+                prompt.append("<\uff5cend\u2581of\u2581sentence\uff5c>")
+            for message in queries:
+                role, content = message["role"], message["content"]
+                if role == "tool":
+                    # The merged query gets one assistant header at the end.
+                    if content[-1:] == ["<\uff5cAssistant\uff5c>"]:
+                        content = content[:-1]
+                    prompt.extend(content)
+                else:
+                    prefix = "<\uff5cSystem\uff5c>" if role == "system" else "<\uff5cUser\uff5c>"
+                    prompt.append(prefix + (content or ""))
+            prompt.append("<\uff5cAssistant\uff5c>")
+            # A raw tool prompt keeps all query tokens masked during training.
+            messages[start:end] = [{"role": "tool", "content": prompt}]
+            start += 2  # Skip the merged query and its assistant response.
+
+    def replace_tag(self, media_type: Literal["image", "video", "audio"], index: int,
+                   inputs: StdTemplateInputs) -> List[Context]:
+        if media_type != "image":
+            raise ValueError(f"DeepSeek-V4.1 only supports images, got {media_type!r}.")
+        return [self.IMAGE_PLACEHOLDER]
+
+    @staticmethod
+    def _num_image_tokens(n_llm_h: int, n_llm_w: int) -> int:
+        return n_llm_h * (n_llm_w + 1) + 2
+
+    @classmethod
+    def _safe_resize(cls, height: int, width: int, best_height: int, best_width: int, patch_size: int,
+                     downsample_ratio: int, max_image_tokens: int):
+        n_llm_h = math.ceil((best_height // patch_size) / downsample_ratio)
+        n_llm_w = math.ceil((best_width // patch_size) / downsample_ratio)
+        if cls._num_image_tokens(n_llm_h, n_llm_w) <= max_image_tokens:
+            return n_llm_h, n_llm_w, best_height, best_width
+
+        aspect_ratio = height / width
+        max_w = math.sqrt((max_image_tokens - 2) / aspect_ratio + 0.25) - 0.5
+        max_h = max_w * aspect_ratio
+        cell_size = patch_size * downsample_ratio
+        if max_w < 1.0:
+            best_height, best_width = (max_image_tokens - 2) // 2 * cell_size, cell_size
+        elif max_h < 1.0:
+            best_height, best_width = cell_size, (max_image_tokens - 3) * cell_size
+        else:
+            scale = min(math.floor(max_w) * cell_size / width, math.floor(max_h) * cell_size / height)
+            best_height = math.floor(height * scale / patch_size) * patch_size
+            best_width = math.floor(width * scale / patch_size) * patch_size
+        n_llm_h = math.ceil((best_height // patch_size) / downsample_ratio)
+        n_llm_w = math.ceil((best_width // patch_size) / downsample_ratio)
+        if cls._num_image_tokens(n_llm_h, n_llm_w) > max_image_tokens:
+            raise ValueError("Failed to fit the DeepSeek-V4.1 image span into max_image_tokens.")
+        return n_llm_h, n_llm_w, best_height, best_width
+
+    @classmethod
+    def _process_image(cls, image: Image.Image, vision_config):
+        patch_size = vision_config.patch_size
+        downsample_ratio = vision_config.downsample_ratio
+        max_image_tokens = vision_config.max_image_tokens
+        width, height = image.size
+        max_wh_ratio = vision_config.max_wh_ratio
+        if max_wh_ratio is not None and width > height * max_wh_ratio:
+            width = height * max_wh_ratio
+        min_pixels = vision_config.min_pixels
+        if 0 < width * height < min_pixels:
+            scale = math.sqrt(min_pixels / (width * height))
+            width, height = int(width * scale), int(height * scale)
+        best_width = math.ceil(width / patch_size) * patch_size
+        best_height = math.ceil(height / patch_size) * patch_size
+        n_llm_h, n_llm_w, best_height, best_width = cls._safe_resize(
+            height, width, best_height, best_width, patch_size, downsample_ratio, max_image_tokens)
+        n_vit_h, n_vit_w = best_height // patch_size, best_width // patch_size
+        image = image.convert("RGB")
+        if max_wh_ratio is not None and image.width >= max_wh_ratio * image.height:
+            image = image.resize((best_width, best_height))
+        else:
+            image = ImageOps.pad(image, (best_width, best_height), color=(127, 127, 127))
+        pixels = torch.from_numpy(np.asarray(image, dtype=np.float32)).permute(2, 0, 1) / 255
+        pixels = ((pixels - 0.5) / 0.5).to(torch.bfloat16)
+        patches = pixels.reshape(3, n_vit_h, patch_size, n_vit_w, patch_size)
+        patches = patches.permute(1, 3, 0, 2, 4).reshape(n_vit_h * n_vit_w, 3, patch_size, patch_size)
+        types = [cls.IMAGE_START]
+        types += ([cls.IMAGE] * n_llm_w + [cls.IMAGE_NEW_LINE]) * n_llm_h
+        types.append(cls.IMAGE_END)
+        return patches, (1, n_vit_h, n_vit_w), torch.tensor(types, dtype=torch.int64)
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        encoded = super()._encode(inputs)
+        input_ids = encoded["input_ids"]
+        labels = encoded["labels"]
+        loss_scale = encoded.get("loss_scale")
+        image_token_id = self.config.image_token_id
+        image_indices = findall(input_ids, image_token_id)
+        images = inputs.images or []
+        if len(image_indices) != len(images):
+            raise ValueError(
+                f"Found {len(image_indices)} DeepSeek-V4.1 image placeholders but got {len(images)} images."
+            )
+
+        processed = [self._process_image(image, self.config.vision_config) for image in images]
+        image_token_types = [self.TEXT] * len(input_ids)
+        added_tokens = 0
+        for index, (_, _, types) in zip(image_indices, processed):
+            index += added_tokens
+            image_token_types[index:index + 1] = types.tolist()
+            added_tokens += types.numel() - 1
+
+        def _get_image_tokens(index):
+            return [image_token_id] * processed[index][2].numel()
+
+        encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
+            input_ids, labels, loss_scale, image_indices, _get_image_tokens)
+        encoded["image_token_types"] = torch.tensor(image_token_types, dtype=torch.int64)
+        if processed:
+            encoded["pixel_values"] = torch.cat([item[0] for item in processed])
+            encoded["image_grid_thw"] = torch.tensor([item[1] for item in processed], dtype=torch.int64)
+        return encoded
+
+
+register_template(
+    DeepseekV2_5TemplateMeta(
+        MLLMTemplateType.deepseek_v41,
+        agent_template="deepseek_v41",
+        is_thinking=True,
+        template_cls=DeepseekV41Template,
+        thinking_prefix="<think>",
+        non_thinking_prefix="</think>",
+        default_enable_thinking=True,
+        history_thinking_prefix="</think>",
+    )
+)
+
 
 
 class DeepseekVL2Template(DeepseekVLTemplate):

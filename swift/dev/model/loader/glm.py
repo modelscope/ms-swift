@@ -315,3 +315,36 @@ class ChatGLM4VLoader(_ChatGLMLoader):
         processor = super().build_processor(model_dir, config, **kwargs)
         processor.init_kwargs["image_size"] = 1120
         return processor
+
+
+@register_model
+class Glm5_3Loader(GlmMoeDsaLoader):
+    model_type = "glm5_3"
+    template = "glm5_3"
+    architectures = []  # template variant of glm_moe_dsa
+    models = [("ZhipuAI/GLM-5.3", "zai-org/GLM-5.3"), ("ZhipuAI/GLM-5.3-BF16", "zai-org/GLM-5.3-BF16")]
+
+
+@register_model
+class Glm5NextLoader(ModelLoader):
+    """GLM-5.3-Flash: GLM-4.5V vision tokens on a NoPE text tower (``Glm5NextForConditionalGeneration``)."""
+
+    model_type = "glm5_next"
+    model_cls = "transformers:Glm5NextForConditionalGeneration"
+    architectures = ["Glm5NextForConditionalGeneration"]
+    template = "glm5_next"
+    requires = ["transformers>=5.16.0"]
+    tags = ["vision", "video"]
+    is_multimodal = True
+    models = [
+        ("ZhipuAI/GLM-5.3-Flash", "zai-org/GLM-5.3-Flash"),
+        ("ZhipuAI/GLM-5.3-Flash-BF16", "zai-org/GLM-5.3-Flash-BF16"),
+    ]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model", "lm_head"],
+            aligner=["model.visual.merger"],
+            vision_tower=["model.visual"],
+        )

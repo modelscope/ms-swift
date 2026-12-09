@@ -211,3 +211,78 @@ class MiniCPM5Loader(ModelLoader):
         ("OpenBMB/MiniCPM5-1B-Base", "openbmb/MiniCPM5-1B-Base"),
         ("OpenBMB/MiniCPM5-1B-SFT", "openbmb/MiniCPM5-1B-SFT"),
     ]
+
+
+@register_model
+class MiniCPMV4_7Loader(MiniCPMV4_6Loader):
+    """MiniCPM-V-4.7: the 4.6 layout on ``MiniCPMV4_7ForConditionalGeneration`` (transformers>=5.18);
+    the 35B-A3B checkpoint is MoE, whose sparse block is a ZeRO-3 leaf.
+
+    ``process_model`` applies :class:`~swift.dev.patch.minicpmv4_7.MiniCPMV47MergerLeafPatch`, which
+    concatenates the merger's sharded output under ZeRO-3, and the build hooks nest a requested
+    experts backend under ``text_config`` for the MoE checkpoint.
+    """
+
+    model_type = "minicpmv4_7"
+    architectures = ["MiniCPMV4_7ForConditionalGeneration"]
+    template = "minicpmv4_7"
+    requires = ["transformers>=5.18.0"]
+    models = [
+        ("OpenBMB/MiniCPM-V-4.7-1B", "openbmb/MiniCPM-V-4.7-1B"),
+        ("OpenBMB/MiniCPM-V-4.7-35B-A3B", "openbmb/MiniCPM-V-4.7-35B-A3B"),
+    ]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model"],
+            aligner=["model.merger"],
+            vision_tower=["model.vision_tower"],
+            moe_block=["Qwen3_5MoeSparseMoeBlock"],
+        )
+
+    def process_model(self, model):
+        from twinkle.patch import apply_patch
+
+        from swift.dev.patch.minicpmv4_7 import MiniCPMV47MergerLeafPatch
+
+        apply_patch(model, MiniCPMV47MergerLeafPatch())
+        return model
+
+    def build_model(self, model_dir, config, processor, **kwargs):
+        # The MoE checkpoint keeps its experts under the composite config's text tower, so a
+        # root-level experts backend never reaches them; nest it the way the checkpoint expects.
+        if self.model_info.is_moe_model and kwargs.get("experts_impl") is not None:
+            kwargs["experts_impl"] = {"text_config": kwargs["experts_impl"]}
+        return super().build_model(model_dir, config, processor, **kwargs)
+
+    def build_model_from_config(self, config, processor, **kwargs):
+        if self.model_info.is_moe_model and kwargs.get("experts_impl") is not None:
+            kwargs["experts_implementation"] = {"text_config": kwargs.pop("experts_impl")}
+        return super().build_model_from_config(config, processor, **kwargs)
+
+
+@register_model
+class MiniCPMOcrLoader(MiniCPMV4_6Loader):
+    """MiniCPM-OCR: the 4.6 stack with a 4x downsample mode, which the template pins."""
+
+    model_type = "minicpm_ocr"
+    architectures = ["MiniCPMOcrForConditionalGeneration"]
+    template = "minicpm_ocr"
+    requires = ["transformers>=5.21.0"]
+    models = [("OpenBMB/MiniCPM-OCR-1.0", "openbmb/MiniCPM-OCR-1.0")]
+
+
+@register_model
+class MiniCPM5_2BLoader(MiniCPM5Loader):
+    """MiniCPM5-2B: the same in-tree ``LlamaForCausalLM`` checkpoint as MiniCPM5-1B, with the 2B chat
+    template (history reasoning kept)."""
+
+    model_type = "minicpm5_2b"
+    template = "minicpm5_2b"
+    architectures = []  # template variant of minicpm5; owner stays `llama`
+    models = [
+        ("OpenBMB/MiniCPM5-2B", "openbmb/MiniCPM5-2B"),
+        ("OpenBMB/MiniCPM5-2B-Base", "openbmb/MiniCPM5-2B-Base"),
+        ("OpenBMB/MiniCPM5-2B-SFT", "openbmb/MiniCPM5-2B-SFT"),
+    ]

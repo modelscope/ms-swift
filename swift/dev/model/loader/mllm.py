@@ -338,3 +338,164 @@ class JinaRerankerM0Loader(ModelLoader):
 
         model.padding_free_fn = MethodType(padding_free_fn, model)
         return model
+
+
+@register_model
+class MuseGlimmerLoader(ModelLoader):
+    """Muse-Glimmer: ``MuseGlimmerForConditionalGeneration`` (transformers>=5.15) with a two-stage
+    aligner -- ``vision_adapter`` (fc1/fc2) then ``vision_projection`` to the text hidden size."""
+
+    model_type = "muse_glimmer"
+    model_cls = "transformers:MuseGlimmerForConditionalGeneration"
+    architectures = ["MuseGlimmerForConditionalGeneration"]
+    template = "muse_glimmer"
+    requires = ["transformers>=5.15"]
+    tags = ["vision", "video"]
+    is_multimodal = True
+    models = ["meta-models/Muse-Glimmer-30B"]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model", "lm_head"],
+            aligner=["model.vision_adapter", "model.vision_projection"],
+            vision_tower=["model.vision_tower"],
+        )
+
+
+@register_model
+class MonkeyOCRv2Loader(ModelLoader):
+    """MonkeyOCRv2: a remote-code vision transformer whose processor is an image processor, not a
+    tokenizer. The model reads ``hidden_states`` / ``grid_thw`` where the processor emits
+    ``pixel_values`` / ``image_grid_thw``, so the forward arguments are remapped after the build."""
+
+    model_type = "monkeyocrv2"
+    model_cls = "transformers:AutoModel"
+    trust_remote_code = True
+    architectures = ["MonkeyOCRv2VisionTransformer"]
+    template = "monkeyocrv2"
+    task_type = "embedding"
+    requires = ["transformers>=4.45", "qwen_vl_utils"]
+    tags = ["vision", "embedding", "ocr"]
+    is_multimodal = True
+    models = ["zenosai/MonkeyOCRv2-S", "zenosai/MonkeyOCRv2-B"]
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(vision_tower=["", "head"])
+
+    def build_config(self, model_dir: str, **kwargs):
+        self._patch_tied_weights(model_dir)
+        return super().build_config(model_dir, **kwargs)
+
+    def build_processor(self, model_dir: str, config, **kwargs):
+        from transformers import AutoImageProcessor
+
+        kwargs.setdefault("trust_remote_code", True)
+        return AutoImageProcessor.from_pretrained(model_dir, **kwargs)
+
+    def process_tokenizer(self, processor):
+        # The checkpoint ships an image processor only; template initialization resolves placeholders
+        # and stop tokens through the tokenizer interface, so name the missing piece here instead of
+        # failing with an AttributeError deep inside `TemplateMeta.init`.
+        if not hasattr(processor, "convert_tokens_to_ids"):
+            raise ValueError(
+                "MonkeyOCRv2's published checkpoint carries an image processor only: no tokenizer "
+                "files, and the `MonkeyOCRv2Processor` its processor_config.json points at is "
+                "commented out in the repo's own code. Text cannot be encoded, so this family "
+                "cannot be loaded from `zenosai/MonkeyOCRv2-{S,B}` as published; point --model at a "
+                "checkpoint that ships a tokenizer."
+            )
+        config = self.model_info.config
+        pad_token_id = getattr(config, "pad_token_id", None) or 151643
+        if getattr(processor, "pad_token_id", None) is None:
+            processor.pad_token_id = pad_token_id
+        if getattr(processor, "eos_token_id", None) is None:
+            processor.eos_token_id = pad_token_id
+        return processor
+
+    def build_model(self, model_dir: str, config, processor, **kwargs):
+        return self._remap_forward(super().build_model(model_dir, config, processor, **kwargs))
+
+    def build_model_from_config(self, config, processor, **kwargs):
+        return self._remap_forward(super().build_model_from_config(config, processor, **kwargs))
+
+    @staticmethod
+    def _remap_forward(model):
+        from types import MethodType
+
+        origin_forward = model.forward
+
+        def forward(self, pixel_values=None, image_grid_thw=None, hidden_states=None, grid_thw=None,
+                    bf16=True, **kwargs):
+            if hidden_states is None and pixel_values is not None:
+                hidden_states = pixel_values
+            if grid_thw is None and image_grid_thw is not None:
+                grid_thw = image_grid_thw
+            return origin_forward(hidden_states=hidden_states, grid_thw=grid_thw, bf16=bf16, **kwargs)
+
+        model.forward = MethodType(forward, model)
+        return model
+
+    @staticmethod
+    def _patch_tied_weights(model_dir: str):
+        from transformers.dynamic_module_utils import get_class_from_dynamic_module
+
+        try:
+            model_cls = get_class_from_dynamic_module(
+                "modeling_monkeyocrv2_vision.MonkeyOCRv2VisionTransformer", model_dir)
+        except Exception:
+            return
+        if not hasattr(model_cls, "all_tied_weights_keys"):
+            model_cls.all_tied_weights_keys = {}
+
+
+@register_model
+class MossVLLoader(ModelLoader):
+    """MOSS-VL: ``MossVLForConditionalGeneration`` (transformers>=4.57.1,<5), whose processor renders
+    the text and the vision spans itself -- the template builds ``labels_spans`` for it."""
+
+    model_type = "moss_vl"
+    model_cls = "transformers:AutoModelForCausalLM"
+    # The checkpoint's config.json maps AutoConfig/AutoModel to its own `modeling_moss_vl.py`, so
+    # loading refuses without this; the family is remote code by construction.
+    trust_remote_code = True
+    architectures = ["MossVLForConditionalGeneration"]
+    template = "moss_vl"
+    requires = ["transformers>=4.57.1,<5", "torchcodec", "joblib"]
+    tags = ["vision", "video"]
+    is_multimodal = True
+    models = [
+        ("openmoss/MOSS-VL-Instruct-0708", "OpenMOSS-Team/MOSS-VL-Instruct-0708"),
+        ("openmoss/MOSS-VL-Base-0708", "OpenMOSS-Team/MOSS-VL-Base-0708"),
+    ]
+
+    def build_config(self, model_dir: str, **kwargs):
+        # The checkpoint's `video_processing_moss_vl.py` imports `BASE_VIDEO_PROCESSOR_DOCSTRING`,
+        # which transformers 5.x removed, so a 5.x install dies while AutoProcessor resolves the
+        # video processor class -- an ImportError naming neither the family nor the fix.
+        # `_check_requires` only warns, so refuse here with the reason.
+        import transformers
+
+        if not transformers.__version__.startswith("4."):
+            raise ValueError(
+                f"MOSS-VL needs transformers 4.x (this family declares {self.requires}); the "
+                f"installed transformers {transformers.__version__} no longer exports the internals "
+                f"its remote code imports. Load it in an environment pinned to transformers<5.")
+        return super().build_config(model_dir, **kwargs)
+
+    @property
+    def model_arch(self) -> ModelArch:
+        return ModelArch(
+            language_model=["model.language_model", "lm_head"],
+            aligner=["model.visual.merger", "model.separator_token"],
+            vision_tower=["model.visual"],
+        )
+
+    def process_model(self, model):
+        # `MossVLForConditionalGeneration` ships `visual` / `language_model` BC properties but not
+        # `separator_token`, so generic code resolving arch paths by attribute gets None for it.
+        # Add the missing accessor, mirroring `visual`.
+        if not hasattr(type(model), "separator_token"):
+            type(model).separator_token = property(lambda self: self.model.separator_token)
+        return model

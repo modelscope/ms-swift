@@ -24,8 +24,11 @@ from ..media import load_audio, load_batch, load_video_ovis2, load_video_ovis2_5
 from ..meta import TemplateMeta
 from ..register import register_template
 from ..runtime import get_env_args, to_float_dtype
+from ..runtime import get_logger
 from ..runtime import is_deepspeed_zero3_enabled as swift_is_zero3_enabled
 from ..utils import Context, ContextType, Prompt, Word, findall
+
+logger = get_logger()
 from .llama import Llama3TemplateMeta
 from .utils import DEFAULT_SYSTEM, ChatmlTemplateMeta
 
@@ -1371,6 +1374,126 @@ register_template(
         non_thinking_prefix="<think>\n\n</think>\n\n",
         agent_template="qwen3_5",
         is_thinking=False,
+    )
+)
+
+
+class Qwen3_5EmbTemplate(Qwen3_5Template):
+    """UEmbed / WeMM-Embedding: a Qwen3.5 backbone read out by a last-token pooling head.
+
+    v4 additionally overrode ``_post_encode`` to hand the model ``inputs_embeds`` and exposed
+    ``prepare_pooling_params`` / ``extract_embedding``. v5 has no such template hooks: embedding
+    training goes through the pooling patch selected by ``task_type`` in the SFT recipe, and
+    inference pooling params come from ``builder.to_pooling_params``. Only the prompt side and the
+    vLLM engine kwargs therefore carry over.
+    """
+
+    #: Whether an inference row ends with a generation prompt. UEmbed encodes
+    #: `apply_chat_template(add_generation_prompt=True)`; WeMM encodes `add_generation_prompt=False`
+    #: (its README recipe), so the query turns stand alone.
+    inference_generation_prompt = True
+
+    def _preprocess_inputs(self, inputs: StdTemplateInputs) -> None:
+        super()._preprocess_inputs(inputs)
+        if not self.is_training:
+            # The base appends `template_meta.suffix` behind a response whenever
+            # `is_training or task_type != "causal_lm"`, so an embedding row would carry the trained
+            # answer's `<|im_end|>\n` plus the expanded eos run at inference too. The checkpoint's own
+            # recipe ends the sequence with the tokenizer's tail run and nothing else, so the suffix
+            # is suppressed here and `_swift_encode` appends the tail exactly once.
+            inputs.extra_kwargs["add_eos"] = False
+            if not self.inference_generation_prompt:
+                inputs.extra_kwargs["add_generation_prompt"] = False
+                return
+        if inputs.messages and inputs.messages[-1]["role"] != "assistant":
+            inputs.messages.append({"role": "assistant", "content": ""})
+
+    def _swift_encode(self, inputs: StdTemplateInputs):
+        res, loss, answer_len = super()._swift_encode(inputs)
+        # The checkpoint's tokenizer post-processor appends the pooling tail to every tokenized
+        # conversation: a run of `<|endoftext|>` sized by `sparse_info.json`, or `<embedding>`. v5
+        # renders the suffix only behind a trained answer, so at inference the tail is added here.
+        if not self.is_training:
+            for token in self.pooling_tail:
+                res.append(token)
+                loss.append(0.0)
+        return res, loss, answer_len
+
+    def init_processor(self, processor) -> None:
+        super().init_processor(processor)
+        # `sparse_info.json` states how many trailing <|endoftext|> the checkpoint pools over.
+        base_eos_token = "<|endoftext|>"
+        sparse_info_path = os.path.join(self.model_info.model_dir, "sparse_info.json")
+        num_eos_tokens = 0
+        if os.path.exists(sparse_info_path):
+            try:
+                with open(sparse_info_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    raw_num = data.get("num_eos_tokens", 0)
+                    if raw_num is not None:
+                        num_eos_tokens = int(raw_num)
+            except (json.JSONDecodeError, ValueError, TypeError) as e:
+                logger.warning(f"Failed to parse sparse_info.json: {e}")
+        self.num_eos_tokens = num_eos_tokens
+        suffix = list(self.template_meta.suffix)
+        if num_eos_tokens > 0:
+            # the single eos placeholder grows into the run the pooling head reads
+            suffix = [token for token in suffix if token != base_eos_token] + [base_eos_token] * num_eos_tokens
+            self.template_meta.suffix = suffix
+            # TemplateMeta.init derives suffix_stop / stop_words from the suffix, so re-run it.
+            self.template_meta.init(self.tokenizer)
+            logger.info(f"Set suffix to {num_eos_tokens} tokens of '{base_eos_token}' based on sparse_info.json")
+        # everything behind the turn end is the pooling tail
+        self.pooling_tail = [token for token in suffix if token != "<|im_end|>\n"]
+
+    def prepare_engine_kwargs(self) -> Dict[str, Any]:
+        self.require_capabilities(TemplateCapability.ENGINE_KWARGS)
+        if self.mode == "vllm" and self.template_meta.template_type == MLLMTemplateType.qwen3_5_emb:
+            from vllm.config import PoolerConfig
+
+            return {
+                "hf_overrides": {
+                    "architectures": ["UEmbedForConditionalGeneration"],
+                },
+                "pooler_config": PoolerConfig(task="token_embed", pooling_type="ALL"),
+            }
+        return super().prepare_engine_kwargs()
+
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_5_emb,
+        template_cls=Qwen3_5EmbTemplate,
+        # the jinja renders a system block only when the conversation carries one
+        default_system=None,
+        suffix=["<|im_end|>\n", "<|endoftext|>"],
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="<think>\n\n</think>\n\n",
+        agent_template="qwen3_5",
+        is_thinking=True,
+    )
+)
+
+class WeMMEmbeddingTemplate(Qwen3_5EmbTemplate):
+    """WeMM-Embedding: its README recipe encodes `apply_chat_template(add_generation_prompt=False)`
+    and reads the tokenizer's `<embedding>` tail, so an inference row is the query turns plus that
+    one token -- no assistant turn, no generation prompt."""
+
+    inference_generation_prompt = False
+
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.wemm_embedding,
+        template_cls=WeMMEmbeddingTemplate,
+        default_system=None,
+        prompt=["<|im_start|>user\n{{QUERY}}<|im_end|>\n"],
+        suffix=["<|im_end|>\n", "<embedding>"],
+        stop_words=["<embedding>"],
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="<think>\n\n</think>\n\n",
+        agent_template="qwen3_5",
+        is_thinking=True,
     )
 )
 

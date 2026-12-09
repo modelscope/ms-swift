@@ -450,3 +450,50 @@ class Olmoe0924Loader(OlmoeLoader):
         ("allenai/OLMoE-1B-7B-0924-Instruct", "allenai/OLMoE-1B-7B-0924-Instruct"),
         ("allenai/OLMoE-1B-7B-0924-SFT", "allenai/OLMoE-1B-7B-0924-SFT"),
     ]
+
+
+@register_model
+class FlintLoader(ModelLoader):
+    """Flint (Recursive): transformers>=5.21 ships the architecture in ``transformers.models.flint``,
+    including the checkpoint conversion that turns the released ``self_attn.softmax_offset`` and
+    per-expert ``mlp.experts.{i}.{gate,up,down}_proj`` weights into its ``sinks`` and stacked
+    experts, so only the family and its chat template are declared here."""
+
+    model_type = "flint"
+    model_cls = "transformers:FlintForCausalLM"
+    architectures = ["FlintForCausalLM"]
+    template = "flint"
+    requires = ["transformers>=5.21"]
+    models = ["RecursiveSI/flint"]
+
+
+@register_model
+class Olmo3Loader(ModelLoader):
+    """Olmo3 Think: ``Olmo3ForCausalLM`` with the official Think chat template. Packed and
+    padding-free paths do not preserve its separate sliding-window / full-attention masks, which the
+    template refuses."""
+
+    model_type = "olmo3"
+    model_cls = "transformers:AutoModelForCausalLM"
+    architectures = ["Olmo3ForCausalLM"]
+    template = "olmo3"
+    requires = ["transformers>=4.57"]
+    # The official chat template ships as its own file next to the tokenizer.
+    additional_saved_files = ["chat_template.jinja"]
+    models = ["allenai/Olmo-3-7B-Think"]
+
+    @staticmethod
+    def postprocess_load_config(config, *, torch_dtype=None, attn_impl=None):
+        from transformers.utils import is_torch_npu_available
+
+        if is_torch_npu_available():
+            # HF's NPU FlashAttention wrapper does not implement window_size; using it would silently
+            # turn Olmo3's sliding-attention layers into full attention. SDPA/eager construct both
+            # masks in the native Olmo3 forward instead.
+            if attn_impl not in (None, "sdpa", "eager"):
+                raise ValueError(
+                    "Olmo3 on NPU requires attn_impl sdpa (recommended) or eager to preserve "
+                    "sliding-window attention. FlashAttention, padding_free and packing are not supported."
+                )
+            attn_impl = attn_impl or "sdpa"
+        ModelLoader.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_impl)

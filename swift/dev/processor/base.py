@@ -422,3 +422,92 @@ class InputProcessor(TwinkleInputProcessor):
                 "silently. It will be enabled together with the SP dataloader path."
             )
         return tensor
+
+    def _pool_last_valid_token(self, features, inputs, reduce_fn=None):
+        """twinkle's last-valid-token pooling with the endpoint moved back by the pooling offset.
+
+        twinkle's :meth:`_pool_last_valid_token` has no offset, so the gather is reproduced here
+        with ``end_idx - offset``. Frame selection, packing detection, the SP layout gather and the
+        reduce callback stay identical to twinkle's implementation; a zero offset delegates to it.
+        """
+        # The template states the trailing end-token run in `num_eos_tokens`; read it here so the
+        # value is never frozen before the template has read `sparse_info.json`.
+        offset = int(getattr(self.template, "num_eos_tokens", 0) or 0)
+        if offset <= 0:
+            return super()._pool_last_valid_token(features, inputs, reduce_fn=reduce_fn)
+
+        layout = inputs.get("_sequence_layout")
+        if layout is not None:
+            ref_pos = layout["position_ids"]
+        elif inputs.get("position_ids") is not None:
+            ref_pos = inputs["position_ids"]
+        else:
+            # Standard padded batch: HF omits position_ids, so rebuild the reference twinkle's
+            # pooling keys off (valid token -> its index, padding -> -1).
+            T = features.shape[1]
+            arange = torch.arange(T, device=features.device)
+            attention_mask = inputs.get("attention_mask")
+            if attention_mask is None:
+                ref_pos = arange.expand(features.shape[0], T)
+            else:
+                if attention_mask.dim() >= 3:
+                    attention_mask = attention_mask.reshape(attention_mask.shape[0], -1)[:, :T]
+                ref_pos = torch.where(attention_mask.bool(), arange, arange.new_tensor(-1))
+        if ref_pos.dim() == 3:
+            ref_pos = ref_pos[0]
+        attention_mask = inputs.get("attention_mask")
+        if torch.is_tensor(attention_mask) and attention_mask.shape == ref_pos.shape:
+            ref_pos = ref_pos.masked_fill(~attention_mask.bool(), -1)
+        # Accept both flash-attn (cu_seq_lens_q) and Megatron (cu_seqlens_q) conventions.
+        cu_seq_lens_q = inputs.get("cu_seq_lens_q", inputs.get("cu_seqlens_q"))
+
+        is_packed = features.shape[0] == 1 and (
+            cu_seq_lens_q is not None or int((ref_pos.reshape(-1) == 0).sum()) > 1)
+
+        device, dtype = features.device, features.dtype
+        T_real = ref_pos.shape[-1]
+
+        if is_packed:
+            if torch.is_tensor(cu_seq_lens_q) and cu_seq_lens_q.numel() >= 2:
+                end_idx = (cu_seq_lens_q[1:].long() - 1).to(device)
+                seg_start = cu_seq_lens_q[:-1].long().to(device)
+            else:
+                end_idx = self._packed_last_indices(ref_pos, T_real).to(device)
+                seg_start = (ref_pos.reshape(-1) == 0).nonzero(as_tuple=False).squeeze(-1).to(device)
+            # A segment shorter than the offset must still read its own first token, never the
+            # tail of the segment packed in front of it.
+            end_idx = torch.maximum(end_idx - offset, seg_start)
+            n_seqs = end_idx.shape[0]
+            batch_idx = torch.zeros_like(end_idx)
+            target_idx = torch.arange(n_seqs, device=device)
+            B_mask, n_targets = 1, n_seqs
+        else:
+            n_seqs = ref_pos.shape[0]
+            # clamp_min(0) prevents negative indexing when a row is fully padded (sum == 0).
+            indices = torch.arange(T_real, device=ref_pos.device).expand_as(ref_pos)
+            end_idx = indices.masked_fill(ref_pos < 0, -1).amax(-1).clamp_min(0)
+            end_idx = (end_idx - offset).clamp_min(0)
+            batch_idx = torch.arange(n_seqs, device=device)
+            target_idx = torch.zeros(n_seqs, dtype=torch.long, device=device)
+            B_mask, n_targets = n_seqs, 1
+
+        mask = torch.zeros(B_mask, T_real, n_targets, dtype=dtype, device=device)
+        mask[batch_idx, end_idx, target_idx] = 1.0
+
+        if layout is not None:
+            indices = layout["indices"]
+            mask = mask.gather(1, indices.clamp_min(0).unsqueeze(-1).expand(-1, -1, n_targets))
+            mask = mask * (indices >= 0).unsqueeze(-1)
+
+        assert mask.shape[1] == features.shape[1], (
+            f"mask seq-dim {mask.shape[1]} != features seq-dim {features.shape[1]}; "
+            "sequence layout does not match local features."
+        )
+
+        pooled = torch.einsum("bth,btn->bnh", features, mask)
+        pooled = pooled.squeeze(0) if is_packed else pooled.squeeze(1)
+
+        if reduce_fn is not None:
+            pooled = reduce_fn(pooled, torch.distributed.ReduceOp.SUM)
+
+        return pooled, is_packed

@@ -602,6 +602,7 @@ register_template(
 
 class MiniCPMV4_6Template(Template):
     support_padding_free = True
+    default_downsample_mode = "16x"
     placeholder_tokens = ["<|image_pad|>", "<|video_pad|>"]
 
     def _non_thinking_prefix_start(self, messages) -> int:
@@ -609,7 +610,7 @@ class MiniCPMV4_6Template(Template):
 
     def init_env_args(self):
         super().init_env_args()
-        self.downsample_mode = get_env_args("downsample_mode", str, "16x")
+        self.downsample_mode = get_env_args("downsample_mode", str, self.default_downsample_mode)
         self.max_slice_nums = get_env_args("max_slice_nums", int, 9)
         self.video_max_slice_nums = get_env_args("video_max_slice_nums", int, 1)
         self.max_num_frames = get_env_args("max_num_frames", int, 128)
@@ -718,6 +719,89 @@ register_template(
         is_thinking=True,
         thinking_prefix="<think>\n",
         non_thinking_prefix="<think>\n\n</think>\n\n",
+        agent_template="minicpm5",
+        default_enable_thinking=None,
+    )
+)
+
+
+class MiniCPMV4_7Template(MiniCPMV4_6Template):
+    support_padding_free = False
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja renders the empty think block on every assistant turn, history included
+        return -1
+
+    def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
+        encoded = super()._encode(inputs)
+        encoded["mm_token_type_ids"] = torch.tensor(
+            self.processor.create_mm_token_type_ids([encoded["input_ids"]])[0]
+        )
+        return encoded
+
+    def _data_collator(self, batch: List[Dict[str, Any]], *, padding_to: Optional[int] = None) -> Dict[str, Any]:
+        res = super()._data_collator(batch, padding_to=padding_to)
+        if self.is_training and self.padding_side == "left":
+            res.pop("position_ids", None)
+        return res
+
+
+register_template(
+    ChatmlTemplateMeta(
+        MLLMTemplateType.minicpmv4_7,
+        template_cls=MiniCPMV4_7Template,
+        is_thinking=True,
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="<think>\n\n</think>\n\n",
+        # the jinja drops historical reasoning and leaves the empty block in its place
+        history_thinking_prefix="<think>\n\n</think>\n\n",
+        train_final_think_block="<think>\n\n</think>\n\n",
+    )
+)
+
+
+class MiniCPMOcrTemplate(MiniCPMV4_6Template):
+    default_downsample_mode = "4x"
+
+
+register_template(
+    ChatmlTemplateMeta(
+        MLLMTemplateType.minicpm_ocr,
+        template_cls=MiniCPMOcrTemplate,
+        is_thinking=True,
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="<think>\n\n</think>\n\n",
+        history_thinking_prefix="<think>\n\n</think>\n\n",
+        train_final_think_block="<think>\n\n</think>\n\n",
+    )
+)
+
+
+class MiniCPM5_2BTemplate(Template):
+
+    def _non_thinking_prefix_start(self, messages) -> int:
+        # the jinja puts the empty think block on every assistant turn, history included
+        return -1
+
+    def _get_preserve_thinking(self, inputs=None):
+        # Unlike MiniCPM5-1B, the 2B jinja keeps the reasoning of historical turns and only adds
+        # the empty think block to the assistant turns that carry none.
+        if self._get_chat_template_arg("preserve_thinking", inputs) is None and self.preserve_thinking is None:
+            return True
+        return super()._get_preserve_thinking(inputs)
+
+
+register_template(
+    ChatmlTemplateMeta(
+        LLMTemplateType.minicpm5_2b,
+        template_cls=MiniCPM5_2BTemplate,
+        # the official jinja opens with a bos token before the first turn
+        prefix=["<s>"],
+        system_prefix=["<s><|im_start|>system\n{{SYSTEM}}<|im_end|>\n"],
+        is_thinking=True,
+        thinking_prefix="<think>\n",
+        non_thinking_prefix="<think>\n\n</think>\n\n",
+        train_final_think_block="<think>\n\n</think>\n\n",
         agent_template="minicpm5",
         default_enable_thinking=None,
     )
