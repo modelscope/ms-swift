@@ -87,10 +87,16 @@ CLI_SURFACES = {
 }
 
 
+# transformers v5 renamed gradient_checkpointing to activation_checkpointing; v4 inherited both names
+# from HF TrainingArguments and never exposed the new one in its CLI docs, so these fields are outside
+# the v4 CLI contract rather than legacy options v5 has to classify and reject with a reason.
+HF_RENAMED_FIELDS = {'activation_checkpointing', 'activation_checkpointing_kwargs'}
+
+
 @pytest.mark.parametrize('command', CLI_SURFACES)
 def test_legacy_only_fields_are_exhaustively_classified(command):
     legacy_class, config_classes = CLI_SURFACES[command]
-    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)}
+    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)} - HF_RENAMED_FIELDS
     config_fields = {field.name for cls in config_classes for field in dataclasses.fields(cls)}
     # A legacy field is accounted for if a parsed Config owns it, LEGACY_ALIASES remaps it before parse,
     # or CLI_LEGACY_ONLY explicitly rejects it -- the same three categories build_legacy_contract uses.
@@ -101,7 +107,7 @@ def test_legacy_only_fields_are_exhaustively_classified(command):
 @pytest.mark.parametrize('command', CLI_SURFACES)
 def test_legacy_contract_partitions_every_field_once(command):
     legacy_class, config_classes = CLI_SURFACES[command]
-    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)}
+    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)} - HF_RENAMED_FIELDS
     contract, unaccounted = build_legacy_contract(command, legacy_fields, config_classes)
     assert not unaccounted
     assert set(contract) == legacy_fields
