@@ -876,7 +876,8 @@ class Template(ProcessorMixin, TwinkleTemplate):
             legacy_mode = self._legacy_mode
             # A dict carrying ``label`` under kto mode is a KTO row too, so plain KTO rows
             # encode to the KTO schema instead of falling through to TRAIN and dropping the label.
-            if "rejected_response" in sample or (legacy_mode == "kto" and "label" in sample):
+            if ("rejected_response" in sample or "rejected_messages" in sample
+                    or (legacy_mode == "kto" and "label" in sample)):
                 if "rejected_response" in sample:
                     # Do NOT run the rejected_response compat here first: _split_inputs captures
                     # has_rejected_messages before it, which lets rejected inherit chosen's media.
