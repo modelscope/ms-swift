@@ -357,6 +357,8 @@ MCore-bridge 负责把 Qwen3.5/Omni 的模型参数和 packed/padding-free 元�
 
 训练 Qwen3.5 等包含 GDN 的模型时，可以选装 FLA（Flash Linear Attention）和 Triton-Ascend，在支持的设备和后端上加速 GDN 算子。Triton-Ascend 版本需与现有 CANN、PyTorch 和 TorchNPU 环境匹配；如已安装兼容版本，可跳过其安装命令。版本配套与 NPU 后端说明参见 [FLA 官方安装指南](https://github.com/fla-org/flash-linear-attention/blob/main/INSTALL.md#ascend-npu)。
 
+使用 MCore 0.18 时，昇腾上的 `megatron sft` 会在 MegatronAdaptor 初始化前兼容 FLA 0.6 的卷积和 L2 归一化模块路径。对于 CANN 9.2.0、TorchNPU 2.10.0.post7 和 Triton-Ascend 3.6.0 的配套环境，可安装 `flash-linear-attention[npu]==0.6.1`。
+
 ```shell
 cd ~/swift-npu
 pip install triton-ascend --extra-index-url=https://triton-ascend.osinfra.cn/pypi/simple
