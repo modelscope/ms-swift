@@ -249,7 +249,7 @@ sampler teacher 使用同一 recipe，教师显存占用更小：
     num_generations=1, max_completion_length=2048),
 ```
 
-同一套 teacher 组件也用于 GRPO OPD-RL、RLSD 与 SDAR。teacher 信号作为学习目标时，GRPO 允许无 ORM/PRM reward 运行。v4 参数映射与更多约束见[蒸馏迁移](../Distillation-Migration.md)。
+同一套 teacher 组件也用于 GRPO OPD-RL、RLSD 与 SDAR。teacher 信号作为学习目标时，GRPO 允许无 ORM/PRM reward 运行。从 v4 迁移的用法与参数变化见[蒸馏迁移](../get-started/migration.mdx#蒸馏迁移)。
 
 训练循环中的教师信号（on-policy 轮）：
 

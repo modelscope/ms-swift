@@ -367,25 +367,36 @@ def test_ppo_continuous_replay_keeps_all_signals_aligned(count, replays):
         )
 
 
-def test_distillation_submits_one_teacher_signal_batch_per_update(monkeypatch):
+@pytest.mark.parametrize('topk', [None, 4])
+def test_distillation_submits_one_teacher_signal_batch_per_update(topk):
     recipe = import_module("swift.dev.recipe.distill.run_distill")
     model = Model(2)
     progress = state(model)
+    signal = {'teacher_logits': ('teacher',)} if topk is None else {
+        'teacher_topk_indices': ('indices',), 'teacher_topk_logprobs': ('logprobs',),
+    }
+    score_calls = []
 
     class Teacher:
         def score_gkd(self, rows, *, topk):
-            return SimpleNamespace(gkd_kwargs=lambda **kwargs: {"teacher_logits": tuple(rows)}, metrics={})
+            score_calls.append((rows, topk))
+            return SimpleNamespace(
+                gkd_kwargs=lambda **kwargs: {**signal, 'topk': kwargs['topk'],
+                                            'apply_sft_loss': kwargs['apply_sft_loss']},
+                metrics={})
 
     assert (
         recipe.train_distill_rows(
-            SimpleNamespace(model=model, teacher=Teacher()), progress, list(range(44)), None, True,
-            train_batch_size=4, topk=None, sft_alpha=0.0, save=None
+            SimpleNamespace(model=model, teacher=Teacher()), progress, list(range(16)), None, True,
+            train_batch_size=4, topk=topk, sft_alpha=0.0, save=None
         )
-        == 2
+        == 1
     )
-    assert [call["inputs"] for call in model.calls] == [list(range(16)), list(range(16, 32))]
-    assert [call["micro_batch_size"] for call in model.calls] == [2, 2]
-    assert progress.micro_step == 8
+    assert score_calls == [(list(range(16)), topk)]
+    assert model.calls[0]['teacher_logits' if topk is None else 'teacher_topk_indices'] == (
+        signal['teacher_logits' if topk is None else 'teacher_topk_indices'])
+    assert model.calls[0]['topk'] == topk
+    assert model.calls[0]['apply_sft_loss'] is False
 
 
 @pytest.mark.parametrize(

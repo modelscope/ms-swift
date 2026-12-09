@@ -249,7 +249,7 @@ A sampler-teacher configuration uses the same recipe with a smaller teacher foot
     num_generations=1, max_completion_length=2048),
 ```
 
-The same teacher components also serve GRPO OPD-RL, RLSD and SDAR. GRPO accepts a teacher-only run without ORM/PRM rewards when the teacher signal is the learning objective. For v4 argument mapping and additional constraints see [Distillation migration](../Distillation-Migration.md).
+The same teacher components also serve GRPO OPD-RL, RLSD and SDAR. GRPO accepts a teacher-only run without ORM/PRM rewards when the teacher signal is the learning objective. See [Distillation migration](../get-started/migration.mdx#distillation-migration) for migration from v4.
 
 The teacher signal in the training loop (on-policy turn):
 

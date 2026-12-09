@@ -74,10 +74,10 @@ examples/
 - `rl/gkd/gkd_topk_sampler.sh`: sampler teacher with top-k logprobs and an independent TP/DP layout.
 - `rl/gkd/gkd_privileged.sh`: privileged teacher prompt/image inputs.
 - `rl/gkd/gkd_multi_teacher.sh`: per-sample routing with `teacher_tags`.
-- `rl/gkd/gkd_self_teacher.sh`: dynamic self-teacher using the current policy weights.
+- `rl/gkd/gkd_self_teacher.sh`: frozen self-teacher for full-parameter GKD.
 - `rl/grpo/teacher/`: OPD-RL, RLSD, SDAR, self-teacher and teacher-only GRPO variants.
 
-OPSD and MOPD are migrated to GKD rather than kept as separate `rl_type` values. See `docs/v5/source_en/Distillation-Migration.md` for the parameter mapping.
+OPSD and MOPD are migrated to GKD rather than kept as separate `rl_type` values. See the [distillation migration guide](../../docs/v5/source_en/get-started/migration.mdx#distillation-migration) for usage changes.
 
 ## Refactor status
 

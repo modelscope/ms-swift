@@ -788,14 +788,14 @@ def _derive_rl_teacher(
         value = getattr(rl_config, field)
         if isinstance(value, str):
             setattr(rl_config, field, [value])
-    # A single teacher equal to the policy is the dynamic self-teacher; LoRA scores its base view.
+    # Only LoRA can score a fixed base view through the live policy; full tuning needs a frozen copy.
     if (
         len(rl_config.teacher_model or []) == 1
         and rl_config.teacher_model[0] == model_config.model
-        and not rl_config.teacher_adapters
+        and not rl_config.teacher_adapters and has_adapter(tuner_config)
     ):
         rl_config._teacher_dynamic_self = True
-        rl_config._teacher_use_disable_adapter = has_adapter(tuner_config)
+        rl_config._teacher_use_disable_adapter = True
         rl_config.teacher_model = None
 
 

@@ -118,23 +118,206 @@ swift rl \
     --output_dir output/grpo
 ```
 
-# Code-based GKD example (the model teacher needs two additional GPUs for the two-rank group):
+### Code-based GKD: assemble the components and write the on-policy training loop
 ```python
-from swift.dev.config import CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig, RolloutConfig, TemplateConfig, TrainConfig
-from swift.dev.recipe.distill import run_gkd
-
-run_gkd(
-    ModelConfig(model='Qwen/Qwen3.5-4B'),
-    TemplateConfig(max_length=8192),
-    DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
-    TrainConfig(max_steps=2, per_device_train_batch_size=2),
-    DistributedConfig(mode='ray', nproc_per_node=2),
-    CheckpointConfig(output_dir='output/gkd'),
-    RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
-    RLConfig(rl_type='gkd', teacher_model=['Qwen/Qwen3.5-9B'], teacher_backend='model',
-            lmbda=1.0, num_generations=1, max_completion_length=1024),
-    reward_config=RewardConfig(),
+from swift.dev.builder import build_prompt_dataloader
+from swift.dev.builder.optimizer import resolve_max_grad_norm
+from swift.dev.config import (
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    LoggingConfig,
+    ModelConfig,
+    RewardConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
 )
+from swift.dev.recipe.configs import RecipeConfigs
+from swift.dev.recipe.distill.assembly import (
+    build_distill_driver,
+    distill_group_requests,
+    initialize_distill_cluster,
+)
+from swift.dev.recipe.distill.run_distill import train_distill_rows
+from swift.dev.recipe.online import fit_rollout
+from swift.dev.recipe.utils import (
+    Checkpointer,
+    RolloutStepState,
+    finalize_rl_resources,
+    initialize_rl_devices,
+    load_prompt_rows,
+    resolve_driver_batch_budget,
+    rollout_batch_geometry,
+    rollout_component_states,
+    write_ckpt_args_json,
+)
+
+OUTPUT_DIR = 'output/gkd'
+
+
+def build_configs() -> RecipeConfigs:
+    return RecipeConfigs(
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+        template=TemplateConfig(max_length=8192),
+        dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#256']),
+        train=TrainConfig(
+            max_steps=2,
+            per_device_train_batch_size=2,
+            gradient_accumulation_steps=1,
+            learning_rate=2e-5,
+        ),
+        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=1, save_only_model=True),
+        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        rl=RLConfig(
+            rl_type='gkd',
+            teacher_model=['Qwen/Qwen3.5-9B'],
+            teacher_backend='model',
+            lmbda=1.0,
+            beta=0.5,
+            num_generations=1,
+            max_completion_length=1024,
+        ),
+        rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
+        reward=RewardConfig(),
+    )
+
+
+def main() -> None:
+    configs = build_configs()
+    output_dir = configs.checkpoint.output_dir
+    prompt_rows = load_prompt_rows(configs.dataset)
+    template, resource_plan, auxiliary_meshes = initialize_rl_devices(
+        configs,
+        output_dir=output_dir,
+        prompt_rows=prompt_rows,
+        group_requests=lambda: distill_group_requests(configs),
+    )
+    geometry = rollout_batch_geometry(
+        configs,
+        resource_plan=resource_plan,
+        num_prompts=len(prompt_rows),
+        num_generations=configs.rl.num_generations,
+        num_iterations=1,
+        recipe='gkd',
+    )
+    cluster = initialize_distill_cluster(
+        configs,
+        template=template,
+        max_steps=geometry.max_steps,
+        batch_size=geometry.batch_size,
+        resource_plan=resource_plan,
+        auxiliary_meshes=auxiliary_meshes,
+    )
+    dataloader = build_prompt_dataloader(
+        prompt_rows,
+        system=configs.template.system,
+        seed=configs.dataset.data_seed,
+        shuffle=configs.dataset.train_dataloader_shuffle,
+        batch_size=geometry.generation_batch_size,
+    )
+    state = RolloutStepState(
+        cluster.model,
+        configs.train,
+        padding_free=configs.template.padding_free,
+        dp_balance=configs.train.dp_balance,
+        gradient_accumulation_steps=configs.train.gradient_accumulation_steps,
+        max_steps=geometry.max_steps,
+        max_grad_norm=resolve_max_grad_norm(configs.train),
+        logging_config=configs.logging,
+        output_dir=output_dir,
+        save_steps=configs.checkpoint.save_steps,
+    )
+    driver = build_distill_driver(
+        configs,
+        cluster=cluster,
+        prompt_dataloader=dataloader,
+        batch_size=geometry.batch_size,
+        num_train_epochs=geometry.epochs,
+        max_steps=resolve_driver_batch_budget(
+            geometry.max_steps,
+            geometry.steps_per_batch,
+            resume_driver_state=None,
+            global_step=0,
+            batch_size=geometry.batch_size,
+        ),
+    )
+    checkpointer = Checkpointer(
+        cluster.model,
+        state,
+        configs.checkpoint,
+        configs.dataset,
+        configs.distributed,
+        configs.tuner,
+        output_dir=output_dir,
+        component_states=lambda: rollout_component_states(
+            driver,
+            cluster.engine,
+            trained_rows=geometry.trained_rows(state.global_step),
+            final_driver_state=state.final_driver_state,
+        ),
+        args_writer=lambda path: write_ckpt_args_json(
+            path,
+            None,
+            configs.model,
+            configs.template,
+            configs.tuner,
+            dataset_config=configs.dataset,
+            task_type=configs.model.task_type,
+            rl_config=configs.rl,
+        ),
+    )
+    checkpointer.snapshot_initial_adapter()
+
+    def train_batch(rows, facts):
+        lengths = [
+            prompt + response
+            for prompt, response in zip(
+                facts.get('prompt_lengths') or (), facts.get('response_lengths') or ()
+            )
+        ]
+        train_distill_rows(
+            cluster,
+            state,
+            rows,
+            lengths,
+            True,
+            train_batch_size=geometry.train_batch_size,
+            topk=configs.rl.gkd_logits_topk,
+            sft_alpha=configs.rl.sft_alpha,
+            save=checkpointer.save,
+        )
+
+    state.handler.on_train_begin()
+    try:
+        fit_rollout(
+            state,
+            driver,
+            cluster.sampler,
+            cluster.engine,
+            configs.rollout,
+            colocate=cluster.colocate,
+            train_batch=train_batch,
+        )
+        state.handler.on_train_end()
+        checkpointer.final()
+    finally:
+        finalize_rl_resources(
+            state,
+            resources=cluster,
+            remote_run=False,
+            driver=driver,
+            recipe='GKD',
+        )
+    print(f'GKD finished: {state.global_step} optimizer steps')
+
+
+if __name__ == '__main__':
+    main()
 ```
 
 ### Deploying the training service

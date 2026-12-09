@@ -39,8 +39,40 @@ pip install 'ms-swift>=5.0.0'
 - **过程奖励（PRM）通道**：`--prm`，`--prm_weights`，`--prm_scorer`，`--prm_step_delimiter`，`--prm_orm_mix`，与结果奖励按比例逐 token 融合。
 - **多轮，沙箱与 harness**：`--tools`，`--max_turns`，`--max_trajectory_tokens`，`--sandbox_kind` 及 `--sandbox_*`（AgentENV，OpenEnv，本地工作区），`--harness`（codex，ms_agent 等外部 agent 程序），`--segment_policy`，见 [Agentic 训练](../algorithms/agentic.mdx)。
 - **新的算法与目标**：`--rl_type` 新增 `rft`；GKD 与 GRPO 共用由 `--teacher_backend` 选择的 model 或 sampler teacher；GRPO 变体新增 `dro`，`dppo_tv`，`dppo_kl`，`geo_mean`，`clip_cov`，`kl_cov`；`--enable_sampling_replay` 复用采样 token 训练。
-- **蒸馏迁移**：OPSD 与 MOPD 已并入 GKD。privileged view 使用 `teacher_prompt` / `teacher_images`，多教师逐样本路由使用多个 `teacher_model` 与 `teacher_tags`，full-vocab logits 使用 `teacher_backend=model`。详见[蒸馏迁移](../Distillation-Migration.md)。
 - **奖励源混排**：`--orm`/`--prm` 的每一项可以是规则名，奖励模型 id 或插件注册名，模型 id 的 LoRA，模板，类型由 `--orm_adapters`，`--orm_template`，`--orm_model_type` 等伴随列表给出；`--judge_template` 配置生成式评审模型；`--env_reward_weight`，`--code_*` 接入环境奖励与代码沙箱奖励。
+
+#### 蒸馏迁移
+
+蒸馏与 teacher RL 的 v4 用法可按以下方式迁移到 v5：
+
+- **GKD**：将 `--rlhf_type gkd` 改为 `--rl_type gkd`。`lmbda` 控制 on-policy rollout 与数据集 completion 的混合比例，用法不变。使用 OPSD 式 privileged 监督时，继续在数据中提供 `teacher_prompt` / `teacher_images`；v5 该流程使用 GKD loss。
+- **带 teacher 的 GRPO**：保留 `--rlhf_type grpo` 的用法，参数名改为 `--rl_type grpo`。OPD-RL、RLSD、SDAR 与 self-teacher 监督均保留；仅使用 teacher 信号时，不再要求提供 ORM/PRM reward。
+- **MOPD 路由**：传入多个 `--teacher_model` 与位置对应的 `--teacher_tags`，每条样本只使用一个教师。`teacher_weights`、`teacher_combination` 与教师加权混合不再支持。
+- **Teacher 部署**：`teacher_model_server` 已移除。默认 `teacher_backend=sampler` 会在同一作业内启动 teacher engine；需要 full-vocab logits 时，设置 `teacher_backend=model` 并保持 `gkd_logits_topk` 为空。sampler teacher 必须指定正整数 `gkd_logits_topk`。
+- **Teacher 并行**：按 backend 将 `teacher_parallel_spec` 替换为 `teacher_model_parallel_spec` 或 `teacher_sampler_parallel_spec`。model teacher 与 policy 目前需要使用相同布局；sampler teacher 的布局只接受 TP/DP。`auxiliary_placement` 与 `opsd_reverse` 已移除。
+- **多教师路由**：`teacher_tags` 与 `teacher_model` 按位置对应，`teacher_tag_key` 指定数据集中用于路由的字段（默认 `dataset`）。tag 缺失或未知时会报错。
+
+v5 还新增了复用当前 policy 权重的 dynamic self-teacher。TrainBench 提供相同的 teacher backend 与 top-k 选项，默认使用 sampler + top-k 8。
+
+```bash
+swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --teacher_backend model
+```
+
+使用 top-k sampler teacher 时，沿用默认 backend，并显式设置 engine 的 logprobs 上限：
+
+```bash
+swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --gkd_logits_topk 64 \
+    --teacher_sampler_parallel_spec tp2dp1 \
+    --vllm_engine_kwargs '{"max_logprobs":64}'
+```
 
 ### 推理
 

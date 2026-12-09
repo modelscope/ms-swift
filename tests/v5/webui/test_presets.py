@@ -182,18 +182,19 @@ def test_teacher_planner_uses_backend_specific_flags():
     assert sampler_teacher['dims'] == ['dp', 'tp']
 
 
-@pytest.mark.parametrize('tuner', ['lora', 'full'])
-def test_self_teacher_reuses_policy_for_every_tuner(tuner):
+@pytest.mark.parametrize('tuner, teacher_group', [('lora', None), ('full', 'teacher')])
+def test_explicit_self_teacher_reuses_policy_only_for_adapters(tuner, teacher_group):
     payload = {
         'taskType': 'rl', 'rlType': 'gkd', 'tuner': tuner,
-        'params': {'teacher_model': 'student'}, 'model': 'student', 'nproc': 2,
-        'rlInfo': {'valid': True, 'actorCards': 2, 'samplerCards': 0, 'auxSegments': [],
-                   'auxCards': 0, 'totalCards': 2},
+        'params': {'teacher_model': 'student', 'teacher_backend': 'model'}, 'model': 'student', 'nproc': 2,
+        'rlInfo': {'valid': True, 'actorCards': 1, 'samplerCards': 0, 'auxSegments': [1],
+                   'auxCards': 1, 'totalCards': 2},
         'ormRules': [], 'prmRules': [],
     }
     groups = _ts_module('src/pages/train/parallelSpec.ts',
                         f'm.deriveGroups({json.dumps(payload)})')
-    assert not any(group['key'] in {'teacher', 'sampler_teacher'} for group in groups)
+    teachers = [group for group in groups if group['key'] in {'teacher', 'sampler_teacher'}]
+    assert [group['key'] for group in teachers] == ([] if teacher_group is None else [teacher_group])
 
 
 def test_self_teacher_with_adapter_keeps_a_teacher_group():

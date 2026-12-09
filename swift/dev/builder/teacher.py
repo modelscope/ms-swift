@@ -45,6 +45,8 @@ def _validate_teacher_tokenizer(template: Any, model_config: Any, model_id: str,
 
 
 def _model_parallel_spec(configs: Any) -> str:
+    if configs.rl.teacher_model_parallel_spec is not None:
+        return configs.rl.teacher_model_parallel_spec
     distributed = configs.distributed
     if distributed.parallel_spec:
         return distributed.parallel_spec

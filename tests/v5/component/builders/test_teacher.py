@@ -9,7 +9,16 @@ from swift.dev.builder.teacher import (
     teacher_group_requests,
     teacher_sampler_layout,
 )
-from swift.dev.config import DistributedConfig, RLConfig, RolloutConfig
+from swift.dev.config import (
+    DistributedConfig,
+    ModelConfig,
+    RLConfig,
+    RolloutConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.config.process import _derive_rl_teacher
 from swift.dev.config.validate import _check_distill_only_knobs, _check_grpo_controls, _check_teacher_config
 
 
@@ -66,6 +75,15 @@ def test_teacher_group_width_is_per_teacher_tp_not_global_student_width():
                                                ('sampler_teacher_1', 'tp4dp2', 4)]
 
 
+def test_teacher_group_uses_explicit_model_parallel_spec():
+    configs = SimpleNamespace(
+        rl=RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='model',
+                    teacher_model_parallel_spec='dp1tp2cp1'),
+        distributed=DistributedConfig(parallel_spec='tp2'),
+    )
+    assert teacher_group_requests(configs) == [('teacher_0', 'dp1tp2cp1', 1)]
+
+
 class _Recorder:
 
     def __init__(self, events, fail=False):
@@ -109,6 +127,58 @@ def test_colocated_self_sampler_restores_policy_even_when_scoring_raises():
 
 def _check(rl, distributed=None, rollout=None):
     _check_teacher_config(rl, distributed or DistributedConfig(), rollout or RolloutConfig())
+
+
+@pytest.mark.parametrize('tuner, dynamic, disable_adapter, keeps_teacher', [
+    ('lora', True, True, False),
+    ('full', False, False, True),
+    (None, False, False, True),
+])
+def test_explicit_same_model_teacher_only_folds_for_adapters(tuner, dynamic, disable_adapter, keeps_teacher):
+    model = ModelConfig(model='policy')
+    rl = RLConfig(rl_type='gkd', teacher_model=['policy'], teacher_backend='model')
+    tuner_config = None if tuner is None else TunerConfig(tuner=tuner)
+    _derive_rl_teacher(model, tuner_config, rl)
+    assert rl._teacher_dynamic_self is dynamic
+    assert rl._teacher_use_disable_adapter is disable_adapter
+    assert rl.teacher_model == (['policy'] if keeps_teacher else None)
+
+
+def test_unspecified_teacher_keeps_dynamic_self_distillation():
+    rl = RLConfig(rl_type='grpo')
+    _derive_rl_teacher(ModelConfig(model='policy'), TunerConfig(tuner='full'), rl)
+    assert rl.teacher_model is None
+    assert rl._teacher_dynamic_self is False
+    assert rl._teacher_use_disable_adapter is False
+
+
+def test_full_self_teacher_builds_an_independent_frozen_model(monkeypatch):
+    from swift.dev.builder import teacher as teacher_module
+
+    frozen_teacher = object()
+    calls = []
+
+    def build_ref_model(**kwargs):
+        calls.append(kwargs)
+        return frozen_teacher
+
+    monkeypatch.setattr(teacher_module, 'build_ref_model', build_ref_model)
+    configs = SimpleNamespace(
+        rl=RLConfig(rl_type='gkd', teacher_model=['policy'], teacher_backend='model'),
+        model=ModelConfig(model='policy'),
+        template=TemplateConfig(),
+        train=TrainConfig(per_device_train_batch_size=2),
+        distributed=DistributedConfig(mode='ray'),
+        megatron=None,
+        moe=None,
+    )
+    template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
+    builder = _TeacherBuilder(configs, template=template, model=object(), sampler=None,
+                              dynamic_self=False, colocate=False)
+    scorer = builder._model('policy', 0, mesh=object())
+    assert scorer.model is frozen_teacher and scorer.owns_model is True
+    assert scorer.disable_lora is False
+    assert calls[0]['model_id'] == 'policy'
 
 
 def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():

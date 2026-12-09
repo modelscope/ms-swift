@@ -38,8 +38,40 @@ Notes:
 - **Process reward (PRM) channel**: `--prm`, `--prm_weights`, `--prm_scorer`, `--prm_step_delimiter`, `--prm_orm_mix`. Blends with the outcome reward per token in proportion.
 - **Multi-turn, sandbox, and harness**: `--tools`, `--max_turns`, `--max_trajectory_tokens`, `--sandbox_kind` and `--sandbox_*` (AgentENV, OpenEnv, local workspace), `--harness` (codex, ms_agent, and other external agent programs), `--segment_policy`. See [Agentic training](../algorithms/agentic.mdx).
 - **New algorithms and objectives**: `--rl_type` adds `rft`. GKD and GRPO share model or sampler teachers selected by `--teacher_backend`; GRPO variants add `dro`, `dppo_tv`, `dppo_kl`, `geo_mean`, `clip_cov`, and `kl_cov`. `--enable_sampling_replay` reuses the sampled tokens for training.
-- **Distillation migration**: OPSD and MOPD are folded into GKD. Use `teacher_prompt` / `teacher_images` for privileged views, multiple `teacher_model` entries with `teacher_tags` for per-sample routing, and `teacher_backend=model` for full-vocabulary logits. See [Distillation migration](../Distillation-Migration.md).
 - **Mixed reward sources**: each item of `--orm`/`--prm` can be a rule name, a reward model id, or a plugin registration name. The LoRA, template, and type of a model id are given by the accompanying lists `--orm_adapters`, `--orm_template`, `--orm_model_type`, and so on. `--judge_template` configures a generative judge model. `--env_reward_weight` and `--code_*` connect environment rewards and code-sandbox rewards.
+
+#### Distillation migration
+
+For distillation and teacher-based RL, the v4 workflows map to v5 as follows:
+
+- **GKD**: change `--rlhf_type gkd` to `--rl_type gkd`. The `lmbda` mix of on-policy rollouts and dataset completions is unchanged. For OPSD-style privileged supervision, keep `teacher_prompt` / `teacher_images` in the dataset; v5 uses the GKD objective for this workflow.
+- **GRPO with teachers**: keep `--rlhf_type grpo` (renamed to `--rl_type grpo`). OPD-RL, RLSD, SDAR, and self-teacher supervision remain available. A teacher-only run no longer requires an ORM/PRM reward.
+- **MOPD routing**: pass multiple `--teacher_model` values with matching `--teacher_tags`; each sample uses exactly one teacher. `teacher_weights`, `teacher_combination`, and weighted teacher mixtures are no longer supported.
+- **Teacher deployment**: `teacher_model_server` is removed. The default `teacher_backend=sampler` starts the teacher engine in the same job. For full-vocabulary logits, set `teacher_backend=model` and leave `gkd_logits_topk` unset. Sampler teachers require a positive `gkd_logits_topk`.
+- **Teacher parallelism**: replace `teacher_parallel_spec` with `teacher_model_parallel_spec` or `teacher_sampler_parallel_spec`, depending on the backend. Model-teacher and policy layouts must currently match; sampler-teacher layouts accept TP/DP only. `auxiliary_placement` and `opsd_reverse` are removed.
+- **Multi-teacher routing**: `teacher_tags` map positionally to `teacher_model`, and `teacher_tag_key` selects the dataset field (default: `dataset`). Missing or unknown tags are rejected.
+
+v5 also adds dynamic self-teachers that reuse the current policy weights. TrainBench exposes the same teacher backend and top-k options, with sampler + top-k 8 as the default.
+
+```bash
+swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --teacher_backend model
+```
+
+For a top-k sampler teacher, use the default backend and set the engine limit explicitly:
+
+```bash
+swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --gkd_logits_topk 64 \
+    --teacher_sampler_parallel_spec tp2dp1 \
+    --vllm_engine_kwargs '{"max_logprobs":64}'
+```
 
 ### Inference
 
