@@ -1659,7 +1659,11 @@ class Template(ProcessorMixin):
         for key in ('mm_token_type_ids', 'image_token_types'):
             token_types = encoded.get(key)
             if token_types is not None:
-                protected = protected | (torch.as_tensor(token_types) > 0)
+                token_types_tensor = torch.as_tensor(token_types)
+                if token_types_tensor.ndim == 2 and token_types_tensor.shape[0] == 1:
+                    token_types_tensor = token_types_tensor[0]
+                if token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
+                    protected = protected | (token_types_tensor > 0)
         if protected.any() and len(input_ids) > 1:
             # Preserve one boundary token on each side of every protected media span
             # (e.g. <|vision_start|> / <|vision_end|>) so right/left truncation does not
@@ -1689,7 +1693,16 @@ class Template(ProcessorMixin):
         for key in ('mm_token_type_ids', 'image_token_types'):
             token_types = encoded.get(key)
             if token_types is not None:
-                encoded[key] = token_types[protected]
+                if isinstance(token_types, torch.Tensor):
+                    if (token_types.ndim == 2 and token_types.shape[0] == 1
+                            and token_types.shape[1] == protected.shape[0]):
+                        encoded[key] = token_types[:, protected]
+                    elif token_types.ndim == 1 and token_types.shape[0] == protected.shape[0]:
+                        encoded[key] = token_types[protected]
+                else:
+                    token_types_tensor = torch.as_tensor(token_types)
+                    if token_types_tensor.ndim == 1 and token_types_tensor.shape[0] == protected.shape[0]:
+                        encoded[key] = token_types_tensor[protected].tolist()
         return input_ids, labels
 
     @staticmethod

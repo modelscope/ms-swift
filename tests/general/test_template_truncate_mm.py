@@ -118,6 +118,30 @@ class TestTemplateTruncateMultimodalBoundaries(unittest.TestCase):
         self.assertEqual(out_l, [4, 5, 6, 7, 8])
         self.assertEqual(lbl_l, [-100, 5, 6, 7, 8])
 
+    def test_2d_and_list_mm_token_type_ids_do_not_broadcast_or_crash(self):
+        vs, img, ve = 151652, 151655, 151653
+        input_ids = [10, 11, vs, img, img, ve, 20, 21, 22, vs, img, ve, 30, 31]
+        labels = list(input_ids)
+        mm_list = [1 if t == img else 0 for t in input_ids]
+
+        # 2D [1, L] tensor (emitted by several HF VL processors)
+        encoded_2d = {'mm_token_type_ids': torch.tensor([mm_list], dtype=torch.long)}
+        template = self._make_template(max_length=10)
+        out_ids, _ = template._truncate(input_ids, labels, encoded_2d, 'right')
+        self.assertEqual(len(out_ids), 10)
+        self.assertEqual(out_ids.count(vs), 2)
+        self.assertEqual(out_ids.count(ve), 2)
+        self.assertEqual(tuple(encoded_2d['mm_token_type_ids'].shape), (1, 10))
+        self.assertEqual(_groupby_mm_runs(encoded_2d['mm_token_type_ids'][0]), [(1, 2), (1, 1)])
+
+        # Python list token types
+        encoded_list = {'image_token_types': list(mm_list)}
+        out_ids_l, _ = template._truncate(input_ids, labels, encoded_list, 'right')
+        self.assertEqual(len(out_ids_l), 10)
+        self.assertIsInstance(encoded_list['image_token_types'], list)
+        self.assertEqual(len(encoded_list['image_token_types']), 10)
+        self.assertEqual(_groupby_mm_runs(torch.tensor(encoded_list['image_token_types'])), [(1, 2), (1, 1)])
+
 
 if __name__ == '__main__':
     unittest.main()
