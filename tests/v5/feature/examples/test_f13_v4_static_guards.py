@@ -188,8 +188,8 @@ def test_router_replay_docs_point_at_live_flags():
     # (2) online-rl.mdx carries the router-replay concept section ahead of the training-curves
     #     section. The runnable flags live in the example script + cli.mdx, not this conceptual page.
     for rel, first, second in (
-            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## 🔁 MoE 路由回放', '## 📈 训练曲线'),
-            ('docs/v5/source_en/algorithms/online-rl.mdx', '## 🔁 MoE routing replay', '## 📈 Training curves')):
+            ('docs/v5/source_zh/algorithms/online-rl.mdx', '## MoE 路由回放', '## 训练曲线'),
+            ('docs/v5/source_en/algorithms/online-rl.mdx', '## MoE routing replay', '## Training curves')):
         text = (REPO / rel).read_text(encoding='utf-8')
         i, j = text.find(first), text.find(second)
         assert 0 <= i < j, rel
@@ -215,7 +215,7 @@ def test_router_replay_docs_point_at_live_flags():
 
 def test_router_replay_reverse_swapped_sections_are_caught():
     text = (REPO / 'docs/v5/source_zh/algorithms/online-rl.mdx').read_text(encoding='utf-8')
-    first, second = '## 🔁 MoE 路由回放', '## 📈 训练曲线'
+    first, second = '## MoE 路由回放', '## 训练曲线'
     i, j = text.find(first), text.find(second)
     swapped = text[:i] + text[j:] + '\n' + text[i:j]
     assert not (0 <= swapped.find(first) < swapped.find(second))
