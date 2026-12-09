@@ -1,6 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import bisect
+import copy
 import hashlib
 import inspect
+import itertools
 import math
 import numpy as np
 import os
@@ -81,7 +84,7 @@ class Template(ProcessorMixin):
         default_system: Optional[str] = None,
         max_length: Optional[int] = None,
         *,
-        truncation_strategy: Literal['raise', 'left', 'right', 'split'] = 'raise',
+        truncation_strategy: Literal['raise', 'left', 'right', 'split', 'message_right'] = 'raise',
         max_pixels: Optional[int] = None,
         agent_template: Optional[str] = None,
         norm_bbox: Literal['norm1000', 'none', None] = None,
@@ -1709,8 +1712,235 @@ class Template(ProcessorMixin):
             encoded = self._encode(inputs)
         return encoded
 
+    @staticmethod
+    def _count_content_tag(content: Any, tag: str) -> int:
+        return content.count(tag) if isinstance(content, str) else 0
+
+    @classmethod
+    def _slice_inputs_for_message_prefix(
+        cls,
+        base_inputs: StdTemplateInputs,
+        orig_messages: List[Dict[str, Any]],
+        orig_images: List[Any],
+        orig_videos: List[Any],
+        orig_audios: List[Any],
+        orig_objects: Dict[str, Any],
+        k: int,
+    ) -> StdTemplateInputs:
+        """Build a fresh StdTemplateInputs holding ``orig_messages[:k]`` and its aligned media."""
+        prefix_inputs = copy.copy(base_inputs)
+        prefix_msgs = deepcopy(orig_messages[:k])
+        prefix_inputs.messages = prefix_msgs
+        prefix_inputs.extra_kwargs = deepcopy(base_inputs.extra_kwargs)
+
+        sys_text = base_inputs.system if isinstance(base_inputs.system, str) else ''
+
+        def _count_in_prefix(tag: str) -> int:
+            total = cls._count_content_tag(sys_text, tag)
+            for msg in prefix_msgs:
+                total += cls._count_content_tag(msg.get('content'), tag)
+            return total
+
+        n_images = min(len(orig_images), _count_in_prefix('<image>'))
+        n_videos = min(len(orig_videos), _count_in_prefix('<video>'))
+        n_audios = min(len(orig_audios), _count_in_prefix('<audio>'))
+        prefix_inputs.images = list(orig_images[:n_images])
+        prefix_inputs.videos = list(orig_videos[:n_videos])
+        prefix_inputs.audios = list(orig_audios[:n_audios])
+
+        if orig_objects:
+            sliced_objects = deepcopy(orig_objects)
+            if isinstance(sliced_objects.get('ref'), list):
+                sliced_objects['ref'] = sliced_objects['ref'][:_count_in_prefix('<ref-object>')]
+            if isinstance(sliced_objects.get('bbox'), list):
+                n_bbox = _count_in_prefix('<bbox>')
+                sliced_objects['bbox'] = sliced_objects['bbox'][:n_bbox]
+                if isinstance(sliced_objects.get('image_id'), list):
+                    sliced_objects['image_id'] = sliced_objects['image_id'][:n_bbox]
+            prefix_inputs.objects = sliced_objects
+        else:
+            prefix_inputs.objects = {}
+
+        prefix_inputs.image_idx = 0
+        prefix_inputs.audio_idx = 0
+        prefix_inputs.video_idx = 0
+        prefix_inputs.ref_idx = 0
+        prefix_inputs.bbox_idx = 0
+        if hasattr(base_inputs, 'generate_mode') and k < len(orig_messages):
+            prefix_inputs.generate_mode = False
+        return prefix_inputs
+
+    def _valid_message_prefix_lengths(self, orig_messages: List[Dict[str, Any]]) -> List[int]:
+        """Return sorted valid prefix lengths ``k`` (``1 <= k < len(orig_messages)``).
+
+        In causal-LM training mode when assistant/tool_call messages exist, keep prefixes that
+        end on an ``assistant`` or ``tool_call`` message and do not split a batch of consecutive
+        ``tool_call`` messages. In inference or non-assistant datasets, any ``k >= 1`` is valid.
+        """
+        m = len(orig_messages)
+        if m <= 1:
+            return []
+        has_trainable_role = any(msg.get('role') in {'assistant', 'tool_call'} for msg in orig_messages)
+        enforce_assistant_tail = (
+            getattr(self, 'is_training', True) and getattr(self, 'task_type', 'causal_lm') == 'causal_lm'
+            and has_trainable_role)
+        valid_ks = []
+        for k in range(1, m):
+            if enforce_assistant_tail:
+                last_role = orig_messages[k - 1].get('role')
+                if last_role not in {'assistant', 'tool_call'}:
+                    continue
+                if orig_messages[k].get('role') == 'tool_call':
+                    continue
+            valid_ks.append(k)
+        return valid_ks
+
+    def _estimate_message_token_costs(
+        self,
+        orig_messages: List[Dict[str, Any]],
+        system: Optional[str],
+        full_input_ids: Optional[List[int]],
+    ) -> List[int]:
+        """Estimate per-message token count (text + expanded media tokens) for O(1) prefix guess."""
+        media_tags = ('<image>', '<video>', '<audio>')
+        sys_text = system if isinstance(system, str) else ''
+        sys_media_count = sum(self._count_content_tag(sys_text, t) for t in media_tags)
+        msg_media_counts = [
+            sum(self._count_content_tag(msg.get('content'), t) for t in media_tags) for msg in orig_messages
+        ]
+        total_media_tags = sys_media_count + sum(msg_media_counts)
+
+        # Extract per-media expanded token counts from placeholder runs in full_input_ids when available.
+        media_run_lens: List[int] = []
+        placeholder_set = set(getattr(self, 'placeholder_tokens', None) or ())
+        if total_media_tags > 0 and placeholder_set and full_input_ids:
+            for is_mm, grp in itertools.groupby(full_input_ids, key=lambda tid: tid in placeholder_set):
+                if is_mm:
+                    media_run_lens.append(sum(1 for _ in grp))
+
+        use_exact_runs = (len(media_run_lens) == total_media_tags and total_media_tags > 0)
+        avg_media_tokens = (sum(media_run_lens) // total_media_tags) if (total_media_tags > 0 and media_run_lens) else 0
+
+        tokenizer = getattr(self, 'tokenizer',
+                            None) if hasattr(self, 'processor') and self.processor is not None else None
+        costs: List[int] = []
+        media_cursor = sys_media_count
+        for msg, n_mm in zip(orig_messages, msg_media_counts):
+            content = msg.get('content')
+            if isinstance(content, str):
+                if tokenizer is not None:
+                    text_toks = len(self._tokenize(content))
+                else:
+                    text_toks = max(1, len(content) // 4)
+            elif isinstance(content, list):
+                text_toks = len(content)
+            elif isinstance(content, dict) and 'token_ids' in content:
+                text_toks = len(content['token_ids'])
+            else:
+                text_toks = 0
+
+            if use_exact_runs:
+                mm_toks = sum(media_run_lens[media_cursor:media_cursor + n_mm])
+            else:
+                mm_toks = n_mm * avg_media_tokens
+            media_cursor += n_mm
+            costs.append(text_toks + mm_toks + 4)
+        return costs
+
+    def _truncate_by_messages(
+        self,
+        inputs: StdTemplateInputs,
+        orig_messages: List[Dict[str, Any]],
+        orig_images: List[Any],
+        orig_videos: List[Any],
+        orig_audios: List[Any],
+        orig_objects: Dict[str, Any],
+        full_encoded: Dict[str, Any],
+        full_length: int,
+    ) -> Dict[str, Any]:
+        """Truncate from the right at whole-message boundaries while keeping media synchronized.
+
+        Conceptually drops ``messages[-1]`` (and its aligned media entries) while
+        ``token_count > max_length``, using per-message token estimates + exact verification
+        (with binary-search refinement if needed) to find the maximal valid prefix ``k`` in
+        typically 1–2 re-encodes. Raises ``MaxLengthError`` if no valid prefix fits.
+        """
+        valid_ks = self._valid_message_prefix_lengths(orig_messages)
+        if not valid_ks:
+            raise MaxLengthError(f'Current length of row({full_length}) is larger than max_length({self.max_length}) '
+                                 'and no shorter valid message prefix exists.')
+
+        # Fast O(M) reverse pop on estimated per-message token counts to jump near the true boundary.
+        msg_costs = self._estimate_message_token_costs(orig_messages, inputs.system, full_encoded.get('input_ids'))
+        est_tokens = full_length
+        k_est = len(orig_messages)
+        while k_est > 0 and est_tokens > self.max_length:
+            k_est -= 1
+            est_tokens -= msg_costs[k_est]
+
+        pos = bisect.bisect_right(valid_ks, k_est) - 1
+        pos = max(0, min(pos, len(valid_ks) - 1))
+
+        cache: Dict[int, Tuple[Dict[str, Any], int]] = {}
+
+        def _probe(idx: int) -> Tuple[Dict[str, Any], int]:
+            if idx not in cache:
+                k = valid_ks[idx]
+                prefix_inputs = self._slice_inputs_for_message_prefix(inputs, orig_messages, orig_images, orig_videos,
+                                                                      orig_audios, orig_objects, k)
+                enc = self._encode_for_mode(prefix_inputs)
+                ln = self._get_length(enc.get('input_ids'), enc.get('labels'))
+                cache[idx] = (enc, ln)
+            return cache[idx]
+
+        enc, ln = _probe(pos)
+        best_idx = -1
+        if ln <= self.max_length:
+            best_idx = pos
+            # Check immediate neighbor first (most common case: estimator is exact or off by 1).
+            if pos + 1 < len(valid_ks):
+                _, next_ln = _probe(pos + 1)
+                if next_ln <= self.max_length:
+                    lo, hi = pos + 1, len(valid_ks) - 1
+                    best_idx = pos + 1
+                    while lo <= hi:
+                        mid = (lo + hi) // 2
+                        _, mid_ln = _probe(mid)
+                        if mid_ln <= self.max_length:
+                            best_idx = mid
+                            lo = mid + 1
+                        else:
+                            hi = mid - 1
+        else:
+            # Estimator slightly overshot: try pos - 1 first, then binary search [0, pos - 1].
+            if pos - 1 >= 0:
+                _, prev_ln = _probe(pos - 1)
+                if prev_ln <= self.max_length:
+                    best_idx = pos - 1
+                else:
+                    lo, hi = 0, pos - 2
+                    while lo <= hi:
+                        mid = (lo + hi) // 2
+                        _, mid_ln = _probe(mid)
+                        if mid_ln <= self.max_length:
+                            best_idx = mid
+                            lo = mid + 1
+                        else:
+                            hi = mid - 1
+
+        if best_idx < 0:
+            raise MaxLengthError(f'Current length of row({full_length}) exceeds max_length({self.max_length}) '
+                                 'even after truncating to the shortest valid message prefix.')
+        return cache[best_idx][0]
+
     def _encode_truncated(self, inputs: StdTemplateInputs):
         self._preprocess_inputs(inputs)
+        if self.max_length is not None and self.truncation_strategy == 'message_right':
+            orig_messages = deepcopy(inputs.messages)
+            orig_images = list(inputs.images)
+            orig_videos = list(inputs.videos)
+            orig_audios = list(inputs.audios)
+            orig_objects = deepcopy(inputs.objects)
         encoded = self._encode_for_mode(inputs)
         input_ids = encoded.get('input_ids')
         labels = encoded.get('labels')
@@ -1719,6 +1949,12 @@ class Template(ProcessorMixin):
             if self.truncation_strategy in {'right', 'left'}:
                 input_ids, labels = self._truncate(
                     input_ids, labels, encoded, truncation_strategy=self.truncation_strategy)
+                length = self._get_length(input_ids, labels)
+            elif self.truncation_strategy == 'message_right':
+                encoded = self._truncate_by_messages(inputs, orig_messages, orig_images, orig_videos, orig_audios,
+                                                     orig_objects, encoded, length)
+                input_ids = encoded.get('input_ids')
+                labels = encoded.get('labels')
                 length = self._get_length(input_ids, labels)
             elif self.truncation_strategy == 'raise':
                 raise MaxLengthError(f'Current length of row({length}) is larger'

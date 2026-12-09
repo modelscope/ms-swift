@@ -29,9 +29,10 @@ class TemplateArguments:
             exceeding this length are handled according to `truncation_strategy` to prevent OOM errors. Defaults to
             None, which uses the model's maximum supported length (`max_model_len`). In PPO, GRPO, and inference
             scenarios, this argument specifies the `max_prompt_length`.
-        truncation_strategy (Literal['delete', 'left', 'right', 'split']): Strategy for handling samples exceeding
-            `max_length`. Options are 'delete', 'left' (truncate from the left), 'right' (truncate from the right),
-            and 'split' (split into multiple samples). Defaults to 'delete'.
+        truncation_strategy (Literal['delete', 'left', 'right', 'split', 'message_right']): Strategy for handling
+            samples exceeding `max_length`. Options are 'delete', 'left' (truncate from the left), 'right' (truncate
+            from the right), 'split' (split into multiple samples), and 'message_right' (drop trailing whole messages
+            along with their aligned media until within `max_length`). Defaults to 'delete'.
             Note: The 'split' strategy is only supported during pre-training (e.g., `swift/megatron pt`),
             and is incompatible with `cached_dataset`. It splits long samples to avoid wasting tokens.
             Note: For multimodal models, setting this to 'left' or 'right' preserves all image tokens, which may lead
@@ -130,7 +131,7 @@ class TemplateArguments:
     system: Optional[str] = None  # Override the default_system in the template.
     max_length: Optional[int] = None
 
-    truncation_strategy: Literal['delete', 'left', 'right', 'split', None] = None
+    truncation_strategy: Literal['delete', 'left', 'right', 'split', 'message_right', None] = None
     max_pixels: Optional[int] = None
     agent_template: Optional[str] = None
     norm_bbox: Literal['norm1000', 'none', None] = None

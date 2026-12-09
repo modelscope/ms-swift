@@ -153,10 +153,11 @@ class GRPOArguments(GRPOArgumentsMixin):
             False.
         num_iterations (int): The number of update steps to perform for each data sample. This corresponds to the K
             value in the GRPO paper. Defaults to 1.
-        truncation_strategy (Literal['delete', 'left', 'right', 'split', None]): The strategy for handling input
-            sequences that exceed `max_length`. Supported options: 'delete' to discard the sample, 'left' to truncate
-            from the beginning, 'right' to truncate from the end. Defaults to None, and then sets to 'left' in the
-            `_init_grpo` function.
+        truncation_strategy (Literal['delete', 'left', 'right', 'split', 'message_right', None]): Strategy for
+            handling input sequences that exceed `max_length`. Supported options: 'delete' to discard the sample,
+            'left' to truncate from the beginning, 'right' to truncate from the end, 'message_right' to drop trailing
+            complete messages (with aligned media). Defaults to None, and then sets to 'left' in the `_init_grpo`
+            function.
             Note that for multimodal models, left pruning may prune multimodal tokens, causing shape mismatch errors
             in the forward feed. Using the `delete` method will resample other data from the original dataset to
             supplement excessively long data and examples with encoding failures.
@@ -169,7 +170,7 @@ class GRPOArguments(GRPOArgumentsMixin):
     # multi step
     num_iterations: int = 1
 
-    truncation_strategy: Literal['delete', 'left', 'right', 'split', None] = None
+    truncation_strategy: Literal['delete', 'left', 'right', 'split', 'message_right', None] = None
 
 
 @dataclass
