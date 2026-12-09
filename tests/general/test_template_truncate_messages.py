@@ -86,10 +86,16 @@ class _MockMultimodalTemplate(Template):
 
         for msg in inputs.messages:
             role = msg['role']
-            trainable = self.is_training and role in {'assistant', 'tool_call'}
+            trainable = self.is_training and role in {'assistant', 'tool_call'} and (msg.get('loss') is not False)
             input_ids.extend([3, 4])
             labels.extend([3, 4] if trainable else [-100, -100])
             mm_types.extend([0, 0])
+            rc = msg.get('reasoning_content') or msg.get('reasoning')
+            if isinstance(rc, str) and rc:
+                input_ids.extend([5, 6])
+                labels.extend([5, 6] if trainable else [-100, -100])
+                mm_types.extend([0, 0])
+                _append_segment(rc, trainable=trainable)
             _append_segment(msg.get('content') or '', trainable=trainable)
 
         # Strict invariant: every provided media item MUST be consumed (no orphan media!).
@@ -265,30 +271,88 @@ class TestTemplateTruncateByMessages(unittest.TestCase):
         with self.assertRaises(MaxLengthError):
             tmpl_tight._encode_truncated(StdTemplateInputs(messages=msgs))
 
-    def test_inference_mode_allows_trailing_user_or_tool_message(self):
+    def test_non_sft_modes_and_args_reject_message_right(self):
+        msgs = [{'role': 'user', 'content': 'u0'}, {'role': 'assistant', 'content': 'a0'}]
+        for bad_mode in ('transformers', 'vllm', 'rlhf', 'kto'):
+            tmpl = _MockMultimodalTemplate(max_length=16, is_training=True)
+            tmpl.mode = bad_mode
+            with self.assertRaises(ValueError):
+                tmpl._encode_truncated(StdTemplateInputs(messages=msgs))
+
+        tmpl_seq = _MockMultimodalTemplate(max_length=16, is_training=True, task_type='seq_cls')
+        with self.assertRaises(ValueError):
+            tmpl_seq._encode_truncated(StdTemplateInputs(messages=msgs))
+
+        from swift.arguments.infer_args import InferArguments
+        from swift.arguments.rlhf_args import RLHFArguments
+        from swift.megatron.arguments.rlhf_args import MegatronRLHFArguments
+
+        for cls, extra in (
+            (RLHFArguments, {
+                'rlhf_type': 'dpo'
+            }),
+            (RLHFArguments, {
+                'rlhf_type': 'grpo'
+            }),
+            (MegatronRLHFArguments, {
+                'rlhf_type': 'dpo'
+            }),
+            (InferArguments, {}),
+        ):
+            obj = object.__new__(cls)
+            obj.truncation_strategy = 'message_right'
+            for k, v in extra.items():
+                setattr(obj, k, v)
+            if cls is MegatronRLHFArguments:
+                with self.assertRaises(ValueError):
+                    obj._init_truncation_strategy()
+            else:
+                with self.assertRaises(ValueError):
+                    obj.__post_init__()
+
+    def test_estimator_counts_reasoning_content_and_avoids_excess_reencodes(self):
+        # 20 turns where reasoning_content dominates each assistant turn (like Qwen4 thinking data).
+        msgs = []
+        for i in range(20):
+            msgs.append({'role': 'user', 'content': f'q{i} a b'})
+            msgs.append({
+                'role': 'assistant',
+                'reasoning_content': ' '.join(f'think{j}' for j in range(40)),
+                'content': f'ans{i}',
+            })
+        tmpl = _MockMultimodalTemplate(max_length=350)
+        # Attach a simple whitespace tokenizer so _estimate_message_token_costs tokenizes exact words.
+        tmpl.processor = SimpleNamespace(tokenizer=True)
+        tmpl._tokenize = lambda s: s.split()
+        out = tmpl._encode_truncated(StdTemplateInputs(messages=msgs))
+        self.assertLessEqual(out['length'], 350)
+        self.assertEqual(out['kept_messages'][-1]['role'], 'assistant')
+        # 1 initial encode + at most 2 verification probes (no log2(M) binary search drift).
+        self.assertLessEqual(tmpl.encode_calls, 3)
+
+    def test_all_masked_labels_after_truncation_raises_max_length_error(self):
         msgs = [
             {
                 'role': 'user',
                 'content': 'u0 a b'
-            },  # 5
+            },
             {
                 'role': 'assistant',
-                'content': 'a0 a b'
-            },  # 5 (cum 10)
+                'content': 'a0 a b',
+                'loss': False
+            },
             {
                 'role': 'user',
-                'content': 'u1 a b'
-            },  # 5 (cum 15)
+                'content': 'u1 a b c d e f g'
+            },
             {
-                'role': 'tool',
-                'content': 't1 a b c d e'
-            },  # 8 (cum 23)
+                'role': 'assistant',
+                'content': 'a1 a b c d e f g'
+            },
         ]
-        tmpl = _MockMultimodalTemplate(max_length=16, is_training=False)
-        out = tmpl._encode_truncated(StdTemplateInputs(messages=msgs))
-        self.assertEqual(len(out['kept_messages']), 3)
-        self.assertEqual(out['kept_messages'][-1]['role'], 'user')
-        self.assertEqual(out['length'], 15)
+        tmpl = _MockMultimodalTemplate(max_length=15)
+        with self.assertRaises(MaxLengthError):
+            tmpl._encode_truncated(StdTemplateInputs(messages=msgs))
 
     def test_single_turn_overflow_raises_max_length_error(self):
         msgs = [

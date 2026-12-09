@@ -31,8 +31,8 @@ class TemplateArguments:
             scenarios, this argument specifies the `max_prompt_length`.
         truncation_strategy (Literal['delete', 'left', 'right', 'split', 'message_right']): Strategy for handling
             samples exceeding `max_length`. Options are 'delete', 'left' (truncate from the left), 'right' (truncate
-            from the right), 'split' (split into multiple samples), and 'message_right' (drop trailing whole messages
-            along with their aligned media until within `max_length`). Defaults to 'delete'.
+            from the right), 'split' (split into multiple samples), and 'message_right' (SFT-only: drop trailing whole
+            messages along with their aligned media until within `max_length`). Defaults to 'delete'.
             Note: The 'split' strategy is only supported during pre-training (e.g., `swift/megatron pt`),
             and is incompatible with `cached_dataset`. It splits long samples to avoid wasting tokens.
             Note: For multimodal models, setting this to 'left' or 'right' preserves all image tokens, which may lead

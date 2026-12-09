@@ -201,6 +201,8 @@ class InferArguments(MergeArguments, LmdeployArguments, SglangArguments, VllmArg
         init_process_group(backend=self.ddp_backend, timeout=self.ddp_timeout)
 
     def __post_init__(self) -> None:
+        if self.truncation_strategy == 'message_right':
+            raise ValueError("truncation_strategy='message_right' is only supported for SFT training, not inference.")
         if self.infer_backend == 'pt':
             self.infer_backend = 'transformers'  # compat swift3.x
             logger.warning('args.infer_backend: `pt` is deprecated, please use args.infer_backend: `transformers`.')
