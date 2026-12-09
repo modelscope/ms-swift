@@ -14,7 +14,7 @@ logger = get_logger()
 
 
 def as_media_list(media: Any) -> List[Any]:
-    if media is None:
+    if media is None or (isinstance(media, str) and not media):
         return []
     if isinstance(media, (list, tuple)):
         return list(media)
@@ -179,11 +179,14 @@ class StdTemplateInputs:
             # twinkle's standard block carries the ref under 'url'/'path' rather than the type
             # key ({"type":"image","url":...}); fall back so the media is lifted, not dropped.
             if value is None:
-                value = item.get("url") or item.get("path")
+                value = item.get("url")
+                if value is None or (isinstance(value, (str, list, tuple)) and not value):
+                    value = item.get("path")
             if isinstance(value, dict):
                 value = value["url"]
-            if value:
-                res[f"{key}s"].append(value)
+            if value is None or (isinstance(value, (str, list, tuple)) and not value):
+                continue
+            res[f"{key}s"].append(value)
         return new_content
 
 
