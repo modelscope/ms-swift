@@ -22,7 +22,7 @@ pip install 'ms-swift>=5.0.0'
 
 ### 训练
 
-- **默认 Ray**：pt / sft / rl / infer / deploy / export 不写 `--mode` 时以 ray 运行，本进程只做驱动（eval / merge 没有 `--mode` 参数）；`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。ray 下 `--nproc_per_node` 缺省取 `NPROC_PER_NODE` 或可见设备数。
+- **默认 Ray**：pt / sft / rl / infer / deploy / export 不写 `--mode` 时以 ray 运行，本进程只做驱动（eval / merge 没有 `--mode` 参数）；`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。ray 下训练组宽度由 `--parallel_spec` 决定，未设置时依次取 `NPROC_PER_NODE` 与可见设备数。
 - **同一命令远程训练**：`--mode remote` 连接训练服务（twinkle-server），本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见 [服务端与客户端](../interfaces/server-client.mdx)。
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
 - **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_model_parallel_spec`，`--teacher_sampler_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
@@ -242,7 +242,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 在线 RL 的最小改动：`--rlhf_type grpo` 改 `--rl_type grpo`，`--use_vllm true` 改 `--rollout_sampler vllm`，`--vllm_mode colocate` 改 `--sampler_mode colocate`，`--reward_funcs`/`--reward_weights` 改 `--orm`/`--orm_weights`，`--beta`，`--num_generations`，`--max_completion_length` 不变；示例见 [快速启动](./quick-start.mdx)。
 
-数据并行训练的有效 batch 是每卡 batch，数据并行副本数和梯度累积步数的乘积。切换到远程客户端时，服务端还可能对提交的 batch 分片，应按 [服务端与客户端](../interfaces/server-client.mdx) 的实际接口对齐，而不是机械复制 `nproc_per_node`。
+数据并行训练的有效 batch 是每卡 batch，数据并行副本数和梯度累积步数的乘积。切换到远程客户端时，服务端还可能对提交的 batch 分片，应按 [服务端与客户端](../interfaces/server-client.mdx) 的实际接口对齐，而不是机械复制 `parallel_spec`。
 
 ## 从命令行转成 Python
 
@@ -270,7 +270,7 @@ template_config = TemplateConfig(max_length=2048)
 dataset_config = DatasetConfig(dataset=['swift/self-cognition#600'])
 train_config = TrainConfig(num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
                            learning_rate=1e-4)
-distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
+distributed_config = DistributedConfig(mode='ray', parallel_spec='dp1')
 tuner_config = TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32)
 checkpoint_config = CheckpointConfig(output_dir='output/migrated-python')
 logging_config = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
@@ -323,6 +323,6 @@ save_final_checkpoint(model, save, enabled=True)
 ## torchrun / Ray 与远程
 
 - v5 仍然支持 torchrun 模式，但处于代码可读性的建议，除单卡训练外，我们推荐默认使用 ray 模式进行训练。
-- 本机在线 RL 的训练器，采样器及辅助模型由 Ray 管理。`--nproc_per_node` 是训练组的进程数，不是训练组与采样组 GPU 数的总和。
+- 本机在线 RL 的训练器，采样器及辅助模型由 Ray 管理。`--parallel_spec` 决定训练组宽度，不是训练组与采样组 GPU 数的总和。
 - `--sampler_mode disaggregated` 为采样器分配独立 GPU；`colocate` 使用共享 GPU 的阶段调度。
 - `--mode remote` 可以将本地训练直接切换为训练服务（twinkle-server），模型与计算留在服务端。

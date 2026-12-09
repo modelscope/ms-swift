@@ -18,7 +18,7 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --beta 0.5 \
     --temperature 1.0 \
     --num_generations 1 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --max_completion_length 2048 \

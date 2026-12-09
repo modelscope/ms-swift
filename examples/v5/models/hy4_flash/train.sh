@@ -22,7 +22,6 @@ swift sft \
     --tuner "${TUNER:-lora}" --lora_rank 64 --lora_alpha 128 --lora_dropout 0.05 \
     --target_modules q_a_proj q_b_proj kv_a_proj_with_mqa kv_b_proj o_proj \
     --torch_dtype bfloat16 --attn_impl eager \
-    --nproc_per_node "${WORLD}" \
     --fsdp fsdp2 --parallel_spec "fsdp${WORLD}" \
     --model_kwargs '{"memory_efficient_init":true}' \
     --max_length 1024 --lazy_tokenize true --dataset_num_proc 4 \

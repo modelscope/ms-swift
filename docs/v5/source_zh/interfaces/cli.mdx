@@ -194,7 +194,7 @@ ENV:
 - disable_ignore_empty_think: 是否禁用对混合思考模型自动追加 `ignore_empty_think`。默认为 False，即自动追加，使空的 `'<think>\n\n</think>\n\n'` 不参与损失。
 - is_binary_loss_scale: loss_scale 只为 0/1 时改用 labels（-100）表达，兼容 liger_kernel。默认为 None，自动设置。
 - sequence_parallel_size: 序列并行（Ulysses）大小。默认为 1。
-  - 提示：本地 SFT 支持 FSDP2 + Ulysses SP，例如 `--mode ray --nproc_per_node 2 --fsdp <配置文件> --parallel_spec dp1fsdp2ul2 --sequence_parallel_size 2`；FSDP 与 SP 复用同一组卡，要求 right padding，packing/padding-free 需要受支持的 FlashAttention 后端。
+  - 提示：本地 SFT 支持 FSDP2 + Ulysses SP，例如 `--mode ray --fsdp <配置文件> --parallel_spec dp1fsdp2ul2 --sequence_parallel_size 2`；FSDP 与 SP 复用同一组卡，要求 right padding，packing/padding-free 需要受支持的 FlashAttention 后端。
 - template_backend: 模板后端，可选为 `swift`，`jinja`（transformers 的 `apply_chat_template`）。默认为 `swift`。
   - 注意：jinja 后端只支持推理，不支持训练。
 - response_prefix: response 的前缀字符，仅推理时生效。默认为 None，由 `enable_thinking` 和模板决定。
@@ -360,7 +360,6 @@ ENV:
 - 🔥mode: 运行方式，可选为 `local`，`ray`，`remote`，pt/sft/rl/infer/deploy/export 默认为 `ray`（eval/merge 无此参数）：本进程只做驱动，模型 / sampler / GPU 常驻的奖励模型是各自 DeviceGroup 里的 Ray actor，宽度缺省取 `NPROC_PER_NODE` 或可见设备数。`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。显式写 `--mode` 时以所写值为准。
   - `remote`：训练/推理进程运行在 twinkle-server 中，本进程是单进程的 twinkle_client 驱动，`--model` 填服务端模型名，`--backend` 指定服务端引擎。
   - 注意：`swift rl` 的在线 RL 与偏好学习强制 `ray`，`remote` 模式除外。
-- nproc_per_node: [v5] 每个节点的进程数（ray 下即训练组宽度）。默认为 None：`local` 由启动器决定，`ray` 取 `NPROC_PER_NODE` 环境变量，未设置时取当前可见设备数。
 - ray_exp_name: Ray 实验名，作为 cluster 与 worker 名称的前缀。默认为 None，仅 `mode='ray'` 读取。
 - server_base_url: [v5] `mode='remote'` 时 twinkle-server 的网关根地址（必填，不带 `/api/v1`，客户端会自动拼接）。默认为 None。
 - server_api_key: [v5] `mode='remote'` 时网关的 Bearer token。默认为 None，即不鉴权。
@@ -409,7 +408,7 @@ ENV:
 - tp_comm_overlap: TP 通信与 GEMM 重叠，需要 Transformer Engine 与 userbuffer 配置。默认为 False。
 - nccl_comm_warmup: 对每个 NCCL 通信器做预热集合通信。默认为 False。
 
-训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `NPROC_PER_NODE=2` 或 `--nproc_per_node 2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`。远程部署见 [服务端与客户端](./server-client.mdx)。
+训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `--parallel_spec dp2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`。远程部署见 [服务端与客户端](./server-client.mdx)。
 
 ## Megatron 参数
 

@@ -109,7 +109,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=5, per_device_train_batch_size=1, gradient_accumulation_steps=1,
             learning_rate=2e-5, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/pt', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='full'),
@@ -251,7 +251,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -393,7 +393,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/seq_cls', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='full'),
@@ -534,7 +534,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=8, gradient_accumulation_steps=1,
             learning_rate=5e-5, lr_scheduler='cosine', warmup_ratio=0.05, loss='infonce'),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/embedding', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -673,7 +673,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05, loss='pointwise_reranker'),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/reranker', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='full'),
@@ -815,7 +815,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/generative_reranker', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='lora', target_modules=['all-linear']),
@@ -953,7 +953,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=3, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-5, lr_scheduler='cosine', warmup_ratio=0.05),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=1),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp1'),
         'checkpoint_config': CheckpointConfig(output_dir='output/decision', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         'tuner_config': TunerConfig(tuner='lora'),
@@ -1099,7 +1099,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/dpo', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1244,7 +1244,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/orpo', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1389,7 +1389,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/simpo', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1534,7 +1534,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/kto', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1679,7 +1679,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/cpo', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1823,7 +1823,7 @@ def build_configs() -> dict:
         'train_config': TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=2),
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp2'),
         'checkpoint_config': CheckpointConfig(output_dir='output/rm', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -1987,7 +1987,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=1, gradient_accumulation_steps=8,
             learning_rate=1e-5, warmup_ratio=0.05, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/ppo', save_steps=100, save_total_limit=2),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -2238,7 +2238,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/grpo', save_steps=100, save_total_limit=2),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -2459,7 +2459,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=1,
             learning_rate=1e-4, warmup_ratio=0.05, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/rft', save_steps=100, save_total_limit=2),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
@@ -2581,7 +2581,7 @@ swift rl \
     --model <model> \
     --teacher_model Qwen/Qwen3.5-9B \
     --teacher_backend model \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --dataset '<dataset>' \
     --tuner lora \
     --target_modules all-linear \
@@ -2643,7 +2643,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(
             num_train_epochs=1, per_device_train_batch_size=4, gradient_accumulation_steps=1,
             learning_rate=2e-5, warmup_ratio=0.05, max_steps=2, gradient_checkpointing=True),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/gkd', save_steps=100, save_total_limit=2, save_only_model=True),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),

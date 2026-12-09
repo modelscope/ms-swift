@@ -90,7 +90,7 @@ Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both g
 
 ## Heterogeneous placement and colocate: trainer and sampler are two kinds of actor
 
-RL builds the trainer and the sampler as two independent kinds of actor, each with its own parallel layout. The trainer is described by `--parallel_spec` (or the `dp`/`dp tp` derived from `nproc_per_node`). The sampler is described by `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size` (or `--sglang_tp_size` / `--sglang_dp_size`). The two can have different widths and different replica counts. The training backend can be Megatron or transformers, and the sampling engine can be vLLM or SGLang. The reward model channel has its own `--orm_parallel_spec`. This is what the documentation means by heterogeneous: one training loop, with no requirement that training and sampling use the same GPUs or the same sharding.
+RL builds the trainer and the sampler as two independent kinds of actor, each with its own parallel layout. The trainer is described by `--parallel_spec`. The sampler is described by `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size` (or `--sglang_tp_size` / `--sglang_dp_size`). The two can have different widths and different replica counts. The training backend can be Megatron or transformers, and the sampling engine can be vLLM or SGLang. The reward model channel has its own `--orm_parallel_spec`. This is what the documentation means by heterogeneous: one training loop, with no requirement that training and sampling use the same GPUs or the same sharding.
 
 On top of that there are two placement modes:
 
@@ -212,7 +212,7 @@ CUDA_VISIBLE_DEVICES=0,1 swift rl \
     --dataset ./swe_tasks.jsonl \
     --system 'You are a coding agent. Each command runs in a fresh process; make every snippet self-contained. Finish by passing the tests.' \
     --mode ray \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --sampler_mode colocate \
     --rollout_sampler vllm \
     --vllm_gpu_memory_utilization 0.5 \
@@ -286,7 +286,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=200, gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=50, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),

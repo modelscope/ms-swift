@@ -36,7 +36,7 @@
 # AI-MO/NuminaMath-TIR (the same one GRPO trains on); the `#2000` suffix takes a 2000-row slice.
 #
 # Placement: RFT is Ray-only with a vLLM sampler -- the SAME requirement as GRPO/PPO. The dev CLI forces
-# use_vllm=true, vllm_mode (colocate by default) and mode=ray for --rlhf_type rft; --nproc_per_node IS
+# use_vllm=true, vllm_mode (colocate by default) and mode=ray for --rlhf_type rft; --parallel_spec dp2 IS
 # required because in Ray mode the driver orchestrates and holds no GPU. vllm_mode=colocate shares the GPUs
 # between sampler and training (CUDA-IPC weight sync); use vllm_mode=disaggregated for separate device groups.
 #
@@ -64,7 +64,7 @@ swift rl \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
     --orm accuracy \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --rft_num_samples 8 \

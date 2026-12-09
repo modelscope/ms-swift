@@ -36,8 +36,7 @@ def build_configs() -> dict:
             learning_rate=1e-4, min_lr=1e-5, warmup_ratio=0.05),
         # THE PARALLEL PLAN: TP=2 + sequence parallel + full recompute, on the megatron backend.
         'distributed_config': DistributedConfig(
-            mode='ray', nproc_per_node=2, backend='megatron',
-            tensor_model_parallel_size=2, sequence_parallel=True,
+            mode='ray', parallel_spec='tp2', backend='megatron', sequence_parallel=True,
             recompute_granularity='full', recompute_method='uniform', recompute_num_layers=1),
         'megatron_config': MegatronConfig(cross_entropy_loss_fusion=True),
         # finetune=true -> resume_only_model: pretrained weights, fresh optimizer state.

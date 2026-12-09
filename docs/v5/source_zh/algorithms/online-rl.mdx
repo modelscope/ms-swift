@@ -173,7 +173,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
                           learning_rate=1e-4, warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True),
         # 在线 RL 只有 ray 与 remote 两种执行模式，没有 local
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/grpo-component', add_version=False,
                                     save_steps=100, save_total_limit=2),
         # MoE 模型改为显式列出 ['q_proj', 'k_proj', 'v_proj', 'o_proj']，不用 all-linear
@@ -189,7 +189,7 @@ def build_configs() -> RecipeConfigs:
     )
 ```
 
-配置项与前文经验的对应：`sampler_mode` 对应部署形态一节，共卡与分卡的每步耗时差异由该项切换；`vllm_gpu_memory_utilization` 与 `nproc_per_node` 对应显存预算一节，采样侧 TP 与利用率，训练侧分片方式由此决定；`target_modules` 对应 MoE 一节；`attn_impl` 对应 attention kernel 一节；`num_generations=8` 与 `max_completion_length` 对应动态采样与长度监控两节的指标定义。
+配置项与前文经验的对应：`sampler_mode` 对应部署形态一节，共卡与分卡的每步耗时差异由该项切换；`vllm_gpu_memory_utilization` 与 `parallel_spec` 对应显存预算一节，采样侧 TP 与利用率，训练侧分片方式由此决定；`target_modules` 对应 MoE 一节；`attn_impl` 对应 attention kernel 一节；`num_generations=8` 与 `max_completion_length` 对应动态采样与长度监控两节的指标定义。
 
 ### 训练循环
 

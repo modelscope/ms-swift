@@ -21,7 +21,7 @@ Notes:
 
 ### Training
 
-- **Ray by default**: when no `--mode` is given, pt / sft / rl / infer / deploy / export run in ray mode and this process only drives (eval / merge do not take `--mode`). `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). Under ray, `--nproc_per_node` defaults to `NPROC_PER_NODE` or the number of visible devices.
+- **Ray by default**: when no `--mode` is given, pt / sft / rl / infer / deploy / export run in ray mode and this process only drives (eval / merge do not take `--mode`). `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). Under ray, the training-group width comes from `--parallel_spec`, else `NPROC_PER_NODE`, else the number of visible devices.
 - **Remote training with the same command**: `--mode remote` connects to the training service (twinkle-server). Only the client driver runs locally. Model loading, data encoding, training, and saving all happen on the server. Use `--server_base_url` and `--server_api_key` to specify the service, and put the server-side model name in `--model`. See [Server and client](../interfaces/server-client.mdx).
 - **Unified backend selection**: `--backend hf|megatron|unsloth`. Megatron is no longer a separate command, unsloth is no longer a backend switch of the tuner, and all arguments are shared with the transformers backend.
 - **Unified parallel layout**: `--parallel_spec` (for example `dp4tp2pp2`) is one DeviceMesh description covering dp/fsdp/tp/pp/cp/ep/etp/vpp/sp, shared by transformers and Megatron. Auxiliary models (`--ref_parallel_spec`, `--reference_parallel_spec`, `--teacher_model_parallel_spec`, `--teacher_sampler_parallel_spec`, `--orm_parallel_spec`, `--prm_parallel_spec`) each declare their own placement. The transformers backend adds FSDP2 (`--fsdp`, `--fsdp_config`) and Ulysses sequence parallelism (`--sequence_parallel_size`).
@@ -241,7 +241,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 The minimal change for online RL: `--rlhf_type grpo` becomes `--rl_type grpo`, `--use_vllm true` becomes `--rollout_sampler vllm`, `--vllm_mode colocate` becomes `--sampler_mode colocate`, and `--reward_funcs`/`--reward_weights` become `--orm`/`--orm_weights`. `--beta`, `--num_generations`, and `--max_completion_length` stay the same. See the example in [Quick start](./quick-start.mdx).
 
-The effective batch of data-parallel training is the product of the per-GPU batch, the number of data-parallel replicas, and the number of gradient accumulation steps. When switching to the remote client, the server may also shard the submitted batch. Align with the actual interface in [Server and client](../interfaces/server-client.mdx) instead of copying `nproc_per_node` mechanically.
+The effective batch of data-parallel training is the product of the per-GPU batch, the number of data-parallel replicas, and the number of gradient accumulation steps. When switching to the remote client, the server may also shard the submitted batch. Align with the actual interface in [Server and client](../interfaces/server-client.mdx) instead of copying `parallel_spec` mechanically.
 
 ## From the command line to Python
 
@@ -269,7 +269,7 @@ template_config = TemplateConfig(max_length=2048)
 dataset_config = DatasetConfig(dataset=['swift/self-cognition#600'])
 train_config = TrainConfig(num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
                            learning_rate=1e-4)
-distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
+distributed_config = DistributedConfig(mode='ray', parallel_spec='dp1')
 tuner_config = TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32)
 checkpoint_config = CheckpointConfig(output_dir='output/migrated-python')
 logging_config = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
@@ -322,6 +322,6 @@ For the distributed and plugin-based design see [Components and MP separation](.
 ## torchrun / Ray and remote
 
 - v5 still supports torchrun mode. For code readability, we recommend the default ray mode for training except for single-GPU training.
-- The trainer, sampler, and auxiliary models of local online RL are managed by Ray. `--nproc_per_node` is the number of processes in the training group, not the sum of the GPU counts of the training group and the sampling group.
+- The trainer, sampler, and auxiliary models of local online RL are managed by Ray. `--parallel_spec` sizes the training group, not the sum of the GPU counts of the training group and the sampling group.
 - `--sampler_mode disaggregated` assigns separate GPUs to the sampler. `colocate` uses stage scheduling on shared GPUs.
 - `--mode remote` switches local training directly to the training service (twinkle-server), with the model and computation staying on the server.

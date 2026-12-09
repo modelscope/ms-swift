@@ -173,7 +173,7 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4,
                           learning_rate=1e-4, warmup_ratio=0.05, max_steps=20, gradient_checkpointing=True),
         # Online RL has only two execution modes, ray and remote; there is no local
-        distributed=DistributedConfig(mode='ray', backend='hf', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir='output/grpo-component', add_version=False,
                                     save_steps=100, save_total_limit=2),
         # For MoE models, list ['q_proj', 'k_proj', 'v_proj', 'o_proj'] explicitly instead of all-linear
@@ -189,7 +189,7 @@ def build_configs() -> RecipeConfigs:
     )
 ```
 
-How the configuration items map to the experience above: `sampler_mode` corresponds to the deployment layout section. The per-step time difference between shared and separate GPUs is switched by this item. `vllm_gpu_memory_utilization` and `nproc_per_node` correspond to the GPU memory budget section. Sampling-side TP and utilization and the training-side sharding follow from them. `target_modules` corresponds to the MoE section, `attn_impl` to the attention kernel section, and `num_generations=8` with `max_completion_length` to the metric definitions of the dynamic sampling and length monitoring sections.
+How the configuration items map to the experience above: `sampler_mode` corresponds to the deployment layout section. The per-step time difference between shared and separate GPUs is switched by this item. `vllm_gpu_memory_utilization` and `parallel_spec` correspond to the GPU memory budget section. Sampling-side TP and utilization and the training-side sharding follow from them. `target_modules` corresponds to the MoE section, `attn_impl` to the attention kernel section, and `num_generations=8` with `max_completion_length` to the metric definitions of the dynamic sampling and length monitoring sections.
 
 ### Training loop
 

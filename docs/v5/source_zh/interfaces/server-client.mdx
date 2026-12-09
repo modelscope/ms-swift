@@ -118,7 +118,7 @@ applications:
       max_length: 2048
       mixed_precision: bf16
       gradient_checkpointing: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: model, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -141,7 +141,7 @@ applications:
         max_model_len: 4096
         gpu_memory_utilization: 0.5
         enable_lora: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: sampler, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -222,7 +222,7 @@ model application 默认是 `causal_lm` 的基座宿主。训练序列分类、r
       num_labels: 3               # seq_cls 必填
       train_mode: lora
       max_loras: 2
-      nproc_per_node: 1
+      parallel_spec: dp1
 ```
 
 | 任务 | 读出方式 | 配置方式 | 用途 |
