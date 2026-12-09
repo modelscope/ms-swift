@@ -153,3 +153,11 @@ class RolloutConfig(Config):
     # Name of a 'harness' plugin that runs an external agent program per episode (codex,
     # ms_agent, or your own via --external_plugins); None rolls out with the built-in tool loop.
     harness: Optional[str] = None
+    # Reward models in --orm are served to the sandbox over the rollout's endpoint (a script run in
+    # the sandbox POSTs {TWINKLE_BASE_URL}/rewards/<name> and the score joins the episode's env reward,
+    # which --env_reward_weight weights) instead of scoring each finished trajectory on the driver.
+    # Rule rewards always stay on the driver. Needs --tools sandbox.
+    sandbox_rewards: bool = False
+    # Name of an 'episode_end' plugin that runs when an episode ends, before its sandbox session closes
+    # (your own via --external_plugins); None runs nothing there.
+    episode_end: Optional[str] = None

@@ -79,6 +79,7 @@ def validate_configs(
         checkpoint_config=checkpoint_config,
     )
     _check_group_by_length(dataset_config, template_config)
+    _check_sandbox_rewards(reward_config, rollout_config, rl_config)
     _check_lazy_tokenize(dataset_config)
     _check_data_sharding(dataset_config)
     _check_streaming(dataset_config)
@@ -719,6 +720,42 @@ def _check_preference_reference(cfg: "RLConfig") -> None:
             "under LoRA the adapter-disabled base serves as the reference automatically, and "
             "full fine-tuning derives one from the policy init."
         )
+
+
+def _check_sandbox_rewards(reward_config: Optional["RewardConfig"], rollout_config: Optional["RolloutConfig"],
+                           rl_config: Optional["RLConfig"]) -> None:
+    """Gate ``sandbox_rewards``, then narrow ``orm_weights`` to the entries the driver still scores."""
+    if rollout_config is None or not rollout_config.sandbox_rewards:
+        return
+    if rl_config is None or rl_config.rl_type not in POLICY_RL_TYPES:
+        raise ValueError(
+            f"sandbox_rewards serves the reward models of --orm to a multi-turn sandbox rollout, which only the "
+            f"policy recipes {sorted(POLICY_RL_TYPES)} build, but rl_type="
+            f"{getattr(rl_config, 'rl_type', None)!r}.")
+    if not _env_channel(rollout_config):
+        raise ValueError(
+            "sandbox_rewards serves the reward models of --orm to scripts running in the sandbox, so it needs "
+            "the sandbox env: pass --tools sandbox, or leave sandbox_rewards off.")
+    from swift.dev.reward.scorer import split_channel
+
+    rules, model_ids = split_channel(list(reward_config.orm if reward_config is not None else []))
+    if not model_ids:
+        raise ValueError(
+            "sandbox_rewards serves the reward models of --orm to the sandbox, but --orm names none: "
+            "add a reward model id (with --orm_adapters for its adapter), or leave sandbox_rewards off.")
+    weights = reward_config.orm_weights
+    if weights is None or len(weights) != len(reward_config.orm):
+        # None weighs nothing; a wrong length is the driver's channel's error to raise when it folds.
+        return
+    # A served model's score is an env reward, which --env_reward_weight weights: its own entry
+    # leaves the channel with it, and may not have asked for another weight on the way out.
+    served = [(item, weight) for item, weight in zip(reward_config.orm, weights) if item not in rules]
+    if any(weight != 1.0 for _, weight in served):
+        raise ValueError(
+            f"--orm_weights gives a weight other than 1.0 to {[item for item, _ in served]}, which sandbox_rewards "
+            "serves to the sandbox: its scores are env rewards, weighted by --env_reward_weight. Give the "
+            "served model 1.0 in --orm_weights.")
+    reward_config.orm_weights = [weight for item, weight in zip(reward_config.orm, weights) if item in rules] or None
 
 
 def validate_multi_turn_config(rollout_config: Optional["RolloutConfig"]) -> None:

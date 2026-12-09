@@ -104,6 +104,11 @@ def build_rollout(sampler: Any,
         placement['remote_group'] = ROLLOUT_GROUP
         if inflight is not None:
             placement['max_concurrency'] = inflight
+    episode_end = getattr(rollout_config, 'episode_end', None)
+    if episode_end:
+        from swift.dev.utils.plugin import PluginRegistry
+
+        kwargs['on_episode_end'] = PluginRegistry.resolve('episode_end', episode_end, config=rollout_config)
     return MultiTurnRollout(
         sampler,
         template,

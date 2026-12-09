@@ -301,6 +301,28 @@ def build_policy_objects(
     params = rollout_sampling_params(rl.max_completion_length, configs.generation)
     if rl.score_centering:
         params["logprobs"] = rl.score_centering_top_k
+    worker_group = None if remote else CONTROL_GROUP
+    scorer_kwargs = dict(
+        reward_config=reward,
+        model_config=configs.model,
+        template_config=configs.template,
+        distributed_config=configs.distributed,
+        rollout_config=rollout_config,
+        backend=rollout_config.rollout_sampler,
+        sampler=sampler,
+        worker_group=worker_group,
+        quantize_config=configs.quantize,
+    )
+    orm_scorers, orm_names = resolve_reward_scorers("orm", **scorer_kwargs)
+    scorers = {}
+    if rollout_config.sandbox_rewards:
+        # The reward models answer the sandbox over the rollout's endpoint; rules stay with the driver.
+        from swift.dev.reward.scorer import split_channel
+
+        _, model_ids = split_channel(list(reward.orm))
+        scorers = {name: scorer for name, scorer in zip(orm_names, orm_scorers) if name in model_ids}
+        orm_scorers = [scorer for name, scorer in zip(orm_names, orm_scorers) if name not in scorers]
+        orm_names = [name for name in orm_names if name not in scorers]
     rollout = build_rollout(
         sampler,
         template,
@@ -309,6 +331,7 @@ def build_policy_objects(
         remote=not remote,
         inflight=inflight_rows(rollout_config, batch_size, max(1, rl.num_generations)),
         seed=configs.train.seed,
+        **({'scorers': scorers} if scorers else {}),
     )
     ref_spec = (
         (rl.reference_parallel_spec or configs.distributed.parallel_spec) if rl.sync_ref_model else rl.ref_parallel_spec
@@ -333,7 +356,6 @@ def build_policy_objects(
             moe_config=configs.moe,
             train_config=configs.train,
         )
-    worker_group = None if remote else CONTROL_GROUP
     privileged = PrivilegedView(template=template, remote_group=worker_group) if teacher_prompt else None
     teacher = build_teacher_cluster(
         configs,
@@ -344,18 +366,6 @@ def build_policy_objects(
         privileged=privileged,
         colocate=colocate,
     )
-    scorer_kwargs = dict(
-        reward_config=reward,
-        model_config=configs.model,
-        template_config=configs.template,
-        distributed_config=configs.distributed,
-        rollout_config=rollout_config,
-        backend=rollout_config.rollout_sampler,
-        sampler=sampler,
-        worker_group=worker_group,
-        quantize_config=configs.quantize,
-    )
-    orm_scorers, orm_names = resolve_reward_scorers("orm", **scorer_kwargs)
     prm_scorers, prm_names = resolve_reward_scorers("prm", **scorer_kwargs)
     return PolicyResources(
         model=model,
