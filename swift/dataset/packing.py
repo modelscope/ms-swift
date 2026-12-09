@@ -145,6 +145,11 @@ class PackingDataset(Dataset):
                     self.packed_length[rank] += [sum(x[1] for x in seq) for seq in sequences]
             self.packed_idx = list(chain.from_iterable(self.packed_idx))
             self.packed_length = list(chain.from_iterable(self.packed_length))
+            oversized = sum(length > self.packing_length for length in self.packed_length)
+            if oversized:
+                logger.warning(f'{oversized}/{len(self.packed_length)} packed samples exceed packing_length '
+                               f'({self.packing_length}); maximum packed length: {max(self.packed_length)}. '
+                               'Complete sequences are preserved. Check max_length and packing_length if needed.')
         else:
             self.packed_idx, self.packed_length = None, None
         if dist.is_initialized() and is_dist():
