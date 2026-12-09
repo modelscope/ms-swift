@@ -1,12 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 
 from swift.loss_scale import get_loss_scale
 from swift.template import ContextType, get_template
 
 
 class _FakeQwen4Tokenizer:
+
     def __init__(self):
         self.special = {
             '<|im_start|>': 248045,
@@ -72,6 +73,7 @@ class _FakeQwen4Tokenizer:
 
 
 class _FakeProcessor:
+
     def __init__(self):
         self.tokenizer = _FakeQwen4Tokenizer()
         self.model_info = SimpleNamespace(
@@ -154,15 +156,23 @@ class TestIgnoreEmptyThinkMultiSegment(unittest.TestCase):
         loss_scale = get_loss_scale('ignore_think_prefix')
 
         body_later = [[101], '<think>\n', [102]]
-        out_ctx, out_scale = loss_scale(
-            [body_later], [ContextType.RESPONSE],
-            [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': body_later}])
+        out_ctx, out_scale = loss_scale([body_later], [ContextType.RESPONSE], [{
+            'role': 'user',
+            'content': 'hi'
+        }, {
+            'role': 'assistant',
+            'content': body_later
+        }])
         self.assertEqual(out_scale[out_ctx.index('<think>\n')], 1.0)
 
         body_start = ['<think>\n', [102]]
-        out_ctx, out_scale = loss_scale(
-            [body_start], [ContextType.RESPONSE],
-            [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': body_start}])
+        out_ctx, out_scale = loss_scale([body_start], [ContextType.RESPONSE], [{
+            'role': 'user',
+            'content': 'hi'
+        }, {
+            'role': 'assistant',
+            'content': body_start
+        }])
         self.assertEqual(out_scale[out_ctx.index('<think>\n')], 0.0)
 
     def test_qwen4_moe_template_non_empty_and_empty_think(self):
@@ -177,22 +187,36 @@ class TestIgnoreEmptyThinkMultiSegment(unittest.TestCase):
 
         inputs = {
             'messages': [
-                {'role': 'user', 'content': 'q1'},
+                {
+                    'role': 'user',
+                    'content': 'q1'
+                },
                 {
                     'role': 'assistant',
                     'content': '<think>step one reasoning</think>calling tool',
                 },
                 {
                     'role': 'tool_call',
-                    'content': {'name': 'ls', 'arguments': {'path': '.'}},
+                    'content': {
+                        'name': 'ls',
+                        'arguments': {
+                            'path': '.'
+                        }
+                    },
                 },
-                {'role': 'tool', 'content': 'ok'},
+                {
+                    'role': 'tool',
+                    'content': 'ok'
+                },
                 {
                     'role': 'assistant',
                     'reasoning_content': '',
                     'content': 'empty think answer',
                 },
-                {'role': 'user', 'content': 'q2'},
+                {
+                    'role': 'user',
+                    'content': 'q2'
+                },
                 {
                     'role': 'assistant',
                     'reasoning_content': 'final reasoning',
@@ -221,8 +245,15 @@ class TestIgnoreEmptyThinkMultiSegment(unittest.TestCase):
 
         inputs = {
             'messages': [
-                {'role': 'user', 'content': 'q1'},
-                {'role': 'assistant', 'reasoning_content': '', 'content': 'direct answer'},
+                {
+                    'role': 'user',
+                    'content': 'q1'
+                },
+                {
+                    'role': 'assistant',
+                    'reasoning_content': '',
+                    'content': 'direct answer'
+                },
             ],
         }
         encoded = template.encode(inputs)
