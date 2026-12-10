@@ -33,7 +33,7 @@ def _write_toy_dataset(path):
 @pytest.mark.slow
 @pytest.mark.accel(2)
 def test_run_sft_hf_ray_launch_end_to_end(tmp_path):
-    """transformers-backend SFT launched through Ray (mode='ray', nproc_per_node=2) must train.
+    """transformers-backend SFT launched through Ray (mode='ray', parallel_spec='dp2') must train.
 
     The driver scatters each batch across the DP workers via ``forward_backward(dispatch='slice_dp')``.
     per_device_train_batch_size must be >= the DP size (2): slice_dp splits each driver batch across
@@ -66,9 +66,9 @@ def test_run_sft_hf_ray_launch_end_to_end(tmp_path):
             gradient_accumulation_steps=1,
             max_steps=2,
             max_grad_norm=1.0),
-        # mode='ray' + nproc_per_node: initialize_twinkle builds the 'model' DeviceGroup the two
+        # mode='ray' + parallel_spec: initialize_twinkle builds the 'model' DeviceGroup the two
         # workers join; there is no torchrun, the driver orchestrates in-process.
-        DistributedConfig(mode='ray', nproc_per_node=2),
+        DistributedConfig(mode='ray', parallel_spec='dp2'),
         CheckpointConfig(),
         tuner_config=TunerConfig(tuner='lora'),
         output_dir=out_dir,

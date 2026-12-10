@@ -399,7 +399,7 @@ def test_streaming_megatron_keeps_the_exact_batch_invariant():
     from swift.dev.builder.dataset import _drop_last, _twinkle_loader_layout
     from swift.dev.config import DistributedConfig
 
-    megatron = DistributedConfig(backend='megatron', mode='local', nproc_per_node=2)
+    megatron = DistributedConfig(backend='megatron', mode='local', parallel_spec='dp2')
     assert _drop_last(megatron) is True, 'a streaming megatron run must drop the partial tail batch'
     global_batch, _ = _twinkle_loader_layout(megatron, 4)
     assert global_batch == 8, 'the loader batch is the per-device size scaled by the DP width'

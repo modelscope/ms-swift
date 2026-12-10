@@ -293,13 +293,13 @@ class CheckpointConverter(BaseWeightTransform):
     def _conversion_mesh(self):
         """DistributedConfig -> DeviceMesh; the launcher's WORLD_SIZE unless a layout was requested.
 
-        Whether nproc_per_node / parallel_spec was explicitly NAMED decides intent; the values
-        alone say nothing (process_configs derives nproc_per_node for every ray run).
+        Whether ``parallel_spec`` was explicitly NAMED decides intent; the derived value alone says
+        nothing (every ray run resolves a card count when no layout is given).
         """
         from swift.dev.builder.model import build_parallel_mesh
 
         config = self.distributed_config
-        if config is not None and {'parallel_spec', 'nproc_per_node'} & set(getattr(config, '_explicit_fields', ())):
+        if config is not None and 'parallel_spec' in getattr(config, '_explicit_fields', ()):
             return build_parallel_mesh(config)
         from twinkle import DeviceMesh
 

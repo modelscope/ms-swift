@@ -72,8 +72,8 @@ def _train(recipe,
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         TrainConfig(**train_kwargs),
-        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
-        # nproc_per_node to size the Ray 'model' DeviceGroup.
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default sizes the Ray
+        # 'model' DeviceGroup by every visible device.
         distributed or DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
@@ -217,7 +217,7 @@ def test_run_seq_cls_lora_saves_classification_head(tmp_path, text_model_path, t
 
 def _megatron_distributed():
     from swift.dev.config import DistributedConfig
-    return DistributedConfig(backend='megatron', bridge_backend='mcore-bridge', nproc_per_node=2, mode='ray')
+    return DistributedConfig(backend='megatron', bridge_backend='mcore-bridge', parallel_spec='dp2', mode='ray')
 
 
 @pytest.mark.slow

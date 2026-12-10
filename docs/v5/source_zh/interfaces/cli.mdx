@@ -68,6 +68,45 @@ ENV:
 
 保存为 `sft.yaml` 后运行 `swift sft sft.yaml`。`ENV` 段写入环境变量（已存在的环境变量优先）。yaml/json 与命令行可以混用：yaml 放不常改的参数，命令行放常改的参数。
 
+## 并行布局
+
+训练器、sampler、critic、参考模型、奖励模型、teacher 等每个占用 GPU 的组件，都用自己的并行布局参数（`parallel_spec`、`sampler_parallel_spec`、`critic_parallel_spec` 等）声明用几张卡、怎么切。卡数由布局推导，不需要另外指定。
+
+布局有两种写法：
+
+- **轴加数字**：一个轴后面跟一个数字，多个轴可以直接连写，例如 `dp4tp2pp2`、`dp2_tp2`。
+- **一个正整数**：表示用这么多张卡，并且只做数据并行。例如 `--parallel_spec 4` 等价于 `dp4`。
+
+共 11 个轴，其中 `sp` 是不带数字的标志：
+
+| 轴 | 含义 |
+|---|---|
+| `dp` | 数据并行：每组各持一份完整模型 |
+| `fsdp` | 全分片数据并行：模型参数、梯度、优化器状态切分到组内各卡 |
+| `tp` | 张量并行：把每层的权重矩阵切到多张卡 |
+| `pp` | 流水线并行：把模型的不同层放到不同卡上 |
+| `cp` | 上下文并行：把一条序列切到多张卡上计算注意力 |
+| `ul` | Ulysses 序列并行：按序列切分输入，在计算注意力时交换数据 |
+| `ep` | 专家并行：把不同专家放到不同卡上 |
+| `etp` | 专家层的张量并行：只切分专家层的权重 |
+| `epfsdp` | 专家参数的全分片数据并行 |
+| `vpp` | 虚拟流水线并行：每张卡承载多个不连续的层段，以减小流水线空泡 |
+| `sp` | Megatron 序列并行标志：在张量并行组内把激活按序列切分，仅在 `tp` 大于 1 时生效 |
+
+其他组件的布局按 sampler 的放置方式填写：
+
+- **sampler 与训练器共用 GPU**（`--sampler_mode colocate`）：没有写布局的组件继承训练器的布局，sampler 默认每张卡一个副本。
+- **各自使用不同的 GPU**（`--sampler_mode disaggregated`，不写 `--sampler_mode` 时也是这种）：每个占用 GPU 的组件都必须写明自己的布局，缺少时会报错并列出缺的是哪些。
+
+训练器不写 `--parallel_spec` 时，使用全部可见设备并只做数据并行。
+
+```bash
+# 共用 GPU：训练器用 4 张卡，sampler 与其他组件也使用这 4 张卡
+USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl --rlhf_type grpo --sampler_mode colocate --parallel_spec 4
+# 各自使用不同的 GPU：训练器 2 张卡，sampler 1 张卡
+USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2 swift rl --rlhf_type grpo --parallel_spec dp2 --sampler_parallel_spec dp1
+```
+
 ## 模型参数
 
 - 🔥model: 模型 id 或模型本地路径。默认为 None。`--mode remote` 时填服务端提供的模型名。
@@ -365,7 +404,7 @@ ENV:
 - server_api_key: [v5] `mode='remote'` 时网关的 Bearer token。默认为 None，即不鉴权。
 - 🔥backend: [v5] 训练与推理后端，可选为 `hf`（transformers），`megatron`，`unsloth`。默认为 None，即 transformers。
 - bridge_backend: Megatron checkpoint 的转换桥，可选为 `mcore-bridge`，`megatron-bridge`。默认为 `mcore-bridge`。
-- 🔥parallel_spec: [v5] DeviceMesh 并行布局，例如 `dp4tp2pp2`，支持 dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp/sp，transformers 与 Megatron 共用。默认为 None。
+- 🔥parallel_spec: [v5] 训练器的并行布局，例如 `dp4tp2pp2`，支持 dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp/sp，也可以只写卡数（`4` 等价于 `dp4`），写法见[并行布局](#并行布局)，transformers 与 Megatron 共用。默认为 None，即使用全部可见设备并只做数据并行。
 - 🔥deepspeed: DeepSpeed 配置，可设为 `zero0`，`zero1`，`zero2`，`zero3`，`zero2_offload`，`zero3_offload` 使用内置配置，或传入自定义配置文件路径。默认为 None。
 - zero_hpz_partition_size: ZeRO++ 的节点内模型分片大小。默认为 None；出现 grad_norm NaN 时可尝试 `--torch_dtype float16`。
 - deepspeed_autotp_size: DeepSpeed AutoTP 的张量并行大小，需 `--deepspeed` 为 zero0/1/2，仅全参数训练。默认为 None。
@@ -408,7 +447,7 @@ ENV:
 - tp_comm_overlap: TP 通信与 GEMM 重叠，需要 Transformer Engine 与 userbuffer 配置。默认为 False。
 - nccl_comm_warmup: 对每个 NCCL 通信器做预热集合通信。默认为 False。
 
-训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `--parallel_spec dp2` 显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`。远程部署见 [服务端与客户端](./server-client.mdx)。
+训练默认以 Ray 运行：`CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml` 即在两张可见卡上起训练组，也可用 `--parallel_spec dp2`（或直接写卡数 `--parallel_spec 2`）显式指定宽度。需要 torchrun 本地多进程时写 `--mode local`，例如 `NPROC_PER_NODE=2 CUDA_VISIBLE_DEVICES=0,1 swift sft sft.yaml --mode local`。远程部署见 [服务端与客户端](./server-client.mdx)。
 
 ## Megatron 参数
 
@@ -499,7 +538,8 @@ ENV:
 - ref_adapters: 参考模型的 adapter 路径列表。使用 SFT 产生的 LoRA 权重进行 DPO/KTO/GRPO 时，设置 `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`；该场景断点续训时设置 `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`。默认为 `[]`。
 - ref_model_type: 同 model_type，作用于参考模型。默认为 None。
 - ref_model_revision: 同 model_revision，作用于参考模型。默认为 None。
-- ref_parallel_spec: [v5] 参考模型的并行规格（同 parallel_spec）。默认为 None。
+- ref_parallel_spec: [v5] 参考模型的并行规格（同 parallel_spec）。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
+- critic_parallel_spec: [v5] critic 的并行规格（同 parallel_spec）。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - 🔥beta: 控制与参考模型偏差程度的参数，值越高表示与参考模型的偏差越小。默认为 None，按算法取默认值：simpo 为 2.0，grpo 为 0.04，gkd 为 0.5，rft 为 0.0，其他算法为 0.1。grpo 下设置为 0 时不加载参考模型。
 - max_completion_length: 生成的最大 token 数，默认为 512。命令行的 `--response_length` 是它的别名。多轮训练时每轮的生成长度由 `max_new_tokens` 控制，二者独立。
 - label_smoothing: DPO 的标签平滑系数，默认为 0。
@@ -646,7 +686,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - orm_task_type: [v5] 各 orm 的 task_type 列表，可选为'seq_cls'，'reward_model'等，默认为 None。
 - orm_model_revision: [v5] 各 orm 的模型版本列表。默认为 None。
 - orm_template: [v5] 各 orm 使用的 template 列表。默认为 None。
-- orm_parallel_spec: [v5] 奖励模型的并行规格。默认为 None。
+- orm_parallel_spec: [v5] 奖励模型的并行规格。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - prm: 过程奖励来源列表，格式同 orm。默认为 `[]`。
 - prm_weights: [v5] 各 prm 的权重。默认为 None。
 - prm_adapters: [v5] 各 prm 加载的 adapter 路径列表。默认为 None。
@@ -654,7 +694,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - prm_task_type: [v5] 各 prm 的 task_type 列表。默认为 None。
 - prm_model_revision: [v5] 各 prm 的模型版本列表。默认为 None。
 - prm_template: [v5] 各 prm 使用的 template 列表。默认为 None。
-- prm_parallel_spec: [v5] 过程奖励模型的并行规格。默认为 None。
+- prm_parallel_spec: [v5] 过程奖励模型的并行规格。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - prm_scorer: [v5] 过程奖励的打分方式：'turn'按对话轮次打分，'delimiter'按分隔符切分步骤打分。默认为 None。
 - prm_step_delimiter: [v5] prm_scorer 为 delimiter 时切分步骤的分隔符。默认为 None。
 - prm_orm_mix: [v5] 过程奖励与结果奖励的混合比例，最终奖励为 `prm_orm_mix * prm + (1 - prm_orm_mix) * orm`。默认为 0.5。
@@ -734,7 +774,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 
 - sampler_mode: 训练进程与采样进程的 GPU 放置方式：'colocate'共用同一组 GPU，'disaggregated'使用不相交的 GPU。默认为 None，即 disaggregated。
 - rollout_sampler: [v5] 独立采样进程使用的推理引擎，可选为'vllm'，'sglang'。默认为'vllm'。
-- sampler_parallel_spec: [v5] 采样器的并行布局，语法与 parallel_spec 相同，例如 `tp2pp1dp2`，仅支持 tp/pp/dp（采样引擎没有 cp/ep 轴）。设置后会按 rollout_sampler 选择的引擎拆解为对应参数（vllm 为 `vllm_tensor_parallel_size`/`vllm_pipeline_parallel_size`/`vllm_data_parallel_size`，sglang 为 `sglang_tp_size`/`sglang_pp_size`/`sglang_dp_size`），使所有 GPU 角色都可以用同一套语法声明布局。若同时显式设置了取值不同的引擎参数则会报错。默认为 None，即不改动引擎参数。
+- sampler_parallel_spec: [v5] 采样器的并行布局，语法与 parallel_spec 相同，例如 `tp2pp1dp2`，仅支持 tp/pp/dp（采样引擎没有 cp/ep 轴）。设置后会按 rollout_sampler 选择的引擎拆解为对应参数（vllm 为 `vllm_tensor_parallel_size`/`vllm_pipeline_parallel_size`/`vllm_data_parallel_size`，sglang 为 `sglang_tp_size`/`sglang_pp_size`/`sglang_dp_size`），使所有 GPU 角色都可以用同一套语法声明布局。若同时显式设置了取值不同的引擎参数则会报错。默认为 None：与训练器共用 GPU 时每张卡一个副本，不共用时必须写明（或显式写引擎的并行参数）。
 - async_mode: [v5] rollout 相对训练的异步程度：'none'同步采样；'one_step_off'采样使用上一轮更新后的模型，提升训练速度，不支持多轮场景；'fully_async'采样与训练完全异步，由 max_staleness 限制落后的策略版本数。默认为'none'。
 - async_generate: 等价于 `--async_mode one_step_off`，与 async_mode 同时设置时二者需一致。默认为 False。
 - max_staleness: [v5] fully_async 模式下，进行中的轨迹最多落后训练策略多少个版本；one_step_off 固定为 1。默认为 1。

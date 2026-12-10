@@ -405,7 +405,9 @@ def test_megatron_rlhf_parser_applies_megatron_surface(monkeypatch):
         'megatron',
     ])
     assert configs['distributed_config'].backend == 'megatron'
-    assert configs['distributed_config'].nproc_per_node == 4
+    # The trainer is sized by the launcher: 4 torchrun ranks, no layout of its own.
+    assert configs['distributed_config'].parallel_spec is None
+    assert configs['distributed_config'].world_size == 4
     assert configs['train_config'].gradient_accumulation_steps == 1
     assert configs['model_config'].torch_dtype == 'bfloat16'
     assert configs['model_config'].attn_impl == 'fused'

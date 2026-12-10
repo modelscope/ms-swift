@@ -101,7 +101,11 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     is_megatron = is_megatron_backend(distributed_config)
-    _derive_ray_world_size(distributed_config)
+    _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config,
+                              reward_config)
+    # Resolve the trainer's card count here, on the driver: without a parallel_spec it falls back
+    # to the visible devices, and a worker actor only ever sees its own card(s).
+    distributed_config.world_size
 
     normalize_rl_type(rl_config)
     _derive_gradient_accumulation_steps(train_config, distributed_config, is_megatron)
@@ -131,6 +135,7 @@ def process_configs(
         # only in the CLI path would be a no-op for recipes built in Python.
         _derive_async_mode(rollout_config)
         _derive_colocate_sleep_level(rollout_config)
+        _derive_colocate_sampler_spec(distributed_config, rollout_config)
         _derive_sampler_parallel_spec(rollout_config)
 
 
@@ -362,26 +367,46 @@ def _login_hub(dataset_config: Optional['DatasetConfig']) -> None:
     get_hub(dataset_config.use_hf).try_login(dataset_config.hub_token)
 
 
-def _derive_ray_world_size(distributed_config: 'DistributedConfig') -> None:
-    """Fill ``nproc_per_node`` for ray from ``parallel_spec``, else from the visible devices.
+_CARD_COUNT_RULE = 'a bare card count must be a positive integer (4 means dp4: 4 cards, data parallel only).'
 
-    The ray 'model' DeviceGroup needs a width. ``parallel_spec`` already names it -- its axes
-    multiply to the rank count -- so deriving from it keeps the group width and the mesh the spec
-    builds in agreement, and a disaggregated run no longer has to spell the width a second time as
-    --nproc_per_node. Without a spec, fall back to NPROC_PER_NODE, else every device this driver
-    sees (CUDA_VISIBLE_DEVICES / ASCEND_RT_VISIBLE_DEVICES already filter it). An explicit
-    nproc_per_node always wins; build_dp_mesh still checks it against the spec. Idempotent.
+
+def _bare_card_count(value) -> Optional[int]:
+    """The card count a bare layout value names; ``None`` for a named layout, left to the DeviceMesh
+    parser (its keys start with a letter)."""
+    if value is None:
+        return None
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+        # A leading digit or minus is meant as a count: never a layout the parser should spell out.
+        if not text or not (text[0].isdigit() or text[0] == '-'):
+            return None
+    raise ValueError(f'{value!r}: {_CARD_COUNT_RULE}')
+
+
+def _normalize_parallel_specs(*configs) -> None:
+    """Spell every ``*parallel_spec`` in the DeviceMesh grammar: a bare card count becomes ``'dpN'``.
+
+    ``4`` and ``'4'`` both name the pure data-parallel layout on 4 cards. A bool, a non-positive or a
+    fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
+    parser. Idempotent.
     """
-    if distributed_config.mode != 'ray' or distributed_config.nproc_per_node is not None:
-        return
-    if distributed_config.parallel_spec:
-        from twinkle import DeviceMesh
-
-        distributed_config.nproc_per_node = DeviceMesh.from_spec(distributed_config.parallel_spec).mesh.size
-        return
-    from swift.dev.builder.model import _visible_device_count
-
-    distributed_config.nproc_per_node = max(int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count(), 1)
+    for config in configs:
+        if config is None:
+            continue
+        for config_field in dataclasses.fields(config):
+            if not config_field.name.endswith('parallel_spec'):
+                continue
+            value = getattr(config, config_field.name)
+            count = _bare_card_count(value)
+            if count is None:
+                continue
+            if count < 1:
+                raise ValueError(f'{value!r}: {_CARD_COUNT_RULE}')
+            setattr(config, config_field.name, f'dp{count}')
 
 
 def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed_config: 'DistributedConfig',
@@ -393,7 +418,7 @@ def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed
         raise ValueError('global_batch_size is a Megatron-only derived setting. Use '
                          'gradient_accumulation_steps with the transformers backend.')
 
-    world_size = int(os.environ.get('WORLD_SIZE') or distributed_config.nproc_per_node or 1)
+    world_size = int(os.environ.get('WORLD_SIZE') or distributed_config.world_size or 1)
     # The mesh prefers parallel_spec; when it is given, its axes are the layout and the bare
     # size knobs are ignored -- derive from the same source the mesh builds with.
     axes = {}
@@ -658,6 +683,24 @@ _SAMPLER_ENGINE_FIELDS = {
         'dp': 'sglang_dp_size'
     },
 }
+
+
+def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollout_config: 'RolloutConfig') -> None:
+    """Under colocate the sampler shares the trainer's cards: with no layout of its own it takes all
+    of them, one replica per card.
+
+    A layout of its own -- ``sampler_parallel_spec`` or an explicitly set engine width knob -- is
+    left alone, and so is every non-manual ``resource_mode``, whose estimator owns the layout.
+    Idempotent.
+    """
+    if (rollout_config.sampler_mode != 'colocate' or rollout_config.resource_mode != 'manual'
+            or rollout_config.sampler_parallel_spec is not None):
+        return
+    from .validate import _changed_fields
+
+    if set(_SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler].values()) & set(_changed_fields(rollout_config)):
+        return
+    rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
 
 
 def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:

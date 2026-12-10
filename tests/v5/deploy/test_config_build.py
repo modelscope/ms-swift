@@ -385,19 +385,19 @@ def test_device_spec_sizes_a_sampler_worker_by_the_engine_parallel_width():
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.infer.run_deploy import _device_spec
 
-    group, _, nproc = _device_spec(DistributedConfig(nproc_per_node=2), {'tensor_parallel_size': 2})
+    group, _, nproc = _device_spec(DistributedConfig(parallel_spec='dp2'), {'tensor_parallel_size': 2})
     assert (group['ranks'], group['gpus_per_worker'], nproc) == (2, 2, 2)
     group, _, nproc = _device_spec(
-        DistributedConfig(nproc_per_node=4), {
+        DistributedConfig(parallel_spec='dp4'), {
             'tensor_parallel_size': 2,
             'pipeline_parallel_size': 2
         })
     assert (group['gpus_per_worker'], nproc) == (4, 4)
 
-    group, _, _ = _device_spec(DistributedConfig(nproc_per_node=1), None)  # no explicit sizes
+    group, _, _ = _device_spec(DistributedConfig(parallel_spec='dp1'), None)  # no explicit sizes
     assert group['gpus_per_worker'] == 1
     # ranks must tile by the width: one worker per `width` ranks
     with pytest.raises(ValueError, match='multiple of 2'):
-        _device_spec(DistributedConfig(nproc_per_node=1), {'tensor_parallel_size': 2})
+        _device_spec(DistributedConfig(parallel_spec='dp1'), {'tensor_parallel_size': 2})
     with pytest.raises(ValueError, match='multiple of 4'):
-        _device_spec(DistributedConfig(nproc_per_node=2), {'tensor_parallel_size': 2, 'pipeline_parallel_size': 2})
+        _device_spec(DistributedConfig(parallel_spec='dp2'), {'tensor_parallel_size': 2, 'pipeline_parallel_size': 2})

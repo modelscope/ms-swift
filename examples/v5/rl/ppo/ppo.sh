@@ -52,9 +52,10 @@ export USE_SWIFT_V5=1
 #
 # Placement: PPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, like GRPO/RFT. The dev CLI
 # forces vllm_mode (colocate by default) and mode=ray; --parallel_spec dp2 sets the trainer width (the driver
-# holds no GPU). Device budget = dp2 for the policy (the sampler colocates on it) PLUS one
-# disjoint GPU for the critic (--critic_parallel_spec sizes it) PLUS one per full-parameter reward model --
-# so dp2 below needs 4 cards. PPO runs
+# holds no GPU). Under colocate every role shares the trainer's cards: a role without a layout of its own (the
+# critic, a full-parameter reward model) takes the trainer's --parallel_spec dp2, so the run below needs 2
+# cards. --critic_parallel_spec / --orm_parallel_spec give a role another layout; it still shares these cards.
+# PPO runs
 # SP=1: the per-token value head does not cover sequence-parallel/packed layouts, and --sequence_parallel_size
 # > 1 is rejected. --padding_free/--packing are likewise not used by the critic path.
 #
@@ -67,15 +68,15 @@ export USE_SWIFT_V5=1
 # -- a kernel NaN, not divergence; reproduced on torch 2.11 / cuDNN 9.19 for the offline-preference family),
 # pin `--attn_impl flash_attention_2` (needs the flash-attn package and an Ampere+ GPU).
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3,5,7
-# (2 trainer + 1 critic + 1 reward). Adjust CUDA_VISIBLE_DEVICES and --vllm_gpu_memory_utilization
-# to the cards/memory you actually have.
+# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3
+# (the sampler, critic and reward model share the trainer's 2 cards). Adjust CUDA_VISIBLE_DEVICES and
+# --vllm_gpu_memory_utilization to the cards/memory you actually have: more models per card needs more memory.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy AND reward model (Qwen/Qwen3.5-4B for both), a tiny slice (`#256`),
-# --parallel_spec dp1 (then 3 cards: 1 trainer + 1 critic + 1 reward), --num_generations 2, and cap `--max_steps 4`.
+# --parallel_spec dp1 (a single card, shared by every role), --num_generations 2, and cap `--max_steps 4`.
 # MEASURED: not run — FAIL: process exited during NCCL init (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3,5,7 \
+CUDA_VISIBLE_DEVICES=1,3 \
 swift rl \
     --rlhf_type ppo \
     --model Qwen/Qwen3.5-4B \

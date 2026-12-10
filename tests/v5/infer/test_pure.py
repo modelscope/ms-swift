@@ -103,10 +103,9 @@ def test_compute_metric_skips_rows_without_reference():
 
 def test_reward_device_groups_sizes_each_channel_from_its_own_spec(monkeypatch):
     """(name, world_size, gpus_per_worker) per GPU-resident channel: only a scalar RM or an independent
-    generative judge earns a group. Width comes from the model's own parallel_spec, defaulting to the
-    sampler's nproc_per_node with one GPU per rank."""
-    from types import SimpleNamespace
-
+    generative judge earns a group. Width comes from the model's own parallel_spec, else the trainer's
+    card count with one GPU per rank."""
+    from swift.dev.config import DistributedConfig
     from swift.dev.recipe.infer.inferencer import _reward_device_groups
     from swift.dev.reward.scorer import ChannelPlan, RewardSpec
 
@@ -118,7 +117,7 @@ def test_reward_device_groups_sizes_each_channel_from_its_own_spec(monkeypatch):
     independent = RewardSpec('generative_independent', model_id='judge')
     api = RewardSpec('api', model_id='http://x')
 
-    dist = SimpleNamespace(nproc_per_node=2)
+    dist = DistributedConfig(mode='ray', parallel_spec='dp2')
     groups = _reward_device_groups(plan(scalar), plan(independent), dist)
     assert groups == [('orm', 2, 1), ('prm', 2, 1)]  # no spec: sampler width, 1 gpu per rank
     # sampler-reusing judge / API judge keep no local weights -> no group
@@ -158,7 +157,7 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
 
     monkeypatch.setattr(twinkle, 'DeviceGroup', _DG, raising=False)
 
-    dist = DistributedConfig(mode='ray', nproc_per_node=2)
+    dist = DistributedConfig(mode='ray', parallel_spec='dp2')
     _initialize_for_sampling(dist, [('orm', 2, 1), ('prm', 2, 1)])
     assert captured['mode'] == 'ray'
     # the disjoint groups ARE the layout; initialize receives no uniform nproc_per_node
@@ -170,23 +169,25 @@ def test_initialize_for_sampling_lays_out_disjoint_rank_blocks(monkeypatch):
     ]
 
     # a channel wider than the sampler takes a wider block with its own gpus_per_worker
-    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [('prm', 4, 2)])
+    _initialize_for_sampling(DistributedConfig(mode='ray', parallel_spec='dp1'), [('prm', 4, 2)])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1), ('prm', [1, 2, 3, 4], 2)]
     assert captured['nproc_per_node'] is None
 
     # no reward groups -> just the sampler
-    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=1), [])
+    _initialize_for_sampling(DistributedConfig(mode='ray', parallel_spec='dp1'), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)] and captured['nproc_per_node'] is None
 
-    # ray without nproc_per_node sizes the sampler group by the visible devices (the rule
+    # ray without a layout sizes the sampler group by the visible devices (the rule
     # process_configs applies to a ray run), never narrower than one rank.
     import swift.dev.builder.model as builder_model
 
     monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 3)
-    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    _initialize_for_sampling(DistributedConfig(mode='ray'), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0, 1, 2], 1)] and captured['nproc_per_node'] is None
     monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 0)
-    _initialize_for_sampling(DistributedConfig(mode='ray', nproc_per_node=None), [])
+    _initialize_for_sampling(DistributedConfig(mode='ray'), [])
     assert captured['groups'] == [(SAMPLER_GROUP, [0], 1)]
 
 

@@ -15,7 +15,7 @@ from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig
 from swift.dev.config.process import (  # isort: skip
     _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
     _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
-    _derive_packing, _derive_per_token_loss, _derive_ray_world_size, _derive_rl_beta, _derive_rl_loss_scale,
+    _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale,
     _derive_rl_ref_model, _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec,
     _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
     _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
@@ -34,9 +34,9 @@ def _explicit(config, *names):
 @pytest.mark.parametrize(
     'world, tp, pp, cp, micro, gbs, expected',
     [
-        (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: nproc default 1
+        (None, 1, 1, 1, 2, 8, 4),  # no WORLD_SIZE: the card count is NPROC_PER_NODE
         (None, 1, 1, 1, 4, 8, 2),
-        ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over nproc
+        ('2', 1, 1, 1, 2, 8, 2),  # WORLD_SIZE wins over NPROC_PER_NODE
         ('4', 2, 1, 1, 2, 16, 4),  # tp=2 halves the data-parallel size
         ('4', 1, 2, 1, 2, 16, 4),  # pp=2 likewise
         ('2', 1, 1, 2, 2, 8, 4),  # cp=2 likewise (cp is model-parallel too)
@@ -44,6 +44,8 @@ def _explicit(config, *names):
 def test_ga_derivation_from_global_batch_size(monkeypatch, world, tp, pp, cp, micro, gbs, expected):
     """GA = global_batch_size / (micro_batch * data_parallel); WORLD_SIZE takes precedence."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
+    # Without a launcher the trainer is sized by NPROC_PER_NODE, else by the machine's visible devices.
+    monkeypatch.setenv('NPROC_PER_NODE', '1')
     if world is not None:
         monkeypatch.setenv('WORLD_SIZE', world)
     train = TrainConfig(global_batch_size=gbs, per_device_train_batch_size=micro)
@@ -58,6 +60,7 @@ def test_ga_derivation_refusals(monkeypatch):
     model-parallel split and a non-divisible batch both fail loudly; an explicit conflicting GA
     is an error while the matching value passes."""
     monkeypatch.delenv('WORLD_SIZE', raising=False)
+    monkeypatch.setenv('NPROC_PER_NODE', '1')
     train = TrainConfig(global_batch_size=8, per_device_train_batch_size=2)
     with pytest.raises(ValueError, match='Megatron-only'):
         _derive_gradient_accumulation_steps(train, DistributedConfig(backend='hf'), False)
@@ -408,9 +411,9 @@ def test_mode_defaults_to_ray_on_both_entries():
     # The parser keeps the argv spelling as the record: a default it filled in is NOT explicit.
     from swift.dev.cli.parser import parse_configs
 
-    (configs, _) = parse_configs([DistributedConfig], ['--nproc_per_node', '2'])
+    (configs, _) = parse_configs([DistributedConfig], ['--parallel_spec', 'dp2'])
     (parsed, ) = configs
-    assert parsed.mode == 'ray' and parsed._explicit_fields == {'nproc_per_node'}
+    assert parsed.mode == 'ray' and parsed._explicit_fields == {'parallel_spec'}
     (configs, _) = parse_configs([DistributedConfig], ['--mode', 'local'])
     (parsed, ) = configs
     assert parsed.mode == 'local' and parsed._explicit_fields == {'mode'}
@@ -741,46 +744,56 @@ def test_sampler_parallel_spec_reaches_process_configs():
     assert rollout.vllm_tensor_parallel_size == 2
 
 
-# --- ray world size --------------------------------------------------------------------
+# --- trainer world size --------------------------------------------------------------
 
 
-def test_ray_world_size_derives_from_parallel_spec():
-    """parallel_spec already names the width; --nproc_per_node need not repeat it."""
-    dc = DistributedConfig(mode='ray', parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 2
-    dc = DistributedConfig(mode='ray', parallel_spec='dp2tp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 4
+def test_world_size_comes_from_the_parallel_spec():
+    """parallel_spec names the width through its axes; nothing has to repeat the card count."""
+    assert DistributedConfig(mode='ray', parallel_spec='dp2').world_size == 2
+    assert DistributedConfig(mode='ray', parallel_spec='dp2tp2').world_size == 4
+    assert DistributedConfig(mode='local', parallel_spec='tp2').world_size == 2
 
 
-def test_ray_world_size_keeps_an_explicit_nproc():
-    """An explicit nproc_per_node stands; build_dp_mesh still checks it against the spec."""
-    dc = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 4
-
-
-def test_ray_world_size_falls_back_to_visible_devices(monkeypatch):
-    """Without a spec the width is the visible device count, unless NPROC_PER_NODE seeds it."""
+def test_world_size_falls_back_to_visible_devices(monkeypatch):
+    """Without a spec a ray driver takes every visible device, unless NPROC_PER_NODE seeds it."""
     import sys
     import types
 
     # Inject the builder module rather than importing it: its real import pulls the model stack.
     fake = types.SimpleNamespace(_visible_device_count=lambda: 3)
     monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
-    monkeypatch.delenv('NPROC_PER_NODE', raising=False)
-    dc = DistributedConfig(mode='ray')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 3
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    assert DistributedConfig(mode='ray').world_size == 3
     monkeypatch.setenv('NPROC_PER_NODE', '2')
+    assert DistributedConfig(mode='ray').world_size == 2
+
+
+def test_world_size_fallback_is_resolved_once_on_the_driver(monkeypatch):
+    """A worker actor only sees its own card(s): the count resolved on the driver is the one kept."""
+    import sys
+    import types
+
+    visible = {'count': 3}
+    fake = types.SimpleNamespace(_visible_device_count=lambda: visible['count'])
+    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
     dc = DistributedConfig(mode='ray')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node == 2
+    assert dc.world_size == 3
+    visible['count'] = 1
+    assert dc.world_size == 3
+    assert DistributedConfig(mode='ray').world_size == 1
 
 
-def test_ray_world_size_leaves_local_mode_alone():
-    """mode='local' reads torchrun's world size at build time; the field stays None."""
-    dc = DistributedConfig(mode='local', parallel_spec='dp2')
-    _derive_ray_world_size(dc)
-    assert dc.nproc_per_node is None
+def test_world_size_reads_the_torchrun_launcher_in_local_mode(monkeypatch):
+    """A torchrun-launched Megatron trainer declares its count in WORLD_SIZE; the transformers
+    backend keeps None in local mode and reads the process group when it builds."""
+    monkeypatch.delenv('NPROC_PER_NODE', raising=False)
+    monkeypatch.setenv('WORLD_SIZE', '3')
+    assert DistributedConfig(backend='megatron', mode='local').world_size == 3
+    assert DistributedConfig(mode='local').world_size is None
+    monkeypatch.delenv('WORLD_SIZE', raising=False)
+    assert DistributedConfig(backend='megatron', mode='local').world_size is None
+
+

@@ -154,7 +154,6 @@ def build_critic(configs: RecipeConfigs,
         # world-1 critic given the policy's dp=N mesh would create groups outside its process group.
         critic_world = device_mesh.world_size if device_mesh is not None else 1
         value_dist = copy.copy(configs.distributed)
-        value_dist.nproc_per_node = critic_world
         value_dist.parallel_spec = rl.critic_parallel_spec or f'dp{critic_world}'
         # The per-axis knobs still describe the policy; other readers (processor padding width,
         # DeepSpeed batch size) consult them, so spell the critic's layout there too.

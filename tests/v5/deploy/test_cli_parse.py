@@ -163,7 +163,7 @@ def test_deploy_merge_lora_and_logging(fake_model):
 
 def test_distributed_mode_and_nproc(fake_model):
     dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])['distributed_config']
-    assert dist.mode == 'ray' and dist.nproc_per_node == 4
+    assert dist.mode == 'ray' and dist.parallel_spec == '4'
 
 
 def test_rollout_vllm_engine_args(fake_model):

@@ -36,7 +36,8 @@ export USE_SWIFT_V5=1
 # ground truth and the completion's \boxed{} answer. This example uses the real hub dataset
 # AI-MO/NuminaMath-TIR (the same one examples/v4/train/grpo/internal/real.sh trains on); the `#5000` suffix takes
 # a 5000-row slice. Add more channels (e.g. `--orm accuracy format`) and weight them with `--orm_weights`; a
-# frozen reward MODEL (instead of a rule) is added with `--orm <model_id>` and lands on its own GPUs.
+# frozen reward MODEL (instead of a rule) is added with `--orm <model_id>` and, under colocate, shares the
+# trainer's cards (--orm_parallel_spec gives it another layout).
 #
 # KL reference (--beta): GRPO's default beta is 0.04, so a reference term is ON by default. Under LoRA the
 # reference is the policy's OWN base model with the adapter DISABLED -- it reuses the policy actor, so it

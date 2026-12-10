@@ -74,6 +74,7 @@ CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --parallel_spec dp1 \
     --rollout_sampler vllm \
     --sampler_mode disaggregated \
+    --sampler_parallel_spec dp1 \
     --generation_batch_size 2 \
     --num_generations 4 \
     --max_completion_length 512 \

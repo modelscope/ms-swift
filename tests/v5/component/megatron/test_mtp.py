@@ -21,7 +21,7 @@ def _configs(**model_overrides):
         'template_config': TemplateConfig(template='qwen2_5'),
         'dataset_config': DatasetConfig(dataset=['dummy']),
         'train_config': TrainConfig(),
-        'distributed_config': DistributedConfig(backend='megatron', nproc_per_node=1),
+        'distributed_config': DistributedConfig(backend='megatron', parallel_spec='dp1'),
     }
 
 

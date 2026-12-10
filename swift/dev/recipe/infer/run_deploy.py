@@ -407,23 +407,24 @@ def _sampler_engine_args(
 
 
 def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Dict[str, Any]] = None) -> tuple:
-    """``(device_group, device_mesh, nproc_per_node)`` dicts for the sampler deployment.
+    """``(device_group, device_mesh, card_count)`` dicts for the sampler deployment.
 
     ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline); twinkle refuses a
     sampler group whose width disagrees with the engine's ``tensor_parallel_size``, and
-    ``ranks`` must tile by it: one worker per ``width`` ranks.
+    ``ranks`` must tile by it: one worker per ``width`` ranks. The group's card count is the
+    trainer's: ``parallel_spec``, else every device the driver sees.
     """
     from twinkle import Platform
 
-    nproc = distributed_config.nproc_per_node or 1
+    nproc = distributed_config.world_size or 1
     engine_args = engine_args or {}
     tp = int(engine_args.get('tensor_parallel_size') or 1)
     pp = int(engine_args.get('pipeline_parallel_size') or 1)
     width = tp * pp
     if width > 1 and nproc % width:
-        raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs '
-                         f'nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans '
-                         f'{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it.')
+        raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs a '
+                         f'card count that is a multiple of {width} (got {nproc}): each engine worker spans '
+                         f'{width} GPUs. Adjust --parallel_spec, or set the parallel sizes so they divide it.')
     from swift.dev.builder import build_parallel_mesh
 
     mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)

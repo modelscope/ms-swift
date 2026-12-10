@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -25,7 +26,6 @@ class DistributedConfig(Config):
     # 'remote' drives a twinkle-server (model = served id, backend = server engine); 'ray' (default)
     # runs actors in DeviceGroups; 'local' is in-process -- a torchrun driver must not use mode='ray'.
     mode: Literal['ray', 'local', 'remote'] = 'ray'
-    nproc_per_node: Optional[int] = None
     # Run name handed to twinkle.initialize(name=...); only read in mode='ray'.
     ray_exp_name: Optional[str] = None
     # Gateway root of the twinkle-server to drive in mode='remote' (required there, ignored
@@ -55,7 +55,35 @@ class DistributedConfig(Config):
 
     # === Parallel layout (backend-agnostic) ===
     # 'dp4tp2pp2' via DeviceMesh.from_spec (dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp + 'sp'); both read it.
+    # A bare positive integer N is the same as 'dpN' (N cards, data parallel only).
     parallel_spec: Optional[str] = None
+
+    @property
+    def world_size(self) -> Optional[int]:
+        """The trainer's card count; ``None`` when nothing declares it (a plain local run).
+
+        The count is never a separate input: ``parallel_spec`` names it through its axes. Without a
+        spec a ray driver takes ``NPROC_PER_NODE``, else every device it sees (CUDA_VISIBLE_DEVICES /
+        ASCEND_RT_VISIBLE_DEVICES already filter it); that fallback is resolved once and kept, because
+        a worker actor only sees its own card(s). A torchrun-launched Megatron trainer builds its
+        DeviceMesh up front and declares the count in ``WORLD_SIZE``; the transformers backend in
+        local mode keeps ``None`` and reads the process group when it builds.
+        """
+        if self.parallel_spec:
+            from twinkle import DeviceMesh
+
+            return DeviceMesh.from_spec(self.parallel_spec).mesh.size
+        if self.backend == 'megatron':
+            launcher_world = int(os.environ.get('WORLD_SIZE') or 0)
+            if launcher_world:
+                return launcher_world
+        if self.mode != 'ray':
+            return None
+        if '_visible_world_size' not in self.__dict__:
+            from swift.dev.builder.model import _visible_device_count
+
+            self._visible_world_size = max(int(os.environ.get('NPROC_PER_NODE') or 0) or _visible_device_count(), 1)
+        return self._visible_world_size
 
     # === Megatron ===
     # Distributed subset of legacy MegatronArguments; None keeps Megatron's own default.

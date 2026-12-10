@@ -277,7 +277,9 @@ def _comparable_value(value: str):
     try:
         return Decimal(value)
     except InvalidOperation:
-        return value
+        pass
+    # A bare card count and its pure-DP layout name the same layout: --parallel_spec 4 == dp4.
+    return Decimal(lowered[2:]) if lowered.startswith('dp') and lowered[2:].isdigit() else value
 
 
 def _scan_flag(argv: Sequence[str], index: int) -> Tuple[str, Optional[str], bool, int]:

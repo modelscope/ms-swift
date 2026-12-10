@@ -233,9 +233,9 @@ class CapabilityRun:
         # transformers backend); derive the backend from the buckets. dp2 stays on transformers DDP.
         if buckets['distributed'] or 'mtp_num_layers' in buckets['model']:
             buckets['distributed']['backend'] = 'megatron'
-            # build_parallel_mesh REQUIRES nproc_per_node on megatron (no default); the torchrun
+            # build_parallel_mesh reads the card count off parallel_spec on megatron; the torchrun
             # below launches exactly GPUS ranks on a single node.
-            buckets['distributed']['nproc_per_node'] = CombinationPolicy.GPUS
+            buckets['distributed']['parallel_spec'] = f'dp{CombinationPolicy.GPUS}'
 
         payload = {
             'model': {

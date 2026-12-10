@@ -265,6 +265,8 @@ def _run_dev(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0, samp
         # 'colocate' rides the driver-less plain loop; 'disaggregated' rides the StreamingDriver
         # (separate sampler actor; async_mode='none' keeps both actors on one GPU feasible).
         rollout_over['sampler_mode'] = sampler_mode
+        if sampler_mode == 'disaggregated':
+            rollout_over['sampler_parallel_spec'] = 'dp1'
     configs = rl_configs(
         rl_type=rl_type,
         model=_model_path(),

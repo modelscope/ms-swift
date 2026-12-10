@@ -313,7 +313,7 @@ def test_dataset_tools_flags(fake_model):
     assert r['cli_config'].num_samples == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].nproc_per_node == 4
+    assert r['distributed_config'].parallel_spec == '4'
     assert r['generation_config'].temperature == 1.0
     assert r['generation_config'].max_new_tokens == 2048
 
@@ -355,7 +355,7 @@ def test_math_prm_orm_ray_flags(fake_model):
     assert r['infer_config'].num_return_sequences == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].nproc_per_node == 2
+    assert r['distributed_config'].parallel_spec == '2'
 
 
 def test_temperature_owner_is_generation_config(fake_model):

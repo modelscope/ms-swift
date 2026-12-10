@@ -93,7 +93,7 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     from swift.dev.builder import dataset as dataset_module
     from swift.dev.config import DistributedConfig
 
-    # no mesh, no nproc_per_node: plain torchrun scales by the env world size, mesh stays None
+    # no mesh, no declared card count: plain torchrun scales by the env world size, mesh stays None
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: 4))
     assert dataset_module._twinkle_loader_layout(DistributedConfig(mode='local'), 2) == (8, None)
 
@@ -102,10 +102,10 @@ def test_twinkle_loader_layout_scales_by_dp_width(monkeypatch):
     monkeypatch.setattr(dataset_module, 'build_parallel_mesh', lambda dc: fake_mesh, raising=False)
     import swift.dev.builder.model as model_module
     monkeypatch.setattr(model_module, 'build_parallel_mesh', lambda dc: fake_mesh)
-    dc = DistributedConfig(backend='megatron', nproc_per_node=8, mode='ray')
+    dc = DistributedConfig(backend='megatron', parallel_spec='dp8', mode='ray')
     assert dataset_module._twinkle_loader_layout(dc, 2) == (6, None)
     # non-ray megatron hands the mesh to the loader's sampler
-    dc_local = DistributedConfig(backend='megatron', nproc_per_node=8, mode='local')
+    dc_local = DistributedConfig(backend='megatron', parallel_spec='dp8', mode='local')
     assert dataset_module._twinkle_loader_layout(dc_local, 2) == (6, fake_mesh)
 
     # An HF Ulysses mesh scales by data_world_size; under ray the mesh is deliberately NOT handed
@@ -243,12 +243,12 @@ def test_frozen_auxiliary_config_inherits_identity_only():
     from swift.dev.builder.model import frozen_auxiliary_distributed_config
     from swift.dev.config import DistributedConfig
 
-    trainer = DistributedConfig(backend='megatron', mode='local', nproc_per_node=8, tensor_model_parallel_size=4)
-    aux = frozen_auxiliary_distributed_config(trainer, 2, parallel_spec='tp=2')
+    trainer = DistributedConfig(backend='megatron', mode='local', parallel_spec='dp2tp4', tensor_model_parallel_size=4)
+    aux = frozen_auxiliary_distributed_config(trainer, 2, parallel_spec='tp2')
     # backend identity is inherited; the trainer's parallel layout and process count are NOT
     assert aux.backend == 'megatron' and aux.bridge_backend == trainer.bridge_backend
-    assert aux.nproc_per_node == 2
-    assert aux.parallel_spec == 'tp=2'
+    assert aux.world_size == 2
+    assert aux.parallel_spec == 'tp2'
     assert aux.tensor_model_parallel_size == DistributedConfig().tensor_model_parallel_size
     # RL never runs local: mode is forced to ray
     assert aux.mode == 'ray'
@@ -321,7 +321,7 @@ def test_build_ref_model_three_branches(monkeypatch):
         template_config=TemplateConfig())
     assert isinstance(frozen, _Frozen)
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
-    assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
+    assert calls['dist'].mode == 'ray' and calls['dist'].world_size == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
     # an explicit model_type means cross-family: the policy's train_config must NOT ride along
     assert calls['train_config'] is None
@@ -635,7 +635,10 @@ def test_fsdp_ulysses_mesh_layout(monkeypatch, mode, world, sp):
     from swift.dev.config import DistributedConfig
 
     monkeypatch.setattr('twinkle.utils.Platform.get_world_size', staticmethod(lambda: world))
-    config = DistributedConfig(mode=mode, nproc_per_node=world, fsdp='full_shard')
+    # No layout of its own: a ray driver takes its card count from NPROC_PER_NODE, a local run from torchrun.
+    monkeypatch.setenv('NPROC_PER_NODE', str(world))
+    monkeypatch.delenv('WORLD_SIZE', raising=False)
+    config = DistributedConfig(mode=mode, fsdp='full_shard')
     mesh = build_dp_mesh(config, sp)
     assert mesh.ulysses_size == sp
     assert mesh.fsdp_world_size == world
@@ -648,7 +651,7 @@ def test_parallel_spec_rejects_mismatched_sp(spec):
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
-    config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec=spec, fsdp='full_shard')
+    config = DistributedConfig(mode='ray', parallel_spec=spec, fsdp='full_shard')
     with pytest.raises(ValueError, match='ulysses_size'):
         build_dp_mesh(config, 2)
 
@@ -657,7 +660,7 @@ def test_parallel_spec_accepts_matching_sp():
     from swift.dev.builder.model import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
-    config = DistributedConfig(mode='ray', nproc_per_node=4, parallel_spec='dp1fsdp4ul2', fsdp='full_shard')
+    config = DistributedConfig(mode='ray', parallel_spec='dp1fsdp4ul2', fsdp='full_shard')
     mesh = build_dp_mesh(config, 2)
     assert mesh.ulysses_size == 2
     assert mesh.data_world_size == 2

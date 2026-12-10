@@ -31,8 +31,8 @@ class RewardConfig(Config):
     orm_model_revision: Optional[List[str]] = None
     # A reward model often trains under a different template than the policy; wrong one = silent drift.
     orm_template: Optional[List[str]] = None
-    # Parallel layout for this channel's reward model; sizes the channel's dedicated DeviceGroup
-    # (None = inherit nproc_per_node as pure DP replicas).
+    # Parallel layout for this channel's reward model, which plans its own DeviceGroup. None takes
+    # the trainer's layout under colocate and must be written without it.
     orm_parallel_spec: Optional[str] = None
     # Process-reward channel, same grammar as orm: synthesis ranks with it as a second axis; GRPO
     # turns it into a per-token process reward blended by prm_orm_mix.
@@ -46,6 +46,7 @@ class RewardConfig(Config):
     prm_task_type: Optional[List[str]] = None
     prm_model_revision: Optional[List[str]] = None
     prm_template: Optional[List[str]] = None
+    # The PRM channel's layout, same grammar and same None rule as orm_parallel_spec.
     prm_parallel_spec: Optional[str] = None
     # Which plugin segments the PRM steps: 'turn' or 'delimiter' (prm_step_delimiter closes a segment).
     # None picks 'turn' for multi-turn (max_turns set), 'delimiter' otherwise; only read with a --prm channel.

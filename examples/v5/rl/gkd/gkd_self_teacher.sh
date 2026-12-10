@@ -11,6 +11,7 @@ CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --lmbda 1.0 \
     --num_generations 1 \
     --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --sampler_mode disaggregated \
     --max_completion_length 1024 \
     --max_steps 2 \

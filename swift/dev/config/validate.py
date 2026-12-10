@@ -1537,7 +1537,7 @@ def _effective_model_axes(distributed_config: 'DistributedConfig') -> Dict[str, 
             axes[value] = size
     if distributed_config.sequence_parallel:
         axes['sequence_parallel'] = True
-    world_size = distributed_config.nproc_per_node
+    world_size = distributed_config.world_size
     if world_size:
         # EP/ETP shard experts inside the existing TP/DP grid; VPP subdivides PP stages.
         # None consumes additional ranks, so only TP/PP/CP reduce the residual DP size.
@@ -3183,7 +3183,7 @@ def _check_rl_sequence_parallel(
 ) -> None:
     """Validate recipe-specific Ulysses SP support under Ray.
 
-    The world is nproc_per_node, not the single driver process world size.
+    The world is the trainer's card count, not the single driver process world size.
     """
     if rl_config is None or template_config.sequence_parallel_size <= 1:
         return
@@ -3204,14 +3204,14 @@ def _check_rl_sequence_parallel(
         is_megatron,
         sp,
     )
-    nproc = distributed_config.nproc_per_node
+    nproc = distributed_config.world_size
     if nproc is None or nproc < 2:
-        raise ValueError(f'sequence_parallel_size={sp} requires DistributedConfig.nproc_per_node>=2 (got '
-                         f"{nproc!r}): the ray 'model' DeviceGroup needs at least two ranks to split a sequence "
-                         'across. Set sequence_parallel_size=1 for a single-rank run.')
+        raise ValueError(f'sequence_parallel_size={sp} needs a trainer of at least 2 cards (got {nproc!r}): the ray '
+                         "'model' DeviceGroup needs at least two ranks to split a sequence across. Use a wider "
+                         '--parallel_spec, or set sequence_parallel_size=1 for a single-rank run.')
     if nproc % sp != 0:
-        raise ValueError(f'nproc_per_node={nproc} is not divisible by sequence_parallel_size={sp}: the SP groups '
-                         'must tile the ray ranks exactly. Adjust nproc_per_node or sequence_parallel_size.')
+        raise ValueError(f'the trainer card count {nproc} is not divisible by sequence_parallel_size={sp}: the SP '
+                         'groups must tile the ray ranks exactly. Adjust --parallel_spec or sequence_parallel_size.')
 
 
 def _check_hf_sequence_parallel(

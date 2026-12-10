@@ -170,7 +170,7 @@ run_sft(
         gradient_accumulation_steps=8,
         learning_rate=1e-4,
     ),
-    distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+    distributed_config=DistributedConfig(mode='ray', parallel_spec='dp1'),
     checkpoint_config=CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
     tuner_config=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
 )
@@ -297,7 +297,7 @@ USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift pt \
     --mode ray \
-    --nproc_per_node 8 \
+    --parallel_spec dp8 \
     --model Qwen/Qwen3.5-4B-Base \
     --dataset swift/chinese-c4 \
     --streaming true \
@@ -329,7 +329,6 @@ USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode ray \
-    --nproc_per_node 2 \
     --backend megatron \
     --parallel_spec tp2 \
     --model Qwen/Qwen3.5-4B \
@@ -350,7 +349,8 @@ swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
-    --sampler_mode disaggregated \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --vllm_gpu_memory_utilization 0.8 \
     --vllm_max_model_len 4096 \
     --generation_batch_size 8 \

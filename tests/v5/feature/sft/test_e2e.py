@@ -96,10 +96,10 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
 
     saved = (infra._mode, infra._device_group, infra._device_mesh)
     try:
-        # The default mode 'ray' requires nproc_per_node to size the Ray 'model' DeviceGroup;
+        # The default mode 'ray' sizes the Ray 'model' DeviceGroup by every visible device;
         # callers that mean one process must name mode='local'. Both local rows must still init.
         for dist_config in (DistributedConfig(mode='local'),
-                            DistributedConfig(backend='megatron', mode='local', nproc_per_node=1)):
+                            DistributedConfig(backend='megatron', mode='local', parallel_spec='dp1')):
             infra._mode, infra._device_group, infra._device_mesh = None, None, None
             initialize_supervised_twinkle(dist_config, seed=42, full_determinism=False, tf32=None)
             assert infra._device_group is not None, f'no device group for {dist_config}'
@@ -137,7 +137,7 @@ def test_initialize_twinkle_forwards_seed_and_full_determinism(monkeypatch):
     assert captured['extra_torch_kwargs']['full_determinism'] is True, 'local branch dropped full_determinism'
 
     initialize_supervised_twinkle(
-        DistributedConfig(mode='ray', nproc_per_node=2), seed=7, full_determinism=False, tf32=None)
+        DistributedConfig(mode='ray', parallel_spec='dp2'), seed=7, full_determinism=False, tf32=None)
     assert captured['mode'] == 'ray'
     assert captured['extra_torch_kwargs']['seed'] == 7, 'ray branch dropped the user seed'
     assert captured['extra_torch_kwargs']['full_determinism'] is False, 'ray branch dropped full_determinism'
@@ -462,7 +462,10 @@ def _run_megatron_sft(bridge_backend: str,
         DistributedConfig(
             backend='megatron',
             bridge_backend=bridge_backend,
-            nproc_per_node=2,
+            # 2 cards: the context/pipeline sizes spend them on CP/PP, the rest is data parallel.
+            parallel_spec=f'dp{2 // (context_parallel_size * pipeline_model_parallel_size)}'
+            + (f'cp{context_parallel_size}' if context_parallel_size > 1 else '')
+            + (f'pp{pipeline_model_parallel_size}' if pipeline_model_parallel_size > 1 else ''),
             context_parallel_size=context_parallel_size,
             pipeline_model_parallel_size=pipeline_model_parallel_size,
             mode='ray'),

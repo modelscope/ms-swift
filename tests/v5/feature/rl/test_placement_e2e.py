@@ -27,7 +27,7 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
         max_steps=6,
         rlhf_over={'num_generations': 2},
         reward_over={'orm': [_varied_content_reward]},
-        rollout_over={'sampler_mode': 'disaggregated'},
+        rollout_over={'sampler_mode': 'disaggregated', 'sampler_parallel_spec': 'dp1'},
         generation_over={
             'temperature': 1.0,
             'top_p': 1.0,
@@ -52,7 +52,7 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
         sampler_ws = (
             rollout_config.vllm_tensor_parallel_size * rollout_config.vllm_pipeline_parallel_size
             * rollout_config.vllm_data_parallel_size)
-    groups, colocate = plan_device_groups(configs['distributed_config'].nproc_per_node, rollout_config.sampler_mode,
+    groups, colocate = plan_device_groups(configs['distributed_config'].world_size, rollout_config.sampler_mode,
                                           sampler_ws, [])
     assert not colocate, 'plan_device_groups resolved colocate=True for a disaggregated run'
     ranks = dict(groups)

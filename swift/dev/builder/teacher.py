@@ -63,7 +63,7 @@ def _model_parallel_spec(configs: Any) -> str:
     if axes.get('sequence_parallel'):
         parts.append('sp')
     if not parts:
-        return f'dp{distributed.nproc_per_node or 1}'
+        return f'dp{distributed.world_size or 1}'
     return ''.join(parts)
 
 

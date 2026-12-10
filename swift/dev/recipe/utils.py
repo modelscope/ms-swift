@@ -1440,31 +1440,31 @@ def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *, resume_
     return handed + math.ceil(remaining / steps_per_batch)
 
 
-def plan_device_groups(nproc_per_node: int, sampler_mode: Optional[str], sampler_world_size: int,
+def plan_device_groups(trainer_world: int, sampler_mode: Optional[str], sampler_world_size: int,
                        auxiliary: Sequence[Tuple[str, int]]) -> Tuple[List[Tuple[str, List[int]]], bool]:
     """Plan the twinkle DeviceGroups for an online-RL run (pure: no twinkle import).
 
-    Colocate overlays separate trainer and sampler groups on the same GPUs (independent rank
-    spaces); anything else appends a disjoint sampler group, and each auxiliary entry is appended
-    last, disjoint, in order. Returns ``(groups, colocate)``.
+    Colocate overlays the sampler and every auxiliary on the trainer's GPUs (independent rank
+    spaces); anything else gives each of them a disjoint group, appended in order. Returns
+    ``(groups, colocate)``.
     """
-    if nproc_per_node is None or nproc_per_node < 1:
-        raise ValueError(f'nproc_per_node must be >= 1 (the trainer GPU count), got {nproc_per_node!r}.')
+    if trainer_world is None or trainer_world < 1:
+        raise ValueError(f'the trainer card count must be >= 1, got {trainer_world!r}.')
     if sampler_world_size < 1:
         raise ValueError(f'sampler_world_size must be >= 1, got {sampler_world_size}.')
     if sampler_mode == 'colocate':
-        if sampler_world_size > nproc_per_node:
+        if sampler_world_size > trainer_world:
             raise ValueError(f'colocate needs the sampler ({sampler_world_size} GPUs) to fit within the trainer '
-                             f'GPUs ({nproc_per_node}). Use sampler_mode="disaggregated" for its own GPUs.')
+                             f'GPUs ({trainer_world}). Use sampler_mode="disaggregated" for its own GPUs.')
         # The overlay has its own worker-rank space; reusing MODEL_GROUP would inherit the trainer's
         # worker count and DeviceMesh, wrong as soon as sampler TP/PP is wider than one GPU.
-        groups = [(MODEL_GROUP, list(range(nproc_per_node))), (SAMPLER_GROUP, list(range(sampler_world_size)))]
-        colocate, next_rank = True, nproc_per_node
+        groups = [(MODEL_GROUP, list(range(trainer_world))), (SAMPLER_GROUP, list(range(sampler_world_size)))]
+        colocate, next_rank = True, 0
     else:
-        total = nproc_per_node + sampler_world_size
+        total = trainer_world + sampler_world_size
         groups = [
-            (MODEL_GROUP, list(range(nproc_per_node))),
-            (SAMPLER_GROUP, list(range(nproc_per_node, total))),
+            (MODEL_GROUP, list(range(trainer_world))),
+            (SAMPLER_GROUP, list(range(trainer_world, total))),
         ]
         colocate, next_rank = False, total
     reserved = {MODEL_GROUP, SAMPLER_GROUP}
@@ -1475,7 +1475,9 @@ def plan_device_groups(nproc_per_node: int, sampler_mode: Optional[str], sampler
             raise ValueError(f'auxiliary DeviceGroup name {name!r} collides with a reserved group '
                              f'({sorted(reserved)}); each frozen model needs a unique name.')
         groups.append((name, list(range(next_rank, next_rank + world_size))))
-        next_rank += world_size
+        # Under colocate every role overlays the trainer's cards, each starting from its first card.
+        if not colocate:
+            next_rank += world_size
     return groups, colocate
 
 
@@ -1491,6 +1493,111 @@ def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, A
     from twinkle import DeviceMesh
 
     return DeviceMesh.from_spec(spec) if spec else DeviceMesh.from_sizes(world_size=1, dp_size=1)
+
+
+def _prompt_lengths(template: Any, prompt_rows: Sequence[Dict[str, Any]], limit: int = 2048) -> List[int]:
+    """Encoded prompt token counts, sampled down to ``limit`` rows for a large prompt set."""
+    if not prompt_rows:
+        raise ValueError('resource estimation requires at least one prompt row.')
+    if len(prompt_rows) > limit:
+        stride = len(prompt_rows) / limit
+        rows = [prompt_rows[min(len(prompt_rows) - 1, int(index * stride))] for index in range(limit)]
+    else:
+        rows = prompt_rows
+    lengths = []
+    for row in rows:
+        encoded = template.encode(dict(row))
+        input_ids = encoded.get('input_ids') if isinstance(encoded, dict) else getattr(encoded, 'input_ids', None)
+        if input_ids is None:
+            raise ValueError('template.encode did not return input_ids required by resource estimation.')
+        lengths.append(len(input_ids))
+    return lengths
+
+
+def _estimate_resource_plan(configs: 'RecipeConfigs', template: Any, prompt_rows: Sequence[Dict[str, Any]],
+                            auxiliary_groups: Sequence[Tuple[str, int]]) -> Any:
+    """Estimate one initial resource plan and write it back into the configs; ``None`` keeps the manual plan.
+
+    ``resource_mode='manual'`` returns None before touching anything. The estimator in twinkle takes
+    plain values only: the Configs are read into them here, and the planned parallel sizes are
+    written back here (the trainer's ``parallel_spec`` is left alone when it was given explicitly).
+    """
+    model_config, distributed_config = configs.model, configs.distributed
+    rollout_config, rl_config = configs.rollout, configs.rl
+    if rollout_config.resource_mode == 'manual':
+        return None
+    if rollout_config.resource_gpu_memory_gib is None:
+        raise ValueError('resource_gpu_memory_gib is required for resource estimation.')
+    from swift.dev.utils.hf_config import HfConfigFactory
+    from twinkle_agentic.async_rl.cluster_adapter import RLResourceEstimator
+
+    revision, trust_remote_code = model_config.model_revision, bool(model_config.trust_remote_code)
+    hf_config = HfConfigFactory.load_hf_config(
+        model_config.model, trust_remote_code=trust_remote_code, revision=revision)
+    if hf_config is None:
+        from transformers import AutoConfig
+
+        hf_config = AutoConfig.from_pretrained(
+            model_config.model, trust_remote_code=trust_remote_code, revision=revision)
+    # Composite checkpoints (Qwen3.5) keep shape and dtype on text_config; the estimator reads the
+    # text tower, and falls back to float32 (too wide) when the tower carries no dtype of its own.
+    text_config = HfConfigFactory.get_text_config(hf_config)
+    if text_config is not hf_config and getattr(text_config, 'torch_dtype', None) is None:
+        text_config.torch_dtype = getattr(hf_config, 'torch_dtype', None)
+    if rollout_config.rollout_sampler == 'vllm':
+        engine = dict(
+            sampler_width=rollout_config.vllm_tensor_parallel_size * rollout_config.vllm_pipeline_parallel_size,
+            sampler_quantization=rollout_config.vllm_quantization,
+            sampler_eager=rollout_config.vllm_enforce_eager,
+            sampler_context=rollout_config.vllm_max_model_len,
+            sampler_max_num_seqs=rollout_config.vllm_max_num_seqs,
+        )
+    else:
+        engine = dict(
+            sampler_width=rollout_config.sglang_tp_size * rollout_config.sglang_pp_size,
+            sampler_quantization=rollout_config.sglang_quantization,
+            sampler_eager=rollout_config.sglang_disable_cuda_graph,
+            sampler_context=rollout_config.sglang_context_length,
+            sampler_max_num_seqs=None,
+        )
+    from swift.dev.builder.streaming import engine_memory_fraction
+
+    estimator = RLResourceEstimator(
+        gpu_memory_gib=rollout_config.resource_gpu_memory_gib,
+        utilization=engine_memory_fraction(rollout_config) or 0.9,
+    )
+    plan = estimator.estimate(
+        hf_config=text_config,
+        trainer_gpus=distributed_config.world_size,
+        auxiliary_widths=dict(auxiliary_groups),
+        prompt_lengths=_prompt_lengths(template, prompt_rows),
+        max_completion_length=rl_config.max_completion_length,
+        trainer_parallel_spec=distributed_config.parallel_spec,
+        resource_mode=rollout_config.resource_mode,
+        resource_overrides=rollout_config.resource_overrides,
+        resource_flex_gpus=rollout_config.resource_flex_gpus,
+        resource_total_gpus=rollout_config.resource_total_gpus,
+        **engine,
+    )
+    trainer = plan.trainer
+    if distributed_config.parallel_spec is None:
+        if trainer.model_parallel_width == 1:
+            distributed_config.parallel_spec = f'dp{trainer.replica_count}'
+        else:
+            distributed_config.parallel_spec = f'dp{trainer.replica_count}tp{trainer.model_parallel_width}'
+    sampler = plan.sampler
+    if rollout_config.rollout_sampler == 'vllm':
+        rollout_config.vllm_tensor_parallel_size = sampler.model_parallel_width
+        rollout_config.vllm_pipeline_parallel_size = 1
+        rollout_config.vllm_data_parallel_size = sampler.replica_count
+        rollout_config.vllm_max_num_seqs = plan.max_num_seqs
+        # max_num_batched_tokens is deliberately NOT written: it is a throughput knob the
+        # engine defaults (or the user's engine kwargs) own, not a memory-planning output.
+    else:
+        rollout_config.sglang_tp_size = sampler.model_parallel_width
+        rollout_config.sglang_pp_size = 1
+        rollout_config.sglang_dp_size = sampler.replica_count
+    return plan
 
 
 def initialize_rl_devices(
@@ -1509,12 +1616,14 @@ def initialize_rl_devices(
     import twinkle
     from twinkle import DeviceGroup, DeviceMesh, Platform
     from twinkle.perf import Perf
-    from twinkle_agentic.async_rl import estimate_plan, resource_device_groups
+    from twinkle_agentic.async_rl import resource_device_groups
 
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.sandbox import SANDBOX
     from swift.dev.builder.streaming import CONTROL_GROUP, ENV_GROUP, ROLLOUT_GROUP
     from swift.dev.config import process_configs, validate_configs, validate_rollout_configs
+    from swift.dev.config.process import _SAMPLER_ENGINE_FIELDS
+    from swift.dev.config.validate import _changed_fields
 
     model_config, template_config, dataset_config = configs.model, configs.template, configs.dataset
     train_config, distributed_config, checkpoint_config = configs.train, configs.distributed, configs.checkpoint
@@ -1577,6 +1686,12 @@ def initialize_rl_devices(
     raw_requests = group_requests()
     requests = []
     group_widths = {}
+    unnamed_roles = []
+    # Every role that holds cards names its own layout. A role that names none takes the
+    # trainer's under colocate, where all roles share the trainer's cards; anywhere else there are
+    # no cards left for it to take, so its layout has to be written.
+    manual_placement = rollout_config.resource_mode == 'manual'
+    inherited = distributed_config.parallel_spec or f'dp{distributed_config.world_size}'
     for request in raw_requests:
         if len(request) == 2:
             name, spec = request
@@ -1587,20 +1702,36 @@ def initialize_rl_devices(
             raise ValueError(f'group request must be (name, spec) or (name, spec, width), got {request!r}.')
         if width < 1:
             raise ValueError(f'group {name!r} has invalid gpus_per_worker={width}.')
+        if spec is None and manual_placement:
+            if rollout_config.sampler_mode == 'colocate':
+                spec = inherited
+            else:
+                unnamed_roles.append(name)
         requests.append((name, spec))
         group_widths[name] = width
+    unnamed_flags = []
+    if manual_placement and distributed_config.parallel_spec is None:
+        unnamed_flags.append('--parallel_spec (the trainer)')
+    if manual_placement and rollout_config.sampler_parallel_spec is None and not (
+            set(_SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler].values())
+            & set(_changed_fields(rollout_config))):
+        unnamed_flags.append('--sampler_parallel_spec (the sampler)')
+    missing = [*unnamed_flags, *(f'the layout of the {name} role' for name in unnamed_roles)]
+    if missing:
+        raise ValueError(
+            'the sampler does not share the trainer\'s cards, so every role that holds cards must name its own '
+            f'layout. Missing: {"; ".join(missing)}. A role\'s layout is its own *_parallel_spec argument '
+            "(--critic_parallel_spec, --orm_parallel_spec, ...). Or write --sampler_mode colocate, where a role "
+            "without a layout takes the trainer's cards.")
     # One mesh per auxiliary, built once so the group's rank count and the model's sharding cannot
     # drift; an estimate plan rewrites the specs, so the dict is dropped and re-derived at the build.
     auxiliary_meshes: Dict[str, Any] = {name: (DeviceMesh.from_spec(spec) if spec else None) for name, spec in requests}
     expected_group_sizes = {name: (mesh.world_size if mesh else 1) for name, mesh in auxiliary_meshes.items()}
-    resource_plan = estimate_plan(
-        model_config=model_config,
-        distributed_config=distributed_config,
-        rollout_config=rollout_config,
-        template=template,
-        prompt_rows=prompt_rows,
-        auxiliary_groups=[(name, (mesh.world_size if mesh else 1)) for name, mesh in auxiliary_meshes.items()],
-        max_completion_length=rl_config.max_completion_length,
+    resource_plan = _estimate_resource_plan(
+        configs,
+        template,
+        prompt_rows,
+        [(name, (mesh.world_size if mesh else 1)) for name, mesh in auxiliary_meshes.items()],
     )
     if backend == 'sglang':
         sampler_width = rollout_config.sglang_tp_size * rollout_config.sglang_pp_size
@@ -1610,7 +1741,7 @@ def initialize_rl_devices(
         sampler_replicas = rollout_config.vllm_data_parallel_size
     if resource_plan is None:
         groups, colocate = plan_device_groups(
-            distributed_config.nproc_per_node,
+            distributed_config.world_size,
             rollout_config.sampler_mode,
             sampler_width * sampler_replicas,
             [(name, (mesh.world_size if mesh else 1)) for name, mesh in auxiliary_meshes.items()],
@@ -1936,10 +2067,7 @@ def initialize_supervised_twinkle(
 
     extra_torch_kwargs = {'seed': seed, 'full_determinism': full_determinism, 'tf32': tf32}
     if distributed_config.mode == 'ray':
-        nproc = distributed_config.nproc_per_node
-        if nproc is None:
-            raise ValueError("DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the Ray "
-                             "'model' DeviceGroup). Pass it explicitly -- there is no default.")
+        nproc = distributed_config.world_size
         groups = [
             DeviceGroup(
                 name='model', ranks=list(range(nproc)), device_type=Platform.get_platform().__name__, gpus_per_worker=1)

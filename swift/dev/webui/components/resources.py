@@ -158,9 +158,10 @@ class ModelComponent(ResourceComponent):
     """The trainable f_theta: build_model over ModelConfig/DistributedConfig.
 
     Placement rides the session's device plan: ``remote_group`` names the model's DeviceGroup,
-    the card spec sizes ``nproc_per_node``, ``parallel_spec`` shapes the mesh. A remote-mode
-    session builds a served-model handle over the twinkle-server instead. Both backends go
-    through the same ``build_model`` entry with zero backend branches here.
+    and ``parallel_spec`` is its layout -- the card spec as a bare card count, or an explicit spec
+    that shapes the mesh. A remote-mode session builds a served-model handle over the
+    twinkle-server instead. Both backends go through the same ``build_model`` entry with zero
+    backend branches here.
     """
 
     type = 'model'
@@ -185,12 +186,11 @@ class ModelComponent(ResourceComponent):
                 dist_kv['server_api_key'] = self.remote_target.server_api_key
         else:
             # The session boots ray; there is no local form. The placement rides the session's
-            # device plan: the card spec sizes nproc_per_node, parallel_spec shapes the mesh.
+            # device plan: the card spec is the bare card count, parallel_spec shapes the mesh.
             dist_kv.update({
                 'mode': 'ray',
                 'backend': backend,
-                'nproc_per_node': self._card_count(),
-                'parallel_spec': str(self.params.get('parallel_spec') or '') or None,
+                'parallel_spec': str(self.params.get('parallel_spec') or self._card_count()),
             })
         dist_config = _fill(config_pkg.DistributedConfig, dist_kv, self.node_id)
         if self.remote_target is None and not self.remote_group:
@@ -213,8 +213,8 @@ class ModelComponent(ResourceComponent):
         # _fill fails loudly on a name that is not a real field.
         train_kv = dict(self.params.get('train_config') or {})
         train_config = _fill(config_pkg.TrainConfig, train_kv, self.node_id) if train_kv else None
-        # The mesh is derived inside build_model from parallel_spec + nproc_per_node, the same
-        # derivation every recipe uses; under remote the served engine owns the layout.
+        # The mesh is derived inside build_model from parallel_spec, the same derivation every
+        # recipe uses; under remote the served engine owns the layout.
         self.obj = build_model(
             model_config,
             dist_config,

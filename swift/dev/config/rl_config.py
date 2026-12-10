@@ -37,11 +37,12 @@ class RLConfig(Config):
     ref_adapters: List[str] = field(default_factory=list)
     ref_model_type: Optional[str] = None
     ref_model_revision: Optional[str] = None
-    # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...); None = single rank
-    # (card-frugal but pins a large reference to one GPU). A LoRA/disable_adapter reference ignores it.
+    # Parallel layout for the reference model's DeviceGroup ('dp2'/'tp2'...). None takes the
+    # trainer's layout under colocate and must be written without it. A LoRA/disable_adapter
+    # reference ignores it.
     ref_parallel_spec: Optional[str] = None
-    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...); None = single rank. The critic
-    # always plans its own group, whatever this is.
+    # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...). None takes the trainer's layout
+    # under colocate and must be written without it. The critic always plans its own group.
     critic_parallel_spec: Optional[str] = None
     beta: Optional[float] = None
     max_completion_length: int = 512

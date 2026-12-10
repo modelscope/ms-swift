@@ -735,7 +735,7 @@ def test_rlhf_reference_and_layout_gates():
     # its own mesh and the collected values align by sample order.
     from swift.dev.config.validate import _check_rl_sequence_parallel
     _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
-                                DistributedConfig(nproc_per_node=2), RLConfig(rl_type='ppo'), False)
+                                DistributedConfig(parallel_spec='dp2'), RLConfig(rl_type='ppo'), False)
 
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))

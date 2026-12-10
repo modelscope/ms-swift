@@ -45,7 +45,7 @@ def test_critic_preprocessing_uses_its_own_cp_width(critic_spec, expected_cp, ex
     from twinkle import DeviceMesh
 
     configs = _configs(
-        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, nproc_per_node=2), critic_spec)
+        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, parallel_spec='dp1cp2'), critic_spec)
     mesh = DeviceMesh.from_spec(critic_spec) if critic_spec else None
     value_dist, kwargs = _capture_critic_dist(configs, mesh)
 
@@ -62,7 +62,7 @@ def test_critic_axes_follow_the_critic_spec_not_the_policy():
         DistributedConfig(
             backend='megatron',
             mode='local',
-            nproc_per_node=4,
+            parallel_spec='dp1tp2cp2',
             tensor_model_parallel_size=2,
             context_parallel_size=2,
             pipeline_model_parallel_size=1), 'tp2')
@@ -76,7 +76,7 @@ def test_critic_axes_follow_the_critic_spec_not_the_policy():
 
 def test_spec_less_critic_is_single_rank_even_under_a_wide_policy():
     configs = _configs(
-        DistributedConfig(backend='megatron', mode='local', nproc_per_node=4, context_parallel_size=2), None)
+        DistributedConfig(backend='megatron', mode='local', parallel_spec='dp2cp2', context_parallel_size=2), None)
     value_dist, _ = _capture_critic_dist(configs, None)
-    assert value_dist.nproc_per_node == 1
+    assert value_dist.world_size == 1
     assert value_dist.parallel_spec == 'dp1'

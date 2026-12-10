@@ -299,7 +299,7 @@ def test_generative_eval_transformers_sampler_ray(tmp_path, text_model_path):
         tmp_path,
         text_model_path,
         backend='transformers',
-        distributed_config=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed_config=DistributedConfig(mode='ray', parallel_spec='dp2'),
         per_device_batch=2)
     reports = _assert_generative_scored(history, evaluator, out_dir, 'generative/transformers/ray')
     print(f'\ngenerative transformers ray: reports={[os.path.basename(r) for r in reports]}')
@@ -323,7 +323,7 @@ def test_generative_eval_vllm_sampler_ray(tmp_path, text_model_path):
         tmp_path,
         text_model_path,
         backend='vllm',
-        distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+        distributed_config=DistributedConfig(mode='ray', parallel_spec='dp1'),
         per_device_batch=1)
     reports = _assert_generative_scored(history, evaluator, out_dir, 'generative/vllm/ray')
     print(f'\ngenerative vllm ray: reports={[os.path.basename(r) for r in reports]}')

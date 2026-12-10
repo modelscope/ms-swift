@@ -44,7 +44,7 @@ def _run_dev(data_path, out_dir, steps, lr):
             backend='megatron',
             bridge_backend='mcore-bridge',
             mode='local',
-            nproc_per_node=int(os.environ.get('WORLD_SIZE', '2'))),
+            parallel_spec=f"dp{int(os.environ.get('WORLD_SIZE', '2'))}"),
         CheckpointConfig(),
         output_dir=out_dir,
         _save_final=False)

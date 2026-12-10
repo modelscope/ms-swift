@@ -391,8 +391,8 @@ def _apply_raw_init_strategy(model, init_strategy: str) -> None:
 def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size: int = 1) -> Optional['DeviceMesh']:
     """The transformers-backend data-parallel DeviceMesh (dp x ulysses), for local AND ray modes.
 
-    Local reads Platform.get_world_size(), ray reads nproc_per_node; local + sp=1 with no spec
-    returns None. dp spans ALL ranks, so SP peers share one data rank (identical samples).
+    Local reads Platform.get_world_size(), ray reads the trainer's card count (world_size); local + sp=1
+    with no spec returns None. dp spans ALL ranks, so SP peers share one data rank (identical samples).
 
     This is also the ONLY seam that reads and validates ``parallel_spec`` on the supervised local
     path: callers must not gate it behind ``sequence_parallel_size > 1``, or with SP=1 nothing
@@ -404,10 +404,7 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
     is_ray = distributed_config.mode == 'ray'
 
     if is_ray:
-        world = distributed_config.nproc_per_node
-        if world is None:
-            raise ValueError("DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the 'model' "
-                             'DeviceGroup and its data-parallel mesh). Pass it explicitly -- there is no default.')
+        world = distributed_config.world_size
     else:
         from twinkle.utils import Platform
 
@@ -418,8 +415,8 @@ def build_dp_mesh(distributed_config: DistributedConfig, sequence_parallel_size:
         # from_sizes silently grows a world of 1 to the spec's rank product; fail here, at the
         # one seam every caller shares, instead of deep inside the worker's mesh init.
         if mesh.mesh.size != world:
-            raise ValueError(f'parallel_spec {spec!r} implies {mesh.mesh.size} ranks, but '
-                             f'nproc_per_node={world}; size the cards (or the spec) so they agree.')
+            raise ValueError(f'parallel_spec {spec!r} implies {mesh.mesh.size} ranks, but the trainer has '
+                             f'{world} cards; size the cards (or the spec) so they agree.')
         if sequence_parallel_size > 1 and (mesh.ulysses_size or 1) != sequence_parallel_size:
             raise ValueError(f'parallel_spec {spec!r} has ulysses_size={mesh.ulysses_size or 1}, '
                              f'but sequence_parallel_size={sequence_parallel_size}.')
@@ -716,8 +713,7 @@ def frozen_auxiliary_distributed_config(
         mode='ray',
         backend=distributed_config.backend,
         bridge_backend=distributed_config.bridge_backend,
-        nproc_per_node=world_size,
-        parallel_spec=parallel_spec,
+        parallel_spec=parallel_spec or f'dp{world_size}',
         deepspeed=deepspeed,
         # A forward-only auxiliary never steps an optimizer: the distributed optimizer's fp32
         # main-param buffer is pure waste and can OOM the card on a large teacher.
@@ -1111,7 +1107,7 @@ def _build_transformers_model(
         # Resolve the "auto" batch placeholders here: neither HF Trainer nor accelerate's
         # dataloader-carrying prepare runs on this path, and a raw "auto" crashes DeepSpeed.
         # World size comes from the config (ray) or the environment (local torchrun).
-        world = distributed_config.nproc_per_node
+        world = distributed_config.world_size
         if not world:
             from twinkle.utils import Platform
 
@@ -1496,22 +1492,27 @@ def _apply_fp8_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
             strict.add(target)
 
 
-def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none_if_single_rank: bool = False):
+def build_parallel_mesh(
+        distributed_config: Optional[DistributedConfig], *, none_if_single_rank: bool = False,
+        mesh_world_size: Optional[int] = None):
     """DistributedConfig -> DeviceMesh from the declared parallel sizes (tp/pp/cp/ep/etp/vpp/sp).
 
     Backend-agnostic (transformers degenerates to a pure DP mesh) and a pure function of the config
     (no torch.distributed/mpu reads). ``none_if_single_rank=True`` -> None for dw<=1 / no world.
+    ``mesh_world_size`` sizes the mesh in ranks that are not cards (a sampler worker spans several
+    cards); the default is the trainer's card count.
     """
+    world_size = mesh_world_size or (None if distributed_config is None else distributed_config.world_size)
     if none_if_single_rank:
         if distributed_config is None:
             return None
-        if distributed_config.nproc_per_node is None and not distributed_config.parallel_spec:
+        if world_size is None and not distributed_config.parallel_spec:
             return None
     from twinkle import DeviceMesh
 
     spec = distributed_config.parallel_spec
     if spec:
-        mesh = DeviceMesh.from_spec(spec, world_size=distributed_config.nproc_per_node)
+        mesh = DeviceMesh.from_spec(spec, world_size=world_size)
         if none_if_single_rank and getattr(mesh, 'data_world_size', 1) <= 1:
             return None
         return mesh
@@ -1521,15 +1522,14 @@ def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none
     cp = distributed_config.context_parallel_size
     ep = distributed_config.expert_model_parallel_size
 
-    world_size = distributed_config.nproc_per_node
     if world_size is None:
-        raise ValueError('DistributedConfig.nproc_per_node is required for the Megatron backend (it sets the '
-                         'DeviceMesh world size). Pass it explicitly -- there is no default, since a wrong '
-                         'world size silently builds the wrong data-parallel layout.')
+        raise ValueError("The Megatron backend needs DistributedConfig.mode='ray' (the DeviceMesh world size is "
+                         'the trainer\'s card count, which only a ray DeviceGroup declares).')
     model_parallel = tp * pp * cp
     if world_size % model_parallel != 0:
         raise ValueError(
-            f'nproc_per_node={world_size} is not divisible by tp*pp*cp={model_parallel} (tp={tp}, pp={pp}, cp={cp}).')
+            f'the trainer card count {world_size} is not divisible by tp*pp*cp={model_parallel} (tp={tp}, pp={pp}, '
+            f'cp={cp}).')
     dp_size = world_size // model_parallel
 
     mesh_kwargs = {'world_size': world_size, 'dp_size': dp_size}
@@ -1687,7 +1687,7 @@ def _build_megatron_model(
     """Build a MegatronModel via the selected bridge backend.
 
     twinkle must already be initialized in Ray mode so the 'model' DeviceGroup exists. The world
-    size is nproc_per_node (== the DeviceGroup size); the driver is not part of the process group.
+    size is the trainer's card count (== the DeviceGroup size); the driver is not part of the process group.
     """
     from twinkle.model.megatron import MegatronModel
 

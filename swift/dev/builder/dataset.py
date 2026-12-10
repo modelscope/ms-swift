@@ -302,12 +302,12 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
         # slice the global batch on the workers, so the client/driver loader stays unsharded.
         return per_device_batch_size * device_mesh.data_world_size, (None if distributed_config.mode
                                                                      in ('ray', 'remote') else device_mesh)
-    if distributed_config.nproc_per_node is None:
+    if distributed_config.world_size is None:
         # plain transformers torchrun (world size lives in the env, not the config): scale by the same
         # source twinkle's local initialize reads; mesh stays None to inherit twinkle's global DP mesh
         from twinkle.utils import Platform
         return per_device_batch_size * Platform.get_world_size(), None
-    # Megatron path: build_parallel_mesh sizes the DP layout off nproc_per_node; under ray the loader is
+    # Megatron path: build_parallel_mesh sizes the DP layout off the trainer's card count; under ray the loader is
     # a bare driver loader and the DP scatter happens later in model.forward_backward('slice_dp')
     from swift.dev.builder.model import build_parallel_mesh
     mesh = build_parallel_mesh(distributed_config)

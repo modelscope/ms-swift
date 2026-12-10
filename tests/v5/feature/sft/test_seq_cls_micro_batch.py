@@ -63,8 +63,8 @@ def _train(model_path, data_path, out_dir, dump_dir):
             TemplateConfig(template='qwen2_5', max_length=128),
             DatasetConfig(dataset=[data_path], dataset_shuffle=False),
             TrainConfig(learning_rate=1e-6, per_device_train_batch_size=1, gradient_accumulation_steps=2, max_steps=2),
-            # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
-            # nproc_per_node to size the Ray 'model' DeviceGroup.
+            # mode='local' explicit: one in-process run on a single card; the 'ray' default sizes the Ray
+            # 'model' DeviceGroup by every visible device.
             DistributedConfig(mode='local'),
             CheckpointConfig(save_strategy='steps', save_steps=1),
             logging_config=LoggingConfig(logging_steps=1),

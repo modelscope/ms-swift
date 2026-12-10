@@ -25,7 +25,7 @@
 # None). With the 2 GB default the screenshot step dies with "Browser.new_page: Target crashed";
 # any cap up to 64 GB still crashes Chromium, 512 GB and above work.
 #
-# mode=remote (twinkle-server): drop CUDA_VISIBLE_DEVICES, --nproc_per_node and --vllm_mode (the sampler
+# mode=remote (twinkle-server): drop CUDA_VISIBLE_DEVICES, --parallel_spec and --vllm_mode (the sampler
 # is the server's own) and --attn_impl / --torch_dtype (the server owns the served model), add the
 # server's flags, and point the adapter at its saved checkpoint:
 #   --mode remote --backend megatron --server_base_url <url> --orm_adapters twinkle://<training id>/...
@@ -59,7 +59,7 @@ swift rl \
     --sandbox_command_timeout 120 \
     --sandbox_memory_limit_gb 9999 \
     --max_trajectory_tokens 6144 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \

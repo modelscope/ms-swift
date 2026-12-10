@@ -40,7 +40,7 @@ def build_offline_objects(
     if rl_config is None:
         Perf.initialize({})
     # Derive and validate first: process_configs is what sizes a ray run's DeviceGroup
-    # (nproc_per_node), and initialize_supervised_twinkle needs that width to declare it.
+    # (the trainer's card count), and initialize_supervised_twinkle needs that width to declare it.
     process_and_validate(
         model_config,
         template_config,

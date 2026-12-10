@@ -75,7 +75,7 @@ def test_sp_on_megatron_backend_is_rejected():
             **{
                 'template_config.sequence_parallel_size': 2,
                 'distributed_config.backend': 'megatron',
-                'distributed_config.nproc_per_node': 2,
+                'distributed_config.parallel_spec': 'dp2',
             })
 
 
@@ -87,7 +87,7 @@ def test_sp_with_unwired_rl_type_is_rejected(rl_type):
             rl_type=rl_type,
             **{
                 'template_config.sequence_parallel_size': 2,
-                'distributed_config.nproc_per_node': 2,
+                'distributed_config.parallel_spec': 'dp2',
             },
         )
 
@@ -99,7 +99,7 @@ def test_sp_with_ppo_is_accepted_because_the_critic_uses_its_own_mesh():
         rl_type='ppo',
         **{
             'template_config.sequence_parallel_size': 2,
-            'distributed_config.nproc_per_node': 2,
+            'distributed_config.parallel_spec': 'dp2',
         },
     )
 
@@ -111,7 +111,7 @@ def test_sp_with_wired_rl_types_is_accepted(rl_type):
         rl_type=rl_type,
         **{
             'template_config.sequence_parallel_size': 2,
-            'distributed_config.nproc_per_node': 2,
+            'distributed_config.parallel_spec': 'dp2',
         },
     )
 
@@ -150,7 +150,7 @@ def test_wired_rl_fsdp_sp_is_accepted(rl_type):
         **{
             'template_config.sequence_parallel_size': 2,
             'distributed_config.mode': 'ray',
-            'distributed_config.nproc_per_node': 2,
+            'distributed_config.parallel_spec': 'dp2',
             'distributed_config.fsdp': 'full_shard',
         })
 
@@ -163,7 +163,7 @@ def test_rft_fsdp_sp_is_accepted_because_they_are_two_mesh_dimensions():
         **{
             'template_config.sequence_parallel_size': 2,
             'distributed_config.mode': 'ray',
-            'distributed_config.nproc_per_node': 2,
+            'distributed_config.parallel_spec': 'dp2',
             'distributed_config.fsdp': 'full_shard',
         })
 
@@ -213,15 +213,18 @@ def test_sp_without_torchrun_is_rejected():
         _validate(**{'template_config.sequence_parallel_size': 2})
 
 
-def test_mesh_builder_returns_none_when_sp_is_off():
+def test_mesh_builder_returns_none_when_sp_is_off(monkeypatch):
     """sp=1 must reach TransformersModel with NO mesh -- the deliberate default-mesh local path."""
     from swift.dev.builder import build_dp_mesh
     from swift.dev.config import DistributedConfig
 
     assert build_dp_mesh(DistributedConfig(mode='local'), 1) is None
     # Ray mode now BUILDS the dp x ulysses mesh (the online-RL SP path reads it), with dp
-    # spanning all nproc_per_node ranks and ulysses at the requested sp size.
-    mesh = build_dp_mesh(DistributedConfig(mode='ray', nproc_per_node=4), 2)
+    # spanning every trainer card and ulysses at the requested sp size. The cards come from
+    # NPROC_PER_NODE (no launcher, no layout).
+    monkeypatch.delenv('WORLD_SIZE', raising=False)
+    monkeypatch.setenv('NPROC_PER_NODE', '4')
+    mesh = build_dp_mesh(DistributedConfig(mode='ray'), 2)
     assert mesh is not None and mesh.ulysses_size == 2
 
 

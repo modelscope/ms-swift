@@ -141,7 +141,7 @@ def prepare_training_model(
                 and bool(unsharded_multimodal_modules(model_loader, full_tuner)))
 
             if (distributed_config.fsdp and distributed_config.backend != 'megatron'
-                    and (distributed_config.nproc_per_node or Platform.get_world_size()) > 1
+                    and (distributed_config.world_size or Platform.get_world_size()) > 1
                     and processor_cp_size(distributed_config) == 1 and template.multimodal_graph_adapter is not None
                     and not towers_whole):
                 options['uniform_multimodal_graph'] = True

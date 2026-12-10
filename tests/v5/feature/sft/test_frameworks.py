@@ -40,8 +40,8 @@ def _run_causal_lm(model_path, data_path, out_dir, train_config):
         TemplateConfig(template='qwen2_5', max_length=256),
         DatasetConfig(dataset=[data_path], dataset_shuffle=False),
         train_config,
-        # mode='local' explicit: one in-process run on a single card; the 'ray' default requires
-        # nproc_per_node to size the Ray 'model' DeviceGroup.
+        # mode='local' explicit: one in-process run on a single card; the 'ray' default sizes the Ray
+        # 'model' DeviceGroup by every visible device.
         DistributedConfig(mode='local'),
         CheckpointConfig(),
         output_dir=out_dir,
