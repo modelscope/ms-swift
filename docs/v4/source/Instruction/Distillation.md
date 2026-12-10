@@ -121,14 +121,14 @@ swift 提供三种蒸馏训练方法，它们共享同一套教师基础设施�
 | `--teacher_deepspeed` | None | 教师模型的 DeepSpeed 配置（如 `zero3`） |
 | `--offload_teacher_model` | False | 非前向阶段将教师卸载到 CPU（仅 `teacher_model` 生效） |
 
-完整参数说明见[命令行参数](./Command-line-parameters.md#rewardteacher模型参数)。
+完整参数说明见[命令行参数](./Command-line-parameters.md#reward-teacher)。
 
 #### 外部教师 API
 
 通过 `swift deploy --model xxx --infer_backend vllm` 部署教师服务后，训练进程按 prompt 向 API 请求 logprobs，无需在训练卡上加载教师权重。
 
 - **GKD**：需设置 `--gkd_logits_topk`（API 仅返回 top-k logprobs），用于计算 JSD 散度损失。
-- **OPD-RL**：取采样 token 的 logp（`prompt_logprobs=0`），注入 advantage；系数由全局 `--teacher_kl_coef` 控制（见 [3.2](#32-opd-rlkl-作为-rl-advantage)）。
+- **OPD-RL**：取采样 token 的 logp（`prompt_logprobs=0`），注入 advantage；系数由全局 `--teacher_kl_coef` 控制（见 [3.2](#opd-rl-kl-rl-advantage)）。
 
 #### Multi-Teacher（多教师路由）
 
