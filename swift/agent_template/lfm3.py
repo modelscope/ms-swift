@@ -25,31 +25,28 @@ class LFM3AgentTemplate(Qwen3CoderAgentTemplate):
     def _format_tool_responses(self, assistant_content: str, tool_messages):
         # Official LFM3 renders tool results as a `tool` turn, not as a user turn.
         chat_sep = (self.template_meta.chat_sep or []) if hasattr(self, 'template_meta') else ['<|im_end|>\n']
-        # The tool turn is the query of the next round, so close it with the assistant header.
-        return assistant_content, chat_sep + [
-            '<|im_start|>tool\n',
-            self._get_tool_responses(tool_messages),
-            '<|im_end|>\n',
+        return assistant_content, chat_sep + self._get_tool_response_turns(tool_messages) + [
             '<|im_start|>assistant\n',
         ]
 
     def _format_standalone_tool_responses(self, tool_messages) -> 'Prompt':
-        # Official role for tool results is `tool`:
+        # Official role for tool results is `tool`, one turn per message:
         # `<|im_start|>tool\n<tool_response>...</tool_response><|im_end|>\n`.
-        return [
-            '<|im_start|>tool\n',
-            self._get_tool_responses(tool_messages),
-            '<|im_end|>\n',
-        ]
+        return self._get_tool_response_turns(tool_messages)
 
-    def _get_tool_responses(self, tool_messages):
-        # Official jinja: `<tool_response>\n{content}\n</tool_response>`, no trailing newline.
-        return '\n'.join(f'<tool_response>\n{m["content"]}\n</tool_response>' for m in tool_messages)
+    def _get_tool_response_turns(self, tool_messages) -> 'Prompt':
+        # The official jinja renders each tool message as its own
+        # `<|im_start|>tool\n<tool_response>\n{content}\n</tool_response><|im_end|>\n` turn;
+        # tool results of one round are never merged into a single `tool` turn.
+        turns: 'Prompt' = []
+        for message in tool_messages:
+            turns += ['<|im_start|>tool\n', f'<tool_response>\n{message["content"]}\n</tool_response>', '<|im_end|>\n']
+        return turns
 
     def _format_tool_user_followup(self, tool_messages, user_messages) -> 'Prompt':
-        # Tool results are a `tool` turn; the following user turns keep the user role.
+        # Tool results are `tool` turns; the following user turns keep the user role.
         res = list(self.template_meta.chat_sep or [])
-        res += ['<|im_start|>tool\n', self._get_tool_responses(tool_messages), '<|im_end|>\n']
+        res += self._get_tool_response_turns(tool_messages)
         for message in user_messages:
             res += ['<|im_start|>user\n', message['content'], '<|im_end|>\n']
         res.append('<|im_start|>assistant\n')
