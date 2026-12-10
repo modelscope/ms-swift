@@ -16,6 +16,8 @@ export USE_SWIFT_V5=1
 # --max_completion_length caps one turn, --max_trajectory_tokens the whole episode, and --max_length must fit
 # the accumulated turns. train/completion_length reports the multi-turn length. For a smoke run take a `#64`
 # slice, --max_steps 4 and --sandbox_num_envs 1, keeping --max_turns and --tools.
+#
+# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler; sandbox envs are CPU processes, not GPUs
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \

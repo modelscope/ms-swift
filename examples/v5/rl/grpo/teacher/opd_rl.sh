@@ -5,6 +5,9 @@ export USE_SWIFT_V5=1
 #
 # --sampler_mode standalone, cards in order: --parallel_spec dp1 = trainer [0], --sampler_parallel_spec dp1 =
 # policy sampler [1], --teacher_sampler_parallel_spec tp1dp1 = teacher sampler [2].
+#
+# Layout (standalone):
+#   [0] trainer dp1 | [1] policy sampler dp1 | [2] teacher sampler tp1dp1
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --rlhf_type grpo \

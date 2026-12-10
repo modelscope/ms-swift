@@ -6,6 +6,9 @@ export USE_SWIFT_V5=1
 #
 # --sampler_mode standalone, cards taken in order: --parallel_spec dp1 = trainer [0], --sampler_parallel_spec
 # dp1 = student sampler [1], --teacher_sampler_parallel_spec dp1 = one card per teacher, [2] and [3].
+#
+# Layout (standalone):
+#   [0] trainer dp1 | [1] student sampler dp1 | [2] teacher#0 `math` | [3] teacher#1 `code`
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \

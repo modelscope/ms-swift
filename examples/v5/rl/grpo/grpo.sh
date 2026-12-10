@@ -20,6 +20,9 @@ export USE_SWIFT_V5=1
 # Judge convergence by the reward curve, not the loss: watch `train/total_reward`, `train/completion_length`
 # and `train/clip_ratio` / `train/approx_kl`. --log_entropy true adds `train/entropy` (logging only).
 # For a quick smoke run shrink the policy, take a `#64` slice and cap --max_steps 4.
+#
+# Layout (colocate, no --parallel_spec -> trainer takes every visible card):
+#   [0]  trainer dp1 + vLLM sampler dp1  -- same card, time-shared; engine sleeps while training
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \

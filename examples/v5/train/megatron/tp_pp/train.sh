@@ -10,6 +10,9 @@ export USE_SWIFT_V5=1
 #
 # To fit a bigger model: --use_distributed_optimizer for full-parameter training, and
 # --optimizer_cpu_offload true --optimizer_offload_fraction 1 when the optimizer state no longer fits.
+#
+# Layout (tp2 on 2 cards): [0][1] = one tensor-parallel group, every layer split across both cards
+#   --parallel_spec tp2pp2 on 4 cards: [0][1] = pp stage0 (tp2) -> [2][3] = pp stage1 (tp2)
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \

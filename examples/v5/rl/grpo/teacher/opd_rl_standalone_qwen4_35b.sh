@@ -9,6 +9,9 @@ set -euo pipefail
 #
 # The 35B teacher needs tensor parallel over two cards (~70 GB of weights, ~35 GB per card); a single-card
 # teacher replica would not fit alongside its KV cache.
+#
+# Layout (standalone):
+#   [0][1][2][3] trainer dp4 | [4] [5] policy sampler dp2 | [6][7] teacher tp2 (one 35B replica)
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \

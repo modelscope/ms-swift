@@ -6,6 +6,9 @@ export USE_SWIFT_V5=1
 #
 # --teacher_backend model scores by forward pass, so --teacher_model_parallel_spec dp1 must match the trainer
 # layout. Cards in order: trainer [0], policy sampler [1], teacher [2], all under --sampler_mode standalone.
+#
+# Layout (standalone):
+#   [0] trainer dp1 | [1] policy sampler dp1 | [2] teacher model dp1 (forward scoring, layout matches trainer)
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --rlhf_type grpo \

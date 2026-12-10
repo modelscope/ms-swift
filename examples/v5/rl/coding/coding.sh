@@ -15,6 +15,8 @@
 #
 # For --mode remote drop CUDA_VISIBLE_DEVICES, --sampler_mode, --attn_impl and --torch_dtype (the server owns the
 # served model) and add --server_base_url plus --orm_adapters twinkle://<training id>/...
+#
+# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler + the --orm reward model behind its HTTP endpoint
 export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \

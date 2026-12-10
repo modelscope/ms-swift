@@ -3,6 +3,9 @@ export USE_SWIFT_V5=1
 # qwen4_moe LoRA GRPO: vLLM colocate on 8 GPUs (--parallel_spec fsdp8). The installed vLLM must register
 # Qwen4Moe since rollout decodes inside it; the frozen PLE table is loaded by the sampler from the checkpoint.
 # --orm accuracy reads the dataset `solution` column; --num_generations 8 is the group size, --beta the KL weight.
+#
+# Layout (colocate, fsdp8): [0..7] trainer = one FSDP2 shard group, sampler = one vLLM replica per card
+#   both share the same 8 cards; the engine sleeps while the trainer holds them
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \

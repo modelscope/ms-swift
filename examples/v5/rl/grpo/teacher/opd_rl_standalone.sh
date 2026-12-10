@@ -9,6 +9,9 @@ set -euo pipefail
 # --sampler_mode standalone, cards in order: --parallel_spec dp4 = trainer [0,1,2,3] (one LoRA replica per card),
 # --sampler_parallel_spec dp2 = two policy sampler replicas [4,5], --teacher_sampler_parallel_spec dp2 = two
 # Qwen3.5-9B teacher replicas [6,7].
+#
+# Layout (standalone, dp2 = one replica per card):
+#   [0][1][2][3] trainer dp4 | [4] [5] policy sampler dp2 | [6] [7] teacher sampler dp2
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \

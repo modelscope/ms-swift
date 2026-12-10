@@ -6,6 +6,9 @@ export USE_SWIFT_V5=1
 #
 # --teacher_backend model is what makes a separate teacher view possible; --lmbda 1.0 trains purely on-policy.
 # --sampler_mode colocate shares the sampler with training on these cards.
+#
+# Layout (colocate, no *_parallel_spec -> every role overlays the trainer's cards):
+#   [0][1][2][3] = trainer dp4 + student sampler + frozen 9B teacher (model backend, same layout)
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \

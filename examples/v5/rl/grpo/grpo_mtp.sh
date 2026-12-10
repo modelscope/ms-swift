@@ -19,6 +19,9 @@ export USE_SWIFT_V5=1
 # --offload_optimizer true frees the optimizer state during rollout so trainer and vLLM fit on one card;
 # --gradient_accumulation_fusion false avoids the APEX kernel. Keep --max_completion_length long enough to
 # finish the derivation, or every sibling gets reward 0 and the group has no advantage.
+#
+# Layout (colocate, one card): [0] = Megatron trainer (full params) + vLLM sampler with the MTP drafter
+#   --offload_optimizer true moves optimizer state to CPU during rollout; --sleep_level 1 frees the engine
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \

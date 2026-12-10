@@ -13,6 +13,8 @@ if [[ "$MODEL_TYPE" == hy_v4_flash_vl ]]; then
 else
     MODEL=${MODEL:-Tencent-Hunyuan/Hy4-Flash}
 fi
+# Layout (--parallel_spec fsdp$WORLD, cluster-wide width from NPROC_TOTAL):
+#   [0 .. WORLD-1] = one FSDP2 shard group, params/grads/optimizer split across every card of every node
 swift sft \
     --model "$MODEL" --model_type "$MODEL_TYPE" \
     --dataset "${DATASET:?Set DATASET to the text or VL fine-tuning dataset}" \

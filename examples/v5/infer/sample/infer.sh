@@ -4,6 +4,9 @@ export USE_SWIFT_V5=1
 # --orm accuracy is a rule (no GPU); --prm names a reward model that keeps its weights on GPU, so it needs
 # its own cards: --parallel_spec dp2 = sampler on [0,1], --prm_parallel_spec dp2 = PRM on [2,3].
 # --num_samples 8 draws a best-of-8 group per prompt and --output_format all stores each candidate's scores.
+#
+# Layout (cards taken in order, --orm accuracy is a rule and holds no card):
+#   [0] [1] sampler dp2 (two vLLM replicas) | [2] [3] PRM dp2 (reward model on its own cards)
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \

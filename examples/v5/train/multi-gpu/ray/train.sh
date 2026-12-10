@@ -7,6 +7,8 @@ export USE_SWIFT_V5=1
 #
 # --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel whose bf16 backward returns NaN on long rows;
 # --attn_impl eager is the fallback where flash-attn is absent.
+#
+# Layout (pure dp2, no --parallel_spec needed): [0] rank0 | [1] rank1 -- one full model replica per card
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --model Qwen/Qwen3.5-4B \

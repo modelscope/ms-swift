@@ -12,6 +12,9 @@ export USE_SWIFT_V5=1
 #
 # Single-box simulation: two terminals, MASTER_ADDR=127.0.0.1 and disjoint CUDA_VISIBLE_DEVICES.
 # Add --deepspeed zero2 (or zero3) to shard the optimizer/parameters for full-parameter training.
+#
+# Layout (NNODES x NPROC_PER_NODE = 4 ranks, pure dp): node0 [0][1] | node1 [0][1] (each node's local indices)
+#   one full replica per rank; zero2/zero3 shards optimizer/params across those same 4 ranks
 NNODES=${NNODES:-2} \
 NPROC_PER_NODE=${NPROC_PER_NODE:-2} \
 NODE_RANK=${NODE_RANK:?set NODE_RANK: 0 on the rank-0 node, 1..NNODES-1 on the workers} \

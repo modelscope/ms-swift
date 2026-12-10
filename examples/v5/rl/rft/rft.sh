@@ -16,6 +16,8 @@ export USE_SWIFT_V5=1
 # --sampler_mode colocate shares the trainer's cards with the sampler; standalone gives them separate groups.
 # The run is bounded by --rft_iterations, not --max_steps. For a smoke run take a `#64` slice and
 # --rft_iterations 1.
+#
+# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler, time-shared between rollout and SFT rounds
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type rft \

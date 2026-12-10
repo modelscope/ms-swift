@@ -16,6 +16,10 @@ export USE_SWIFT_V5=1
 # Judge by rewards/margins rising and rewards/accuracies approaching 1, not the loss. There is no eval loop:
 # --eval_steps / --split_dataset_ratio raise. --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel whose
 # bf16 backward returns NaN.
+#
+# Layout (no --parallel_spec -> trainer takes every visible card):
+#   [0] trainer dp1 (LoRA) -- reference is the same base with the adapter disabled, no second card
+#   full-parameter on one card: add --sampler_mode colocate --offload_ref_model true -> [0] trainer + reference
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type dpo \

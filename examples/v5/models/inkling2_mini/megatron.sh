@@ -3,6 +3,8 @@ export USE_SWIFT_V5=1
 # inkling2_mini LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node). Needs an
 # mcore-bridge build registering inkling2_loop; --expert_model_parallel_size must be >=2 (EP=1 exceeds the TE
 # tensor limit). --attn_impl local is Megatron's attention; --recompute_granularity trades memory for speed.
+#
+# Layout (ep8 on 8 ranks, tp1 pp1): [0]..[7] each hold 1/8 of the experts; dense weights replicated per rank
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \

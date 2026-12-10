@@ -2,6 +2,8 @@
 # Nanbeige4.3-3B LoRA SFT: transformers backend, single GPU. Looped decoder (22 layers x num_loops=2), so
 # --attn_impl sdpa and the KV cache stays off (both loops reuse the same layers). --max_length drives memory:
 # ~13.4 GiB at 512, so raise it only on a card with the room.
+#
+# Layout (one card, no --parallel_spec): [0] = trainer dp1, the whole model on one card
 export USE_SWIFT_V5=1
 NPROC_PER_NODE=1 \
 CUDA_VISIBLE_DEVICES=0 \

@@ -3,6 +3,9 @@ export USE_SWIFT_V5=1
 # inkling2_mini LoRA GRPO: vLLM colocate on 8 GPUs (--parallel_spec fsdp8). The installed vLLM must register
 # Inkling2Loop (transformers>=5.24) since rollout decodes inside it; otherwise use dpo.sh. --attn_impl eager is
 # REQUIRED (4D looped mask). --orm accuracy scores the answer; --num_generations 8 is the group size.
+#
+# Layout (colocate, fsdp8): [0..7] trainer = one FSDP2 shard group, sampler = one vLLM replica per card
+#   both share the same 8 cards; the engine sleeps while the trainer holds them
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift rl \

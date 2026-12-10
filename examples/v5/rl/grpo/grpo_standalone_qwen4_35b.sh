@@ -9,6 +9,10 @@ set -euo pipefail
 #
 # --target_modules q_proj k_proj v_proj o_proj limits MoE LoRA to the attention projections: all-linear also
 # wraps the packed expert tensors, which bloats the adapter and every weight sync.
+#
+# Layout (standalone):
+#   [0][1][2][3]   trainer dp4     -- one bf16 replica (~70 GB) + adapter per card
+#   [4][5] [6][7]  sampler tp2dp2  -- two vLLM replicas, each tensor-parallel over 2 cards
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen4-35B-A3B \

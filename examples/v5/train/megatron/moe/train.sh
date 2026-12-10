@@ -8,6 +8,9 @@ export USE_SWIFT_V5=1
 # --micro_batch_size / --global_batch_size are Megatron's batch knobs. Bigger sparse models raise ep (and add
 # --pipeline_model_parallel_size) across more nodes; full-parameter training wants --use_distributed_optimizer,
 # plus --optimizer_cpu_offload true when the state does not fit.
+#
+# Layout (ep4 on 4 ranks, tp1 pp1): [0] experts 0-31 | [1] 32-63 | [2] 64-95 | [3] 96-127
+#   dense/attention weights are replicated per rank; tokens alltoall to the ranks owning their top-8 experts
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=4 \
 CUDA_VISIBLE_DEVICES=0,1,2,3 \

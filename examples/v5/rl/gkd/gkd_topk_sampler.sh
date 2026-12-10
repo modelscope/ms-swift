@@ -6,6 +6,9 @@ export USE_SWIFT_V5=1
 # --sampler_mode standalone gives each role its own cards, taken in order: --parallel_spec dp1 = trainer [0],
 # --sampler_parallel_spec dp1 = student sampler [1], --teacher_sampler_parallel_spec tp2dp1 = one teacher
 # replica tensor-parallel over [2,3].
+#
+# Layout (standalone):
+#   [0] trainer dp1 | [1] student sampler dp1 | [2][3] teacher sampler tp2dp1 (one replica)
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \

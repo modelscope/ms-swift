@@ -9,6 +9,10 @@ set -euo pipefail
 #
 # Move cards between the two specs to balance the run: more to the sampler if the trainer waits for rollouts,
 # more to the trainer if the sampler cannot keep it fed. Standalone is also what --async_mode requires.
+#
+# Layout (standalone, cards taken in order):
+#   [0][1][2][3]  trainer dp4  -- one LoRA replica per card
+#   [4][5][6][7]  sampler dp4  -- one vLLM replica per card
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \

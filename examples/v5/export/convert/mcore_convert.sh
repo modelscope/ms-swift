@@ -4,6 +4,9 @@ export USE_SWIFT_V5=1
 # --to_mcore converts HF -> torch_dist, --to_hf the other way (--mcore_model is then the source). The
 # parallel sizes define the mcore layout, so to_hf must use one that can read those shards.
 # --test_convert_precision compares both models' outputs (needs a second model in memory).
+#
+# Layout (4 ranks = tp2 x pp2, dp1; both legs use these sizes):
+#   [0][1] = pp stage0 (tp2) -> [2][3] = pp stage1 (tp2); ep2 shards experts inside the tp2 ranks, no extra cards
 
 # safetensors -> torch_dist
 NPROC_PER_NODE=4 \

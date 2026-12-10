@@ -4,6 +4,9 @@ export USE_SWIFT_V5=1
 # --external_plugins loads custom_tools.py and --tools selects the `calculator` tool registered there;
 # --max_turns caps the rounds and --sandbox_num_envs the concurrent workspaces. --parallel_spec dp4 puts one
 # vLLM replica per visible card. --num_samples 8 + --output_format all keep every candidate and its trajectory.
+#
+# Layout (--parallel_spec dp4: dp = replica count, each replica owns tp*pp = 1 card):
+#   [0] vLLM replica0 | [1] replica1 | [2] replica2 | [3] replica3
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \

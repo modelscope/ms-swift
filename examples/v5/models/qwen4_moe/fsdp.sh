@@ -3,6 +3,8 @@ export USE_SWIFT_V5=1
 # qwen4_moe LoRA SFT: FSDP2 on 8 GPUs through Ray (--parallel_spec fsdp8, run once on the head node).
 # NGRAM_EMBEDDING_CPU_OFFLOAD keeps the frozen PLE n-gram table on host memory; all-linear skips the QSA
 # indexer. --experts_impl grouped_mm runs the experts as one grouped GEMM; --gradient_checkpointing saves memory.
+#
+# Layout (fsdp8): [0..7] = one FSDP2 shard group, params/grads/optimizer split across all 8 cards
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \

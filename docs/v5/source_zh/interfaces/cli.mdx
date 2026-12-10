@@ -552,7 +552,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 
 `swift rl` 使用。除本节外还接受训练，采样，奖励参数。
 
-- 🔥rl_type: 算法类型，可选为'dpo'，'orpo'，'simpo'，'kto'，'cpo'，'rm'，'ppo'，'grpo'，'gkd'，'rft'。默认为'dpo'。
+- 🔥rl_type: 算法类型，可选为'dpo'，'orpo'，'simpo'，'kto'，'cpo'，'rm'，'ppo'，'grpo'，'gkd'，'rft'，'real'。默认为'dpo'。
 - ref_model: 参考模型的 id 或路径。使用 dpo，kto，ppo，grpo 等算法且全参数训练时需要传入。默认为 None，设置为 `--model`。
 - ref_adapters: 参考模型的 adapter 路径列表。使用 SFT 产生的 LoRA 权重进行 DPO/KTO/GRPO 时，设置 `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`；该场景断点续训时设置 `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`。默认为 `[]`。
 - ref_model_type: 同 model_type，作用于参考模型。默认为 None。

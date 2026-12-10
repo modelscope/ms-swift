@@ -8,6 +8,8 @@ export USE_SWIFT_V5=1
 # --parallel_spec dp$NPROC_TOTAL is the TOTAL rank count across all nodes (nodes x gpus-per-node).
 # --per_device_train_batch_size is per rank, so the global batch is per_device x dp x gradient_accumulation.
 # Single-box simulation: ray start --head --num-gpus=4, then RAY_ADDRESS=auto NPROC_TOTAL=4 bash train.sh.
+#
+# Layout (dp$NPROC_TOTAL = nodes x gpus-per-node, e.g. 2x2): node0 [0][1] | node1 [2][3], one replica per rank
 RAY_ADDRESS=${RAY_ADDRESS:-auto} \
 NPROC_TOTAL=${NPROC_TOTAL:-4} \
 CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-0,1,2,3} \

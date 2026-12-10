@@ -20,6 +20,9 @@ export USE_SWIFT_V5=1
 # --sampler_mode colocate puts every role on the trainer's cards; --critic_parallel_spec / --orm_parallel_spec
 # give a role its own layout. Watch train/total_reward climbing with train/explained_variance (how well the
 # critic predicts returns). --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel with NaN bf16 backward.
+#
+# Layout (colocate, no --parallel_spec -> every role inherits the trainer's cards):
+#   [0] policy + critic + reward model + vLLM sampler, time-sharing one card (LoRA reference = adapter-disabled base)
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type ppo \

@@ -14,6 +14,9 @@ export USE_SWIFT_V5=1
 #
 # Async proof: policy_version must advance every window while version_span_mean / max_partial_span stay
 # <= max_staleness (a fast run legitimately shows 0). Also watch partial_ratio and trainer_idle_ratio.
+#
+# Layout (standalone):
+#   [0][1]  trainer dp2  -- updates on window N | [2]  sampler dp1  -- generates window N+1
 CUDA_VISIBLE_DEVICES=0,1,2 \
 swift rl \
     --rlhf_type grpo \

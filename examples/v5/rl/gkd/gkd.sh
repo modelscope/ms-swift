@@ -8,7 +8,10 @@ set -euo pipefail
 # generations: 1.0 is purely on-policy, below 1 mixes in the dataset's own completions.
 #
 # --sampler_mode colocate shares the student sampler with training (--vllm_gpu_memory_utilization leaves room
-# for it); the frozen teacher takes two further cards. --sft_alpha adds an SFT term on the target response.
+# for it); a model-backend teacher inherits the trainer's layout. --sft_alpha adds an SFT term on the response.
+#
+# Layout (colocate, no *_parallel_spec -> every role overlays the trainer's cards):
+#   [0][1][2][3] = trainer dp4 + student sampler + frozen 9B teacher (model backend, same layout)
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \
     --model Qwen/Qwen3.5-4B \

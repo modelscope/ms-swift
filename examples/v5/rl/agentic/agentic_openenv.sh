@@ -13,6 +13,8 @@ export USE_SWIFT_V5=1
 # Tune the env through --sandbox_env_kwargs (JSON forwarded to its constructor); --sandbox_command_timeout and
 # --sandbox_memory_limit_gb only feed the local / microVM builders and are dead here. Scoring is unchanged:
 # --orm accuracy scores the finished trajectory. --sandbox_kind openenv_client instead needs --sandbox_api_url.
+#
+# Layout (colocate, one card): [0] = trainer dp1 + vLLM sampler; coding_env runs in-process on CPU
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" \
 CUDA_VISIBLE_DEVICES=0 \

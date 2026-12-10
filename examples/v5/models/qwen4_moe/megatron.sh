@@ -3,6 +3,8 @@ export USE_SWIFT_V5=1
 # qwen4_moe LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node). Needs an
 # mcore-bridge build registering the qwen4_moe -> qwen4_exp alias. --target_modules names the mcore projection
 # names; --global_batch_size is the whole-step batch; NGRAM_EMBEDDING_CPU_OFFLOAD keeps the PLE table on host.
+#
+# Layout (tp1 pp1 ep8 on 8 ranks): [0]..[7] each hold 1/8 of the experts; dense weights replicated per rank
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \

@@ -8,6 +8,9 @@ export USE_SWIFT_V5=1
 # NPROC_PER_NODE=4), and --deepspeed zero2/zero3 or --fsdp fsdp2 to shard optimizer state / grads / parameters.
 #
 # --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel whose bf16 backward returns NaN on long rows.
+#
+# Layout (dp2): [0] rank0 | [1] rank1 -- one full replica per card
+#   dp2sp2 on 4 cards: [0][1] = Ulysses sp group of rank0 | [2][3] = sp group of rank1
 NPROC_PER_NODE=2 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
