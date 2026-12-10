@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
-# Run manually on the Ascend validation host from the repository root.
+# Run manually from the repository root.
 set -euo pipefail
 : "${D3_MODEL_DIR:?Set the local D3 release directory}"
 : "${D3_OUTPUT_DIR:?Set a separate output directory}"
-export HF_HUB_OFFLINE=1
-export TRANSFORMERS_OFFLINE=1
-export SWIFT_SINGLE_DEVICE_MODE=1
-export ASCEND_RT_VISIBLE_DEVICES="${ASCEND_RT_VISIBLE_DEVICES:-0}"
 swift sft \
     --model "$D3_MODEL_DIR" --model_type d3 --task_type decision \
     --external_plugins examples/v4/train/decision/dataset.py \

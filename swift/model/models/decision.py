@@ -629,7 +629,6 @@ D3_TRANSFORMERS_REQUIREMENT = 'transformers>=5.13.1'
 
 class D3ModelLoader(ScoringModelLoader):
     head_cls = D3ReadoutHead
-    default_trust_remote_code = False
 
     def get_config(self, model_dir):
         from transformers.utils.versions import require_version
@@ -655,8 +654,6 @@ class D3ModelLoader(ScoringModelLoader):
                 raise ValueError('D3 requires the native Qwen3_5Model release backbone.')
             load_d3_config(model_dir)
             self._d3_shapes = validate_d3_weights(model_dir, config.text_config.hidden_size)
-        else:
-            config.d3_decision_config = saved_meta['decision_config']
         config.use_cache = config.text_config.use_cache = False
         # Reuse the release embeddings for the generation wrapper's unused vocabulary head.
         config.tie_word_embeddings = config.text_config.tie_word_embeddings = True
@@ -673,7 +670,10 @@ class D3ModelLoader(ScoringModelLoader):
         if os.path.isfile(os.path.join(model_dir, 'decision_config.json')):
             tokenizer.d3_config = load_d3_config(model_dir, tokenizer)
         else:
-            tokenizer.d3_config = config.d3_decision_config
+            saved_meta = D3ReadoutHead._read_saved_meta(model_dir)
+            if saved_meta is None:
+                raise FileNotFoundError(f'D3 decision metadata not found under {model_dir!r}.')
+            tokenizer.d3_config = saved_meta['decision_config']
         return tokenizer
 
     def get_model(self, model_dir, config, processor, model_kwargs):
@@ -707,8 +707,11 @@ class D3ModelLoader(ScoringModelLoader):
                 raise ValueError('D3 currently supports text only.')
         if kwargs.pop('past_key_values', None) is not None or kwargs.pop('use_cache', False):
             raise ValueError('D3 does not support a KV cache.')
-        for key in ('labels', 'logits_to_keep', 'num_items_in_batch', 'output_hidden_states', 'return_dict',
-                    'text_position_ids', 'mm_token_type_ids'):
+        return_dict = kwargs.pop('return_dict', None)
+        if return_dict is False:
+            raise ValueError('D3 forward always returns ScoringOutput; return_dict=False is not supported.')
+        for key in ('labels', 'logits_to_keep', 'num_items_in_batch', 'output_hidden_states', 'text_position_ids',
+                    'mm_token_type_ids'):
             kwargs.pop(key, None)
         # The release counts left padding in positions; the shared training collator does not.
         inputs = kwargs.get('input_ids')
@@ -724,7 +727,8 @@ class D3ModelLoader(ScoringModelLoader):
 
 register_model(
     ModelMeta(
-        MLLMModelType.d3, [ModelGroup([Model(hf_model_id='vllm-sr/d3-flash')], TemplateType.d3)],
+        MLLMModelType.d3,
+        [ModelGroup([Model(ms_model_id='vllm-sr/d3-flash', hf_model_id='vllm-sr/d3-flash')], TemplateType.d3)],
         D3ModelLoader,
         model_arch=ModelArch.qwen3_5,
         task_type='decision',

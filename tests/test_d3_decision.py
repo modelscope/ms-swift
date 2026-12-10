@@ -36,6 +36,9 @@ def test_transformers_version_guard(monkeypatch, installed, allowed):
     registered_requirement = Requirement(MODEL_MAPPING['d3'].requires[0])
     assert registered_requirement.name == 'transformers'
     assert (installed in registered_requirement.specifier) == allowed
+    model = MODEL_MAPPING['d3'].model_groups[0].models[0]
+    assert model.ms_model_id == 'vllm-sr/d3-flash'
+    assert model.hf_model_id == 'vllm-sr/d3-flash'
 
     original_version = versions.importlib.metadata.version
 
@@ -50,6 +53,13 @@ def test_transformers_version_guard(monkeypatch, installed, allowed):
     match = 'task_type=decision' if allowed else 'transformers>=5.13.1'
     with pytest.raises(error, match=match):
         loader.get_config('unused')
+
+
+def test_d3_forward_rejects_return_dict_false():
+    from swift.model.models.decision import D3ModelLoader
+
+    with pytest.raises(ValueError, match='return_dict=False'):
+        D3ModelLoader._d3_forward(object(), decision_meta={}, return_dict=False)
 
 
 @pytest.fixture(scope='module')
