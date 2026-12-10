@@ -66,8 +66,8 @@ def run_eval(model_config,
         summary = run_evaluator_api(api, datasets=datasets, model_id=model_name(model_config), task_config=task_config)
     else:
         _guard_backend(backend)
-        # One local engine, no Ray placement and no data-parallel mesh: multi-GPU tensor parallelism still
-        # works through engine_args (e.g. vllm_tensor_parallel_size), but DP-across-replicas is not wired for eval.
+        # One local engine, no Ray placement and no data-parallel mesh: the layout's tensor/pipeline
+        # width reaches the engine through engine_args, but replicas have no placement here.
         twinkle.initialize(mode='local')
         _, processor = load_model_processor(model_config)
         template = build_template(template_config, processor)

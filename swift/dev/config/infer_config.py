@@ -25,8 +25,10 @@ class InferConfig(Config):
     infer_api_key: Optional[str] = None
     # Requests batched into one engine call; transformers backend only (vLLM/SGLang self-batch).
     max_batch_size: int = 1
-    #: GPUs each sampler worker sees. 1 (default) = one worker per card; >1 shards ONE worker across
-    #: that many cards (dp = cards // this), letting device_map='auto' split an oversized model.
+    #: Cards each sampler worker spans. With vLLM/SGLang a worker spans the engine's tp*pp cards
+    #: (--parallel_spec, else the engine's own size knobs) and this only has to agree (1 follows the
+    #: engine). With transformers 1 (default) = one worker per card; >1 shards ONE worker across that
+    #: many cards (dp = cards // this), letting device_map='auto' split an oversized model.
     sampler_gpus_per_worker: int = 1
 
     # === Dataset ===

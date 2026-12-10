@@ -797,3 +797,172 @@ def test_world_size_reads_the_torchrun_launcher_in_local_mode(monkeypatch):
     assert DistributedConfig(backend='megatron', mode='local').world_size is None
 
 
+# --- bare card count ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize('bare', [4, '4', ' 4 ', '04'])
+def test_bare_card_count_is_normalized_at_construction(bare):
+    """Every reader sees the canonical spelling, also before process_configs runs (the Megatron shim,
+    the webui) or without it (a config built in Python)."""
+    assert DistributedConfig(mode='ray', parallel_spec=bare).parallel_spec == 'dp4'
+
+
+@pytest.mark.parametrize('bare', [True, 0, -1, 4.5, '4.5'])
+def test_bare_card_count_is_refused(bare):
+    with pytest.raises(ValueError, match='bare card count must be a positive integer'):
+        DistributedConfig(mode='ray', parallel_spec=bare)
+
+
+def test_megatron_shim_reads_a_bare_card_count_before_process_configs(monkeypatch):
+    """configure_megatron derives the gradient accumulation before process_configs is reached."""
+    from swift.dev.cli._megatron_compat import configure_megatron
+    from swift.dev.config import ModelConfig, TunerConfig
+
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    distributed = DistributedConfig(mode='ray', backend='megatron', parallel_spec='4')
+    train = TrainConfig(per_device_train_batch_size=1, global_batch_size=32)
+    configure_megatron(ModelConfig(model='m'), train, distributed, TunerConfig())
+    assert distributed.parallel_spec == 'dp4'
+    assert train.gradient_accumulation_steps == 8
+
+
+def test_every_parallel_spec_field_is_normalized_by_process_configs():
+    """The other holders (sampler, critic, reward channels) are normalized where they are derived."""
+    rollout, rl = RolloutConfig(sampler_parallel_spec='2'), RLConfig(rl_type='grpo', critic_parallel_spec='4')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(),
+        rollout_config=rollout,
+        rl_config=rl,
+    )
+    assert rollout.sampler_parallel_spec == 'dp2'
+    assert rl.critic_parallel_spec == 'dp4'
+
+
+# --- sampler layout -------------------------------------------------------------------
+
+
+def test_colocate_sampler_defaults_to_one_replica_per_card():
+    """Under colocate a sampler without a layout of its own takes every trainer card."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='dp2'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == 'dp2'
+    assert rollout.vllm_data_parallel_size == 2
+
+
+def test_colocate_sampler_spec_leaves_an_engine_it_cannot_split_to_validation():
+    """An engine with no width knobs is refused by validation, not by a KeyError in the derivation."""
+    rollout = RolloutConfig(sampler_mode='colocate', rollout_sampler='transformers', sampler_parallel_spec='dp1')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(parallel_spec='dp1'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec == 'dp1'
+
+
+def test_colocate_sampler_spec_waits_for_a_declared_card_count():
+    """Nothing declares the trainer's cards (a local run): no layout is written, not 'dpNone'."""
+    rollout = RolloutConfig(sampler_mode='colocate')
+    process_configs(
+        ModelConfig(model='m'),
+        TemplateConfig(),
+        DatasetConfig(),
+        TrainConfig(),
+        DistributedConfig(mode='local'),
+        rollout_config=rollout,
+    )
+    assert rollout.sampler_parallel_spec is None
+
+
+
+
+# --- the sampler's layout where the sampler IS the run (infer / eval / deploy) -----------
+
+
+def _sampler_parallel(distributed_config, rollout_config=None, backend='vllm'):
+    from swift.dev.config import sampler_engine_parallel
+
+    return sampler_engine_parallel(distributed_config, rollout_config, backend)
+
+
+def test_sampler_engine_parallel_reads_the_layout_axes(monkeypatch):
+    """parallel_spec is the sampler's layout: tp/pp are the engine width, dp the replica count, and
+    an unnamed replica count leaves every card to one more worker."""
+    import sys
+    import types
+
+    fake = types.SimpleNamespace(_visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2')) == (2, 1, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2pp2')) == (2, 2, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp2tp2')) == (2, 1, 2)
+    # a bare card count is one replica per card
+    assert _sampler_parallel(DistributedConfig(parallel_spec=8)) == (1, 1, 8)
+    # no layout: the engine's own size knobs spell the same widths, one size at a time
+    assert _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_tensor_parallel_size=4)) == (4, 1, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp8'),
+                             RolloutConfig(vllm_tensor_parallel_size=2, vllm_data_parallel_size=4)) == (2, 1, 4)
+    # a knob left alone is filled from the layout
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig()) == (2, 1, None)
+    # SGLang reads its own knobs
+    assert _sampler_parallel(DistributedConfig(), RolloutConfig(sglang_tp_size=2, sglang_pp_size=2),
+                            'sglang') == (2, 2, None)
+
+
+def test_sampler_engine_parallel_refuses_what_it_cannot_honour():
+    """A knob disagreeing with the layout, a training-only axis and a replica count that does not
+    span the cards are errors, never a silently dropped half of the layout."""
+    # the two spellings describe different widths
+    with pytest.raises(ValueError, match='different sampler layouts'):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp4'), RolloutConfig(vllm_tensor_parallel_size=2))
+    # the same width through both spellings is fine
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig(vllm_tensor_parallel_size=2)) == (
+        2, 1, None)
+    # the sampler engine has no cp / ep / ... axis
+    with pytest.raises(ValueError, match=r"no \['cp_size'\] axis"):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp2cp2'))
+    # transformers ('pt') has no tensor parallelism either
+    with pytest.raises(ValueError, match='transformers sampler has no'):
+        _sampler_parallel(DistributedConfig(parallel_spec='tp2'), backend='pt')
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp2'), backend='transformers') == (1, 1, 2)
+    # a written replica count spans the run's cards exactly: 2 replicas of a 4-way engine are 8
+    # cards, and a 2-card run cannot hold them
+    with pytest.raises(ValueError, match=r'\(8 cards\), but the run has 2 cards'):
+        _sampler_parallel(DistributedConfig(parallel_spec='dp2'), RolloutConfig(vllm_tensor_parallel_size=4))
+    # 'openai' / 'no' build no engine: no layout of theirs to refuse
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), backend='openai') == (1, 1, None)
+
+
+def test_sampler_engine_parallel_matches_a_written_replica_count_to_the_visible_cards(monkeypatch):
+    """Without a layout the run's cards are the visible ones: a dp knob naming fewer replicas than
+    those cards hold is refused, because the engine's data parallelism is replaced by the workers."""
+    import sys
+    import types
+
+    fake = types.SimpleNamespace(_visible_device_count=lambda: 8)
+    monkeypatch.setitem(sys.modules, 'swift.dev.builder.model', fake)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(ValueError, match=r'--vllm_data_parallel_size=2 .* \(2 cards\), but the run has 8 cards'):
+        _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_data_parallel_size=2))
+    # an in-process run declares no card count: nothing to match against
+    assert _sampler_parallel(DistributedConfig(mode='local'),
+                             RolloutConfig(vllm_data_parallel_size=2)) == (1, 1, 2)

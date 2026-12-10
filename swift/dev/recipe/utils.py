@@ -1710,11 +1710,14 @@ def initialize_rl_devices(
         requests.append((name, spec))
         group_widths[name] = width
     unnamed_flags = []
-    if manual_placement and distributed_config.parallel_spec is None:
+    # Without colocation the sampler owns other cards, so the trainer's share of the visible devices
+    # cannot be inferred; under colocate the trainer takes all of them and needs no layout.
+    if (manual_placement and distributed_config.parallel_spec is None
+            and rollout_config.sampler_mode != 'colocate'):
         unnamed_flags.append('--parallel_spec (the trainer)')
-    if manual_placement and rollout_config.sampler_parallel_spec is None and not (
-            set(_SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler].values())
-            & set(_changed_fields(rollout_config))):
+    sampler_knobs = set(_SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler, {}).values())
+    spelled_knobs = sampler_knobs & set(_changed_fields(rollout_config))
+    if manual_placement and rollout_config.sampler_parallel_spec is None and not spelled_knobs:
         unnamed_flags.append('--sampler_parallel_spec (the sampler)')
     missing = [*unnamed_flags, *(f'the layout of the {name} role' for name in unnamed_roles)]
     if missing:

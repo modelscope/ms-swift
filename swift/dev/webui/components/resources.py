@@ -186,13 +186,23 @@ class ModelComponent(ResourceComponent):
                 dist_kv['server_api_key'] = self.remote_target.server_api_key
         else:
             # The session boots ray; there is no local form. The placement rides the session's
-            # device plan: the card spec is the bare card count, parallel_spec shapes the mesh.
+            # device plan: without a layout the model is data parallel over every planned card.
             dist_kv.update({
                 'mode': 'ray',
                 'backend': backend,
-                'parallel_spec': str(self.params.get('parallel_spec') or self._card_count()),
+                'parallel_spec': str(self.params.get('parallel_spec') or f'dp{self._card_count()}'),
             })
         dist_config = _fill(config_pkg.DistributedConfig, dist_kv, self.node_id)
+        if self.remote_target is None:
+            from twinkle import DeviceMesh
+
+            # The DeviceGroup is planned with the node's whole card spec; a layout spanning fewer ranks
+            # would leave cards outside the model's mesh, silently shrinking its data-parallel size.
+            spec_ranks = DeviceMesh.from_spec(dist_config.parallel_spec).mesh.size
+            if spec_ranks != self._card_count():
+                raise ComponentError(f'{self.node_id}: parallel_spec={dist_config.parallel_spec!r} spans {spec_ranks} '
+                                     f'ranks, but the plan gives this node {self._card_count()} cards. Write a '
+                                     'layout that spans all of them (for example dp2tp2).')
         if self.remote_target is None and not self.remote_group:
             raise ComponentError(f'{self.node_id}: a model needs its planned DeviceGroup -- '
                                  'run it through a booted session (the resource page picks the cards)')

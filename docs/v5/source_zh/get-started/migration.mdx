@@ -25,7 +25,7 @@ pip install 'ms-swift>=5.0.0'
 - **默认 Ray**：pt / sft / rl / infer / deploy / export 不写 `--mode` 时以 ray 运行，本进程只做驱动（eval / merge 没有 `--mode` 参数）；`--mode local` 回到进程内运行（torchrun 多进程或单进程脚本）。ray 下训练组宽度由 `--parallel_spec` 决定，未设置时依次取 `NPROC_PER_NODE` 与可见设备数。
 - **同一命令远程训练**：`--mode remote` 连接训练服务（twinkle-server），本机只运行客户端驱动，模型加载，数据编码，训练与保存都在服务端完成；用 `--server_base_url`，`--server_api_key` 指定服务，`--model` 填服务端模型名。见 [服务端与客户端](../interfaces/server-client.mdx)。
 - **统一后端选择**：`--backend hf|megatron|unsloth`。Megatron 不再是独立命令，unsloth 不再是 tuner 的后端开关，与 transformers 后端共用全部参数。
-- **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--reference_parallel_spec`，`--teacher_model_parallel_spec`，`--teacher_sampler_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
+- **统一并行布局**：`--parallel_spec`（例如 `dp4tp2pp2`）一份 DeviceMesh 描述 dp/fsdp/tp/pp/cp/ep/etp/vpp/sp，transformers 与 Megatron 共用；辅助模型（`--ref_parallel_spec`，`--teacher_model_parallel_spec`，`--teacher_sampler_parallel_spec`，`--orm_parallel_spec`，`--prm_parallel_spec`）各自声明放置。transformers 后端新增 FSDP2（`--fsdp`，`--fsdp_config`）与 Ulysses 序列并行（`--sequence_parallel_size`）。
 - **按 token 预算的动态批处理**：`--dynamic_batching`，`--max_tokens_per_micro_batch`，`--micro_batch_order`，更新量仍由 batch，DP 与梯度累积决定；`--packing_algorithm` 选择装箱算法。
 - **新的优化参数**：`--trainable_token_indices`（配合 `--tuner trainable_tokens` 学习新特殊 token），`--param_groups_plugins`（自定义参数分组，例如按塔设置学习率），`--lorap_emb_lr`，`--qk_clip_enabled`/`--qk_clip_tau`，`--dp_balance`，`--label_smoothing_factor`，`--acc_strategy`。
 - **MTP 训练改为显式开关**（Megatron 后端）：`--enable_mtp_training`，另有 `--mtp_freeze`，`--mtp_decoder_input_detach`，`--mtp_allow_random_init` 控制训练范围。
@@ -59,7 +59,9 @@ USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
-    --teacher_backend model
+    --teacher_backend model \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1
 ```
 
 使用 top-k sampler teacher 时，沿用默认 backend，并显式设置 engine 的 logprobs 上限：
@@ -71,6 +73,8 @@ USE_SWIFT_V5=1 swift rl \
     --teacher_model <teacher> \
     --gkd_logits_topk 64 \
     --teacher_sampler_parallel_spec tp2dp1 \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --vllm_engine_kwargs '{"max_logprobs":64}'
 ```
 

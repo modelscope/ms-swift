@@ -27,6 +27,20 @@ def needs_critic(rl: RLConfig) -> bool:
     return rl.advantage_estimator == 'gae'
 
 
+def ref_parallel_spec(rl: RLConfig, configs: RecipeConfigs) -> Optional[str]:
+    """The reference model's layout.
+
+    A frozen reference is laid out as written (None = one rank). Under --sync_ref_model the reference
+    is kept in step with the policy weight for weight, so it has to share the policy's sharding:
+    None inherits the policy's layout, and a written one has to describe the same one (validate).
+    """
+    from swift.dev.builder.teacher import trainer_parallel_spec
+
+    if not rl.sync_ref_model:
+        return rl.ref_parallel_spec
+    return rl.ref_parallel_spec or trainer_parallel_spec(configs.distributed)
+
+
 def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
     from swift.dev.builder.teacher import teacher_group_requests
     from swift.dev.reward.scorer import split_channel
@@ -40,9 +54,7 @@ def policy_group_requests(configs: RecipeConfigs) -> list[tuple]:
         requests.append((CRITIC_GROUP, rl.critic_parallel_spec))
     if needs_critic(rl) or (rl.beta and rl.calculate_KL is not False):
         if not disable and (rl.ref_model or needs_critic(rl)):
-            spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
-                    if rl.sync_ref_model else rl.ref_parallel_spec)
-            requests.append((REF_GROUP, spec))
+            requests.append((REF_GROUP, ref_parallel_spec(rl, configs)))
     requests.extend(teacher_group_requests(configs))
     requests.extend((f'reward_{i}', reward.orm_parallel_spec) for i in range(len(split_channel(list(reward.orm))[1])))
     # One ``prm_<i>`` group per PRM MODEL, like the ``reward_<i>`` groups above.
@@ -322,8 +334,7 @@ def build_policy_objects(
             'scorers': scorers
         } if scorers else {}),
     )
-    ref_spec = ((rl.reference_parallel_spec or configs.distributed.parallel_spec)
-                if rl.sync_ref_model else rl.ref_parallel_spec)
+    ref_spec = ref_parallel_spec(rl, configs)
     reference = None
     if critic is not None or (rl.beta and rl.calculate_KL is not False):
         reference = build_ref_model(

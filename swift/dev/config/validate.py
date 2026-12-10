@@ -246,8 +246,8 @@ def _check_remote_mode(
     auxiliary_layouts = [
         (f'rl_config.{name}', getattr(rl_config, name, None))
         # The critic is a served auxiliary too: its build under remote never reads critic_parallel_spec.
-        for name in ('ref_parallel_spec', 'reference_parallel_spec', 'teacher_model_parallel_spec',
-                     'teacher_sampler_parallel_spec', 'critic_parallel_spec')
+        for name in ('ref_parallel_spec', 'teacher_model_parallel_spec', 'teacher_sampler_parallel_spec',
+                     'critic_parallel_spec')
     ] + [(f'reward_config.{name}', getattr(reward_config, name, None))
          for name in ('orm_parallel_spec', 'prm_parallel_spec')]
     spelled = sorted(name for name, spec in auxiliary_layouts if spec is not None)
@@ -1293,15 +1293,21 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         raise ValueError('ref_model_sync_steps must be >= 1.')
     if not 0.0 < cfg.ref_model_mixup_alpha <= 1.0:
         raise ValueError('ref_model_mixup_alpha must be in (0, 1]; 0 would discard the reference entirely.')
-    # Paired EMA requires both sides to have IDENTICAL sharding. When reference_parallel_spec is explicit it
-    # must equal the policy's; None auto-inherits and is always valid.
-    if cfg.reference_parallel_spec is not None and distributed_config is not None:
-        policy_spec = distributed_config.parallel_spec
-        if cfg.reference_parallel_spec != policy_spec:
+    # Paired EMA requires both sides to have IDENTICAL sharding. When ref_parallel_spec is explicit it
+    # has to describe the policy's layout (parallel_spec, else the per-axis knobs); None inherits it.
+    if cfg.ref_parallel_spec is not None and distributed_config is not None:
+        from twinkle import DeviceMesh
+
+        ref_spec = cfg.ref_parallel_spec
+        ref_axes = DeviceMesh.parse_spec(ref_spec)
+        policy_axes = _effective_model_axes(distributed_config)
+        # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
+        if any(int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
+               for key in ref_axes.keys() | policy_axes.keys()):
             raise ValueError(
-                f'sync_ref_model paired EMA requires reference_parallel_spec to match the policy parallel_spec '
-                f'({policy_spec!r}), got {cfg.reference_parallel_spec!r}. Set reference_parallel_spec=None to '
-                f'auto-inherit, or use the same spec as the policy.')
+                f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
+                f'({distributed_config.parallel_spec or policy_axes!r}), got {ref_spec!r}. Leave '
+                f'ref_parallel_spec unset to inherit it, or describe the same layout.')
 
 
 def _check_chord(cfg: 'RLConfig') -> None:

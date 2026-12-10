@@ -7,6 +7,44 @@ from typing import Any, Dict, List, Literal, Optional, Union
 
 from .base import Config
 
+CARD_COUNT_RULE = 'a bare card count must be a positive integer (4 means dp4: 4 cards, data parallel only).'
+
+
+def bare_card_count(value: Any) -> Optional[int]:
+    """The card count a bare layout value names; ``None`` for a named layout, left to the DeviceMesh
+    parser (its keys start with a letter)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or isinstance(value, float):
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return int(text)
+        # A leading digit or minus is meant as a count: never a layout the parser should spell out.
+        if not text or not (text[0].isdigit() or text[0] == '-'):
+            return None
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    # Another spelling (a mapping) is the DeviceMesh parser's to accept or refuse.
+    return None
+
+
+def normalize_parallel_spec(value: Any) -> Any:
+    """The DeviceMesh spelling of a layout value: a bare card count becomes ``'dpN'``.
+
+    ``4`` and ``'4'`` both name the pure data-parallel layout on 4 cards. A bool, a non-positive or a
+    fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
+    parser. Idempotent.
+    """
+    count = bare_card_count(value)
+    if count is None:
+        return value
+    if count < 1:
+        raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
+    return f'dp{count}'
+
 
 @dataclass
 class DistributedConfig(Config):
@@ -57,6 +95,11 @@ class DistributedConfig(Config):
     # 'dp4tp2pp2' via DeviceMesh.from_spec (dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp + 'sp'); both read it.
     # A bare positive integer N is the same as 'dpN' (N cards, data parallel only).
     parallel_spec: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        # Every reader (world_size, the mesh builders, the Megatron shim that runs before
+        # process_configs) must see the canonical spelling, so the layout is normalized here.
+        self.parallel_spec = normalize_parallel_spec(self.parallel_spec)
 
     @property
     def world_size(self) -> Optional[int]:

@@ -165,9 +165,9 @@ def test_reference_sync_bounds_and_parallel_spec():
     distributed = DistributedConfig(backend='megatron', parallel_spec={'tp': 2})
     with pytest.raises(ValueError, match='parallel_spec'):
         _check_reference_sync(
-            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 4}), distributed)
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec={'tp': 4}), distributed)
     _check_reference_sync(
-        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 2}), distributed)
+        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec={'tp': 2}), distributed)
 
 
 def test_chord_router_replay_and_sampling_replay():
@@ -1014,3 +1014,14 @@ def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
     with caplog.at_level(logging.WARNING):
         _check_megatron_fsdp(DistributedConfig(backend='hf'), False)
     assert 'has no effect' not in caplog.text
+
+
+def test_reference_sync_compares_the_layouts_axis_by_axis():
+    """A written ref_parallel_spec has to describe the policy's layout on every axis: one left out
+    counts as 1, so 'tp2' does not match a 'tp2dp2' policy."""
+    distributed = DistributedConfig(backend='megatron', parallel_spec='tp2dp2')
+    synced = dict(rl_type='grpo', sync_ref_model=True, beta=0.04)
+    _check_reference_sync(RLConfig(**synced, ref_parallel_spec='dp2tp2'), distributed)
+    for written in ('tp2', 'tp2cp2', 'dp4tp2'):
+        with pytest.raises(ValueError, match='match the policy layout'):
+            _check_reference_sync(RLConfig(**synced, ref_parallel_spec=written), distributed)

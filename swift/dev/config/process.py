@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Callable, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -367,26 +367,6 @@ def _login_hub(dataset_config: Optional['DatasetConfig']) -> None:
     get_hub(dataset_config.use_hf).try_login(dataset_config.hub_token)
 
 
-_CARD_COUNT_RULE = 'a bare card count must be a positive integer (4 means dp4: 4 cards, data parallel only).'
-
-
-def _bare_card_count(value) -> Optional[int]:
-    """The card count a bare layout value names; ``None`` for a named layout, left to the DeviceMesh
-    parser (its keys start with a letter)."""
-    if value is None:
-        return None
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        text = value.strip()
-        if text.isdigit():
-            return int(text)
-        # A leading digit or minus is meant as a count: never a layout the parser should spell out.
-        if not text or not (text[0].isdigit() or text[0] == '-'):
-            return None
-    raise ValueError(f'{value!r}: {_CARD_COUNT_RULE}')
-
-
 def _normalize_parallel_specs(*configs) -> None:
     """Spell every ``*parallel_spec`` in the DeviceMesh grammar: a bare card count becomes ``'dpN'``.
 
@@ -394,19 +374,15 @@ def _normalize_parallel_specs(*configs) -> None:
     fractional count is refused rather than guessed at; a named layout is left to the DeviceMesh
     parser. Idempotent.
     """
+    from .distributed_config import normalize_parallel_spec
+
     for config in configs:
         if config is None:
             continue
         for config_field in dataclasses.fields(config):
             if not config_field.name.endswith('parallel_spec'):
                 continue
-            value = getattr(config, config_field.name)
-            count = _bare_card_count(value)
-            if count is None:
-                continue
-            if count < 1:
-                raise ValueError(f'{value!r}: {_CARD_COUNT_RULE}')
-            setattr(config, config_field.name, f'dp{count}')
+            setattr(config, config_field.name, normalize_parallel_spec(getattr(config, config_field.name)))
 
 
 def _derive_gradient_accumulation_steps(train_config: 'TrainConfig', distributed_config: 'DistributedConfig',
@@ -698,7 +674,13 @@ def _derive_colocate_sampler_spec(distributed_config: 'DistributedConfig', rollo
         return
     from .validate import _changed_fields
 
-    if set(_SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler].values()) & set(_changed_fields(rollout_config)):
+    engine_fields = _SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler)
+    if engine_fields is None:
+        # An engine that cannot back a rollout is refused by validation, which names the reason.
+        return
+    if set(engine_fields.values()) & set(_changed_fields(rollout_config)):
+        return
+    if distributed_config.world_size is None:
         return
     rollout_config.sampler_parallel_spec = f'dp{distributed_config.world_size}'
 
@@ -725,7 +707,10 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     if rejected:
         raise ValueError(
             f'sampler_parallel_spec={spec!r}: the sampler engine has no {rejected} axis; only tp/pp/dp apply.')
-    fields = _SAMPLER_ENGINE_FIELDS[rollout_config.rollout_sampler]
+    fields = _SAMPLER_ENGINE_FIELDS.get(rollout_config.rollout_sampler)
+    if fields is None:
+        # An engine that cannot back a rollout is refused by validation, which names the reason.
+        return
     changed = set(_changed_fields(rollout_config))
     for axis, kwarg in _SAMPLER_SPEC_AXES:
         if kwarg not in axes:
@@ -736,6 +721,64 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
             raise ValueError(f'sampler_parallel_spec={spec!r} and --{name}={current} specify different sampler '
                              f'{axis.upper()} values. Keep one spelling.')
         setattr(rollout_config, name, axes[kwarg])
+
+
+def sampler_engine_parallel(distributed_config: 'DistributedConfig', rollout_config: Optional['RolloutConfig'],
+                            backend: str) -> Tuple[int, int, Optional[int]]:
+    """The sampler's ``(tensor, pipeline, replicas)`` widths where the sampler IS the run (infer / eval / deploy).
+
+    ``parallel_spec`` is the sampler's layout there: its tp and pp axes are the engine's width, its dp axis
+    the replica count. The engine's own width knobs (``vllm_tensor_parallel_size``, ...) spell the same
+    widths one size at a time; a knob set to a DIFFERENT value than the layout is a conflict, one left
+    alone is filled from the layout. The replica count is ``None`` when nothing names it: every card
+    then holds one replica. A written replica count has to span the run's cards exactly. The
+    transformers sampler has no tensor parallelism, so only ``dp`` applies.
+    """
+    from twinkle import DeviceMesh
+
+    from .validate import _changed_fields
+
+    if backend == 'pt':
+        backend = 'transformers'
+    if backend in ('no', 'openai'):
+        # No engine is built, so no layout of its own to resolve or refuse.
+        return 1, 1, None
+    spec = distributed_config.parallel_spec
+    axes = DeviceMesh.parse_spec(spec) if spec else {}
+    fields = _SAMPLER_ENGINE_FIELDS.get(backend)
+    supported = {'tp_size', 'pp_size', 'dp_size'} if fields is not None else {'dp_size'}
+    rejected = sorted(set(axes) - supported)
+    if rejected:
+        raise ValueError(f'--parallel_spec {spec!r}: the {backend} sampler has no {rejected} axis; only '
+                         f'{sorted(supported)} apply.')
+    if fields is None:
+        return 1, 1, int(axes['dp_size']) if 'dp_size' in axes else None
+    from .rollout_config import RolloutConfig
+
+    rollout_config = rollout_config or RolloutConfig()
+    changed = set(_changed_fields(rollout_config))
+    widths = []
+    for axis, name in zip(('tp_size', 'pp_size', 'dp_size'), fields.values()):
+        value = int(getattr(rollout_config, name) or 1)
+        if axis in axes:
+            if name in changed and value != axes[axis]:
+                raise ValueError(f'--parallel_spec {spec!r} and --{name}={value} describe different sampler '
+                                 'layouts. Keep one spelling, or pass the same width.')
+            value = int(axes[axis])
+        widths.append(value)
+    tp, pp, dp = widths
+    # A replica count is only "written" by the dp axis or by an explicitly set size knob: the dp
+    # knob's default of 1 is no statement and every card gets a replica.
+    dp_named = 'dp_size' in axes or fields['dp'] in changed
+    if not dp_named:
+        return tp, pp, None
+    cards = distributed_config.world_size
+    if cards is not None and cards != dp * tp * pp:
+        layout = f'--parallel_spec {spec!r}' if spec else f'--{fields["dp"]}={dp}'
+        raise ValueError(f'{layout} names {dp} sampler replicas of tp*pp={tp * pp} cards ({dp * tp * pp} cards), '
+                         f'but the run has {cards} cards. A layout spans every card: match the sizes to the '
+                         'card count, or write the layout as one --parallel_spec.')
+    return tp, pp, dp
 
 
 def _derive_rl_task_type(model_config: 'ModelConfig', rl_config: Optional['RLConfig']) -> None:

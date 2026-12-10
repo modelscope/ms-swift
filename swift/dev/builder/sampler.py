@@ -13,8 +13,8 @@ from swift.dev.utils.naming import resolve_plugin_class
 from swift.dev.utils.plugin import PluginKind, PluginRegistry
 
 if TYPE_CHECKING:
-    from swift.dev.config import (GenerationConfig, InferConfig, ModelConfig, QuantizeConfig, RolloutConfig,
-                                  TemplateConfig)
+    from swift.dev.config import (DistributedConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig,
+                                  RolloutConfig, TemplateConfig)
 
 logger = get_logger()
 
@@ -99,12 +99,16 @@ _POOLING_TASK_MAP = {
 _GENERATIVE_TASK_TYPES = ('causal_lm', 'generative_reranker')
 
 
-def build_engine_args(backend: str, infer_config: Optional['InferConfig'],
-                      rollout_config: 'RolloutConfig') -> Dict[str, Any]:
+def build_engine_args(backend: str,
+                      infer_config: Optional['InferConfig'],
+                      rollout_config: 'RolloutConfig',
+                      distributed_config: Optional['DistributedConfig'] = None) -> Dict[str, Any]:
     """Map inference and rollout Config fields to sampler engine arguments.
 
     ``infer_config`` is None for a command that has none (an RL rollout, a judge); the transformers
-    engine then keeps its own batch ceiling.
+    engine then keeps its own batch ceiling. ``distributed_config`` is given where the sampler IS the
+    run (infer / eval / deploy): its ``parallel_spec`` then names the engine's tensor and pipeline
+    width; an RL rollout leaves it out, its layout being the trainer's.
     """
     if backend == 'pt':
         backend = 'transformers'
@@ -146,7 +150,21 @@ def build_engine_args(backend: str, infer_config: Optional['InferConfig'],
                 logger.warning(f'sglang config: dropping retired/unknown engine knobs at default {retired}')
                 for k in retired:
                     del result[k]
-    result.update(getattr(rollout_config, f'{prefix}engine_kwargs', None) or {})
+    engine_kwargs = getattr(rollout_config, f'{prefix}engine_kwargs', None) or {}
+    result.update(engine_kwargs)
+    if distributed_config is not None and backend in ('vllm', 'sglang'):
+        from swift.dev.config.process import sampler_engine_parallel
+
+        # parallel_spec -- else the engine's own size knobs -- names the engine's tensor and pipeline
+        # width (SGLang spells the latter pp_size). Under ray each worker builds one engine on its
+        # tp*pp cards and the mesh holds the replicas, so the engine's own data parallelism stays at
+        # one. The engine's own kwargs stay the last word over the layout, as over the size knobs.
+        tp, pp, _ = sampler_engine_parallel(distributed_config, rollout_config, backend)
+        pp_key = 'pipeline_parallel_size' if backend == 'vllm' else 'pp_size'
+        result['tensor_parallel_size'] = engine_kwargs.get('tensor_parallel_size', tp)
+        result[pp_key] = engine_kwargs.get(pp_key, pp)
+        if distributed_config.world_size is not None:
+            result['data_parallel_size'] = 1
     return result
 
 

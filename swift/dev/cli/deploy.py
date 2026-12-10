@@ -98,7 +98,8 @@ def deploy_main(argv: Optional[List[str]] = None) -> None:
     tuner_config = configs['tuner_config']
     adapters = tuner_config.adapters if has_adapter(tuner_config) else []
     deploy = configs['deploy_config']
-    engine_args = build_engine_args(configs['infer_config'].sampler, configs['infer_config'], configs['rollout_config'])
+    engine_args = build_engine_args(configs['infer_config'].sampler, configs['infer_config'], configs['rollout_config'],
+                                     configs['distributed_config'])
     # engine_kwargs is the generic escape hatch into the engine args, merged exactly like the infer
     # and eval commands: without it the field is silently dead under deploy.
     if configs['infer_config'].engine_kwargs:

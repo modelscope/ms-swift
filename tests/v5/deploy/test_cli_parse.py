@@ -161,9 +161,11 @@ def test_deploy_merge_lora_and_logging(fake_model):
 # --- distributed / engine args --------------------------------------------------------
 
 
-def test_distributed_mode_and_nproc(fake_model):
+def test_distributed_mode_folds_the_legacy_card_count(fake_model):
+    """The legacy --nproc_per_node folds onto --parallel_spec as a bare card count, which the Config
+    normalizes to its pure data-parallel layout."""
     dist = parse_deploy_configs(['--model', fake_model, '--mode', 'ray', '--nproc_per_node', '4'])['distributed_config']
-    assert dist.mode == 'ray' and dist.parallel_spec == '4'
+    assert dist.mode == 'ray' and dist.parallel_spec == 'dp4' and dist.world_size == 4
 
 
 def test_rollout_vllm_engine_args(fake_model):
@@ -287,3 +289,17 @@ def test_deploy_main_without_adapters_passes_empty_mapping(fake_model, monkeypat
     assert captured['kwargs']['adapter_mapping'] == {}
     # a full-parameter run carries no TunerConfig at all
     assert os.path.isdir(fake_model)
+
+
+def test_deploy_main_hands_the_sampler_layout_to_the_engine_args(fake_model, monkeypatch):
+    """deploy has no trainer: --parallel_spec is the sampler's layout, so its tp/pp reach the
+    engine args the sampler is built with."""
+    import swift.dev.config as config_mod
+    import swift.dev.recipe.infer as recipe_mod
+
+    captured = {}
+    monkeypatch.setattr(config_mod, 'process_and_validate_configs', lambda *a, **k: None)
+    monkeypatch.setattr(recipe_mod, 'run_deploy', lambda *a, **k: captured.update(k))
+    deploy_main(['--model', fake_model, '--infer_backend', 'vllm', '--parallel_spec', 'dp2tp2'])
+    assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['data_parallel_size']) == (2, 1)
+    assert captured['distributed_config'].parallel_spec == 'dp2tp2'

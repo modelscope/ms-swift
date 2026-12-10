@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import functools
 import hashlib
 import json
@@ -153,11 +154,21 @@ class Inferencer(Recipe):
                              "DistributedConfig.mode='ray' can place. Run with mode='ray', "
                              'or use a sampler-reusing generative judge / an http(s) endpoint, which need no '
                              'extra device.')
+        from swift.dev.config import sampler_engine_parallel
+
+        # parallel_spec (else the engine's own size knobs) is the sampler's layout: tp*pp the cards
+        # one worker spans, dp the replica count. An in-process run declares no group, so it is not
+        # resolved there.
+        layout = (sampler_engine_parallel(distributed_config, self.rollout_config, self.backend)
+                  if distributed_config.mode == 'ray' else (1, 1, None))
         sampler_world_size = _initialize_for_sampling(
             distributed_config,
             reward_groups,
             sampler_needs_devices=self.backend not in ('no', 'openai'),
-            sampler_gpus_per_worker=self.infer_config.sampler_gpus_per_worker)
+            # A vLLM/SGLang worker spans tp*pp cards; any other engine keeps sampler_gpus_per_worker.
+            sampler_gpus_per_worker=_sampler_gpus_per_worker(layout, self.infer_config.sampler_gpus_per_worker),
+            sampler_replicas=layout[2],
+        )
 
         rows = load_prompt_only_rows(self.dataset_config, self.max_rows, self.split_dataset_ratio)
         if not rows:
@@ -224,10 +235,8 @@ class Inferencer(Recipe):
                 # Under ray the dispatch REQUIRES a DeviceMesh (no global fallback), so a dp=1 run
                 # keeps its real 1-rank mesh; the group width is always resolved, so the mesh is sized.
                 device_mesh=build_parallel_mesh(
-                    distributed_config,
+                    _sampler_mesh_config(distributed_config, sampler_world_size),
                     none_if_single_rank=(distributed_config.mode != 'ray'),
-                    # One rank per sampler worker; a worker spans sampler_gpus_per_worker cards.
-                    mesh_world_size=sampler_world_size,
                 ),
                 template=template,
                 adapters=sampler_adapters or None,
@@ -710,6 +719,38 @@ def _resolve_channel(reward_config: Optional['RewardConfig'], channel: str, samp
     )
 
 
+def _sampler_mesh_config(distributed_config: 'DistributedConfig',
+                         sampler_world_size: Optional[int]) -> 'DistributedConfig':
+    """The DistributedConfig the sampler mesh is built from: one rank per sampler worker.
+
+    A worker spans more than one card when the engine is tp*pp wide (or sampler_gpus_per_worker says
+    so for transformers); the worker count is then not the run's card count and the sampler is a pure
+    data-parallel layout over the workers; the config's own layout does not describe it.
+    """
+    if sampler_world_size is None or sampler_world_size == distributed_config.world_size:
+        return distributed_config
+    return dataclasses.replace(distributed_config, parallel_spec=f'dp{sampler_world_size}')
+
+
+def _sampler_gpus_per_worker(layout: Tuple[int, int, Optional[int]], sampler_gpus_per_worker: int = 1) -> int:
+    """Cards one sampler worker spans, from the layout :func:`sampler_engine_parallel` resolved.
+
+    A vLLM/SGLang engine is tp*pp cards wide and the sampler group splits exactly that way;
+    ``sampler_gpus_per_worker`` then only has to agree (1, the default, follows the engine). Any other
+    engine -- transformers above all, whose model is sharded by device_map -- keeps the
+    ``sampler_gpus_per_worker`` spelling alone.
+    """
+    per_worker = max(1, sampler_gpus_per_worker)
+    width = layout[0] * layout[1]
+    if width > 1:
+        if per_worker not in (1, width):
+            raise ValueError(f'sampler_gpus_per_worker={per_worker} disagrees with the sampler layout '
+                             f'(tp*pp={width}): one worker spans exactly tp*pp cards. Drop '
+                             '--sampler_gpus_per_worker, or pass the same width.')
+        return width
+    return per_worker
+
+
 def _reward_device_groups(orm_plan: Any, prm_plan: Any,
                           distributed_config: Optional['DistributedConfig']) -> List[Tuple[str, int, int]]:
     """(name, world_size, gpus_per_worker) for each GPU-resident reward channel, 'orm' then 'prm'.
@@ -737,13 +778,16 @@ def _initialize_for_sampling(distributed_config: 'DistributedConfig',
                              reward_groups: List[Tuple[str, int, int]],
                              *,
                              sampler_needs_devices: bool = True,
-                             sampler_gpus_per_worker: int = 1) -> Optional[int]:
+                             sampler_gpus_per_worker: int = 1,
+                             sampler_replicas: Optional[int] = None) -> Optional[int]:
     """Initialize twinkle, giving the sampler -- and each GPU-resident reward model -- its own group.
 
     Under mode='ray' each GPU-resident reward is placed in its own disjoint DeviceGroup, targeted
     by name via ``remote_group``; local mode declares no groups. ``sampler_needs_devices=False``
-    ('openai'/'no') occupies no card, so no sampler group is declared. Returns the sampler's rank
-    count (one rank per worker), the world size of the mesh the sampler is built with.
+    ('openai'/'no') occupies no card, so no sampler group is declared. The sampler group spans
+    every card, one worker per ``sampler_gpus_per_worker`` cards; a written ``sampler_replicas``
+    limits it to that many workers. Returns the sampler's rank count (one rank per worker), the
+    world size of the mesh the sampler is built with.
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -757,15 +801,20 @@ def _initialize_for_sampling(distributed_config: 'DistributedConfig',
     start = 0
     sampler_world_size = None
     if sampler_needs_devices:
-        # The group's width is the trainer card count: the parallel_spec, else every visible device.
-        sampler_ranks = distributed_config.world_size
+        cards = distributed_config.world_size
         gpus_per_worker = max(1, sampler_gpus_per_worker)
-        if sampler_ranks % gpus_per_worker != 0:
-            raise ValueError(f"sampler_gpus_per_worker={gpus_per_worker} must divide the sampler's "
-                             f'{sampler_ranks} cards evenly (each worker shards across that many cards).')
-        # The sampler mesh carries one rank per WORKER (cards // gpus_per_worker): gpus_per_worker>1
-        # lets device_map='auto' split a large model across cards instead of offloading to meta.
-        sampler_world_size = sampler_ranks // gpus_per_worker
+        if sampler_replicas is None:
+            if cards % gpus_per_worker != 0:
+                raise ValueError(f"sampler_gpus_per_worker={gpus_per_worker} must divide the sampler's "
+                                 f'{cards} cards evenly (each worker shards across that many cards).')
+            sampler_world_size = cards // gpus_per_worker
+            sampler_ranks = cards
+        else:
+            sampler_world_size = sampler_replicas
+            sampler_ranks = sampler_world_size * gpus_per_worker
+            if sampler_ranks > cards:
+                raise ValueError(f'the sampler layout names {sampler_world_size} replicas of {gpus_per_worker} '
+                                 f'cards each ({sampler_ranks} cards), but the run has {cards} cards.')
         groups.append((SAMPLER_GROUP, list(range(sampler_ranks)), gpus_per_worker))
         start = sampler_ranks
     for name, world_size, gpus_per_worker in reward_groups:

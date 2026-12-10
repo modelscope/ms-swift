@@ -47,11 +47,9 @@ def run_deploy(
     from twinkle_server.launcher import ensure_ray_cluster
 
     from swift.dev.config import DeployConfig as _DeployConfig
-    from swift.dev.config import DistributedConfig as _DistributedConfig
 
     deploy_config = deploy_config or _DeployConfig()
-    distributed_config = distributed_config or _DistributedConfig()
-
+    # distributed_config=None reaches build_server_config, which defaults the placement to one replica.
     _validate(deploy_config, quantize_config, backend)
     _warn_unapplied_generation_defaults(generation_config)
     import ipaddress
@@ -152,7 +150,9 @@ def build_server_config(
     from swift.dev.config import DistributedConfig as _DistributedConfig
 
     deploy_config = deploy_config or _DeployConfig()
-    distributed_config = distributed_config or _DistributedConfig()
+    # No placement given: one replica. The card count lives in parallel_spec, and a bare default here
+    # would fall back to every visible device; the CLI path hands a processed config in.
+    distributed_config = distributed_config or _DistributedConfig(parallel_spec='dp1')
     adapter_mapping = dict(adapter_mapping or {})
 
     if deploy_config.merge_lora and adapter_mapping:
@@ -412,14 +412,15 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
     ``gpus_per_worker`` is the engine's parallel width (tensor x pipeline); twinkle refuses a
     sampler group whose width disagrees with the engine's ``tensor_parallel_size``, and
     ``ranks`` must tile by it: one worker per ``width`` ranks. The group's card count is the
-    trainer's: ``parallel_spec``, else every device the driver sees.
+    run's: ``parallel_spec``, else every device the driver sees.
     """
     from twinkle import Platform
 
     nproc = distributed_config.world_size or 1
     engine_args = engine_args or {}
     tp = int(engine_args.get('tensor_parallel_size') or 1)
-    pp = int(engine_args.get('pipeline_parallel_size') or 1)
+    # SGLang spells its pipeline width pp_size.
+    pp = int(engine_args.get('pipeline_parallel_size') or engine_args.get('pp_size') or 1)
     width = tp * pp
     if width > 1 and nproc % width:
         raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs a '

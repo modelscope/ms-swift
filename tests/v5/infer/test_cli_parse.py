@@ -313,7 +313,8 @@ def test_dataset_tools_flags(fake_model):
     assert r['cli_config'].num_samples == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].parallel_spec == '4'
+    # a bare card count is normalized to its layout when the Config is built
+    assert r['distributed_config'].parallel_spec == 'dp4'
     assert r['generation_config'].temperature == 1.0
     assert r['generation_config'].max_new_tokens == 2048
 
@@ -355,7 +356,7 @@ def test_math_prm_orm_ray_flags(fake_model):
     assert r['infer_config'].num_return_sequences == 8
     assert r['infer_config'].output_format == 'all'
     assert r['distributed_config'].mode == 'ray'
-    assert r['distributed_config'].parallel_spec == '2'
+    assert r['distributed_config'].parallel_spec == 'dp2'
 
 
 def test_temperature_owner_is_generation_config(fake_model):
@@ -449,3 +450,19 @@ def test_dpo_n_best_to_keep_must_be_lt_num_return():
     from swift.dev.config import InferConfig
     with pytest.raises(ValueError, match='n_best_to_keep'):
         _sampling_guard(InferConfig(output_format='dpo', num_return_sequences=2, n_best_to_keep=2))
+
+
+def test_interactive_dp_width_counts_workers_not_cards():
+    """A tp=N engine spans N cards per worker: one replica is still one driver, however many cards
+    it takes; sampler_gpus_per_worker only has to agree with that width."""
+    rollout = RolloutConfig()
+    one = DistributedConfig(mode='ray', parallel_spec='tp2')
+    assert _interactive_dp_width(one, 1, rollout_config=rollout, backend='vllm') == 1
+    _guard_interactive(one, 'causal_lm', rollout_config=rollout, backend='vllm')
+    assert _interactive_dp_width(one, 2, rollout_config=rollout, backend='vllm') == 1
+    two = DistributedConfig(mode='ray', parallel_spec='dp2tp2')
+    assert _interactive_dp_width(two, 1, rollout_config=rollout, backend='vllm') == 2
+    with pytest.raises(ValueError, match='single data-parallel driver'):
+        _guard_interactive(two, 'causal_lm', rollout_config=rollout, backend='vllm')
+    with pytest.raises(ValueError, match='disagrees with the sampler layout'):
+        _interactive_dp_width(two, 4, rollout_config=rollout, backend='vllm')

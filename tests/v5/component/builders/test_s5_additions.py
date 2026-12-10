@@ -407,6 +407,29 @@ def test_build_engine_args_prefix_stripping():
     assert args['override_me'] == 1 and 'engine_kwargs' not in args
 
 
+@pytest.mark.parametrize('backend,rollout', [
+    ('vllm', dict(vllm_tensor_parallel_size=1, vllm_data_parallel_size=4)),
+    ('sglang', dict(rollout_sampler='sglang', sglang_tp_size=1, sglang_dp_size=4)),
+])
+def test_judge_engine_never_inherits_the_sampler_dp(backend, rollout):
+    """RL runs one judge actor per reward rank, each on its own card(s): the sampler's dp (one
+    replica per trainer card under colocate) would start that many replicas inside every actor."""
+    from swift.dev.builder.reward import _shaped_engine_args
+    from swift.dev.config import RolloutConfig
+
+    shaped = _shaped_engine_args(backend, RolloutConfig(**rollout), None)
+    assert shaped['data_parallel_size'] == 1
+    # an explicit judge engine arg still wins over the default
+    assert _shaped_engine_args(backend, RolloutConfig(**rollout), {'data_parallel_size': 2})['data_parallel_size'] == 2
+
+
+def test_judge_engine_args_of_the_transformers_backend_carry_no_dp():
+    from swift.dev.builder.reward import _shaped_engine_args
+    from swift.dev.config import RolloutConfig
+
+    assert 'data_parallel_size' not in _shaped_engine_args('transformers', RolloutConfig(), None)
+
+
 def test_template_engine_kwargs_fill_only_missing_vllm_keys():
     from types import SimpleNamespace
 
@@ -675,3 +698,34 @@ def test_hf_sp_loader_mesh_ownership(mode):
     batch, loader_mesh = _twinkle_loader_layout(DistributedConfig(mode=mode), 3, mesh)
     assert batch == 6
     assert loader_mesh is (None if mode == 'ray' else mesh)
+
+
+def test_build_engine_args_applies_the_sampler_layout_where_the_sampler_is_the_run():
+    """infer / eval / deploy hand their DistributedConfig in: parallel_spec (else the engine's own
+    size knobs) becomes the engine's tensor/pipeline width, the mesh holds the replicas, and the
+    engine's own kwargs stay the last word. An RL rollout hands none in and is untouched."""
+    from swift.dev.builder.sampler import build_engine_args
+    from swift.dev.config import DistributedConfig, InferConfig, RolloutConfig
+
+    args = build_engine_args('vllm', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
+    assert (args['tensor_parallel_size'], args['pipeline_parallel_size'], args['data_parallel_size']) == (2, 2, 1)
+    # the size knobs alone spell the same layout; the engine's data parallelism gives way to the workers
+    args = build_engine_args(
+        'vllm', None, RolloutConfig(vllm_tensor_parallel_size=4, vllm_data_parallel_size=2),
+        DistributedConfig(parallel_spec='dp8'))
+    assert (args['tensor_parallel_size'], args['data_parallel_size']) == (4, 1)
+    # SGLang keeps its short pipeline name
+    args = build_engine_args('sglang', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
+    assert (args['tensor_parallel_size'], args['pp_size']) == (2, 2) and 'pipeline_parallel_size' not in args
+    # the engine's own kwargs win over the layout, as over the size knobs
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_engine_kwargs={'tensor_parallel_size': 4}),
+                             DistributedConfig(parallel_spec='tp2'))
+    assert args['tensor_parallel_size'] == 4
+    # an in-process run declares no cards: the engine keeps its own data parallelism
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_data_parallel_size=2), DistributedConfig(mode='local'))
+    assert args['data_parallel_size'] == 2
+    # no DistributedConfig (an RL rollout): nothing is derived
+    assert build_engine_args('vllm', None, RolloutConfig())['tensor_parallel_size'] == 1
+    # transformers takes no parallel width at all
+    assert build_engine_args('transformers', InferConfig(max_batch_size=8), RolloutConfig(),
+                            DistributedConfig(parallel_spec='dp2')) == {'max_batch_size': 8}

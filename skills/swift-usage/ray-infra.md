@@ -14,8 +14,8 @@ Facts that prevent misconfiguration:
   engine is `--rollout_sampler vllm|sglang` (there is no `use_vllm` switch), and its placement
   defaults to `--sampler_mode disaggregated` — the sampler gets its own GPUs; opt into
   `--sampler_mode colocate` to share the trainer's.
-- **`--nproc_per_node` is REQUIRED under ray** (and remote): the driver holds no GPU and has no
-  WORLD_SIZE to infer from.
+- The trainer's card count under ray comes from `--parallel_spec` (a bare count `N` means `dpN`);
+  without it the driver takes `NPROC_PER_NODE`, else every visible device.
 - Under `ray`, `--model`'s parallel layout comes from `parallel_spec` / TP/PP/CP/EP flags, not
   from the launcher.
 
@@ -115,7 +115,7 @@ deployments:
 
 ## Gotchas
 
-- `--nproc_per_node` required under `ray`/`remote` (driver holds no GPU).
+- Without `--parallel_spec` a ray trainer takes `NPROC_PER_NODE`, else every visible device.
 - Colocated vLLM + training on the same GPUs: budget `gpu_memory_utilization` for both.
 - A component's `remote_group` must name a group you declared in `initialize` — mismatched
   names fail at placement, not silently.

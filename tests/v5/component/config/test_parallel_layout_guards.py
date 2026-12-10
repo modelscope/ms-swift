@@ -59,7 +59,7 @@ def test_sampling_replay_keeps_accepting_a_parallel_spec_without_cp():
         'reward_config': RewardConfig(orm=['orm-model'], orm_parallel_spec='dp2')
     },
     {
-        'rl_config': RLConfig(rl_type='grpo', reference_parallel_spec='dp2')
+        'rl_config': RLConfig(rl_type='grpo', ref_parallel_spec='dp2')
     },
     {
         'rl_config': RLConfig(rl_type='grpo', ref_parallel_spec='dp2')

@@ -1492,17 +1492,13 @@ def _apply_fp8_kwargs(kwargs: dict, model_config: ModelConfig, strict: set) -> N
             strict.add(target)
 
 
-def build_parallel_mesh(
-        distributed_config: Optional[DistributedConfig], *, none_if_single_rank: bool = False,
-        mesh_world_size: Optional[int] = None):
+def build_parallel_mesh(distributed_config: Optional[DistributedConfig], *, none_if_single_rank: bool = False):
     """DistributedConfig -> DeviceMesh from the declared parallel sizes (tp/pp/cp/ep/etp/vpp/sp).
 
     Backend-agnostic (transformers degenerates to a pure DP mesh) and a pure function of the config
     (no torch.distributed/mpu reads). ``none_if_single_rank=True`` -> None for dw<=1 / no world.
-    ``mesh_world_size`` sizes the mesh in ranks that are not cards (a sampler worker spans several
-    cards); the default is the trainer's card count.
     """
-    world_size = mesh_world_size or (None if distributed_config is None else distributed_config.world_size)
+    world_size = None if distributed_config is None else distributed_config.world_size
     if none_if_single_rank:
         if distributed_config is None:
             return None

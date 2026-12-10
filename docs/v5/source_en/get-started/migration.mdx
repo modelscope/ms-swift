@@ -24,7 +24,7 @@ Notes:
 - **Ray by default**: when no `--mode` is given, pt / sft / rl / infer / deploy / export run in ray mode and this process only drives (eval / merge do not take `--mode`). `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). Under ray, the training-group width comes from `--parallel_spec`, else `NPROC_PER_NODE`, else the number of visible devices.
 - **Remote training with the same command**: `--mode remote` connects to the training service (twinkle-server). Only the client driver runs locally. Model loading, data encoding, training, and saving all happen on the server. Use `--server_base_url` and `--server_api_key` to specify the service, and put the server-side model name in `--model`. See [Server and client](../interfaces/server-client.mdx).
 - **Unified backend selection**: `--backend hf|megatron|unsloth`. Megatron is no longer a separate command, unsloth is no longer a backend switch of the tuner, and all arguments are shared with the transformers backend.
-- **Unified parallel layout**: `--parallel_spec` (for example `dp4tp2pp2`) is one DeviceMesh description covering dp/fsdp/tp/pp/cp/ep/etp/vpp/sp, shared by transformers and Megatron. Auxiliary models (`--ref_parallel_spec`, `--reference_parallel_spec`, `--teacher_model_parallel_spec`, `--teacher_sampler_parallel_spec`, `--orm_parallel_spec`, `--prm_parallel_spec`) each declare their own placement. The transformers backend adds FSDP2 (`--fsdp`, `--fsdp_config`) and Ulysses sequence parallelism (`--sequence_parallel_size`).
+- **Unified parallel layout**: `--parallel_spec` (for example `dp4tp2pp2`) is one DeviceMesh description covering dp/fsdp/tp/pp/cp/ep/etp/vpp/sp, shared by transformers and Megatron. Auxiliary models (`--ref_parallel_spec`, `--teacher_model_parallel_spec`, `--teacher_sampler_parallel_spec`, `--orm_parallel_spec`, `--prm_parallel_spec`) each declare their own placement. The transformers backend adds FSDP2 (`--fsdp`, `--fsdp_config`) and Ulysses sequence parallelism (`--sequence_parallel_size`).
 - **Dynamic batching by token budget**: `--dynamic_batching`, `--max_tokens_per_micro_batch`, `--micro_batch_order`. The update size is still decided by the batch, DP, and gradient accumulation. `--packing_algorithm` selects the packing algorithm.
 - **New optimization knobs**: `--trainable_token_indices` (with `--tuner trainable_tokens`, to learn new special tokens), `--param_groups_plugins` (custom parameter grouping, for example per-tower learning rates), `--lorap_emb_lr`, `--qk_clip_enabled`/`--qk_clip_tau`, `--dp_balance`, `--label_smoothing_factor`, `--acc_strategy`.
 - **MTP training is now an explicit switch** (Megatron backend): `--enable_mtp_training`, with `--mtp_freeze`, `--mtp_decoder_input_detach`, and `--mtp_allow_random_init` controlling the training scope.
@@ -58,7 +58,9 @@ USE_SWIFT_V5=1 swift rl \
     --rl_type gkd \
     --model <student> \
     --teacher_model <teacher> \
-    --teacher_backend model
+    --teacher_backend model \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1
 ```
 
 For a top-k sampler teacher, use the default backend and set the engine limit explicitly:
@@ -70,6 +72,8 @@ USE_SWIFT_V5=1 swift rl \
     --teacher_model <teacher> \
     --gkd_logits_topk 64 \
     --teacher_sampler_parallel_spec tp2dp1 \
+    --parallel_spec dp1 \
+    --sampler_parallel_spec dp1 \
     --vllm_engine_kwargs '{"max_logprobs":64}'
 ```
 

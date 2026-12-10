@@ -43,10 +43,9 @@ def _validate_teacher_tokenizer(template: Any, model_config: Any, model_id: str,
         raise ValueError(f'teacher {model_id!r} and the policy have different token-id mappings.')
 
 
-def _model_parallel_spec(configs: Any) -> str:
-    if configs.rl.teacher_model_parallel_spec is not None:
-        return configs.rl.teacher_model_parallel_spec
-    distributed = configs.distributed
+def trainer_parallel_spec(distributed: Any) -> str:
+    """The layout a model takes on the trainer's placement: the parallel_spec, else the per-axis
+    knobs spelled as one layout."""
     if distributed.parallel_spec:
         return distributed.parallel_spec
     axes = _effective_model_axes(distributed)
@@ -65,6 +64,12 @@ def _model_parallel_spec(configs: Any) -> str:
     if not parts:
         return f'dp{distributed.world_size or 1}'
     return ''.join(parts)
+
+
+def _model_parallel_spec(configs: Any) -> str:
+    if configs.rl.teacher_model_parallel_spec is not None:
+        return configs.rl.teacher_model_parallel_spec
+    return trainer_parallel_spec(configs.distributed)
 
 
 def teacher_sampler_layout(rollout_config: Any, spec: Optional[str]) -> Tuple[Any, int, int]:

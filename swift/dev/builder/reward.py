@@ -221,5 +221,10 @@ def _shaped_engine_args(backend: str, rollout_config: Any, engine_args: Optional
     from swift.dev.builder.sampler import build_engine_args
 
     shaped = dict(build_engine_args(backend, None, rollout_config))
+    if backend in ('vllm', 'sglang'):
+        # RL implements DP with independently dispatched judge actors, each holding its own card(s);
+        # the sampler's own dp (one replica per trainer card under colocate) would launch that many
+        # replicas again outside each actor's device range.
+        shaped['data_parallel_size'] = 1
     shaped.update(engine_args or {})
     return shaped

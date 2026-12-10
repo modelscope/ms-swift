@@ -401,3 +401,13 @@ def test_device_spec_sizes_a_sampler_worker_by_the_engine_parallel_width():
         _device_spec(DistributedConfig(parallel_spec='dp1'), {'tensor_parallel_size': 2})
     with pytest.raises(ValueError, match='multiple of 4'):
         _device_spec(DistributedConfig(parallel_spec='dp2'), {'tensor_parallel_size': 2, 'pipeline_parallel_size': 2})
+
+
+def test_device_spec_reads_the_slang_pipeline_width():
+    """SGLang spells its pipeline width pp_size: a pp2tp2 layout is still one 4-card worker."""
+    from swift.dev.config import DistributedConfig
+    from swift.dev.recipe.infer.run_deploy import _device_spec
+
+    group, mesh, nproc = _device_spec(DistributedConfig(parallel_spec='dp2tp2pp2'),
+                                      {'tensor_parallel_size': 2, 'pp_size': 2})
+    assert (group['gpus_per_worker'], group['ranks'], mesh, nproc) == (4, 8, {'dp_size': 2}, 8)
