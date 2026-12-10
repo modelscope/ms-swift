@@ -80,6 +80,82 @@ def _decode_decision_output(result: Any) -> Dict[str, Any]:
     }
 
 
+#: Server engine names the gateway capabilities response reports (``supported_models[].
+#: training_backend``) mapped onto the client-side backend descriptions configure_optimizer's
+#: branches consume: the server's 'transformers' engine rides the same wire as the local 'hf'
+#: description. Anything else is unknown and leaves the client default in place.
+_SERVER_TRAINING_BACKENDS = {'transformers': 'hf', 'megatron': 'megatron'}
+
+#: One capabilities GET per gateway per process: build_model runs once per model (the aux handles
+#: included) and the engines do not change while the server is up. A failed probe is cached as
+#: None so a dead gateway costs one attempt, not one per model build.
+_served_training_backends: Dict[str, Optional[Dict[str, Optional[str]]]] = {}
+
+
+def _capabilities_url(server_base_url: str) -> str:
+    """The gateway's capabilities endpoint, normalized the way twinkle_client normalizes its base:
+    a bare gateway root gains '/api/v1', an explicit one is kept as-is."""
+    base = server_base_url.rstrip('/')
+    if not base.endswith('/api/v1'):
+        base += '/api/v1'
+    return f'{base}/twinkle/get_server_capabilities'
+
+
+def _fetch_training_backends(url: str, api_key: Optional[str]) -> Dict[str, Optional[str]]:
+    """GET the capabilities payload's ``supported_models`` as {model_name: training_backend}.
+
+    The field is optional on the wire (an old server omits it, a sampler-only entry has none), so
+    a missing one maps to None -- "unknown", never a guessed engine.
+    """
+    import requests
+
+    headers = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    response = requests.get(url, headers=headers, timeout=10)
+    response.raise_for_status()
+    return {
+        entry.get('model_name'): entry.get('training_backend')
+        for entry in response.json().get('supported_models') or [] if isinstance(entry, dict)
+    }
+
+
+def detect_remote_backend(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> None:
+    """Fill ``distributed_config.backend`` from the served model's capabilities entry when unset.
+
+    The entry matching the served id (scheme stripped, the handle's own rule) names its training
+    engine; the mapped description ('hf'/'megatron') lands in the config in place, so every later
+    consumer (configure_optimizer, the megatron packing rules) describes the engine the server
+    actually runs. No entry, an unmapped engine, or a failed probe logs and keeps the client
+    default ('hf') branch -- the explicit --backend remains the authority.
+    """
+    if distributed_config.backend is not None or not distributed_config.server_base_url or not model_config.model:
+        return
+    base = distributed_config.server_base_url.rstrip('/')
+    gateway_root = base[:-len('/api/v1')] if base.endswith('/api/v1') else base
+    if gateway_root not in _served_training_backends:
+        url = _capabilities_url(base)
+        try:
+            _served_training_backends[gateway_root] = _fetch_training_backends(url, distributed_config.server_api_key)
+        except Exception as exc:
+            logger.warning(f'[remote] backend auto-detection skipped: GET {url} failed ({exc}); the run keeps the '
+                           "client default 'hf' branch -- pass --backend megatron explicitly for a megatron server.")
+            _served_training_backends[gateway_root] = None
+    backends = _served_training_backends[gateway_root]
+    if backends is None:  # a failed probe already logged above
+        return
+    served_id = model_config.model
+    if '://' in served_id:
+        served_id = served_id.split('://')[1]
+    raw = backends.get(served_id)
+    detected = _SERVER_TRAINING_BACKENDS.get(raw) if isinstance(raw, str) else None
+    if detected is None:
+        logger.info(f'[remote] no usable training_backend for {served_id!r} in the server capabilities '
+                    f'(reported: {raw!r}); the run keeps the client default \'hf\' branch.')
+        return
+    distributed_config.backend = detected
+    logger.info(f'[remote] auto-detected backend={detected!r} for {served_id!r} from the server capabilities '
+                f'(training_backend={raw!r}).')
+
+
 def _remote_handle(model_config: 'ModelConfig', distributed_config: 'DistributedConfig') -> tuple:
     from twinkle_client import init_twinkle_client
     from twinkle_client.model import MultiLoraTransformersModel
@@ -115,7 +191,11 @@ def build_remote_model(model_config: 'ModelConfig', distributed_config: 'Distrib
     ``model`` names the SERVER-side served model id (e.g. 'ms://Qwen/Qwen2.5-7B-Instruct');
     the handle strips the scheme itself. The server must already run it as a multi-LoRA host
     (``swift deploy`` / a server_config.yaml with a model app); this function never starts one.
+
+    An unset ``backend`` is auto-detected from the gateway capabilities response before the
+    handle connects (see detect_remote_backend).
     """
+    detect_remote_backend(model_config, distributed_config)
     handle, client = _remote_handle(model_config, distributed_config)
     logger.info(f'[remote] driving server {distributed_config.server_base_url!r} model {model_config.model!r}')
     return RemoteModel(handle, client)
