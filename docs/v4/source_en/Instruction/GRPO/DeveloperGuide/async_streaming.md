@@ -1,6 +1,6 @@
 # Batches and weight sync for v5 streaming rollout
 
-This page covers streaming GRPO, PPO, and the on-policy (`lmbda>0`) GKD/OPSD/MOPD paths on `dev-swift-v5`. RFT builds one driver per round; infer uses the same driver without a checkpoint manager.
+This page covers streaming GRPO, PPO, and the on-policy (`lmbda>0`) GKD/OPSD/MOPD paths on `main`. RFT builds one driver per round; infer uses the same driver without a checkpoint manager.
 
 ## Responsibilities
 

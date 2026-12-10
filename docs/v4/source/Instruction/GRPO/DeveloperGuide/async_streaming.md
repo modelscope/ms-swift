@@ -1,6 +1,6 @@
 # v5 流式 rollout 的批次与权重同步
 
-本文适用于 `dev-swift-v5` 的流式 GRPO、PPO，以及 `lmbda>0` 的 GKD/OPSD/MOPD on-policy 路径。RFT 每一轮建一个 driver；infer 也用同一个 driver（不传 checkpoint manager）。
+本文适用于 `main` 的流式 GRPO、PPO，以及 `lmbda>0` 的 GKD/OPSD/MOPD on-policy 路径。RFT 每一轮建一个 driver；infer 也用同一个 driver（不传 checkpoint manager）。
 
 ## 职责边界
 

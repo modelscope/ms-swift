@@ -1,15 +1,14 @@
 name: Notify docs sites
 
-# The website repos build their content from this repo's branch head at build time, so a merge
-# here must tell them to rebuild. ms-swift-space reads `latest` from dev-swift-v5 until main
-# reaches 5.0, and release tags/main afterwards; both branches therefore notify it.
+# The website repos build their content from this repo's main at build time, so a merge here
+# must tell them to rebuild.
 # repository_dispatch needs a token with push access to the target repo -- the default
 # GITHUB_TOKEN is scoped to this repo only. Set SITES_DISPATCH_TOKEN to a PAT that can push
 # to modelscope/ms-swift-space.
 
 on:
   push:
-    branches: [main, dev-swift-v5]
+    branches: [main]
   workflow_dispatch:
 
 permissions: {}

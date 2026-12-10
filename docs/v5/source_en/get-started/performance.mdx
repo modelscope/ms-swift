@@ -66,7 +66,7 @@ The steady window covers steps 2–49, excluding 12 checkpoint steps, for 36 ste
 
 ### Multi-node Deployment Steps
 
-1. Prepare `grpo-122b.yaml` using the public [GRPO examples](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5/rl/grpo), setting model and data paths and the LoRA, length, and parallelism settings above.
+1. Prepare `grpo-122b.yaml` using the public [GRPO examples](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo), setting model and data paths and the LoRA, length, and parallelism settings above.
 2. Initialize a four-node Ray cluster with 16 training and 16 sampling devices, using Megatron for training and vLLM for sampling.
 3. Run `RAY_ADDRESS=auto swift rl grpo-122b.yaml --mode ray` from the driver and export the adapter after training.
 
@@ -115,7 +115,7 @@ All six runs complete 15 updates with finite gradient norms throughout. JEV-9B d
 
 ## GRPO Usage Steps
 
-1. Choose an example from [Online Reinforcement Learning](../algorithms/online-rl.mdx) and public [examples/v5](https://github.com/modelscope/ms-swift/tree/dev-swift-v5/examples/v5). Prepare the model and JSONL data; `solution` is used for reward computation.
+1. Choose an example from [Online Reinforcement Learning](../algorithms/online-rl.mdx) and public [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5). Prepare the model and JSONL data; `solution` is used for reward computation.
 2. Use disaggregated ray deployment, allocate training and sampling resources according to GPU count, and run synchronous GRPO.
 3. To enable asynchronous execution, add `--async_mode fully_async --max_staleness 1 --rollout_importance_sampling_mode token_truncate` to the training arguments.
 
