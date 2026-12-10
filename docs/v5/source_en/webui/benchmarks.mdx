@@ -1,11 +1,11 @@
 ---
 title: AutoResearch Benchmarks
-description: Research time, training volume, common-test accuracy, and inference latency for automated JEV-9B tuning.
+description: Research time, training volume, and common-test accuracy for automated JEV-9B tuning.
 ---
 
 TrainBench AutoResearch combines experiment design, training, evaluation, and model delivery in an automated tuning workflow, supporting budget-based iteration, experiment-record reuse, and continued optimization.
 
-In the JEV-9B run, TrainBench's initial research takes **2 hours 16 minutes**, about **55% less** than the codex-based automated tuning workflow, and processes approximately **1/8.7 as many training samples**. The delivered model has a median inference latency of **76 ms**, about **16% lower**. Research-efficiency and common-test results follow.
+In the JEV-9B run, TrainBench's initial research takes **2 hours 16 minutes**, about **55% less** than the codex-based automated tuning workflow, and processes approximately **1/8.7 as many training samples**. Research-efficiency and common-test results follow.
 
 ## Research Efficiency and Model Results
 
@@ -32,10 +32,8 @@ Both delivered models are evaluated using identical questions, scoring rules, an
 | score accuracy | 313 | **58.8%** | 57.2% |
 | noul accuracy (threshold 0.5) | 537 | **80.6%** | 80.3% |
 | noul probability MAE ↓ | 537 | **0.202** | 0.213 |
-| Median inference latency ↓ | — | 90 ms | **76 ms** |
-| P90 inference latency ↓ | — | 101 ms | **88 ms** |
 
-TrainBench's choice + score accuracy is **67.0%**, compared with **68.6%** for codex (McNemar p=0.18). Median and P90 inference latency are approximately **16% and 13% lower**, respectively.
+TrainBench's choice + score accuracy is **67.0%**, compared with **68.6%** for codex (McNemar p=0.18).
 
 ### Subtask Results
 
