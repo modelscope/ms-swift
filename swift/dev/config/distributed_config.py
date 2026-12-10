@@ -87,6 +87,8 @@ class DistributedConfig(Config):
 
     # === Backend ===
     # 'unsloth' rides transformers construction (LoRA/full-param); None/'hf' is plain transformers.
+    # Under remote an unset backend is auto-detected from the gateway capabilities response
+    # (supported_models[].training_backend), falling back to the 'hf' branch when unknown.
     backend: Optional[Literal['megatron', 'hf', 'unsloth']] = None
     # Megatron-only: which bridge converts mcore checkpoints (training load + export).
     bridge_backend: Literal['mcore-bridge', 'megatron-bridge'] = 'mcore-bridge'

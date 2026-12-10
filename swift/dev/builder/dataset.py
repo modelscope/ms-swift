@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import platform
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 from swift.dev.utils.logger import get_logger
@@ -255,7 +256,11 @@ def _build_split_loader(raw: Any,
 
     # the loader is inherently resumable (skip_consumed_samples / get_state); the training loop decides
     # whether to skip -- eval never resumes
-    num_workers = dataset_config.dataloader_num_workers or 0
+    num_workers = dataset_config.dataloader_num_workers
+    if num_workers is None:
+        # Unset: one worker, so a batch is prepared while the previous step runs.
+        num_workers = 0 if platform.system() == 'Windows' else 1
+        logger.info(f'Setting dataloader_num_workers: {num_workers}')
     if dataset_config.streaming and dataset_config.packing and num_workers > 0:
         logger.warning('Streaming packing uses one dataset reader; setting `dataloader_num_workers=0`. '
                        '`packing_num_proc` still controls parallel encoding.')
