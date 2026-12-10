@@ -1,4 +1,6 @@
 # v5 base -> chat: turn a BASE (pretrained, non-instruct) model into a chat model with full-parameter SFT.
+export USE_SWIFT_V5=1
+
 #
 # Qwen/Qwen3.5-4B-Base is the raw pretrained base -- it continues text but does not follow the turn-taking chat
 # format. This example fine-tunes it on conversational data WITH a chat template applied, so it learns the

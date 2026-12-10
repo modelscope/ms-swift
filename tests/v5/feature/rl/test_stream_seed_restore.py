@@ -25,13 +25,12 @@ def _prompt_ids(model_path):
 
 def _drain_stream(engine, prompt_ids, seed):
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     async def _run():
         parts = []
-        async for delta, reason in engine.generate_stream(
-                prompt_ids, SamplingParams(max_tokens=16, temperature=0.8, seed=seed)):
+        async for delta, reason in engine.generate_stream(prompt_ids,
+                                                          SamplingParams(max_tokens=16, temperature=0.8, seed=seed)):
             parts.append(delta)
         return ''.join(parts)
 
@@ -48,7 +47,6 @@ def _rng_snapshot():
 
 def test_seeded_stream_restores_cpu_and_cuda_rng(tiny_qwen2_5):
     import asyncio
-
     import torch
 
     engine = _engine(tiny_qwen2_5)
@@ -86,7 +84,6 @@ def test_reverse_restore_disabled_leaks_the_reseed(tiny_qwen2_5, monkeypatch):
     """Reverse control: no-op the RNG restore calls; the seeded stream's ``manual_seed(42)`` then
     leaks into the caller's RNG and the state contract goes red."""
     import asyncio
-
     import torch
 
     engine = _engine(tiny_qwen2_5)

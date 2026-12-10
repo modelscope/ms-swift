@@ -1,6 +1,8 @@
 # v5 EMBEDDING inference: turn each input into one pooled vector.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. `--task_type embedding` selects the pooling head
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. `--task_type embedding` selects the pooling head
 # (embeddinggemma pins it, so the flag is optional here but kept explicit); `--sampler transformers`
 # forwards each row through HF (`_forward_via_transformers`). On a pooling-capable engine
 # (`--sampler vllm`/`sglang`) the same command runs through the engine's own `encode` instead. This is the

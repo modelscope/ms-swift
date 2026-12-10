@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
 
-
 # --- naming tables, in full -------------------------------------------------------------------
 
 
@@ -60,7 +59,12 @@ def test_parse_optim_args_hand_computed():
     assert parse_optim_args(None) == {}
     assert parse_optim_args('lr=1e-3,beta=0.9') == {'lr': 1e-3, 'beta': 0.9}
     assert parse_optim_args('weight_decay=0.01,amsgrad=true,no_grad=false,eps=None,name=x') == {
-        'weight_decay': 0.01, 'amsgrad': True, 'no_grad': False, 'eps': None, 'name': 'x'}
+        'weight_decay': 0.01,
+        'amsgrad': True,
+        'no_grad': False,
+        'eps': None,
+        'name': 'x'
+    }
 
 
 def test_resolve_loss_maps_and_rejects():
@@ -91,6 +95,8 @@ def test_response_positions_picks_the_scored_span():
     assert response_positions(feat) == [3, 4, 5, 6]
     # an all-masked row (prompt-only) has no response at all
     assert response_positions(_feature([-100, -100])) == []
+
+
 def test_resolve_galore_target_variants_and_refusals():
     """GaLore upgrades only bases with a variant (AdamW, the HF Adafactor class); others are refused.
     QGaLore is AdamW-only; quantize+Adafactor is refused instead of dropping the quantization."""
@@ -378,8 +384,14 @@ def test_split_str_parts_by_literal_and_regex_modes():
     from swift.dev.utils.utils import split_str_parts_by
     parts = split_str_parts_by('<tag>abc</tag>', ['<tag>', '</tag>'])
     assert parts == [
-        {'key': '<tag>', 'content': 'abc'},
-        {'key': '</tag>', 'content': ''},
+        {
+            'key': '<tag>',
+            'content': 'abc'
+        },
+        {
+            'key': '</tag>',
+            'content': ''
+        },
     ]
     # no delimiters -> the whole text is one unlabeled part
     assert split_str_parts_by('plain', []) == [{'key': '', 'content': 'plain'}]
@@ -448,7 +460,7 @@ def test_validate_tags_uses_the_controlled_vocabulary():
 
     validate_tags(['sft', 'multilingual'], context='fam-x')
     assert 'sft' in CONTROLLED_TAGS and 'CoT' not in CONTROLLED_TAGS  # canonical is lower-case
-    with pytest.raises(ValueError, match="fam-x: unknown tag"):
+    with pytest.raises(ValueError, match='fam-x: unknown tag'):
         validate_tags(['sft', 'CoT'], context='fam-x')
 
 

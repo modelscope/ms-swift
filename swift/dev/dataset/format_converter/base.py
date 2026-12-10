@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import ast
 from typing import Any, Collection, Dict, List, Optional, Sequence, Type
 

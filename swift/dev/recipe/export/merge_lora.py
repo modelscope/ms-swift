@@ -7,7 +7,6 @@ import shutil
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from swift.dev.utils.logger import get_logger
-
 from .base import BaseWeightTransform, StreamingWeightTransform
 
 if TYPE_CHECKING:
@@ -130,9 +129,8 @@ class Merger(BaseWeightTransform):
         head_weights = [os.path.join(adapter, 'task_head.safetensors') for adapter in self.tuner_config.adapters]
         head_weights = [path for path in head_weights if os.path.isfile(path)]
         if len(head_weights) > 1:
-            raise ValueError(
-                f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
-                'model has one readout head, so merge one adapter at a time.')
+            raise ValueError(f'Multiple adapters carry a task_head.safetensors ({head_weights}); the merged '
+                             'model has one readout head, so merge one adapter at a time.')
         # A decision adapter's task_head.safetensors never enters the backbone: it rides its own
         # sidecar, written below by export_merged_scoring_head.
         if head_weights and get_scoring_head(model) is not None:
@@ -154,9 +152,8 @@ class Merger(BaseWeightTransform):
                 # model's head names its parameters ``weight`` / ``bias`` directly.
                 trained = next((value for key, value in state.items() if key.endswith(f'.{name}')), None)
                 if trained is None:
-                    raise ValueError(
-                        f'{head_weights[0]} has no trained {name} for the model head; the adapter was '
-                        'trained against a different task head. Merge with the task it was trained for.')
+                    raise ValueError(f'{head_weights[0]} has no trained {name} for the model head; the adapter was '
+                                     'trained against a different task head. Merge with the task it was trained for.')
                 rows = parameter.shape[0]
                 if trained.shape[0] < rows:
                     raise ValueError(
@@ -173,8 +170,11 @@ class Merger(BaseWeightTransform):
         prefixes = head_state_prefixes(model)
         state_dict = None
         if prefixes:
-            state_dict = {key: value for key, value in model.state_dict().items()
-                          if not any(key == prefix or key.startswith(f'{prefix}.') for prefix in prefixes)}
+            state_dict = {
+                key: value
+                for key, value in model.state_dict().items()
+                if not any(key == prefix or key.startswith(f'{prefix}.') for prefix in prefixes)
+            }
 
         save_checkpoint(
             model,
@@ -191,11 +191,9 @@ class Merger(BaseWeightTransform):
         # into the backbone; the head's trained state rides beside the adapter, not inside it).
         from swift.dev.model.decision_head import export_merged_scoring_head
 
-        export_merged_scoring_head(
-            model,
-            getattr(model, 'model_dir', None) or self.model_config.model,
-            self.tuner_config.adapters,
-            output_dir)
+        export_merged_scoring_head(model,
+                                   getattr(model, 'model_dir', None) or self.model_config.model,
+                                   self.tuner_config.adapters, output_dir)
         return output_dir
 
     def _load_base_model(self):
@@ -334,10 +332,9 @@ class StreamingLoraMerge(StreamingWeightTransform):
             if is_base_modifying_init(init):
                 # These inits read or rewrite the base weight at injection: broken on a meta base, and
                 # the raw adapter only fits the residual base they produce. Materialized re-runs the init.
-                logger.warning(
-                    f'`{adapter}` uses base-modifying LoRA init ({init!r}): merging via the materialized '
-                    'path, which re-runs that init and is only correct against the base checkpoint (same '
-                    'dtype) the adapter was trained on.')
+                logger.warning(f'`{adapter}` uses base-modifying LoRA init ({init!r}): merging via the materialized '
+                               'path, which re-runs that init and is only correct against the base checkpoint (same '
+                               'dtype) the adapter was trained on.')
                 return False
         return True
 
@@ -353,10 +350,7 @@ class StreamingLoraMerge(StreamingWeightTransform):
         # init_empty_weights every parameter lands on meta. download_model=True still fetches it.
         with init_empty_weights():
             base, self._processor = load_model_processor(
-                self.model_config,
-                load_model=True,
-                return_dummy_model=True,
-                download_model=True)
+                self.model_config, load_model=True, return_dummy_model=True, download_model=True)
         self._base_model = base
         self._base_dir = base.model_dir
 
@@ -570,12 +564,10 @@ def _write_peft_adapter_config(adapter_config: Dict[str, Any], adapter_dir: str)
     ``additional_config.json``.
     """
     import dataclasses
-
     from peft import LoraConfig
 
     field_names = {field.name for field in dataclasses.fields(LoraConfig)}
-    filtered = {key: value for key, value in adapter_config.items()
-                if key in field_names and key != 'peft_type'}
+    filtered = {key: value for key, value in adapter_config.items() if key in field_names and key != 'peft_type'}
     filtered['peft_type'] = 'LORA'
     LoraConfig(**filtered).save_pretrained(adapter_dir)
     additional = {
@@ -612,8 +604,10 @@ def _save_to_peft_format(ckpt_dir: str, output_dir: str) -> None:
     if os.path.exists(os.path.join(ckpt_dir, _EXTRA_STATE_DIR)):
         raise ValueError('Cannot convert to peft format: the checkpoint carries extra state dicts '
                          f'({_EXTRA_STATE_DIR}/) that the peft layout has no place for.')
-    adapter_names = [sub_dir for sub_dir in os.listdir(ckpt_dir)
-                     if os.path.isfile(os.path.join(ckpt_dir, sub_dir, _ADAPTER_CONFIG_NAME))]
+    adapter_names = [
+        sub_dir for sub_dir in os.listdir(ckpt_dir)
+        if os.path.isfile(os.path.join(ckpt_dir, sub_dir, _ADAPTER_CONFIG_NAME))
+    ]
     configs = {}
     for adapter in adapter_names:
         with open(os.path.join(ckpt_dir, adapter, _ADAPTER_CONFIG_NAME), encoding='utf-8') as stream:
@@ -633,7 +627,6 @@ def _save_to_peft_format(ckpt_dir: str, output_dir: str) -> None:
         # Hoist the default adapter to the top level: peft expects config and weights side by side;
         # only adapter_config.json moves explicitly, the rest of the subdirectory leaves with rmtree.
         default_dir = os.path.join(output_dir, 'default')
-        shutil.move(os.path.join(default_dir, _ADAPTER_CONFIG_NAME),
-                    os.path.join(output_dir, _ADAPTER_CONFIG_NAME))
+        shutil.move(os.path.join(default_dir, _ADAPTER_CONFIG_NAME), os.path.join(output_dir, _ADAPTER_CONFIG_NAME))
         _save_adapter_state(_load_adapter_state(default_dir), output_dir)
         shutil.rmtree(default_dir)

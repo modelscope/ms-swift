@@ -34,6 +34,7 @@ class _Completion:
 
 # ---- Metric ---------------------------------------------------------------------------------
 
+
 def test_metric_is_abstract():
     """``update``/``compute`` are the contract; an implementation that skips them is not a metric."""
     with pytest.raises(TypeError, match='abstract'):
@@ -114,6 +115,7 @@ def test_a_mutable_default_is_shared_across_resets_but_a_factory_is_not():
 
 # ---- MeanMetric ------------------------------------------------------------------------------
 
+
 def test_mean_metric_averages_scalars():
     metric = MeanMetric()
     metric.update(2.0)
@@ -186,6 +188,7 @@ def test_compute_all_reduces_across_ranks_when_a_process_group_is_active(monkeyp
 
 # ---- InferStats ------------------------------------------------------------------------------
 
+
 def test_infer_stats_counts_samples_and_tokens():
     metric = InferStats()
     metric.update(_Completion('a', 10, 5))
@@ -221,6 +224,7 @@ def test_infer_stats_reset_restarts_the_window():
 
 
 # ---- EvalMetrics and the --eval_metric registry ----------------------------------------------
+
 
 def test_eval_metrics_leaves_the_logits_alone_by_default():
     """``preprocess_logits_for_metrics`` is opt-in: a metric that does not need argmax keeps the raw

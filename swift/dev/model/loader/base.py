@@ -1,15 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import importlib
 import json
 import os
 import platform
 import re
-from dataclasses import dataclass, field
-from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, Union
-
 import torch
+from dataclasses import dataclass, field
 from transformers import AutoConfig, AutoProcessor, AutoTokenizer, PretrainedConfig, PreTrainedModel
+from typing import Any, Dict, Iterator, List, Literal, Optional, Sequence, Tuple, Type, Union
 
 from swift.dev.utils import get_logger
 from swift.dev.utils.tags import validate_tags
@@ -21,26 +21,26 @@ logger = get_logger()
 _TRC_WARNED_FAMILIES: set = set()
 
 __all__ = [
-    "ModelArch",
-    "LoaderModelInfo",
-    "ModelLoader",
-    "MODEL_MAPPING",
-    "get_model_loader",
-    "match_model_type",
-    "match_model_types_by_architectures",
-    "register_model",
-    "resolve_loader_cls",
-    "resolve_model_info",
-    "resolve_template",
+    'ModelArch',
+    'LoaderModelInfo',
+    'ModelLoader',
+    'MODEL_MAPPING',
+    'get_model_loader',
+    'match_model_type',
+    'match_model_types_by_architectures',
+    'register_model',
+    'resolve_loader_cls',
+    'resolve_model_info',
+    'resolve_template',
 ]
 
 # Fields that accept a bare string for convenience but always read back as a list.
-_PART_FIELDS = ("language_model", "vision_tower", "aligner", "generator")
+_PART_FIELDS = ('language_model', 'vision_tower', 'aligner', 'generator')
 # Fields normalised to a list of strings on assignment. Beyond the freeze/LR "parts" above, this
 # also covers `moe_block`, which is a module-name hint rather than a trainable part.
-_LIST_FIELDS = _PART_FIELDS + ("moe_block",)
+_LIST_FIELDS = _PART_FIELDS + ('moe_block', )
 
-MODEL_MAPPING: Dict[str, Type["ModelLoader"]] = {}
+MODEL_MAPPING: Dict[str, Type['ModelLoader']] = {}
 # HuggingFace class name -> model_types, lazily built and invalidated on every registration.
 _ARCH_MAPPING: Dict[str, List[str]] = {}
 
@@ -92,7 +92,7 @@ class ModelArch:
     @property
     def lm_head_name(self) -> str:
         """Leaf name of the output projection; ``'lm_head'`` when nothing else was registered."""
-        return self.lm_head.rsplit(".", 1)[-1] if self.lm_head else "lm_head"
+        return self.lm_head.rsplit('.', 1)[-1] if self.lm_head else 'lm_head'
 
     @property
     def decoder(self) -> List[str]:
@@ -140,14 +140,14 @@ class LoaderModelInfo:
 
     # -- identity ------------------------------------------------------------------------------
     model_type: Optional[str] = None
-    model_dir: str = ""
+    model_dir: str = ''
     config: Optional[PretrainedConfig] = None
     architectures: List[str] = field(default_factory=list)
 
     # -- read off the checkpoint ---------------------------------------------------------------
     torch_dtype: Optional[torch.dtype] = None
     max_model_len: Optional[int] = None
-    quant_method: Optional[Literal["gptq", "awq", "bnb", "aqlm", "hqq", "fp8"]] = None
+    quant_method: Optional[Literal['gptq', 'awq', 'bnb', 'aqlm', 'hqq', 'fp8']] = None
     quant_bits: Optional[int] = None
     rope_scaling: Optional[Dict[str, Any]] = None
     is_moe_model: bool = False
@@ -171,17 +171,16 @@ class LoaderModelInfo:
         """Human-readable name for API responses, derived from :attr:`model_dir` (a property so it
         cannot drift away from the directory)."""
         model_dir = self.model_dir
-        if platform.system().lower() == "windows":
-            model_dir = model_dir.replace("\\", "/")
-        model_dir = model_dir.rstrip("/")
+        if platform.system().lower() == 'windows':
+            model_dir = model_dir.replace('\\', '/')
+        model_dir = model_dir.rstrip('/')
         # Hub caches bury the real name inside `.../models--org--name/snapshots/<sha>`.
-        match = re.search("/models--(?:.+?--)?(.+?)/snapshots/", model_dir) or re.search(
-            "/models/(?:.+?--)?(.+?)/snapshots/", model_dir
-        )
+        match = re.search('/models--(?:.+?--)?(.+?)/snapshots/', model_dir) or re.search(
+            '/models/(?:.+?--)?(.+?)/snapshots/', model_dir)
         if match is not None:
             return match.group(1)
         # `___` is how modelscope's snapshot_download escapes a dot in a directory name.
-        return model_dir.rsplit("/", 1)[-1].replace("___", ".")
+        return model_dir.rsplit('/', 1)[-1].replace('___', '.')
 
 
 def _basename(model_id: str) -> str:
@@ -213,17 +212,16 @@ def _iter_ids(models: Sequence[Union[str, Tuple[str, str]]]) -> Iterator[Tuple[s
             yield entry[0], entry[1]
 
 
-def register_model(loader_cls: Type["ModelLoader"] = None, *, exist_ok: bool = False):
+def register_model(loader_cls: Type['ModelLoader'] = None, *, exist_ok: bool = False):
     """Register a family, keyed by its ``model_type``. Usable bare or with keywords as a decorator."""
 
-    def _register(cls: Type["ModelLoader"]) -> Type["ModelLoader"]:
+    def _register(cls: Type['ModelLoader']) -> Type['ModelLoader']:
         model_type = cls.model_type
-        assert model_type, f"{cls.__name__} must set `model_type`."
-        validate_tags(cls.tags, context=f"model_type `{model_type}`")
+        assert model_type, f'{cls.__name__} must set `model_type`.'
+        validate_tags(cls.tags, context=f'model_type `{model_type}`')
         if not exist_ok and model_type in MODEL_MAPPING:
             raise ValueError(
-                f"model_type `{model_type}` is already registered by {MODEL_MAPPING[model_type].__name__}."
-            )
+                f'model_type `{model_type}` is already registered by {MODEL_MAPPING[model_type].__name__}.')
         MODEL_MAPPING[model_type] = cls
         _ARCH_MAPPING.clear()  # invalidate the reverse-lookup cache
         return cls
@@ -231,10 +229,10 @@ def register_model(loader_cls: Type["ModelLoader"] = None, *, exist_ok: bool = F
     return _register if loader_cls is None else _register(loader_cls)
 
 
-def get_model_loader(model_type: str) -> Type["ModelLoader"]:
+def get_model_loader(model_type: str) -> Type['ModelLoader']:
     """Look up a family."""
     if model_type not in MODEL_MAPPING:
-        raise ValueError(f"model_type `{model_type}` is not registered. Available: {sorted(MODEL_MAPPING)}")
+        raise ValueError(f'model_type `{model_type}` is not registered. Available: {sorted(MODEL_MAPPING)}')
     return MODEL_MAPPING[model_type]
 
 
@@ -277,7 +275,7 @@ def resolve_template(model_type: str) -> Optional[str]:
     return get_model_loader(model_type).template
 
 
-def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Type["ModelLoader"]]:
+def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Type['ModelLoader']]:
     """The family loader class for an explicit ``model_type``, else one inferred from ``model_id``.
 
     ``model_type`` is authoritative when given: a registered family key/alias or an external plugin
@@ -289,7 +287,7 @@ def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Typ
     if model_type:
         if model_type in MODEL_MAPPING:
             return get_model_loader(model_type)
-        return resolve_plugin_class(model_type, ModelLoader, MODEL_MAPPING, kind="model")
+        return resolve_plugin_class(model_type, ModelLoader, MODEL_MAPPING, kind='model')
     matched = match_model_type(model_id)
     if matched is None and os.path.isdir(model_id):
         # A merged/exported directory is named after its adapter, not its family; its own args.json
@@ -300,7 +298,7 @@ def resolve_loader_cls(model_type: Optional[str], model_id: str) -> Optional[Typ
     return get_model_loader(matched) if matched is not None else None
 
 
-def build_model_loader(model_id: str, model_type: Optional[str] = None, **kwargs) -> Optional["ModelLoader"]:
+def build_model_loader(model_id: str, model_type: Optional[str] = None, **kwargs) -> Optional['ModelLoader']:
     """Build the family loader for one checkpoint id; the entry a twinkle server names in its
     ``model_loader`` import spec (``swift.dev.model.loader:build_model_loader``).
 
@@ -319,11 +317,11 @@ def build_model_loader(model_id: str, model_type: Optional[str] = None, **kwargs
 def _read_args_json_model_type(model_dir: str) -> Optional[str]:
     """The ``model_type`` a checkpoint's own args.json declares, if any; trusting it beats the
     ambiguous ``architectures`` reverse lookup."""
-    path = os.path.join(model_dir, "args.json")
+    path = os.path.join(model_dir, 'args.json')
     if not os.path.exists(path):
         return None
-    with open(path, encoding="utf-8") as file:
-        return json.load(file).get("model_type")
+    with open(path, encoding='utf-8') as file:
+        return json.load(file).get('model_type')
 
 
 def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> None:
@@ -332,7 +330,7 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
     A quantized checkpoint adds its dequantization backend to the check."""
     from transformers.utils.versions import require_version
 
-    extra_requires = {"bnb": ["bitsandbytes"], "awq": ["autoawq"], "gptq": ["auto_gptq"], "aqlm": ["aqlm"]}
+    extra_requires = {'bnb': ['bitsandbytes'], 'awq': ['autoawq'], 'gptq': ['auto_gptq'], 'aqlm': ['aqlm']}
     missing = []
     for require in list(requires) + extra_requires.get(quant_method, []):
         try:
@@ -340,7 +338,7 @@ def _check_requires(requires: Sequence[str], quant_method: Optional[str]) -> Non
         except ImportError:
             missing.append(f'"{require}"')
     if missing:
-        logger.warning("Please install the package: `pip install %s -U`.", " ".join(missing))
+        logger.warning('Please install the package: `pip install %s -U`.', ' '.join(missing))
 
 
 def _default_torch_dtype(checkpoint_dtype: Optional[torch.dtype]) -> torch.dtype:
@@ -368,10 +366,10 @@ def family_task_type(loader_cls) -> Optional[str]:
     (``num_labels`` is 1); anything else depends on the checkpoint's ``num_labels`` and is left
     to the caller.
     """
-    pinned = getattr(loader_cls, "task_type", None)
+    pinned = getattr(loader_cls, 'task_type', None)
     if pinned is not None:
         return pinned
-    return "seq_cls" if getattr(loader_cls, "is_reward", False) else None
+    return 'seq_cls' if getattr(loader_cls, 'is_reward', False) else None
 
 
 def family_task_types(loader_cls) -> Tuple[str, ...]:
@@ -384,7 +382,7 @@ def family_task_types(loader_cls) -> Tuple[str, ...]:
     pinned = family_task_type(loader_cls)
     if pinned is not None:
         return (pinned, )
-    return tuple(getattr(loader_cls, "task_types", None) or ()) or ("causal_lm", )
+    return tuple(getattr(loader_cls, 'task_types', None) or ()) or ('causal_lm', )
 
 
 def resolve_family_task_types(model_id: str, model_type: Optional[str] = None) -> Optional[Tuple[str, ...]]:
@@ -425,13 +423,13 @@ def resolve_model_info(
     from swift.dev.utils import HfConfigFactory, safe_snapshot_download
 
     if not isinstance(model_id_or_path, str):
-        raise TypeError(f"model_id_or_path must be a str, got {model_id_or_path!r}")
+        raise TypeError(f'model_id_or_path must be a str, got {model_id_or_path!r}')
     loader_cls = resolve_loader_cls(model_type, model_id_or_path)
     model_dir = safe_snapshot_download(
         model_id_or_path,
         revision=revision,
         download_model=download_model,
-        ignore_patterns=getattr(loader_cls, "ignore_patterns", None),
+        ignore_patterns=getattr(loader_cls, 'ignore_patterns', None),
     )
     config = HfConfigFactory.load_hf_config(model_dir, trust_remote_code=True, revision=revision)
     if config is None:
@@ -451,73 +449,65 @@ def resolve_model_info(
         if from_args is not None:
             loader_cls = resolve_loader_cls(from_args, model_id_or_path)
     if loader_cls is None and model_type is None:
-        candidates = match_model_types_by_architectures(getattr(config, "architectures", None))
+        candidates = match_model_types_by_architectures(getattr(config, 'architectures', None))
         if len(candidates) > 1:
-            raise ValueError(
-                f"Failed to automatically match `model_type` for `{model_id_or_path}`. "
-                f"Multiple possible types found: {candidates}. "
-                "Please specify `model_type` manually. See documentation: "
-                "https://swift.readthedocs.io/en/latest/Instruction/Supported-models-and-datasets.html"
-            )
+            raise ValueError(f'Failed to automatically match `model_type` for `{model_id_or_path}`. '
+                             f'Multiple possible types found: {candidates}. '
+                             'Please specify `model_type` manually. See documentation: '
+                             'https://swift.readthedocs.io/en/latest/Instruction/Supported-models-and-datasets.html')
         if len(candidates) == 1:
             loader_cls = get_model_loader(candidates[0])
 
     quant_info = HfConfigFactory.get_quant_info(config) or {}
-    is_multimodal = bool(HfConfigFactory.is_multimodal(config)) or bool(
-        getattr(loader_cls, "is_multimodal", False)
-    )
+    is_multimodal = bool(HfConfigFactory.is_multimodal(config)) or bool(getattr(loader_cls, 'is_multimodal', False))
     if loader_cls is None and is_multimodal:
         # An unregistered multimodal checkpoint has no family to drive its vision encoding; guessing
         # a plain-LLM load would fail far away from the cause.
-        raise ValueError(
-            f'Model "{model_id_or_path}" is not supported because no suitable `model_type` was found. '
-            "Please refer to the documentation and specify an appropriate `model_type` manually: "
-            "https://swift.readthedocs.io/en/latest/Instruction/Supported-models-and-datasets.html"
-        )
+        raise ValueError(f'Model "{model_id_or_path}" is not supported because no suitable `model_type` was found. '
+                         'Please refer to the documentation and specify an appropriate `model_type` manually: '
+                         'https://swift.readthedocs.io/en/latest/Instruction/Supported-models-and-datasets.html')
 
-    resolved_model_type = getattr(loader_cls, "model_type", None) or model_type
+    resolved_model_type = getattr(loader_cls, 'model_type', None) or model_type
     if model_type is None and resolved_model_type is not None:
-        logger.info("Setting model_type: %s", resolved_model_type)
+        logger.info('Setting model_type: %s', resolved_model_type)
     resolved_torch_dtype = torch_dtype or _default_torch_dtype(HfConfigFactory.get_torch_dtype(config, quant_info))
     if torch_dtype is None:
-        logger.info("Setting torch_dtype: %s", resolved_torch_dtype)
+        logger.info('Setting torch_dtype: %s', resolved_torch_dtype)
 
     # A reward family defaults num_labels=1 (hence seq_cls); a family-pinned task_type wins over
     # the num_labels-derived one but never over the caller's explicit choice.
-    is_reward = bool(getattr(loader_cls, "is_reward", False))
+    is_reward = bool(getattr(loader_cls, 'is_reward', False))
     if task_type is None:
         if is_reward:
             num_labels = 1
-        task_type = "seq_cls" if num_labels is not None else "causal_lm"
+        task_type = 'seq_cls' if num_labels is not None else 'causal_lm'
         pinned = family_task_type(loader_cls)
         if pinned is not None:
             task_type = pinned
-    if task_type == "reranker":
+    if task_type == 'reranker':
         if num_labels is None:
             num_labels = 1
-            logger.info("Setting reranker task with num_labels=%s", num_labels)
-    elif task_type == "generative_reranker":
+            logger.info('Setting reranker task with num_labels=%s', num_labels)
+    elif task_type == 'generative_reranker':
         num_labels = None
-        logger.info("Setting generative_reranker task (no num_labels needed)")
-    elif task_type == "seq_cls":
+        logger.info('Setting generative_reranker task (no num_labels needed)')
+    elif task_type == 'seq_cls':
         if num_labels is None:
-            raise ValueError(
-                "task_type='seq_cls' requires num_labels (or an is_reward family / a num_labels-bearing "
-                "checkpoint) to size the classification head."
-            )
+            raise ValueError("task_type='seq_cls' requires num_labels (or an is_reward family / a num_labels-bearing "
+                             'checkpoint) to size the classification head.')
         if problem_type is None:
-            problem_type = "regression" if num_labels == 1 else "single_label_classification"
+            problem_type = 'regression' if num_labels == 1 else 'single_label_classification'
 
     info = LoaderModelInfo(
         model_type=resolved_model_type,
         model_dir=model_dir,
         config=config,
-        architectures=list(getattr(config, "architectures", None) or []),
+        architectures=list(getattr(config, 'architectures', None) or []),
         torch_dtype=resolved_torch_dtype,
         max_model_len=HfConfigFactory.get_max_model_len(config),
-        quant_method=quant_info.get("quant_method"),
-        quant_bits=quant_info.get("quant_bits"),
-        rope_scaling=HfConfigFactory.get_config_attr(config, "rope_scaling"),
+        quant_method=quant_info.get('quant_method'),
+        quant_bits=quant_info.get('quant_bits'),
+        rope_scaling=HfConfigFactory.get_config_attr(config, 'rope_scaling'),
         is_moe_model=bool(HfConfigFactory.is_moe_model(config)),
         is_multimodal=is_multimodal,
         is_reward=is_reward,
@@ -527,10 +517,10 @@ def resolve_model_info(
         # Direct attribute, not resolve_template(): a plugin-resolved loader may carry no
         # registry key, and the roundtrip through get_model_loader would refuse it.
         template=(loader_cls.template if loader_cls is not None else None),
-        mcore_model_type=(getattr(loader_cls, "mcore_model_type", None) if loader_cls is not None else None),
-        requires=list(getattr(loader_cls, "requires", None) or []),
-        additional_saved_files=list(getattr(loader_cls, "additional_saved_files", None) or []),
-        tags=list(getattr(loader_cls, "tags", None) or []),
+        mcore_model_type=(getattr(loader_cls, 'mcore_model_type', None) if loader_cls is not None else None),
+        requires=list(getattr(loader_cls, 'requires', None) or []),
+        additional_saved_files=list(getattr(loader_cls, 'additional_saved_files', None) or []),
+        tags=list(getattr(loader_cls, 'tags', None) or []),
     )
     _check_requires(info.requires, info.quant_method)
     return info
@@ -539,7 +529,7 @@ def resolve_model_info(
 def _import_cls(spec: str) -> type:
     """Resolve ``'transformers:Qwen3VLForConditionalGeneration'`` lazily, so a class absent on older
     transformers does not break the whole registry at import time."""
-    module_name, _, attr = spec.partition(":")
+    module_name, _, attr = spec.partition(':')
     module = importlib.import_module(module_name)
     return getattr(module, attr)
 
@@ -561,14 +551,14 @@ def _import_candidates(specs: ClassSpec, owner: type, attr: str) -> type:
         try:
             return _import_cls(spec)
         except (ImportError, AttributeError) as error:
-            refused.append(f"{spec} ({type(error).__name__}: {error})")
-    raise ImportError(f"{owner.__name__}.{attr}: none of the declared candidates can be resolved on this "
-                      "process: " + "; ".join(refused))
+            refused.append(f'{spec} ({type(error).__name__}: {error})')
+    raise ImportError(f'{owner.__name__}.{attr}: none of the declared candidates can be resolved on this '
+                      'process: ' + '; '.join(refused))
 
 
 # transformers 5 moved these sub-modules under ``model.model``; template hooks read them off the
 # top-level model (``model.visual``, ``model.language_model``, ...).
-_NESTED_MULTIMODAL_ATTRS = ("language_model", "vision_tower", "multi_modal_projector", "visual", "vision_model")
+_NESTED_MULTIMODAL_ATTRS = ('language_model', 'vision_tower', 'multi_modal_projector', 'visual', 'vision_model')
 
 
 def expose_nested_multimodal_attrs(model: Any) -> None:
@@ -578,7 +568,7 @@ def expose_nested_multimodal_attrs(model: Any) -> None:
     there. The property goes on the class because ``nn.Module`` attribute lookup cannot be
     redirected per instance; it only forwards, and is installed only where the class lacks the name.
     """
-    inner = getattr(model, "model", None)
+    inner = getattr(model, 'model', None)
     if inner is None:
         return
     for key in _NESTED_MULTIMODAL_ATTRS:
@@ -662,11 +652,11 @@ class ModelLoader:
         """
         if not self.trust_remote_code:
             return
-        if kwargs.setdefault("trust_remote_code", True) and type(self) not in _TRC_WARNED_FAMILIES:
+        if kwargs.setdefault('trust_remote_code', True) and type(self) not in _TRC_WARNED_FAMILIES:
             _TRC_WARNED_FAMILIES.add(type(self))
             logger.warning(
                 "%s loads checkpoints with trust_remote_code=True: the checkpoint's own Python "
-                "code will execute inside this process. Only use checkpoints you trust.",
+                'code will execute inside this process. Only use checkpoints you trust.',
                 type(self).__name__,
             )
 
@@ -675,14 +665,12 @@ class ModelLoader:
 
         self._apply_trust_remote_code(kwargs)
         if self.config_cls:
-            config = _import_candidates(self.config_cls, type(self), "config_cls").from_pretrained(model_dir, **kwargs)
+            config = _import_candidates(self.config_cls, type(self), 'config_cls').from_pretrained(model_dir, **kwargs)
         else:
             from swift.dev.utils import HfConfigFactory
 
             config = HfConfigFactory.load_hf_config(
-                model_dir,
-                trust_remote_code=kwargs.get('trust_remote_code', False),
-                revision=kwargs.get('revision'))
+                model_dir, trust_remote_code=kwargs.get('trust_remote_code', False), revision=kwargs.get('revision'))
             if config is None:
                 config = AutoConfig.from_pretrained(model_dir, **kwargs)
         # Remote-code configs must rebuild inside the receiving ray actor, not pickle the
@@ -692,10 +680,9 @@ class ModelLoader:
     def build_processor(self, model_dir: str, config: PretrainedConfig, **kwargs):
         self._apply_trust_remote_code(kwargs)
         if self.processor_cls:
-            processor_cls = _import_candidates(self.processor_cls, type(self), "processor_cls")
-        elif os.path.exists(os.path.join(model_dir, "preprocessor_config.json")) or os.path.exists(
-            os.path.join(model_dir, "processor_config.json")
-        ):
+            processor_cls = _import_candidates(self.processor_cls, type(self), 'processor_cls')
+        elif os.path.exists(os.path.join(model_dir, 'preprocessor_config.json')) or os.path.exists(
+                os.path.join(model_dir, 'processor_config.json')):
             # A multimodal checkpoint ships a (pre)processor config; a plain LLM ships only a tokenizer.
             processor_cls = AutoProcessor
         else:
@@ -712,8 +699,8 @@ class ModelLoader:
         happens on whichever process builds the model; failure raises ``ImportError`` naming the
         declared candidates.
         """
-        assert cls.model_cls is not None, f"{cls.__name__} must declare `model_cls`."
-        return _import_candidates(cls.model_cls, cls, "model_cls")
+        assert cls.model_cls is not None, f'{cls.__name__} must declare `model_cls`.'
+        return _import_candidates(cls.model_cls, cls, 'model_cls')
 
     @classmethod
     def from_model_dir(cls, model_dir: str):
@@ -741,10 +728,11 @@ class ModelLoader:
         ``torch_dtype`` / ``attn_implementation`` are the caller's resolved choices; ``None`` leaves
         what the checkpoint declares.
         """
-        from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
         from twinkle.patch import apply_context
 
-        kwargs = {} if trust_remote_code is None else {"trust_remote_code": trust_remote_code}
+        from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
+
+        kwargs = {} if trust_remote_code is None else {'trust_remote_code': trust_remote_code}
         with apply_context(None, TransformersDynamicModulePatch()):
             config = self.process_config(self.build_config(model_dir, revision=revision, **kwargs))
             self.postprocess_load_config(config, torch_dtype=torch_dtype, attn_impl=attn_implementation)
@@ -754,10 +742,8 @@ class ModelLoader:
                 from types import SimpleNamespace
 
                 from swift.dev.builder.model import _apply_rope_scaling
-                _apply_rope_scaling(
-                    config, SimpleNamespace(rope_scaling=rope_scaling, max_model_len=max_model_len))
-            processor = self.process_tokenizer(
-                self.build_processor(model_dir, config, revision=revision, **kwargs))
+                _apply_rope_scaling(config, SimpleNamespace(rope_scaling=rope_scaling, max_model_len=max_model_len))
+            processor = self.process_tokenizer(self.build_processor(model_dir, config, revision=revision, **kwargs))
         return config, processor
 
     @staticmethod
@@ -768,8 +754,8 @@ class ModelLoader:
         config write and the explicit ``attn_implementation`` kwarg must resolve it, since the kwarg
         overrides the config inside ``from_pretrained``.
         """
-        if attn_impl in {"flash_attn", "flash_attention_2"}:
-            return "flash_attention_2"
+        if attn_impl in {'flash_attn', 'flash_attention_2'}:
+            return 'flash_attention_2'
         return attn_impl
 
     @staticmethod
@@ -777,30 +763,31 @@ class ModelLoader:
         """Raw-load config fixups the family's ``process_config`` does not cover: inference-ignore
         keys, the resolved dtype (vision sub-configs included), AWQ loading compat, and the
         attention-implementation write."""
-        from swift.dev.utils import HfConfigFactory
         from twinkle.patch.awq import apply_awq_compat
+
+        from swift.dev.utils import HfConfigFactory
 
         apply_awq_compat(config)
         ModelLoader._compat_rope_scaling(config)
-        if getattr(config, "auto_map", None):
+        if getattr(config, 'auto_map', None):
             ModelLoader.compat_dynamic_cache_legacy()
             # Some 4.x remote-code configs never declare pad_token_id but their modeling reads it in
             # __init__; 5.x raises instead of returning None. Default it to eos; native configs carry it.
-            if getattr(config, "pad_token_id", None) is None:
-                config.pad_token_id = getattr(config, "eos_token_id", None)
-        if not hasattr(config, "keys_to_ignore_at_inference"):
+            if getattr(config, 'pad_token_id', None) is None:
+                config.pad_token_id = getattr(config, 'eos_token_id', None)
+        if not hasattr(config, 'keys_to_ignore_at_inference'):
             config.keys_to_ignore_at_inference = []
-        if "past_key_values" not in config.keys_to_ignore_at_inference:
-            config.keys_to_ignore_at_inference.append("past_key_values")
+        if 'past_key_values' not in config.keys_to_ignore_at_inference:
+            config.keys_to_ignore_at_inference.append('past_key_values')
         if torch_dtype is not None:
-            HfConfigFactory.set_config_attr(config, "torch_dtype", torch_dtype, include_vit=True)
+            HfConfigFactory.set_config_attr(config, 'torch_dtype', torch_dtype, include_vit=True)
         HfConfigFactory.compat_zero3(config)
         if attn_impl:
-            use_flash_attn = attn_impl in {"flash_attn", "flash_attention_2"}
+            use_flash_attn = attn_impl in {'flash_attn', 'flash_attention_2'}
             resolved = ModelLoader.resolve_hf_attn_impl(attn_impl)
-            for key in ("_attn_implementation", "attn_implementation", "llm_attn_implementation"):
+            for key in ('_attn_implementation', 'attn_implementation', 'llm_attn_implementation'):
                 HfConfigFactory.set_config_attr(config, key, resolved, include_vit=True, ensure_set=False)
-            for key in ("_flash_attn_2_enabled", "use_flash_attn", "_use_flash_attention_2"):
+            for key in ('_flash_attn_2_enabled', 'use_flash_attn', '_use_flash_attention_2'):
                 HfConfigFactory.set_config_attr(config, key, use_flash_attn, include_vit=True, ensure_set=False)
 
     @staticmethod
@@ -815,34 +802,34 @@ class ModelLoader:
         """
         from swift.dev.utils import HfConfigFactory
 
-        if not getattr(config, "auto_map", None):
+        if not getattr(config, 'auto_map', None):
             return
-        rope = HfConfigFactory.get_config_attr(config, "rope_scaling")
+        rope = HfConfigFactory.get_config_attr(config, 'rope_scaling')
         if not isinstance(rope, dict):
             return
         rope = dict(rope)
-        rope_type = rope.get("rope_type", rope.get("type"))
-        if rope_type == "default" and "factor" not in rope:
-            theta = rope.get("rope_theta")
-            if theta is not None and HfConfigFactory.get_config_attr(config, "rope_theta") is None:
-                HfConfigFactory.set_config_attr(config, "rope_theta", theta)
-            HfConfigFactory.set_config_attr(config, "rope_scaling", None)
+        rope_type = rope.get('rope_type', rope.get('type'))
+        if rope_type == 'default' and 'factor' not in rope:
+            theta = rope.get('rope_theta')
+            if theta is not None and HfConfigFactory.get_config_attr(config, 'rope_theta') is None:
+                HfConfigFactory.set_config_attr(config, 'rope_theta', theta)
+            HfConfigFactory.set_config_attr(config, 'rope_scaling', None)
             return
         if rope_type is not None:
-            rope.setdefault("type", rope_type)
-            rope.setdefault("rope_type", rope_type)
-        HfConfigFactory.set_config_attr(config, "rope_scaling", rope)
+            rope.setdefault('type', rope_type)
+            rope.setdefault('rope_type', rope_type)
+        HfConfigFactory.set_config_attr(config, 'rope_scaling', rope)
 
     @staticmethod
     def init_generation_config(model, model_dir: str) -> None:
         """Load ``generation_config.json`` when the model has none; fix the do_sample/temperature clash."""
         from transformers import GenerationConfig
 
-        path = os.path.join(model_dir, "generation_config.json")
-        if getattr(model, "generation_config", None) is None:
+        path = os.path.join(model_dir, 'generation_config.json')
+        if getattr(model, 'generation_config', None) is None:
             model.generation_config = GenerationConfig.from_pretrained(model_dir) if os.path.isfile(path) else None
-        generation_config = getattr(model, "generation_config", None)
-        if generation_config is not None and hasattr(generation_config, "do_sample"):
+        generation_config = getattr(model, 'generation_config', None)
+        if generation_config is not None and hasattr(generation_config, 'do_sample'):
             # A zero temperature with do_sample=True is contradictory; align the trio so greedy
             # decoding does not warn on every generate call.
             if generation_config.temperature == 0:
@@ -862,8 +849,8 @@ class ModelLoader:
         """
         import transformers.utils.generic as generic
 
-        origin = getattr(generic, "check_model_inputs", None)
-        if origin is None or getattr(origin, "_swift_compat", False):
+        origin = getattr(generic, 'check_model_inputs', None)
+        if origin is None or getattr(origin, '_swift_compat', False):
             return
 
         def check_model_inputs(*args, **kwargs):
@@ -886,7 +873,7 @@ class ModelLoader:
         """
         from transformers.cache_utils import DynamicCache
 
-        if not hasattr(DynamicCache, "from_legacy_cache"):
+        if not hasattr(DynamicCache, 'from_legacy_cache'):
 
             @classmethod
             def from_legacy_cache(cls, past_key_values):
@@ -899,7 +886,7 @@ class ModelLoader:
 
             DynamicCache.from_legacy_cache = from_legacy_cache
 
-        if not hasattr(DynamicCache, "to_legacy_cache"):
+        if not hasattr(DynamicCache, 'to_legacy_cache'):
 
             def to_legacy_cache(self):
                 legacy = tuple((layer.keys, layer.values) for layer in self.layers if layer.is_initialized)
@@ -907,7 +894,7 @@ class ModelLoader:
 
             DynamicCache.to_legacy_cache = to_legacy_cache
 
-        if not hasattr(DynamicCache, "get_usable_length"):
+        if not hasattr(DynamicCache, 'get_usable_length'):
 
             def get_usable_length(self, new_seq_length, layer_idx=0):
                 return self.get_seq_length(layer_idx)
@@ -934,14 +921,14 @@ class ModelLoader:
                 kwargs['use_kernels'] = False
         # Map the sampler engine's raw experts_impl to from_pretrained's experts_implementation; the
         # training builder pre-maps it, so its experts_implementation kwarg passes through untouched.
-        experts_impl = kwargs.pop("experts_impl", None)
+        experts_impl = kwargs.pop('experts_impl', None)
         if experts_impl is not None:
             from swift.dev.builder.model import _forward_experts_impl
             _forward_experts_impl(kwargs, experts_impl)
         model_cls = self.resolve_model_cls()
         # A None tp_plan breaks from_pretrained, and WORLD_SIZE makes transformers infer one under
         # multi-device torchrun; guard + context here so builder and sampler load identically.
-        if hasattr(model_cls, "_tp_plan"):
+        if hasattr(model_cls, '_tp_plan'):
             model_cls._tp_plan = model_cls._tp_plan or {}
         with _patch_tp_plan():
             model = model_cls.from_pretrained(model_dir, config=config, **kwargs)
@@ -953,12 +940,10 @@ class ModelLoader:
         """Build the same family without loading weights; Twinkle owns the meta context."""
         if (type(self).build_model is not ModelLoader.build_model
                 and type(self).build_model_from_config is ModelLoader.build_model_from_config):
-            raise ValueError(
-                f"{type(self).__name__} overrides build_model(); implement build_model_from_config() "
-                "with the same construction adaptations before enabling memory_efficient_init."
-            )
+            raise ValueError(f'{type(self).__name__} overrides build_model(); implement build_model_from_config() '
+                             'with the same construction adaptations before enabling memory_efficient_init.')
         model_cls = self.resolve_model_cls()
-        if hasattr(model_cls, "from_config"):
+        if hasattr(model_cls, 'from_config'):
             self._apply_trust_remote_code(kwargs)
             model = model_cls.from_config(config, **kwargs)
         else:
@@ -999,11 +984,11 @@ class ModelLoader:
         if new_special_tokens:
             num_new = _add_special_tokens_or_refuse(unwrap_tokenizer(processor), new_special_tokens)
             if num_new:
-                logger.info("Added %s new special tokens to the encoding processor.", num_new)
+                logger.info('Added %s new special tokens to the encoding processor.', num_new)
         processor.model_info = info
-        candidate_templates = [template for template in (info.template,) if template] or ["dummy"]
+        candidate_templates = [template for template in (info.template, ) if template] or ['dummy']
         processor.model_meta = SimpleNamespace(
-            template=info.template or "dummy",
+            template=info.template or 'dummy',
             candidate_templates=candidate_templates,
             model_type=info.model_type,
             is_multimodal=info.is_multimodal,
@@ -1014,7 +999,7 @@ class ModelLoader:
             model.model_meta = info
             model.model_dir = model_dir
             ModelLoader.init_generation_config(model, model_dir)
-            HfConfigFactory.set_config_attr(model.config, "pad_token_id", pad_token_id)
+            HfConfigFactory.set_config_attr(model.config, 'pad_token_id', pad_token_id)
         return pad_token_id
 
     @staticmethod
@@ -1022,21 +1007,23 @@ class ModelLoader:
         """The load-affecting keys a checkpoint persisted in its flat ``args.json``, so a sampler
         engine without ModelConfig reaches ``prepare`` / ``finalize_load`` with training-side values.
         Reading the checkpoint format stays here (swift business), never in twinkle's engine."""
-        path = os.path.join(model_dir, "args.json")
+        path = os.path.join(model_dir, 'args.json')
         if not os.path.isfile(path):
             return {}
-        with open(path, encoding="utf-8") as file:
+        with open(path, encoding='utf-8') as file:
             args = json.load(file)
-        return {key: args[key] for key in ("new_special_tokens", "rope_scaling", "max_model_len", "experts_impl")
-                if key in args}
+        return {
+            key: args[key]
+            for key in ('new_special_tokens', 'rope_scaling', 'max_model_len', 'experts_impl') if key in args
+        }
 
     @staticmethod
     def _checkpoint_new_special_tokens(model_dir) -> List[str]:
         """The training new special tokens from a checkpoint's ``args.json``; ``.txt`` entries expand."""
         tokens: List[str] = []
-        for token in ModelLoader.checkpoint_load_args(model_dir).get("new_special_tokens") or []:
-            if token.endswith(".txt") and os.path.isfile(token):
-                with open(token, encoding="utf-8") as file:
+        for token in ModelLoader.checkpoint_load_args(model_dir).get('new_special_tokens') or []:
+            if token.endswith('.txt') and os.path.isfile(token):
+                with open(token, encoding='utf-8') as file:
                     tokens.extend(file.read().split())
             else:
                 tokens.append(token)
@@ -1050,19 +1037,19 @@ class ModelLoader:
         # and the processor can actually hand over images. Tags stay documentation-only.
         if not self.is_multimodal or not self.model_arch.aligner:
             return None
-        image_token_id = getattr(config, "image_token_id", None) or getattr(processor, "image_token_id", None)
-        if image_token_id is None or getattr(processor, "image_processor", None) is None:
+        image_token_id = getattr(config, 'image_token_id', None) or getattr(processor, 'image_token_id', None)
+        if image_token_id is None or getattr(processor, 'image_processor', None) is None:
             return None
         from ..keep_alive import MediaGraphPath, MultimodalGraphAdapter
 
         path = MediaGraphPath(
-            name="vision",
-            media_type="image",
-            input_keys=("pixel_values", "pixel_values_videos"),
+            name='vision',
+            media_type='image',
+            input_keys=('pixel_values', 'pixel_values_videos'),
             tower_paths=tuple(self.model_arch.vision_tower),
             aligner_paths=tuple(self.model_arch.aligner),
         )
-        return MultimodalGraphAdapter((path,), processor, image_token_id)
+        return MultimodalGraphAdapter((path, ), processor, image_token_id)
 
     @staticmethod
     def delegate_to_submodel(model, submodel_name: str, func_list: Optional[List[str]] = None) -> None:
@@ -1077,7 +1064,7 @@ class ModelLoader:
         from types import MethodType
 
         if func_list is None:
-            func_list = ["generate", "get_input_embeddings", "gradient_checkpointing_enable", "forward"]
+            func_list = ['generate', 'get_input_embeddings', 'gradient_checkpointing_enable', 'forward']
         submodel = getattr(model, submodel_name)
 
         def _make(func_name: str):

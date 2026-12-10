@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
-
 import pytest
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
@@ -127,7 +126,8 @@ def test_legacy_vs_dev_step1_loss_bit_close(tmp_path):
         'per_device_train_batch_size': 1,
         'gradient_accumulation_steps': 1,
         'lr_scheduler_type': 'constant',
-        'warmup_ratio': 0.0}
+        'warmup_ratio': 0.0
+    }
 
     legacy_losses = _legacy_step_losses(_build_sft_args(tmp_path / 'legacy', **common))
     dev_history = dev_sft_main(_build_dev_argv(tmp_path / 'dev', **common))
@@ -156,7 +156,8 @@ def test_legacy_vs_dev_multistep_trend(tmp_path):
         'gradient_accumulation_steps': 1,
         'lr_scheduler_type': 'constant',
         'warmup_ratio': 0.0,
-        'learning_rate': 1e-4}
+        'learning_rate': 1e-4
+    }
 
     legacy_losses = _legacy_step_losses(_build_sft_args(tmp_path / 'legacy', **common))
     dev_losses = [h['loss'] for h in dev_sft_main(_build_dev_argv(tmp_path / 'dev', **common))]

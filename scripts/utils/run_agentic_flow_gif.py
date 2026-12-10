@@ -11,7 +11,6 @@ import io
 from html import escape
 from math import hypot
 from pathlib import Path
-
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,19 +25,26 @@ INK, MUTED = '#17384e', '#597387'
 
 # 图内全部可见文字按语言组织；坐标与图结构两种语言共用。
 T = {
-    'zh': dict(
-        font='Noto Sans CJK SC, sans-serif', sub_size=15, small=14, tag_size=13,
+    'zh':
+    dict(
+        font='Noto Sans CJK SC, sans-serif',
+        sub_size=15,
+        small=14,
+        tag_size=13,
         title='Agentic RL · 组件与数据流',
         subtitle='async_mode = fully_async · sampler_mode = disaggregated · 并发状态示意',
-        pill_ray='Ray · 1 / 2', pill_remote='远端训练服务 · 2 / 2',
+        pill_ray='Ray · 1 / 2',
+        pill_remote='远端训练服务 · 2 / 2',
         recipe='Recipe / 训练循环：driver（CPU）',
-        steps=(('准入',), ('多轮交互',), ('评分与就绪',), ('策略更新',), ('权重同步',)),
-        bands=(('调度与评分 · CPU',), ('多轮交互 · rollout / harness / env / sampler',), ('策略更新 · 优势估计 / 训练 / 同步',)),
+        steps=(('准入', ), ('多轮交互', ), ('评分与就绪', ), ('策略更新', ), ('权重同步', )),
+        bands=(('调度与评分 · CPU', ), ('多轮交互 · rollout / harness / env / sampler', ), ('策略更新 · 优势估计 / 训练 / 同步', )),
         legend='节点标签 = 执行位置',
         inflight='并发在途样本',
         samples=('样本 A · 生成', '样本 B · 工具', '样本 C · 评分'),
-        queue='就绪队列', queue_sub='完整组交付',
-        sampling='持续采样', training='上一批训练',
+        queue='就绪队列',
+        queue_sub='完整组交付',
+        sampling='持续采样',
+        training='上一批训练',
         caption='异步执行：多个样本在途，采样与上一批训练重叠',
         details={
             'ray': 'StreamingDriver 在 control actor 管理有界窗口；完整组进入就绪队列，上一批训练与新样本采样重叠。',
@@ -46,57 +52,107 @@ T = {
         },
         # 节点副标题
         node_sub={
-            'dl': 'prompt 行', 'drv': '准入 · 调度 · 整组就绪', 'sc': '规则评分 · 奖励模型句柄',
-            'ro': '工具循环 / harness 程序 · 一步答一请求', 'ca': '可选 adaptive · 增减副本 / 借还 GPU',
-            'env': 'local · AgentENV · OpenEnv', 'harness': 'codex / ms_agent · OpenAI 协议',
-            'smp': 'vLLM / SGLang · 当前策略权重', 'adv': '组内归一化 · KL',
-            'tm': 'forward_backward / clip_grad_and_step', 'ck': '权重发布 · 版本更新',
+            'dl': 'prompt 行',
+            'drv': '准入 · 调度 · 整组就绪',
+            'sc': '规则评分 · 奖励模型句柄',
+            'ro': '工具循环 / harness 程序 · 一步答一请求',
+            'ca': '可选 adaptive · 增减副本 / 借还 GPU',
+            'env': 'local · AgentENV · OpenEnv',
+            'harness': 'codex / ms_agent · OpenAI 协议',
+            'smp': 'vLLM / SGLang · 当前策略权重',
+            'adv': '组内归一化 · KL',
+            'tm': 'forward_backward / clip_grad_and_step',
+            'ck': '权重发布 · 版本更新',
         },
         sc_remote='规则在本地 driver · 奖励模型在远端',
         ck_remote='保存 LoRA · 发布 adapter_uri',
-        ca_remote_tag='未启用', ca_remote='远端训练服务不使用 adaptive / GPU 借还',
+        ca_remote_tag='未启用',
+        ca_remote='远端训练服务不使用 adaptive / GPU 借还',
         # 边标签
         edge={
-            'prompt': 'prompt', 'step': 'step / stop', 'episode': 'rows + status', 'score': '轨迹引用',
-            'scores': '分数 · 按行对齐', 'sample': '生成', 'tokens': '采样 token', 'env': 'run_script / step',
-            'harness': 'command · 程序请求 → 一步', 'harness_env': 'session 内运行', 'batch': '(rows, facts)', 'advantage': 'advantage', 'update': 'step',
-            'weights': '权重同步 · NCCL / IPC / 分片 patch', 'adjust': '', 'replicas': '副本调整',
+            'prompt': 'prompt',
+            'step': 'step / stop',
+            'episode': 'rows + status',
+            'score': '轨迹引用',
+            'scores': '分数 · 按行对齐',
+            'sample': '生成',
+            'tokens': '采样 token',
+            'env': 'run_script / step',
+            'harness': 'command · 程序请求 → 一步',
+            'harness_env': 'session 内运行',
+            'batch': '(rows, facts)',
+            'advantage': 'advantage',
+            'update': 'step',
+            'weights': '权重同步 · NCCL / IPC / 分片 patch',
+            'adjust': '',
+            'replicas': '副本调整',
             'lend': 'adaptive：副本调整与 GPU 借还',
         },
     ),
-    'en': dict(
-        font='Noto Sans CJK SC, sans-serif', sub_size=13, small=13, tag_size=13,
+    'en':
+    dict(
+        font='Noto Sans CJK SC, sans-serif',
+        sub_size=13,
+        small=13,
+        tag_size=13,
         title='Agentic RL · Components and data flow',
         subtitle='async_mode = fully_async · sampler_mode = disaggregated · concurrency is illustrative',
-        pill_ray='Ray · 1 / 2', pill_remote='Remote training service · 2 / 2',
+        pill_ray='Ray · 1 / 2',
+        pill_remote='Remote training service · 2 / 2',
         recipe='Recipe / training loop: driver (CPU)',
-        steps=(('Admission',), ('Multi-turn',), ('Scoring & ready',), ('Policy update',), ('Weight sync',)),
-        bands=(('Scheduling & scoring · CPU',), ('Multi-turn · rollout / harness / env / sampler',), ('Policy update · advantage / training / sync',)),
+        steps=(('Admission', ), ('Multi-turn', ), ('Scoring & ready', ), ('Policy update', ), ('Weight sync', )),
+        bands=(('Scheduling & scoring · CPU', ), ('Multi-turn · rollout / harness / env / sampler', ),
+               ('Policy update · advantage / training / sync', )),
         legend='Node tag = where it runs',
         inflight='Samples in flight',
         samples=('Sample A · generating', 'Sample B · tool call', 'Sample C · scoring'),
-        queue='Ready queue', queue_sub='complete groups',
-        sampling='continuous sampling', training='previous batch training',
+        queue='Ready queue',
+        queue_sub='complete groups',
+        sampling='continuous sampling',
+        training='previous batch training',
         caption='Asynchronous execution: multiple samples in flight, sampling overlaps training on the previous batch',
         details={
-            'ray': 'StreamingDriver manages the bounded window in the control actor; complete groups enter the ready queue and training on the previous batch overlaps sampling.',
-            'remote': 'Scheduling, rollout and scoring stay in the local driver; models and sampling run on the remote training service. Groups arrive complete; max_staleness bounds the policy gap.',
+            'ray':
+            'StreamingDriver manages the bounded window in the control actor; complete groups enter the ready '
+            'queue and training on the previous batch overlaps sampling.',
+            'remote':
+            ('Scheduling, rollout and scoring stay in the local driver; models and sampling run on the remote '
+             'training service. Groups arrive complete; max_staleness bounds the policy gap.'),
         },
         node_sub={
-            'dl': 'prompt rows', 'drv': 'admission · scheduling · group ready', 'sc': 'rule scoring · reward model handles',
-            'ro': 'tool loop / harness program · one step per request', 'ca': 'optional adaptive · replicas / GPU lending',
-            'env': 'local · AgentENV · OpenEnv', 'harness': 'codex / ms_agent · chat / responses',
-            'smp': 'vLLM / SGLang · current policy weights', 'adv': 'group normalization · KL',
-            'tm': 'forward_backward / clip_grad_and_step', 'ck': 'weight release · version bump',
+            'dl': 'prompt rows',
+            'drv': 'admission · scheduling · group ready',
+            'sc': 'rule scoring · reward model handles',
+            'ro': 'tool loop / harness program · one step per request',
+            'ca': 'optional adaptive · replicas / GPU lending',
+            'env': 'local · AgentENV · OpenEnv',
+            'harness': 'codex / ms_agent · chat / responses',
+            'smp': 'vLLM / SGLang · current policy weights',
+            'adv': 'group normalization · KL',
+            'tm': 'forward_backward / clip_grad_and_step',
+            'ck': 'weight release · version bump',
         },
         sc_remote='rules in local driver · reward model remote',
         ck_remote='save LoRA · publish adapter_uri',
-        ca_remote_tag='disabled', ca_remote='adaptive / GPU lending not used by the remote service',
+        ca_remote_tag='disabled',
+        ca_remote='adaptive / GPU lending not used by the remote service',
         edge={
-            'prompt': 'prompt', 'step': 'step / stop', 'episode': 'rows + status', 'score': 'trajectory ref',
-            'scores': 'scores · row-aligned', 'sample': 'generate', 'tokens': 'sampled tokens', 'env': 'run_script / step',
-            'harness': 'command · one step per request', 'harness_env': 'runs in session', 'batch': '(rows, facts)', 'advantage': 'advantage', 'update': 'step',
-            'weights': 'weight sync · NCCL / IPC / sharded patch', 'adjust': '', 'replicas': 'replica adjust',
+            'prompt': 'prompt',
+            'step': 'step / stop',
+            'episode': 'rows + status',
+            'score': 'trajectory ref',
+            'scores': 'scores · row-aligned',
+            'sample': 'generate',
+            'tokens': 'sampled tokens',
+            'env': 'run_script / step',
+            'harness': 'command · one step per request',
+            'harness_env': 'runs in session',
+            'batch': '(rows, facts)',
+            'advantage': 'advantage',
+            'update': 'step',
+            'weights': 'weight sync · NCCL / IPC / sharded patch',
+            'adjust': '',
+            'replicas': 'replica adjust',
             'lend': 'adaptive: replica adjust and GPU lending',
         },
     ),
@@ -149,8 +205,8 @@ def text(x, y, value, *, size=16, color=MUTED, anchor='start', weight=400):
 def pill(x, y, value, color, *, width=None, char=7):
     width = width or (len(value) * char + 22)
     return (f'<rect x="{x}" y="{y}" width="{width}" height="22" rx="11" '
-            f'fill="{color}"/>' + text(x + width / 2, y + 15.5, value, size=12,
-                                     color='white', anchor='middle', weight=600))
+            f'fill="{color}"/>'
+            + text(x + width / 2, y + 15.5, value, size=12, color='white', anchor='middle', weight=600))
 
 
 def scope(group, mode):
@@ -164,27 +220,34 @@ def frame_svg(mode, lang):
     L = T[lang]
     active_nodes = set(NODES) - {'ca'}
     active_edges = set(EDGES) - {'adjust', 'replicas', 'lend'}
-    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
-             f'font-family="{L["font"]}" viewBox="0 0 {W} {H}">',
-             '<defs><filter id="shadow" x="-15%" y="-30%" width="130%" height="180%">'
-             '<feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#17384e" flood-opacity=".06"/>'
-             '</filter></defs>', '<rect width="1440" height="900" fill="white"/>']
-    parts += [text(52, 54, L['title'], size=30, color=INK, weight=700),
-              text(52, 85, L['subtitle'], size=17),
-              pill(1170, 34, L['pill_remote'] if remote else L['pill_ray'], PURPLE if remote else GREEN, width=218),
-              text(1388, 83, L['recipe'], size=16, anchor='end', color=BLUE)]
-    for i, (label,) in enumerate(L['steps']):
+    parts = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" '
+        f'font-family="{L["font"]}" viewBox="0 0 {W} {H}">',
+        '<defs><filter id="shadow" x="-15%" y="-30%" width="130%" height="180%">'
+        '<feDropShadow dx="0" dy="3" stdDeviation="4" flood-color="#17384e" flood-opacity=".06"/>'
+        '</filter></defs>', '<rect width="1440" height="900" fill="white"/>'
+    ]
+    parts += [
+        text(52, 54, L['title'], size=30, color=INK, weight=700),
+        text(52, 85, L['subtitle'], size=17),
+        pill(1170, 34, L['pill_remote'] if remote else L['pill_ray'], PURPLE if remote else GREEN, width=218),
+        text(1388, 83, L['recipe'], size=16, anchor='end', color=BLUE)
+    ]
+    for i, (label, ) in enumerate(L['steps']):
         x = 52 + i * 274
         col = (BLUE, GREEN, GREEN, PURPLE, PURPLE)[i]
         parts.append(f'<rect x="{x}" y="108" width="260" height="49" rx="12" fill="#f5f9fb"/>')
         parts.append(f'<circle cx="{x + 27}" cy="132.5" r="15" fill="{col}"/>')
-        parts += [text(x + 27, 138, str(i + 1), size=16, color='white', anchor='middle', weight=700),
-                  text(x + 54, 138, label, size=17, color=col, weight=600)]
-    for (y, h, fill, color), (label,) in zip(
-        ((184, 126, '#f2f7fb', BLUE), (322, 280, '#f2f9f6', GREEN), (630, 124, '#f8f5fb', PURPLE)), L['bands']
-    ):
-        parts += [f'<rect x="32" y="{y}" width="1376" height="{h}" rx="18" fill="{fill}"/>',
-                  text(52, y + 24, label, size=15, color=color, weight=600)]
+        parts += [
+            text(x + 27, 138, str(i + 1), size=16, color='white', anchor='middle', weight=700),
+            text(x + 54, 138, label, size=17, color=col, weight=600)
+        ]
+    bands = ((184, 126, '#f2f7fb', BLUE), (322, 280, '#f2f9f6', GREEN), (630, 124, '#f8f5fb', PURPLE))
+    for (y, h, fill, color), (label, ) in zip(bands, L['bands']):
+        parts += [
+            f'<rect x="32" y="{y}" width="1376" height="{h}" rx="18" fill="{fill}"/>',
+            text(52, y + 24, label, size=15, color=color, weight=600)
+        ]
     parts.append(text(1379, 207, L['legend'], size=13, anchor='end'))
     parts.append(text(52, 376, L['inflight'], size=16, color=GREEN, weight=600))
     for i, label in enumerate(L['samples']):
@@ -208,7 +271,8 @@ def frame_svg(mode, lang):
         if eid == 'weights' and remote:
             label = 'HTTP: save → adapter_uri → sampler'
         marker = f'arr-{eid}'
-        parts.append(f'<defs><marker id="{marker}" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" orient="auto-start-reverse">'
+        parts.append(f'<defs><marker id="{marker}" markerWidth="7" markerHeight="7" refX="6.5" refY="3.5" '
+                     'orient="auto-start-reverse">'
                      f'<path d="M0 0 L7 3.5 L0 7 Z" fill="{col}"/></marker></defs>')
         start_marker = f' marker-start="url(#{marker})"' if eid in ('env', 'harness') else ''
         parts.append(f'<path id="{eid}" d="{path}" fill="none" stroke="{col}" stroke-width="1.5" '
@@ -233,15 +297,24 @@ def frame_svg(mode, lang):
                      f'stroke="{col if on else "#aec4cf"}" stroke-width="{2.4 if on else 1.3}" filter="url(#shadow)"/>')
         if on:
             parts.append(f'<rect x="{x + 17}" y="{y + h - 3}" width="{w - 34}" height="3" rx="1.5" fill="{col}"/>')
-        parts += [text(x + w / 2, y + 30, label, size=21, color=INK, anchor='middle', weight=600),
-                  text(x + w / 2, y + 53, sub, size=L['sub_size'] if nid in ('sc', 'ca', 'tm') else L['sub_size'] + 1, anchor='middle')]
+        parts += [
+            text(x + w / 2, y + 30, label, size=21, color=INK, anchor='middle', weight=600),
+            text(
+                x + w / 2,
+                y + 53,
+                sub,
+                size=L['sub_size'] if nid in ('sc', 'ca', 'tm') else L['sub_size'] + 1,
+                anchor='middle')
+        ]
         bw = len(tag) * 7 + 22
         parts.append(pill(x + w - bw - 12, y - 12, tag, tag_color))
-    parts.append(f'<rect x="32" y="808" width="1376" height="74" rx="15" fill="#f8fafb" stroke="#e5edf1"/>')
-    parts += [text(52, 840, L['caption'], size=21, color=INK, weight=600),
-              text(52, 865, L['details'][mode], size=16),
-              text(1030, 600, L['sampling'], size=13, color=GREEN),
-              text(565, 760, L['training'], size=13, color=PURPLE)]
+    parts.append('<rect x="32" y="808" width="1376" height="74" rx="15" fill="#f8fafb" stroke="#e5edf1"/>')
+    parts += [
+        text(52, 840, L['caption'], size=21, color=INK, weight=600),
+        text(52, 865, L['details'][mode], size=16),
+        text(1030, 600, L['sampling'], size=13, color=GREEN),
+        text(565, 760, L['training'], size=13, color=PURPLE)
+    ]
     return ''.join(parts)
 
 
@@ -267,8 +340,7 @@ def async_indicators(draw, tick):
     queue_length = (tick // 13 + 2) % 5
     for i in range(4):
         x = 145 + i * 37
-        draw.rounded_rectangle((x, 464, x + 28, 480), radius=3,
-                               fill=BLUE if i < queue_length else '#dce7ef')
+        draw.rounded_rectangle((x, 464, x + 28, 480), radius=3, fill=BLUE if i < queue_length else '#dce7ef')
     for x, y, w, progress, color in (
         (1047, 585, 270, ((tick + 16) % 54) / 54, GREEN),
         (582, 744, 326, ((tick + 41) % 87) / 87, PURPLE),
@@ -309,8 +381,10 @@ async def build(lang):
     colors = palette.getpalette()
     colors[744:768] = [35, 102, 156, 20, 132, 113, 121, 82, 179, 255, 255, 255] * 2
     palette.putpalette(colors)
-    lengths = {eid: sum(hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
-               for eid, points in paths.items()}
+    lengths = {
+        eid: sum(hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
+        for eid, points in paths.items()
+    }
     frames = []
     for mode in ('ray', 'remote'):
         for tick in range(CYCLE_FRAMES):
@@ -321,14 +395,19 @@ async def build(lang):
                     continue
                 if eid == 'weights' and tick % 72 < 52:
                     continue  # 周期发布，不把同步画成每时每刻持续发生。
-                moving_dashes(draw, points, lengths[eid], tick * (2.4 + index % 3 * .5) + index * 7,
-                              EDGES[eid][3], reverse=eid in ('env', 'harness') and tick % 48 >= 24)
+                moving_dashes(
+                    draw,
+                    points,
+                    lengths[eid],
+                    tick * (2.4 + index % 3 * .5) + index * 7,
+                    EDGES[eid][3],
+                    reverse=eid in ('env', 'harness') and tick % 48 >= 24)
             async_indicators(draw, tick)
             if tick in (0, 36, 72, 108):
                 image.save(tmp / f'{mode}_async_{tick:03d}.png')
             frames.append(image.quantize(palette=palette, dither=Image.Dither.NONE))
-    frames[0].save(out, save_all=True, append_images=frames[1:], duration=1000 // FPS,
-                   loop=0, optimize=True, disposal=1)
+    frames[0].save(
+        out, save_all=True, append_images=frames[1:], duration=1000 // FPS, loop=0, optimize=True, disposal=1)
     print(f'GIF_READY {out} {out.stat().st_size // 1024} KB; {len(frames)} frames; {W} × {H}', flush=True)
 
 

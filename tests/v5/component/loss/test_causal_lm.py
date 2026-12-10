@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Only positions whose next label is not -100 count toward the denominator
 (num_items_in_batch overrides it), and labels are rolled rather than logits sliced."""
-import types
-
 import pytest
 import torch
 import torch.nn.functional as F
+import types
 
 from swift.loss.causal_lm import CustomCrossEntropyLoss
 

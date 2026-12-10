@@ -1,10 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Evaluation observations must persist under stage='evaluation', never 'train'."""
 
-from types import SimpleNamespace as NS
-
 import json
+from types import SimpleNamespace as NS
 
 from swift.dev.recipe import supervised
 from swift.dev.recipe.supervised import _Evaluation
@@ -112,11 +110,20 @@ def test_eval_mirrors_loss_inputs_but_not_the_forward_task():
             return {'loss': 0.5}
 
     evaluate_loss(
-        _Model(), [[{'input_ids': [1, 2]}]],
-        eval_iters=1, manual_gc=False, manual_gc_eval=False, global_step=0,
+        _Model(), [[{
+            'input_ids': [1, 2]
+        }]],
+        eval_iters=1,
+        manual_gc=False,
+        manual_gc_eval=False,
+        global_step=0,
         micro_step_kwargs=lambda chunk, **_: {
-            'inputs': chunk, 'task': 'seq_cls', 'micro_batch_size': 2,
-            'gradient_accumulation_steps': 1, 'ref_logps': [0.1]})
+            'inputs': chunk,
+            'task': 'seq_cls',
+            'micro_batch_size': 2,
+            'gradient_accumulation_steps': 1,
+            'ref_logps': [0.1]
+        })
 
     assert seen['forward']['task'] == 'seq_cls', 'the forward must still be told its task'
     assert 'task' not in seen['loss'], 'task shapes the forward, not the loss'

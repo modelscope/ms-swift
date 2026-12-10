@@ -3,14 +3,12 @@
 (not ``traj`` / ``scores``); transforms are the real twinkle carriers in local mode."""
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import pytest
+from types import SimpleNamespace
 
 from swift.dev.webui.component import ComponentError
 from swift.dev.webui.components.data import GenerateStage, ScoreStage, SelectStage, StreamingDriverComponent
 from swift.dev.webui.components.signals import AdvantageStage, ModelForwardStage, PrivilegedViewStage
-
 from ._fakes import MODEL_ID
 
 
@@ -51,8 +49,22 @@ def test_score_stage_emits_the_score_port_aligned_with_the_rows():
     out = stage.invoke({'scorers': scorers, 'trajectory': rows}, [])
     assert 'scores' not in out
     assert out['score'] == [
-        {'rewards': {'orm': {'math': 1.0}}, 'prm_segments': None},
-        {'rewards': {'orm': {'math': 0.0}}, 'prm_segments': None},
+        {
+            'rewards': {
+                'orm': {
+                    'math': 1.0
+                }
+            },
+            'prm_segments': None
+        },
+        {
+            'rewards': {
+                'orm': {
+                    'math': 0.0
+                }
+            },
+            'prm_segments': None
+        },
     ]
     assert [row['rewards']['orm']['math'] for row in out['trajectory']] == [1.0, 0.0]
 
@@ -61,12 +73,40 @@ def test_select_stage_reads_and_emits_the_score_port():
     """select reads inputs['score'] and emits 'score' aligned with the kept batch; the explicit
     score facts carry values the rows do not, so ignoring the port is visible."""
     rows = [
-        {'episode_id': 'e0', 'rewards': {'orm': {'math': 1.0}}},
-        {'episode_id': 'e1', 'rewards': {'orm': {'math': 0.0}}},
+        {
+            'episode_id': 'e0',
+            'rewards': {
+                'orm': {
+                    'math': 1.0
+                }
+            }
+        },
+        {
+            'episode_id': 'e1',
+            'rewards': {
+                'orm': {
+                    'math': 0.0
+                }
+            }
+        },
     ]
     facts = [
-        {'rewards': {'orm': {'math': 9.0}}, 'prm_segments': None},
-        {'rewards': {'orm': {'math': 8.0}}, 'prm_segments': None},
+        {
+            'rewards': {
+                'orm': {
+                    'math': 9.0
+                }
+            },
+            'prm_segments': None
+        },
+        {
+            'rewards': {
+                'orm': {
+                    'math': 8.0
+                }
+            },
+            'prm_segments': None
+        },
     ]
     stage = SelectStage('sel', {'select': 'threshold', 'threshold': 0.5})
     out = stage.invoke({'batch': rows, 'score': facts}, None)
@@ -99,7 +139,7 @@ def test_model_forward_scores_the_wired_trajectory_not_the_positional_batch():
     assert len(model.calls) == 1
     assert model.calls[0]['inputs'] == traj_rows
     assert model.calls[0]['compute_loss'] is False
-    assert model.calls[0]['output_fields'] == ('logps',)
+    assert model.calls[0]['output_fields'] == ('logps', )
 
 
 def test_model_forward_unwired_trajectory_fails_loudly():
@@ -125,19 +165,54 @@ def test_advantage_stage_reads_the_score_port_and_emits_trajectory():
     """The estimator consumes inputs['score'] and the stage emits 'trajectory'; the explicit score
     facts FLIP the rows' own rewards -- a hand-computed +-0.5 oracle (scale none)."""
     trajs = [
-        {'episode_id': 'e0', 'group_key': 'g', 'input_ids': [0, 5, 6], 'labels': [-100, 5, 6],
-         'response_token_ids': [5, 6], 'response_positions': [1, 2],
-         'rollout_logps': [-0.1, -0.2], 'rewards': {'orm': {'math': 1.0}}},
-        {'episode_id': 'e1', 'group_key': 'g', 'input_ids': [0, 7, 8], 'labels': [-100, 7, 8],
-         'response_token_ids': [7, 8], 'response_positions': [1, 2],
-         'rollout_logps': [-0.3, -0.4], 'rewards': {'orm': {'math': 0.0}}},
+        {
+            'episode_id': 'e0',
+            'group_key': 'g',
+            'input_ids': [0, 5, 6],
+            'labels': [-100, 5, 6],
+            'response_token_ids': [5, 6],
+            'response_positions': [1, 2],
+            'rollout_logps': [-0.1, -0.2],
+            'rewards': {
+                'orm': {
+                    'math': 1.0
+                }
+            }
+        },
+        {
+            'episode_id': 'e1',
+            'group_key': 'g',
+            'input_ids': [0, 7, 8],
+            'labels': [-100, 7, 8],
+            'response_token_ids': [7, 8],
+            'response_positions': [1, 2],
+            'rollout_logps': [-0.3, -0.4],
+            'rewards': {
+                'orm': {
+                    'math': 0.0
+                }
+            }
+        },
     ]
     facts = [
-        {'rewards': {'orm': {'math': 0.0}}, 'prm_segments': None},
-        {'rewards': {'orm': {'math': 1.0}}, 'prm_segments': None},
+        {
+            'rewards': {
+                'orm': {
+                    'math': 0.0
+                }
+            },
+            'prm_segments': None
+        },
+        {
+            'rewards': {
+                'orm': {
+                    'math': 1.0
+                }
+            },
+            'prm_segments': None
+        },
     ]
-    stage = AdvantageStage('adv', {'estimator': 'grpo', 'num_generations': 2,
-                                   'kwargs': {'scale_rewards': 'none'}})
+    stage = AdvantageStage('adv', {'estimator': 'grpo', 'num_generations': 2, 'kwargs': {'scale_rewards': 'none'}})
     out = stage.invoke({'trajectory': trajs, 'score': facts}, None)
     assert 'traj' not in out
     assert out['trajectory'][0]['advantages'] == [-0.5, -0.5]

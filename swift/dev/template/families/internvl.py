@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from functools import partial
-from typing import Any, Dict, List, Literal
-
 import torch
+from functools import partial
 from torch import nn
+from typing import Any, Dict, List, Literal
 
 from ..base import Template
 from ..constant import MLLMTemplateType
@@ -20,83 +19,78 @@ from .utils import ChatmlTemplateMeta
 class InternvlTemplate(Template):
     skip_prompt = False
     num_image_token = None
-    placeholder_tokens = ["<IMG_CONTEXT>"]
+    placeholder_tokens = ['<IMG_CONTEXT>']
     support_padding_free = True
 
     def init_env_args(self):
         super().init_env_args()
-        self.input_size = get_env_args("input_size", int, 448)
-        self.max_num = get_env_args("max_num", int, 12)
+        self.input_size = get_env_args('input_size', int, 448)
+        self.max_num = get_env_args('max_num', int, 12)
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        if self.mode == "vllm":
-            image_context = ["<image>\n"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        if self.mode == 'vllm':
+            image_context = ['<image>\n']
         else:
-            image_context = ["<img>", [-100], "</img>\n"]
+            image_context = ['<img>', [-100], '</img>\n']
         return image_context
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        input_ids = encoded["input_ids"]
+        input_ids = encoded['input_ids']
         idx_list = findall(input_ids, -100)
         pixel_values = None
         images = inputs.images
         if images:
-            labels = encoded.get("labels")
+            labels = encoded.get('labels')
             if self.num_image_token is None:
-                self.num_image_token = int((self.input_size // 14) ** 2 * (0.5**2))
+                self.num_image_token = int((self.input_size // 14)**2 * (0.5**2))
             pixel_values_images = [transform_image(image, self.input_size, self.max_num) for image in images]
             pixel_values = torch.cat(pixel_values_images, dim=0).to(self.model_info.torch_dtype)
             image_bs = pixel_values.shape[0]
 
             idx, idx2 = idx_list[0], idx_list[-1]  # remove [-100, -100]
-            img_tokens: List[int] = (
-                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * image_bs
-            )
-            input_ids = input_ids[:idx] + img_tokens + input_ids[idx2 + 1 :]
+            img_tokens: List[int] = (self._tokenize('<IMG_CONTEXT>') * self.num_image_token * image_bs)
+            input_ids = input_ids[:idx] + img_tokens + input_ids[idx2 + 1:]
             if labels is not None:
-                labels = labels[:idx] + [-100] * len(img_tokens) + labels[idx2 + 1 :]
-            encoded["input_ids"] = input_ids
-            encoded["labels"] = labels
-        encoded["pixel_values"] = pixel_values
+                labels = labels[:idx] + [-100] * len(img_tokens) + labels[idx2 + 1:]
+            encoded['input_ids'] = input_ids
+            encoded['labels'] = labels
+        encoded['pixel_values'] = pixel_values
         return encoded
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
         embedding = model.get_input_embeddings()
         device = embedding.weight.device
-        input_ids = inputs["input_ids"]
+        input_ids = inputs['input_ids']
         inputs_embeds = embedding(input_ids).to(device=device)
-        pixel_values = inputs.get("pixel_values")
+        pixel_values = inputs.get('pixel_values')
         if pixel_values is not None:
             pixel_values = pixel_values.to(device=device)
             vit_embeds = model.extract_feature(pixel_values).to(device=device)
-            selected = input_ids == self._tokenize("<IMG_CONTEXT>")[0]
+            selected = input_ids == self._tokenize('<IMG_CONTEXT>')[0]
             inputs_embeds[selected] = vit_embeds.reshape(-1, vit_embeds.shape[-1]).to(dtype=inputs_embeds.dtype)
         elif is_deepspeed_zero3_enabled():
             dummy_pixel_values = torch.zeros((1, 3, 32, 32), device=device, dtype=inputs_embeds.dtype)
             vit_embeds = model.extract_feature(dummy_pixel_values).to(device=device)
             inputs_embeds += vit_embeds.mean() * 0.0
-        return {"inputs_embeds": inputs_embeds}
+        return {'inputs_embeds': inputs_embeds}
 
 
 register_template(
     ChatmlTemplateMeta(
         MLLMTemplateType.internvl,
-        default_system="You are an AI assistant whose name is InternLM (书生·浦语).",
+        default_system='You are an AI assistant whose name is InternLM (书生·浦语).',
         template_cls=InternvlTemplate,
         auto_add_bos=True,
-    )
-)
+    ))
 register_template(
     Phi3TemplateMeta(
         MLLMTemplateType.internvl_phi3,
-        default_system="You are an AI assistant whose name is Phi-3.",
+        default_system='You are an AI assistant whose name is Phi-3.',
         template_cls=InternvlTemplate,
         auto_add_bos=True,
-    )
-)
+    ))
 
 
 class Internvl2Template(InternvlTemplate):
@@ -104,36 +98,35 @@ class Internvl2Template(InternvlTemplate):
 
     def init_env_args(self):
         super().init_env_args()
-        self.video_max_num = get_env_args("video_max_num", int, 1)
-        self.video_segments = get_env_args("video_segments", int, self.VIDEO_SEGMENTS)
+        self.video_max_num = get_env_args('video_max_num', int, 1)
+        self.video_segments = get_env_args('video_segments', int, self.VIDEO_SEGMENTS)
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        image_context = super().replace_tag("image", index, inputs)
-        if media_type == "image":
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        image_context = super().replace_tag('image', index, inputs)
+        if media_type == 'image':
             return image_context
-        elif media_type == "video":
+        elif media_type == 'video':
             load_video = partial(load_video_internvl, num_segments=self.video_segments)
-            return self.replace_video2image(load_video, inputs, lambda i: [f"Frame{i + 1}: "] + image_context)
+            return self.replace_video2image(load_video, inputs, lambda i: [f'Frame{i + 1}: '] + image_context)
 
     def replace_ref(self, ref: str, index: int, inputs: StdTemplateInputs) -> List[Context]:
-        return [f"<ref>{ref}</ref>"]
+        return [f'<ref>{ref}</ref>']
 
     def replace_bbox(self, bbox: List[int], index: int, inputs: StdTemplateInputs) -> List[Context]:
-        return [f"<box>[{bbox}]</box>"]
+        return [f'<box>[{bbox}]</box>']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super(InternvlTemplate, self)._encode(inputs)
-        input_ids = encoded["input_ids"]
+        input_ids = encoded['input_ids']
         idx_list = findall(input_ids, -100)
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
         images = inputs.images
         if images:
             has_video = bool(inputs.videos)
             if self.num_image_token is None:
-                self.num_image_token = int((self.input_size // 14) ** 2 * (0.5**2))
+                self.num_image_token = int((self.input_size // 14)**2 * (0.5**2))
             max_num = self.max_num
             if has_video:
                 max_num = self.video_max_num
@@ -144,59 +137,54 @@ class Internvl2Template(InternvlTemplate):
             pixel_values = None
             num_patches = []
         assert len(num_patches) == len(idx_list), (
-            f"len(num_patches): {len(num_patches)}, len(idx_list): {len(idx_list)}"
-        )
+            f'len(num_patches): {len(num_patches)}, len(idx_list): {len(idx_list)}')
 
         def _get_new_tokens(i):
-            img_tokens: List[int] = (
-                self._tokenize("<IMG_CONTEXT>") * self.num_image_token * num_patches[i]
-            )
+            img_tokens: List[int] = (self._tokenize('<IMG_CONTEXT>') * self.num_image_token * num_patches[i])
             return img_tokens
 
-        encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
-            input_ids, labels, loss_scale, idx_list, _get_new_tokens
-        )
-        encoded["pixel_values"] = pixel_values
+        encoded['input_ids'], encoded['labels'], encoded['loss_scale'] = self._extend_tokens(
+            input_ids, labels, loss_scale, idx_list, _get_new_tokens)
+        encoded['pixel_values'] = pixel_values
         return encoded
 
 
-_internvl2_system = "You are a helpful assistant."
+_internvl2_system = 'You are a helpful assistant.'
 register_template(
     ChatmlTemplateMeta(
         MLLMTemplateType.internvl2,
         default_system=_internvl2_system,
         template_cls=Internvl2Template,
-    )
-)
+    ))
 
 register_template(
     Phi3TemplateMeta(
         MLLMTemplateType.internvl2_phi3,
         default_system=_internvl2_system,
         template_cls=Internvl2Template,
-    )
-)
+    ))
 
 register_template(
     ChatmlTemplateMeta(
         MLLMTemplateType.internvl2_5,
         template_cls=Internvl2Template,
-        default_system="你是书生·万象，英文名是InternVL，是由上海人工智能实验室、清华大学及多家合作单位联合开发的多模态大语言模型。",
-    )
-)
+        default_system='你是书生·万象，英文名是InternVL，是由上海人工智能实验室、清华大学及多家合作单位联合开发的多模态大语言模型。',
+    ))
+
 
 class Internvl3_5Template(Internvl2Template):
+
     def _swift_prepare_inputs(self, inputs: StdTemplateInputs):
         super()._swift_prepare_inputs(inputs)
         messages = inputs.messages
         # the jinja marks only assistants after the last user message (its last_query_index)
-        last_query = max((i for i, message in enumerate(messages) if message["role"] == "user"), default=-1)
+        last_query = max((i for i, message in enumerate(messages) if message['role'] == 'user'), default=-1)
         for i, message in enumerate(messages):
-            if message["role"] == "assistant" and i > last_query:
-                content = message.get("content")
+            if message['role'] == 'assistant' and i > last_query:
+                content = message.get('content')
                 # only the final response opens with the empty thinking block
-                if isinstance(content, str) and "<think>" not in content:
-                    message["content"] = "<think>\n\n</think>\n\n" + content
+                if isinstance(content, str) and '<think>' not in content:
+                    message['content'] = '<think>\n\n</think>\n\n' + content
 
 
 register_template(ChatmlTemplateMeta(MLLMTemplateType.internvl3_5, template_cls=Internvl3_5Template))
@@ -212,28 +200,27 @@ register_template(
         template_cls=Internvl3_5GPTTemplate,
         # this jinja closes the developer message right after the instructions
         developer_trailing_newline=False,
-    )
-)
+    ))
 
 
 class InternvlhfTemplate(Internvl2Template):
+
     def init_env_args(self):
         Template.init_env_args(self)
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type in ["image", "video"]
-        if media_type == "video":
-            if self.mode == "vllm":
-                return Template.replace_tag(self, "video", index, inputs)
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type in ['image', 'video']
+        if media_type == 'video':
+            if self.mode == 'vllm':
+                return Template.replace_tag(self, 'video', index, inputs)
             else:
                 return [[-200]]
         else:
-            if self.mode == "vllm":
-                return ["<IMG_CONTEXT>"]
+            if self.mode == 'vllm':
+                return ['<IMG_CONTEXT>']
             else:
-                return ["<img>", [-100], "</img>\n"]
+                return ['<img>', [-100], '</img>\n']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:  # noqa: C901
         import numpy as np
@@ -243,9 +230,9 @@ class InternvlhfTemplate(Internvl2Template):
         from ..media import load_video_hf
 
         encoded = super(InternvlTemplate, self)._encode(inputs)
-        input_ids = encoded["input_ids"]
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
+        input_ids = encoded['input_ids']
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
         images = inputs.images
         videos = inputs.videos
         image_num_patches_indices = np.array([0])
@@ -263,16 +250,16 @@ class InternvlhfTemplate(Internvl2Template):
             # InternS1Processor
             image_idx_list = findall(input_ids, -100)
             images = make_flat_list_of_images(images)
-            image_inputs = self.processor.image_processor(images=images, crop_to_patches=True, return_tensors="pt")
-            image_num_patches = image_inputs.pop("num_patches")
-            image_pixel_values = image_inputs.pop("pixel_values").to(self.model_info.torch_dtype)
+            image_inputs = self.processor.image_processor(images=images, crop_to_patches=True, return_tensors='pt')
+            image_num_patches = image_inputs.pop('num_patches')
+            image_pixel_values = image_inputs.pop('pixel_values').to(self.model_info.torch_dtype)
             image_num_patches_indices = np.cumsum(image_num_patches)
         if videos:
             video_idx_list = findall(input_ids, -200)
             videos, _ = load_video_hf(videos)
             videos = make_batched_videos(videos)
-            video_inputs = self.processor.video_processor(videos=videos, return_tensors="pt")
-            video_pixel_values = video_inputs.pop("pixel_values_videos").to(self.model_info.torch_dtype)
+            video_inputs = self.processor.video_processor(videos=videos, return_tensors='pt')
+            video_pixel_values = video_inputs.pop('pixel_values_videos').to(self.model_info.torch_dtype)
             num_frames_per_video = [len(video) for video in video_pixel_values]
             video_num_patches = [1 for frames in num_frames_per_video for _ in range(frames)]
             video_patch_indices = np.cumsum(num_frames_per_video)
@@ -321,10 +308,7 @@ class InternvlhfTemplate(Internvl2Template):
                 # InternVLProcessor wraps the tokenizer (no `.encode` on the processor);
                 # `_tokenize` resolves processor.tokenizer with add_special_tokens=False.
                 img_tokens: List[int] = (
-                    self._tokenize("<IMG_CONTEXT>")
-                    * image_seq_length
-                    * image_num_patches[image_idx]
-                )
+                    self._tokenize('<IMG_CONTEXT>') * image_seq_length * image_num_patches[image_idx])
             else:
                 # Find the corresponding video index
                 video_idx = i - sum(is_image_list[:i])
@@ -336,26 +320,24 @@ class InternvlhfTemplate(Internvl2Template):
                 image_video_patches.append(video_pixel_values[start:end])
                 image_seq_length = self.processor.image_seq_length
                 num_patches = list(video_num_patches[current_patch:end_patch])
-                video_prompt = "".join(
+                video_prompt = ''.join(
                     f"Frame{i + 1}: <img>{'<IMG_CONTEXT>' * image_seq_length * num_patches[i]}</img>\n"
-                    for i in range(len(num_patches))
-                )
+                    for i in range(len(num_patches)))
                 img_tokens = self._tokenize(video_prompt)
             return img_tokens
 
-        encoded["input_ids"], encoded["labels"], encoded["loss_scale"] = self._extend_tokens(
-            input_ids, labels, loss_scale, idx_list, _get_new_tokens
-        )
+        encoded['input_ids'], encoded['labels'], encoded['loss_scale'] = self._extend_tokens(
+            input_ids, labels, loss_scale, idx_list, _get_new_tokens)
         if images or videos:
-            encoded["pixel_values"] = concatenate_list(image_video_patches)
+            encoded['pixel_values'] = concatenate_list(image_video_patches)
         return encoded
 
     def _post_encode(self, model: nn.Module, inputs: Dict[str, Any]) -> Dict[str, Any]:
         embedding = model.get_input_embeddings()
         device = embedding.weight.device
-        input_ids = inputs["input_ids"]
+        input_ids = inputs['input_ids']
         inputs_embeds = embedding(input_ids).to(device=device)
-        pixel_values = inputs.get("pixel_values")
+        pixel_values = inputs.get('pixel_values')
         if pixel_values is not None:
             pixel_values = pixel_values.to(device=device)
             image_features = model.model.get_image_features(
@@ -363,7 +345,7 @@ class InternvlhfTemplate(Internvl2Template):
                 vision_feature_layer=self.config.vision_feature_layer,
                 vision_feature_select_strategy=self.config.vision_feature_select_strategy,
             )
-            if hasattr(image_features, "pooler_output"):
+            if hasattr(image_features, 'pooler_output'):
                 image_features = image_features.pooler_output
             special_image_mask = input_ids == self.config.image_token_id
             special_image_mask = special_image_mask.unsqueeze(-1).expand_as(inputs_embeds).to(inputs_embeds.device)
@@ -376,19 +358,17 @@ class InternvlhfTemplate(Internvl2Template):
                 vision_feature_layer=self.config.vision_feature_layer,
                 vision_feature_select_strategy=self.config.vision_feature_select_strategy,
             )
-            if hasattr(image_features, "pooler_output"):
+            if hasattr(image_features, 'pooler_output'):
                 image_features = image_features.pooler_output
             inputs_embeds = inputs_embeds + image_features.mean() * 0.0
-        return {"inputs_embeds": inputs_embeds}
+        return {'inputs_embeds': inputs_embeds}
 
 
-INTERNS1_DEFAULT_SYSTEM = (
-    "You are an expert reasoner with extensive experience in all areas. "
-    "You approach problems through systematic thinking and rigorous reasoning. "
-    "Your response should reflect deep understanding and precise logical thinking, "
-    "making your solution path and reasoning clear to others. "
-    "Please put your thinking process within <think>...</think> tags."
-)
+INTERNS1_DEFAULT_SYSTEM = ('You are an expert reasoner with extensive experience in all areas. '
+                           'You approach problems through systematic thinking and rigorous reasoning. '
+                           'Your response should reflect deep understanding and precise logical thinking, '
+                           'making your solution path and reasoning clear to others. '
+                           'Please put your thinking process within <think>...</think> tags.')
 
 register_template(
     ChatmlTemplateMeta(
@@ -398,10 +378,9 @@ register_template(
         is_thinking=True,
         # The jinja renders the empty reasoning block (literal think tags) on the final
         # response of a training render; history turns stay bare.
-        train_final_think_block="<think>\n\n</think>\n",
-        thinking_prefix="<think>",
+        train_final_think_block='<think>\n\n</think>\n',
+        thinking_prefix='<think>',
         default_enable_thinking=True,
-    )
-)
+    ))
 
 register_template(ChatmlTemplateMeta(MLLMTemplateType.internvl_hf, template_cls=InternvlhfTemplate))

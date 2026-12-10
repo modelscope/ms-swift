@@ -33,16 +33,16 @@ def calculate_loss_scale(
     weights = []
     agent_content = []
     for c in agent_parts:
-        if c["key"] in response_loss_scale_map:
-            loss_scale = response_loss_scale_map[c["key"]]
-            assert len(loss_scale) in {1, 2}, f"loss_scale: {loss_scale}"
+        if c['key'] in response_loss_scale_map:
+            loss_scale = response_loss_scale_map[c['key']]
+            assert len(loss_scale) in {1, 2}, f'loss_scale: {loss_scale}'
             if len(loss_scale) == 1:
                 weights += loss_scale
-                agent_content.append(c["content"])
+                agent_content.append(c['content'])
             else:
                 weights += loss_scale
-                agent_content += [c["key"], c["content"]]
+                agent_content += [c['key'], c['content']]
         else:
             weights.append(1.0)
-            agent_content.append(c["content"])
+            agent_content.append(c['content'])
     return agent_content, weights

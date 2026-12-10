@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import importlib.util
 import os
-
 from twinkle.patch import Patch
 from twinkle.utils import get_logger
 

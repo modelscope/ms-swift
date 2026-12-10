@@ -3,10 +3,9 @@
 run in a fresh subprocess with a clean env."""
 import os
 import pathlib
+import pytest
 import subprocess
 import sys
-
-import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
@@ -84,8 +83,6 @@ def test_attn_impl_reaches_the_built_model_as_an_enum(name, expected, tmp_path):
         env.pop(_k, None)
     # The child imports tests.v5.tiny, so the repo root must be importable.
     env['PYTHONPATH'] = root + os.pathsep + env.get('PYTHONPATH', '')
-    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env,
-                          cwd=root, timeout=540)
-    assert 'ATTN_WIRING_OK' in proc.stdout, (
-        f'attn_impl={name!r} did not reach the built model as the resolved enum.\n'
-        f'stdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}')
+    proc = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, env=env, cwd=root, timeout=540)
+    assert 'ATTN_WIRING_OK' in proc.stdout, (f'attn_impl={name!r} did not reach the built model as the resolved enum.\n'
+                                             f'stdout:\n{proc.stdout[-3000:]}\nstderr:\n{proc.stderr[-3000:]}')

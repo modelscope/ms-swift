@@ -1,4 +1,6 @@
 # v5 models / deepseek: inference for DeepSeek-V4 (deepseek_v4 model_type).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `deepseek_v4` (resolved from --model). `--sampler vllm` serves the large MoE through vLLM
 # with tensor parallelism across the local GPUs; drop to `--sampler transformers` for the HF engine. This

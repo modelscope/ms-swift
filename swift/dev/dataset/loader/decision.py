@@ -3,16 +3,9 @@
 the ``<family>_decision`` loaders read offline mini corpora shipped with swift (no network needed)."""
 import os
 
+from ..preprocessor import (ClefPreprocessor, JevPreprocessor, KevPreprocessor, LayaPreprocessor, OmniJevPreprocessor,
+                            StartLuxPreprocessor, Thx02Preprocessor)
 from .base import DatasetLoader, register_dataset
-from ..preprocessor import (
-    ClefPreprocessor,
-    JevPreprocessor,
-    KevPreprocessor,
-    LayaPreprocessor,
-    OmniJevPreprocessor,
-    StartLuxPreprocessor,
-    Thx02Preprocessor,
-)
 
 _DATA_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'decision_data')
 

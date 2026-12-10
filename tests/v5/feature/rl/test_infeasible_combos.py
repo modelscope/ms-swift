@@ -69,7 +69,10 @@ def test_colocate_async_overlap_rejected(tiny_qwen2_5, rl_data, tmp_path):
         out_dir=str(tmp_path / 'out_colocate_async'),
         max_steps=1,
         reward_over={'orm': ['accuracy']},
-        rollout_over={'async_mode': 'one_step_off', 'sampler_mode': 'colocate'},
+        rollout_over={
+            'async_mode': 'one_step_off',
+            'sampler_mode': 'colocate'
+        },
         rlhf_over={'rollout_importance_sampling_mode': 'token_truncate'},
     )
     with pytest.raises(ValueError, match='needs the sampler on its own GPUs'):
@@ -92,7 +95,10 @@ def test_async_grpo_requires_importance_sampling(tiny_qwen2_5, rl_data, tmp_path
         out_dir=str(tmp_path / 'out_async_noIS'),
         max_steps=1,
         reward_over={'orm': ['accuracy']},
-        rollout_over={'async_mode': 'one_step_off', 'sampler_mode': 'disaggregated'},
+        rollout_over={
+            'async_mode': 'one_step_off',
+            'sampler_mode': 'disaggregated'
+        },
     )
     with pytest.raises(ValueError, match='requires off-policy correction'):
         _validate_only(configs)

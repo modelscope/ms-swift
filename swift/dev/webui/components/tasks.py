@@ -18,6 +18,7 @@ class MergeTask(TaskComponent):
 
     def run(self, inputs: Dict[str, Any]) -> Dict[str, Any]:
         from swift.dev.recipe.export.merge_lora import Merger
+
         # The base model is what the adapters fold INTO, not the wired artifact; read it off the
         # artifact (the checkpoint stage records the model it saved) or spell it out.
         artifact = inputs.get('artifact') or {}
@@ -28,17 +29,15 @@ class MergeTask(TaskComponent):
             # Strip each listed path: 'a, b' names the checkpoints 'a' and 'b', not ' b'
             # (same convention as swift/dev/utils/plugin.py's comma lists).
             adapters = [part.strip() for part in adapters.split(',') if part.strip()]
-        adapters = [str(path) for path in adapters] or (
-            [str(artifact['path'])] if artifact.get('path') else [])
+        adapters = [str(path) for path in adapters] or ([str(artifact['path'])] if artifact.get('path') else [])
         if not adapters:
             raise ComponentError(
                 f'{self.node_id}: merge needs the adapter checkpoints -- wire a checkpoint ARTIFACT or list '
                 'them in merge_config.adapters')
         base_path = merge_cfg.pop('model', None) or artifact.get('model_id')
         if not base_path:
-            raise ComponentError(
-                f'{self.node_id}: merge needs the base model the adapters fold into -- the wired '
-                'ARTIFACT records none; set merge_config.model')
+            raise ComponentError(f'{self.node_id}: merge needs the base model the adapters fold into -- the wired '
+                                 'ARTIFACT records none; set merge_config.model')
         from swift.dev.config import ModelConfig, TunerConfig
         model_config = ModelConfig(model=str(base_path))
         tuner_config = TunerConfig(adapters=adapters)
@@ -79,8 +78,7 @@ class QuantizeTask(TaskComponent):
         dataset_config = DatasetConfig(dataset=dataset_id) if dataset_id else None
         output_dir = str(self.params.get('output_dir') or '') or None
         component = ModelQuantizer(
-            ModelConfig(model=str(base_path)), template_config, quantize_config,
-            dataset_config, output_dir=output_dir)
+            ModelConfig(model=str(base_path)), template_config, quantize_config, dataset_config, output_dir=output_dir)
         path = component.run(component.default_output_dir() if output_dir is None else output_dir)
         if not os.path.exists(path):
             raise ComponentError(f'{self.node_id}: quantize reported no artifact at {path}')
@@ -102,12 +100,13 @@ class EvalTask(TaskComponent):
         endpoint = inputs.get('endpoint')
         dataset = inputs.get('data')
         if (sampler is None) == (endpoint is None):
-            raise ComponentError(
-                f'{self.node_id}: eval takes exactly one source -- a sampler OR an endpoint')
+            raise ComponentError(f'{self.node_id}: eval takes exactly one source -- a sampler OR an endpoint')
         template = None
         if sampler is not None:
             template = build_template_from(
-                str(self.params.get('tokenizer') or ''), None, self.node_id,
+                str(self.params.get('tokenizer') or ''),
+                None,
+                self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
         if not isinstance(dataset, dict) or not getattr(dataset.get('config'), 'dataset', None):
             raise ComponentError(f'{self.node_id}: eval needs a wired DATASET (its dataset id)')
@@ -119,11 +118,9 @@ class EvalTask(TaskComponent):
         work_dir = str(task_cfg.pop('work_dir', '') or '') or os.path.join('output', 'eval')
         task_config = build_task_config(work_dir=work_dir, **task_cfg)
         if sampler is not None:
-            rows = run_evaluator(sampler, template, datasets=datasets,
-                                 model_id=model_id, task_config=task_config)
+            rows = run_evaluator(sampler, template, datasets=datasets, model_id=model_id, task_config=task_config)
         else:
-            rows = run_evaluator_api(endpoint, datasets=datasets,
-                                     model_id=model_id, task_config=task_config)
+            rows = run_evaluator_api(endpoint, datasets=datasets, model_id=model_id, task_config=task_config)
         metrics: Dict[str, float] = {}
         for row in rows if isinstance(rows, list) else []:
             if isinstance(row, dict):
@@ -134,8 +131,7 @@ class EvalTask(TaskComponent):
         os.makedirs(work_dir, exist_ok=True)
         with open(report_path, 'w', encoding='utf-8') as stream:
             json.dump({'rows': rows, 'metrics': metrics}, stream, ensure_ascii=False, default=str)
-        return {'metrics': {'values': metrics},
-                'artifact': {'path': report_path, 'format': 'report'}}
+        return {'metrics': {'values': metrics}, 'artifact': {'path': report_path, 'format': 'report'}}
 
 
 class InferTask(TaskComponent):
@@ -157,9 +153,8 @@ class InferTask(TaskComponent):
             model_obj = inputs.get('model')
             path = getattr(getattr(model_obj, 'model', None), 'name_or_path', None)
         if not path:
-            raise ComponentError(
-                f'{self.node_id}: infer needs a weight source -- a model ARTIFACT (its path) '
-                'or a wired MODEL (read back to the origin it loaded)')
+            raise ComponentError(f'{self.node_id}: infer needs a weight source -- a model ARTIFACT (its path) '
+                                 'or a wired MODEL (read back to the origin it loaded)')
         dataset = inputs.get('data')
         if not isinstance(dataset, dict) or dataset.get('config') is None:
             raise ComponentError(f'{self.node_id}: infer needs a wired DATASET (its dataset config)')
@@ -181,11 +176,22 @@ class InferTask(TaskComponent):
         except TypeError as exc:
             raise ComponentError(f'{self.node_id}: infer_config: {exc}') from None
         rows = Inferencer(
-            ModelConfig(model=str(path)), template_config, dataset['config'], infer_config,
-            generation_config, reward_config=None, rollout_config=None,
-            distributed_config=None, backend=backend, engine_args=None, adapters=adapters,
-            quantize_config=None, max_rows=max_rows, split_dataset_ratio=0.0,
-            output_path=output_path, shutdown=True)()
+            ModelConfig(model=str(path)),
+            template_config,
+            dataset['config'],
+            infer_config,
+            generation_config,
+            reward_config=None,
+            rollout_config=None,
+            distributed_config=None,
+            backend=backend,
+            engine_args=None,
+            adapters=adapters,
+            quantize_config=None,
+            max_rows=max_rows,
+            split_dataset_ratio=0.0,
+            output_path=output_path,
+            shutdown=True)()
         artifact_out = {'path': output_path, 'format': 'dataset'} if output_path else None
         return {'predictions': {'rows': rows}, 'artifact': artifact_out}
 
@@ -211,9 +217,8 @@ class DeployTask(TaskComponent):
         backend = str(cfg.pop('backend', 'vllm') or 'vllm')
         template_cfg = dict(cfg.pop('template_config', None) or {})
         if cfg.get('detach') is False:
-            raise ComponentError(
-                f'{self.node_id}: deploy is click-driven and never blocks; detach=False '
-                'has no meaning here (use deploy_config.stop to remove a deployment)')
+            raise ComponentError(f'{self.node_id}: deploy is click-driven and never blocks; detach=False '
+                                 'has no meaning here (use deploy_config.stop to remove a deployment)')
         cfg.pop('detach', None)
         from swift.dev.config import DeployConfig, ModelConfig, TemplateConfig
         try:
@@ -224,14 +229,12 @@ class DeployTask(TaskComponent):
         if stop:
             stop_deployment(deploy_config, model_config)
             return {'endpoint': None}
-        run_deploy(model_config, TemplateConfig(**template_cfg),
-                   backend=backend, deploy_config=deploy_config)
+        run_deploy(model_config, TemplateConfig(**template_cfg), backend=backend, deploy_config=deploy_config)
         host = '127.0.0.1' if deploy_config.host in ('', '0.0.0.0') else deploy_config.host
         base_url = f'http://{host}:{deploy_config.port}{deploy_config.route_prefix}'
         name = deploy_config.served_model_name or os.path.basename(str(path).rstrip('/'))
         from twinkle_agentic.protocol.openai import OpenAI
-        return {'endpoint': OpenAI(model=name, base_url=base_url,
-                                   api_key=deploy_config.api_key or 'EMPTY')}
+        return {'endpoint': OpenAI(model=name, base_url=base_url, api_key=deploy_config.api_key or 'EMPTY')}
 
 
 class HubPushTask(TaskComponent):
@@ -306,8 +309,11 @@ class TemperatureCalibrationTask(TaskComponent):
         model_kv = dict(self.params.get('model_config') or {})
         model_kv.setdefault('task_type', 'decision')
         template = build_template_from(
-            str(self.params.get('tokenizer') or ''), dict(self.params.get('template_config') or {}),
-            self.node_id, model_kv=model_kv, task_type='decision')
+            str(self.params.get('tokenizer') or ''),
+            dict(self.params.get('template_config') or {}),
+            self.node_id,
+            model_kv=model_kv,
+            task_type='decision')
         batch_size = int(self.params.get('batch_size', 8) or 8)
         batches = [template.encode(row) for row in rows]
         batches = [batches[i:i + batch_size] for i in range(0, len(batches), batch_size)]
@@ -315,8 +321,7 @@ class TemperatureCalibrationTask(TaskComponent):
         def eval_batches():
             try:
                 for batch in batches:
-                    outputs = model.forward_only(inputs=batch, task='decision', compute_loss=False,
-                                                 return_logits=True)
+                    outputs = model.forward_only(inputs=batch, task='decision', compute_loss=False, return_logits=True)
                     kept = [{k: v for k, v in feat.items() if v is not None} for feat in batch]
                     inputs_batch = template.finalize_batch(
                         template.collate_media([template.pop_media(r) for r in kept]))
@@ -328,7 +333,9 @@ class TemperatureCalibrationTask(TaskComponent):
                     pass
 
         report = calibrate_temperature(
-            model, eval_batches, loss_name=str(self.params.get('loss_name') or 'brier'),
+            model,
+            eval_batches,
+            loss_name=str(self.params.get('loss_name') or 'brier'),
             min_items=int(self.params.get('min_items', 10) or 10))
         metric = None
         if report:

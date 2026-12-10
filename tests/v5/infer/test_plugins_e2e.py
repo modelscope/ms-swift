@@ -1,17 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-from pathlib import Path
-from types import SimpleNamespace
-
 import pytest
+from pathlib import Path
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 from twinkle.template.tools import HermesQwenParser
+from types import SimpleNamespace
 
 from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
                               PluginConfig, RewardConfig, RolloutConfig, TemplateConfig)
-from swift.dev.utils.plugin import PluginRegistry
 from swift.dev.recipe.infer.run_infer import run_infer
+from swift.dev.utils.plugin import PluginRegistry
 from tests.v5.infer.conftest import write_cache_file
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
@@ -70,19 +69,18 @@ def test_reward_and_dataset_plugins_drive_the_scoring_pipeline(example_plugins, 
     """One ``run_infer`` pass wires three plugin kinds: rows come from the ``demo_synthetic`` dataset
     loader and each candidate's score is the sum of the sync and async reward rules."""
     cache = write_cache_file(
-        str(tmp_path / 'cache.jsonl'),
-        [([{
+        str(tmp_path / 'cache.jsonl'), [([{
             'role': 'user',
             'content': 'What is 2+2?'
         }], ['4', 'four', 'twenty-two']),
-         ([{
-             'role': 'user',
-             'content': 'Name a primary colour.'
-         }], ['red', 'crimson', 'vermilion']),
-         ([{
-             'role': 'user',
-             'content': 'Say hello in one word.'
-         }], ['hi', 'hello', 'greetings'])])
+                                        ([{
+                                            'role': 'user',
+                                            'content': 'Name a primary colour.'
+                                        }], ['red', 'crimson', 'vermilion']),
+                                        ([{
+                                            'role': 'user',
+                                            'content': 'Say hello in one word.'
+                                        }], ['hi', 'hello', 'greetings'])])
     infer_config = InferConfig(cache_files=[cache], num_return_sequences=3, batch_size=3, output_format='all')
 
     results = run_infer(
@@ -204,8 +202,7 @@ class _ScriptedToolSampler:
             logprobs = [[(tok, -0.1)] for tok in tokens]
             completion = self.template.append_completion(state, list(tokens))
             seq = SampledSequence(
-                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text,
-                new_input_feature=completion)
+                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text, new_input_feature=completion)
             responses.append(SampleResponse(sequences=[seq]))
         return responses
 
@@ -274,13 +271,12 @@ def test_per_channel_parallel_spec_attaches_to_the_model_slot_only(example_plugi
     from swift.dev.recipe.infer.inferencer import _resolve_channel
 
     # a rule-only channel holds no model, so the spec stays inert (no spec to attach anywhere)
-    plan = _resolve_channel(RewardConfig(orm=['length_bonus'],
-                                         orm_parallel_spec='dp2'), 'orm', MODEL, 'no')
+    plan = _resolve_channel(RewardConfig(orm=['length_bonus'], orm_parallel_spec='dp2'), 'orm', MODEL, 'no')
     assert [type(entry).__name__ for entry in plan.entries] == ['str']  # just the rule name
 
     # an adapter with no model id resolves to a sampler-reusing generative judge, which DOES carry the spec
-    plan = _resolve_channel(RewardConfig(prm_adapters=['/tmp/reward_adapter'],
-                                         prm_parallel_spec='dp2'), 'prm', MODEL, 'transformers')
-    (spec,) = plan.specs
+    plan = _resolve_channel(
+        RewardConfig(prm_adapters=['/tmp/reward_adapter'], prm_parallel_spec='dp2'), 'prm', MODEL, 'transformers')
+    (spec, ) = plan.specs
     assert spec.kind == 'generative_reuse'
     assert spec.parallel_spec == 'dp2'

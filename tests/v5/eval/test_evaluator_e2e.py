@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from swift.dev.config import EvalConfig, ModelConfig, TemplateConfig
 from swift.dev.recipe.infer.run_eval import run_eval
-
 from .conftest import make_scripted_sampler, read_jsonl
 
 #: The report row ``result_jsonl`` records -- pinned so a silently dropped field is caught.
@@ -22,7 +21,10 @@ def _drive(monkeypatch, tmp_path, hermetic_qa_dataset, *, continuous, adapters=N
         eval_dataset=[dataset_name],
         eval_dataset_args=dataset_args,
         eval_num_proc=2,
-        eval_generation_config={'max_tokens': 16, 'temperature': 0.0},
+        eval_generation_config={
+            'max_tokens': 16,
+            'temperature': 0.0
+        },
         eval_output_dir=str(out_dir),
         result_jsonl=str(jsonl),
     )
@@ -113,8 +115,17 @@ def test_flatten_reads_legacy_v1_rows():
     from evalscope.report.report import Report
 
     from swift.dev.recipe.utils import flatten_evalscope_report
-    v1 = {'name': 'm@general_qa', 'dataset_name': 'general_qa', 'model_name': 'm', 'score': 1.0,
-          'metrics': [{'name': 'Rouge-L-R', 'score': 1.0, 'num': 3}]}
+    v1 = {
+        'name': 'm@general_qa',
+        'dataset_name': 'general_qa',
+        'model_name': 'm',
+        'score': 1.0,
+        'metrics': [{
+            'name': 'Rouge-L-R',
+            'score': 1.0,
+            'num': 3
+        }]
+    }
     flat = flatten_evalscope_report([v1])
     assert flat['m@general_qa'] == 1.0
     metric_key = Report.from_dict(v1).metrics[0].name

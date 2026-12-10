@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import copy
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -11,12 +12,20 @@ if TYPE_CHECKING:
 JUDGE_MAX_NEW_TOKENS = 512
 
 
-def build_reward_model(spec: 'RewardSpec', *, model_config: 'ModelConfig',
-                       template_config: 'TemplateConfig', distributed_config: 'DistributedConfig',
-                       rollout_config: Any, backend: str = 'vllm', sampler: Any = None,
-                       engine_args: Optional[dict] = None, remote_group: Optional[str] = None,
-                       worker_group: Optional[str] = None, judge_template: Optional[str] = None,
-                       quantize_config: Optional['QuantizeConfig'] = None, instance_id: str = '') -> Any:
+def build_reward_model(spec: 'RewardSpec',
+                       *,
+                       model_config: 'ModelConfig',
+                       template_config: 'TemplateConfig',
+                       distributed_config: 'DistributedConfig',
+                       rollout_config: Any,
+                       backend: str = 'vllm',
+                       sampler: Any = None,
+                       engine_args: Optional[dict] = None,
+                       remote_group: Optional[str] = None,
+                       worker_group: Optional[str] = None,
+                       judge_template: Optional[str] = None,
+                       quantize_config: Optional['QuantizeConfig'] = None,
+                       instance_id: str = '') -> Any:
     """One resolved reward spec -> ONE scorer worker (``worker(trajectories) -> scores``).
 
     ``scalar`` builds the frozen seq-cls model wrapped in a ``FunctionWorker``; judge kinds become
@@ -32,11 +41,11 @@ def build_reward_model(spec: 'RewardSpec', *, model_config: 'ModelConfig',
 
         return FunctionWorker(
             ApiJudgeReward(spec.model_id, model=(engine_args or {}).get('model'), judge_template=judge_template),
-            remote_group=worker_group, instance_id=instance_id)
+            remote_group=worker_group,
+            instance_id=instance_id)
 
     if spec.kind != 'scalar':
         import functools
-
         from twinkle.reward import GenerativeWorker
 
         from swift.dev.builder import to_sampling_params
@@ -44,29 +53,32 @@ def build_reward_model(spec: 'RewardSpec', *, model_config: 'ModelConfig',
 
         judge_sampler = sampler
         if spec.kind != 'generative_reuse':
-            judge_sampler = _build_judge_sampler(
-                spec, model_config, template_config, backend,
-                _shaped_engine_args(backend, rollout_config, engine_args), distributed_config, quantize_config,
-                remote_group)
+            judge_sampler = _build_judge_sampler(spec, model_config, template_config, backend,
+                                                 _shaped_engine_args(backend, rollout_config, engine_args),
+                                                 distributed_config, quantize_config, remote_group)
         return GenerativeWorker(
             judge_sampler,
             functools.partial(judge_trajectory, judge_template or DEFAULT_JUDGE_TEMPLATE),
             parse_judge_score,
             sampling_params=to_sampling_params(None, temperature=0.0, max_tokens=JUDGE_MAX_NEW_TOKENS),
             adapter_path=spec.adapter,
-            remote_group=worker_group, instance_id=instance_id)
+            remote_group=worker_group,
+            instance_id=instance_id)
 
     from swift.dev.reward.scorer import RewardModel
 
     frozen, template = _build_frozen_reward_model(
-        spec, model_config, template_config, distributed_config=distributed_config,
-        remote_group=remote_group)
-    return FunctionWorker(RewardModel(frozen, template, display_name=spec.display_name),
-                          remote_group=worker_group, instance_id=instance_id)
+        spec, model_config, template_config, distributed_config=distributed_config, remote_group=remote_group)
+    return FunctionWorker(
+        RewardModel(frozen, template, display_name=spec.display_name),
+        remote_group=worker_group,
+        instance_id=instance_id)
 
 
-def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
-                               template_config: 'TemplateConfig', *,
+def _build_frozen_reward_model(spec: 'RewardSpec',
+                               model_config: 'ModelConfig',
+                               template_config: 'TemplateConfig',
+                               *,
                                distributed_config: Optional['DistributedConfig'] = None,
                                remote_group: Optional[str] = None):
     """One frozen forward model plus its own template -> ``(model, template)`` (the scalar-RM pair).
@@ -85,8 +97,11 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     # Re-resolve with the spec's OWN task_type/num_labels: re-inferring from checkpoint metadata
     # would rebuild a plain checkpoint reused as a scalar RM as causal_lm -- no head, no score.
     model_info = resolve_model_info(
-        spec.model_id, model_type=spec.model_type, revision=spec.revision,
-        task_type=spec.task_type, num_labels=spec.num_labels)
+        spec.model_id,
+        model_type=spec.model_type,
+        revision=spec.revision,
+        task_type=spec.task_type,
+        num_labels=spec.num_labels)
     reward_model_config = derive_model_config(model_config, model=spec.model_id)
     reward_model_config.model_type = spec.model_type or model_info.model_type
     reward_model_config.model_revision = spec.revision
@@ -100,8 +115,7 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     reward_template_config = copy.copy(template_config)
     reward_template_config.template = spec.template_name
     reward_template_config.max_length = None
-    reward_template = build_template(
-        reward_template_config, processor, task_type=reward_model_config.task_type)
+    reward_template = build_template(reward_template_config, processor, task_type=reward_model_config.task_type)
     reward_template.max_length = None
 
     from twinkle import DeviceMesh
@@ -114,6 +128,7 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
         if spec.adapter:
             if spec.adapter.startswith('twinkle://'):
                 from peft import LoraConfig
+
                 from swift.dev.builder.adapter import _lora_common_kwargs
                 from swift.dev.config import TunerConfig
 
@@ -124,13 +139,12 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
                 try:
                     adapter_config = PeftConfig.from_pretrained(spec.adapter)
                 except Exception as e:
-                    raise ValueError(
-                        f'reward model {spec.model_id!r}: --mode remote cannot read the frozen '
-                        f'adapter {spec.adapter!r} ({e}). The client must read the checkpoint to '
-                        'build the matching LoRA config: use a hub id, a client-visible path, or '
-                        'the server store\'s twinkle:// URI.') from e
-            reward_model.add_adapter_to_model(
-                'reward', adapter_config, **_remote_task_head_kwargs(model_info.task_type, reward_model_config))
+                    raise ValueError(f'reward model {spec.model_id!r}: --mode remote cannot read the frozen '
+                                     f'adapter {spec.adapter!r} ({e}). The client must read the checkpoint to '
+                                     'build the matching LoRA config: use a hub id, a client-visible path, or '
+                                     'the server store\'s twinkle:// URI.') from e
+            reward_model.add_adapter_to_model('reward', adapter_config,
+                                              **_remote_task_head_kwargs(model_info.task_type, reward_model_config))
             reward_model.load(spec.adapter, load_optimizer=False)
         return reward_model, reward_template
     if spec.parallel_spec:
@@ -154,8 +168,11 @@ def _build_frozen_reward_model(spec: 'RewardSpec', model_config: 'ModelConfig',
     return reward_model, reward_template
 
 
-def _build_judge_sampler(spec: 'RewardSpec', model_config: 'ModelConfig', template_config: 'TemplateConfig',
-                         backend: str, engine_args: Optional[Dict[str, Any]],
+def _build_judge_sampler(spec: 'RewardSpec',
+                         model_config: 'ModelConfig',
+                         template_config: 'TemplateConfig',
+                         backend: str,
+                         engine_args: Optional[Dict[str, Any]],
                          distributed_config: Optional['DistributedConfig'],
                          quantize_config: Optional['QuantizeConfig'],
                          remote_group: Optional[str] = None) -> Any:
@@ -186,8 +203,7 @@ def _build_judge_sampler(spec: 'RewardSpec', model_config: 'ModelConfig', templa
         # Same ray contract as the infer samplers: a remote judge actor needs a real mesh even
         # at dp=1 (twinkle dispatch raises on device_mesh=None with remote_group set).
         judge_mesh = build_parallel_mesh(
-            distributed_config,
-            none_if_single_rank=(distributed_config is None or distributed_config.mode != 'ray'))
+            distributed_config, none_if_single_rank=(distributed_config is None or distributed_config.mode != 'ray'))
         judge_engine_args = engine_args
     return build_sampler(
         judge_model_config,

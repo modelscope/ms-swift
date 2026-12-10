@@ -13,7 +13,6 @@ swift sft \
     --dataset "${DATASET:-AI-ModelScope/alpaca-gpt4-data-zh}" \
     --tuner lora --lora_rank 8 --lora_alpha 32 --target_modules all-linear \
     --torch_dtype bfloat16 --attn_impl flash_attention_2 \
-    --nproc_per_node "${WORLD}" \
     --fsdp fsdp2 --parallel_spec "fsdp${WORLD}" \
     --model_kwargs '{"memory_efficient_init":true}' \
     --per_device_train_batch_size "${WORLD}" --gradient_accumulation_steps 2 \

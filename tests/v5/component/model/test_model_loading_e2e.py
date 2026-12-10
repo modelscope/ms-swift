@@ -2,9 +2,8 @@
 """Hermetic family-loading smoke: tiny checkpoints built locally; no network, GPU or process group needed."""
 import importlib.util
 import os
-import sys
-
 import pytest
+import sys
 import torch
 
 # Tiny checkpoint builders: real weights + tokenizer reduced to 2 layers / hidden 16 so they load on CPU
@@ -18,15 +17,21 @@ def _save_tokenizer(directory):
     from transformers import PreTrainedTokenizerFast
     tokenizer = Tokenizer(WordLevel({f'w{i}': i for i in range(64)}, unk_token='w0'))
     PreTrainedTokenizerFast(
-        tokenizer_object=tokenizer, unk_token='w0', pad_token='w0', bos_token_id=1, eos_token_id=2
-    ).save_pretrained(directory)
+        tokenizer_object=tokenizer, unk_token='w0', pad_token='w0', bos_token_id=1,
+        eos_token_id=2).save_pretrained(directory)
 
 
 def _build_qwen2_5(directory):
     import transformers
     config = transformers.Qwen2Config(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=4,
-        num_key_value_heads=2, max_position_embeddings=64, tie_word_embeddings=True)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
+        tie_word_embeddings=True)
     transformers.Qwen2ForCausalLM(config).save_pretrained(directory)
     _save_tokenizer(directory)
     return str(directory)
@@ -34,10 +39,18 @@ def _build_qwen2_5(directory):
 
 def _build_llama(directory):
     import transformers
+
     # pretraining_tp=2 is the tensor-parallel training artifact llama's process_config exists to undo.
     config = transformers.LlamaConfig(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=4,
-        num_key_value_heads=4, max_position_embeddings=64, pretraining_tp=2, tie_word_embeddings=True)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        max_position_embeddings=64,
+        pretraining_tp=2,
+        tie_word_embeddings=True)
     transformers.LlamaForCausalLM(config).save_pretrained(directory)
     _save_tokenizer(directory)
     return str(directory)
@@ -46,8 +59,15 @@ def _build_llama(directory):
 def _build_gemma3_text(directory):
     import transformers
     config = transformers.Gemma3TextConfig(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=4,
-        num_key_value_heads=4, max_position_embeddings=64, head_dim=8, tie_word_embeddings=True)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        max_position_embeddings=64,
+        head_dim=8,
+        tie_word_embeddings=True)
     transformers.Gemma3ForCausalLM(config).save_pretrained(directory)
     _save_tokenizer(directory)
     return str(directory)
@@ -56,9 +76,20 @@ def _build_gemma3_text(directory):
 def _build_qwen3_moe(directory):
     import transformers
     config = transformers.Qwen3MoeConfig(
-        vocab_size=64, hidden_size=16, intermediate_size=32, moe_intermediate_size=16, num_hidden_layers=2,
-        num_attention_heads=4, num_key_value_heads=4, max_position_embeddings=64, num_experts=4,
-        num_experts_per_tok=2, head_dim=8, tie_word_embeddings=True, bos_token_id=1, eos_token_id=2)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        moe_intermediate_size=16,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=4,
+        max_position_embeddings=64,
+        num_experts=4,
+        num_experts_per_tok=2,
+        head_dim=8,
+        tie_word_embeddings=True,
+        bos_token_id=1,
+        eos_token_id=2)
     transformers.Qwen3MoeForCausalLM(config).save_pretrained(directory)
     _save_tokenizer(directory)
     return str(directory)
@@ -67,11 +98,27 @@ def _build_qwen3_moe(directory):
 def _build_qwen2_5_vl(directory):
     import transformers
     text = dict(
-        vocab_size=64, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=4,
-        num_key_value_heads=2, max_position_embeddings=64, head_dim=8, tie_word_embeddings=True,
-        bos_token_id=1, eos_token_id=2)
-    vision = dict(depth=2, hidden_size=16, intermediate_size=32, num_heads=4, out_hidden_size=16,
-                  patch_size=2, temporal_patch_size=2, spatial_merge_size=2, in_channels=3)
+        vocab_size=64,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        max_position_embeddings=64,
+        head_dim=8,
+        tie_word_embeddings=True,
+        bos_token_id=1,
+        eos_token_id=2)
+    vision = dict(
+        depth=2,
+        hidden_size=16,
+        intermediate_size=32,
+        num_heads=4,
+        out_hidden_size=16,
+        patch_size=2,
+        temporal_patch_size=2,
+        spatial_merge_size=2,
+        in_channels=3)
     config = transformers.Qwen2_5_VLConfig(text_config=text, vision_config=vision)
     transformers.Qwen2_5_VLForConditionalGeneration(config).save_pretrained(directory)
     _save_tokenizer(directory)
@@ -158,8 +205,7 @@ def test_all_six_loader_hooks_fire_in_order(tmp_path):
 
     TransformersModel(model_id=directory, model_loader=Recording(base.model_info), mixed_precision='no')
     assert calls == [
-        'build_config', 'process_config', 'build_processor', 'process_tokenizer', 'build_model',
-        'process_model'
+        'build_config', 'process_config', 'build_processor', 'process_tokenizer', 'build_model', 'process_model'
     ]
 
 
@@ -257,8 +303,8 @@ def test_megatron_config_path_runs_loader_build_and_process_config(tmp_path):
 def test_ordered_class_candidates_resolve_first_available_and_name_every_refusal():
     from swift.dev.model.loader.base import ModelLoader, _import_candidates
 
-    cls = _import_candidates(
-        ('no_such_pkg:X', 'transformers.models.deepseek_v3:DeepseekV3Config'), ModelLoader, 'config_cls')
+    cls = _import_candidates(('no_such_pkg:X', 'transformers.models.deepseek_v3:DeepseekV3Config'), ModelLoader,
+                             'config_cls')
     assert cls.__name__ == 'DeepseekV3Config'
     with pytest.raises(ImportError) as excinfo:
         _import_candidates(('no_such_pkg:X', 'transformers:NoSuchClass'), ModelLoader, 'config_cls')

@@ -1,6 +1,8 @@
 # v5 deploy: serve an embedding model with vLLM's pooling runner behind a single gateway.
+export USE_SWIFT_V5=1
+
 #
-# `swift deploy` routes to the dev CLI (v5 is the default) (swift.dev.cli.deploy), which builds a
+# `swift deploy` routes to the dev CLI when USE_SWIFT_V5=1 (swift.dev.cli.deploy), which builds a
 # twinkle-server ServerConfig -- a gateway app plus sampler apps on Ray Serve, no hand-rolled
 # FastAPI. --task_type embedding selects the embedding (pooling) forward: the server exposes the
 # OpenAI /embeddings surface; vLLM auto-detects the pooling runner from the checkpoint. The 300M

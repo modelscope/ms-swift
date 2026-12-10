@@ -1,18 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import pytest
 from types import SimpleNamespace
 
-import pytest
-
-from swift.dev.model.loader.base import (
-    MODEL_MAPPING,
-    get_model_loader,
-    match_model_type,
-    match_model_types_by_architectures,
-    resolve_template,
-)
-
+from swift.dev.model.loader.base import (MODEL_MAPPING, get_model_loader, match_model_type,
+                                         match_model_types_by_architectures, resolve_template)
 
 # Registry reachability
 
@@ -113,8 +106,9 @@ def test_dynamic_module_loaders_declare_trust_remote_code():
                 continue
             declared = [
                 n.value.value if isinstance(n.value, ast.Constant) else getattr(n.value, 'value', None)
-                for n in cls.body if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == 'trust_remote_code' for t in n.targets)]
+                for n in cls.body if isinstance(n, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == 'trust_remote_code' for t in n.targets)
+            ]
             flagged.append((path.stem, cls.name, declared[0] if declared else None))
     assert flagged, 'no loader loads remote code dynamically any more: this test lost its subject'
     assert ('baichuan', 'BaichuanM1Loader', True) in flagged, flagged
@@ -150,14 +144,16 @@ def test_telechat_copies_special_token_ids_from_generation_config(monkeypatch):
     import swift.dev.model.loader.telechat as telechat_module
     from swift.dev.model.loader.base import LoaderModelInfo, ModelLoader
 
-    token_ids = {'bos_token_id': 1, 'eos_token_id': 2, 'pad_token_id': 3,
-                 'user_token_id': 100001, 'bot_token_id': 100002}
-    monkeypatch.setattr(
-        ModelLoader, 'build_processor',
-        lambda self, model_dir, config, **kw: SimpleNamespace())
-    monkeypatch.setattr(
-        telechat_module, 'GenerationConfig',
-        SimpleNamespace(from_pretrained=lambda model_dir: SimpleNamespace(**token_ids)))
+    token_ids = {
+        'bos_token_id': 1,
+        'eos_token_id': 2,
+        'pad_token_id': 3,
+        'user_token_id': 100001,
+        'bot_token_id': 100002
+    }
+    monkeypatch.setattr(ModelLoader, 'build_processor', lambda self, model_dir, config, **kw: SimpleNamespace())
+    monkeypatch.setattr(telechat_module, 'GenerationConfig',
+                        SimpleNamespace(from_pretrained=lambda model_dir: SimpleNamespace(**token_ids)))
     loader = get_model_loader('telechat')(LoaderModelInfo(model_type='telechat', model_dir='m'))
     processor = loader.build_processor('m', config=SimpleNamespace())
     for key, value in token_ids.items():
@@ -197,9 +193,7 @@ def test_set_load_kwarg_rejects_disagreement():
 
 def _fake_loader_returning(config):
     """A ModelLoader stand-in whose build hooks hand back a real HF config object."""
-    loader = SimpleNamespace(
-        build_config=lambda model, **kw: config,
-        process_config=lambda cfg: cfg)
+    loader = SimpleNamespace(build_config=lambda model, **kw: config, process_config=lambda cfg: cfg)
     return loader
 
 
@@ -217,8 +211,11 @@ def test_rope_scaling_name_maps_to_type_dict():
     config = _build_hf_config(model_config, model_loader=_fake_loader_returning(base))
     assert config.rope_scaling['type'] == 'linear'
 
-    model_config = ModelConfig(model='m', model_type='qwen2',
-                               rope_scaling={'type': 'yarn', 'factor': 2.0}, max_model_len=1024)
+    model_config = ModelConfig(
+        model='m', model_type='qwen2', rope_scaling={
+            'type': 'yarn',
+            'factor': 2.0
+        }, max_model_len=1024)
     config = _build_hf_config(model_config, model_loader=_fake_loader_returning(base))
     assert config.rope_scaling['type'] == 'yarn'
     # the origin is DERIVED from the checkpoint when the dict omits it (the budget math needs it)
@@ -279,8 +276,9 @@ def test_all_linear_single_element_folds_to_the_bare_string():
     list is a different (regex-list) meaning, so the fold is semantic, not cosmetic."""
     from swift.dev.builder.adapter import _resolve_target_modules
 
-    assert _resolve_target_modules(__import__('swift.dev.config', fromlist=['TunerConfig']).TunerConfig(
-        target_modules=['all-linear'])) == 'all-linear'
+    assert _resolve_target_modules(
+        __import__('swift.dev.config',
+                   fromlist=['TunerConfig']).TunerConfig(target_modules=['all-linear'])) == 'all-linear'
 
 
 def test_init_weights_string_parsing():
@@ -295,8 +293,15 @@ def test_init_weights_string_parsing():
 
 
 @pytest.mark.parametrize('name, expected', [
-    ('pissa', True), ('pissa_niter_4', True), ('corda', True), ('olora', True),
-    ('lora_ga', True), ('loftq', True), ('gaussian', False), (True, False), (None, False),
+    ('pissa', True),
+    ('pissa_niter_4', True),
+    ('corda', True),
+    ('olora', True),
+    ('lora_ga', True),
+    ('loftq', True),
+    ('gaussian', False),
+    (True, False),
+    (None, False),
 ])
 def test_is_base_modifying_init_table(name, expected):
     """Exactly the strategies that read/rewrite the base weight at injection -- they make

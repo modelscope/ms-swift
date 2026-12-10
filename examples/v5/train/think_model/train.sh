@@ -1,4 +1,6 @@
 # v5 thinking-mode control (--enable_thinking): train a hybrid-reasoning model (Qwen3) in think or non-think mode.
+export USE_SWIFT_V5=1
+
 #
 # Qwen3 is a hybrid thinking model: the same weights can answer directly, or first emit a <think>...</think>
 # rationale. Which behaviour a training run teaches is controlled at the TEMPLATE layer, not by a different

@@ -4,10 +4,9 @@ across ranks and aggregate per-rank ownership -- not byte totals (FSDP keeps fp3
 strict per-tensor local < logical (Megatron-FSDP buckets whole parameters per rank)."""
 import os
 import pathlib
+import pytest
 import subprocess
 import sys
-
-import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(2)]
 
@@ -85,8 +84,8 @@ def _run(tmp_path, model_dir, *, use_fsdp, strategy, port):
     env = dict(os.environ)
     # Drop torchrun's rendezvous vars: passing them on would poison later single-rank tests that
     # setdefault MASTER_PORT and would inherit this rendezvous instead of their own.
-    for var in ('MASTER_ADDR', 'MASTER_PORT', 'RANK', 'WORLD_SIZE', 'LOCAL_RANK', 'LOCAL_WORLD_SIZE',
-                'GROUP_RANK', 'ROLE_RANK', 'ROLE_NAME', 'ROLE_WORLD_SIZE', 'TORCHELASTIC_RUN_ID'):
+    for var in ('MASTER_ADDR', 'MASTER_PORT', 'RANK', 'WORLD_SIZE', 'LOCAL_RANK', 'LOCAL_WORLD_SIZE', 'GROUP_RANK',
+                'ROLE_RANK', 'ROLE_NAME', 'ROLE_WORLD_SIZE', 'TORCHELASTIC_RUN_ID'):
         env.pop(var, None)
     root = _repo_root()
     env['PYTHONPATH'] = root + os.pathsep + env.get('PYTHONPATH', '')
@@ -95,10 +94,15 @@ def _run(tmp_path, model_dir, *, use_fsdp, strategy, port):
     env['SHARDING_STRATEGY'] = strategy
     env.setdefault('FLASHINFER_DISABLE_VERSION_CHECK', '1')
     proc = subprocess.run(
-        [sys.executable, '-m', 'torch.distributed.run', '--nproc_per_node=2',
-         f'--master_port={port}', str(script)],
-        env=env, cwd=root, capture_output=True, text=True, timeout=900)
+        [sys.executable, '-m', 'torch.distributed.run', '--nproc_per_node=2', f'--master_port={port}',
+         str(script)],
+        env=env,
+        cwd=root,
+        capture_output=True,
+        text=True,
+        timeout=900)
     import json
+
     # torchrun multiplexes ranks' stdout and probe prints can interleave mid-line; raw_decode the
     # JSON after each FSDP_PROBE marker, independent of line boundaries.
     decoder = json.JSONDecoder()
@@ -130,8 +134,7 @@ def test_ddp_replicates_plain_tensors(tmp_path, tiny_model_dir):
 
 def test_fsdp_with_param_sharding_really_shards(tmp_path, tiny_model_dir):
     """The hole this feature exists to close: the flag must change what each rank OWNS."""
-    reports = _run(tmp_path, tiny_model_dir, use_fsdp=True,
-                   strategy='optim_grads_params', port=29692)
+    reports = _run(tmp_path, tiny_model_dir, use_fsdp=True, strategy='optim_grads_params', port=29692)
     for rep in reports:
         assert 'FullyShardedDataParallel' in rep['wrapper'], \
             f"use_megatron_fsdp=True produced {rep['wrapper']}: the flag was ignored"

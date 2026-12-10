@@ -5,72 +5,25 @@ matched so a rewrite cannot lose the guidance.
 from __future__ import annotations
 
 import copy
-
+import os
 import pytest
+import tempfile
 
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    RewardConfig,
-    RLConfig,
-    RolloutConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
-from swift.dev.config.validate import (
-    _check_async_mode,
-    _check_auxiliary_adapters,
-    _check_checkpoint_runtime,
-    _check_channel_companions,
-    _check_chord,
-    _check_deepspeed_autotp,
-    _check_distillation,
-    _check_dpo_loss,
-    _check_dynamic_sampling,
-    _check_eval_generation,
-    _check_eval_iters,
-    _check_galore,
-    _check_grpo_cached_dataset,
-    _check_grpo_controls,
-    _check_grpo_truncation_strategy,
-    _check_group_by_length,
-    _check_lazy_tokenize,
-    _check_logging,
-    _check_megatron_attn_backend,
-    _check_megatron_fsdp,
-    _check_megatron_recompute,
-    _check_muon,
-    _check_param_groups,
-    _check_pipeline_decoder_layers,
-    _check_preference_reference,
-    _check_prm,
-    _check_quantization,
-    _check_reference_sync,
-    _check_remote_rl,
-    _check_rl_advanced,
-    _check_rl_padding_free,
-    _check_rl_padding_side,
-    _check_rl_param_dtype,
-    _check_rl_ref_model,
-    _check_router_replay,
-    _check_sampling_replay,
-    _check_save_total_limit,
-    _check_selective_recompute,
-    _check_sequence_parallel_tp,
-    _check_streaming_publication,
-    _check_tp_comm_overlap,
-    _check_unsloth_strategy,
-    _check_unsloth_eval,
-    _sync_only_feature,
-    _streams_under_none,
-    validate_infer_config,
-    validate_multi_turn_config,
-    validate_rollout_config,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                              RewardConfig, RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
+
+from swift.dev.config.validate import (  # isort: skip
+    _changed_fields, _check_async_mode, _check_auxiliary_adapters, _check_backend_specific, _check_channel_companions,
+    _check_checkpoint_runtime, _check_chord, _check_deepspeed_autotp, _check_distillation, _check_dpo_loss,
+    _check_dynamic_sampling, _check_eval_generation, _check_eval_iters, _check_galore, _check_group_by_length,
+    _check_grpo_cached_dataset, _check_grpo_controls, _check_grpo_truncation_strategy, _check_lazy_tokenize,
+    _check_logging, _check_megatron_attn_backend, _check_megatron_fsdp, _check_megatron_recompute, _check_muon,
+    _check_param_groups, _check_pipeline_decoder_layers, _check_preference_reference, _check_prm, _check_quantization,
+    _check_reference_sync, _check_remote_rl, _check_rl_advanced, _check_rl_padding_free, _check_rl_padding_side,
+    _check_rl_param_dtype, _check_rl_ref_model, _check_router_replay, _check_sampling_replay, _check_save_total_limit,
+    _check_selective_recompute, _check_sequence_parallel_tp, _check_streaming_publication, _check_tp_comm_overlap,
+    _check_unsloth_eval, _check_unsloth_strategy, _streams_under_none, _sync_only_feature, validate_convert_config,
+    validate_infer_config, validate_multi_turn_config, validate_rollout_config)
 
 
 def _explicit(config, *names):
@@ -96,8 +49,7 @@ def test_rlhf_advanced_grpo_only_gates():
         _check_rl_advanced(TrainConfig(), RLConfig(rl_type='dpo', sync_ref_model=True))
     # a GRPO run with none of the knobs passes the gate (the later reward-channel guard needs a
     # channel; the deeper checks run on their own below)
-    _check_rl_advanced(TrainConfig(), RLConfig(rl_type='grpo', num_generations=4),
-                         RewardConfig(orm=['accuracy']))
+    _check_rl_advanced(TrainConfig(), RLConfig(rl_type='grpo', num_generations=4), RewardConfig(orm=['accuracy']))
 
 
 def test_dpo_loss_validation():
@@ -131,18 +83,20 @@ def test_kto_reference_free_refused():
     _check_preference_reference(RLConfig(rl_type='dpo', reference_free=True))
 
 
-@pytest.mark.parametrize('kwargs, message', [
-    (dict(rl_type='dpo', log_completions=True), 'GRPO-only'),
-    (dict(rl_type='dpo', num_iterations=2), 'GRPO-only'),
-    (dict(rl_type='dpo', loss_type=['fipo']), 'GRPO-only'),  # a GRPO variant on a non-GRPO run
-    (dict(rl_type='grpo', num_generations=1), 'num_generations >= 2'),
-    (dict(rl_type='grpo', num_iterations=0), 'must be > 0'),
-    (dict(rl_type='grpo', top_entropy_quantile=1.5), r'\(0, 1\]'),
-    (dict(rl_type='grpo', loss_type=['bogus']), 'Unsupported GRPO loss_type'),
-    (dict(rl_type='grpo', loss_type=['grpo', 'dapo']), 'exactly one loss_type'),
-    (dict(rl_type='grpo', loss_type=['dro'], dro_beta=0.0), 'dro_beta > 0'),
-    (dict(rl_type='grpo', loss_type=['clip_cov'], clip_cov_lb=1.0, clip_cov_ub=0.5), 'clip_cov_lb < clip_cov_ub'),
-])
+@pytest.mark.parametrize(
+    'kwargs, message',
+    [
+        (dict(rl_type='dpo', log_completions=True), 'GRPO-only'),
+        (dict(rl_type='dpo', num_iterations=2), 'GRPO-only'),
+        (dict(rl_type='dpo', loss_type=['fipo']), 'GRPO-only'),  # a GRPO variant on a non-GRPO run
+        (dict(rl_type='grpo', num_generations=1), 'num_generations >= 2'),
+        (dict(rl_type='grpo', num_iterations=0), 'must be > 0'),
+        (dict(rl_type='grpo', top_entropy_quantile=1.5), r'\(0, 1\]'),
+        (dict(rl_type='grpo', loss_type=['bogus']), 'Unsupported GRPO loss_type'),
+        (dict(rl_type='grpo', loss_type=['grpo', 'dapo']), 'exactly one loss_type'),
+        (dict(rl_type='grpo', loss_type=['dro'], dro_beta=0.0), 'dro_beta > 0'),
+        (dict(rl_type='grpo', loss_type=['clip_cov'], clip_cov_lb=1.0, clip_cov_ub=0.5), 'clip_cov_lb < clip_cov_ub'),
+    ])
 def test_grpo_controls_matrix(kwargs, message):
     """The GRPO control/loss-type/knobs matrix -- GRPO-only knobs on other runs, the
     group-relative baseline bound, positive-control bounds, and the per-variant knob pairs."""
@@ -154,12 +108,12 @@ def test_grpo_controls_matrix(kwargs, message):
 def test_grpo_loss_type_gspo_is_sequence_level():
     """gspo IS sequence-level IS; an explicit token-level request is refused while
     the promoted default passes."""
-    cfg = _explicit(RLConfig(rl_type='grpo', num_generations=4, loss_type=['gspo'],
-                             importance_sampling_level='token'), 'importance_sampling_level')
+    cfg = _explicit(
+        RLConfig(rl_type='grpo', num_generations=4, loss_type=['gspo'], importance_sampling_level='token'),
+        'importance_sampling_level')
     with pytest.raises(ValueError, match='contradicts'):
         _check_grpo_controls(cfg)
-    cfg = RLConfig(rl_type='grpo', num_generations=4, loss_type=['gspo'],
-                   importance_sampling_level='sequence')
+    cfg = RLConfig(rl_type='grpo', num_generations=4, loss_type=['gspo'], importance_sampling_level='sequence')
     _check_grpo_controls(cfg)
 
 
@@ -189,13 +143,14 @@ def test_dynamic_sampling_requires_orm_and_variance():
     with pytest.raises(ValueError, match='orm channel'):
         _check_dynamic_sampling(RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4), RewardConfig())
     with pytest.raises(ValueError, match='num_generations >= 2'):
-        _check_dynamic_sampling(RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=1),
-                                RewardConfig(orm=['accuracy']))
+        _check_dynamic_sampling(
+            RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=1), RewardConfig(orm=['accuracy']))
     with pytest.raises(ValueError, match='max_resample_times'):
-        _check_dynamic_sampling(RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4,
-                                         max_resample_times=0), RewardConfig(orm=['accuracy']))
-    _check_dynamic_sampling(RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4),
-                            RewardConfig(orm=['accuracy']))
+        _check_dynamic_sampling(
+            RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4, max_resample_times=0),
+            RewardConfig(orm=['accuracy']))
+    _check_dynamic_sampling(
+        RLConfig(rl_type='grpo', dynamic_sample=True, num_generations=4), RewardConfig(orm=['accuracy']))
 
 
 def test_reference_sync_bounds_and_parallel_spec():
@@ -204,17 +159,15 @@ def test_reference_sync_bounds_and_parallel_spec():
     with pytest.raises(ValueError, match='beta > 0'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.0))
     with pytest.raises(ValueError, match='ref_model_sync_steps'):
-        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                        ref_model_sync_steps=0))
+        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_sync_steps=0))
     with pytest.raises(ValueError, match='ref_model_mixup_alpha'):
-        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                        ref_model_mixup_alpha=0.0))
+        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_mixup_alpha=0.0))
     distributed = DistributedConfig(backend='megatron', parallel_spec={'tp': 2})
     with pytest.raises(ValueError, match='parallel_spec'):
-        _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                       reference_parallel_spec={'tp': 4}), distributed)
-    _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04,
-                                   reference_parallel_spec={'tp': 2}), distributed)
+        _check_reference_sync(
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 4}), distributed)
+    _check_reference_sync(
+        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, reference_parallel_spec={'tp': 2}), distributed)
 
 
 def test_chord_router_replay_and_sampling_replay():
@@ -224,12 +177,24 @@ def test_chord_router_replay_and_sampling_replay():
     with pytest.raises(ValueError, match='explicit CHORD schedule fields'):
         _check_chord(RLConfig(rl_type='grpo', chord_sft_dataset='d'))
     with pytest.raises(ValueError, match='chord_mu_valley'):
-        _check_chord(RLConfig(rl_type='grpo', chord_sft_dataset='d', chord_sft_per_device_train_batch_size=2,
-                              chord_mu_warmup_steps=1, chord_mu_decay_steps=1, chord_mu_peak=0.5,
-                              chord_mu_valley=0.9))
-    _check_chord(RLConfig(rl_type='grpo', chord_sft_dataset='d', chord_sft_per_device_train_batch_size=2,
-                          chord_mu_warmup_steps=1, chord_mu_decay_steps=1, chord_mu_peak=0.8,
-                          chord_mu_valley=0.2))
+        _check_chord(
+            RLConfig(
+                rl_type='grpo',
+                chord_sft_dataset='d',
+                chord_sft_per_device_train_batch_size=2,
+                chord_mu_warmup_steps=1,
+                chord_mu_decay_steps=1,
+                chord_mu_peak=0.5,
+                chord_mu_valley=0.9))
+    _check_chord(
+        RLConfig(
+            rl_type='grpo',
+            chord_sft_dataset='d',
+            chord_sft_per_device_train_batch_size=2,
+            chord_mu_warmup_steps=1,
+            chord_mu_decay_steps=1,
+            chord_mu_peak=0.8,
+            chord_mu_valley=0.2))
 
     with pytest.raises(ValueError, match='router_replay_mode'):
         _check_router_replay(RLConfig(rl_type='dpo', router_replay_mode='record'))
@@ -240,11 +205,11 @@ def test_chord_router_replay_and_sampling_replay():
     with pytest.raises(ValueError, match='enable_sampling_replay requires the shared policy forward path'):
         _check_sampling_replay(RLConfig(rl_type='dpo', enable_sampling_replay=True))
     with pytest.raises(ValueError, match='beta must be 0'):
-        _check_sampling_replay(RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.04,
-                                        kl_in_reward=False, calculate_KL=True))
+        _check_sampling_replay(
+            RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.04, kl_in_reward=False, calculate_KL=True))
     with pytest.raises(ValueError, match='multi-turn'):
-        _check_sampling_replay(RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.0),
-                               RolloutConfig(max_turns=4))
+        _check_sampling_replay(
+            RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.0), RolloutConfig(max_turns=4))
     _check_sampling_replay(RLConfig(rl_type='grpo', enable_sampling_replay=True, beta=0.0))
 
 
@@ -322,30 +287,12 @@ def test_teacher_fsdp_accepts_separate_distillation_teachers(rl_type):
 
 
 def test_distillation_family_and_self_distill():
-    """lmbda in [0,1]; offload/deepspeed need a distinct teacher; opsd/mopd refuse a beta
-    (no KL term); GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD
-    needs the orm channel."""
+    """GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD needs ORM."""
     with pytest.raises(ValueError, match='lmbda'):
         _check_distillation(RLConfig(rl_type='gkd', lmbda=1.5))
-    with pytest.raises(ValueError, match='distinct local teacher_model'):
-        _check_distillation(RLConfig(rl_type='gkd', offload_teacher_model=True))
-    with pytest.raises(ValueError, match='beta'):
-        _check_distillation(RLConfig(rl_type='opsd', beta=0.1))
     with pytest.raises(ValueError, match='sft_alpha'):
         _check_distillation(RLConfig(rl_type='gkd', sft_alpha=-1))
-    _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1, distill_temperature=1.0))
-
-    # MOPD's teacher contradictions fire at validate time: a teacher equal to the policy is the
-    # self-distillation MOPD rejects, and a different teacher family is unsupported heterogeneity.
-    policy = ModelConfig(model='student', model_type='qwen2_5_vl')
-    with pytest.raises(ValueError, match='does not apply here'):
-        _check_distillation(RLConfig(rl_type='mopd', teacher_model=['student']), policy)
-    with pytest.raises(ValueError, match='does not apply here'):
-        _check_distillation(RLConfig(rl_type='mopd', _teacher_use_disable_adapter=True), policy)
-    with pytest.raises(ValueError, match='heterogeneous teachers'):
-        _check_distillation(RLConfig(rl_type='mopd', teacher_model=['t'], teacher_model_type='qwen3'), policy)
-    # K distinct teacher checkpoints can defer model-type detection until loading.
-    _check_distillation(RLConfig(rl_type='mopd', teacher_model=['a', 'b'], lmbda=1.0), policy)
+    _check_distillation(RLConfig(rl_type='gkd', lmbda=1.0, sft_alpha=0.1))
 
     from swift.dev.config.validate import _check_rlsd, _check_sdar, _check_self_distillation
     with pytest.raises(ValueError, match='orm channel'):
@@ -353,8 +300,9 @@ def test_distillation_family_and_self_distill():
     with pytest.raises(ValueError, match='cannot be enabled together'):
         _check_sdar(RLConfig(rl_type='grpo', sdar_loss_coef=0.1, advantage_reweight='rlsd'))
     with pytest.raises(ValueError, match='liger'):
-        _check_self_distillation(RLConfig(rl_type='grpo', advantage_reweight='rlsd'),
-                                 TrainConfig(use_liger_kernel=True), RewardConfig(orm=['accuracy']))
+        _check_self_distillation(
+            RLConfig(rl_type='grpo', advantage_reweight='rlsd'), TrainConfig(use_liger_kernel=True),
+            RewardConfig(orm=['accuracy']))
 
 
 def test_fsdp_dead_combinations_are_refused():
@@ -435,21 +383,22 @@ def test_resource_mode_and_async_gates(monkeypatch):
     with pytest.raises(ValueError, match='disaggregated'):
         _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='colocate'), grpo)
     with pytest.raises(ValueError, match='dynamic_sample'):
-        _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
-                          RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate',
-                                   dynamic_sample=True))
+        _check_async_mode(
+            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
+            RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate', dynamic_sample=True))
     with pytest.raises(ValueError, match='remax'):
-        _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
-                          RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate',
-                                   advantage_estimator='remax'))
+        _check_async_mode(
+            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
+            RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate', advantage_estimator='remax'))
     # grpo async without an IS correction
     with pytest.raises(ValueError, match='off-policy'):
-        _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'),
-                          RLConfig(rl_type='grpo'))
+        _check_async_mode(
+            RolloutConfig(async_mode='one_step_off', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
     # fully_async for distillation: single-step only
     with pytest.raises(ValueError, match='GRPO and PPO'):
-        _check_async_mode(RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated'),
-                          RLConfig(rl_type='gkd', lmbda=1.0, rollout_importance_sampling_mode='token_truncate'))
+        _check_async_mode(
+            RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated'),
+            RLConfig(rl_type='gkd', lmbda=1.0, rollout_importance_sampling_mode='token_truncate'))
 
     # the streaming-driver helpers the gates lean on
     assert _streams_under_none(RLConfig(rl_type='grpo')) is True
@@ -479,17 +428,16 @@ _STREAMING_VIOLATIONS = [
     ('sync_step_zero', _disaggregated(parameter_sync_step=0), _OFF_POLICY_GRPO, 'must be >= 1'),
     ('one_step_off_staleness', _pinned_staleness_violation(), _OFF_POLICY_GRPO,
      'cannot be set under --async_mode one_step_off'),
-    ('fully_async_staleness',
-     RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=0),
+    ('fully_async_staleness', RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=0),
      _OFF_POLICY_GRPO, 'must be >= 1 under --async_mode fully_async'),
-    ('colocate_sync_step',
-     RolloutConfig(async_mode='none', sampler_mode='colocate', parameter_sync_step=2),
+    ('colocate_sync_step', RolloutConfig(async_mode='none', sampler_mode='colocate', parameter_sync_step=2),
      _ON_POLICY_GRPO, 'colocate needs --parameter_sync_step 1'),
 ]
 
 
-@pytest.mark.parametrize('rollout,rl_config,match', [case[1:] for case in _STREAMING_VIOLATIONS],
-                         ids=[case[0] for case in _STREAMING_VIOLATIONS])
+@pytest.mark.parametrize(
+    'rollout,rl_config,match', [case[1:] for case in _STREAMING_VIOLATIONS],
+    ids=[case[0] for case in _STREAMING_VIOLATIONS])
 def test_streaming_publication_guard(rollout, rl_config, match):
     """The publication guards, reached through the public entry: validate_rollout_config ->
     _check_async_mode -> _check_streaming_publication(rollout_config, mode)."""
@@ -501,10 +449,9 @@ def test_streaming_publication_valid_corners():
     """The valid corners: pinned staleness, a deeper fully_async buffer, colocate syncing every step."""
     validate_rollout_config(_disaggregated(), _OFF_POLICY_GRPO)
     validate_rollout_config(
-        RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=4),
-        _OFF_POLICY_GRPO)
-    validate_rollout_config(RolloutConfig(async_mode='none', sampler_mode='colocate'),
-                            _ON_POLICY_GRPO)
+        RolloutConfig(async_mode='fully_async', sampler_mode='disaggregated', max_staleness=4), _OFF_POLICY_GRPO)
+    validate_rollout_config(RolloutConfig(async_mode='none', sampler_mode='colocate'), _ON_POLICY_GRPO)
+
 
 def test_offload_knobs_and_rollout_sampler(caplog):
     """colocate honours offload_model on its own; disaggregated sleep_level warns as inert;
@@ -523,8 +470,7 @@ def test_offload_knobs_and_rollout_sampler(caplog):
 
     with pytest.raises(ValueError, match='offload_model'):
         validate_rollout_config(
-            RolloutConfig(resource_mode='adaptive', sampler_mode='disaggregated'),
-            RLConfig(rl_type='grpo'))
+            RolloutConfig(resource_mode='adaptive', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
 
     with pytest.raises(ValueError, match='cannot back an online-RL rollout'):
         validate_rollout_config(RolloutConfig(rollout_sampler='transformers'))
@@ -537,13 +483,12 @@ def test_unsloth_strategy_refusals():
     """unsloth rebuilds the graph for whole unsharded weights: deepspeed, fsdp, and
     Ulysses SP are all refused with the plain-backend alternative."""
     with pytest.raises(NotImplementedError, match='DeepSpeed'):
-        _check_unsloth_strategy(DistributedConfig(backend='unsloth', deepspeed={'zero_optimization': {}}),
-                                TemplateConfig())
+        _check_unsloth_strategy(
+            DistributedConfig(backend='unsloth', deepspeed={'zero_optimization': {}}), TemplateConfig())
     with pytest.raises(NotImplementedError, match='FSDP'):
         _check_unsloth_strategy(DistributedConfig(backend='unsloth', fsdp='full_shard'), TemplateConfig())
     with pytest.raises(NotImplementedError, match='sequence_parallel_size'):
-        _check_unsloth_strategy(DistributedConfig(backend='unsloth'),
-                                TemplateConfig(sequence_parallel_size=2))
+        _check_unsloth_strategy(DistributedConfig(backend='unsloth'), TemplateConfig(sequence_parallel_size=2))
     _check_unsloth_strategy(DistributedConfig(backend='unsloth'), TemplateConfig())
 
 
@@ -584,11 +529,10 @@ def test_megatron_fsdp_config_gates():
     with pytest.raises(ValueError, match='only applies to the megatron backend'):
         _check_megatron_fsdp(DistributedConfig(backend='hf', use_megatron_fsdp=True), False)
     with pytest.raises(ValueError, match='use_distributed_optimizer'):
-        _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
-                                               use_distributed_optimizer=False), True)
+        _check_megatron_fsdp(
+            DistributedConfig(backend='megatron', use_megatron_fsdp=True, use_distributed_optimizer=False), True)
     # CP is no longer a config-time refusal: an ordinary CP run stays legal (see docstring).
-    _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True,
-                                           context_parallel_size=2), True)
+    _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True, context_parallel_size=2), True)
     _check_megatron_fsdp(DistributedConfig(backend='megatron', use_megatron_fsdp=True), True)
 
 
@@ -610,10 +554,11 @@ def test_megatron_recompute_and_attn_backend():
     """on megatron recompute is driven by recompute_granularity alone -- flag-off with a
     granularity set is a contradiction; padding_free refuses the unfused kernel."""
     with pytest.raises(ValueError, match='contradicts'):
-        _check_megatron_recompute(TrainConfig(gradient_checkpointing=False),
-                                  DistributedConfig(backend='megatron', recompute_granularity='full'), True)
-    _check_megatron_recompute(TrainConfig(gradient_checkpointing=True),
-                              DistributedConfig(backend='megatron'), True)  # warn-only path
+        _check_megatron_recompute(
+            TrainConfig(gradient_checkpointing=False),
+            DistributedConfig(backend='megatron', recompute_granularity='full'), True)
+    _check_megatron_recompute(TrainConfig(gradient_checkpointing=True), DistributedConfig(backend='megatron'),
+                              True)  # warn-only path
 
     pytest.importorskip('megatron.core')
     with pytest.raises(ValueError, match='unfused'):
@@ -628,22 +573,22 @@ def test_pipeline_layout_and_tp_overlap_gates():
     distributed = DistributedConfig(backend='megatron', decoder_first_pipeline_num_layers=2)
     with pytest.raises(ValueError, match='pipeline_model_parallel_size > 1'):
         _check_pipeline_decoder_layers(distributed, True)
-    distributed = DistributedConfig(backend='megatron', pipeline_model_parallel_size=2,
-                                    decoder_first_pipeline_num_layers=2)
+    distributed = DistributedConfig(
+        backend='megatron', pipeline_model_parallel_size=2, decoder_first_pipeline_num_layers=2)
     _check_pipeline_decoder_layers(distributed, True)
 
     from swift.dev.config.validate import _check_freeze_ratio_pp
     with pytest.raises(ValueError, match='freeze_parameters_ratio'):
-        _check_freeze_ratio_pp(TrainConfig(freeze_parameters_ratio=0.1),
-                               DistributedConfig(backend='megatron', pipeline_model_parallel_size=2), True, None)
+        _check_freeze_ratio_pp(
+            TrainConfig(freeze_parameters_ratio=0.1),
+            DistributedConfig(backend='megatron', pipeline_model_parallel_size=2), True, None)
 
     with pytest.raises(ValueError, match='sequence_parallel'):
         _check_tp_comm_overlap(DistributedConfig(backend='megatron', tp_comm_overlap=True), True)
 
     with pytest.raises(ValueError, match='selective'):
         _check_selective_recompute(
-            DistributedConfig(backend='megatron', recompute_granularity='selective', recompute_method='uniform'),
-            True)
+            DistributedConfig(backend='megatron', recompute_granularity='selective', recompute_method='uniform'), True)
 
 
 def test_fp4_fp8_quantization_matrix():
@@ -681,12 +626,12 @@ def test_padding_free_needs_flash_attn():
     from swift.dev.config.validate import _check_padding_free_attn
     for attn in (None, 'sdpa', 'eager'):
         with pytest.raises(ValueError, match='flash attention'):
-            _check_padding_free_attn(ModelConfig(attn_impl=attn), TemplateConfig(padding_free=True),
-                                     DatasetConfig(), False)
-    _check_padding_free_attn(ModelConfig(attn_impl='flash_attn'), TemplateConfig(padding_free=True),
-                             DatasetConfig(), False)
-    _check_padding_free_attn(ModelConfig(attn_impl=None), TemplateConfig(padding_free=True),
-                             DatasetConfig(), True)  # the megatron path has its own check
+            _check_padding_free_attn(
+                ModelConfig(attn_impl=attn), TemplateConfig(padding_free=True), DatasetConfig(), False)
+    _check_padding_free_attn(
+        ModelConfig(attn_impl='flash_attn'), TemplateConfig(padding_free=True), DatasetConfig(), False)
+    _check_padding_free_attn(ModelConfig(attn_impl=None), TemplateConfig(padding_free=True), DatasetConfig(),
+                             True)  # the megatron path has its own check
 
 
 def test_data_knob_conflicts():
@@ -748,28 +693,30 @@ def test_checkpoint_runtime_gates():
     training = {'training': True}
 
     with pytest.raises(NotImplementedError, match='save_strategy'):
-        _check_checkpoint_runtime(CheckpointConfig(save_strategy='epoch'), DistributedConfig(), None, None,
-                                  False, **training)
+        _check_checkpoint_runtime(
+            CheckpointConfig(save_strategy='epoch'), DistributedConfig(), None, None, False, **training)
 
     checkpoint = _explicit(CheckpointConfig(resume_only_model=False), 'resume_only_model')
     with pytest.raises(ValueError, match='silently start from scratch'):
         _check_checkpoint_runtime(checkpoint, DistributedConfig(), None, None, False, **training)
 
     with pytest.raises(ValueError, match='push_to_hub'):
-        _check_checkpoint_runtime(CheckpointConfig(async_save=True, push_to_hub=True), DistributedConfig(),
-                                  None, None, False, **training)
+        _check_checkpoint_runtime(
+            CheckpointConfig(async_save=True, push_to_hub=True), DistributedConfig(), None, None, False, **training)
 
     checkpoint = _explicit(CheckpointConfig(no_save_rng=True), 'no_save_rng')
     with pytest.raises(NotImplementedError, match='selectively omit'):
         _check_checkpoint_runtime(checkpoint, DistributedConfig(backend='hf'), None, None, False, **training)
 
     with pytest.raises(NotImplementedError, match='safetensors'):
-        _check_checkpoint_runtime(CheckpointConfig(save_safetensors=False),
-                                  DistributedConfig(backend='megatron'), None, None, True, **training)
+        _check_checkpoint_runtime(
+            CheckpointConfig(save_safetensors=False), DistributedConfig(backend='megatron'), None, None, True,
+            **training)
 
     with pytest.raises(ValueError, match='save_total_limit >= 2'):
-        _check_checkpoint_runtime(CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'), None,
-                                  RLConfig(rl_type='ppo'), False, **training)
+        _check_checkpoint_runtime(
+            CheckpointConfig(save_total_limit=1), DistributedConfig(backend='hf'), None, RLConfig(rl_type='ppo'), False,
+            **training)
     _check_checkpoint_runtime(CheckpointConfig(), DistributedConfig(backend='hf'), None, None, False, **training)
 
 
@@ -789,46 +736,38 @@ def test_save_total_limit_bounds():
 def test_rlhf_reference_and_layout_gates():
     """a ref model passed to an algorithm that never loads one is refused; ref_adapters
     without a ref model is refused; padding_free/packing is wired for every RLHF type including
-    ppo/opsd/mopd; an unwired algorithm is still refused; RL requires right padding."""
+    ppo/gkd; an unwired algorithm is still refused; RL requires right padding."""
     with pytest.raises(ValueError, match='ref_adapters requires'):
         _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_adapters=['a']))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(TunerConfig(tuner='lora'),
-                              RLConfig(rl_type='cpo', ref_model='m'))
+        _check_rl_ref_model(TunerConfig(tuner='lora'), RLConfig(rl_type='cpo', ref_model='m'))
     _check_rl_ref_model(None, RLConfig(rl_type='dpo', ref_model='m'))
 
     # LoRA + sync_ref_model + explicit ref_model is the legal separate-frozen-reference lane;
     # a stray ref without sync is refused, and beta=0 drops uses_ref even under sync.
     lora = TunerConfig(tuner='lora')
-    _check_rl_ref_model(lora,
-                        RLConfig(rl_type='grpo', beta=0.04, sync_ref_model=True, ref_model='m'))
+    _check_rl_ref_model(lora, RLConfig(rl_type='grpo', beta=0.04, sync_ref_model=True, ref_model='m'))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(lora,
-                            RLConfig(rl_type='grpo', beta=0.04, ref_model='m'))
+        _check_rl_ref_model(lora, RLConfig(rl_type='grpo', beta=0.04, ref_model='m'))
     with pytest.raises(ValueError, match='not used by rl_type'):
-        _check_rl_ref_model(lora,
-                            RLConfig(rl_type='grpo', beta=0.0, sync_ref_model=True, ref_model='m'))
-    _check_rl_ref_model(lora,
-                        RLConfig(rl_type='grpo', beta=0.04, ref_adapters=['a'], ref_model='m'))
+        _check_rl_ref_model(lora, RLConfig(rl_type='grpo', beta=0.0, sync_ref_model=True, ref_model='m'))
+    _check_rl_ref_model(lora, RLConfig(rl_type='grpo', beta=0.04, ref_adapters=['a'], ref_model='m'))
 
-    # ppo/opsd/mopd implement the variable-length training path, so padding_free AND packing
+    # ppo/gkd implement the variable-length training path, so padding_free AND packing
     # are legal for them.
-    for rl_type in ('ppo', 'opsd', 'mopd', 'grpo'):
+    for rl_type in ('ppo', 'gkd', 'grpo'):
         _check_rl_padding_free(TemplateConfig(padding_free=True), DatasetConfig(), RLConfig(rl_type=rl_type))
         _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True), RLConfig(rl_type=rl_type))
     # an algorithm outside the wired set is still refused fail-closed, naming the feature.
     with pytest.raises(ValueError, match='does not support padding_free'):
-        _check_rl_padding_free(TemplateConfig(padding_free=True), DatasetConfig(),
-                               RLConfig(rl_type='not_a_real_algo'))
+        _check_rl_padding_free(TemplateConfig(padding_free=True), DatasetConfig(), RLConfig(rl_type='not_a_real_algo'))
     with pytest.raises(ValueError, match='does not support packing'):
-        _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True),
-                               RLConfig(rl_type='not_a_real_algo'))
+        _check_rl_padding_free(TemplateConfig(), DatasetConfig(packing=True), RLConfig(rl_type='not_a_real_algo'))
     # An SP policy with a value-head critic is accepted: the critic shards the same whole batch on
     # its own mesh and the collected values align by sample order.
     from swift.dev.config.validate import _check_rl_sequence_parallel
-    _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2),
-                                DatasetConfig(), DistributedConfig(nproc_per_node=2),
-                                RLConfig(rl_type='ppo'), False)
+    _check_rl_sequence_parallel(ModelConfig(), TemplateConfig(sequence_parallel_size=2), DatasetConfig(),
+                                DistributedConfig(nproc_per_node=2), RLConfig(rl_type='ppo'), False)
 
     with pytest.raises(ValueError, match='padding_side="right"'):
         _check_rl_padding_side(TemplateConfig(padding_side='left'), RLConfig(rl_type='dpo'))
@@ -837,18 +776,21 @@ def test_rlhf_reference_and_layout_gates():
     # actor_param_dtype reaches one place (the online recipes' build_model call); every run that would
     # not read it refuses instead of training on as if the knob had landed.
     with pytest.raises(ValueError, match='main_params_dtype'):
-        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
-                              DistributedConfig(backend='megatron'), True)
+        _check_rl_param_dtype(
+            RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+            DistributedConfig(backend='megatron'), True)
     with pytest.raises(ValueError, match='server owns'):
-        _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
-                              DistributedConfig(mode='remote'), False)
+        _check_rl_param_dtype(
+            RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
+            DistributedConfig(mode='remote'), False)
     with pytest.raises(ValueError, match='pins no parameter dtype'):
-        _check_rl_param_dtype(RLConfig(rl_type='dpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
-                              DistributedConfig(), False)
+        _check_rl_param_dtype(
+            RLConfig(rl_type='dpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'), DistributedConfig(),
+            False)
     with pytest.raises(ValueError, match='full-parameter policy'):
         _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), None, DistributedConfig(), False)
-    _check_rl_param_dtype(RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'),
-                          DistributedConfig(), False)
+    _check_rl_param_dtype(
+        RLConfig(rl_type='grpo', actor_param_dtype='bfloat16'), TunerConfig(tuner='lora'), DistributedConfig(), False)
     _check_rl_param_dtype(RLConfig(rl_type='dpo'), None, DistributedConfig(backend='megatron'), True)
 
 
@@ -862,12 +804,13 @@ def test_eval_and_logging_gates(monkeypatch):
         _check_eval_generation(TrainConfig(predict_with_generate=True), TemplateConfig(), DistributedConfig())
 
     with pytest.raises(ValueError, match='sequence_parallel'):
-        _check_eval_generation(TrainConfig(predict_with_generate=True, eval_dataset=['arc']),
-                               TemplateConfig(sequence_parallel_size=2), DistributedConfig())
+        _check_eval_generation(
+            TrainConfig(predict_with_generate=True, eval_dataset=['arc']), TemplateConfig(sequence_parallel_size=2),
+            DistributedConfig())
     with pytest.raises(NotImplementedError, match='mode'):
-        _check_eval_generation(TrainConfig(predict_with_generate=True, eval_dataset=['arc'],
-                                           eval_sampler_backend='vllm'), TemplateConfig(),
-                               DistributedConfig(mode='local'))
+        _check_eval_generation(
+            TrainConfig(predict_with_generate=True, eval_dataset=['arc'], eval_sampler_backend='vllm'),
+            TemplateConfig(), DistributedConfig(mode='local'))
 
     with pytest.raises(ValueError, match='eval_iters'):
         _check_eval_iters(TrainConfig(eval_iters=0))
@@ -879,8 +822,7 @@ def test_eval_and_logging_gates(monkeypatch):
     with pytest.raises(ValueError, match='cannot combine'):
         _check_logging(LoggingConfig(report_to=['none', 'tensorboard']))
     with pytest.raises(ValueError, match='SwanLab email'):
-        _check_logging(LoggingConfig(logging_strategy='steps', logging_steps=5,
-                                     swanlab_notification_method='email'))
+        _check_logging(LoggingConfig(logging_strategy='steps', logging_steps=5, swanlab_notification_method='email'))
     _check_logging(LoggingConfig(report_to=['tensorboard'], logging_steps=5))
 
 
@@ -891,12 +833,9 @@ def test_infer_store_and_multi_turn_surface():
         validate_infer_config(InferConfig(store_format='arrow', resume=True))
     validate_infer_config(InferConfig(store_format='jsonl', resume=True))
     validate_multi_turn_config(RolloutConfig(max_turns=4, max_trajectory_tokens=1024))
+
+
 # --- orchestration / dispatch -------------------------
-
-import os
-import tempfile
-
-from swift.dev.config.validate import _changed_fields, _check_backend_specific, validate_convert_config
 
 
 def test_sft_full_orchestration_smoke(tmp_path):
@@ -909,8 +848,18 @@ def test_sft_full_orchestration_smoke(tmp_path):
     model_dir = tmp_path / 'model'
     model_dir.mkdir()
     configs = parse_sft_configs([
-        '--model', str(model_dir), '--load_args', 'false', '--dataset', 'd',
-        '--output_dir', str(tmp_path / 'out'), '--logging_strategy', 'steps', '--logging_steps', '5',
+        '--model',
+        str(model_dir),
+        '--load_args',
+        'false',
+        '--dataset',
+        'd',
+        '--output_dir',
+        str(tmp_path / 'out'),
+        '--logging_strategy',
+        'steps',
+        '--logging_steps',
+        '5',
     ])
     process_and_validate_configs(configs)
     # the orchestration wrote its versioned output dir -- read it back from disk, not memory
@@ -920,9 +869,20 @@ def test_sft_full_orchestration_smoke(tmp_path):
     # and the orchestration really runs validate_configs: a backend-illegal knob in the same
     # argv shape must be refused HERE, not silently pass into the run
     configs = parse_sft_configs([
-        '--model', str(model_dir), '--load_args', 'false', '--dataset', 'd',
-        '--output_dir', str(tmp_path / 'out2'), '--logging_strategy', 'steps', '--logging_steps', '5',
-        '--tensor_model_parallel_size', '2',
+        '--model',
+        str(model_dir),
+        '--load_args',
+        'false',
+        '--dataset',
+        'd',
+        '--output_dir',
+        str(tmp_path / 'out2'),
+        '--logging_strategy',
+        'steps',
+        '--logging_steps',
+        '5',
+        '--tensor_model_parallel_size',
+        '2',
     ])
     with pytest.raises(ValueError, match='only implemented by the megatron backend'):
         process_and_validate_configs(configs)
@@ -996,11 +956,17 @@ def test_backend_specific_dispatch_refuses_the_wrong_side(backend):
         _check_backend_specific(model_config, dataset_config, train_config, distributed_config, is_megatron)
 
     # all-off defaults pass on both backends; a None tuner_config never trips its tuner-only rows
-    _check_backend_specific(ModelConfig(model='m'), DatasetConfig(dataset=['d']), TrainConfig(),
-                            DistributedConfig(backend=backend), is_megatron, tuner_config=None)
+    _check_backend_specific(
+        ModelConfig(model='m'),
+        DatasetConfig(dataset=['d']),
+        TrainConfig(),
+        DistributedConfig(backend=backend),
+        is_megatron,
+        tuner_config=None)
 
 
 # --- _check_remote_rl (mode='remote' + RL: the client-port guard set) ---------------------
+
 
 def test_remote_rl_refuses_only_the_local_fabric_gaps():
     """mode='remote' + RL refuses exactly the local-fabric gaps with no client port: the
@@ -1024,7 +990,7 @@ def test_remote_rl_allows_every_recipe_algorithm_with_defaults():
     """EVERY rl_type passes with default knobs -- the policy, the critic, the frozen reference /
     teacher / reward models are each a served-model handle. A run WITH a rollout needs an
     adapter (full-parameter is refused by ``_check_remote_mode``), so the default here is lora."""
-    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
         _check_remote_rl(RLConfig(rl_type=rl_type), RolloutConfig())
 
 
@@ -1049,8 +1015,8 @@ def test_remote_rl_refuses_the_interrupted_ppo_resume():
     full-parameter refusal is recipe-wide and lives in ``_check_remote_mode``
     (test_validate_guards)."""
     with pytest.raises(ValueError, match='PPO resume'):
-        _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(),
-                         CheckpointConfig(resume_from_checkpoint='/ckpts/step-10'))
+        _check_remote_rl(
+            RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig(resume_from_checkpoint='/ckpts/step-10'))
     # No resume requested is not a resume.
     _check_remote_rl(RLConfig(rl_type='ppo'), RolloutConfig(), CheckpointConfig())
 
@@ -1067,8 +1033,7 @@ def test_sharding_strategy_without_megatron_fsdp_is_loud(caplog):
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):
-        _check_megatron_fsdp(DistributedConfig(backend='megatron',
-                                               data_parallel_sharding_strategy='no_shard'), True)
+        _check_megatron_fsdp(DistributedConfig(backend='megatron', data_parallel_sharding_strategy='no_shard'), True)
     assert 'has no effect' not in caplog.text
 
     caplog.clear()

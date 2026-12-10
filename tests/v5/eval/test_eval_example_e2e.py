@@ -29,15 +29,24 @@ def test_eval_example_scores_gsm8k_end_to_end(tmp_path):
     out_dir = tmp_path / 'eval_output'
     jsonl = out_dir / 'results.jsonl'
     proc = run_eval_cli([
-        '--model', MODEL,
-        '--infer_backend', 'vllm',
-        '--eval_dataset', 'gsm8k',
-        '--eval_limit', '5',
-        '--eval_num_proc', '8',
-        '--eval_generation_config', '{"max_tokens": 256, "temperature": 0.0}',
-        '--vllm_gpu_memory_utilization', '0.5',
-        '--eval_output_dir', str(out_dir),
-        '--result_jsonl', str(jsonl),
+        '--model',
+        MODEL,
+        '--infer_backend',
+        'vllm',
+        '--eval_dataset',
+        'gsm8k',
+        '--eval_limit',
+        '5',
+        '--eval_num_proc',
+        '8',
+        '--eval_generation_config',
+        '{"max_tokens": 256, "temperature": 0.0}',
+        '--vllm_gpu_memory_utilization',
+        '0.5',
+        '--eval_output_dir',
+        str(out_dir),
+        '--result_jsonl',
+        str(jsonl),
     ])
     assert proc.returncode == 0, f'swift eval failed:\n--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}'
 

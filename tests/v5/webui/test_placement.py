@@ -5,7 +5,6 @@ import pytest
 
 from swift.dev.webui.graph import Graph, GraphValidationError
 from swift.dev.webui.placement import NUMERIC_GROUP, plan_device_groups
-
 from ._fakes import base_declaration, current, node
 
 
@@ -53,9 +52,9 @@ class TestResourcePlanning:
                 entry['params']['gpu_count'] = 1
                 entry['params']['gpu_ids'] = [2]
         plan = plan_of(declaration)
-        assert plan.cards['policy'] == (2,)
+        assert plan.cards['policy'] == (2, )
         group = next(g for g in plan.groups if g.name == 'policy')
-        assert group.ranks == (2,)
+        assert group.ranks == (2, )
 
     def test_two_cards_mean_two_ranks(self):
         declaration = base_declaration()
@@ -77,9 +76,7 @@ class TestResourcePlanning:
 
     def test_cluster_shape_and_numeric_group_constant(self):
         declaration = base_declaration()
-        declaration['resource'] = {'mode': 'cluster',
-                                   'cluster_address': 'ray://127.0.0.1:10001',
-                                   'cluster_gpus': 8}
+        declaration['resource'] = {'mode': 'cluster', 'cluster_address': 'ray://127.0.0.1:10001', 'cluster_gpus': 8}
         plan = plan_of(declaration)
         # nproc_per_node is the GPU placement-group bundle's RESERVED size, not the page's card
         # count (over-reserving blocks a co-located deploy); a GPU-free graph keeps slot_count.

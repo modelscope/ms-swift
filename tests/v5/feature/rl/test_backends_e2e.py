@@ -3,11 +3,10 @@
 identity-adapter ln2 step-1 loss is the backend-independent oracle; megatron runs use batch 2 so
 num_microbatches > 1 (loss-scaling defects are invisible at batch 1). Megatron needs world_size>=2."""
 import math
-
 import pytest
+from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
-from twinkle.data_format import last_assistant_text
 
 _LN2 = math.log(2.0)
 
@@ -87,8 +86,7 @@ def test_reward_model_seq_cls_backend_equivalent(tiny_qwen2_5, rl_data, tmp_path
             train_over=_megatron_train_over() if is_meg else None,
         )
         history = run_rl(configs)
-        assert_rl_trained(
-            history, configs, f'rm[{name}]', max_loss=10.0, expect_task_type='seq_cls')
+        assert_rl_trained(history, configs, f'rm[{name}]', max_loss=10.0, expect_task_type='seq_cls')
 
 
 @pytest.mark.slow
@@ -132,13 +130,20 @@ def test_megatron_grpo_online_rollout_and_weight_sync(tiny_qwen2_5, rl_data, tmp
         max_steps=2,
         model_over={'torch_dtype': 'float32'},
         train_over=_megatron_train_over(),
-        rlhf_over={'num_generations': 2}, reward_over={'orm': [_varied_content_reward]},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={'num_generations': 2},
+        reward_over={'orm': [_varied_content_reward]},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
         # Pin colocate (the sampler time-shares the trainer's 2 GPUs) and generation_batch_size=4: the
         # derived default batches more rows than the 4-prompt dataset yields, training 0 steps.
-        rollout_over={'sampler_mode': 'colocate', 'generation_batch_size': 4},
+        rollout_over={
+            'sampler_mode': 'colocate',
+            'generation_batch_size': 4
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(
-        history, configs, 'grpo[megatron]', max_loss=20.0,
-        require_keys=('train/approx_kl', 'train/clip_ratio'))
+        history, configs, 'grpo[megatron]', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))

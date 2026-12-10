@@ -30,11 +30,10 @@ def mismatched_completions(completions: Sequence[Any]) -> List[Any]:
                 rotated.append(candidate)
                 break
         else:
-            raise ValueError(
-                f'KTO cannot build its mismatched KL batch from {n} row(s): z_KL pairs each prompt '
-                'with a completion from a DIFFERENT row, but this batch has no two distinct completions '
-                'to pair. Batch >= 2 with non-identical completions is intrinsic to the unpaired KTO '
-                'objective -- raise the batch size (or shuffle the data) so the KL batch can be formed.')
+            raise ValueError(f'KTO cannot build its mismatched KL batch from {n} row(s): z_KL pairs each prompt '
+                             'with a completion from a DIFFERENT row, but this batch has no two distinct completions '
+                             'to pair. Batch >= 2 with non-identical completions is intrinsic to the unpaired KTO '
+                             'objective -- raise the batch size (or shuffle the data) so the KL batch can be formed.')
     return rotated
 
 
@@ -57,4 +56,3 @@ def encode_kto_pair(template: Any, encode_pair: Callable[[], dict], encode_own: 
             return encode_pair()
         finally:
             template.truncation_strategy = strategy
-

@@ -1,16 +1,14 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal
-
 import numpy as np
 import torch
+from dataclasses import dataclass, field
+from twinkle.utils import to_device
+from typing import Any, Dict, List, Literal
 
 from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs
 from ..register import register_template
-from twinkle.utils import to_device
-
 from ..runtime import is_deepspeed_zero3_enabled
 from ..utils import Context, Word, findall
 from .utils import ChatmlTemplateMeta
@@ -19,62 +17,61 @@ from .utils import ChatmlTemplateMeta
 @dataclass
 class KeyeTemplateMeta(ChatmlTemplateMeta):
     auto_add_bos: bool = False
-    stop_words: List[Word] = field(default_factory=lambda: ["<|endoftext|>"])
+    stop_words: List[Word] = field(default_factory=lambda: ['<|endoftext|>'])
 
 
 class KeyeVLTemplate(Template):
     image_token_id = 151655
     video_token_id = 151656
-    placeholder_tokens = ["<|image_pad|>", "<|video_pad|>"]
+    placeholder_tokens = ['<|image_pad|>', '<|video_pad|>']
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
         from keye_vl_utils import fetch_image, fetch_video
 
-        assert media_type in {"image", "video"}
-        if media_type == "image":
-            inputs.images[index] = fetch_image({"image": inputs.images[index]})
-            if getattr(self, "mode", None) == "lmdeploy":
-                return ["<|vision_start|>", [-100], "<|vision_end|>"]
+        assert media_type in {'image', 'video'}
+        if media_type == 'image':
+            inputs.images[index] = fetch_image({'image': inputs.images[index]})
+            if getattr(self, 'mode', None) == 'lmdeploy':
+                return ['<|vision_start|>', [-100], '<|vision_end|>']
             else:
-                return ["<|vision_start|><|image_pad|><|vision_end|>"]
+                return ['<|vision_start|><|image_pad|><|vision_end|>']
         else:
             video = inputs.videos[index]
-            video, video_kwargs = fetch_video({"video": video})
+            video, video_kwargs = fetch_video({'video': video})
             if isinstance(video, torch.Tensor):
                 video = video.to(torch.uint8)
             inputs.videos[index] = video
             for k, v in video_kwargs.items():
                 inputs.mm_processor_kwargs.setdefault(k, []).append(v)
-            return ["<|vision_start|><|video_pad|><|vision_end|>"]
+            return ['<|vision_start|><|video_pad|><|vision_end|>']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
         processor = self.processor
-        input_ids = encoded["input_ids"]
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
+        input_ids = encoded['input_ids']
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
         # Bound in the videos branch below; declared up front because ``_get_new_tokens`` binds it as a
         # default argument, which is evaluated on every definition -- including the images-only pass.
         splited_tokens = None
-        for media_type in ["images", "videos"]:
+        for media_type in ['images', 'videos']:
             mm_data = getattr(inputs, media_type)
             if mm_data:
-                if media_type == "images":
+                if media_type == 'images':
                     media_token = self.image_token_id
-                    media_inputs = processor.image_processor(images=mm_data, return_tensors="pt", do_resize=False)
-                    media_grid_thw = media_inputs["image_grid_thw"]
+                    media_inputs = processor.image_processor(images=mm_data, return_tensors='pt', do_resize=False)
+                    media_grid_thw = media_inputs['image_grid_thw']
                 else:
-                    split_token = self._tokenize("\n")[0]
+                    split_token = self._tokenize('\n')[0]
                     media_inputs = processor(
-                        text=["\n".join(["<|video_pad|>"] * len(mm_data))],
+                        text=['\n'.join(['<|video_pad|>'] * len(mm_data))],
                         videos=mm_data,
-                        return_tensors="pt",
+                        return_tensors='pt',
                         **inputs.mm_processor_kwargs,
                     )
-                    splited_tokens = self._split_list(media_inputs["input_ids"][0].tolist(), split_token)
-                    media_grid_thw = media_inputs["video_grid_thw"]
+                    splited_tokens = self._split_list(media_inputs['input_ids'][0].tolist(), split_token)
+                    media_grid_thw = media_inputs['video_grid_thw']
                     media_token = self.video_token_id
                 idx_list = findall(input_ids, media_token)
                 merge_length = processor.image_processor.merge_size**2
@@ -87,39 +84,38 @@ class KeyeVLTemplate(Template):
                     media_token=media_token,
                     splited_tokens=splited_tokens,
                 ):
-                    if media_type == "images":
+                    if media_type == 'images':
                         token_len = media_grid_thw[i].prod() // merge_length
                         return [media_token] * token_len
                     else:
                         return splited_tokens[i]
 
-                input_ids, labels, loss_scale = self._extend_tokens(
-                    input_ids, labels, loss_scale, idx_list, _get_new_tokens
-                )
+                input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
+                                                                    _get_new_tokens)
                 encoded.update(media_inputs)
 
-        encoded["input_ids"] = input_ids
-        encoded["labels"] = labels
-        encoded["loss_scale"] = loss_scale
+        encoded['input_ids'] = input_ids
+        encoded['labels'] = labels
+        encoded['loss_scale'] = loss_scale
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:  # noqa: C901
         if not self.is_training:
             return inputs
-        input_ids = inputs["input_ids"]
-        pixel_values = inputs.get("pixel_values")
-        pixel_values_videos = inputs.get("pixel_values_videos")
-        image_grid_thw = inputs.get("image_grid_thw")
-        video_grid_thw = inputs.get("video_grid_thw")
+        input_ids = inputs['input_ids']
+        pixel_values = inputs.get('pixel_values')
+        pixel_values_videos = inputs.get('pixel_values_videos')
+        image_grid_thw = inputs.get('image_grid_thw')
+        video_grid_thw = inputs.get('video_grid_thw')
 
         base_model = self.get_base_model(model)
-        if hasattr(base_model.model, "embed_tokens"):
+        if hasattr(base_model.model, 'embed_tokens'):
             inputs_embeds = base_model.model.embed_tokens(input_ids)
         else:
             inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
 
         # Get dtype from visual model, adapting for KeyeVL model structure
-        if hasattr(model.visual, "get_dtype"):
+        if hasattr(model.visual, 'get_dtype'):
             dtype = model.visual.get_dtype()
         else:
             dtype = model.visual.dtype
@@ -128,11 +124,11 @@ class KeyeVLTemplate(Template):
             if is_deepspeed_zero3_enabled():
                 from PIL import Image
 
-                images = [Image.new("RGB", (32, 32), (0, 0, 0))]
-                media_inputs = self.processor.image_processor(images=images, return_tensors="pt")
+                images = [Image.new('RGB', (32, 32), (0, 0, 0))]
+                media_inputs = self.processor.image_processor(images=images, return_tensors='pt')
                 device = input_ids.device
                 media_inputs = to_device(media_inputs, device)
-                pixel_values = media_inputs["pixel_values"].type(dtype)
+                pixel_values = media_inputs['pixel_values'].type(dtype)
                 # Convert to 5D format for KeyeVL: [num_patches, 3, 14, 14] -> [1, num_patches, 3, 14, 14]
                 pixel_values = pixel_values.unsqueeze(0)
 
@@ -142,7 +138,7 @@ class KeyeVLTemplate(Template):
 
                 # Create dummy grid that works with mlp_AR
                 # Assuming merge_size is 2, we need h and w divisible by merge_size
-                merge_size = getattr(self.processor.image_processor, "merge_size", 2)
+                merge_size = getattr(self.processor.image_processor, 'merge_size', 2)
                 grid_size = int(np.sqrt(num_patches))
 
                 # Adjust grid_size to be divisible by merge_size
@@ -197,7 +193,7 @@ class KeyeVLTemplate(Template):
                         numel = np.prod(thw_tuple)
                         image_position_ids = torch.arange(numel) % np.prod(thw_tuple[1:])
                         siglip_position_ids.append(image_position_ids)
-                        sample_indices.append(torch.full((numel,), idx, dtype=torch.int64))
+                        sample_indices.append(torch.full((numel, ), idx, dtype=torch.int64))
                         cu_seqlens.append(cu_seqlens[-1] + numel)
 
                     siglip_position_ids = torch.concat(siglip_position_ids, dim=0).to(pixel_values.device)
@@ -228,9 +224,8 @@ class KeyeVLTemplate(Template):
                     num_patches = pixel_values.shape[1]
                     position_ids = torch.arange(num_patches, device=pixel_values.device)
                     vision_outputs = model.visual(pixel_values=pixel_values, position_ids=position_ids)
-                    image_embeds = vision_outputs.last_hidden_state.reshape(
-                        -1, vision_outputs.last_hidden_state.shape[-1]
-                    )
+                    image_embeds = vision_outputs.last_hidden_state.reshape(-1,
+                                                                            vision_outputs.last_hidden_state.shape[-1])
 
                 image_mask = (input_ids == model.config.image_token_id).unsqueeze(-1).expand_as(inputs_embeds)
                 image_embeds = image_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
@@ -240,8 +235,7 @@ class KeyeVLTemplate(Template):
                 pixel_values_videos = pixel_values_videos.type(dtype)
                 # Same processing for videos: convert to 5D format
                 pixel_values_videos = pixel_values_videos.unsqueeze(
-                    0
-                )  # [num_patches, 3, 14, 14] -> [1, num_patches, 3, 14, 14]
+                    0)  # [num_patches, 3, 14, 14] -> [1, num_patches, 3, 14, 14]
 
                 if video_grid_thw is not None:
                     video_grid_hws = []
@@ -260,7 +254,7 @@ class KeyeVLTemplate(Template):
                         numel = np.prod(thw_tuple)
                         video_position_ids = torch.arange(numel) % np.prod(thw_tuple[1:])
                         siglip_position_ids.append(video_position_ids)
-                        sample_indices.append(torch.full((numel,), idx, dtype=torch.int64))
+                        sample_indices.append(torch.full((numel, ), idx, dtype=torch.int64))
                         cu_seqlens.append(cu_seqlens[-1] + numel)
 
                     siglip_position_ids = torch.concat(siglip_position_ids, dim=0).to(pixel_values_videos.device)
@@ -287,21 +281,20 @@ class KeyeVLTemplate(Template):
                     num_patches = pixel_values_videos.shape[1]
                     position_ids = torch.arange(num_patches, device=pixel_values_videos.device)
                     vision_outputs = model.visual(pixel_values=pixel_values_videos, position_ids=position_ids)
-                    video_embeds = vision_outputs.last_hidden_state.reshape(
-                        -1, vision_outputs.last_hidden_state.shape[-1]
-                    )
+                    video_embeds = vision_outputs.last_hidden_state.reshape(-1,
+                                                                            vision_outputs.last_hidden_state.shape[-1])
 
                 video_mask = (input_ids == model.config.video_token_id).unsqueeze(-1).expand_as(inputs_embeds)
                 video_embeds = video_embeds.to(inputs_embeds.device, inputs_embeds.dtype)
                 inputs_embeds = inputs_embeds.masked_scatter(video_mask, video_embeds)
 
-        return {"inputs_embeds": inputs_embeds}
+        return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
-        second_per_grid_ts = self.gather_list(batch, "second_per_grid_ts")
+        second_per_grid_ts = self.gather_list(batch, 'second_per_grid_ts')
         if second_per_grid_ts:
-            res["second_per_grid_ts"] = second_per_grid_ts
+            res['second_per_grid_ts'] = second_per_grid_ts
         return res
 
 
@@ -310,12 +303,11 @@ register_template(KeyeTemplateMeta(MLLMTemplateType.keye_vl, template_cls=KeyeVL
 
 
 class KeyeVL1_5Template(KeyeVLTemplate):
+
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         return super(KeyeVLTemplate, self)._post_encode(model, inputs)
 
 
 register_template(
     KeyeTemplateMeta(
-        MLLMTemplateType.keye_vl_1_5, template_cls=KeyeVL1_5Template, default_system="You are a helpful assistant."
-    )
-)
+        MLLMTemplateType.keye_vl_1_5, template_cls=KeyeVL1_5Template, default_system='You are a helpful assistant.'))

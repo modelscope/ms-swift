@@ -1,4 +1,6 @@
 # v5 SFT with the Muon optimizer (causal_lm, full-parameter, single GPU).
+export USE_SWIFT_V5=1
+
 #
 # `--optim muon` resolves to twinkle's MuonClip, which orthogonalises the update for the parameter groups
 # it selects (the 2D hidden weights) and runs an AdamW step for the rest; a muon_config is assembled from

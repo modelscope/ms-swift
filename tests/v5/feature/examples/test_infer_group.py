@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-from pathlib import Path
-
 import pytest
+from pathlib import Path
 
 EXAMPLES = Path(__file__).parents[4] / 'examples' / 'v5'
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -32,14 +31,22 @@ def test_transformers_infer_example_smokes(tmp_path):
     cached 0.5B (the script's 7B is a size choice, not semantics); every other flag verbatim."""
     result = str(tmp_path / 'transformers_infer.jsonl')
     rows = _run_infer([
-        '--model', MODEL_TEXT,
-        '--sampler', 'transformers',
-        '--dataset', str(EXAMPLES / 'infer' / 'data' / 'embedding.jsonl'),
-        '--max_batch_size', '8',
-        '--max_new_tokens', '16',
-        '--temperature', '0.7',
-        '--output_format', 'all',
-        '--result_path', result,
+        '--model',
+        MODEL_TEXT,
+        '--sampler',
+        'transformers',
+        '--dataset',
+        str(EXAMPLES / 'infer' / 'data' / 'embedding.jsonl'),
+        '--max_batch_size',
+        '8',
+        '--max_new_tokens',
+        '16',
+        '--temperature',
+        '0.7',
+        '--output_format',
+        'all',
+        '--result_path',
+        result,
     ], result)
     inputs = _input_rows('embedding.jsonl')
     assert len(rows) == len(inputs), f'expected {len(inputs)} rows, got {len(rows)}'
@@ -51,13 +58,20 @@ def test_embedding_infer_example_smokes(tmp_path):
     data (the script's own tiny anchor-only set)."""
     result = str(tmp_path / 'embedding_infer.jsonl')
     rows = _run_infer([
-        '--model', MODEL_EMB,
-        '--task_type', 'embedding',
-        '--sampler', 'transformers',
-        '--dataset', str(EXAMPLES / 'infer' / 'data' / 'embedding.jsonl'),
-        '--max_batch_size', '8',
-        '--output_format', 'all',
-        '--result_path', result,
+        '--model',
+        MODEL_EMB,
+        '--task_type',
+        'embedding',
+        '--sampler',
+        'transformers',
+        '--dataset',
+        str(EXAMPLES / 'infer' / 'data' / 'embedding.jsonl'),
+        '--max_batch_size',
+        '8',
+        '--output_format',
+        'all',
+        '--result_path',
+        result,
     ], result)
     inputs = _input_rows('embedding.jsonl')
     assert len(rows) == len(inputs)
@@ -73,13 +87,20 @@ def test_reranker_infer_example_smokes(tmp_path):
     script's own query-passage pairs, no system role -- the bge_reranker template refuses one)."""
     result = str(tmp_path / 'reranker_infer.jsonl')
     rows = _run_infer([
-        '--model', MODEL_RERANK,
-        '--task_type', 'reranker',
-        '--sampler', 'transformers',
-        '--dataset', str(EXAMPLES / 'infer' / 'data' / 'reranker.jsonl'),
-        '--max_batch_size', '8',
-        '--output_format', 'all',
-        '--result_path', result,
+        '--model',
+        MODEL_RERANK,
+        '--task_type',
+        'reranker',
+        '--sampler',
+        'transformers',
+        '--dataset',
+        str(EXAMPLES / 'infer' / 'data' / 'reranker.jsonl'),
+        '--max_batch_size',
+        '8',
+        '--output_format',
+        'all',
+        '--result_path',
+        result,
     ], result)
     inputs = _input_rows('reranker.jsonl')
     assert len(rows) == len(inputs)
@@ -94,14 +115,22 @@ def test_reward_model_infer_example_smokes(tmp_path):
     (the header warns the fresh head's scores are untrained -- shape, not value, is the point)."""
     result = str(tmp_path / 'reward_model_infer.jsonl')
     rows = _run_infer([
-        '--model', MODEL_TEXT,
-        '--task_type', 'seq_cls',
-        '--num_labels', '1',
-        '--sampler', 'transformers',
-        '--dataset', str(EXAMPLES / 'infer' / 'data' / 'reward_model.jsonl'),
-        '--max_batch_size', '8',
-        '--output_format', 'all',
-        '--result_path', result,
+        '--model',
+        MODEL_TEXT,
+        '--task_type',
+        'seq_cls',
+        '--num_labels',
+        '1',
+        '--sampler',
+        'transformers',
+        '--dataset',
+        str(EXAMPLES / 'infer' / 'data' / 'reward_model.jsonl'),
+        '--max_batch_size',
+        '8',
+        '--output_format',
+        'all',
+        '--result_path',
+        result,
     ], result)
     inputs = _input_rows('reward_model.jsonl')
     assert len(rows) == len(inputs)

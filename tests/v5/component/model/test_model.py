@@ -3,9 +3,9 @@ import inspect
 import pytest
 import torch
 import torch.nn as nn
+from twinkle.data_format import InputFeature, LossOutput, ModelOutput
 from twinkle.utils import selective_log_softmax
 
-from twinkle.data_format import InputFeature, LossOutput, ModelOutput
 from swift.dev.loss import CrossEntropyLoss, GRPOLoss, Loss
 from swift.dev.model.base import TrainableModel
 from swift.dev.model.transformers_model import TransformersModel
@@ -300,7 +300,7 @@ class TestTrainableModelContract:
             'get_state_dict',
         ]
         for name in expected:
-            assert hasattr(TrainableModel, name), f"Missing contract method: {name}"
+            assert hasattr(TrainableModel, name), f'Missing contract method: {name}'
 
 
 class TestTransformersModelInheritance:

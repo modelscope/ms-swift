@@ -1,12 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from typing import List, Optional, Union
-
 import json
+from typing import List, Optional, Union
 
 from .base import BaseAgentTemplate
 
 
 class ToolBenchAgentTemplate(BaseAgentTemplate):
+
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         for i, tool in enumerate(tools):
             tools[i] = self.unwrap_tool(tool)

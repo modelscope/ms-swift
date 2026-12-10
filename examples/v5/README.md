@@ -5,9 +5,9 @@ scaffold (a genuine training / inference / export run you can shrink for a smoke
 
 ## The v5 command surface
 
-v5 is the **default** CLI: `swift <cmd>` routes to the dev CLI (`swift.dev.cli.*`) with no environment
-setup. Setting `USE_SWIFT_V5=0` opts back into the v4 CLI; the v4 examples live under `examples/v4/`.
-Scripts in this tree run as-is:
+v4 remains the **default** CLI. Set `USE_SWIFT_V5=1` to route `swift <cmd>` to the dev CLI
+(`swift.dev.cli.*`); `USE_SWIFT_V5=0` explicitly selects the v4 CLI. The v4 examples live under `examples/v4/`.
+Every shell script in this tree sets `USE_SWIFT_V5=1`, so scripts run as-is:
 
 ```shell
 bash examples/v5/train/lora/train.sh
@@ -19,7 +19,7 @@ The v5 commands are:
 | --- | --- |
 | `swift pt` | continued pre-training |
 | `swift sft` | supervised fine-tuning (all task types, all tuners, all backends) |
-| `swift rl` | RLHF / RL (`rlhf` is a kept alias): dpo, kto, cpo, orpo, simpo, rm, ppo, grpo, gkd, opsd, mopd, rft |
+| `swift rl` | RLHF / RL (`rlhf` is a kept alias): dpo, kto, cpo, orpo, simpo, rm, ppo, grpo, gkd, rft |
 | `swift infer` | offline batch inference, interactive TUI, rollout + sampling (the old `sample` is folded in) |
 | `swift deploy` | serve a model as an OpenAI endpoint (twinkle-server on Ray Serve) |
 | `swift export` | quantize / push_to_hub / cached_dataset / mcore convert / chained merge |
@@ -34,13 +34,13 @@ Notes on the v5 surface that differ from 4.x:
   adalora / boft / ...**. GaLore, Liger and Muon are optimizer / kernel knobs on the training config, not tuners.
 - **Task types** are `causal_lm`, `seq_cls`, `embedding`, `reranker`, `generative_reranker`.
 - **Quant methods** are `awq`, `gptq`, `gptq_v2`, `bnb`, `hqq`, `eetq`, `quanto`, `fp8`.
-- **`rlhf_type`** set is `dpo / orpo / simpo / kto / cpo / rm / ppo / grpo / gkd / opsd / mopd / rft`.
-  The online family (`grpo / ppo / rft / gkd / opsd / mopd`) is Ray + vLLM only.
+- **`rlhf_type`** set is `dpo / orpo / simpo / kto / cpo / rm / ppo / grpo / gkd / rft`.
+  The online family (`grpo / ppo / rft / gkd`) uses a sampler engine (vLLM or SGLang; remote mode currently uses vLLM).
 
 By default models are downloaded from ModelScope. To use HuggingFace instead add `--use_hf true` to any command.
 
 Training (`pt` / `sft` / `rl`) defaults to `--mode ray`: this process is the driver and the trainers are Ray
-actors, sized by `--nproc_per_node` (or `NPROC_PER_NODE`, else the visible devices). The `torchrun` examples
+actors, sized by `--parallel_spec dpN` (its axes multiply to the rank count; without a spec, `NPROC_PER_NODE`, else the visible devices). The `torchrun` examples
 opt out with an explicit `--mode local`; every backend, `--backend megatron` included, shares that default.
 
 ## Directory layout
@@ -59,12 +59,25 @@ examples/
              padding_free/ flash_attention_3/ early_stop/ think_model/ base_to_chat/ streaming/
              agentic/ sequence_parallel/ plugins/ custom/ cached_dataset/ megatron/ code/ yaml/
              multi-gpu/(torchrun,ray)  multi-node/(torchrun,ray)  data/
-  rl/        grpo/ ppo/ dpo/ kto/ orpo/ cpo/ simpo/ rm/ rft/ gkd/ opsd/ mopd/ agentic/  data/
+  rl/        grpo/ ppo/ dpo/ kto/ orpo/ cpo/ simpo/ rm/ rft/ gkd/ agentic/  data/
+             grpo/teacher/{opd_rl,rlsd,sdar,self_teacher,no_reward_only_teacher}.sh
+             gkd/{gkd_topk_sampler,gkd_privileged,gkd_multi_teacher,gkd_self_teacher}.sh
   models/    per-model train.sh + infer.sh (model_type verified against the loader registry)
   server/    twinkle server-client multi-LoRA cookbook
   notebook/  Jupyter walkthroughs (kept as-is)
   ascend/    NPU examples — kept outside the v5 tree, blocked on kernel support (see below)
 ```
+
+## Distillation examples
+
+- `rl/gkd/gkd.sh` and `rl/gkd/gkd.py`: full-vocabulary GKD with a model teacher.
+- `rl/gkd/gkd_topk_sampler.sh`: sampler teacher with top-k logprobs and an independent TP/DP layout.
+- `rl/gkd/gkd_privileged.sh`: privileged teacher prompt/image inputs.
+- `rl/gkd/gkd_multi_teacher.sh`: per-sample routing with `teacher_tags`.
+- `rl/gkd/gkd_self_teacher.sh`: frozen self-teacher for full-parameter GKD.
+- `rl/grpo/teacher/`: OPD-RL, RLSD, SDAR, self-teacher and teacher-only GRPO variants.
+
+OPSD and MOPD are migrated to GKD rather than kept as separate `rl_type` values. See the [distillation migration guide](../../docs/v5/source_en/get-started/migration.mdx#distillation-migration) for usage changes.
 
 ## Refactor status
 
@@ -86,7 +99,7 @@ signature-verified, not run). Start with [train/lora/train.py](train/lora/train.
   `agentic`, `sequence_parallel`, `plugins`, `custom`, `cached_dataset`, `megatron/{tp_pp,moe}`,
   `multi-gpu/{torchrun,ray}`, `multi-node/{torchrun,ray}`, `code`, `yaml`.
 - **rl** *(19 v5 scripts)*: `grpo` (+ `external`/`internal` multi-controller), `ppo`, `dpo`, `kto`, `orpo`,
-  `cpo`, `simpo`, `rm`, `rft`, `gkd`, `opsd`, `mopd`, `agentic`.
+  `cpo`, `simpo`, `rm`, `rft`, `gkd`, `agentic`.
 - **infer** *(11 v5 scripts)*: `transformers`, `vllm`, `sglang`, `agentic`, `dataset`, `sample`,
   `embedding`, `grounding`, `reranker`, `reward_model`, `plugin`.
 - **deploy** *(8 server dirs, each `deploy.sh` + `client.py`)*: `vllm`, `sglang`, `embedding`, `reranker`,
@@ -100,8 +113,8 @@ signature-verified, not run). Start with [train/lora/train.py](train/lora/train.
 - **server**: the twinkle server-client multi-LoRA cookbook *(e2e-verified: two named adapters trained and
   sampled off one base)*. See [server/README.md](server/README.md).
 
-The v4 (legacy) examples live under `examples/v4/`, migrated from the `main` branch with
-`USE_SWIFT_V5=0` added to every script so they keep routing to the v4 CLI now that v5 is the default.
+The v4 (legacy) examples live under `examples/v4/`, migrated from the `main` branch. They keep the
+explicit `USE_SWIFT_V5=0` setting so their routing remains clear even though v4 is now the default.
 
 ### device (NPU / XPU)
 

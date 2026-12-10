@@ -1,15 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Sequence, Tuple
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        GenerationConfig,
-        ModelConfig,
-        QuantizeConfig,
-        RolloutConfig,
-        TemplateConfig,
-    )
+    from swift.dev.config import GenerationConfig, ModelConfig, QuantizeConfig, RolloutConfig, TemplateConfig
 
 # ANSI colors, mirroring auto/app.py so the two terminal tools feel alike.
 _CYAN = '\033[1;36m'
@@ -52,7 +47,7 @@ def infer_cli(
     from dataclasses import asdict
 
     from swift.dev.builder import (apply_generation_baseline, build_sampler, build_template, load_model_processor,
-                                    to_sampling_params)
+                                   to_sampling_params)
 
     template = None
     if backend != 'openai':
@@ -78,16 +73,15 @@ def infer_cli(
 
     # Tools need the multi-turn engine, which requires max_turns; validate already rejects tools
     # without it, so this gate is just "did the user actually configure a tool rollout".
-    tools_on = bool(rollout_config is not None and rollout_config.tools
-                    and rollout_config.max_turns is not None)
+    tools_on = bool(rollout_config is not None and rollout_config.tools and rollout_config.max_turns is not None)
     rollout = None
     if tools_on:
         from swift.dev.builder.streaming import build_rollout
 
         # The run's tools come from rollout_config; the env opens one session per episode -- for the
         # REPL that is the single interactive conversation; teardown is rollout.close(), not shutdown.
-        rollout = build_rollout(sampler, template, rollout_config, sampling_params=asdict(params),
-                                adapter_path=adapter_path)
+        rollout = build_rollout(
+            sampler, template, rollout_config, sampling_params=asdict(params), adapter_path=adapter_path)
 
     state = _CliState(system=template_config.system)
     _print_welcome(tools_on, stream)

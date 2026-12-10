@@ -6,10 +6,10 @@ set_device(); Megatron-FSDP stores optimizer state as DTensors (sharding type fs
 drives its own parameter all-gathers from module hooks (no start_param_sync on V1).
 """
 from __future__ import annotations
-import os
-from types import SimpleNamespace
 
+import os
 import pytest
+from types import SimpleNamespace
 
 # === The config contract (pure function of the Configs, no I/O) ===
 
@@ -87,8 +87,8 @@ def test_fsdp_is_forwarded_as_a_ddp_config_key():
     from swift.dev.builder import model as builders_model
 
     tree = ast.parse(inspect.getsource(builders_model))
-    fn = next(node for node in ast.walk(tree)
-              if isinstance(node, ast.FunctionDef) and node.name == '_build_megatron_model')
+    fn = next(
+        node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_build_megatron_model')
     statements = [ast.unparse(sub) for sub in ast.walk(fn)]
     guarded = [src for src in statements if 'use_megatron_fsdp' in src]
     assert any('ddp_config' in src for src in guarded), \
@@ -121,7 +121,6 @@ def test_the_flag_is_a_real_megatron_ddp_config_field():
     would be a TypeError at wrap time rather than anything this suite could catch."""
     megatron_core = pytest.importorskip('megatron.core')
     import dataclasses
-
     from megatron.core.distributed import DistributedDataParallelConfig
 
     assert megatron_core is not None
@@ -155,10 +154,16 @@ def _strategy_cls():
     [
         ({}, False),
         (None, False),
-        ({'use_megatron_fsdp': False}, False),
-        ({'use_megatron_fsdp': True}, True),
+        ({
+            'use_megatron_fsdp': False
+        }, False),
+        ({
+            'use_megatron_fsdp': True
+        }, True),
         # megatron's own deprecated alias, which its arguments.py still derives from the new name.
-        ({'use_custom_fsdp': True}, True),
+        ({
+            'use_custom_fsdp': True
+        }, True),
     ],
 )
 def test_uses_fsdp_reads_both_spellings(ddp_config, expected):
@@ -226,7 +231,7 @@ def _fsdp_classes():
     pytest.importorskip('megatron.core')
     try:
         from megatron.core.distributed.fsdp.mcore_fsdp_adapter import (FullyShardedDataParallelV1,
-                                                                      FullyShardedDataParallelV2)
+                                                                       FullyShardedDataParallelV2)
         return [FullyShardedDataParallelV1, FullyShardedDataParallelV2]
     except ImportError:  # megatron-core<0.20: the exported name is itself the class
         from megatron.core.distributed import FullyShardedDataParallel

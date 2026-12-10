@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import copy
 import os
-
 import pytest
 from datasets import Dataset as HfDataset
 
@@ -197,8 +196,8 @@ def test_packing_plans_from_its_own_lengths(processor, dataset):
 
 def test_packing_serves_encoded_rows_per_group(processor, dataset):
     from swift.dev.dataset import PackingDataset
-    ds = PackingDataset(build_template(processor, max_length=256), dataset, packing_length=128,
-                        load_from_cache_file=False)
+    ds = PackingDataset(
+        build_template(processor, max_length=256), dataset, packing_length=128, load_from_cache_file=False)
     group = ds[0]
     assert isinstance(group, list) and group, 'a group is a list of rows for the collator to concatenate'
     assert all(isinstance(row, dict) and 'input_ids' in row for row in group)
@@ -207,8 +206,8 @@ def test_packing_serves_encoded_rows_per_group(processor, dataset):
 
 def test_packing_respects_packing_length(processor, dataset):
     from swift.dev.dataset import PackingDataset
-    ds = PackingDataset(build_template(processor, max_length=256), dataset, packing_length=128,
-                        load_from_cache_file=False)
+    ds = PackingDataset(
+        build_template(processor, max_length=256), dataset, packing_length=128, load_from_cache_file=False)
     for index, pack in enumerate(ds.packed_idx):
         planned = sum(ds.lengths[i] for i in pack)
         assert planned <= 128, f'pack {index} planned {planned} tokens'
@@ -220,8 +219,8 @@ def test_packing_leaves_out_unusable_rows(processor, dataset):
     """A row that reads 0 cannot be served and must not be planned into packs; max_length=48
     rejects only part of the rows so the plan stays non-empty."""
     from swift.dev.dataset import PackingDataset
-    ds = PackingDataset(build_template(processor, max_length=48), dataset, packing_length=256,
-                        load_from_cache_file=False)
+    ds = PackingDataset(
+        build_template(processor, max_length=48), dataset, packing_length=256, load_from_cache_file=False)
     unusable = {i for i, length in enumerate(ds.lengths) if not length}
     packed = {i for pack in ds.packed_idx for i in pack}
     assert unusable, 'this max_length must reject some rows, or the test proves nothing'

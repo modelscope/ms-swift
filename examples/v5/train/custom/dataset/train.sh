@@ -1,4 +1,6 @@
 # v5 custom dataset, declared as DATA (no Python): --custom_dataset_info + a dataset_info JSON.
+export USE_SWIFT_V5=1
+
 #
 # Most custom datasets differ from a built-in one only in *what* they are -- a local file / a hub id,
 # which subsets exist, and which raw column means query vs response -- not in *how* they are read. Those

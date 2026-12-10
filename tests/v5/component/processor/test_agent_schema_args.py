@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import inspect
-from pathlib import Path
-
 import json
 import pytest
+from pathlib import Path
 
 import swift.dev.template.agent
 from swift.dev.template.agent import agent_template_map

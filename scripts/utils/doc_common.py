@@ -34,20 +34,30 @@ DOC_PATHS: Tuple[Tuple[str, str], ...] = (
 # a block; ``tags_legend`` the controlled-vocabulary legend that closes the dataset block.
 PROSE: Dict[str, Dict[str, str]] = {
     'zh': {
-        'llm': '大语言模型',
-        'mllm': '多模态大模型',
-        'list': '模型列表',
-        'dataset_list': '数据集列表',
-        'tags_legend': 'Tags 说明',
+        'llm':
+        '大语言模型',
+        'mllm':
+        '多模态大模型',
+        'list':
+        '模型列表',
+        'dataset_list':
+        '数据集列表',
+        'tags_legend':
+        'Tags 说明',
         'tags_legend_intro': ('`tags` 取自受控词表（单一真源：`swift/dev/utils/tags.py`）。注册模型或数据集时使用词表之外的 '
                               'tag 会直接报错，因此下表列出的即当前允许的全部 tag：'),
     },
     'en': {
-        'llm': 'Large language models',
-        'mllm': 'Multimodal large models',
-        'list': 'Model list',
-        'dataset_list': 'Dataset list',
-        'tags_legend': 'Tags Legend',
+        'llm':
+        'Large language models',
+        'mllm':
+        'Multimodal large models',
+        'list':
+        'Model list',
+        'dataset_list':
+        'Dataset list',
+        'tags_legend':
+        'Tags Legend',
         'tags_legend_intro': ('`tags` come from a controlled vocabulary (single source of truth: '
                               '`swift/dev/utils/tags.py`). Registering a model or dataset with a tag outside it '
                               'raises, so the list below is the complete set of allowed tags:'),

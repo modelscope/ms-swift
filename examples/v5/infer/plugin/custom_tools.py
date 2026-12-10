@@ -5,12 +5,13 @@
 and ``tool_info()`` (the OpenAI-shaped function schema).
 """
 from __future__ import annotations
+
 import ast
 import operator
+from twinkle.data_format.message import Tool as ToolInfo
 from typing import Any, Dict, List
 
 from swift.dev.utils.plugin import PluginRegistry, ToolPlugin
-from twinkle.data_format.message import Tool as ToolInfo
 
 # Only numbers and arithmetic operators are evaluated -- never names, calls or attributes -- so a
 # completion cannot run arbitrary code through this tool (no eval/exec anywhere).

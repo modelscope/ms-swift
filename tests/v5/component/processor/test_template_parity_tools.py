@@ -11,16 +11,35 @@ TOOLS = [{
         'description': 'Add two numbers.',
         'parameters': {
             'type': 'object',
-            'properties': {'a': {'type': 'integer'}, 'b': {'type': 'integer'}},
+            'properties': {
+                'a': {
+                    'type': 'integer'
+                },
+                'b': {
+                    'type': 'integer'
+                }
+            },
             'required': ['a', 'b'],
         },
     },
 }]
 #: arguments as a DICT: both sides render inline JSON. The str-arguments form is a known
 #: divergence (dev normalizes to dict; the model jinja keeps the escaped string).
-CALL_TURN = {'role': 'assistant', 'content': '',
-             'tool_calls': [{'id': 'call_1', 'type': 'function', 'function':
-                             {'name': 'add', 'arguments': {'a': 1, 'b': 2}}}]}
+CALL_TURN = {
+    'role': 'assistant',
+    'content': '',
+    'tool_calls': [{
+        'id': 'call_1',
+        'type': 'function',
+        'function': {
+            'name': 'add',
+            'arguments': {
+                'a': 1,
+                'b': 2
+            }
+        }
+    }]
+}
 
 #: (template, model id) pairs with locally fetchable tokenizers and tool-capable chat_templates;
 #: other families are skipped with a reason rather than silently passing.
@@ -54,14 +73,12 @@ def test_tool_schema_renders_like_the_model_jinja(template, model_id):
 
     tok = _tokenizer(model_id)
     conversation = [{'role': 'user', 'content': 'add 1 and 2'}]
-    reference = _unwrap_official(tok.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=True, tools=TOOLS))
+    reference = _unwrap_official(
+        tok.apply_chat_template(conversation, tokenize=True, add_generation_prompt=True, tools=TOOLS))
     dev_template = build_template(TemplateConfig(template=template, max_length=1024), tok)
-    rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS},
-                                        intent=INFER)['input_ids'])
-    assert rendered == reference, (
-        f'{template}: dev renders\n  {tok.decode(rendered)!r}\n'
-        f'but the model jinja renders\n  {tok.decode(reference)!r}')
+    rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS}, intent=INFER)['input_ids'])
+    assert rendered == reference, (f'{template}: dev renders\n  {tok.decode(rendered)!r}\n'
+                                   f'but the model jinja renders\n  {tok.decode(reference)!r}')
 
 
 @pytest.mark.parametrize('template, model_id', PAIRS)
@@ -75,16 +92,24 @@ def test_tool_call_turn_round_trips_into_the_prompt(template, model_id):
     # The dev template requires strict (query, assistant) pairs: a tool observation rides the
     # query slot, so the trajectory is [user, tool-call, tool-result, assistant].
     conversation = [
-        {'role': 'user', 'content': 'add 1 and 2'},
+        {
+            'role': 'user',
+            'content': 'add 1 and 2'
+        },
         dict(CALL_TURN),
-        {'role': 'tool', 'name': 'add', 'content': '3'},
-        {'role': 'assistant', 'content': 'The sum is 3.'},
+        {
+            'role': 'tool',
+            'name': 'add',
+            'content': '3'
+        },
+        {
+            'role': 'assistant',
+            'content': 'The sum is 3.'
+        },
     ]
-    reference = _unwrap_official(tok.apply_chat_template(
-        conversation, tokenize=True, add_generation_prompt=False, tools=TOOLS))
+    reference = _unwrap_official(
+        tok.apply_chat_template(conversation, tokenize=True, add_generation_prompt=False, tools=TOOLS))
     dev_template = build_template(TemplateConfig(template=template, max_length=1024), tok)
-    rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS},
-                                        intent=TRAIN)['input_ids'])
-    assert rendered == reference, (
-        f'{template}: dev renders\n  {tok.decode(rendered)!r}\n'
-        f'but the model jinja renders\n  {tok.decode(reference)!r}')
+    rendered = list(dev_template.encode({'messages': conversation, 'tools': TOOLS}, intent=TRAIN)['input_ids'])
+    assert rendered == reference, (f'{template}: dev renders\n  {tok.decode(rendered)!r}\n'
+                                   f'but the model jinja renders\n  {tok.decode(reference)!r}')

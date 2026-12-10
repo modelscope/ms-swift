@@ -1,4 +1,6 @@
 # v5 export: push a model / adapter / export result to the hub.
+export USE_SWIFT_V5=1
+
 #
 # push_to_hub is a CHAINED step: it uploads whatever the preceding export step produced (merge_lora,
 # quantize, ...). With no other step -- just --adapters here -- it uploads the adapter itself.

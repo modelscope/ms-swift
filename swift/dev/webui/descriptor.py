@@ -49,7 +49,7 @@ KIND_CATEGORIES: dict[str, str] = {
 #: may legally feed (own kind always allowed); every accepted_kinds entry must be backed here.
 KIND_ALLOWS: dict[str, tuple[str, ...]] = {
     'DATA': ('TRAJ', 'MODEL_OUTPUT'),
-    'BATCH': ('TRAJ',),
+    'BATCH': ('TRAJ', ),
 }
 
 
@@ -77,8 +77,8 @@ class PortSpec:
     def accepts(self, producer_profiles: tuple[str, ...], producer_kind: str = '') -> bool:
         if producer_kind and producer_kind not in (self.kind, *self.accepted_kinds):
             return False
-        return not self.profiles or bool(producer_profiles) and all(
-            profile in self.profiles for profile in producer_profiles)
+        return not self.profiles or bool(producer_profiles) and all(profile in self.profiles
+                                                                    for profile in producer_profiles)
 
     def to_dict(self) -> dict:
         value = asdict(self)
@@ -111,8 +111,16 @@ class ParamSpec:
             if self.nullable:
                 return None
             raise ValueError(f'{self.name}: 不允许 null')
-        types = {'str': str, 'code': str, 'bool': bool, 'int': int,
-                 'float': (int, float), 'list': list, 'dict': dict, 'json': (dict, list)}
+        types = {
+            'str': str,
+            'code': str,
+            'bool': bool,
+            'int': int,
+            'float': (int, float),
+            'list': list,
+            'dict': dict,
+            'json': (dict, list)
+        }
         expected = types.get(self.type)
         if expected is None:
             raise ValueError(f'{self.name}: 未声明的参数类型 {self.type!r}')
@@ -132,8 +140,9 @@ class ParamSpec:
         if isinstance(value, list):
             for index, item in enumerate(value):
                 if self.item_type:
-                    ParamSpec(f'{self.name}[{index}]', self.label, None, type=self.item_type,
-                              options=self.item_options).validate(item)
+                    ParamSpec(
+                        f'{self.name}[{index}]', self.label, None, type=self.item_type,
+                        options=self.item_options).validate(item)
                 elif self.item_options and item not in self.item_options:
                     raise ValueError(f'{self.name}[{index}]: 未声明选项 {item!r}')
             if self.unique_items and any(item in value[:index] for index, item in enumerate(value)):
@@ -213,8 +222,8 @@ class ComponentDescriptor:
     def port(self, key: str, direction: str = '') -> PortSpec:
         if direction not in ('', 'in', 'out'):
             raise ValueError(f'未知端口方向 {direction!r}')
-        ports = self.ports_in if direction == 'in' else self.ports_out if direction == 'out' else (
-            self.ports_in + self.ports_out)
+        ports = self.ports_in if direction == 'in' else self.ports_out if direction == 'out' else (self.ports_in
+                                                                                                   + self.ports_out)
         candidates = [port for port in ports if port.key == key]
         if len(candidates) != 1:
             raise KeyError(f'{self.type}.{key}: 请指定存在且唯一的 {direction or "有方向"} 端口')
@@ -228,20 +237,31 @@ class ComponentDescriptor:
         unknown = set(values) - set(declared)
         if unknown:
             raise ValueError(f'{self.type}: 未声明参数 {sorted(unknown)}')
-        return {name: param.validate(values[name] if name in values else param.default)
-                for name, param in declared.items()}
+        return {
+            name: param.validate(values[name] if name in values else param.default)
+            for name, param in declared.items()
+        }
 
     def output_ports(self, values: Mapping[str, Any]) -> tuple[PortSpec, ...]:
-        return tuple(port for port in self.ports_out if not port.enabled_by
-                     or port.key in values.get(port.enabled_by, ()))
+        return tuple(
+            port for port in self.ports_out if not port.enabled_by or port.key in values.get(port.enabled_by, ()))
 
     def to_dict(self) -> dict:
-        return {'type': self.type, 'label': self.label, 'lifecycle': self.lifecycle,
-                'math_doc': self.math_doc, 'ports_in': [port.to_dict() for port in self.ports_in],
-                'ports_out': [port.to_dict() for port in self.ports_out],
-                'params': [param.to_dict() for param in self.params], 'factory': self.factory,
-                'client_factory': self.client_factory, 'effects': list(self.effects),
-                'exclusive_inputs': [list(group) for group in self.exclusive_inputs],
-                'required_when': [[key, value, list(ports)] for key, value, ports in self.required_when],
-                'owner_kind': self.owner_kind, 'execution': self.execution, 'surface': self.surface,
-                'group_width': self.group_width}
+        return {
+            'type': self.type,
+            'label': self.label,
+            'lifecycle': self.lifecycle,
+            'math_doc': self.math_doc,
+            'ports_in': [port.to_dict() for port in self.ports_in],
+            'ports_out': [port.to_dict() for port in self.ports_out],
+            'params': [param.to_dict() for param in self.params],
+            'factory': self.factory,
+            'client_factory': self.client_factory,
+            'effects': list(self.effects),
+            'exclusive_inputs': [list(group) for group in self.exclusive_inputs],
+            'required_when': [[key, value, list(ports)] for key, value, ports in self.required_when],
+            'owner_kind': self.owner_kind,
+            'execution': self.execution,
+            'surface': self.surface,
+            'group_width': self.group_width
+        }

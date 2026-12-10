@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import itertools
+import torch
 from functools import partial
 from typing import Any, Dict, List, Literal
-
-import torch
 
 from ..base import Template
 from ..constant import MLLMTemplateType
@@ -17,6 +16,7 @@ from .utils import ChatmlTemplateMeta
 
 
 class GOTImageEvalProcessor:
+
     def __init__(self, image_size=384, mean=None, std=None):
         from torchvision import transforms
         from torchvision.transforms.functional import InterpolationMode
@@ -28,26 +28,23 @@ class GOTImageEvalProcessor:
 
         self.normalize = transforms.Normalize(mean, std)
 
-        self.transform = transforms.Compose(
-            [
-                transforms.Resize((image_size, image_size), interpolation=InterpolationMode.BICUBIC),
-                transforms.ToTensor(),
-                self.normalize,
-            ]
-        )
+        self.transform = transforms.Compose([
+            transforms.Resize((image_size, image_size), interpolation=InterpolationMode.BICUBIC),
+            transforms.ToTensor(),
+            self.normalize,
+        ])
 
     def __call__(self, item):
         return self.transform(item)
 
 
 class GOT_OCR2Template(Template):
-    placeholder_tokens = ["<imgpad>"]
+    placeholder_tokens = ['<imgpad>']
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "image"
-        return ["<img>" + "<imgpad>" * 256 + "</img>\n"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'image'
+        return ['<img>' + '<imgpad>' * 256 + '</img>\n']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -70,21 +67,19 @@ class GOT_OCR2Template(Template):
 register_template(
     QwenTemplateMeta(
         MLLMTemplateType.got_ocr2,
-        default_system="        You should follow the instructions carefully and explain your answers in detail.",
+        default_system='        You should follow the instructions carefully and explain your answers in detail.',
         template_cls=GOT_OCR2Template,
         agent_template=None,
-    )
-)
+    ))
 
 
 class GOT_OCR2HfTemplate(Template):
-    placeholder_tokens = ["<imgpad>"]
+    placeholder_tokens = ['<imgpad>']
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "image"
-        return ["<img>" + "<imgpad>" * 256 + "</img>\n"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'image'
+        return ['<img>' + '<imgpad>' * 256 + '</img>\n']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
@@ -99,20 +94,18 @@ class GOT_OCR2HfTemplate(Template):
 register_template(
     QwenTemplateMeta(
         MLLMTemplateType.got_ocr2_hf,
-        default_system="        You should follow the instructions carefully and explain your answers in detail.",
+        default_system='        You should follow the instructions carefully and explain your answers in detail.',
         template_cls=GOT_OCR2HfTemplate,
         agent_template=None,
-    )
-)
+    ))
 
 
 class StepAudioTemplate(Template):
     use_model = True
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "audio", f"media_type: {media_type}"
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'audio', f'media_type: {media_type}'
         from utils import load_audio
 
         audio_wav, sr = load_audio(load_file(inputs.audios[index]))
@@ -138,12 +131,12 @@ class StepAudio2MiniTemplate(Template):
 
         return audio
 
-    def _mel_filters(self, n_mels: int) -> "torch.Tensor":
+    def _mel_filters(self, n_mels: int) -> 'torch.Tensor':
         """Load the mel filterbank matrix for projecting STFT into a Mel spectrogram."""
         import librosa
         import torch
 
-        assert n_mels in {80, 128}, f"Unsupported n_mels: {n_mels}"
+        assert n_mels in {80, 128}, f'Unsupported n_mels: {n_mels}'
         if n_mels == 128:
             return torch.from_numpy(librosa.filters.mel(sr=16000, n_fft=400, n_mels=128))
         else:
@@ -162,7 +155,7 @@ class StepAudio2MiniTemplate(Template):
             audio = F.pad(audio, (0, padding))
         window = torch.hann_window(400).to(audio.device)
         stft = torch.stft(audio, 400, 160, window=window, return_complex=True)
-        magnitudes = stft[..., :-1].abs() ** 2
+        magnitudes = stft[..., :-1].abs()**2
         filters = self._mel_filters(n_mels)
         mel_spec = filters @ magnitudes
 
@@ -184,7 +177,7 @@ class StepAudio2MiniTemplate(Template):
         adapter_output_dim = (encoder_output_dim + 2 * padding - kernel_size) // stride + 1
         return adapter_output_dim
 
-    def padding_mels(self, data: List["torch.Tensor"]):
+    def padding_mels(self, data: List['torch.Tensor']):
         """Pad (128, T) tensors into a batch; returns (padded feats, feats lengths)."""
         import torch
         from torch.nn.utils.rnn import pad_sequence
@@ -201,28 +194,27 @@ class StepAudio2MiniTemplate(Template):
         results = []
         mels = []
         for i in range(0, audio.shape[0], 16000 * 25):
-            mel = self.log_mel_spectrogram(audio[i : i + 16000 * 25], n_mels=128, padding=479)
+            mel = self.log_mel_spectrogram(audio[i:i + 16000 * 25], n_mels=128, padding=479)
             mels.append(mel)
-            audio_tokens = "<audio_patch>" * self.compute_token_num(mel.shape[1])
-            results.append(f"<audio_start>{audio_tokens}<audio_end>")
-        audio_ids = self._tokenize("".join(results))
+            audio_tokens = '<audio_patch>' * self.compute_token_num(mel.shape[1])
+            results.append(f'<audio_start>{audio_tokens}<audio_end>')
+        audio_ids = self._tokenize(''.join(results))
         return audio_ids, mels
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "audio"
-        return ["<audio_patch>"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'audio'
+        return ['<audio_patch>']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        input_ids = encoded["input_ids"]
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
-        sampling_rate = get_env_args("sampling_rate", int, 16000)
+        input_ids = encoded['input_ids']
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
+        sampling_rate = get_env_args('sampling_rate', int, 16000)
         inputs.audios = load_batch(inputs.audios, partial(self.load_audio, target_rate=sampling_rate))
 
-        audio_token = self._tokenize("<audio_patch>")[0]
+        audio_token = self._tokenize('<audio_patch>')[0]
         idx_list = findall(input_ids, audio_token)
 
         if idx_list:
@@ -236,29 +228,28 @@ class StepAudio2MiniTemplate(Template):
             def _get_new_audio_tokens(i):
                 return audio_inputs[i]
 
-            input_ids, labels, loss_scale = self._extend_tokens(
-                input_ids, labels, loss_scale, idx_list, _get_new_audio_tokens
-            )
-            encoded["input_ids"] = input_ids  # Add labels to the batch
-            encoded["labels"] = labels  # Add labels to the batch
-            encoded["loss_scale"] = loss_scale
-            encoded["mels"] = mels
+            input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
+                                                                _get_new_audio_tokens)
+            encoded['input_ids'] = input_ids  # Add labels to the batch
+            encoded['labels'] = labels  # Add labels to the batch
+            encoded['loss_scale'] = loss_scale
+            encoded['mels'] = mels
             wavs, wav_lens = self.padding_mels(mels)
 
         else:
             wavs = None
             wav_lens = None
 
-        encoded["wavs"] = wavs
-        encoded["wav_lens"] = wav_lens
+        encoded['wavs'] = wavs
+        encoded['wav_lens'] = wav_lens
 
         return encoded
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
-        combined_mels = list(itertools.chain.from_iterable([row.pop("mels", []) for row in batch]))
+        combined_mels = list(itertools.chain.from_iterable([row.pop('mels', []) for row in batch]))
         if combined_mels:
-            res["wavs"], res["wav_lens"] = self.padding_mels(combined_mels)
+            res['wavs'], res['wav_lens'] = self.padding_mels(combined_mels)
         return res
 
 
@@ -268,9 +259,8 @@ register_template(
         template_cls=StepAudio2MiniTemplate,
         # The shipped tokenizer_config.json jinja is chatml with a default system block,
         # not the <|BOT|> form (official-jinja parity).
-        default_system="You are a helpful assistant.",
-    )
-)
+        default_system='You are a helpful assistant.',
+    ))
 
 register_template(
     TemplateMeta(
@@ -279,17 +269,17 @@ register_template(
         # The official jinja has no bos, injects a default system when absent, and renders
         # consecutive user messages as separate turns (opener once per round).
         prefix=[],
-        prompt=["<|BOT|>human\n{{QUERY}}<|EOT|>"],
-        response_opener=["<|BOT|>assistant\n"],
-        system_prefix=["<|BOT|>system\n{{SYSTEM}}<|EOT|>"],
-        default_system="You are a helpful assistant.",
-        chat_sep=["<|EOT|>"],
-        suffix=["<|EOT|>"],
-    )
-)
+        prompt=['<|BOT|>human\n{{QUERY}}<|EOT|>'],
+        response_opener=['<|BOT|>assistant\n'],
+        system_prefix=['<|BOT|>system\n{{SYSTEM}}<|EOT|>'],
+        default_system='You are a helpful assistant.',
+        chat_sep=['<|EOT|>'],
+        suffix=['<|EOT|>'],
+    ))
 
 
 class Step3VLTemplate(Template):
+
     def _non_thinking_prefix_start(self, messages) -> int:
         # a tool follow-up carries a real user turn, so it counts as the last query
         return self._get_last_user_index(messages)
@@ -297,19 +287,18 @@ class Step3VLTemplate(Template):
     use_model = True
     support_padding_free = False
     image_token_id = 151679
-    placeholder_tokens = ["<im_patch>"]
+    placeholder_tokens = ['<im_patch>']
 
-    def replace_tag(
-        self, media_type: Literal["image", "video", "audio"], index: int, inputs: StdTemplateInputs
-    ) -> List[Context]:
-        assert media_type == "image"
-        return ["<im_patch>"]
+    def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
+                    inputs: StdTemplateInputs) -> List[Context]:
+        assert media_type == 'image'
+        return ['<im_patch>']
 
     def _encode(self, inputs: StdTemplateInputs) -> Dict[str, Any]:
         encoded = super()._encode(inputs)
-        input_ids = encoded["input_ids"]
-        labels = encoded["labels"]
-        loss_scale = encoded.get("loss_scale", None)
+        input_ids = encoded['input_ids']
+        labels = encoded['labels']
+        loss_scale = encoded.get('loss_scale', None)
 
         images = inputs.images
         if images:
@@ -332,45 +321,43 @@ class Step3VLTemplate(Template):
                     patch_newline_mask_lst.extend(patch_newline_mask)
 
             image_inputs = {
-                "pixel_values": torch.cat(pixel_values_lst),
-                "num_patches": num_patches,
+                'pixel_values': torch.cat(pixel_values_lst),
+                'num_patches': num_patches,
             }
             if patch_pixel_values_lst:
-                image_inputs["patch_pixel_values"] = torch.cat(patch_pixel_values_lst)
+                image_inputs['patch_pixel_values'] = torch.cat(patch_pixel_values_lst)
             if patch_newline_mask_lst:
-                image_inputs["patch_newline_mask"] = torch.tensor(patch_newline_mask_lst, dtype=torch.bool)
+                image_inputs['patch_newline_mask'] = torch.tensor(patch_newline_mask_lst, dtype=torch.bool)
             image_inputs = to_float_dtype(image_inputs, self.model_info.torch_dtype)
 
             def _get_new_tokens(i):
                 return image_repl_ids_lst[i]
 
-            input_ids, labels, loss_scale = self._extend_tokens(
-                input_ids, labels, loss_scale, idx_list, _get_new_tokens
-            )
+            input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
+                                                                _get_new_tokens)
             encoded.update(image_inputs)
 
-        encoded["input_ids"] = input_ids
-        encoded["labels"] = labels
-        encoded["loss_scale"] = loss_scale
+        encoded['input_ids'] = input_ids
+        encoded['labels'] = labels
+        encoded['loss_scale'] = loss_scale
         return encoded
 
     def _post_encode(self, model, inputs: Dict[str, Any]) -> Dict[str, Any]:
         if not self.is_training:
             return inputs
 
-        input_ids = inputs["input_ids"]
+        input_ids = inputs['input_ids']
         # Only one image is supported per sample. # File: modeling_step_vl.py line 319, in _process_image_input
         #           cur_feature.append(image_features[i].view(-1, image_features.shape[-1]))
-        pixel_values = inputs.get("pixel_values")
-        num_patches = inputs.get("num_patches")
-        patch_pixel_values = inputs.get("patch_pixel_values")
+        pixel_values = inputs.get('pixel_values')
+        num_patches = inputs.get('num_patches')
+        patch_pixel_values = inputs.get('patch_pixel_values')
 
         base_model = self.get_base_model(model)
         inputs_embeds = base_model.model.language_model.embed_tokens(input_ids)
         if pixel_values is not None:
             img_inputs = base_model.model._parse_and_validate_image_input(
-                pixel_values=pixel_values, num_patches=num_patches, patch_pixel_values=patch_pixel_values
-            )
+                pixel_values=pixel_values, num_patches=num_patches, patch_pixel_values=patch_pixel_values)
 
             # [image embedding or concatenation of image embedding and patch image embedding]
             img_embeddings = base_model.model._process_image_input(img_inputs)
@@ -386,18 +373,18 @@ class Step3VLTemplate(Template):
             flat_inputs_embeds = inputs_embeds.view(-1, D)
             flat_inputs_embeds[flat_mask] = flat_img_embeds
             inputs_embeds = flat_inputs_embeds.view(B, L, D)
-        return {"inputs_embeds": inputs_embeds}
+        return {'inputs_embeds': inputs_embeds}
 
     def _data_collator_mm_data(self, batch: List[Dict[str, Any]]) -> Dict[str, Any]:
         res = super()._data_collator_mm_data(batch)
-        num_patches = self.gather_list(batch, "num_patches")
+        num_patches = self.gather_list(batch, 'num_patches')
         if num_patches:
-            res["num_patches"] = num_patches
-        patch_pixel_values = [b["patch_pixel_values"] for b in batch if b.get("patch_pixel_values") is not None]
-        patch_newline_mask = [b["patch_newline_mask"] for b in batch if b.get("patch_newline_mask") is not None]
+            res['num_patches'] = num_patches
+        patch_pixel_values = [b['patch_pixel_values'] for b in batch if b.get('patch_pixel_values') is not None]
+        patch_newline_mask = [b['patch_newline_mask'] for b in batch if b.get('patch_newline_mask') is not None]
         if patch_pixel_values:
-            res["patch_pixel_values"] = torch.concat(patch_pixel_values)
-            res["patch_newline_mask"] = torch.concat(patch_newline_mask)
+            res['patch_pixel_values'] = torch.concat(patch_pixel_values)
+            res['patch_newline_mask'] = torch.concat(patch_newline_mask)
         return res
 
 
@@ -405,14 +392,13 @@ register_template(
     QwenTemplateMeta(
         MLLMTemplateType.step3_vl,
         template_cls=Step3VLTemplate,
-        agent_template="step3_vl",
+        agent_template='step3_vl',
         default_system=None,
         is_thinking=True,
-        thinking_prefix="<think>\n",
+        thinking_prefix='<think>\n',
         default_enable_thinking=True,
         force_thinking=True,
         # prefix when the turn has no reasoning content
-        non_thinking_prefix="\n\n\n\n",
-        train_final_think_block="\n\n\n\n",
-    )
-)
+        non_thinking_prefix='\n\n\n\n',
+        train_final_think_block='\n\n\n\n',
+    ))

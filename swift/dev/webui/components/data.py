@@ -39,10 +39,10 @@ class DataloaderComponent(IteratorComponent):
         self._epochs = float(self.params.get('num_epochs', 1.0) or 1.0)
         self._epoch = 1
         if self._epochs != 1.0 and face != 'rows':
-            raise ComponentError(f"{self.node_id}: num_epochs applies to source=rows; the prompts face is single-pass")
+            raise ComponentError(f'{self.node_id}: num_epochs applies to source=rows; the prompts face is single-pass')
         if face == 'rows':
-            from twinkle.dataset import Dataset, DatasetMeta
             from twinkle.dataloader import DataLoader
+            from twinkle.dataset import Dataset, DatasetMeta
             rows = list(dataset.get('rows') or [])
             if not rows:
                 raise ComponentError(f'{self.node_id}: the dataset exposes no training rows')
@@ -109,6 +109,7 @@ def _orm_adapter(scorer: Any) -> Any:
     """Place admission scoring on its compute worker; the streaming driver receives score Futures only."""
     import uuid
     from twinkle.reward.worker import FunctionWorker
+
     from ..placement import NUMERIC_GROUP
 
     return FunctionWorker(scorer, remote_group=NUMERIC_GROUP, instance_id=uuid.uuid4().hex)
@@ -141,20 +142,17 @@ class StreamingDriverComponent(IteratorComponent):
         engines = slot_values(inputs.get('engine'))
         episode = inputs.get('episode')
         if bool(engines) == (episode is not None):
-            raise ComponentError(
-                f'{self.node_id}: streaming_driver needs exactly one of a wired engine (a sampler) '
-                'or a wired episode (a rollout)')
+            raise ComponentError(f'{self.node_id}: streaming_driver needs exactly one of a wired engine (a sampler) '
+                                 'or a wired episode (a rollout)')
         # The prompt stream must be the dataloader's SOURCE handle (the native loader rides on
         # its ``obj``); the batch data port cannot stand in for the loader.
         prompt_source = inputs.get('prompts')
         if getattr(prompt_source, 'type', None) != 'dataloader':
-            raise ComponentError(
-                f'{self.node_id}: prompts must be the dataloader\'s source control port '
-                '(the resident loader rides on it), not a data lane or another resource')
+            raise ComponentError(f'{self.node_id}: prompts must be the dataloader\'s source control port '
+                                 '(the resident loader rides on it), not a data lane or another resource')
         prompt_loader = prompt_source.obj
         if prompt_loader is None:
-            raise ComponentError(
-                f'{self.node_id}: the wired dataloader is not started yet')
+            raise ComponentError(f'{self.node_id}: the wired dataloader is not started yet')
         config_pkg = _configs()
         # The panel's scalar knobs are the REAL Config fields' convenience face
         # (dict params win; the scalars fill their Config's field when unset).
@@ -187,16 +185,20 @@ class StreamingDriverComponent(IteratorComponent):
             from .resources import build_template_from
             template = build_template_from(
                 str(self.params.get('tokenizer') or ''),
-                dict(self.params.get('template_config') or {}), self.node_id,
+                dict(self.params.get('template_config') or {}),
+                self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
             gen_config = _fill(config_pkg.GenerationConfig, gen_kv, self.node_id) if gen_kv else None
             from ..placement import NUMERIC_GROUP
             rollout = self._owned_rollout = build_rollout(
-                engines[0], template, rollout_config, remote_group=NUMERIC_GROUP,
+                engines[0],
+                template,
+                rollout_config,
+                remote_group=NUMERIC_GROUP,
                 # The recipes' expression: the completion budget over the generation knobs (no budget
                 # without an rl_config leaves the key out, which is what to_sampling_params gave).
-                sampling_params=rollout_sampling_params(
-                    rl_config.max_completion_length if rl_given else None, gen_config))
+                sampling_params=rollout_sampling_params(rl_config.max_completion_length if rl_given else None,
+                                                        gen_config))
         # max_steps counts optimizer steps, the driver counts batches. The click budget is NOT
         # passed here: a click must never make the driver terminate.
         update_rows = int(self.params.get('train_batch_size', 8) or 8) * int(
@@ -231,11 +233,12 @@ class StreamingDriverComponent(IteratorComponent):
             if transform is None:
                 import uuid
                 from twinkle.processor import TrajectoryUpdate
+
                 from ..placement import NUMERIC_GROUP
 
                 transform = self._score_update = TrajectoryUpdate(
                     remote_group=NUMERIC_GROUP, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
-            rows, _summary = transform.update(rows, updates=scores, merge_fields=('rewards',))
+            rows, _summary = transform.update(rows, updates=scores, merge_fields=('rewards', ))
         # The trajectory port projects the LAST delivered batch: downstream stages
         # wired to this port read batch data, not the control-plane object.
         self._current = rows
@@ -290,6 +293,7 @@ class ChallengerComponent(IteratorComponent):
         if self.obj is not None:
             raise ComponentError(f'{self.node_id}: challenger already started')
         from twinkle_agentic.challenger.agentic import AgenticChallenger
+
         from .resources import build_template_from
         backend = inputs.get('backend')
         if backend is None:
@@ -300,7 +304,8 @@ class ChallengerComponent(IteratorComponent):
         seed = str(self.params.get('seed') or '')
         template = build_template_from(
             str(self.params.get('tokenizer') or ''),
-            dict(self.params.get('template_config') or {}), self.node_id,
+            dict(self.params.get('template_config') or {}),
+            self.node_id,
             model_kv=dict(self.params.get('model_config') or {}))
         cfg = dict(self.params.get('challenger_config') or {})
         api = inputs.get('api')
@@ -311,10 +316,13 @@ class ChallengerComponent(IteratorComponent):
             api = APISampler(api, template)
         try:
             self.obj = AgenticChallenger(
-                backend, api=api,
+                backend,
+                api=api,
                 seed_fn=(lambda text=seed: text) if seed else None,
-                env=env, solver_rollout=inputs.get('solver_rollout'),
-                template=template, **cfg)
+                env=env,
+                solver_rollout=inputs.get('solver_rollout'),
+                template=template,
+                **cfg)
         except TypeError as exc:
             raise ComponentError(f'{self.node_id}: challenger_config: {exc}') from None
         self._batch_size = int(self.params.get('max_tasks', '8') or 8)
@@ -387,12 +395,13 @@ class GenerateStage(StageComponent):
         from swift.dev.builder.sampler import to_sampling_params
         from .resources import _configs, _fill
         gen_kv = dict(self.params.get('generation_config') or {})
-        params = (asdict(to_sampling_params(_fill(_configs().GenerationConfig, gen_kv, self.node_id)))
-                  if gen_kv else None)
+        params = (
+            asdict(to_sampling_params(_fill(_configs().GenerationConfig, gen_kv, self.node_id))) if gen_kv else None)
         transform = getattr(self, '_prompt_transform', None)
         if transform is None:
             import uuid
             from twinkle.processor import TrajectoryUpdate
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._prompt_transform = TrajectoryUpdate(
@@ -411,15 +420,20 @@ class GenerateStage(StageComponent):
         if rollout is None:
             import uuid
             from twinkle_agentic.rollout import MultiTurnRollout
-            from .resources import build_template_from
+
             from ..placement import NUMERIC_GROUP
+            from .resources import build_template_from
 
             template = build_template_from(
                 str(self.params.get('tokenizer') or ''),
-                dict(self.params.get('template_config') or {}), self.node_id,
+                dict(self.params.get('template_config') or {}),
+                self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
             rollout = MultiTurnRollout(
-                engine, template, max_turns=1, remote_group=NUMERIC_GROUP,
+                engine,
+                template,
+                max_turns=1,
+                remote_group=NUMERIC_GROUP,
                 instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
             rollouts[id(engine)] = rollout
         return rollout
@@ -467,6 +481,7 @@ class ScoreStage(StageComponent):
         if transform is None:
             import uuid
             from twinkle.processor import TrajectoryUpdate
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._score_transform = TrajectoryUpdate(
@@ -504,15 +519,19 @@ class SelectStage(StageComponent):
         if transform is None:
             import uuid
             from twinkle.processor import TrajectoryFilter
+
             from ..placement import NUMERIC_GROUP
 
             transform = self._selection = TrajectoryFilter(
                 remote_group=NUMERIC_GROUP, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
         rows, signals, scores, metric = transform.select_scored(
-            samples, mode=str(self.params.get('select') or 'threshold'),
+            samples,
+            mode=str(self.params.get('select') or 'threshold'),
             num_generations=int(self.params.get('num_generations') or 8),
-            top_k=int(self.params.get('top_k') or 1), threshold=float(self.params.get('threshold') or 0.0),
-            signals=tuple(lane_handle(item) for item in (inputs.get('signals') or ())), scores=inputs.get('score'))
+            top_k=int(self.params.get('top_k') or 1),
+            threshold=float(self.params.get('threshold') or 0.0),
+            signals=tuple(lane_handle(item) for item in (inputs.get('signals') or ())),
+            scores=inputs.get('score'))
         output = {'batch': rows, 'score': scores, 'metric': metric}
         if inputs.get('signals'):
             output['signals'] = signals

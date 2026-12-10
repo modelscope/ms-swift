@@ -1,4 +1,6 @@
 # v5 reranker training (task_type=reranker) with a pointwise objective on a single GPU.
+export USE_SWIFT_V5=1
+
 #
 # `--task_type reranker` dispatches to run_reranker, which builds a num_labels=1 cross-encoder scoring
 # head; `--loss pointwise_reranker` trains it with BCE against relevant=1 / irrelevant=0 (use

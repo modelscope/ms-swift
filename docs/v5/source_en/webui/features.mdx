@@ -20,6 +20,8 @@ TrainBench's pages fall into three groups. Task pages (training, evaluation, exp
 
 Take the training page as an example: the form on the left selects the run location, task type (SFT / PT / RL), model, dataset and tuner, while the right side shows the final command to be executed in sync. Extra arguments separated by whitespace are appended directly to the end of the command. There are three run locations, with the same form on all task pages: `local` selects local cards with `CUDA_VISIBLE_DEVICES`; `cluster` takes the Ray cluster address and card count; `remote` takes the training service address and api key, so training works even without a local GPU. The parallelism planner next to the form gives dp / fsdp / tp / pp / ep combinations and a per-card memory estimate from the card count and backend, and the GPU planner for online RL manages card placement for the actor and sampler groups.
 
+For GKD, the form exposes `teacher_model`, `teacher_backend`, `gkd_logits_topk`, `teacher_tags`, and `teacher_tag_key`. The default valid combination is `teacher_backend=sampler` with top-k 8; select `model` and leave top-k empty for full-vocabulary distillation. The parallelism planner emits `teacher_model_parallel_spec` for model teachers and `teacher_sampler_parallel_spec` for sampler teachers, whose editable dimensions are limited to TP/DP. Without an explicit teacher adapter, a same-model LoRA teacher reuses the policy's base view, while a full-parameter self-teacher loads a separate frozen teacher. GRPO also accepts a teacher-only configuration without ORM/PRM rewards.
+
 The five task types share the same create, list and detail operations. State is saved in files under `SWIFT_WEBUI_HOME`, and closing the browser does not terminate tasks. Each task directory contains `run.sh`, which can be replayed outside the page.
 
 ## agent tools
@@ -93,7 +95,7 @@ The orchestration page registers components as canvas nodes, and the wires betwe
 
 ### Usage steps
 
-1. Create a new orchestration, select the training type (LoRA / full-parameter), then choose a scaffold from "Switch example": GRPO, PPO, RFT, OPSD, RSI, SFT, DPO, KTO, Embedding, Reranker, SeqCls, Decision.
+1. Create a new orchestration, select the training type (LoRA / full-parameter), then choose a scaffold from "Switch example": GRPO, PPO, RFT, RSI, SFT, DPO, KTO, Embedding, Reranker, SeqCls, Decision.
 2. Edit the canvas: click a node and change its arguments in the panel (model id, dataset, learning rate, the epsilon / beta of the loss); drag new nodes in from the left panel and draw wires to connect ports. Ports are validated by data type, and illegal connections are rejected during editing.
 3. Select the run location in "Global configuration" at the top left: local cards, cluster card count, or the remote training service.
 4. Click any node to run up to that node, and view the actual output of that node in the right panel (samples delivered by the sampling engine, advantage values written back by advantage estimation, the receipt of the training step). "Run all" executes the complete graph.

@@ -1,6 +1,5 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
-
 import pytest
 
 pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
@@ -61,15 +60,22 @@ def test_chat_completion_non_streaming(server):
 
 def test_chat_completion_streaming(server):
     """A streaming chat completion is a sequence of ``chat.completion.chunk`` SSE frames ending in [DONE]."""
-    lines = list(server.stream('/chat/completions', {
-        'model': SERVED,
-        'messages': [{'role': 'user', 'content': 'Count from one to three.'}],
-        'max_tokens': 32,
-        'stream': True,
-    }))
+    lines = list(
+        server.stream(
+            '/chat/completions', {
+                'model': SERVED,
+                'messages': [{
+                    'role': 'user',
+                    'content': 'Count from one to three.'
+                }],
+                'max_tokens': 32,
+                'stream': True,
+            }))
     assert lines[-1].strip() == 'data: [DONE]'
-    chunks = [json.loads(line[len('data: '):]) for line in lines if line.startswith('data: ')
-              and line.strip() != 'data: [DONE]']
+    chunks = [
+        json.loads(line[len('data: '):]) for line in lines
+        if line.startswith('data: ') and line.strip() != 'data: [DONE]'
+    ]
     assert chunks, 'no streamed chunks'
     assert all(c['object'] == 'chat.completion.chunk' for c in chunks)
     # the first frame announces the assistant role; content deltas accumulate to a non-empty completion
@@ -98,14 +104,20 @@ def test_text_completion(server):
 
 def test_infer_returns_token_level_records(server):
     """/infer returns per-prompt token ids, logprobs and each sequence's ``new_input_feature``."""
-    resp = server.post('/infer', {
-        'infer_requests': [{'messages': [{'role': 'user', 'content': 'Hi'}]}],
-        'request_config': {
-            'model': SERVED,
-            'max_tokens': 16,
-            'temperature': 0.0
-        },
-    })
+    resp = server.post(
+        '/infer', {
+            'infer_requests': [{
+                'messages': [{
+                    'role': 'user',
+                    'content': 'Hi'
+                }]
+            }],
+            'request_config': {
+                'model': SERVED,
+                'max_tokens': 16,
+                'temperature': 0.0
+            },
+        })
     resp.raise_for_status()
     records = resp.json()
     assert isinstance(records, list) and len(records) == 1
@@ -160,7 +172,10 @@ def test_unknown_model_is_rejected_with_explicit_routing(server):
     """Routing is explicit even with a single served model: an unknown ``model`` 404s model_not_found."""
     resp = server.post('/chat/completions', {
         'model': 'not-a-real-model',
-        'messages': [{'role': 'user', 'content': 'Hi'}],
+        'messages': [{
+            'role': 'user',
+            'content': 'Hi'
+        }],
         'max_tokens': 8,
     })
     assert resp.status_code == 404

@@ -3,25 +3,22 @@
 not the policy's (processor_cp_size decides padding_free); CPU-only."""
 import pytest
 
-from swift.dev.config import (
-    DatasetConfig,
-    DistributedConfig,
-    ModelConfig,
-    RewardConfig,
-    RLConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (DatasetConfig, DistributedConfig, ModelConfig, RewardConfig, RLConfig, TemplateConfig,
+                              TrainConfig, TunerConfig)
 from swift.dev.processor.base import processor_cp_size
 from swift.dev.recipe.configs import RecipeConfigs
 
 
 def _configs(policy_dist, critic_spec):
     return RecipeConfigs(
-        model=ModelConfig(model='unused'), template=TemplateConfig(), dataset=DatasetConfig(),
-        train=TrainConfig(), distributed=policy_dist, tuner=TunerConfig(tuner='lora'),
-        rl=RLConfig(rl_type='ppo', critic_parallel_spec=critic_spec), reward=RewardConfig())
+        model=ModelConfig(model='unused'),
+        template=TemplateConfig(),
+        dataset=DatasetConfig(),
+        train=TrainConfig(),
+        distributed=policy_dist,
+        tuner=TunerConfig(tuner='lora'),
+        rl=RLConfig(rl_type='ppo', critic_parallel_spec=critic_spec),
+        reward=RewardConfig())
 
 
 def _capture_critic_dist(configs, device_mesh):
@@ -48,8 +45,7 @@ def test_critic_preprocessing_uses_its_own_cp_width(critic_spec, expected_cp, ex
     from twinkle import DeviceMesh
 
     configs = _configs(
-        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, nproc_per_node=2),
-        critic_spec)
+        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, nproc_per_node=2), critic_spec)
     mesh = DeviceMesh.from_spec(critic_spec) if critic_spec else None
     value_dist, kwargs = _capture_critic_dist(configs, mesh)
 
@@ -64,9 +60,12 @@ def test_critic_axes_follow_the_critic_spec_not_the_policy():
 
     configs = _configs(
         DistributedConfig(
-            backend='megatron', mode='local', nproc_per_node=4, tensor_model_parallel_size=2,
-            context_parallel_size=2, pipeline_model_parallel_size=1),
-        'tp2')
+            backend='megatron',
+            mode='local',
+            nproc_per_node=4,
+            tensor_model_parallel_size=2,
+            context_parallel_size=2,
+            pipeline_model_parallel_size=1), 'tp2')
     value_dist, _ = _capture_critic_dist(configs, DeviceMesh.from_spec('tp2'))
     assert value_dist.parallel_spec == 'tp2'
     assert value_dist.tensor_model_parallel_size == 2
@@ -77,8 +76,7 @@ def test_critic_axes_follow_the_critic_spec_not_the_policy():
 
 def test_spec_less_critic_is_single_rank_even_under_a_wide_policy():
     configs = _configs(
-        DistributedConfig(backend='megatron', mode='local', nproc_per_node=4, context_parallel_size=2),
-        None)
+        DistributedConfig(backend='megatron', mode='local', nproc_per_node=4, context_parallel_size=2), None)
     value_dist, _ = _capture_critic_dist(configs, None)
     assert value_dist.nproc_per_node == 1
     assert value_dist.parallel_spec == 'dp1'

@@ -5,9 +5,8 @@ post-conditions are read back from the written checkpoint. Heavy tests are ``slo
 gated."""
 import json
 import os
-from typing import Any, Dict, List, Optional
-
 import pytest
+from typing import Any, Dict, List, Optional
 
 #: Real cached 0.5B, for the paths that need genuine generation quality (vLLM rollout determinism,
 #: legacy loss parity). Wiring-only paths use the tiny random checkpoints below instead.
@@ -15,9 +14,8 @@ MODEL_TEXT = 'Qwen/Qwen2.5-0.5B-Instruct'
 
 #: The online family rolls out on an independent vLLM/SGLang sampler and weight-syncs into it; the
 #: offline preference family only forwards a fixed chosen/rejected dataset. Mirrors run_rl's dispatch.
-ONLINE_TYPES = frozenset({'grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd'})
+ONLINE_TYPES = frozenset({'grpo', 'ppo', 'rft', 'gkd'})
 OFFLINE_TYPES = frozenset({'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'})
-
 
 # --- the driver -----------------------------------------------------------------------------
 
@@ -88,34 +86,17 @@ def rl_configs(
     greedy generation, ``logging_steps=1``, and ``dataset_shuffle`` off for reproducible
     parity/resume runs.
     """
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        GenerationConfig,
-        LoggingConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        PluginConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RLConfig,
-        RolloutConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
+                                  MegatronConfig, ModelConfig, MoEConfig, PluginConfig, QuantizeConfig, RewardConfig,
+                                  RLConfig, RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
 
     def _merge(cls, over, **base):
         return cls(**{**base, **(over or {})})
 
     datasets = [dataset] if isinstance(dataset, str) else list(dataset)
-    model_config = _merge(
-        ModelConfig, model_over, model=model, model_type=model_type, torch_dtype='bfloat16')
+    model_config = _merge(ModelConfig, model_over, model=model, model_type=model_type, torch_dtype='bfloat16')
     template_config = _merge(TemplateConfig, template_over, template=template, max_length=1024)
-    dataset_config = _merge(
-        DatasetConfig, dataset_over, dataset=datasets, dataset_shuffle=False, data_seed=42)
+    dataset_config = _merge(DatasetConfig, dataset_over, dataset=datasets, dataset_shuffle=False, data_seed=42)
     train_base = dict(
         learning_rate=1e-4,
         per_device_train_batch_size=1,
@@ -128,8 +109,7 @@ def rl_configs(
     if backend != 'megatron':
         train_base['optim'] = 'adamw'
     train_config = _merge(TrainConfig, train_over, **train_base)
-    distributed_config = _merge(
-        DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
+    distributed_config = _merge(DistributedConfig, dist_over, backend=backend, mode='ray', nproc_per_node=nproc)
     checkpoint_config = _merge(
         CheckpointConfig, ckpt_over, output_dir=out_dir, save_strategy='steps', save_steps=max_steps)
     tuner_config = None
@@ -187,7 +167,6 @@ def lora_b_nonzero(ckpt_dir: str) -> bool:
     """True if some ``lora_B`` read back from the checkpoint safetensors is non-zero; it starts at
     exactly zero, so non-zero on disk proves the optimizer really updated the adapter."""
     import glob
-
     from safetensors.torch import load_file
 
     for path in glob.glob(os.path.join(ckpt_dir, '*.safetensors')):
@@ -227,20 +206,27 @@ def tiny_qwen2_5_teacher(tmp_path_factory):
 
 
 @pytest.fixture(scope='session')
-def tiny_qwen2_5_teacher2(tmp_path_factory):
-    """A third distinct tiny checkpoint so MOPD's multi-teacher blend mixes two DIFFERENT
-    distributions; identical channels would hide a dropped or duplicated-channel bug."""
-    from tests.v5.tiny import TinyModel
-    dest = tmp_path_factory.mktemp('tiny_qwen2_5_teacher2') / 'model'
-    return TinyModel.build(dest)
-
-
-@pytest.fixture(scope='session')
 def tiny_qwen3_moe(tmp_path_factory):
     """A tiny random-weight Qwen3-MoE checkpoint (4 experts) for the R2/R3 + MoE-backend dimensions."""
     from tests.v5.tiny import TinyModel
     from tests.v5.tiny_loader import loader_builder
     dest = tmp_path_factory.mktemp('tiny_qwen3_moe') / 'model'
+    return TinyModel.build(
+        dest,
+        tokenizer_id='Qwen/Qwen3-30B-A3B',
+        builder=loader_builder('qwen3_moe'),
+        num_experts=4,
+        num_experts_per_tok=2,
+        moe_intermediate_size=128,
+    )
+
+
+@pytest.fixture(scope='session')
+def tiny_qwen3_moe_teacher(tmp_path_factory):
+    """A distinct tiny Qwen3-MoE checkpoint for non-self teacher parallelism tests."""
+    from tests.v5.tiny import TinyModel
+    from tests.v5.tiny_loader import loader_builder
+    dest = tmp_path_factory.mktemp('tiny_qwen3_moe_teacher') / 'model'
     return TinyModel.build(
         dest,
         tokenizer_id='Qwen/Qwen3-30B-A3B',
@@ -339,16 +325,20 @@ def kto_rows(n: int = 8) -> List[dict]:
     rows = []
     for i in range(n):
         rows.append({
-            'messages': [{
-                'role': 'user',
-                'content': _PROMPTS[i % len(_PROMPTS)]
-            }, {
-                'role': 'assistant',
-                # Completions must be pairwise distinct: the encoder builds its mismatched KL batch
-                # from different rows' completions and refuses an all-identical batch.
-                'content': f'a good answer {i}' if i % 2 == 0 else f'a bad answer {i}'
-            }],
-            'label': i % 2 == 0,
+            'messages': [
+                {
+                    'role': 'user',
+                    'content': _PROMPTS[i % len(_PROMPTS)]
+                },
+                {
+                    'role': 'assistant',
+                    # Completions must be pairwise distinct: the encoder builds its mismatched KL batch
+                    # from different rows' completions and refuses an all-identical batch.
+                    'content': f'a good answer {i}' if i % 2 == 0 else f'a bad answer {i}'
+                }
+            ],
+            'label':
+            i % 2 == 0,
         })
     return rows
 
@@ -364,13 +354,14 @@ def rft_math_rows(n: int = 4) -> List[dict]:
                 'role': 'user',
                 'content': f'Compute the answer and put it in \\boxed{{}}. Target value is {answer}.'
             }],
-            'solution': f'The answer is \\boxed{{{answer}}}.',
+            'solution':
+            f'The answer is \\boxed{{{answer}}}.',
         })
     return rows
 
 
-def opsd_rows(n: int = 4) -> List[dict]:
-    """OPSD rows: a prompt plus a privileged ``teacher_prompt`` (mirrors examples/rl/data/opsd.jsonl)."""
+def privileged_rows(n: int = 4) -> List[dict]:
+    """Privileged GKD rows: a prompt plus a ``teacher_prompt`` (mirrors examples/rl/data/privileged.jsonl)."""
     rows = []
     for i in range(n):
         rows.append({
@@ -427,8 +418,8 @@ def rl_data(tmp_path, write_jsonl):
         def rft_math(self, n: int = 4):
             return write_jsonl(tmp_path / 'rft_math.jsonl', rft_math_rows(n))
 
-        def opsd(self, n: int = 4):
-            return write_jsonl(tmp_path / 'opsd.jsonl', opsd_rows(n))
+        def privileged(self, n: int = 4):
+            return write_jsonl(tmp_path / 'privileged.jsonl', privileged_rows(n))
 
         def multimodal(self, n_images: int = 2):
             images = [write_image(tmp_path / f'img_{i}.png') for i in range(n_images)]

@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
+import pytest
 import socket
 import subprocess
 import sys
-
-import pytest
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 
@@ -43,10 +42,10 @@ def test_hf_to_mcore_to_hf_roundtrip(tmp_path):
     hf_out = str(tmp_path / 'hf')
 
     # --- HF safetensors -> mcore torch_dist -------------------------------------------------
-    rc = _run_export(
-        ['--backend', 'megatron', '--model', model_path, '--model_type', 'qwen2',
-         '--to_mcore', 'true', '--output_dir', mcore_dir],
-        str(tmp_path / 'to_mcore.log'))
+    rc = _run_export([
+        '--backend', 'megatron', '--model', model_path, '--model_type', 'qwen2', '--to_mcore', 'true', '--output_dir',
+        mcore_dir
+    ], str(tmp_path / 'to_mcore.log'))
     assert rc == 0, f'--to_mcore exited {rc}; see {tmp_path / "to_mcore.log"}'
     assert os.path.isfile(os.path.join(mcore_dir, 'args.json')), 'to_mcore did not write args.json'
     assert os.path.isdir(os.path.join(mcore_dir, 'iter_0000001')), 'to_mcore did not write the dist checkpoint'
@@ -55,9 +54,8 @@ def test_hf_to_mcore_to_hf_roundtrip(tmp_path):
     # --model is passed explicitly (the source architecture); it also rides in mcore_dir/args.json, which
     # the to_hf step would otherwise restore, so the two agree.
     rc = _run_export([
-        '--backend', 'megatron', '--model', model_path, '--model_type', 'qwen2',
-        '--mcore_model', mcore_dir, '--to_hf', 'true',
-        '--safe_serialization', 'true', '--output_dir', hf_out
+        '--backend', 'megatron', '--model', model_path, '--model_type', 'qwen2', '--mcore_model', mcore_dir, '--to_hf',
+        'true', '--safe_serialization', 'true', '--output_dir', hf_out
     ], str(tmp_path / 'to_hf.log'))
     assert rc == 0, f'--to_hf exited {rc}; see {tmp_path / "to_hf.log"}'
     assert os.path.isfile(os.path.join(hf_out, 'config.json')), 'to_hf did not write config.json'

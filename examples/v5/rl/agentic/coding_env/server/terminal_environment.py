@@ -21,8 +21,14 @@ RUN_COMMAND_TOOL = {
         'parameters': {
             'type': 'object',
             'properties': {
-                'command': {'type': 'string', 'description': 'The shell command to execute.'},
-                'cwd': {'type': 'string', 'description': 'Working directory (optional).'},
+                'command': {
+                    'type': 'string',
+                    'description': 'The shell command to execute.'
+                },
+                'cwd': {
+                    'type': 'string',
+                    'description': 'Working directory (optional).'
+                },
             },
             'required': ['command'],
         },
@@ -33,7 +39,9 @@ RUN_COMMAND_TOOL = {
 class TerminalEnvironment:
     """The Environment class OpenEnv's discovery resolves for ``coding_env``."""
 
-    def __init__(self, workspace: Optional[str] = None, command_timeout: int = 60,
+    def __init__(self,
+                 workspace: Optional[str] = None,
+                 command_timeout: int = 60,
                  memory_limit_gb: Optional[float] = 2.0):
         self._workspace = workspace or tempfile.mkdtemp(prefix='coding_env_')
         os.makedirs(self._workspace, exist_ok=True)
@@ -69,9 +77,12 @@ class TerminalEnvironment:
         cwd = os.path.join(self._workspace, cwd) if cwd else self._workspace
         preexec = _address_space_cap(self._memory_limit_gb)
         try:
-            proc = subprocess.run(
-                ['bash', '-c', command], cwd=cwd, capture_output=True, text=True,
-                timeout=self._command_timeout, preexec_fn=preexec)
+            proc = subprocess.run(['bash', '-c', command],
+                                  cwd=cwd,
+                                  capture_output=True,
+                                  text=True,
+                                  timeout=self._command_timeout,
+                                  preexec_fn=preexec)
             observation = (proc.stdout or '') + (('\n[stderr]\n' + proc.stderr) if proc.stderr else '')
             observation = observation.strip()[:MAX_OBSERVATION_CHARS] or \
                 f'(no output, exit code {proc.returncode})'
@@ -97,6 +108,7 @@ def _address_space_cap(memory_limit_gb: Optional[float]):
 
     def cap() -> None:
         import resource
-        limit = int(memory_limit_gb * 1024 ** 3)
+        limit = int(memory_limit_gb * 1024**3)
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+
     return cap

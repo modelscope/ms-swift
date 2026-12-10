@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-import types
-
 import pytest
 import torch
 import torch.nn.functional as F
+import types
 
 from swift.loss.reranker import ListwiseRerankerLoss, PointwiseRerankerLoss
 
@@ -53,8 +52,7 @@ def test_a_group_smaller_than_the_minimum_is_skipped_not_scored(monkeypatch):
 def test_labels_without_a_positive_score_zero():
     """The zero must stay graph-connected (requires_grad=True): the Trainer calls backward()
     on it, so the fixture logits carry a graph as a real model output does."""
-    outputs = types.SimpleNamespace(
-        logits=torch.tensor([[3.], [2.], [1.]], dtype=torch.float, requires_grad=True))
+    outputs = types.SimpleNamespace(logits=torch.tensor([[3.], [2.], [1.]], dtype=torch.float, requires_grad=True))
     loss = _loss(ListwiseRerankerLoss)(outputs, torch.tensor([0, 0, 0]))
     assert loss.requires_grad
     assert float(loss.detach()) == 0.0

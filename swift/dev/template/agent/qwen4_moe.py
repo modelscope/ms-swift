@@ -25,7 +25,7 @@ class Qwen4MoeAgentTemplate(BaseAgentTemplate):
     agent forms stay identical. Tool results render as bare content (no wrapper).
     """
 
-    tool_call_start = "<tool_call>"
+    tool_call_start = '<tool_call>'
 
     def get_toolcall(self, response: str, tools: Optional[List[Any]] = None) -> List[Function]:
         functions = []

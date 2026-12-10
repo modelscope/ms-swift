@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from typing import List, Optional, Tuple, Union
-
-import json
 
 from ..utils import Prompt
 from .base import BaseAgentTemplate
@@ -24,7 +23,7 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
       <|open|>message role="tool" tool="{name}" index="{i}"<|sep|>{content}<|close|>message<|sep|><|end_of_msg|>
     """
 
-    tool_call_start = "<|open|>tools<|sep|>"
+    tool_call_start = '<|open|>tools<|sep|>'
 
     @staticmethod
     def _deep_sort(obj):
@@ -36,25 +35,25 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
 
     @staticmethod
     def _escape_attr(value) -> str:
-        return str(value).replace("&", "&amp;").replace('"', "&quot;")
+        return str(value).replace('&', '&amp;').replace('"', '&quot;')
 
     @staticmethod
     def _unescape_attr(value: str) -> str:
-        return value.replace("&quot;", '"').replace("&amp;", "&")
+        return value.replace('&quot;', '"').replace('&amp;', '&')
 
     @staticmethod
     def _xtml_type(value) -> str:
         if isinstance(value, bool):
-            return "boolean"
+            return 'boolean'
         if value is None:
-            return "null"
+            return 'null'
         if isinstance(value, (int, float)):
-            return "number"
+            return 'number'
         if isinstance(value, str):
-            return "string"
+            return 'string'
         if isinstance(value, dict):
-            return "object"
-        return "array"
+            return 'object'
+        return 'array'
 
     @staticmethod
     def _xtml_value(value) -> str:
@@ -78,9 +77,9 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
                 arguments = {}
                 for key, arg_type, value in re.findall(arg_pattern, body, re.DOTALL):
                     key = self._unescape_attr(key)
-                    if arg_type == "string":
+                    if arg_type == 'string':
                         arguments[key] = value
-                    elif arg_type == "null":
+                    elif arg_type == 'null':
                         arguments[key] = None
                     else:
                         parsed = self._parse_json(value)
@@ -93,8 +92,8 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
 
     def _format_tools(self, tools: List[Union[str, dict]], system: Optional[str] = None, user_message=None) -> str:
         tools = self._deep_sort([self.wrap_tool(tool) for tool in tools])
-        tools_json = json.dumps(tools, ensure_ascii=False, separators=(",", ":"))
-        tool_content = f"# Tools\nHere are the available tools, described in JSONSchema.\n\n```json\n{tools_json}\n```"
+        tools_json = json.dumps(tools, ensure_ascii=False, separators=(',', ':'))
+        tool_content = f'# Tools\nHere are the available tools, described in JSONSchema.\n\n```json\n{tools_json}\n```'
         # Hijack the `<|open|>message {{SYSTEM}}<|close|>message<|sep|><|end_of_msg|>` system
         # prefix so the tool-declare message is rendered before the plain system message.
         res = f'role="system" type="tool-declare"<|sep|>{tool_content}'
@@ -105,53 +104,49 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
     def _format_tool_calls(self, tool_call_messages) -> str:
         calls = []
         for index, message in enumerate(tool_call_messages, start=1):
-            tool_call = self._parse_tool_call(message["content"])
-            name, arguments = tool_call["name"], tool_call["arguments"]
+            tool_call = self._parse_tool_call(message['content'])
+            name, arguments = tool_call['name'], tool_call['arguments']
             call = [f'<|open|>call tool="{self._escape_attr(name)}" index="{index}"<|sep|>']
             if isinstance(arguments, dict):
                 for key, value in arguments.items():
-                    call.append(
-                        f'<|open|>argument key="{self._escape_attr(key)}" '
-                        f'type="{self._xtml_type(value)}"<|sep|>'
-                        f"{self._xtml_value(value)}<|close|>argument<|sep|>"
-                    )
+                    call.append(f'<|open|>argument key="{self._escape_attr(key)}" '
+                                f'type="{self._xtml_type(value)}"<|sep|>'
+                                f'{self._xtml_value(value)}<|close|>argument<|sep|>')
             else:
                 # non-object arguments fall back to a raw json block
                 json_block = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
                 call.append(f'<|open|>json type="object"<|sep|>{json_block}<|close|>json<|sep|>')
-            call.append("<|close|>call<|sep|>")
-            calls.append("".join(call))
+            call.append('<|close|>call<|sep|>')
+            calls.append(''.join(call))
         return f"<|open|>tools<|sep|>{''.join(calls)}<|close|>tools<|sep|>"
 
     def _add_tool_call_prefix(self, tool_content: str, pre_message=None) -> str:
         # Without a preceding assistant text message (whose converted content already ends
         # with `<|close|>response<|sep|>`), the empty response channel must be closed here.
-        if pre_message is None or pre_message["role"] != "assistant":
-            tool_content = "<|close|>response<|sep|>" + tool_content
+        if pre_message is None or pre_message['role'] != 'assistant':
+            tool_content = '<|close|>response<|sep|>' + tool_content
         return tool_content
 
     def _format_tool_responses(
         self,
         assistant_content,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         contents = assistant_content if isinstance(assistant_content, list) else [assistant_content]
-        joined = "".join(c for c in contents if isinstance(c, str))
+        joined = ''.join(c for c in contents if isinstance(c, str))
         with_action = self.keyword.action in joined and self.keyword.action_input in joined
         if with_action:
             return super()._format_tool_responses(assistant_content, tool_messages)
         # `tool`/`index` attributes are resolved from the preceding assistant tool calls,
         # in call order (aligned with the `tool_index` enumeration in encoding_k3.py).
         names = re.findall(r'<\|open\|>call tool="(.*?)" index="\d+"<\|sep\|>', joined)
-        res = ["<|close|>message<|sep|><|end_of_msg|>"]
+        res = ['<|close|>message<|sep|><|end_of_msg|>']
         for index, tool_message in enumerate(tool_messages, start=1):
             if index <= len(names):
                 name = self._unescape_attr(names[index - 1])
             else:
-                name = tool_message.get("tool") or tool_message.get("name") or ""
-            res.append(
-                f'<|open|>message role="tool" tool="{self._escape_attr(name)}" index="{index}"<|sep|>'
-                f"{tool_message['content']}<|close|>message<|sep|><|end_of_msg|>"
-            )
+                name = tool_message.get('tool') or tool_message.get('name') or ''
+            res.append(f'<|open|>message role="tool" tool="{self._escape_attr(name)}" index="{index}"<|sep|>'
+                       f"{tool_message['content']}<|close|>message<|sep|><|end_of_msg|>")
         res.append('<|open|>message role="assistant"<|sep|>')
         return assistant_content, res

@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 if TYPE_CHECKING:
@@ -31,11 +32,10 @@ def quantizer_kwargs(quantize_config: QuantizeConfig,
             bnb_4bit_quant_storage=quantize_config.bnb_4bit_quant_storage,
             llm_int8_skip_modules=modules_to_not_convert)
     elif method == 'hqq':
-        kwargs.update(axis=quantize_config.hqq_axis, group_size=quantize_config.group_size,
-                      skip_modules=modules_to_not_convert)
+        kwargs.update(
+            axis=quantize_config.hqq_axis, group_size=quantize_config.group_size, skip_modules=modules_to_not_convert)
     elif method in {'awq', 'gptq', 'gptq_v2'}:
-        kwargs.update(group_size=quantize_config.group_size,
-                      batch_size=quantize_config.quant_batch_size)
+        kwargs.update(group_size=quantize_config.group_size, batch_size=quantize_config.quant_batch_size)
     elif method in {'eetq', 'quanto', 'fp8'}:
         kwargs['modules_to_not_convert'] = modules_to_not_convert
     kwargs = {name: value for name, value in kwargs.items() if value is not None}
@@ -79,9 +79,8 @@ def build_load_quantization_config(quantize_config: Optional[QuantizeConfig],
         return None
     method = quantize_config.quant_method
     if method in CALIBRATION_QUANT_METHODS:
-        raise ValueError(
-            f'quant_method={method!r} is a calibration/export method, not a load-time quantizer. '
-            'Load an already quantized checkpoint without --quant_method, or use bnb/hqq/eetq/quanto/fp8.')
+        raise ValueError(f'quant_method={method!r} is a calibration/export method, not a load-time quantizer. '
+                         'Load an already quantized checkpoint without --quant_method, or use bnb/hqq/eetq/quanto/fp8.')
     if method not in LOAD_TIME_QUANT_METHODS:
         raise ValueError(f'Unknown load-time quantization method: {method!r}.')
     from twinkle.quantizer import get_quantizer

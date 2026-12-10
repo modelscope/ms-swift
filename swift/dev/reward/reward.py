@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from twinkle.data_format import ground_truth, last_assistant_text
+from twinkle.reward.base import Reward
 from typing import Any, Callable, List, Optional, Sequence, Tuple
 
 from swift.dev.utils.plugin import PluginRegistry, SwiftPlugin
-from twinkle.data_format import ground_truth, last_assistant_text
-from twinkle.reward.base import Reward
 
 # A reward rule: (trajectories, **kwargs) -> one score per trajectory.
 RewardFunc = Callable[..., List[float]]
@@ -66,8 +66,7 @@ class _AwaitableToSync:
         return result
 
 
-def get_reward_funcs(reward_funcs: Sequence[Any],
-                     config: Optional[Any] = None) -> Tuple[List[RewardFunc], List[str]]:
+def get_reward_funcs(reward_funcs: Sequence[Any], config: Optional[Any] = None) -> Tuple[List[RewardFunc], List[str]]:
     """Resolve reward specs to callables + display names.
 
     A spec is a name registered at the ``reward`` extension point (instantiated as ``cls(args=config)``

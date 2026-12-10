@@ -51,8 +51,16 @@ def _jev_head():
     return JevVerbalizerHead(
         bias=[0.0] * 24,
         verbalizer_ids=list(range(100, 124)),
-        ranges={'noul': (0, 2), 'choice': (8, 24), 'score': (2, 8)},
-        temperatures={'noul': 1.0, 'choice': 1.0, 'score': 1.0},
+        ranges={
+            'noul': (0, 2),
+            'choice': (8, 24),
+            'score': (2, 8)
+        },
+        temperatures={
+            'noul': 1.0,
+            'choice': 1.0,
+            'score': 1.0
+        },
     )
 
 
@@ -109,18 +117,21 @@ def test_export_fallback_rebuilds_via_loader_when_no_artifacts(tmp_path, monkeyp
     adapter = tmp_path / 'adapter'
     adapter.mkdir()
     trained_bias = torch.linspace(-2.0, 2.0, 24)
-    save_file({'task_head.bias': trained_bias.clone(),
-               'task_head.verbalizer_ids': torch.arange(100, 124),
-               'task_head.ranges': torch.tensor([[0, 2], [8, 24], [2, 8]]),
-               'task_head.head_temperature': torch.tensor(1.0),
-               'task_head.temperatures': torch.tensor([1.0, 1.0, 1.0])},
-              str(adapter / 'task_head.safetensors'))
+    save_file(
+        {
+            'task_head.bias': trained_bias.clone(),
+            'task_head.verbalizer_ids': torch.arange(100, 124),
+            'task_head.ranges': torch.tensor([[0, 2], [8, 24], [2, 8]]),
+            'task_head.head_temperature': torch.tensor(1.0),
+            'task_head.temperatures': torch.tensor([1.0, 1.0, 1.0])
+        }, str(adapter / 'task_head.safetensors'))
 
     class _Meta:
         model_type = 'generic_decision'
         task_type = 'decision'
 
     class _Model(nn.Module):
+
         def __init__(self):
             super().__init__()
             self.scoring_head = _jev_head()

@@ -6,27 +6,27 @@ from .base import ModelArch, ModelLoader, register_model
 
 @register_model
 class Ernie4_5Loader(ModelLoader):
-    model_type = "ernie4_5"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["Ernie4_5_ForCausalLM"]
-    template = "ernie"
+    model_type = 'ernie4_5'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['Ernie4_5_ForCausalLM']
+    template = 'ernie'
     models = [
-        ("PaddlePaddle/ERNIE-4.5-0.3B-Base-PT", "baidu/ERNIE-4.5-0.3B-PT"),
-        ("PaddlePaddle/ERNIE-4.5-0.3B-PT", "baidu/ERNIE-4.5-0.3B-PT"),
+        ('PaddlePaddle/ERNIE-4.5-0.3B-Base-PT', 'baidu/ERNIE-4.5-0.3B-PT'),
+        ('PaddlePaddle/ERNIE-4.5-0.3B-PT', 'baidu/ERNIE-4.5-0.3B-PT'),
     ]
 
 
 @register_model
 class Ernie4_5MoeLoader(ModelLoader):
-    model_type = "ernie4_5_moe"
-    model_cls = "transformers:AutoModelForCausalLM"
-    architectures = ["Ernie4_5_MoeForCausalLM"]
-    template = "ernie"
+    model_type = 'ernie4_5_moe'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    architectures = ['Ernie4_5_MoeForCausalLM']
+    template = 'ernie'
     models = [
-        ("PaddlePaddle/ERNIE-4.5-21B-A3B-Base-PT", "baidu/ERNIE-4.5-21B-A3B-Base-PT"),
-        ("PaddlePaddle/ERNIE-4.5-21B-A3B-PT", "baidu/ERNIE-4.5-21B-A3B-PT"),
-        ("PaddlePaddle/ERNIE-4.5-300B-A47B-Base-PT", "baidu/ERNIE-4.5-300B-A47B-Base-PT"),
-        ("PaddlePaddle/ERNIE-4.5-300B-A47B-PT", "baidu/ERNIE-4.5-300B-A47B-PT"),
+        ('PaddlePaddle/ERNIE-4.5-21B-A3B-Base-PT', 'baidu/ERNIE-4.5-21B-A3B-Base-PT'),
+        ('PaddlePaddle/ERNIE-4.5-21B-A3B-PT', 'baidu/ERNIE-4.5-21B-A3B-PT'),
+        ('PaddlePaddle/ERNIE-4.5-300B-A47B-Base-PT', 'baidu/ERNIE-4.5-300B-A47B-Base-PT'),
+        ('PaddlePaddle/ERNIE-4.5-300B-A47B-PT', 'baidu/ERNIE-4.5-300B-A47B-PT'),
     ]
 
 
@@ -34,10 +34,10 @@ class Ernie4_5MoeLoader(ModelLoader):
 class Ernie4_5MoeThinkingLoader(Ernie4_5MoeLoader):
     """The ERNIE-4.5 MoE Thinking checkpoint, which uses the ``ernie_thinking`` chat format."""
 
-    model_type = "ernie4_5_moe_thinking"
+    model_type = 'ernie4_5_moe_thinking'
     architectures = []
-    template = "ernie_thinking"
-    models = [("PaddlePaddle/ERNIE-4.5-21B-A3B-Thinking", "baidu/ERNIE-4.5-21B-A3B-Thinking")]
+    template = 'ernie_thinking'
+    models = [('PaddlePaddle/ERNIE-4.5-21B-A3B-Thinking', 'baidu/ERNIE-4.5-21B-A3B-Thinking')]
 
 
 @register_model
@@ -48,25 +48,25 @@ class PaddleOCR1_5Loader(ModelLoader):
     fall back to the broken in-tree class. No ``architectures`` entry; resolution is by checkpoint id.
     """
 
-    model_type = "paddleocr_vl"
-    model_cls = "transformers:AutoModelForCausalLM"
-    template = "paddle_ocr_1_5"
-    requires = ["transformers>=5.0"]
+    model_type = 'paddleocr_vl'
+    model_cls = 'transformers:AutoModelForCausalLM'
+    template = 'paddle_ocr_1_5'
+    requires = ['transformers>=5.0']
     is_multimodal = True
-    tags = ["vision"]
+    tags = ['vision']
     trust_remote_code = True
     models = [
-        ("PaddlePaddle/PaddleOCR-VL-1.5", "PaddlePaddle/PaddleOCR-VL-1.5"),
-        ("PaddlePaddle/PaddleOCR-VL-1.6", "PaddlePaddle/PaddleOCR-VL-1.6"),
+        ('PaddlePaddle/PaddleOCR-VL-1.5', 'PaddlePaddle/PaddleOCR-VL-1.5'),
+        ('PaddlePaddle/PaddleOCR-VL-1.6', 'PaddlePaddle/PaddleOCR-VL-1.6'),
     ]
 
     @property
     def model_arch(self) -> ModelArch:
         # Remote-code layout is flat: visual / mlp_AR / model / lm_head sit directly on the top module.
         return ModelArch(
-            language_model=["model", "lm_head"],
-            aligner="mlp_AR",
-            vision_tower="visual",
+            language_model=['model', 'lm_head'],
+            aligner='mlp_AR',
+            vision_tower='visual',
         )
 
 
@@ -79,28 +79,28 @@ class ErnieVLLoader(ModelLoader):
     runs in ``build_model`` rather than ``process_model``.
     """
 
-    model_type = "ernie_vl"
-    model_cls = "transformers:AutoModelForImageTextToText"
-    architectures = ["Ernie4_5_VLMoeForConditionalGeneration"]
-    template = "ernie_vl"
-    requires = ["transformers>=4.52", "moviepy"]
+    model_type = 'ernie_vl'
+    model_cls = 'transformers:AutoModelForImageTextToText'
+    architectures = ['Ernie4_5_VLMoeForConditionalGeneration']
+    template = 'ernie_vl'
+    requires = ['transformers>=4.52', 'moviepy']
     is_multimodal = True
-    tags = ["vision"]
+    tags = ['vision']
     is_moe = True
     models = [
-        ("PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT", "baidu/ERNIE-4.5-VL-28B-A3B-PT"),
-        ("PaddlePaddle/ERNIE-4.5-VL-424B-A47B-PT", "baidu/ERNIE-4.5-VL-424B-A47B-PT"),
-        ("PaddlePaddle/ERNIE-4.5-VL-28B-A3B-Base-PT", "baidu/ERNIE-4.5-VL-28B-A3B-Base-PT"),
-        ("PaddlePaddle/ERNIE-4.5-VL-424B-A47B-Base-PT", "baidu/ERNIE-4.5-VL-424B-A47B-Base-PT"),
+        ('PaddlePaddle/ERNIE-4.5-VL-28B-A3B-PT', 'baidu/ERNIE-4.5-VL-28B-A3B-PT'),
+        ('PaddlePaddle/ERNIE-4.5-VL-424B-A47B-PT', 'baidu/ERNIE-4.5-VL-424B-A47B-PT'),
+        ('PaddlePaddle/ERNIE-4.5-VL-28B-A3B-Base-PT', 'baidu/ERNIE-4.5-VL-28B-A3B-Base-PT'),
+        ('PaddlePaddle/ERNIE-4.5-VL-424B-A47B-Base-PT', 'baidu/ERNIE-4.5-VL-424B-A47B-Base-PT'),
     ]
 
     @property
     def model_arch(self) -> ModelArch:
         return ModelArch(
-            language_model=["model", "lm_head"],
-            aligner="model.resampler_model",
-            vision_tower="vision_model",
-            moe_block=["MOEAllGatherLayerV2"],
+            language_model=['model', 'lm_head'],
+            aligner='model.resampler_model',
+            vision_tower='vision_model',
+            moe_block=['MOEAllGatherLayerV2'],
         )
 
     def build_model(self, model_dir, config, processor, **kwargs):
@@ -113,7 +113,7 @@ class ErnieVLLoader(ModelLoader):
 class ErnieVLThinkingLoader(ErnieVLLoader):
     """Thinking checkpoint: same architecture, ``ernie_vl_thinking`` chat format."""
 
-    model_type = "ernie_vl_thinking"
+    model_type = 'ernie_vl_thinking'
     architectures = []  # template variant: reverse-lookup must land on `ernie_vl`
-    template = "ernie_vl_thinking"
-    models = [("PaddlePaddle/ERNIE-4.5-VL-28B-A3B-Thinking", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking")]
+    template = 'ernie_vl_thinking'
+    models = [('PaddlePaddle/ERNIE-4.5-VL-28B-A3B-Thinking', 'baidu/ERNIE-4.5-VL-28B-A3B-Thinking')]

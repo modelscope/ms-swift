@@ -4,10 +4,9 @@ import copy
 import json
 import os
 import pickle
+import pytest
 import subprocess
 import sys
-
-import pytest
 from transformers import AutoConfig, LlamaConfig
 
 from swift.dev.utils.hf_config import _REMOTE_CODE_REDUCE_MARKER, make_remote_code_config_picklable

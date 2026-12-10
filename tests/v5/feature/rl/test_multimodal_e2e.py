@@ -1,8 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
+from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
-from twinkle.data_format import last_assistant_text
 
 
 def _image_bearing_paths(value):
@@ -61,14 +61,18 @@ def test_vl_grpo_rollout_consumes_image(tiny_vl, rl_data, tmp_path, assert_rl_tr
         dataset=rl_data.multimodal(n_images=2),
         out_dir=out_dir,
         max_steps=2,
-        rlhf_over={'num_generations': 4}, reward_over={'orm': [_vl_content_reward]},
+        rlhf_over={'num_generations': 4},
+        reward_over={'orm': [_vl_content_reward]},
         # temperature>0 so a prompt's group completions differ (greedy -> identical -> advantage std=0 -> no
         # gradient); a short completion budget keeps the VL rollout cheap on one card.
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
-    assert_rl_trained(
-        history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
+    assert_rl_trained(history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
 
 
 @pytest.mark.slow
@@ -95,7 +99,11 @@ def test_vl_rft_rollout_consumes_image(tiny_vl, rl_data, tmp_path, assert_rl_tra
             'rft_iterations': 1
         },
         reward_over={'orm': [_vl_content_reward]},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'rft', max_loss=20.0)
@@ -119,9 +127,13 @@ def test_text_grpo_control_no_media(tiny_qwen2_5, rl_data, tmp_path, assert_rl_t
         dataset=rl_data.prompt_only(n=4),
         out_dir=out_dir,
         max_steps=2,
-        rlhf_over={'num_generations': 4}, reward_over={'orm': [_varied_content_reward]},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={'num_generations': 4},
+        reward_over={'orm': [_varied_content_reward]},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
-    assert_rl_trained(
-        history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))
+    assert_rl_trained(history, configs, 'grpo', max_loss=20.0, require_keys=('train/approx_kl', 'train/clip_ratio'))

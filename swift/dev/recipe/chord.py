@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import math
 from copy import copy
 from typing import TYPE_CHECKING, Callable
@@ -37,9 +38,9 @@ def chord_forward_backward(
     num_micro_batches: int,
 ) -> None:
     """Accumulate both weighted losses; only the second forward finalizes gradients."""
-    overlap = {"loss_key", "loss_weight", "finalize_gradients", "kind"} & set(forward_kwargs)
+    overlap = {'loss_key', 'loss_weight', 'finalize_gradients', 'kind'} & set(forward_kwargs)
     if overlap:
-        raise ValueError(f"forward kwargs duplicate explicit loss controls: {sorted(overlap)}")
+        raise ValueError(f'forward kwargs duplicate explicit loss controls: {sorted(overlap)}')
     warmup = int(rl_config.chord_mu_warmup_steps or 0)
     decay = int(rl_config.chord_mu_decay_steps or 0)
     peak = float(rl_config.chord_mu_peak or 0.0)
@@ -50,7 +51,7 @@ def chord_forward_backward(
         mu = valley
     else:
         mu = valley + (peak - valley) * 0.5 * (1.0 + math.cos(math.pi * (step - warmup) / decay))
-    model.forward_backward(**forward_kwargs, loss_key="grpo", loss_weight=1.0 - mu, finalize_gradients=False)
+    model.forward_backward(**forward_kwargs, loss_key='grpo', loss_weight=1.0 - mu, finalize_gradients=False)
     sft_inputs = chord_fn()
     sft_micro_batch_size = len(sft_inputs) // model.device_mesh.data_world_size
     for _ in range(num_micro_batches - 1):
@@ -58,14 +59,14 @@ def chord_forward_backward(
     model.forward_backward(
         inputs=sft_inputs,
         gradient_accumulation_steps=1,
-        kind="sft",
+        kind='sft',
         micro_batch_size=sft_micro_batch_size,
-        loss_key="sft",
+        loss_key='sft',
         loss_weight=mu,
         finalize_gradients=True,
         **{
             key: forward_kwargs[key]
-            for key in ("dynamic_batching", "max_tokens_per_micro_batch", "packing_algorithm", "micro_batch_order")
+            for key in ('dynamic_batching', 'max_tokens_per_micro_batch', 'packing_algorithm', 'micro_batch_order')
             if key in forward_kwargs
         },
     )

@@ -27,9 +27,16 @@ def test_paired_interleave_order_and_prefix_strip():
     """Rows encode to [chosen_1, rejected_1, chosen_2, rejected_2, ...] with the
     chosen_/rejected_ prefixes stripped into standalone input_ids/labels features."""
     encoder = _encoder('dpo')
-    kwargs = encoder([
-        {'chosen_ids': [1, 2], 'rejected_ids': [3, 4]},
-        {'chosen_ids': [5], 'rejected_ids': [6, 7]},
+    kwargs = encoder(
+        [
+            {
+                'chosen_ids': [1, 2],
+                'rejected_ids': [3, 4]
+            },
+            {
+                'chosen_ids': [5],
+                'rejected_ids': [6, 7]
+            },
         ],
         micro_batch_size=2,
     )
@@ -37,12 +44,13 @@ def test_paired_interleave_order_and_prefix_strip():
     assert [f['input_ids'] for f in features] == [[1, 2], [3, 4], [5], [6, 7]]
     assert [f['labels'] for f in features] == [[1, 2], [3, 4], [5], [6, 7]]
     assert 'chosen_input_ids' not in features[0]  # prefixes stripped, not merged
-    assert kwargs["micro_batch_size"] == 4
+    assert kwargs['micro_batch_size'] == 4
 
 
 def test_rm_routes_seq_cls_without_labels():
     """The rm family forwards the head -- task='seq_cls' and no per-token labels (the encoder never
     adds labels back)."""
+
     class _RmTemplate:
 
         def encode(self, row):
@@ -55,8 +63,8 @@ def test_rm_routes_seq_cls_without_labels():
     assert kwargs['task'] == 'seq_cls'
     assert all('labels' not in f for f in kwargs['inputs'])
     assert [f['input_ids'] for f in kwargs['inputs']] == [[1], [2]]
-    assert kwargs["gradient_accumulation_steps"] == 1
-    assert kwargs["micro_batch_size"] == 2
+    assert kwargs['gradient_accumulation_steps'] == 1
+    assert kwargs['micro_batch_size'] == 2
 
 
 def test_missing_side_fails_loudly():
@@ -73,16 +81,16 @@ def test_missing_chosen_side_fails_loudly():
         encoder([{'rejected_ids': [2]}], micro_batch_size=1)
 
 
-@pytest.mark.parametrize("rl_type", ["dpo", "cpo", "orpo", "simpo"])
-@pytest.mark.parametrize("micro_batch_size", [1, 2])
+@pytest.mark.parametrize('rl_type', ['dpo', 'cpo', 'orpo', 'simpo'])
+@pytest.mark.parametrize('micro_batch_size', [1, 2])
 def test_update_uses_backend_micro_batches_without_cross_call_accumulation(rl_type, micro_batch_size):
     """Submit the whole update with backend GA=1 and 2B sequences per paired micro-batch."""
     encoder = _encoder(rl_type)
     rows = [{'chosen_ids': [2 * i], 'rejected_ids': [2 * i + 1]} for i in range(4 * micro_batch_size)]
     kwargs = encoder(rows, micro_batch_size=micro_batch_size)
     assert kwargs['gradient_accumulation_steps'] == 1
-    assert kwargs["micro_batch_size"] == 2 * micro_batch_size
-    assert [feature["input_ids"] for feature in kwargs["inputs"]] == [[i] for i in range(8 * micro_batch_size)]
+    assert kwargs['micro_batch_size'] == 2 * micro_batch_size
+    assert [feature['input_ids'] for feature in kwargs['inputs']] == [[i] for i in range(8 * micro_batch_size)]
 
 
 class _KtoTemplate:
@@ -98,8 +106,10 @@ class _KtoTemplate:
         self.pairs.append((own, partner))
         cid, rid = [ord(own[-1])], [ord(partner[-1])]
         return {
-            'chosen_input_ids': cid, 'chosen_labels': list(cid),
-            'rejected_input_ids': rid, 'rejected_labels': list(rid),
+            'chosen_input_ids': cid,
+            'chosen_labels': list(cid),
+            'rejected_input_ids': rid,
+            'rejected_labels': list(rid),
             'label': True,
         }
 

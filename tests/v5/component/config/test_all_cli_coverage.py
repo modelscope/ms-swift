@@ -1,57 +1,25 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Mechanical legacy-field coverage for every non-SFT v5 CLI: each entry pairs a legacy v4
 ``*Arguments`` class with the exact Config classes the matching ``parse_*_configs`` builds, so
 ``build_legacy_contract`` sees the same owners the real parser does.
 """
 import dataclasses
-
 import pytest
 
-from swift.arguments import (
-    DeployArguments,
-    EvalArguments,
-    ExportArguments,
-    InferArguments,
-    PretrainArguments,
-    RLHFArguments,
-    SftArguments,
-)
+from swift.arguments import (DeployArguments, EvalArguments, ExportArguments, InferArguments, PretrainArguments,
+                             RLHFArguments, SftArguments)
 from swift.dev.cli.deploy import parse_deploy_configs
 from swift.dev.cli.eval import parse_eval_configs
 from swift.dev.cli.export import parse_export_configs
 from swift.dev.cli.infer import InferCliConfig, parse_infer_configs
-from swift.dev.cli.legacy_coverage import (
-    LEGACY_ALIASES,
-    build_legacy_contract,
-    classified_fields,
-    unsupported_contracts,
-)
+from swift.dev.cli.legacy_coverage import (LEGACY_ALIASES, build_legacy_contract, classified_fields,
+                                           unsupported_contracts)
 from swift.dev.cli.merge import MergeCliConfig, parse_merge_configs
 from swift.dev.cli.rl import RlCliCompatConfig, parse_rl_configs
-from swift.dev.config import (
-    CheckpointConfig,
-    ConvertConfig,
-    DatasetConfig,
-    DeployConfig,
-    DistributedConfig,
-    EvalConfig,
-    GenerationConfig,
-    InferConfig,
-    LoggingConfig,
-    MegatronConfig,
-    ModelConfig,
-    MoEConfig,
-    PluginConfig,
-    QuantizeConfig,
-    RLConfig,
-    RewardConfig,
-    RolloutConfig,
-    RuntimeConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, ConvertConfig, DatasetConfig, DeployConfig, DistributedConfig,
+                              EvalConfig, GenerationConfig, InferConfig, LoggingConfig, MegatronConfig, ModelConfig,
+                              MoEConfig, PluginConfig, QuantizeConfig, RewardConfig, RLConfig, RolloutConfig,
+                              RuntimeConfig, TemplateConfig, TrainConfig, TunerConfig)
 
 # The Transformers training surface shared by pt/sft; rlhf extends it with the generation/rollout knobs.
 _TRAIN = [
@@ -86,11 +54,16 @@ CLI_SURFACES = {
     ]),
 }
 
+# transformers v5 renamed gradient_checkpointing to activation_checkpointing; v4 inherited both names
+# from HF TrainingArguments and never exposed the new one in its CLI docs, so these fields are outside
+# the v4 CLI contract rather than legacy options v5 has to classify and reject with a reason.
+HF_RENAMED_FIELDS = {'activation_checkpointing', 'activation_checkpointing_kwargs'}
+
 
 @pytest.mark.parametrize('command', CLI_SURFACES)
 def test_legacy_only_fields_are_exhaustively_classified(command):
     legacy_class, config_classes = CLI_SURFACES[command]
-    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)}
+    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)} - HF_RENAMED_FIELDS
     config_fields = {field.name for cls in config_classes for field in dataclasses.fields(cls)}
     # A legacy field is accounted for if a parsed Config owns it, LEGACY_ALIASES remaps it before parse,
     # or CLI_LEGACY_ONLY explicitly rejects it -- the same three categories build_legacy_contract uses.
@@ -101,7 +74,7 @@ def test_legacy_only_fields_are_exhaustively_classified(command):
 @pytest.mark.parametrize('command', CLI_SURFACES)
 def test_legacy_contract_partitions_every_field_once(command):
     legacy_class, config_classes = CLI_SURFACES[command]
-    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)}
+    legacy_fields = {field.name for field in dataclasses.fields(legacy_class)} - HF_RENAMED_FIELDS
     contract, unaccounted = build_legacy_contract(command, legacy_fields, config_classes)
     assert not unaccounted
     assert set(contract) == legacy_fields

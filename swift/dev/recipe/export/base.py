@@ -128,7 +128,8 @@ class StreamingWeightTransform(BaseWeightTransform):
         world_size = len(partitions)
 
         twinkle.initialize(
-            mode='ray', ncpu_proc_per_node=world_size,
+            mode='ray',
+            ncpu_proc_per_node=world_size,
             groups=[DeviceGroup(name=PARTITION_GROUP, ranks=world_size, device_type='CPU')])
         try:
             worker = PartitionWorker(remote_group=PARTITION_GROUP)

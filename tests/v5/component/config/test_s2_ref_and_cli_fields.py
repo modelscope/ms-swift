@@ -4,7 +4,6 @@ command. Both go through the real parsers and ``process_and_validate_configs``
 (``resolve_model=False``, no hub).
 """
 import dataclasses
-
 import pytest
 
 from swift.dev.cli.infer import parse_infer_configs
@@ -26,6 +25,7 @@ def _rl(*extra):
 
 
 # --- one declaration for "needs a reference" (process defaults it, validate refuses an unused one) ---
+
 
 @pytest.mark.parametrize(
     ('argv', 'ref_model'),
@@ -83,6 +83,7 @@ def test_unused_reference_message_lists_the_declaration():
 
 # --- live TemplateConfig fields must not sit on the "removed option" list ---
 
+
 @pytest.mark.parametrize(
     ('flag', 'value', 'field', 'expected'),
     [
@@ -113,27 +114,12 @@ def test_removed_option_list_names_no_live_config_field():
     Convert/Deploy/Eval/Infer -- ``merge_lora`` is live on Convert/Deploy and stays accepted there.
     """
     from swift.dev.cli.legacy_coverage import CLI_LEGACY_ONLY, REMOVED_OPTION_FIELDS, TRAIN_REMOVED_OPTION_FIELDS
-    from swift.dev.config import (
-        CheckpointConfig,
-        ConvertConfig,
-        DatasetConfig,
-        DeployConfig,
-        DistributedConfig,
-        EvalConfig,
-        GenerationConfig,
-        InferConfig,
-        ModelConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RolloutConfig,
-        RuntimeConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
-    all_classes = (CheckpointConfig, ConvertConfig, DatasetConfig, DeployConfig, DistributedConfig,
-                   EvalConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig, RewardConfig,
-                   RolloutConfig, RuntimeConfig, TemplateConfig, TrainConfig, TunerConfig)
+    from swift.dev.config import (CheckpointConfig, ConvertConfig, DatasetConfig, DeployConfig, DistributedConfig,
+                                  EvalConfig, GenerationConfig, InferConfig, ModelConfig, QuantizeConfig, RewardConfig,
+                                  RolloutConfig, RuntimeConfig, TemplateConfig, TrainConfig, TunerConfig)
+    all_classes = (CheckpointConfig, ConvertConfig, DatasetConfig, DeployConfig, DistributedConfig, EvalConfig,
+                   GenerationConfig, InferConfig, ModelConfig, QuantizeConfig, RewardConfig, RolloutConfig,
+                   RuntimeConfig, TemplateConfig, TrainConfig, TunerConfig)
     live = {f.name for cls in all_classes for f in dataclasses.fields(cls)}
     # applied to EVERY command: no live field anywhere may be listed as removed.
     assert not live.intersection(REMOVED_OPTION_FIELDS)
@@ -166,16 +152,20 @@ def test_removed_option_list_names_no_live_config_field():
 
 # --- the remote auxiliary-layout gate must be reachable from the REAL CLI path ---
 
+
 def test_remote_aux_parallel_spec_gate_is_reachable_from_the_cli():
     """validate_configs must forward reward_config to _check_remote_mode so the real CLI refuses
     --orm_parallel_spec / --prm_parallel_spec under --mode remote; the ref/teacher half and the
     accepted negative controls ride the same call site.
     """
-    base = ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'grpo',
-            '--orm', 'accuracy', '--mode', 'remote', '--server_base_url', 'http://127.0.0.1:8000']
-    for extra, knob in ((['--orm_parallel_spec', 'dp2'], 'orm_parallel_spec'),
-                        (['--prm', 'prm-model', '--prm_parallel_spec', 'dp2'], 'prm_parallel_spec'),
-                        (['--reference_parallel_spec', 'dp2'], 'reference_parallel_spec')):
+    base = [
+        '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'grpo', '--orm', 'accuracy', '--mode',
+        'remote', '--server_base_url', 'http://127.0.0.1:8000'
+    ]
+    for extra, knob in ((['--orm_parallel_spec',
+                          'dp2'], 'orm_parallel_spec'), (['--prm', 'prm-model', '--prm_parallel_spec', 'dp2'],
+                                                         'prm_parallel_spec'), (['--reference_parallel_spec',
+                                                                                 'dp2'], 'reference_parallel_spec')):
         with pytest.raises(ValueError, match=knob):
             configs = parse_rl_configs(base + extra)
             process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)

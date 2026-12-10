@@ -3,9 +3,8 @@
 span recovery; render_delta refuses an appended system message on a non-empty history; and at a BPE
 seam the delta is the re-tokenized bridge TEXT, not a token-space slice."""
 import os
-import time
-
 import pytest
+import time
 
 from tests.v5.tiny import TinyModel
 
@@ -21,12 +20,26 @@ def _qwen25():
 
 # Folded system head under left truncation
 
-_TWO_SYSTEM_ROW = {'messages': [
-    {'role': 'system', 'content': 'You are a careful math tutor. Always show the final answer plainly.'},
-    {'role': 'system', 'content': 'Answer in English. Be brief but complete.'},
-    {'role': 'user', 'content': 'What is 2+2?'},
-    {'role': 'assistant', 'content': 'It is 4.'},
-]}
+_TWO_SYSTEM_ROW = {
+    'messages': [
+        {
+            'role': 'system',
+            'content': 'You are a careful math tutor. Always show the final answer plainly.'
+        },
+        {
+            'role': 'system',
+            'content': 'Answer in English. Be brief but complete.'
+        },
+        {
+            'role': 'user',
+            'content': 'What is 2+2?'
+        },
+        {
+            'role': 'assistant',
+            'content': 'It is 4.'
+        },
+    ]
+}
 
 
 def test_17f1_left_truncation_folds_system_head_and_keeps_the_tail():
@@ -74,13 +87,13 @@ def test_17f1_reverse_raw_unfolded_spans_misplace_the_system_head(monkeypatch, c
 
 # render_delta system-append guard
 
+
 def test_17f2_render_delta_refuses_an_appended_system_message():
     build_template, TemplateConfig, proc = _qwen25()
     dev = build_template(TemplateConfig(template='qwen2_5', max_length=None), proc)
     prompt = [{'role': 'system', 'content': 'Be concise.'}, {'role': 'user', 'content': 'What is 2+2?'}]
     with pytest.raises(ValueError, match='cannot append a system message'):
-        dev.render_delta(prompt, [{'role': 'system', 'content': 'x'}],
-                         gen_prompt_before=True, gen_prompt_after=False)
+        dev.render_delta(prompt, [{'role': 'system', 'content': 'x'}], gen_prompt_before=True, gen_prompt_after=False)
 
 
 def test_17f2_empty_history_may_open_on_a_system_head():
@@ -90,13 +103,20 @@ def test_17f2_empty_history_may_open_on_a_system_head():
     build_template, TemplateConfig, proc = _qwen25()
     dev = build_template(TemplateConfig(template='qwen2_5', max_length=None), proc)
     default_system = dev.template_meta.default_system
-    delta = dev.render_delta(
-        [], [{'role': 'system', 'content': default_system}, {'role': 'user', 'content': 'hi'}],
-        gen_prompt_before=False, gen_prompt_after=False)
+    delta = dev.render_delta([], [{
+        'role': 'system',
+        'content': default_system
+    }, {
+        'role': 'user',
+        'content': 'hi'
+    }],
+                             gen_prompt_before=False,
+                             gen_prompt_after=False)
     assert isinstance(delta, list) and len(delta) > 0
 
 
 # BPE seam re-tokenization
+
 
 def test_20f1_qwen3_5_seam_retokenizes_the_bridge_text():
     from swift.dev.builder import build_template
@@ -120,8 +140,8 @@ def test_20f1_qwen3_5_seam_retokenizes_the_bridge_text():
     after_ids = list(tok.encode(after_text, add_special_tokens=False))
     assert after_ids[:len(before_ids)] != before_ids, 'fixture must exercise a non-prefix BPE seam'
 
-    delta = list(dev.render_delta(list(history), [dict(m) for m in appended],
-                                  gen_prompt_before=True, gen_prompt_after=False))
+    delta = list(
+        dev.render_delta(list(history), [dict(m) for m in appended], gen_prompt_before=True, gen_prompt_after=False))
     suffix_ids = list(tok.encode(after_text[len(before_text):], add_special_tokens=False))
     assert delta == suffix_ids, 'delta must be the re-tokenized bridge TEXT'
     # the discriminant: it is NOT the naive token-space slice (which would merge across the seam).

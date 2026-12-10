@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
 
+import numpy as np
 import os
 from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Sequence, Tuple, Type, Union
-
-import numpy as np
 
 from swift.dev.utils import get_logger
 
@@ -16,8 +15,8 @@ logger = get_logger()
 
 __all__ = [
     'CORE_STORE_FIELDS', 'KNOWN_STORE_FIELDS', 'DatasetStorage', 'STORAGE_MAPPING', 'register_storage',
-    'detect_storage_format', 'store_path', 'validate_store_fields', 'validate_store_format',
-    'write_dataset_store', 'load_dataset_store'
+    'detect_storage_format', 'store_path', 'validate_store_fields', 'validate_store_format', 'write_dataset_store',
+    'load_dataset_store'
 ]
 
 #: Columns a materialised row is built around: ``lengths`` is what every length-aware consumer reads
@@ -29,13 +28,31 @@ CORE_STORE_FIELDS = ('input_ids', 'labels', 'lengths')
 KNOWN_STORE_FIELDS = frozenset(CORE_STORE_FIELDS) | frozenset({
     'attention_mask',
     # token-level columns a rollout trajectory carries, and the row fields infer's emit produces
-    'completion_mask', 'response_token_ids', 'response_loss_mask', 'rollout_logps',
-    'messages', 'all_messages', 'responses', 'response',
-    'rejected_messages', 'rejected_response', 'rejected_reward_score',
-    'multi_turn', 'truncated', 'rollout_infos', 'rejected_truncated',
-    'rejected_rollout_infos', 'id', 'scores', 'reward_score', 'ground_truth',
+    'completion_mask',
+    'response_token_ids',
+    'response_loss_mask',
+    'rollout_logps',
+    'messages',
+    'all_messages',
+    'responses',
+    'response',
+    'rejected_messages',
+    'rejected_response',
+    'rejected_reward_score',
+    'multi_turn',
+    'truncated',
+    'rollout_infos',
+    'rejected_truncated',
+    'rejected_rollout_infos',
+    'id',
+    'scores',
+    'reward_score',
+    'ground_truth',
     # media columns kept for train-time vision recompute
-    'images', 'videos', 'audios', 'objects',
+    'images',
+    'videos',
+    'audios',
+    'objects',
 })
 
 #: A stored dataset is either an HF table (the exporter's output) or the plain row dicts a run emits.
@@ -75,14 +92,14 @@ class DatasetStorage(ABC):
     def write(self, data: DataType, path: str, *, fields: Optional[Sequence[str]] = None) -> str:
         """Serialise ``data`` to ``path`` in one go and return ``path``. Read-only formats refuse here."""
         raise NotImplementedError(
-            f"storage format {self.name!r} is read-only: it can load an existing dataset but cannot be "
-            f"written. Use --store_format arrow (a directly-trainable store) or jsonl (a portable dump).")
+            f'storage format {self.name!r} is read-only: it can load an existing dataset but cannot be '
+            f'written. Use --store_format arrow (a directly-trainable store) or jsonl (a portable dump).')
 
     def append(self, rows: Sequence[dict], path: str) -> None:
         """Append finished rows to a store a run is still writing. Only an incremental format may
         override this; the base refusal keeps the capability bit and the write action in one class."""
         raise NotImplementedError(
-            f"storage format {self.name!r} is not incremental: a run can only write it once, at the "
+            f'storage format {self.name!r} is not incremental: a run can only write it once, at the '
             f'end, and cannot flush or resume mid-run. Use jsonl (or declare incremental=True and '
             f'implement append) for that.')
 
@@ -212,7 +229,10 @@ def restrict_columns(data: Any, fields: Optional[Sequence[str]]) -> Any:
     return data.remove_columns(drop) if drop else data
 
 
-def write_dataset_store(data: DataType, path: str, *, backend: str = 'arrow',
+def write_dataset_store(data: DataType,
+                        path: str,
+                        *,
+                        backend: str = 'arrow',
                         fields: Optional[Sequence[str]] = None) -> str:
     """Serialise encoded rows to ``path`` through the one shared registry; return ``path``.
 
@@ -251,7 +271,7 @@ def load_dataset_store(path: str,
     storage_format = detect_storage_format(path)
     if storage_format is None:
         raise ValueError(f'Cannot read a stored dataset from `{path}`: not a recognised storage format. '
-                         f"An encoded store is an arrow `save_to_disk` directory (has `state.json`) or a "
+                         f'An encoded store is an arrow `save_to_disk` directory (has `state.json`) or a '
                          f'`.jsonl` file; a plain directory of data files is loaded as a dataset, not a '
                          f'store, and should be passed to --dataset rather than --cached_dataset.')
     dataset = STORAGE_MAPPING[storage_format]().read(path)

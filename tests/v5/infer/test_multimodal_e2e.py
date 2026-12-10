@@ -2,7 +2,6 @@
 """Slow GPU tier (run with ``-m slow``): VL generation succeeds only if the encoded image tensors
 reach ``generate`` -- placeholder tokens without ``pixel_values`` raise on the patch-count mismatch."""
 import json
-
 import pytest
 
 from tests.v5.tiny_loader import build_tiny_multimodal

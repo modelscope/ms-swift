@@ -1,8 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import re
 from typing import List, Optional, Tuple, Union
-
-import json
 
 from ..utils import Prompt
 from .base import BaseAgentTemplate
@@ -21,7 +20,7 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
     </minimax:tool_call>
     """
 
-    tool_call_start = "<minimax:tool_call>"
+    tool_call_start = '<minimax:tool_call>'
     supports_tool_schema = True
 
     def get_toolcall(self, response: str, tools: Optional[List[Union[str, dict]]] = None) -> List[Function]:
@@ -39,7 +38,7 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
         functions = []
 
         # Find all tool_call blocks
-        tool_call_blocks = re.findall(r"<minimax:tool_call>(.*?)</minimax:tool_call>", response, re.DOTALL)
+        tool_call_blocks = re.findall(r'<minimax:tool_call>(.*?)</minimax:tool_call>', response, re.DOTALL)
 
         for block in tool_call_blocks:
             # Find all invoke blocks within the tool_call
@@ -61,7 +60,7 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
         self,
         assistant_content: str,
         tool_messages,
-    ) -> Tuple[str, "Prompt"]:
+    ) -> Tuple[str, 'Prompt']:
         """
         Format tool execution results in MiniMax format.
 
@@ -73,14 +72,14 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
             return super()._format_tool_responses(assistant_content, tool_messages)
 
         # Use template meta if available
-        if hasattr(self, "template_meta"):
+        if hasattr(self, 'template_meta'):
             prompt = self.template_meta.prompt.copy()
             for i in range(len(prompt)):
                 if isinstance(prompt[i], str):
-                    prompt[i] = prompt[i].replace("user", "tool")
+                    prompt[i] = prompt[i].replace('user', 'tool')
         else:
             # Default format based on the Jinja2 template
-            prompt = ["]~b]tool\n{{QUERY}}[e~[\n"]
+            prompt = [']~b]tool\n{{QUERY}}[e~[\n']
 
         # no separator prefix: the encode loop emits chat_sep after the previous response, and
         # the opener (split out of prompt) right before this round's response
@@ -89,14 +88,14 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
         # Format tool responses
         tool_responses = []
         for tool_message in tool_messages:
-            tool_content = tool_message["content"]
-            tool_responses.append(f"<response>{tool_content}</response>")
+            tool_content = tool_message['content']
+            tool_responses.append(f'<response>{tool_content}</response>')
 
-        total_tool = "\n".join(tool_responses)
+        total_tool = '\n'.join(tool_responses)
 
         for context in prompt:
             if isinstance(context, str):
-                context = context.replace("{{QUERY}}", total_tool)
+                context = context.replace('{{QUERY}}', total_tool)
             res.append(context)
 
         return assistant_content, res
@@ -111,19 +110,16 @@ class MinimaxM2AgentTemplate(BaseAgentTemplate):
             tool = self.unwrap_tool(tool)
             tool_schemas.append(json.dumps(tool, ensure_ascii=False))
 
-        system = system or ""
+        system = system or ''
 
-        return (
-            f"""{system}
+        return (f"""{system}
 
 # Tools
 You may call one or more tools to assist with the user query.
 Here are the tools available in JSONSchema format:
 
 <tools>
-"""
-            + "\n".join(f"<tool>{schema}</tool>" for schema in tool_schemas)
-            + """
+""" + '\n'.join(f'<tool>{schema}</tool>' for schema in tool_schemas) + """
 </tools>
 
 When making tool calls, use XML format to invoke tools and pass parameters:
@@ -134,8 +130,7 @@ When making tool calls, use XML format to invoke tools and pass parameters:
 <parameter name="param-key-2">param-value-2</parameter>
 ...
 </invoke>
-</minimax:tool_call>"""
-        )
+</minimax:tool_call>""")
 
     def _format_tool_calls(self, tool_call_messages):
         """
@@ -150,9 +145,9 @@ When making tool calls, use XML format to invoke tools and pass parameters:
         tool_calls = []
 
         for message in tool_call_messages:
-            tool_call = self._parse_tool_call(message["content"])
-            name = tool_call["name"]
-            arguments = tool_call["arguments"]
+            tool_call = self._parse_tool_call(message['content'])
+            name = tool_call['name']
+            arguments = tool_call['arguments']
 
             # Build parameter list
             params = []
@@ -163,11 +158,11 @@ When making tool calls, use XML format to invoke tools and pass parameters:
                 params.append(f'<parameter name="{key}">{value}</parameter>')
 
             # Build invoke block
-            invoke_block = f'<invoke name="{name}">\n' + "\n".join(params) + "\n</invoke>"
+            invoke_block = f'<invoke name="{name}">\n' + '\n'.join(params) + '\n</invoke>'
             tool_calls.append(invoke_block)
 
         # Wrap all invocations in tool_call tags
         if tool_calls:
-            return "\n<minimax:tool_call>\n" + "\n".join(tool_calls) + "\n</minimax:tool_call>"
+            return '\n<minimax:tool_call>\n' + '\n'.join(tool_calls) + '\n</minimax:tool_call>'
 
-        return ""
+        return ''

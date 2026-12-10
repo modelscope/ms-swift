@@ -1,6 +1,8 @@
 # v5 Reward Model (RM) training with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type rm` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type rm` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What RM training does: instead of updating a policy, it trains a SCALAR REWARD MODEL -- the reward function
@@ -27,7 +29,7 @@
 #
 # Data / NO periodic eval / placement: --dataset is a chosen/rejected preference set fed INTERLEAVED (the head
 # scores both, the loss compares them); --per_device_train_batch_size counts preference ROWS (pairs). No eval
-# loop, so no --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler; --nproc_per_node
+# loop, so no --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler; --parallel_spec dp2 sets the trainer width.
 # required. `#10000` takes a 10000-row slice of the real hub dataset.
 # NOTE: --padding_free / --packing are REJECTED for rm (the seq_cls head pools one score per sequence, and a
 # flattened packed row would not split back into one score per sub-sequence) -- do not enable them here.
@@ -39,7 +41,7 @@
 # not hit the SDPA NaN.
 #
 # DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Global batch is
-# per_device * dp * grad_accum; --nproc_per_node 1 halves dp, so double --gradient_accumulation_steps to 16.
+# per_device * dp * grad_accum; --parallel_spec dp1 halves dp, so double --gradient_accumulation_steps to 16.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
@@ -55,7 +57,7 @@ swift rl \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \

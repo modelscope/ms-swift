@@ -1,14 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Fast-tier fixtures stay offline: with ``sampler='no'`` every prompt must be served from ``cache_files``."""
-from typing import Any, Dict, List, Optional
-
 import json
 import pytest
+from typing import Any, Dict, List, Optional
 
 
-def make_candidate(text: str, *, multi_turn: bool = False, messages: Optional[List[Dict[str,
-                                                                                   Any]]] = None,
-                   rollout_infos: Optional[Dict[str, Any]] = None, truncated: bool = False,
+def make_candidate(text: str,
+                   *,
+                   multi_turn: bool = False,
+                   messages: Optional[List[Dict[str, Any]]] = None,
+                   rollout_infos: Optional[Dict[str, Any]] = None,
+                   truncated: bool = False,
                    response_token_ids: Optional[List[int]] = None,
                    rollout_logprobs: Optional[List[float]] = None) -> Any:
     """Build one trajectory dict -- the shape emit and the candidate cache read.
@@ -17,8 +19,7 @@ def make_candidate(text: str, *, multi_turn: bool = False, messages: Optional[Li
     ``rollout_logps`` column. ``multi_turn`` is a row field, not an emit argument.
     """
     if messages is None:  # default shape: prompt + one assistant turn
-        messages = [{'role': 'user', 'content': 'q'},
-                    {'role': 'assistant', 'content': text}]
+        messages = [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': text}]
     trajectory: Dict[str, Any] = {
         'messages': messages,
         'rollout_infos': rollout_infos or {},

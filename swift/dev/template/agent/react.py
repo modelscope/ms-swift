@@ -11,20 +11,16 @@ class ReactEnAgentTemplate(BaseAgentTemplate):
         tool_names = []
         tool_descs = []
         for tool in tools:
-            tool_desc = self._parse_tool(tool, "en")
+            tool_desc = self._parse_tool(tool, 'en')
             tool_names.append(tool_desc.name_for_model)
             tool_descs.append(
-                f"{tool_desc.name_for_model}: Call this tool to interact with the {tool_desc.name_for_human} API. "
-                f"What is the {tool_desc.name_for_human} API useful for? {tool_desc.description_for_model} "
-                f"Parameters: {tool_desc.parameters} {tool_desc.args_format}"
-            )
+                f'{tool_desc.name_for_model}: Call this tool to interact with the {tool_desc.name_for_human} API. '
+                f'What is the {tool_desc.name_for_human} API useful for? {tool_desc.description_for_model} '
+                f'Parameters: {tool_desc.parameters} {tool_desc.args_format}')
 
-        return (
-            """Answer the following questions as best you can. You have access to the following tools:
+        return ("""Answer the following questions as best you can. You have access to the following tools:
 
-"""
-            + "\n\n".join(tool_descs)
-            + f"""
+""" + '\n\n'.join(tool_descs) + f"""
 
 Use the following format:
 
@@ -38,8 +34,7 @@ Thought: I now know the final answer
 Final Answer: the final answer to the original input question
 
 Begin!
-"""
-        )
+""")
 
 
 class ReactZnAgentTemplate(BaseAgentTemplate):
@@ -49,19 +44,14 @@ class ReactZnAgentTemplate(BaseAgentTemplate):
         tool_names = []
         tool_descs = []
         for tool in tools:
-            tool_desc = self._parse_tool(tool, "zh")
+            tool_desc = self._parse_tool(tool, 'zh')
             tool_names.append(tool_desc.name_for_model)
-            tool_descs.append(
-                f"{tool_desc.name_for_model}: 调用此工具与 {tool_desc.name_for_human} API 进行交互。"
-                f"{tool_desc.name_for_human} 有什么用？{tool_desc.description_for_model} "
-                f"输入参数：{tool_desc.parameters} {tool_desc.args_format}"
-            )
-        return (
-            """尽可能地回答以下问题。你可以使用以下工具:
+            tool_descs.append(f'{tool_desc.name_for_model}: 调用此工具与 {tool_desc.name_for_human} API 进行交互。'
+                              f'{tool_desc.name_for_human} 有什么用？{tool_desc.description_for_model} '
+                              f'输入参数：{tool_desc.parameters} {tool_desc.args_format}')
+        return ("""尽可能地回答以下问题。你可以使用以下工具:
 
-"""
-            + "\n\n".join(tool_descs)
-            + f"""
+""" + '\n\n'.join(tool_descs) + f"""
 
 请按照以下格式进行:
 
@@ -75,5 +65,4 @@ Thought: 我现在知道最后的答案
 Final Answer: 对原始输入问题的最终答案
 
 现在开始！
-"""
-        )
+""")

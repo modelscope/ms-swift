@@ -5,14 +5,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from swift.rlhf_trainers.gkd_loss import (
-    TeacherOutput,
-    _align_vocab,
-    default_kl_div,
-    extract_active,
-    gkd_loss,
-    jsd_loss,
-)
+from swift.rlhf_trainers.gkd_loss import TeacherOutput, _align_vocab, default_kl_div, extract_active, gkd_loss, jsd_loss
 
 
 def _log_softmax(x):
@@ -20,6 +13,7 @@ def _log_softmax(x):
 
 
 # ---- jsd_loss -------------------------------------------------------------------------------
+
 
 def test_forward_kl_at_beta_zero():
     student = torch.tensor([[1., 0.]])
@@ -117,8 +111,7 @@ def test_a_topk_position_with_no_signal_is_dropped():
 
 
 def test_converting_full_logits_to_topk_matches_an_explicit_topk_teacher():
-    converted = gkd_loss(
-        STUDENT, TeacherOutput(full_logits=TEACHER, labels=LABELS).to_topk(2), LABELS, 0.0, 1.0)
+    converted = gkd_loss(STUDENT, TeacherOutput(full_logits=TEACHER, labels=LABELS).to_topk(2), LABELS, 0.0, 1.0)
     explicit = gkd_loss(STUDENT, _topk_teacher(2), LABELS, 0.0, 1.0)
     assert int(converted[1]) == int(explicit[1])
     assert float(converted[0]) == pytest.approx(float(explicit[0]), rel=1e-6)

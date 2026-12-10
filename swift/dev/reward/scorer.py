@@ -1,12 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import copy
 import os
 import re
+import torch
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
-
-import torch
 
 from swift.dev.utils.logger import get_logger
 
@@ -14,7 +14,6 @@ if TYPE_CHECKING:
     from swift.dev.config import ModelConfig, QuantizeConfig, TemplateConfig
 
 logger = get_logger()
-
 
 #: Reward-model ``task_type``s that score by a pooling/classification forward (a scalar per candidate).
 SCALAR_TASK_TYPES = frozenset({'seq_cls', 'reranker'})
@@ -28,7 +27,7 @@ JUDGE_MAX_NEW_TOKENS = 512
 #: with ``prompt=`` and ``completion=``; the ``Reward: <score>`` line is what parse_judge_score reads.
 DEFAULT_JUDGE_TEMPLATE = (
     'You are a strict reward model. Based on the dialogue history, analyze in detail whether the '
-    "candidate response is accurate, complete, and relevant.\n"
+    'candidate response is accurate, complete, and relevant.\n'
     'Assign a reward score between 0 and 1, where 0 indicates completely incorrect and 1 indicates '
     'fully correct. Before finishing your response, assign the reward using the following format:\n\n'
     'Reward: <score>\n\n'
@@ -111,8 +110,11 @@ def split_channel(items: List[Any]) -> Tuple[List[Any], List[str]]:
     return rules, model_ids
 
 
-def resolve_reward_model(value: Optional[str], adapter: Optional[str], sampler_model: Optional[str],
-                         backend: str, model_type: Optional[str] = None,
+def resolve_reward_model(value: Optional[str],
+                         adapter: Optional[str],
+                         sampler_model: Optional[str],
+                         backend: str,
+                         model_type: Optional[str] = None,
                          task_type: Optional[str] = None) -> Optional[RewardSpec]:
     """Decide HOW a model reward is served, from its value plus the sampling backend.
 
@@ -138,12 +140,11 @@ def resolve_reward_model(value: Optional[str], adapter: Optional[str], sampler_m
     # A forced seq_cls carries num_labels=1 by definition (one score head); resolve_model_info
     # requires num_labels to size the head and a plain checkpoint bears none.
     info_num_labels = 1 if task_type == 'seq_cls' else None
-    model_info = resolve_model_info(
-        value, model_type=model_type, task_type=task_type, num_labels=info_num_labels)
+    model_info = resolve_model_info(value, model_type=model_type, task_type=task_type, num_labels=info_num_labels)
     resolved_task = model_info.task_type or 'causal_lm'
     if resolved_task in SCALAR_TASK_TYPES:
-        return RewardSpec('scalar', model_id=value, adapter=adapter, task_type=resolved_task,
-                          num_labels=model_info.num_labels)
+        return RewardSpec(
+            'scalar', model_id=value, adapter=adapter, task_type=resolved_task, num_labels=model_info.num_labels)
     if resolved_task in GENERATIVE_TASK_TYPES:
         if local_backend and value == sampler_model:
             return RewardSpec('generative_reuse', model_id=value, adapter=adapter, task_type=resolved_task)
@@ -152,8 +153,8 @@ def resolve_reward_model(value: Optional[str], adapter: Optional[str], sampler_m
                      f'RM {sorted(SCALAR_TASK_TYPES)} nor a generative judge {sorted(GENERATIVE_TASK_TYPES)}.')
 
 
-def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel: str,
-                    sampler_model: Optional[str], backend: str) -> ChannelPlan:
+def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel: str, sampler_model: Optional[str],
+                    backend: str) -> ChannelPlan:
     """Resolve one merged ``--orm`` / ``--prm`` list into an ordered :class:`ChannelPlan`.
 
     Registered-name-first; a channel carries at most ONE reward model and the companion lists
@@ -162,9 +163,8 @@ def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel:
     """
     rules, model_ids = split_channel(list(items))
     if len(model_ids) > 1:
-        raise ValueError(
-            f'--{channel} resolves at most one reward model alongside any number of rule names, but got '
-            f'{len(model_ids)} model ids: {model_ids}. Keep one model id per channel.')
+        raise ValueError(f'--{channel} resolves at most one reward model alongside any number of rule names, but got '
+                         f'{len(model_ids)} model ids: {model_ids}. Keep one model id per channel.')
 
     def aligned(values: Optional[List[Any]], field: str, *, solo_ok: bool = False) -> Optional[List[Any]]:
         if values is None:
@@ -174,9 +174,8 @@ def resolve_channel(items: List[Any], companions: ChannelCompanions, *, channel:
             return values
         if solo_ok and not model_ids and len(values) == 1:
             return values
-        raise ValueError(
-            f'--{channel}_{field} must carry exactly one entry per model id in the channel '
-            f'({len(model_ids)} model id(s)), but got {len(values)}: {values}.')
+        raise ValueError(f'--{channel}_{field} must carry exactly one entry per model id in the channel '
+                         f'({len(model_ids)} model id(s)), but got {len(values)}: {values}.')
 
     adapter_list = aligned(companions.adapters, 'adapters', solo_ok=True)
     model_type_list = aligned(companions.model_types, 'model_type')
@@ -223,8 +222,12 @@ class RewardModel:
     ``disable_adapter`` marks a policy-actor owner whose ``logps`` forwards ``disable_lora=True``.
     """
 
-    def __init__(self, model: Any, template: Any = None, *,
-                 disable_adapter: bool = False, display_name: Optional[str] = None):
+    def __init__(self,
+                 model: Any,
+                 template: Any = None,
+                 *,
+                 disable_adapter: bool = False,
+                 display_name: Optional[str] = None):
         self.model = model
         self.template = template
         #: The metric-column label (the RewardSpec's display name); rules carry the registry's.
@@ -237,11 +240,14 @@ class RewardModel:
         task='seq_cls' routes both backends through the score head; a row is re-encoded with this
         model's template from its conversation alone.
         """
-        from swift.dev.utils.scoring import collect
         from twinkle.data_format import conversation
 
+        from swift.dev.utils.scoring import collect
+
         features = [self.template.encode(copy.deepcopy(conversation(row))) for row in rows]
-        outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls')
+        # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default
+        # loss (cross-entropy) would crash on ``labels=None``; the score is the head's logits alone.
+        outputs = self.model.forward_only(inputs=features, return_logits=True, task='seq_cls', compute_loss=False)
         # Under ray, forward_only hands back a LazyCollect Future; materialise BEFORE any tensor
         # conversion (torch.as_tensor probes len(), which fails on a remote 0-d tensor).
         logits = collect(outputs.get('logits'))

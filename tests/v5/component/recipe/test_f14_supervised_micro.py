@@ -1,34 +1,28 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
 from types import SimpleNamespace
 
-import pytest
-
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    ModelConfig,
-    RLConfig,
-    RewardConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RewardConfig, RLConfig,
+                              TemplateConfig, TrainConfig, TunerConfig)
 from swift.dev.recipe.configs import RecipeConfigs
 
 
 def _configs(**over):
     base = dict(
-        model=ModelConfig(model='unused'), template=TemplateConfig(), dataset=DatasetConfig(),
-        train=TrainConfig(), distributed=DistributedConfig(), tuner=TunerConfig())
+        model=ModelConfig(model='unused'),
+        template=TemplateConfig(),
+        dataset=DatasetConfig(),
+        train=TrainConfig(),
+        distributed=DistributedConfig(),
+        tuner=TunerConfig())
     base.update(over)
     return RecipeConfigs(**base)
 
 
 def test_15f5_policy_group_requests_one_group_per_model_channel():
     from swift.dev.recipe.policy.assembly import policy_group_requests
-    requests = policy_group_requests(_configs(
-        rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'], prm=['p0', 'p1'])))
+    requests = policy_group_requests(
+        _configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'], prm=['p0', 'p1'])))
     names = [name for name, _ in requests]
     assert 'reward_0' in names and 'prm_0' in names and 'prm_1' in names
     assert 'prm_2' not in names and 'reward_1' not in names
@@ -38,10 +32,11 @@ def test_15f5_plugin_prm_gets_no_device_group():
     from swift.dev.recipe.policy.assembly import policy_group_requests
     from swift.dev.reward.rules import REWARD
     from swift.dev.utils.plugin import PluginRegistry
+
     # the report's 'plugin:x' slot = a RULE channel; use a real registered rule name
     rule = sorted(PluginRegistry.kind(REWARD).entries)[0]
-    requests = policy_group_requests(_configs(
-        rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'], prm=['p0', rule])))
+    requests = policy_group_requests(
+        _configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'], prm=['p0', rule])))
     names = [name for name, _ in requests]
     assert names.count('prm_0') == 1 and 'prm_1' not in names
 
@@ -59,6 +54,7 @@ def test_20d2_supervised_micro_kwargs_follows_the_task_registry(task, expected):
 
 def test_r3_whole_batch_eval_tasks_is_the_registry_union():
     from twinkle.processor.tasks import TASKS
+
     from swift.dev.recipe.supervised import _WHOLE_BATCH_EVAL_TASKS
     non_micro = {task for task, spec in TASKS.items() if not spec.micro_batchable}
     assert _WHOLE_BATCH_EVAL_TASKS == non_micro | {'reranker', 'generative_reranker'}
@@ -67,15 +63,31 @@ def test_r3_whole_batch_eval_tasks_is_the_registry_union():
 def test_r3_embedding_evaluation_runs_whole_batch():
     from swift.dev.recipe.supervised import _Evaluation
     evaluation = _Evaluation(
-        model=None, eval_dataloader=None, forward_task='embedding', state=None,
-        train_config=TrainConfig(per_device_eval_batch_size=4), generative=None, micro_step_fn=None,
-        output_dir='out', manual_gc=False, manual_gc_eval=False, greater_is_better=True)
+        model=None,
+        eval_dataloader=None,
+        forward_task='embedding',
+        state=None,
+        train_config=TrainConfig(per_device_eval_batch_size=4),
+        generative=None,
+        micro_step_fn=None,
+        output_dir='out',
+        manual_gc=False,
+        manual_gc_eval=False,
+        greater_is_better=True)
     assert evaluation.micro_batch_size is None
     # contrast: a micro_batchable task keeps the configured eval batch size
     causal = _Evaluation(
-        model=None, eval_dataloader=None, forward_task='causal_lm', state=None,
-        train_config=TrainConfig(per_device_eval_batch_size=4), generative=None, micro_step_fn=None,
-        output_dir='out', manual_gc=False, manual_gc_eval=False, greater_is_better=True)
+        model=None,
+        eval_dataloader=None,
+        forward_task='causal_lm',
+        state=None,
+        train_config=TrainConfig(per_device_eval_batch_size=4),
+        generative=None,
+        micro_step_fn=None,
+        output_dir='out',
+        manual_gc=False,
+        manual_gc_eval=False,
+        greater_is_better=True)
     assert causal.micro_batch_size == 4
 
 
@@ -86,9 +98,17 @@ def test_r17_final_eval_follows_eval_strategy():
 
     def build(strategy):
         evaluation = _Evaluation(
-            model=None, eval_dataloader=[1], forward_task='causal_lm', state=None,
-            train_config=TrainConfig(eval_strategy=strategy), generative=None, micro_step_fn=None,
-            output_dir='out', manual_gc=False, manual_gc_eval=False, greater_is_better=True)
+            model=None,
+            eval_dataloader=[1],
+            forward_task='causal_lm',
+            state=None,
+            train_config=TrainConfig(eval_strategy=strategy),
+            generative=None,
+            micro_step_fn=None,
+            output_dir='out',
+            manual_gc=False,
+            manual_gc_eval=False,
+            greater_is_better=True)
         evaluation.state = SimpleNamespace(global_step=1)
         calls = []
         evaluation.evaluate = lambda: calls.append(1)
@@ -123,8 +143,11 @@ def test_r16_sentence_transformer_rejects_non_default_micro_options():
     with pytest.raises(ValueError, match='cannot micro-batch'):
         SentenceTransformerModel._reject_micro_batching({'micro_batch_size': 2})
     # defaults pass: the recipe forwards its options verbatim, defaults included
-    SentenceTransformerModel._reject_micro_batching(
-        {'micro_batch_size': None, 'dynamic_batching': False, 'micro_batch_order': 'none'})
+    SentenceTransformerModel._reject_micro_batching({
+        'micro_batch_size': None,
+        'dynamic_batching': False,
+        'micro_batch_order': 'none'
+    })
 
 
 def test_15d3_raising_on_train_end_does_not_fail_a_completed_run(tmp_path):
@@ -132,6 +155,7 @@ def test_15d3_raising_on_train_end_does_not_fail_a_completed_run(tmp_path):
     from swift.dev.recipe.supervised import run_supervised
 
     class Model:
+
         def __init__(self):
             self.device_mesh = SimpleNamespace(data_world_size=1)
             self.calls, self.steps, self.saved = [], 0, []
@@ -151,22 +175,32 @@ def test_15d3_raising_on_train_end_does_not_fail_a_completed_run(tmp_path):
     model = Model()
     rows = [{'input_ids': [i], 'labels': [i]} for i in range(4)]
     cluster = SimpleNamespace(
-        model=model, dataloader=[rows[:2], rows[2:]], total_opt_steps=2, eval_dataloader=None,
-        template=None, processor=None, forward_task=None)
+        model=model,
+        dataloader=[rows[:2], rows[2:]],
+        total_opt_steps=2,
+        eval_dataloader=None,
+        template=None,
+        processor=None,
+        forward_task=None)
     fired = []
 
     def wire(handler):
+
         def raising():
             fired.append(True)
             raise RuntimeError('temperature fit diverged')
+
         handler.on_train_end = raising
 
     history = run_supervised(
         cluster,
-        _configs(train=TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2),
-                 checkpoint=CheckpointConfig(save_steps=1000)),
+        _configs(
+            train=TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=1, max_steps=2),
+            checkpoint=CheckpointConfig(save_steps=1000)),
         micro_step_fn=_supervised_micro_kwargs('causal_lm'),
-        output_dir=str(tmp_path), _save_final=False, wire_callbacks=wire)
+        output_dir=str(tmp_path),
+        _save_final=False,
+        wire_callbacks=wire)
     assert fired == [True]  # the callback really ran and really raised
     assert model.steps == len(history) == 2  # the run still counts as completed
 
@@ -178,5 +212,6 @@ def test_15f5_ppo_critic_plans_its_own_device_group():
 
     ppo = policy_group_requests(_configs(rl=RLConfig(rl_type='ppo', num_generations=4), reward=RewardConfig(orm=['a'])))
     assert ('critic', None) in ppo
-    grpo = policy_group_requests(_configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'])))
+    grpo = policy_group_requests(
+        _configs(rl=RLConfig(rl_type='grpo', num_generations=4), reward=RewardConfig(orm=['a'])))
     assert 'critic' not in [name for name, _ in grpo]

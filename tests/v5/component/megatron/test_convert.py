@@ -54,8 +54,7 @@ def spy_workers(monkeypatch, tmp_path):
         return 'HF2MCORE'
 
     monkeypatch.setattr('swift.dev.recipe.export.convert.CheckpointConverter._convert_mcore', _mcore)
-    monkeypatch.setattr('swift.dev.recipe.export.convert.CheckpointConverter._convert_hf2mcore',
-                        _hf2mcore)
+    monkeypatch.setattr('swift.dev.recipe.export.convert.CheckpointConverter._convert_hf2mcore', _hf2mcore)
     return calls
 
 
@@ -76,8 +75,8 @@ def test_to_mcore_with_mcore_model_routes_to_convert_mcore(spy_workers):
 def test_to_mcore_with_mcore_adapter_routes_to_convert_mcore(spy_workers):
     """An ``mcore_adapter`` is merged into the base via ``_convert_mcore`` even under ``to_mcore``;
     the base ``mcore_model`` is required for the merge."""
-    assert run_convert(
-        _model(), ConvertConfig(to_mcore=True, mcore_model='/src/mcore', mcore_adapter='/src/adapter')) == 'MCORE'
+    assert run_convert(_model(), ConvertConfig(to_mcore=True, mcore_model='/src/mcore',
+                                               mcore_adapter='/src/adapter')) == 'MCORE'
     assert spy_workers['which'] == 'mcore'
 
 
@@ -93,7 +92,9 @@ def test_to_mcore_without_source_routes_to_hf2mcore(spy_workers):
 def test_explicit_output_dir_wins(spy_workers):
     """An explicit ``output_dir`` argument overrides the checkpoint config."""
     run_convert(
-        _model(), ConvertConfig(to_mcore=True), checkpoint_config=CheckpointConfig(output_dir='/from/ckpt'),
+        _model(),
+        ConvertConfig(to_mcore=True),
+        checkpoint_config=CheckpointConfig(output_dir='/from/ckpt'),
         output_dir='/explicit')
     assert spy_workers['output_dir'] == '/explicit'
 

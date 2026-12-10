@@ -38,8 +38,8 @@ def _hf_greedy(model_path, prompt_ids, max_new_tokens):
     tok = AutoTokenizer.from_pretrained(model_path)
     ids = torch.tensor([prompt_ids], dtype=torch.long)
     with torch.inference_mode():
-        out = model.generate(ids, max_new_tokens=max_new_tokens, do_sample=False,
-                             pad_token_id=tok.pad_token_id or tok.eos_token_id)
+        out = model.generate(
+            ids, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tok.pad_token_id or tok.eos_token_id)
     tokens = out[0, ids.shape[-1]:].tolist()
     del model
     return tokens
@@ -52,7 +52,6 @@ def _close_mid_stream(engine, prompt_ids, max_new_tokens):
     close time; the engine tokenizer is restored right after.
     """
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     async def _run():
@@ -75,7 +74,6 @@ def _close_mid_stream(engine, prompt_ids, max_new_tokens):
 
 def test_midclose_joins_worker_and_engine_still_generates(tiny_qwen2_5):
     import asyncio
-
     from twinkle.data_format.sampling import SamplingParams
 
     engine = _engine(tiny_qwen2_5)
@@ -87,8 +85,7 @@ def test_midclose_joins_worker_and_engine_still_generates(tiny_qwen2_5):
             'aborted stream worker outlived aclose() -- generate still runs after lock release'
 
         # The engine is reusable: greedy batch generate equals the independent plain-HF oracle.
-        resp = engine.generate_batch([prompt_ids], SamplingParams(max_tokens=12, temperature=0.0),
-                                     logprobs=False)
+        resp = engine.generate_batch([prompt_ids], SamplingParams(max_tokens=12, temperature=0.0), logprobs=False)
         got = [int(t) for t in resp[0].sequences[0].tokens]
         oracle = _hf_greedy(tiny_qwen2_5, prompt_ids, 12)
         assert got == oracle, f'post-close generate diverges from plain-HF greedy: {got} vs {oracle}'
@@ -111,8 +108,8 @@ def _force_text_token(engine, word=' hello'):
     ids = engine.tokenizer.encode(word, add_special_tokens=False)
     assert ids, f'{word!r} must tokenize to at least one token'
     old = engine.model.get_output_embeddings()
-    head = torch.nn.Linear(old.in_features, old.out_features, bias=True,
-                           device=old.weight.device, dtype=old.weight.dtype)
+    head = torch.nn.Linear(
+        old.in_features, old.out_features, bias=True, device=old.weight.device, dtype=old.weight.dtype)
     with torch.no_grad():
         head.weight.zero_()
         head.bias.fill_(-1e4)
@@ -126,14 +123,12 @@ def test_reverse_no_abort_join_leaves_worker_running(tiny_qwen2_5, monkeypatch):
     import asyncio
     import inspect
     import textwrap
-
     from twinkle.sampler.transformers_sampler import transformers_engine as mod
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     src = inspect.getsource(TransformersEngine.generate_stream)
     src = textwrap.dedent(src)
-    lines = [ln for ln in src.splitlines()
-             if ln.strip() not in ('aborted.set()', 'thread.join()')]
+    lines = [ln for ln in src.splitlines() if ln.strip() not in ('aborted.set()', 'thread.join()')]
     assert len(lines) < len(src.splitlines()), 'reverse injection must remove the abort+join lines'
     namespace = dict(vars(mod))
     exec(compile('\n'.join(lines), '<reverse_generate_stream>', 'exec'), namespace)

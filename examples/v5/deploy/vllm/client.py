@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-
 from openai import OpenAI
 
 # Same endpoint the token-in-token-out client uses: the gateway root including its --route_prefix. The

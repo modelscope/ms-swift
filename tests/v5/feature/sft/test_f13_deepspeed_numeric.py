@@ -2,7 +2,6 @@
 """ZeRO-2 world_size=1 (fp32, CPU) must match the non-DeepSpeed plain-torch numerics: same loss,
 gradients and post-step parameters from the same initial weights, input and client optimizer."""
 import os
-
 import pytest
 
 torch = pytest.importorskip('torch')
@@ -49,8 +48,8 @@ def _release_deepspeed_process_group():
 
 
 def _dist_env(monkeypatch):
-    for key, value in (('MASTER_ADDR', '127.0.0.1'), ('MASTER_PORT', '29613'),
-                       ('RANK', '0'), ('WORLD_SIZE', '1'), ('LOCAL_RANK', '0')):
+    for key, value in (('MASTER_ADDR', '127.0.0.1'), ('MASTER_PORT', '29613'), ('RANK', '0'), ('WORLD_SIZE', '1'),
+                       ('LOCAL_RANK', '0')):
         monkeypatch.setenv(key, value)
     monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '')
     monkeypatch.setenv('DS_ACCELERATOR', 'cpu')
@@ -75,14 +74,24 @@ def _plain_side(model, x, lr):
 
 def _zero2_side(model, x, lr):
     from twinkle.model.transformers.strategy.deepspeed import DeepSpeedStrategy
+
     # ZeRO-2 moves grads into flat partitioned buffers (param.grad may be None afterwards), so
     # capture each parameter's gradient at computation time with a tensor hook.
     captured = {}
     for name, param in model.named_parameters():
         param.register_hook(lambda grad, name=name: captured.__setitem__(name, grad.detach().clone()))
-    strategy = DeepSpeedStrategy(mixed_precision='no', deepspeed_config={
-        'zero_optimization': {'stage': 2}, 'fp16': {'enabled': False},
-        'train_micro_batch_size_per_gpu': 2, 'gradient_accumulation_steps': 1})
+    strategy = DeepSpeedStrategy(
+        mixed_precision='no',
+        deepspeed_config={
+            'zero_optimization': {
+                'stage': 2
+            },
+            'fp16': {
+                'enabled': False
+            },
+            'train_micro_batch_size_per_gpu': 2,
+            'gradient_accumulation_steps': 1
+        })
     opt = torch.optim.AdamW(model.parameters(), lr=lr)
     strategy.fill_auto(2, 1)
     engine, opt = strategy.accelerator.prepare(model, opt)

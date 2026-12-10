@@ -38,8 +38,14 @@ def build_payload() -> dict:
     """The full declarative payload: components + channel contracts + laws."""
     validate_registry()
     return {
-        'channels': {kind: schema.to_dict() for kind, schema in CHANNEL_SCHEMAS.items()},
-        'components': {d.type: d.to_dict() for d in REGISTRY.values()},
+        'channels': {
+            kind: schema.to_dict()
+            for kind, schema in CHANNEL_SCHEMAS.items()
+        },
+        'components': {
+            d.type: d.to_dict()
+            for d in REGISTRY.values()
+        },
         'version': REGISTRY_VERSION,
     }
 

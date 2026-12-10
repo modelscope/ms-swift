@@ -11,10 +11,16 @@ ROW = {'messages': [{'role': 'user', 'content': 'What is 2+2?'}], 'solution': '4
 def test_emit_all_single_turn_shape():
     """'all' -> one row: response=first, responses=all, messages=prompt+first answer, labels=reference,
     and every non-messages dataset column rides along."""
-    candidates = [make_candidate('4', messages=TRAJECTORY['messages']
-                                 + [{'role': 'assistant', 'content': '4'}]),
-                  make_candidate('5', messages=TRAJECTORY['messages']
-                                 + [{'role': 'assistant', 'content': '5'}])]
+    candidates = [
+        make_candidate('4', messages=TRAJECTORY['messages'] + [{
+            'role': 'assistant',
+            'content': '4'
+        }]),
+        make_candidate('5', messages=TRAJECTORY['messages'] + [{
+            'role': 'assistant',
+            'content': '5'
+        }])
+    ]
     out = _emit_all(ROW, TRAJECTORY, '4', candidates, None, InferConfig())
     assert len(out) == 1
     row = out[0]
@@ -23,8 +29,7 @@ def test_emit_all_single_turn_shape():
     assert row['labels'] == '4'
     assert row['solution'] == '4' and row['extra'] == 7  # dataset columns preserved
     # messages is the prompt plus the FIRST candidate as an assistant turn (not the raw dataset messages)
-    assert row['messages'] == [{'role': 'user', 'content': 'What is 2+2?'},
-                               {'role': 'assistant', 'content': '4'}]
+    assert row['messages'] == [{'role': 'user', 'content': 'What is 2+2?'}, {'role': 'assistant', 'content': '4'}]
     assert 'scores' not in row  # unscored run carries no scores key
 
 
@@ -39,10 +44,22 @@ def test_emit_all_with_scores_nulls_nan():
 
 def test_emit_all_multi_turn_stores_every_trajectory():
     """Multi-turn candidates are distinct trajectories; 'all' keeps each one under all_messages."""
-    c0 = make_candidate('a', multi_turn=True, messages=[{'role': 'user', 'content': 'q'},
-                                                        {'role': 'assistant', 'content': 'a'}])
-    c1 = make_candidate('b', multi_turn=True, messages=[{'role': 'user', 'content': 'q'},
-                                                        {'role': 'assistant', 'content': 'b'}])
+    c0 = make_candidate(
+        'a', multi_turn=True, messages=[{
+            'role': 'user',
+            'content': 'q'
+        }, {
+            'role': 'assistant',
+            'content': 'a'
+        }])
+    c1 = make_candidate(
+        'b', multi_turn=True, messages=[{
+            'role': 'user',
+            'content': 'q'
+        }, {
+            'role': 'assistant',
+            'content': 'b'
+        }])
     out = _emit_all(ROW, TRAJECTORY, None, [c0, c1], None, InferConfig(), multi_turn=True)
     assert len(out[0]['all_messages']) == 2
     assert out[0]['all_messages'][1][-1]['content'] == 'b'
@@ -89,8 +106,8 @@ def test_emit_dpo_easy_query_threshold_skips_whole_prompt():
     """When almost every candidate passes, the prompt teaches nothing and is skipped whole."""
     candidates = [make_candidate('a'), make_candidate('b'), make_candidate('c'), make_candidate('d')]
     scores = [0.9, 0.9, 0.9, 0.1]  # 3 of 4 above threshold 0.5 -> 0.75 >= easy_query_threshold
-    cfg = InferConfig(output_format='dpo', num_return_sequences=4, n_best_to_keep=2,
-                      reward_threshold=0.5, easy_query_threshold=0.75)
+    cfg = InferConfig(
+        output_format='dpo', num_return_sequences=4, n_best_to_keep=2, reward_threshold=0.5, easy_query_threshold=0.75)
     assert _emit_dpo(ROW, TRAJECTORY, None, candidates, scores, cfg) == []
 
 
@@ -115,8 +132,7 @@ def test_emit_dpo_multi_turn_preserves_full_trajectories():
     """A multi-turn pair keeps chosen AND rejected as full message trajectories, not flat strings."""
     chosen_msgs = [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'good'}]
     rejected_msgs = [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': 'bad'}]
-    chosen = make_candidate('good', multi_turn=True, messages=chosen_msgs,
-                            rollout_infos={'turns': 2}, truncated=False)
+    chosen = make_candidate('good', multi_turn=True, messages=chosen_msgs, rollout_infos={'turns': 2}, truncated=False)
     rejected = make_candidate('bad', multi_turn=True, messages=rejected_msgs, truncated=True)
     cfg = InferConfig(output_format='dpo', num_return_sequences=2, n_best_to_keep=1)
     rows = _emit_dpo(ROW, TRAJECTORY, None, [chosen, rejected], [0.9, 0.1], cfg, multi_turn=True)

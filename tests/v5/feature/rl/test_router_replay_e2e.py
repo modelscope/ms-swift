@@ -2,9 +2,9 @@
 """MoE routing-replay e2e: R2 records the training model's own routing; R3 replays the sampler's
 exported routing (needs ``enable_return_routed_experts``). Both feed the same replay path."""
 import pytest
+from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
-from twinkle.data_format import last_assistant_text
 
 
 @pytest.mark.slow
@@ -30,8 +30,15 @@ def test_r2_record_transformers_moe_grpo(tiny_qwen3_moe, rl_data, tmp_path, asse
         # fork wraps the packed experts, breaking R2 RECORD's top_k read -- keep the router native.
         tuner_over={'target_modules': ['q_proj', 'k_proj', 'v_proj', 'o_proj']},
         reward_over={'orm': [_varied_content_reward]},
-        rlhf_over={'num_generations': 2, 'router_replay_mode': 'R2'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={
+            'num_generations': 2,
+            'router_replay_mode': 'R2'
+        },
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'grpo[r2-transformers]', max_loss=20.0)
@@ -64,8 +71,15 @@ def test_r2_record_megatron_moe_grpo(tiny_qwen3_moe, rl_data, tmp_path, assert_r
         # rank (3 GPUs), infeasible on the 2 cards this accel(2) test is gated for.
         rollout_over={'sampler_mode': 'colocate'},
         reward_over={'orm': [_varied_content_reward]},
-        rlhf_over={'num_generations': 2, 'router_replay_mode': 'R2'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={
+            'num_generations': 2,
+            'router_replay_mode': 'R2'
+        },
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'grpo[r2-megatron]', max_loss=20.0)
@@ -92,8 +106,15 @@ def test_r3_requires_exporting_sampler(tiny_qwen3_moe, rl_data, tmp_path):
         # 'did not export' guard instead of the expert-LoRA x router-replay top_k error.
         tuner_over={'target_modules': ['q_proj', 'k_proj', 'v_proj', 'o_proj']},
         reward_over={'orm': [_varied_content_reward]},
-        rlhf_over={'num_generations': 2, 'router_replay_mode': 'R3'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={
+            'num_generations': 2,
+            'router_replay_mode': 'R3'
+        },
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     with pytest.raises(RuntimeError, match='did not export'):
         run_rl(configs)
@@ -117,8 +138,15 @@ def test_r2_requires_moe_policy(tiny_qwen2_5, rl_data, tmp_path):
         nproc=1,
         max_steps=2,
         reward_over={'orm': [_varied_content_reward]},
-        rlhf_over={'num_generations': 2, 'router_replay_mode': 'R2'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={
+            'num_generations': 2,
+            'router_replay_mode': 'R2'
+        },
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     with pytest.raises(RuntimeError, match='RECORD|dense policy|expert routing'):
         run_rl(configs)
@@ -149,10 +177,19 @@ def test_r3_replays_sampler_routing(tiny_qwen3_moe, rl_data, tmp_path, assert_rl
         # router with no expert-param-LoRA x router-replay top_k interaction.
         tuner_over={'target_modules': ['q_proj', 'k_proj', 'v_proj', 'o_proj']},
         # The one knob separating this from the refusal test: ask vLLM to export each MoE layer's routing.
-        rollout_over={'vllm_engine_kwargs': {'enable_return_routed_experts': True}},
+        rollout_over={'vllm_engine_kwargs': {
+            'enable_return_routed_experts': True
+        }},
         reward_over={'orm': [_varied_content_reward]},
-        rlhf_over={'num_generations': 2, 'router_replay_mode': 'R3'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        rlhf_over={
+            'num_generations': 2,
+            'router_replay_mode': 'R3'
+        },
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
     assert_rl_trained(history, configs, 'grpo[r3-transformers]', max_loss=20.0)

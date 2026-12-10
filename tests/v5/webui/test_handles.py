@@ -1,11 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Forward payloads never materialise in the session: lanes are selected by NAME off the handle
 and split lazily; the stand-in handles' ``result`` raises, so any materialisation fails the test."""
 from __future__ import annotations
 
 import copy
-
 import pytest
 import torch
 
@@ -43,6 +41,7 @@ class _Poison:
 
 
 class TestLanes:
+
     def test_lane_selection_reads_names_never_the_payload(self):
         handle = _Poison()
         lane = LaneRef(handle, ('logps', 'values'))
@@ -103,6 +102,7 @@ class TestLanes:
         monkeypatch.setattr('swift.dev.recipe.utils.is_grad_sync_boundary', lambda step, ga: True)
 
         class FakeModel:
+
             def set_loss(self, *args, **kwargs):
                 pass
 
@@ -117,17 +117,23 @@ class TestLanes:
 
         features = [{'input_ids': [1, 2], 'labels': [1, 2]}]
         stage = TrainStepStage('train', {'micro_batch_size': '1'})
-        stage.invoke({'model': FakeModel(), 'loss': object(), 'batch': features,
-                      'reference': LaneRef(_Poison('ref'), ('logps', ))}, features)
+        stage.invoke(
+            {
+                'model': FakeModel(),
+                'loss': object(),
+                'batch': features,
+                'reference': LaneRef(_Poison('ref'), ('logps', ))
+            }, features)
         assert len(calls) == 1 and calls[0]['inputs'] == features
         assert calls[0]['ref_logps'] == ('projection', 'ref', 'logps')
 
     def test_awaiting_a_lane_waits_for_its_handle(self, monkeypatch):
-        from swift.dev.webui.dag import DAGController
         import swift.dev.webui.dag as dag
+        from swift.dev.webui.dag import DAGController
         polls = {'n': 0}
 
         class Pending(_Poison):
+
             def done(self):
                 polls['n'] += 1
                 return polls['n'] > 2
@@ -185,6 +191,7 @@ class TestLanes:
 
 
 class TestConsumers:
+
     def _train(self, params=None):
         return TrainStepStage('train', dict(params or {}))
 
@@ -202,6 +209,7 @@ class TestConsumers:
         seen = {}
 
         class Model:
+
             def forward_only(self, **kwargs):
                 seen.update(kwargs)
                 return {'logps': torch.zeros(1, 2)}
@@ -236,7 +244,8 @@ class TestConsumers:
         for n in raw['nodes']:
             if n['id'] == 'train':
                 n['params']['tokenizer'] = MODEL_ID
-        raw['edges'] = [e for e in raw['edges'] if e['id'] != 'e7'] + [edge('e_raw', 'loader', 'batch', 'train', 'batch')]
+        raw['edges'] = [e for e in raw['edges'] if e['id'] != 'e7'
+                        ] + [edge('e_raw', 'loader', 'batch', 'train', 'batch')]
         preview = GraphUpgrade(raw).preview()
         reasons = [choice['reason'] for choice in preview['choices']]
         assert any('encode' in reason and 'train' in reason for reason in reasons), reasons
@@ -255,6 +264,7 @@ class TestWorkerBodies:
     """Local mode (``remote_group=None``): the bodies run in-process and return plain values."""
 
     class _Template:
+
         def batch_encode(self, rows):
             return [{'input_ids': [1, 2, 3], 'labels': [1, 2, 3]} for _ in rows]
 
@@ -262,6 +272,7 @@ class TestWorkerBodies:
             return {'input_ids': [1, 2, 3], 'labels': [1, 2, 3], 'length': 3}
 
     def test_numeric_group_is_the_cpu_group_under_ray_and_in_process_when_served(self):
+
         class Served:
             remote_target = object()
 

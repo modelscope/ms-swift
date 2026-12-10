@@ -6,22 +6,23 @@ from copy import deepcopy
 from PIL import Image
 
 from ..base import Template
-from ..media import load_audio, load_image, load_video_hf
-from ..utils import findall
 from ..inputs import normalize_sample
+from ..media import load_audio, load_image, load_video_hf
 from ..register import register_template
+from ..utils import findall
 from .qwen import QwenTemplateMeta
 
 
 class NemotronHTemplate(Template):
+
     def _get_preserve_thinking(self, inputs=None):
-        explicit = self._get_chat_template_arg("preserve_thinking", inputs)
+        explicit = self._get_chat_template_arg('preserve_thinking', inputs)
         if explicit is not None or self.preserve_thinking is not None:
             return super()._get_preserve_thinking(inputs)
-        truncate = self._get_chat_template_arg("truncate_history_thinking", inputs)
+        truncate = self._get_chat_template_arg('truncate_history_thinking', inputs)
         return not (True if truncate is None else truncate)
 
-    def _remove_thinking_content(self, content, thinking_suffix="</think>"):
+    def _remove_thinking_content(self, content, thinking_suffix='</think>'):
         _, closed, answer = content.rpartition(thinking_suffix)
         return self.template_meta.history_thinking_prefix + (answer if closed else answer.strip())
 
@@ -111,7 +112,7 @@ class NemoSpeechLMTemplate(NemotronHTemplate):
 class NemotronHOmniTemplate(NemotronHTemplate):
     support_padding_free = True
     requires_mm_token_type_ids = True
-    vllm_unsupported_media = ("image", "video")
+    vllm_unsupported_media = ('image', 'video')
     # Private markers exist only during expansion. Both modalities become official token 18.
     image_sentinel = -200
     video_sentinel = -201
@@ -168,18 +169,18 @@ class NemotronHOmniTemplate(NemotronHTemplate):
                     if (key == 'messages' or key.endswith('_messages')) and messages is not None:
                         for kind, values in self._normalize_messages(messages).items():
                             if values:
-                                target = key[:-len("messages")] + kind
+                                target = key[:-len('messages')] + kind
                                 if conversation.get(target):
-                                    raise ValueError("Do not combine structured media with top-level media lists.")
+                                    raise ValueError('Do not combine structured media with top-level media lists.')
                                 conversation[target] = values
-            elif hasattr(conversation, "messages"):
+            elif hasattr(conversation, 'messages'):
                 for kind, values in self._normalize_messages(conversation.messages).items():
                     if values:
                         if getattr(conversation, kind):
-                            raise ValueError("Do not combine structured media with top-level media lists.")
+                            raise ValueError('Do not combine structured media with top-level media lists.')
                         setattr(conversation, kind, values)
             else:
-                for name in ("chosen", "rejected", "conversation"):
+                for name in ('chosen', 'rejected', 'conversation'):
                     normalize(getattr(conversation, name, None))
 
         normalize(sample)
@@ -313,12 +314,19 @@ for name, template_cls in (
     ('nemo_speechlm', NemoSpeechLMTemplate),
     ('nemotron_h_omni', NemotronHOmniTemplate),
 ):
-    register_template(QwenTemplateMeta(
-        name, template_cls=template_cls, default_system=None,
-        # the jinja always renders the system turn, empty when the sample has none
-        prefix=['<|im_start|>system\n<|im_end|>\n'] if name != 'nemo_speechlm' else [],
-        is_thinking=True, thinking_prefix='<think>\n', non_thinking_prefix='<think></think>',
-        history_thinking_prefix='<think></think>', train_final_think_block='<think></think>',
-        default_enable_thinking=True,
-        stop_words=['<|im_end|>'], agent_template='nemotron3_5',
-    ))
+    register_template(
+        QwenTemplateMeta(
+            name,
+            template_cls=template_cls,
+            default_system=None,
+            # the jinja always renders the system turn, empty when the sample has none
+            prefix=['<|im_start|>system\n<|im_end|>\n'] if name != 'nemo_speechlm' else [],
+            is_thinking=True,
+            thinking_prefix='<think>\n',
+            non_thinking_prefix='<think></think>',
+            history_thinking_prefix='<think></think>',
+            train_final_think_block='<think></think>',
+            default_enable_thinking=True,
+            stop_words=['<|im_end|>'],
+            agent_template='nemotron3_5',
+        ))

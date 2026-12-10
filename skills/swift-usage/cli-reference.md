@@ -129,8 +129,8 @@ USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B --backend megatron \
 USE_SWIFT_V5=1 swift rl --rlhf_type dpo --model ... --dataset <preference dataset> ...
 ```
 
-The full `rlhf_type` set: `dpo / orpo / simpo / kto / cpo / rm / ppo / grpo / gkd / opsd / mopd / rft`.
-The online family (`grpo / ppo / rft / gkd / opsd / mopd`) is forced onto Ray + vLLM.
+The full `rlhf_type` set: `dpo / orpo / simpo / kto / cpo / rm / ppo / grpo / gkd / rft`.
+The online family (`grpo / ppo / rft / gkd`) uses a sampler engine (vLLM or SGLang; remote mode currently uses vLLM).
 
 ## Known gotchas
 

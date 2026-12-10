@@ -2,14 +2,9 @@
 # Every non-None MegatronConfig field must reach the bridge kwargs under its mcore name;
 # a dropped knob silently falls back to the bridge default.
 import dataclasses
-
 import pytest
 
-from swift.dev.builder.model import (
-    _MEGATRON_FIELD_ALIASES,
-    _NON_MODEL_MEGATRON_FIELDS,
-    _megatron_model_kwargs,
-)
+from swift.dev.builder.model import _MEGATRON_FIELD_ALIASES, _NON_MODEL_MEGATRON_FIELDS, _megatron_model_kwargs
 from swift.dev.config import MegatronConfig
 
 #: One non-default value per field, in the field's own type (bools flip, the rest pick a value).
@@ -44,24 +39,23 @@ def _flip(field):
 _LOOP_SIDE_FIELDS = _NON_MODEL_MEGATRON_FIELDS | {'apply_query_key_layer_scaling'}
 
 
-@pytest.mark.parametrize('field', [f for f in dataclasses.fields(MegatronConfig)
-                                   if f.name not in _LOOP_SIDE_FIELDS], ids=lambda f: f.name)
+@pytest.mark.parametrize(
+    'field', [f for f in dataclasses.fields(MegatronConfig) if f.name not in _LOOP_SIDE_FIELDS], ids=lambda f: f.name)
 def test_every_megatron_config_knob_reaches_the_bridge_under_its_own_name(field):
     """Set ONE knob off its default; the kwargs the bridge receives carries exactly that change
     under the mcore-side name (the alias table where the two surfaces disagree)."""
     config = MegatronConfig(**{field.name: _flip(field)})
     kwargs = _megatron_model_kwargs(config, None)
     target = _MEGATRON_FIELD_ALIASES.get(field.name, field.name)
-    assert kwargs[target] == getattr(config, field.name), (
-        f'--{field.name} did not reach the bridge kwargs as {target!r}')
+    assert kwargs[target] == getattr(config,
+                                     field.name), (f'--{field.name} did not reach the bridge kwargs as {target!r}')
 
 
 def test_loop_side_knobs_stay_out_of_the_model_kwargs():
     """manual_gc* / data_parallel_random_init are loop/loader-side; landing them in the model
     kwargs would be a TypeError at bridge build time."""
     kwargs = _megatron_model_kwargs(
-        MegatronConfig(manual_gc=True, manual_gc_eval=True, manual_gc_steps=5,
-                       data_parallel_random_init=True), None)
+        MegatronConfig(manual_gc=True, manual_gc_eval=True, manual_gc_steps=5, data_parallel_random_init=True), None)
     assert not (_NON_MODEL_MEGATRON_FIELDS & set(kwargs))
 
 
@@ -76,8 +70,8 @@ def test_megatron_extra_kwargs_flatten_into_the_model_kwargs():
     # (a None config field has no value to conflict with -- the extra kwarg just fills it)
     with pytest.raises(ValueError, match='conflicts'):
         # the extra key collides with the ALIASED name the config field landed under
-        _megatron_model_kwargs(MegatronConfig(te_rng_tracker=True,
-                                              megatron_extra_kwargs={'use_te_rng_tracker': False}), None)
+        _megatron_model_kwargs(
+            MegatronConfig(te_rng_tracker=True, megatron_extra_kwargs={'use_te_rng_tracker': False}), None)
 
 
 def test_the_alias_table_is_exhaustive_for_renamed_knobs():
@@ -89,8 +83,10 @@ def test_default_config_contributes_no_kwargs():
     """An untouched MegatronConfig forwards exactly its non-None non-loop fields, nothing more: a
     spurious key would shadow a bridge default the user never asked to change."""
     kwargs = _megatron_model_kwargs(MegatronConfig(), None)
-    expected = {f.name for f in dataclasses.fields(MegatronConfig)
-                if f.name not in _NON_MODEL_MEGATRON_FIELDS
-                and getattr(MegatronConfig(), f.name) is not None}
+    expected = {
+        f.name
+        for f in dataclasses.fields(MegatronConfig)
+        if f.name not in _NON_MODEL_MEGATRON_FIELDS and getattr(MegatronConfig(), f.name) is not None
+    }
     expected = {_MEGATRON_FIELD_ALIASES.get(name, name) for name in expected}
     assert set(kwargs) == expected

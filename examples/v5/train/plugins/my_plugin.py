@@ -3,8 +3,8 @@
 from typing import Any, Dict, Optional
 
 from swift.dev.callback import CallbackControl, CallbackState, TrainCallback
-from swift.dev.utils.plugin import PluginRegistry
 from swift.dev.utils import get_logger
+from swift.dev.utils.plugin import PluginRegistry
 
 logger = get_logger()
 

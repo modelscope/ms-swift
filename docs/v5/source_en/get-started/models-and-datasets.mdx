@@ -10,7 +10,7 @@ ms-swift supports the training, inference, and deployment of text-only LLMs, mul
 To train with another model, change `--model`. The model can be a ModelScope / Hugging Face model ID or a local model directory:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset 'swift/self-cognition#600' \
     --max_length 2048 \
@@ -31,7 +31,7 @@ When an explicit choice is needed, append `--model_type qwen3_5 --template qwen3
 By default, models and datasets are downloaded from ModelScope. There are two ways to use Hugging Face: add an `hf://` prefix to the ID (for example `--model hf://Qwen/Qwen3.5-4B`), which affects only that ID, or specify `--use_hf true` on the same training command, and model IDs and dataset IDs are then resolved against Hugging Face:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset <Hugging Face dataset ID> \
     --use_hf true

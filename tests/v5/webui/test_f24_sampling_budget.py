@@ -3,11 +3,11 @@
 non-empty ``sync_config`` under mode=remote must error, not be silently ignored."""
 
 from __future__ import annotations
+
 import os
+import pytest
 import time
 from pathlib import Path
-
-import pytest
 
 import swift.dev.builder.streaming as streaming
 from swift.dev.builder.sampler import build_sampler
@@ -23,50 +23,55 @@ from tests.v5.tiny import TinyData, TinyModel
 def _cpu_only():
     # CPU-only: the transformers engine loads with device_map='cpu'; scoped to this module's tests
     # and restored after so it cannot leak into later tests.
-    previous = os.environ.get("CUDA_VISIBLE_DEVICES")
-    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+    previous = os.environ.get('CUDA_VISIBLE_DEVICES')
+    os.environ['CUDA_VISIBLE_DEVICES'] = ''
     yield
     if previous is None:
-        os.environ.pop("CUDA_VISIBLE_DEVICES", None)
+        os.environ.pop('CUDA_VISIBLE_DEVICES', None)
     else:
-        os.environ["CUDA_VISIBLE_DEVICES"] = previous
+        os.environ['CUDA_VISIBLE_DEVICES'] = previous
 
 
 def _tokenizer_dir():
-    cache = os.environ.get("MODELSCOPE_CACHE", os.path.expanduser("~/.cache/modelscope/hub"))
+    cache = os.environ.get('MODELSCOPE_CACHE', os.path.expanduser('~/.cache/modelscope/hub'))
     for cand in (
-        Path(cache) / "models" / "Qwen--Qwen2.5-0.5B-Instruct" / "snapshots" / "master",
-        Path(cache) / "Qwen" / "Qwen2.5-0.5B-Instruct",
+            Path(cache) / 'models' / 'Qwen--Qwen2.5-0.5B-Instruct' / 'snapshots' / 'master',
+            Path(cache) / 'Qwen' / 'Qwen2.5-0.5B-Instruct',
     ):
-        if (cand / "tokenizer_config.json").exists():
+        if (cand / 'tokenizer_config.json').exists():
             return str(cand)
     return None
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope='module')
 def real_engine(tmp_path_factory):
     """A REAL local transformers sampler + a REAL started prompt dataloader, offline."""
-    dest = tmp_path_factory.mktemp("f24")
-    model_dir = TinyModel.build(str(dest / "tiny"), tokenizer_id=_tokenizer_dir())
-    mc = ModelConfig(model=model_dir, model_type="qwen2")
-    template = build_template_from(model_dir, {}, "smp", model_kv={"model_type": "qwen2"})
-    sampler = build_sampler(mc, backend="transformers", template=template)
-    prompts = TinyData.prompt_only(str(dest / "prompts.jsonl"), n=8)
-    ds_obj = DatasetComponent("ds", {"dataset": [prompts]}).build({})
-    loader = DataloaderComponent("loader", {"batch_size": 8})
-    loader.start({"data": ds_obj})
-    return {"model_dir": model_dir, "sampler": sampler, "loader": loader}
+    dest = tmp_path_factory.mktemp('f24')
+    model_dir = TinyModel.build(str(dest / 'tiny'), tokenizer_id=_tokenizer_dir())
+    mc = ModelConfig(model=model_dir, model_type='qwen2')
+    template = build_template_from(model_dir, {}, 'smp', model_kv={'model_type': 'qwen2'})
+    sampler = build_sampler(mc, backend='transformers', template=template)
+    prompts = TinyData.prompt_only(str(dest / 'prompts.jsonl'), n=8)
+    ds_obj = DatasetComponent('ds', {'dataset': [prompts]}).build({})
+    loader = DataloaderComponent('loader', {'batch_size': 8})
+    loader.start({'data': ds_obj})
+    return {'model_dir': model_dir, 'sampler': sampler, 'loader': loader}
 
 
 def _make_driver(model_dir):
     return StreamingDriverComponent(
-        "sd",
+        'sd',
         {
-            "tokenizer": model_dir,
-            "model_config": {"model_type": "qwen2"},
-            "num_generations": 4,
-            "rl_config": {"max_completion_length": 3072, "num_generations": 4},
-            "train_batch_size": 8,
+            'tokenizer': model_dir,
+            'model_config': {
+                'model_type': 'qwen2'
+            },
+            'num_generations': 4,
+            'rl_config': {
+                'max_completion_length': 3072,
+                'num_generations': 4
+            },
+            'train_batch_size': 8,
         },
     )
 
@@ -83,12 +88,12 @@ class _Recorder:
         rec = self.recorded
 
         def br(*a, **kw):
-            rec["sampling_params"] = kw.get("sampling_params")
+            rec['sampling_params'] = kw.get('sampling_params')
             return self._real_br(*a, **kw)
 
         def bsd(*a, **kw):
-            rec["num_generations"] = kw.get("num_generations")
-            rec["batch_size"] = kw.get("batch_size")
+            rec['num_generations'] = kw.get('num_generations')
+            rec['batch_size'] = kw.get('batch_size')
             return self._real_bsd(*a, **kw)
 
         streaming.build_rollout = br
@@ -103,45 +108,45 @@ class _Recorder:
 
 def test_f24a_sampling_budget_reaches_build_rollout(real_engine):
     """max_tokens == 3072 at the real build_rollout; num_generations sizes the batch (lcm)."""
-    driver = _make_driver(real_engine["model_dir"])
+    driver = _make_driver(real_engine['model_dir'])
     with _Recorder() as rec:
-        driver._build_driver({"engine": [("smp", real_engine["sampler"])], "prompts": real_engine["loader"]})
-    sp = rec.recorded.get("sampling_params") or {}
-    assert sp.get("max_tokens") == 3072, sp
-    assert rec.recorded.get("num_generations") == 4, rec.recorded
+        driver._build_driver({'engine': [('smp', real_engine['sampler'])], 'prompts': real_engine['loader']})
+    sp = rec.recorded.get('sampling_params') or {}
+    assert sp.get('max_tokens') == 3072, sp
+    assert rec.recorded.get('num_generations') == 4, rec.recorded
     # batch_size = lcm(train_batch_size=8, num_generations=4) = 8: num_generations took effect.
-    assert rec.recorded.get("batch_size") == 8, rec.recorded
+    assert rec.recorded.get('batch_size') == 8, rec.recorded
 
 
 def test_f24a_reverse_no_budget_drops_max_tokens(real_engine):
     """Reverse control: a no-budget call (rollout_sampling_params(None, ...)) leaves max_tokens
     out; a marker is emitted from inside the patched function, restored in finally."""
     real_rsp = streaming.rollout_sampling_params
-    token = f"F24REV-{os.getpid()}-{time.time_ns()}"
+    token = f'F24REV-{os.getpid()}-{time.time_ns()}'
     fired = {}
 
     def no_budget_rsp(max_tokens, generation_config=None, **overrides):
         if not fired:
-            fired["yes"] = True
-            print(f"REVERSE_MARKER {token} forcing no-budget (max_tokens=None)", flush=True)
+            fired['yes'] = True
+            print(f'REVERSE_MARKER {token} forcing no-budget (max_tokens=None)', flush=True)
         return real_rsp(None, generation_config, **overrides)
 
-    driver = _make_driver(real_engine["model_dir"])
+    driver = _make_driver(real_engine['model_dir'])
     try:
         streaming.rollout_sampling_params = no_budget_rsp
         with _Recorder() as rec:
-            driver._build_driver({"engine": [("smp", real_engine["sampler"])], "prompts": real_engine["loader"]})
-        sp = rec.recorded.get("sampling_params") or {}
+            driver._build_driver({'engine': [('smp', real_engine['sampler'])], 'prompts': real_engine['loader']})
+        sp = rec.recorded.get('sampling_params') or {}
         # RED for the right reason: without the budget the key is absent (defaults).
-        assert "max_tokens" not in sp, sp
-        assert fired, "marker never emitted from inside the patched function"
+        assert 'max_tokens' not in sp, sp
+        assert fired, 'marker never emitted from inside the patched function'
     finally:
         streaming.rollout_sampling_params = real_rsp
     # GREEN restored: the budget reaches build_rollout again.
-    driver2 = _make_driver(real_engine["model_dir"])
+    driver2 = _make_driver(real_engine['model_dir'])
     with _Recorder() as rec2:
-        driver2._build_driver({"engine": [("smp", real_engine["sampler"])], "prompts": real_engine["loader"]})
-    assert (rec2.recorded.get("sampling_params") or {}).get("max_tokens") == 3072
+        driver2._build_driver({'engine': [('smp', real_engine['sampler'])], 'prompts': real_engine['loader']})
+    assert (rec2.recorded.get('sampling_params') or {}).get('max_tokens') == 3072
 
 
 def test_f24b_weight_sync_remote_rejects_sync_config():
@@ -151,15 +156,15 @@ def test_f24b_weight_sync_remote_rejects_sync_config():
 
     from swift.dev.builder.remote import RemoteModel
 
-    handle = MultiLoraTransformersModel("Qwen/Qwen2.5-0.5B-Instruct")  # real client handle, no I/O
+    handle = MultiLoraTransformersModel('Qwen/Qwen2.5-0.5B-Instruct')  # real client handle, no I/O
     model = RemoteModel(handle)  # real remote-mode model wrapper
     # The target is incidental: the remote guard raises on sync_config BEFORE touching it.
-    target = MultiLoraTransformersModel("Qwen/Qwen2.5-0.5B-Instruct")
-    stage = WeightSyncStage("sync", {"sync_config": {"sync_backend": "nccl"}})
-    with pytest.raises(ComponentError, match="sync_config does not apply to a remote model"):
+    target = MultiLoraTransformersModel('Qwen/Qwen2.5-0.5B-Instruct')
+    stage = WeightSyncStage('sync', {'sync_config': {'sync_backend': 'nccl'}})
+    with pytest.raises(ComponentError, match='sync_config does not apply to a remote model'):
         stage._manager_for(model, target)
     # an EMPTY sync_config under remote is accepted (the guard is about a non-empty config).
-    stage_ok = WeightSyncStage("sync", {"sync_config": {}})
+    stage_ok = WeightSyncStage('sync', {'sync_config': {}})
     manager = stage_ok._manager_for(model, target)
     from swift.dev.builder.remote import RemoteWeightSync
 

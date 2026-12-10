@@ -28,14 +28,14 @@ def build_dataset(dataset_config: DatasetConfig,
     ``cached_dataset`` splits join after encoding and are never re-encoded (legacy SwiftSft).
     """
     from swift.dev.dataset import load_dataset, register_dataset_info
+
     # legacy base_args.py: a nonzero split ratio alongside val_dataset would carve a slice out of
     # --dataset that is neither trained on (train keeps only its remainder) nor evaluated.
     if dataset_config.val_dataset and dataset_config.split_dataset_ratio:
-        raise ValueError(
-            f'split_dataset_ratio={dataset_config.split_dataset_ratio} cannot be combined with '
-            'val_dataset: the ratio carves a val slice out of --dataset that is then neither trained '
-            'on (train keeps only its remainder) nor evaluated (val_dataset overrides it). Drop '
-            'split_dataset_ratio, or drop val_dataset to eval on the split-off slice instead.')
+        raise ValueError(f'split_dataset_ratio={dataset_config.split_dataset_ratio} cannot be combined with '
+                         'val_dataset: the ratio carves a val slice out of --dataset that is then neither trained '
+                         'on (train keeps only its remainder) nor evaluated (val_dataset overrides it). Drop '
+                         'split_dataset_ratio, or drop val_dataset to eval on the split-off slice instead.')
     for info_path in dataset_config.custom_dataset_info:
         register_dataset_info(info_path, exist_ok=True)
 
@@ -62,13 +62,29 @@ def build_dataset(dataset_config: DatasetConfig,
     cached_train, cached_val = _load_cached_datasets(dataset_config, template_config)
     encode_mode = _encode_mode(dataset_config, template) if encode else None
     train_loader = _build_split_loader(
-        train_raw, template, dataset_config, train_config, distributed_config,
-        encode=encode, encode_mode=encode_mode, is_val=False, cached=cached_train,
-        device_mesh=device_mesh, validate_raw=validate_raw)
+        train_raw,
+        template,
+        dataset_config,
+        train_config,
+        distributed_config,
+        encode=encode,
+        encode_mode=encode_mode,
+        is_val=False,
+        cached=cached_train,
+        device_mesh=device_mesh,
+        validate_raw=validate_raw)
     val_loader = _build_split_loader(
-        val_raw, template, dataset_config, train_config, distributed_config,
-        encode=encode, encode_mode=encode_mode, is_val=True, cached=cached_val,
-        device_mesh=device_mesh, validate_raw=validate_raw)
+        val_raw,
+        template,
+        dataset_config,
+        train_config,
+        distributed_config,
+        encode=encode,
+        encode_mode=encode_mode,
+        is_val=True,
+        cached=cached_val,
+        device_mesh=device_mesh,
+        validate_raw=validate_raw)
     return train_loader, val_loader
 
 
@@ -107,17 +123,14 @@ def _load_kwargs(dataset_config: DatasetConfig) -> dict:
 
 
 def _augment_configs(dataset_config: DatasetConfig) -> Optional[Dict[str, Any]]:
-    if (
-        dataset_config.decision_drop_instructions <= 0
-        and dataset_config.decision_subsample_options <= 0
-        and dataset_config.decision_state_as_text <= 0
-        and not dataset_config.decision_shuffle_fields
-    ):
+    if (dataset_config.decision_drop_instructions <= 0 and dataset_config.decision_subsample_options <= 0
+            and dataset_config.decision_state_as_text <= 0 and not dataset_config.decision_shuffle_fields):
         return None
     from swift.dev.dataset.preprocessor import DecisionAugmentConfig
 
     return {
-        "decision": DecisionAugmentConfig(
+        'decision':
+        DecisionAugmentConfig(
             drop_instructions=dataset_config.decision_drop_instructions,
             subsample_options=dataset_config.decision_subsample_options,
             state_as_text=dataset_config.decision_state_as_text,
@@ -194,8 +207,12 @@ def _build_split_loader(raw: Any,
             enc = LazyLLMDataset(raw, _validate_raw)
     else:
         enc = _encode(
-            raw, template, mode=encode_mode, num_proc=dataset_config.dataset_num_proc,
-            strict=dataset_config.strict, data_seed=dataset_config.data_seed)
+            raw,
+            template,
+            mode=encode_mode,
+            num_proc=dataset_config.dataset_num_proc,
+            strict=dataset_config.strict,
+            data_seed=dataset_config.data_seed)
 
     # cached splits are pre-encoded: merging AFTER encoding avoids re-running the preprocessor
     # (AddLengthPreprocessor would waste it; EncodePreprocessor would corrupt already-tokenized rows)
@@ -209,7 +226,9 @@ def _build_split_loader(raw: Any,
             raise ValueError('packing=True with encode=False requires streaming=True: map-style packing needs '
                              'the `lengths` column produced by encoding, which is skipped when encode=False.')
         enc = _pack(
-            enc, template, streaming=dataset_config.streaming,
+            enc,
+            template,
+            streaming=dataset_config.streaming,
             packing_length=dataset_config.packing_length,
             packing_strategy=dataset_config.packing_strategy,
             num_proc=dataset_config.packing_num_proc,
@@ -233,6 +252,7 @@ def _build_split_loader(raw: Any,
     global_batch_size, device_mesh = _twinkle_loader_layout(distributed_config, batch_size, device_mesh)
 
     from twinkle.dataloader import DataLoader
+
     # the loader is inherently resumable (skip_consumed_samples / get_state); the training loop decides
     # whether to skip -- eval never resumes
     num_workers = dataset_config.dataloader_num_workers or 0
@@ -280,8 +300,8 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     if device_mesh is not None:
         # The sampler slices by data_world_size, so SP peers get identical samples; ray/remote
         # slice the global batch on the workers, so the client/driver loader stays unsharded.
-        return per_device_batch_size * device_mesh.data_world_size, (
-            None if distributed_config.mode in ('ray', 'remote') else device_mesh)
+        return per_device_batch_size * device_mesh.data_world_size, (None if distributed_config.mode
+                                                                     in ('ray', 'remote') else device_mesh)
     if distributed_config.nproc_per_node is None:
         # plain transformers torchrun (world size lives in the env, not the config): scale by the same
         # source twinkle's local initialize reads; mesh stays None to inherit twinkle's global DP mesh
@@ -291,7 +311,8 @@ def _twinkle_loader_layout(distributed_config: DistributedConfig,
     # a bare driver loader and the DP scatter happens later in model.forward_backward('slice_dp')
     from swift.dev.builder.model import build_parallel_mesh
     mesh = build_parallel_mesh(distributed_config)
-    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode in ('ray', 'remote') else mesh)
+    return per_device_batch_size * mesh.data_world_size, (None if distributed_config.mode in ('ray',
+                                                                                              'remote') else mesh)
 
 
 def _concat_with_cached(enc: Any, cached: list, *, encode_mode: Optional[str]) -> Any:
@@ -362,8 +383,14 @@ def _drop_last(distributed_config: DistributedConfig) -> bool:
     return distributed_config.backend == 'megatron'
 
 
-def _encode(raw: Any, template: Any, *, mode: Literal['lazy', 'eager', 'stream'], num_proc: int, strict: bool,
-            materialize: bool = False, data_seed: Optional[int] = None) -> Any:
+def _encode(raw: Any,
+            template: Any,
+            *,
+            mode: Literal['lazy', 'eager', 'stream'],
+            num_proc: int,
+            strict: bool,
+            materialize: bool = False,
+            data_seed: Optional[int] = None) -> Any:
     """Encode a raw messages split into trainable samples.
 
     lazy -> LazyLLMDataset (encode at __getitem__); 'split' truncation / an explicit ``materialize``
@@ -389,8 +416,16 @@ def _encode(raw: Any, template: Any, *, mode: Literal['lazy', 'eager', 'stream']
     return preprocessor(raw, num_proc=num_proc, strict=strict)
 
 
-def _pack(dataset: Any, template: Any, *, streaming: bool, packing_length: Optional[int], packing_strategy: str,
-          num_proc: int, strict: bool, multiprocessing_context: Optional[str] = None, data_seed: int = 0) -> Any:
+def _pack(dataset: Any,
+          template: Any,
+          *,
+          streaming: bool,
+          packing_length: Optional[int],
+          packing_strategy: str,
+          num_proc: int,
+          strict: bool,
+          multiprocessing_context: Optional[str] = None,
+          data_seed: int = 0) -> Any:
     """Pack an encoded dataset for efficient training (map-style or iterable)."""
     from swift.dev.dataset import IterablePackingDataset, packing_dataset_class
 
@@ -412,8 +447,7 @@ def _pack(dataset: Any, template: Any, *, streaming: bool, packing_length: Optio
         **seed_kwargs)
 
 
-def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int],
-                          split_dataset_ratio: float) -> Any:
+def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int], split_dataset_ratio: float) -> Any:
     """Load the raw prompt rows the rollout/sampling recipes (infer/gkd/grpo) drive generation from.
 
     ``val_dataset`` wins outright; otherwise only the eval slice of ``dataset`` is used (ratio=0
@@ -439,18 +473,24 @@ def load_prompt_only_rows(dataset_config: DatasetConfig, max_rows: Optional[int]
     if dataset_config.val_dataset:
         kwargs.pop('interleave_prob', None)
         _, rows = load_dataset(
-            datasets=list(dataset_config.val_dataset), split_dataset_ratio=1.0,
-            shuffle=dataset_config.val_dataset_shuffle, **kwargs)
+            datasets=list(dataset_config.val_dataset),
+            split_dataset_ratio=1.0,
+            shuffle=dataset_config.val_dataset_shuffle,
+            **kwargs)
     elif split_dataset_ratio:
         _, rows = load_dataset(
-            datasets=list(dataset_config.dataset), split_dataset_ratio=split_dataset_ratio,
-            shuffle=dataset_config.dataset_shuffle, **kwargs)
+            datasets=list(dataset_config.dataset),
+            split_dataset_ratio=split_dataset_ratio,
+            shuffle=dataset_config.dataset_shuffle,
+            **kwargs)
         logger.info(f'load_prompt_only_rows: using the eval split of --dataset (split_dataset_ratio='
                     f'{split_dataset_ratio}); pass split_dataset_ratio=0 to run over all of it.')
     else:
         rows, _ = load_dataset(
-            datasets=list(dataset_config.dataset), split_dataset_ratio=0.0,
-            shuffle=dataset_config.dataset_shuffle, **kwargs)
+            datasets=list(dataset_config.dataset),
+            split_dataset_ratio=0.0,
+            shuffle=dataset_config.dataset_shuffle,
+            **kwargs)
 
     if max_rows is not None and rows is not None:
         rows = rows.select(range(min(max_rows, len(rows))))
@@ -461,12 +501,14 @@ def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, A
     """One raw dataset row -> the prompt row contract a rollout reads.
 
     ``system`` replaces the row's own system turn and the trailing assistant turn (a reference answer)
-    is moved off the prompt. The encoder's prompt columns stay top-level; every other column rides as
+    is moved off the prompt. The encoder's prompt columns stay top-level, and so does ``checks``
+    (the terminal checks the rollout itself runs when an episode ends); every other column rides as
     packed ``user_data`` (a preprocessor's own ``user_data`` entries win and are never nested). A
     reward reads the result with ``twinkle.data_format.ground_truth(row, key)``.
     """
-    from swift.dev.template.conventions import PROMPT_INPUT_KEYS
     from twinkle.data_format import pack_user_data
+
+    from swift.dev.template.conventions import PROMPT_INPUT_KEYS
 
     messages = list(row.get('messages') or [])
     if system:
@@ -477,14 +519,18 @@ def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, A
     labels: Dict[str, Any] = {}
     for key, value in row.items():
         if key != 'messages':
-            (shaped if key in PROMPT_INPUT_KEYS else labels)[key] = value
+            (shaped if key in PROMPT_INPUT_KEYS or key == 'checks' else labels)[key] = value
     packed = dict(labels.pop('user_data', None) or [])
     if labels or packed:
         shaped['user_data'] = pack_user_data({**labels, **packed})
     return shaped
 
 
-def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: int, shuffle: bool = True,
+def build_lazy_dataloader(rows: Any,
+                          encode_func: Callable[..., Any],
+                          *,
+                          seed: int,
+                          shuffle: bool = True,
                           batch_size: int = 1) -> Any:
     """A twinkle ``DataLoader`` over ``rows`` (a loaded dataset or a list) that shapes each row as it is drawn.
 
@@ -492,8 +538,9 @@ def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: i
     rows are ever held. One row per step by default keeps the resume position exact to the sample
     for consumers that draw whole blocks of their own width (``DataLoader.next_batch``).
     """
-    from swift.dev.dataset import LazyLLMDataset
     from twinkle.dataloader import DataLoader
+
+    from swift.dev.dataset import LazyLLMDataset
 
     if batch_size <= 0:
         raise ValueError(f'batch_size must be > 0, got {batch_size}.')
@@ -509,7 +556,11 @@ def build_lazy_dataloader(rows: Any, encode_func: Callable[..., Any], *, seed: i
         shuffle=shuffle)
 
 
-def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: int, batch_size: int = 256,
+def build_prompt_dataloader(rows: Any,
+                            *,
+                            system: Optional[str] = None,
+                            seed: int,
+                            batch_size: int = 256,
                             shuffle: bool = True) -> Any:
     """A twinkle ``DataLoader`` over prompt rows: the prompt-side ``build_dataset``.
 
@@ -520,7 +571,11 @@ def build_prompt_dataloader(rows: Any, *, system: Optional[str] = None, seed: in
     if len(rows) == 0:
         raise ValueError('build_prompt_dataloader needs at least one prompt row.')
     return build_lazy_dataloader(
-        rows, lambda row, return_length=False: prompt_row(row, system), seed=seed, shuffle=shuffle, batch_size=batch_size)
+        rows,
+        lambda row, return_length=False: prompt_row(row, system),
+        seed=seed,
+        shuffle=shuffle,
+        batch_size=batch_size)
 
 
 def to_trajectory(row: Dict[str, Any], messages: List[Dict[str, Any]],

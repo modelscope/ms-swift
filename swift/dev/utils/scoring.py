@@ -1,15 +1,14 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-import copy
-from typing import Any, Dict, List, Optional, Sequence
 
+import copy
 import numpy as np
 import torch
-
 from twinkle.processor import PrivilegedView, encode_privileged_feature, encode_privileged_view
-from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
 from twinkle.processor.trajectory import response_positions
+from twinkle.utils import collect  # noqa: F401 -- the recipes import it from here
 from twinkle.utils.rl_tensor_utils import flatten_row_groups
+from typing import Any, Dict, List, Optional, Sequence
 
 
 def copy_inputs(features: Sequence[Any]) -> List[Any]:
@@ -75,12 +74,8 @@ def weighted_rewards(rewards_per_func: Any, reward_weights: Optional[List[float]
     return (rewards_per_func * weight_tensor.unsqueeze(0)).nansum(dim=1)
 
 
-def accumulate_reward_metric(metric: Any,
-                             rewards_per_func: Any,
-                             completion_lengths: List[int],
-                             *,
-                             scorer_names: List[str],
-                             reward_weights: Optional[List[float]]) -> None:
+def accumulate_reward_metric(metric: Any, rewards_per_func: Any, completion_lengths: List[int], *,
+                             scorer_names: List[str], reward_weights: Optional[List[float]]) -> None:
     """Feed one batch's rewards + completion lengths into a CompletionRewardMetric.
 
     Resets first so the metric reflects exactly the batch the upcoming optimizer step(s) train on.
@@ -96,24 +91,23 @@ def accumulate_reward_metric(metric: Any,
     metric.accumulate(rewards=rewards, completion_lengths=list(completion_lengths))
 
 
-def brier_per_question(probs: "torch.Tensor", target: "torch.Tensor", mask: "torch.Tensor") -> "torch.Tensor":
+def brier_per_question(probs: 'torch.Tensor', target: 'torch.Tensor', mask: 'torch.Tensor') -> 'torch.Tensor':
     """Per-question Brier score over real option slots (row-wise; the batch form averages these)."""
     diff2 = (probs - target).pow(2) * mask
     n_real = mask.sum(dim=-1).clamp(min=1).to(diff2.dtype)
     return diff2.sum(dim=-1) / n_real
 
 
-def brier_score(probs: "torch.Tensor", target: "torch.Tensor", mask: "torch.Tensor") -> float:
+def brier_score(probs: 'torch.Tensor', target: 'torch.Tensor', mask: 'torch.Tensor') -> float:
     """Mean Brier score over real option slots (lower is better)."""
     return float(brier_per_question(probs, target, mask).mean())
 
 
-def nll_per_question(
-    logits: "torch.Tensor", target: "torch.Tensor", mask: "torch.Tensor", temperature: float
-) -> "torch.Tensor":
+def nll_per_question(logits: 'torch.Tensor', target: 'torch.Tensor', mask: 'torch.Tensor',
+                     temperature: float) -> 'torch.Tensor':
     """Per-question NLL (cross-entropy) of ``softmax(logits / temperature)`` vs target, masked."""
     scaled = logits.float() / max(temperature, 1e-8)
-    scaled = scaled.masked_fill(~mask, float("-inf"))
+    scaled = scaled.masked_fill(~mask, float('-inf'))
     log_probs = torch.log_softmax(scaled, dim=-1)
     log_probs = torch.nan_to_num(log_probs, nan=-1e4)
     loss = -(target * log_probs).sum(dim=-1)
@@ -121,7 +115,7 @@ def nll_per_question(
     return loss / n_real
 
 
-def nll_score(logits: "torch.Tensor", target: "torch.Tensor", mask: "torch.Tensor", temperature: float) -> float:
+def nll_score(logits: 'torch.Tensor', target: 'torch.Tensor', mask: 'torch.Tensor', temperature: float) -> float:
     """Mean NLL (cross-entropy) of ``softmax(logits / temperature)`` vs target, masked."""
     return float(nll_per_question(logits, target, mask, temperature).mean())
 
@@ -158,14 +152,15 @@ def _row_scores(row: torch.Tensor, positions: List[int], feature: Dict[str, Any]
     if row.numel() < feature_length:
         raise RuntimeError(f'forward returned {row.numel()} values for a {feature_length}-token feature; '
                            'response-token alignment is impossible.')
-    if (positions and positions[-1] - positions[0] + 1 == len(positions)
-            and bool(np.all(np.diff(positions) == 1))):
+    if (positions and positions[-1] - positions[0] + 1 == len(positions) and bool(np.all(np.diff(positions) == 1))):
         return row.narrow(0, positions[0], len(positions)).tolist()
     return row[positions].tolist()
 
 
-def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
-                          *, output_key: str = 'logps') -> List[List[float]]:
+def response_token_scores(outputs: Any,
+                          features: List[Dict[str, Any]],
+                          *,
+                          output_key: str = 'logps') -> List[List[float]]:
     """Align one whole-batch forward return to one response-token score row per feature.
 
     ``outputs`` is the forward's return (pending handles resolved here); its ``output_key`` channel
@@ -189,8 +184,8 @@ def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
             raise RuntimeError(f'forward returned {len(rows)} rows for {len(features)} features; '
                                'per-row alignment is impossible.')
         return [[float(value) for value in row] for row in rows]
-    if not (isinstance(values, (list, tuple)) and values
-            and isinstance(values[0], (list, tuple, np.ndarray, torch.Tensor))):
+    if not (isinstance(values, (list, tuple)) and values and isinstance(values[0],
+                                                                        (list, tuple, np.ndarray, torch.Tensor))):
         values = [values]
     rows = []
     for batch in values:
@@ -200,5 +195,7 @@ def response_token_scores(outputs: Any, features: List[Dict[str, Any]],
     if len(rows) != len(features):
         raise RuntimeError(f'forward returned {len(rows)} rows for {len(features)} features; '
                            'per-row alignment is impossible.')
-    return [_row_scores(row.reshape(-1), response_positions(feature), feature)
-            for row, feature in zip(rows, features, strict=True)]
+    return [
+        _row_scores(row.reshape(-1), response_positions(feature), feature)
+        for row, feature in zip(rows, features, strict=True)
+    ]

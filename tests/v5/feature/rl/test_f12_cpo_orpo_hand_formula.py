@@ -2,7 +2,6 @@
 """CPO/ORPO step-1 hand-formula oracle: expected values computed with stdlib math from the same
 input logps, fed to the REAL twinkle losses on synthetic per-token logps (no model forward)."""
 import math
-
 import pytest
 
 torch = pytest.importorskip('torch')
@@ -42,8 +41,12 @@ def _hand():
     contrast = -logsig(BETA * (sum_c - sum_r))
     odds = (avg_c - log1mexp(avg_c)) - (avg_r - log1mexp(avg_r))
     orpo_contrast = -logsig(odds)
-    return dict(cpo=contrast + nll, orpo=nll + BETA * orpo_contrast, nll=nll,
-                cpo_contrast=contrast, orpo_contrast=orpo_contrast)
+    return dict(
+        cpo=contrast + nll,
+        orpo=nll + BETA * orpo_contrast,
+        nll=nll,
+        cpo_contrast=contrast,
+        orpo_contrast=orpo_contrast)
 
 
 def test_cpo_step1_matches_hand_formula():
@@ -97,8 +100,13 @@ def test_reverse_contrast_sign_flip_moves_step1():
 
 
 @pytest.mark.parametrize('rl_type,expected', [
-    ('cpo', {'beta': BETA, 'bc_coef': 1.0}),
-    ('orpo', {'lambda_orpo': BETA}),
+    ('cpo', {
+        'beta': BETA,
+        'bc_coef': 1.0
+    }),
+    ('orpo', {
+        'lambda_orpo': BETA
+    }),
 ])
 def test_dev_knob_mapping_matches_legacy_slots(rl_type, expected):
     """``cpo_alpha`` (legacy TRL slot) -> twinkle ``bc_coef``; ORPO's single weight rides the beta

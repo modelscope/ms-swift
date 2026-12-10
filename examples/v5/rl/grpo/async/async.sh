@@ -1,6 +1,8 @@
 # v5 GRPO, ASYNC (overlapping rollout) with LoRA -- a feature sub-example of ../grpo.sh, on 3 GPUs.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
 # swift.dev.recipe.grpo.run_grpo. Read ../grpo.sh FIRST: this file changes only the ROLLOUT CADENCE, not the
 # GRPO objective (group-relative advantage, clipped surrogate, --orm accuracy, --beta KL). Everything GRPO
 # means is explained there; here we only turn on async.
@@ -30,8 +32,8 @@
 # them where it cannot), swaps the weights, then releases it: one episode may span versions, and is
 # stamped with the version it was admitted under.
 #
-# Device budget (disaggregated): total GPUs = --nproc_per_node (trainer) + sampler_world_size
-# (--vllm_tensor_parallel_size, default 1) on DISJOINT ranks. Below: nproc_per_node 2 (trainer) + 1 (sampler)
+# Device budget (disaggregated): total GPUs = --parallel_spec dp2 (trainer) + sampler_world_size
+# (--vllm_tensor_parallel_size, default 1) on DISJOINT ranks. Below: dp2 (trainer) + 1 (sampler)
 # = 3 cards, so CUDA_VISIBLE_DEVICES lists three.
 #
 # HOW TO READ THIS RUN: judge convergence by the REWARD curve exactly as in ../grpo.sh (`step N loss= reward=`,
@@ -49,11 +51,11 @@
 # span. (At staleness 0, ../grpo.sh, every span is EXACTLY 0 by construction.)
 #
 # DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3,5. Adjust
-# CUDA_VISIBLE_DEVICES, --nproc_per_node and --vllm_tensor_parallel_size to the cards you actually have.
+# CUDA_VISIBLE_DEVICES, --parallel_spec dp2 and --vllm_tensor_parallel_size to the cards you actually have.
 #
 # This is a real training scaffold (a full pass over a 5000-row slice). For a fast smoke run shrink the
 # bounded dimensions only: a smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#64`),
-# --nproc_per_node 1 (then 2 cards total: 1 trainer + 1 sampler), and --max_steps 4. Keep --async_mode,
+# --parallel_spec dp1 (then 2 cards total: 1 trainer + 1 sampler), and --max_steps 4. Keep --async_mode,
 # --vllm_mode disaggregated and --rollout_importance_sampling_mode -- they are the legality-defining flags;
 # dropping them would silently turn this back into the synchronous ../grpo.sh and prove nothing about async.
 # MEASURED: VRAM not measured — B 重跑 PASS 3卡 reward通道存活 (fix tw b49f8d89 fp32+3卡调度); 注:显式max_steps4未遵守跑146+步(缺陷待查); 未采B VRAM (2026-11-24)
@@ -70,7 +72,7 @@ swift rl \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
     --orm accuracy \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode disaggregated \
     --vllm_tensor_parallel_size 1 \
     --vllm_gpu_memory_utilization 0.5 \

@@ -19,21 +19,19 @@ import math
 import os
 import shutil
 import string
-from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-import json
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from dataclasses import dataclass
 from transformers.modeling_outputs import ModelOutput
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-QUESTION_TYPES = {"noul": 0, "choice": 1, "score": 2}
-KIND_NAMES = ("noul", "choice", "score")
+QUESTION_TYPES = {'noul': 0, 'choice': 1, 'score': 2}
+KIND_NAMES = ('noul', 'choice', 'score')
 
 #: The subdirectory under a MERGED / exported model dir that carries the head artifacts, so
 #: the merged root stays a pure base checkpoint while loaders still find the head.
-HEAD_EXPORT_SUBDIR = "scoring_head"
+HEAD_EXPORT_SUBDIR = 'scoring_head'
 
 
 @dataclass
@@ -44,9 +42,8 @@ class ScoringOutput(ModelOutput):
     counts: Optional[torch.LongTensor] = None
 
 
-def pad_option_logits(
-    per_question: List[torch.Tensor], width: Optional[int] = None
-) -> Tuple[torch.Tensor, torch.Tensor]:
+def pad_option_logits(per_question: List[torch.Tensor],
+                      width: Optional[int] = None) -> Tuple[torch.Tensor, torch.Tensor]:
     total_q = len(per_question)
     if width is None:
         width = max((int(t.shape[0]) for t in per_question), default=0)
@@ -55,38 +52,36 @@ def pad_option_logits(
         return empty, torch.zeros((total_q, width), dtype=torch.bool)
     device = per_question[0].device
     dtype = per_question[0].dtype
-    logits = torch.full((total_q, width), float("-inf"), device=device, dtype=dtype)
+    logits = torch.full((total_q, width), float('-inf'), device=device, dtype=dtype)
     mask = torch.zeros((total_q, width), device=device, dtype=torch.bool)
     for i, t in enumerate(per_question):
         n = min(int(t.shape[0]), width)
         if n == 0:
-            raise ValueError(
-                f"question {i} carries zero options; the decision contract requires "
-                ">= 1 real option per question (an all-masked row would silently "
-                "zero out in masked_softmax and train/eval on nothing)."
-            )
+            raise ValueError(f'question {i} carries zero options; the decision contract requires '
+                             '>= 1 real option per question (an all-masked row would silently '
+                             'zero out in masked_softmax and train/eval on nothing).')
         logits[i, :n] = t[:n].to(dtype)
         mask[i, :n] = True
     return logits, mask
 
 
 def masked_softmax(logits: torch.Tensor, option_mask: torch.Tensor, dim: int = -1) -> torch.Tensor:
-    logits = logits.float().masked_fill(~option_mask, float("-inf"))
+    logits = logits.float().masked_fill(~option_mask, float('-inf'))
     probs = torch.softmax(logits, dim=dim)
     return torch.nan_to_num(probs, nan=0.0)
 
 
 def masked_argmax(logits: torch.Tensor, option_mask: torch.Tensor, dim: int = -1) -> torch.Tensor:
     """Argmax restricted to real option slots (pad slots never win)."""
-    return logits.float().masked_fill(~option_mask, float("-inf")).argmax(dim=dim)
+    return logits.float().masked_fill(~option_mask, float('-inf')).argmax(dim=dim)
 
 
 def get_scoring_head(model: nn.Module) -> Optional[nn.Module]:
     # The head is registered under dual names task_head / scoring_head but named_modules dedups by
     # identity (first name wins); match either alias or callbacks silently find no head.
     for name, module in model.named_modules():
-        if name == "scoring_head" or name.endswith(".scoring_head") or name == "task_head" or name.endswith(
-            ".task_head"):
+        if name == 'scoring_head' or name.endswith('.scoring_head') or name == 'task_head' or name.endswith(
+                '.task_head'):
             return module
     return None
 
@@ -102,7 +97,7 @@ def maybe_load_trained_scoring_head(model: nn.Module, adapter_dir: Optional[str]
     if loaded:
         from swift.dev.utils import get_logger
 
-        get_logger().info(f"decision: loaded trained scoring_head from {adapter_dir}.")
+        get_logger().info(f'decision: loaded trained scoring_head from {adapter_dir}.')
     return loaded
 
 
@@ -113,8 +108,8 @@ def _rebuild_head_via_loader(head_cls, model, base_model_dir: str, adapters, con
     ``from_pretrained`` cannot rebuild it; replay the family's tokenizer-based build here and
     overlay the trained slot state afterwards. Returns None when the family cannot rebuild.
     """
-    info = getattr(model, "model_info", None) or getattr(model, "model_meta", None)
-    model_type = getattr(info, "model_type", None)
+    info = getattr(model, 'model_info', None) or getattr(model, 'model_meta', None)
+    model_type = getattr(info, 'model_type', None)
     if model_type is None:
         return None
     from swift.dev.model.loader import get_model_loader
@@ -123,7 +118,7 @@ def _rebuild_head_via_loader(head_cls, model, base_model_dir: str, adapters, con
         loader_cls = get_model_loader(model_type)
     except ValueError:
         return None
-    if getattr(loader_cls, "head_cls", None) is not head_cls:
+    if getattr(loader_cls, 'head_cls', None) is not head_cls:
         return None
     from transformers import AutoTokenizer
 
@@ -146,13 +141,13 @@ def export_merged_scoring_head(model, base_model_dir: str, adapters, output_dir:
     head = get_scoring_head(model)
     head_cls = type(head) if head is not None else None
     if head_cls is None:
-        info = getattr(model, "model_info", None) or getattr(model, "model_meta", None)
-        if info is None or getattr(info, "task_type", None) != "decision":
+        info = getattr(model, 'model_info', None) or getattr(model, 'model_meta', None)
+        if info is None or getattr(info, 'task_type', None) != 'decision':
             return False
         from swift.dev.model.loader import get_model_loader
 
         head_cls = get_model_loader(info.model_type).head_cls
-    config = getattr(model, "config", None)
+    config = getattr(model, 'config', None)
     built = None
     for source in (base_model_dir, *adapters):
         try:
@@ -164,8 +159,8 @@ def export_merged_scoring_head(model, base_model_dir: str, adapters, output_dir:
         built = _rebuild_head_via_loader(head_cls, model, base_model_dir, adapters, config)
     if built is None:
         raise FileNotFoundError(
-            f"cannot rebuild the {head_cls.__name__} for the merged export: no factory artifacts under "
-            f"{base_model_dir!r} and no saved head meta under any of {list(adapters)!r}.")
+            f'cannot rebuild the {head_cls.__name__} for the merged export: no factory artifacts under '
+            f'{base_model_dir!r} and no saved head meta under any of {list(adapters)!r}.')
     for adapter in adapters:
         built.load_pretrained(adapter)
     built.save_export(output_dir, source_model_dir=base_model_dir)
@@ -173,27 +168,27 @@ def export_merged_scoring_head(model, base_model_dir: str, adapters, output_dir:
 
 
 def clef_option_ids(kind: str, criteria: Any) -> List[str]:
-    if kind == "noul":
-        return ["true", "false"]
-    if kind == "choice":
+    if kind == 'noul':
+        return ['true', 'false']
+    if kind == 'choice':
         return [str(key) for key, _ in sorted((str(k), v) for k, v in (criteria or {}).items())]
     return [str(index) for index in range(len(criteria or []))]
 
 
 def omnijev_column_keys(kind: str, keys: Sequence[Any]) -> List[str]:
-    if kind == "noul":
-        return ["yes", "no"]
-    if kind == "choice":
-        return [str(k) for k in keys] + ["abstain"]
+    if kind == 'noul':
+        return ['yes', 'no']
+    if kind == 'choice':
+        return [str(k) for k in keys] + ['abstain']
     return [str(k) for k in keys]
 
 
 def thx02_option_ids(kind: str, criteria: Any) -> List[str]:
     """THX-02 answer keys in prompt order: `choice` keeps the criteria order, `noul` is false/true,
     `score` is the level index."""
-    if kind == "noul":
-        return ["false", "true"]
-    if kind == "choice":
+    if kind == 'noul':
+        return ['false', 'true']
+    if kind == 'choice':
         return [str(key) for key in (criteria or {})]
     return [str(index) for index in range(len(criteria or []))]
 
@@ -216,21 +211,21 @@ class ScoringHead(nn.Module):
     factory_artifacts: Tuple[Tuple[str, str, Optional[str]], ...] = ()
 
     def set_output_embeddings(self, output_embeddings: nn.Module) -> None:
-        object.__setattr__(self, "_output_embeddings", output_embeddings)
+        object.__setattr__(self, '_output_embeddings', output_embeddings)
 
     def has_kind_temperatures(self) -> bool:
-        return hasattr(self, "temperatures") or hasattr(self, "temps")
+        return hasattr(self, 'temperatures') or hasattr(self, 'temps')
 
     def get_temperature(self, kind: int) -> float:
-        buf = getattr(self, "temperatures", None)
+        buf = getattr(self, 'temperatures', None)
         if buf is None:
-            buf = getattr(self, "temps", None)
+            buf = getattr(self, 'temps', None)
         return float(buf[int(kind)])
 
     def set_temperature(self, kind: int, value: float) -> None:
-        buf = getattr(self, "temperatures", None)
+        buf = getattr(self, 'temperatures', None)
         if buf is None:
-            buf = getattr(self, "temps", None)
+            buf = getattr(self, 'temps', None)
         buf[int(kind)] = float(value)
 
     @staticmethod
@@ -249,9 +244,8 @@ class ScoringHead(nn.Module):
                 return candidate
         return None
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
         """Compute per-option logits.
 
         Args:
@@ -274,20 +268,19 @@ class ScoringHead(nn.Module):
         return {}
 
     @classmethod
-    def from_pretrained(cls, model_dir: str, model=None, config=None, **kwargs) -> "ScoringHead":
+    def from_pretrained(cls, model_dir: str, model=None, config=None, **kwargs) -> 'ScoringHead':
         """Prefer factory artifacts, otherwise rebuild from checkpoint constructor metadata."""
         if not any(cls._locate(model_dir, *artifact) for artifact in cls.factory_artifacts):
             meta = cls._read_saved_meta(model_dir)
             if meta is not None:
                 head = cls._from_saved_meta(meta, model_dir=model_dir, model=model, config=config, **kwargs)
-                head._needs_checkpoint_weights = any(
-                    not name.startswith("_output_embeddings.") for name, _ in head.named_parameters()
-                )
+                head._needs_checkpoint_weights = any(not name.startswith('_output_embeddings.')
+                                                     for name, _ in head.named_parameters())
                 return head
         return cls._from_factory(model_dir, model=model, config=config, **kwargs)
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> "ScoringHead":
+    def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> 'ScoringHead':
         raise NotImplementedError
 
     @classmethod
@@ -298,27 +291,27 @@ class ScoringHead(nn.Module):
             meta_file = os.path.join(model_dir, HEAD_EXPORT_SUBDIR, cls.HEAD_META_NAME)
         if not os.path.isfile(meta_file):
             return None
-        with open(meta_file, "r", encoding="utf-8") as f:
+        with open(meta_file, 'r', encoding='utf-8') as f:
             meta = json.load(f)
         if not isinstance(meta, dict):
-            raise ValueError(f"{meta_file!r} must contain a head metadata object.")
-        head_type = meta.pop("head_type", None)
+            raise ValueError(f'{meta_file!r} must contain a head metadata object.')
+        head_type = meta.pop('head_type', None)
         if head_type is not None and head_type != cls.head_type:
-            raise ValueError(f"{meta_file!r} has head_type={head_type!r}, expected {cls.head_type!r}.")
+            raise ValueError(f'{meta_file!r} has head_type={head_type!r}, expected {cls.head_type!r}.')
         return meta
 
     @classmethod
-    def _from_saved_meta(cls, meta: Dict[str, Any], **kwargs) -> "ScoringHead":
+    def _from_saved_meta(cls, meta: Dict[str, Any], **kwargs) -> 'ScoringHead':
         return cls(**meta)
 
-    HEAD_WEIGHTS_NAME = "scoring_head.safetensors"
-    HEAD_META_NAME = "scoring_head.json"
+    HEAD_WEIGHTS_NAME = 'scoring_head.safetensors'
+    HEAD_META_NAME = 'scoring_head.json'
     #: The serving host's attached-head slot export; a remote-trained adapter carries ONLY this
     #: file, so the reload path must recognize it as a trained-head source too.
-    TASK_HEAD_WEIGHTS_NAME = "task_head.safetensors"
+    TASK_HEAD_WEIGHTS_NAME = 'task_head.safetensors'
 
     def head_state_dict(self) -> Dict[str, torch.Tensor]:
-        return {k: v.detach().cpu() for k, v in self.state_dict().items() if not k.startswith("_output_embeddings")}
+        return {k: v.detach().cpu() for k, v in self.state_dict().items() if not k.startswith('_output_embeddings')}
 
     def save_pretrained(self, save_directory: str, save_weights: bool = True) -> None:
         """Persist the head beside the adapter"""
@@ -327,8 +320,8 @@ class ScoringHead(nn.Module):
         os.makedirs(save_directory, exist_ok=True)
         if save_weights:
             save_file(self.head_state_dict(), os.path.join(save_directory, self.HEAD_WEIGHTS_NAME))
-        with open(os.path.join(save_directory, self.HEAD_META_NAME), "w", encoding="utf-8") as f:
-            json.dump({**self.extra_state_for_save(), "head_type": self.head_type}, f, indent=2, ensure_ascii=False)
+        with open(os.path.join(save_directory, self.HEAD_META_NAME), 'w', encoding='utf-8') as f:
+            json.dump({**self.extra_state_for_save(), 'head_type': self.head_type}, f, indent=2, ensure_ascii=False)
 
     def save_export(self, output_dir: str, source_model_dir: Optional[str] = None) -> None:
         """Export this head for deployment under ``output_dir / HEAD_EXPORT_SUBDIR``"""
@@ -376,12 +369,10 @@ class ScoringHead(nn.Module):
         elif has_meta:
             state = self._extract_head_state_from_model_dir(load_directory)
             if state is not None:
-                self._validate_and_load(state, "model weights")
-            elif getattr(self, "_needs_checkpoint_weights", False):
-                raise FileNotFoundError(
-                    f"No trained scoring_head weights found under {load_directory!r}; "
-                    "metadata alone cannot restore the trained head parameters."
-                )
+                self._validate_and_load(state, 'model weights')
+            elif getattr(self, '_needs_checkpoint_weights', False):
+                raise FileNotFoundError(f'No trained scoring_head weights found under {load_directory!r}; '
+                                        'metadata alone cannot restore the trained head parameters.')
         if meta is not None:
             self._apply_calibration_meta(meta)
         return True
@@ -389,8 +380,8 @@ class ScoringHead(nn.Module):
     @staticmethod
     def _first_existing(load_directory: str, filename: str) -> Optional[str]:
         """Locate a head artifact in ``load_directory`` first, then under its export subdirectory."""
-        for candidate in (os.path.join(load_directory, filename),
-                          os.path.join(load_directory, HEAD_EXPORT_SUBDIR, filename)):
+        for candidate in (os.path.join(load_directory,
+                                       filename), os.path.join(load_directory, HEAD_EXPORT_SUBDIR, filename)):
             if os.path.exists(candidate):
                 return candidate
         return None
@@ -417,45 +408,39 @@ class ScoringHead(nn.Module):
         trained architecture/calibration, authoritative over any factory default), and return the
         remaining persistent state for the regular strict validation.
         """
-        prefix = "task_head."
+        prefix = 'task_head.'
         buffers = dict(self.named_buffers())
         persistent = set(self.state_dict())
         own: Dict[str, torch.Tensor] = {}
         for key, value in state.items():
             if not key.startswith(prefix):
-                raise ValueError(f"{source}: slot key {key!r} lacks the {prefix!r} prefix.")
+                raise ValueError(f'{source}: slot key {key!r} lacks the {prefix!r} prefix.')
             name = key[len(prefix):]
             if name in persistent:
                 own[name] = value
                 continue
             buf = buffers.get(name)
             if buf is None:
-                raise ValueError(
-                    f"{source}: slot carries {name!r}, which head {type(self).__name__} does not have; "
-                    "the adapter was trained against a different task head.")
+                raise ValueError(f'{source}: slot carries {name!r}, which head {type(self).__name__} does not have; '
+                                 'the adapter was trained against a different task head.')
             if tuple(buf.shape) != tuple(value.shape):
-                raise ValueError(
-                    f"{source}: slot {name!r} has shape {tuple(value.shape)}, the head buffer has "
-                    f"{tuple(buf.shape)}; the adapter was trained against a different head layout.")
+                raise ValueError(f'{source}: slot {name!r} has shape {tuple(value.shape)}, the head buffer has '
+                                 f'{tuple(buf.shape)}; the adapter was trained against a different head layout.')
             buf.copy_(value.to(buf.dtype))
         return own
 
     def _validate_and_load(self, state: Dict[str, torch.Tensor], source: str) -> None:
-        if any(key.startswith("_output_embeddings.") for key in state):
-            raise ValueError(
-                f"{source} contains a legacy scoring_head._output_embeddings alias. "
-                "Migrate it to the backbone output-embedding key before loading; ignoring it "
-                "could leave the backbone output embeddings randomly initialized."
-            )
-        own_keys = {k for k in self.state_dict() if not k.startswith("_output_embeddings")}
-        own_params = {n for n, _ in self.named_parameters() if not n.startswith("_output_embeddings")}
+        if any(key.startswith('_output_embeddings.') for key in state):
+            raise ValueError(f'{source} contains a legacy scoring_head._output_embeddings alias. '
+                             'Migrate it to the backbone output-embedding key before loading; ignoring it '
+                             'could leave the backbone output embeddings randomly initialized.')
+        own_keys = {k for k in self.state_dict() if not k.startswith('_output_embeddings')}
+        own_params = {n for n, _ in self.named_parameters() if not n.startswith('_output_embeddings')}
         unexpected = set(state) - own_keys
         missing_params = own_params - set(state)
         if unexpected or missing_params:
-            raise ValueError(
-                f"{source} does not match head {type(self).__name__}: "
-                f"unexpected={sorted(unexpected)} missing_params={sorted(missing_params)}"
-            )
+            raise ValueError(f'{source} does not match head {type(self).__name__}: '
+                             f'unexpected={sorted(unexpected)} missing_params={sorted(missing_params)}')
         self.load_state_dict(state, strict=False)
         self._needs_checkpoint_weights = False
 
@@ -467,15 +452,15 @@ class ScoringHead(nn.Module):
         from safetensors.torch import load_file
 
         def load_bin(path):
-            return torch.load(path, map_location="cpu", weights_only=True)
+            return torch.load(path, map_location='cpu', weights_only=True)
 
-        for filename, load_weights in (("model.safetensors", load_file), ("pytorch_model.bin", load_bin)):
-            index_path = os.path.join(model_dir, filename + ".index.json")
+        for filename, load_weights in (('model.safetensors', load_file), ('pytorch_model.bin', load_bin)):
+            index_path = os.path.join(model_dir, filename + '.index.json')
             if os.path.exists(index_path):
-                with open(index_path, "r") as f:
+                with open(index_path, 'r') as f:
                     index = json.load(f)
-                weight_map = index.get("weight_map", {})
-                head_keys = {k for k in weight_map if "scoring_head." in k}
+                weight_map = index.get('weight_map', {})
+                head_keys = {k for k in weight_map if 'scoring_head.' in k}
                 if not head_keys:
                     return None
                 shards = {weight_map[k] for k in head_keys}
@@ -484,23 +469,23 @@ class ScoringHead(nn.Module):
                     data = load_weights(os.path.join(model_dir, shard))
                     for k, v in data.items():
                         if k in head_keys:
-                            result[k.split("scoring_head.", 1)[1]] = v
+                            result[k.split('scoring_head.', 1)[1]] = v
                 return result if result else None
             single = os.path.join(model_dir, filename)
             if os.path.exists(single):
                 data = load_weights(single)
                 result = {}
                 for k, v in data.items():
-                    if "scoring_head." in k:
-                        result[k.split("scoring_head.", 1)[1]] = v
+                    if 'scoring_head.' in k:
+                        result[k.split('scoring_head.', 1)[1]] = v
                 return result if result else None
         return None
 
     def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
         """Apply non-parameter calibration meta (temperatures, biases, ...) to this head"""
-        if "head_temperature" in meta and hasattr(self, "head_temperature"):
-            self.head_temperature = torch.as_tensor(float(meta["head_temperature"]), dtype=torch.float32)
-        temps = meta.get("temperatures")
+        if 'head_temperature' in meta and hasattr(self, 'head_temperature'):
+            self.head_temperature = torch.as_tensor(float(meta['head_temperature']), dtype=torch.float32)
+        temps = meta.get('temperatures')
         if temps and self.has_kind_temperatures():
             for k, name in enumerate(KIND_NAMES):
                 if name in temps:
@@ -510,11 +495,11 @@ class ScoringHead(nn.Module):
 class JevVerbalizerHead(ScoringHead):
     needs_lm_logits = True
     keep_fp32 = True
-    head_type = "jev"
-    factory_artifacts = (("decision_head.json", "JEV_DECISION_HEAD", "adapter_vllm"),)
+    head_type = 'jev'
+    factory_artifacts = (('decision_head.json', 'JEV_DECISION_HEAD', 'adapter_vllm'), )
 
-    DEFAULT_RANGES = {"noul": (0, 2), "choice": (8, 24), "score": (2, 8)}
-    DEFAULT_TEMPERATURES = {"noul": 1.0, "choice": 1.0, "score": 1.0}
+    DEFAULT_RANGES = {'noul': (0, 2), 'choice': (8, 24), 'score': (2, 8)}
+    DEFAULT_TEMPERATURES = {'noul': 1.0, 'choice': 1.0, 'score': 1.0}
 
     def __init__(
         self,
@@ -527,29 +512,26 @@ class JevVerbalizerHead(ScoringHead):
         super().__init__()
         self.bias = nn.Parameter(torch.as_tensor(list(bias), dtype=torch.float32))
         self.register_buffer(
-            "verbalizer_ids", torch.as_tensor(list(verbalizer_ids), dtype=torch.long), persistent=False
-        )
+            'verbalizer_ids', torch.as_tensor(list(verbalizer_ids), dtype=torch.long), persistent=False)
         self.register_buffer(
-            "ranges",
+            'ranges',
             torch.as_tensor([list(ranges[KIND_NAMES[k]]) for k in range(len(KIND_NAMES))], dtype=torch.long),
             persistent=False,
         )
         # Two-stage temperature: head_temperature (global) × temperatures[kind] (per-kind residual).
         self.register_buffer(
-            "head_temperature", torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False
-        )
+            'head_temperature', torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
         self.register_buffer(
-            "temperatures",
+            'temperatures',
             torch.as_tensor([float(temperatures[KIND_NAMES[k]]) for k in range(len(KIND_NAMES))], dtype=torch.float32),
             persistent=False,
         )
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
         if lm_logits is None:
-            raise ValueError("JevVerbalizerHead requires lm_logits (needs_lm_logits must be True).")
-        record_index = [int(r) for r in meta["record_index"]]
+            raise ValueError('JevVerbalizerHead requires lm_logits (needs_lm_logits must be True).')
+        record_index = [int(r) for r in meta['record_index']]
         rows, cols = self._readout_positions(record_index, meta, lm_logits.shape[1], lm_logits.device)
         read_logits = lm_logits[rows, cols, :].float()  # [total_q, vocab]
         return self.forward_readout(read_logits, meta)
@@ -561,19 +543,19 @@ class JevVerbalizerHead(ScoringHead):
         The transformers backend goes through ``forward``; the megatron backend hands pre-read
         rows directly (its forward_step owns the position machinery and vocab-parallel gather).
         """
-        kinds = [int(k) for k in meta["kinds"]]
-        n_options = [int(n) for n in meta["n_options"]]
+        kinds = [int(k) for k in meta['kinds']]
+        n_options = [int(n) for n in meta['n_options']]
         total_q = len(n_options)
         device = readout_logits.device
-        counts = meta.get("counts")
+        counts = meta.get('counts')
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long) if counts else None
         if total_q == 0:
-            max_opt = int(meta.get("max_opt") or 0)
+            max_opt = int(meta.get('max_opt') or 0)
             empty = torch.zeros((0, max_opt), device=device, dtype=torch.float32)
             return ScoringOutput(
                 logits=empty,
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
 
@@ -592,14 +574,13 @@ class JevVerbalizerHead(ScoringHead):
             hi = int(ranges[k][1])
             if lo + n > verbalizer_ids.shape[0] or n > hi - lo:
                 raise ValueError(
-                    f"JEV kind {KIND_NAMES[k]} supports at most {hi - lo} options (verbalizer slots), got {n}."
-                )
-            ids = verbalizer_ids[lo : lo + n]  # [n]
+                    f'JEV kind {KIND_NAMES[k]} supports at most {hi - lo} options (verbalizer slots), got {n}.')
+            ids = verbalizer_ids[lo:lo + n]  # [n]
             lp = log_probs[i].gather(0, ids)  # [n]
-            z = (lp + bias[lo : lo + n]) / (head_t * temperatures[k])
+            z = (lp + bias[lo:lo + n]) / (head_t * temperatures[k])
             per_question.append(z)
 
-        max_opt = int(meta.get("max_opt") or max(n_options))
+        max_opt = int(meta.get('max_opt') or max(n_options))
         logits, option_mask = pad_option_logits(per_question, width=max_opt)
         return ScoringOutput(
             logits=logits,
@@ -609,11 +590,10 @@ class JevVerbalizerHead(ScoringHead):
         )
 
     @staticmethod
-    def _readout_positions(
-        record_index: List[int], meta: Dict[str, Any], padded_len: int, device
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        left_padding = bool(meta.get("left_padding", False))
-        seq_lens = meta.get("seq_lens")
+    def _readout_positions(record_index: List[int], meta: Dict[str, Any], padded_len: int,
+                           device) -> Tuple[torch.Tensor, torch.Tensor]:
+        left_padding = bool(meta.get('left_padding', False))
+        seq_lens = meta.get('seq_lens')
         cols = []
         for ri in record_index:
             if left_padding:
@@ -627,73 +607,73 @@ class JevVerbalizerHead(ScoringHead):
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
-            "bias": self.bias.detach().float().tolist(),
-            "verbalizer_ids": self.verbalizer_ids.tolist(),
-            "ranges": {KIND_NAMES[k]: self.ranges[k].tolist() for k in range(len(KIND_NAMES))},
-            "head_temperature": float(self.head_temperature),
-            "temperatures": {KIND_NAMES[k]: float(self.temperatures[k]) for k in range(len(KIND_NAMES))},
+            'bias': self.bias.detach().float().tolist(),
+            'verbalizer_ids': self.verbalizer_ids.tolist(),
+            'ranges': {
+                KIND_NAMES[k]: self.ranges[k].tolist()
+                for k in range(len(KIND_NAMES))
+            },
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                KIND_NAMES[k]: float(self.temperatures[k])
+                for k in range(len(KIND_NAMES))
+            },
         }
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "JevVerbalizerHead":
-        head_file = cls._locate(model_dir, "decision_head.json", "JEV_DECISION_HEAD", subdir="adapter_vllm")
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'JevVerbalizerHead':
+        head_file = cls._locate(model_dir, 'decision_head.json', 'JEV_DECISION_HEAD', subdir='adapter_vllm')
         if head_file is None:
             raise FileNotFoundError(
-                f"JEV decision_head.json not found under {model_dir!r} (or {model_dir}/adapter_vllm). "
-                "Set JEV_DECISION_HEAD to its path."
-            )
-        with open(head_file, "r") as f:
+                f'JEV decision_head.json not found under {model_dir!r} (or {model_dir}/adapter_vllm). '
+                'Set JEV_DECISION_HEAD to its path.')
+        with open(head_file, 'r') as f:
             head = json.load(f)
-        for key in ("bias", "verbalizer_ids"):
+        for key in ('bias', 'verbalizer_ids'):
             if key not in head:
-                raise KeyError(f"decision_head.json missing required key {key!r}: {head_file}")
-        ranges = {k: tuple(v) for k, v in head.get("slots", {}).get("ranges", {}).items()}
+                raise KeyError(f'decision_head.json missing required key {key!r}: {head_file}')
+        ranges = {k: tuple(v) for k, v in head.get('slots', {}).get('ranges', {}).items()}
         for kind, default in cls.DEFAULT_RANGES.items():
             ranges.setdefault(kind, default)
 
         temperatures = dict(cls.DEFAULT_TEMPERATURES)
-        calib_file = os.environ.get("JEV_DECIDE_CALIBRATION")
+        calib_file = os.environ.get('JEV_DECIDE_CALIBRATION')
         if not calib_file or not os.path.exists(calib_file):
             calib_file = cls._locate(
                 os.path.dirname(os.path.dirname(os.path.abspath(head_file))),
-                "calibration.json",
-                "JEV_DECIDE_CALIBRATION",
+                'calibration.json',
+                'JEV_DECIDE_CALIBRATION',
             )
         if calib_file and os.path.exists(calib_file):
-            with open(calib_file, "r") as f:
+            with open(calib_file, 'r') as f:
                 calib = json.load(f)
-            per_kind = calib.get("per_kind", {})
+            per_kind = calib.get('per_kind', {})
             temperatures.update({k: float(v) for k, v in per_kind.items() if k in temperatures})
         head_temperature = (
-            float(calib.get("head_temperature", 1.0)) if calib_file and os.path.exists(calib_file) else 1.0
-        )
-        return cls(head["bias"], head["verbalizer_ids"], ranges, temperatures, head_temperature=head_temperature)
+            float(calib.get('head_temperature', 1.0)) if calib_file and os.path.exists(calib_file) else 1.0)
+        return cls(head['bias'], head['verbalizer_ids'], ranges, temperatures, head_temperature=head_temperature)
 
     @staticmethod
     def _resolve_verbalizer_token_id(tokenizer, text: str) -> int:
         ids = tokenizer.encode(text, add_special_tokens=False)
         if len(ids) == 1:
             return ids[0]
-        unk = getattr(tokenizer, "unk_token_id", None)
+        unk = getattr(tokenizer, 'unk_token_id', None)
         if unk is None:
-            raise ValueError(
-                f"Tokenizer cannot resolve verbalizer token for {text!r} "
-                f"(encodes to {len(ids)} tokens: {ids}) and has no unk_token_id."
-            )
+            raise ValueError(f'Tokenizer cannot resolve verbalizer token for {text!r} '
+                             f'(encodes to {len(ids)} tokens: {ids}) and has no unk_token_id.')
         from swift.dev.utils import get_logger
 
-        get_logger().warning(
-            f"decision: verbalizer label {text!r} encodes to {len(ids)} tokens ({ids}); "
-            f"falling back to unk_token_id={unk}. The head slot will read this unk column "
-            f"instead of the intended token; a LoRA on lm_head can still learn the correct "
-            f"distribution on that column, but multiple labels collapsing to the same unk "
-            f"id makes them indistinguishable (degenerate). Consider using a tokenizer that "
-            f"encodes the verbalizer labels as single tokens."
-        )
+        get_logger().warning(f'decision: verbalizer label {text!r} encodes to {len(ids)} tokens ({ids}); '
+                             f'falling back to unk_token_id={unk}. The head slot will read this unk column '
+                             f'instead of the intended token; a LoRA on lm_head can still learn the correct '
+                             f'distribution on that column, but multiple labels collapsing to the same unk '
+                             f'id makes them indistinguishable (degenerate). Consider using a tokenizer that '
+                             f'encodes the verbalizer labels as single tokens.')
         return unk
 
     @classmethod
-    def from_tokenizer(cls, tokenizer, config=None) -> "JevVerbalizerHead":
+    def from_tokenizer(cls, tokenizer, config=None) -> 'JevVerbalizerHead':
         """Random-init path for training a decision model from scratch on any CausalLM.
 
         Args:
@@ -704,8 +684,8 @@ class JevVerbalizerHead(ScoringHead):
             A `JevVerbalizerHead` with zero-initialized bias and unit temperatures, ready for
             joint training with a LoRA adapter on the base CausalLM.
         """
-        noul_words = ["false", "true"]
-        score_words = ["0", "1", "2", "3", "4", "5"]
+        noul_words = ['false', 'true']
+        score_words = ['0', '1', '2', '3', '4', '5']
         choice_words = list(string.ascii_uppercase[:16])  # A..P
 
         verbalizer_ids = [
@@ -718,89 +698,76 @@ class JevVerbalizerHead(ScoringHead):
 
 
 class StartLuxLetterHead(JevVerbalizerHead):
-    DEFAULT_RANGES = {"noul": (0, 2), "choice": (0, 26), "score": (0, 10)}
-    head_type = "startlux"
-    factory_artifacts = (("decision_config.json", "STARTLUX_DECISION_CONFIG", None),)
+    DEFAULT_RANGES = {'noul': (0, 2), 'choice': (0, 26), 'score': (0, 10)}
+    head_type = 'startlux'
+    factory_artifacts = (('decision_config.json', 'STARTLUX_DECISION_CONFIG', None), )
 
     @classmethod
-    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, **kwargs) -> "StartLuxLetterHead":
-        cls._check_prompt_attention(model_dir, os.path.join(model_dir, "config.json"), {})
+    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, **kwargs) -> 'StartLuxLetterHead':
+        cls._check_prompt_attention(model_dir, os.path.join(model_dir, 'config.json'), {})
         return cls(**meta)
 
     @staticmethod
     def _check_prompt_attention(model_dir: str, config_file: str, head: Dict[str, Any]) -> None:
-        prompt_attention = head.get("prompt_attention")
+        prompt_attention = head.get('prompt_attention')
         if prompt_attention is None and os.path.isfile(config_file):
-            with open(config_file, "r") as f:
-                prompt_attention = json.load(f).get("jev_prompt_attention")
-        if prompt_attention == "bidirectional":
-            raise ValueError(
-                f"{model_dir!r} is an Instant (prompt-bidirectional) StartLux-Decision folder: its "
-                "prompt is read with bidirectional attention in the full-attention layers, which this "
-                "loader does not implement. Use an AutoThink checkpoint (causal) or the official "
-                "startlux-decide package for Instant models."
-            )
+            with open(config_file, 'r') as f:
+                prompt_attention = json.load(f).get('jev_prompt_attention')
+        if prompt_attention == 'bidirectional':
+            raise ValueError(f'{model_dir!r} is an Instant (prompt-bidirectional) StartLux-Decision folder: its '
+                             'prompt is read with bidirectional attention in the full-attention layers, which this '
+                             'loader does not implement. Use an AutoThink checkpoint (causal) or the official '
+                             'startlux-decide package for Instant models.')
 
     @classmethod
     def _from_factory(  # noqa: C901
-        cls,
-        model_dir: str,
-        model=None,
-        config=None,
-        tokenizer=None,
-    ) -> "StartLuxLetterHead":
+            cls,
+            model_dir: str,
+            model=None,
+            config=None,
+            tokenizer=None,
+    ) -> 'StartLuxLetterHead':
         """model/config are accepted for signature parity with the other heads' loaders; `tokenizer`
         is used only to resolve `letter_token_ids` when decision_config.json omits them."""
-        head_file = cls._locate(model_dir, "decision_config.json", "STARTLUX_DECISION_CONFIG")
+        head_file = cls._locate(model_dir, 'decision_config.json', 'STARTLUX_DECISION_CONFIG')
         if head_file is None:
             raise FileNotFoundError(
-                f"StartLux decision_config.json not found under {model_dir!r}. The letter token ids and the "
-                "per-kind read-out temperatures ship in the model folder beside the weights; point --model at a "
-                "StartLuxAI/StartLux-Decision-v1.1-*-AutoThink checkpoint (or set STARTLUX_DECISION_CONFIG)."
-            )
-        with open(head_file, "r") as f:
+                f'StartLux decision_config.json not found under {model_dir!r}. The letter token ids and the '
+                'per-kind read-out temperatures ship in the model folder beside the weights; point --model at a '
+                'StartLuxAI/StartLux-Decision-v1.1-*-AutoThink checkpoint (or set STARTLUX_DECISION_CONFIG).')
+        with open(head_file, 'r') as f:
             head = json.load(f)
-        cls._check_prompt_attention(model_dir, os.path.join(os.path.dirname(head_file), "config.json"), head)
-        temperatures = head.get("temperature_by_type") or {}
+        cls._check_prompt_attention(model_dir, os.path.join(os.path.dirname(head_file), 'config.json'), head)
+        temperatures = head.get('temperature_by_type') or {}
         if any(k not in KIND_NAMES or not isinstance(v, (int, float)) or v <= 0 for k, v in temperatures.items()):
-            raise ValueError(f"{head_file}: temperature_by_type must map noul/choice/score to positive numbers.")
+            raise ValueError(f'{head_file}: temperature_by_type must map noul/choice/score to positive numbers.')
         temperatures = {k: float(temperatures[k]) for k in KIND_NAMES if k in temperatures}
         for kind, default in cls.DEFAULT_TEMPERATURES.items():
             temperatures.setdefault(kind, default)
-        letters = head.get("letter_token_ids")
+        letters = head.get('letter_token_ids')
         if letters is None:
             if tokenizer is None:
-                raise ValueError(f"{head_file} has no letter_token_ids and no tokenizer was passed to resolve them.")
+                raise ValueError(f'{head_file} has no letter_token_ids and no tokenizer was passed to resolve them.')
             from swift.dev.utils import get_logger
 
-            get_logger().warning(f"{head_file}: letter_token_ids missing; resolving A..Z from the tokenizer.")
+            get_logger().warning(f'{head_file}: letter_token_ids missing; resolving A..Z from the tokenizer.')
             letters = []
             for letter in string.ascii_uppercase:
                 ids = tokenizer.encode(letter, add_special_tokens=False)
                 if len(ids) != 1:
-                    raise ValueError(
-                        f"The letter {letter!r} is not a single token ({ids}); the letter read-out "
-                        "needs the 26 ids from decision_config.json."
-                    )
+                    raise ValueError(f'The letter {letter!r} is not a single token ({ids}); the letter read-out '
+                                     'needs the 26 ids from decision_config.json.')
                 letters.append(ids[0])
-        if (
-            not isinstance(letters, (list, tuple))
-            or len(letters) != len(string.ascii_uppercase)
-            or not all(isinstance(t, int) for t in letters)
-            or len(set(letters)) != len(letters)
-        ):
-            raise ValueError(f"{head_file}: letter_token_ids must be 26 distinct token ids (A to Z).")
-        bias = head.get("letter_bias")
+        if (not isinstance(letters, (list, tuple)) or len(letters) != len(string.ascii_uppercase)
+                or not all(isinstance(t, int) for t in letters) or len(set(letters)) != len(letters)):
+            raise ValueError(f'{head_file}: letter_token_ids must be 26 distinct token ids (A to Z).')
+        bias = head.get('letter_bias')
         if bias is None:
             bias = [0.0] * len(letters)
-        elif (
-            not isinstance(bias, (list, tuple))
-            or len(bias) != len(letters)
-            or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bias)
-        ):
+        elif (not isinstance(bias, (list, tuple)) or len(bias) != len(letters)
+              or not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bias)):
             raise ValueError(
-                f"{head_file}: letter_bias must be {len(letters)} numbers, one per letter_token_ids entry."
-            )
+                f'{head_file}: letter_bias must be {len(letters)} numbers, one per letter_token_ids entry.')
         bias = [float(v) for v in bias]
         return cls(bias, list(letters), dict(cls.DEFAULT_RANGES), temperatures, head_temperature=1.0)
 
@@ -810,11 +777,14 @@ class StartLuxLetterHead(JevVerbalizerHead):
         export_dir = os.path.join(output_dir, HEAD_EXPORT_SUBDIR)
         os.makedirs(export_dir, exist_ok=True)
         config = {
-            "letter_token_ids": [int(token_id) for token_id in self.verbalizer_ids],
-            "temperature_by_type": {KIND_NAMES[k]: float(self.temperatures[k]) for k in range(len(KIND_NAMES))},
-            "letter_bias": self.bias.detach().float().tolist(),
+            'letter_token_ids': [int(token_id) for token_id in self.verbalizer_ids],
+            'temperature_by_type': {
+                KIND_NAMES[k]: float(self.temperatures[k])
+                for k in range(len(KIND_NAMES))
+            },
+            'letter_bias': self.bias.detach().float().tolist(),
         }
-        with open(os.path.join(export_dir, "decision_config.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(export_dir, 'decision_config.json'), 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
 
 
@@ -839,8 +809,7 @@ class EvidenceRoutingLayer(nn.Module):
     def forward(self, queries: torch.Tensor, memory: torch.Tensor) -> torch.Tensor:
         normalized_queries = self.query_norm(queries)
         routed, _ = self.attention(
-            normalized_queries, self.memory_norm(memory), self.memory_norm(memory), need_weights=False
-        )
+            normalized_queries, self.memory_norm(memory), self.memory_norm(memory), need_weights=False)
         queries = queries + self.attention_dropout(routed)
         return queries + self.feedforward(self.feedforward_norm(queries))
 
@@ -848,7 +817,7 @@ class EvidenceRoutingLayer(nn.Module):
 def _batched_enabled(env_key: str) -> bool:
     """Batched decision heads run by default; setting the head's env var to 0 selects the
     per-record loop (SWIFT_CLEF_BATCHED / SWIFT_KEV_BATCHED)."""
-    return os.environ.get(env_key, "1") != "0"
+    return os.environ.get(env_key, '1') != '0'
 
 
 @dataclass
@@ -920,17 +889,12 @@ def _compile_clef_batch_layout(
         span_ends = [question_spans[qi][1] for qi in group] + [e for qi in group for _, e in option_spans[qi]]
         # spans are unpadded offsets into the record's real tokens; anything crossing that
         # range would silently pool padding (or run off the padded grid), so fail loudly here
-        bad_spans = [
-            (int(start), int(end))
-            for start, end in zip(span_starts, span_ends)
-            if not 0 <= start < end <= seq_len
-        ]
+        bad_spans = [(int(start), int(end)) for start, end in zip(span_starts, span_ends)
+                     if not 0 <= start < end <= seq_len]
         if bad_spans:
-            raise ValueError(
-                f"record {rec} carries question/option spans outside its real tokens "
-                f"(seq_len={seq_len}); spans must satisfy 0 <= start < end <= seq_len, "
-                f"got e.g. {bad_spans[:3]}"
-            )
+            raise ValueError(f'record {rec} carries question/option spans outside its real tokens '
+                             f'(seq_len={seq_len}); spans must satisfy 0 <= start < end <= seq_len, '
+                             f'got e.g. {bad_spans[:3]}')
         low = min(span_starts)
         high = max(max(span_ends), seq_len)
         region_positions.extend(rec * padded_len + p for p in range(offset + low, offset + high))
@@ -953,6 +917,7 @@ def _compile_clef_batch_layout(
                 lex_positions.extend(rec * padded_len + p for p in range(offset + start, offset + end))
                 lex_segments.extend([rec * p_max + flat_option] * (end - start))
                 flat_option += 1
+
     def _moved(values, dtype=torch.long) -> torch.Tensor:
         return torch.as_tensor(values, dtype=dtype, device=device)
 
@@ -972,9 +937,8 @@ def _compile_clef_batch_layout(
     )
 
 
-def _route_evidence_padded(
-    layer: EvidenceRoutingLayer, queries: torch.Tensor, memory: torch.Tensor, padding: torch.Tensor
-) -> torch.Tensor:
+def _route_evidence_padded(layer: EvidenceRoutingLayer, queries: torch.Tensor, memory: torch.Tensor,
+                           padding: torch.Tensor) -> torch.Tensor:
     """EvidenceRoutingLayer.forward over a padded batch, memory keys masked by ``padding``."""
     normalized_memory = layer.memory_norm(memory)
     routed, _ = layer.attention(
@@ -1010,10 +974,10 @@ class ClefJointSchemaHead(ScoringHead):
     needs_output_embeddings = True
     needs_lm_logits = False
     keep_fp32 = False
-    head_type = "clef"
+    head_type = 'clef'
     factory_artifacts = (
-        ("joint_head_config.json", "CLEF_JOINT_HEAD_CONFIG", None),
-        ("joint_head.safetensors", "CLEF_JOINT_HEAD_WEIGHTS", None),
+        ('joint_head_config.json', 'CLEF_JOINT_HEAD_CONFIG', None),
+        ('joint_head.safetensors', 'CLEF_JOINT_HEAD_WEIGHTS', None),
     )
 
     def __init__(
@@ -1044,27 +1008,22 @@ class ClefJointSchemaHead(ScoringHead):
         self.option_context_projection = nn.Linear(hidden_size, width, bias=False)
         self.option_lexical_projection = nn.Linear(hidden_size, width, bias=False)
         self.type_embedding = nn.Embedding(3, width)
-        self.evidence_layers = nn.ModuleList(
-            [
-                EvidenceRoutingLayer(width=width, heads=heads, feedforward=feedforward, dropout=dropout)
-                for _ in range(routing_layers)
-            ]
-        )
+        self.evidence_layers = nn.ModuleList([
+            EvidenceRoutingLayer(width=width, heads=heads, feedforward=feedforward, dropout=dropout)
+            for _ in range(routing_layers)
+        ])
         self.option_summary_norm = nn.LayerNorm(width)
-        self.layers = nn.ModuleList(
-            [
-                nn.TransformerDecoderLayer(
-                    d_model=width,
-                    nhead=heads,
-                    dim_feedforward=feedforward,
-                    dropout=dropout,
-                    activation="gelu",
-                    batch_first=True,
-                    norm_first=True,
-                )
-                for _ in range(layers)
-            ]
-        )
+        self.layers = nn.ModuleList([
+            nn.TransformerDecoderLayer(
+                d_model=width,
+                nhead=heads,
+                dim_feedforward=feedforward,
+                dropout=dropout,
+                activation='gelu',
+                batch_first=True,
+                norm_first=True,
+            ) for _ in range(layers)
+        ])
         self.field_norm = nn.LayerNorm(width)
         self.option_norm = nn.LayerNorm(width)
         self.residual_scorer = nn.Sequential(
@@ -1082,52 +1041,43 @@ class ClefJointSchemaHead(ScoringHead):
         start, end = span
         return values[start:end].mean(dim=0)
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
-        input_ids = meta.get("input_ids")
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
+        input_ids = meta.get('input_ids')
         if input_ids is None:
-            raise ValueError(
-                'ClefJointSchemaHead requires meta["input_ids"] '
-                "(stashed by ClefTemplate._post_encode before the base drops it)."
-            )
-        if getattr(self, "_output_embeddings", None) is None:
-            raise RuntimeError(
-                "ClefJointSchemaHead needs output embeddings; the loader must call "
-                "set_output_embeddings (needs_output_embeddings=True)."
-            )
+            raise ValueError('ClefJointSchemaHead requires meta["input_ids"] '
+                             '(stashed by ClefTemplate._post_encode before the base drops it).')
+        if getattr(self, '_output_embeddings', None) is None:
+            raise RuntimeError('ClefJointSchemaHead needs output embeddings; the loader must call '
+                               'set_output_embeddings (needs_output_embeddings=True).')
         device = hidden_states.device
-        n_options = [int(n) for n in meta["n_options"]]
-        kinds = [int(k) for k in meta["kinds"]]
+        n_options = [int(n) for n in meta['n_options']]
+        kinds = [int(k) for k in meta['kinds']]
         total_q = len(n_options)
-        counts = meta.get("counts")
+        counts = meta.get('counts')
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
         if total_q == 0:
-            max_opt = int(meta.get("max_opt") or 0)
+            max_opt = int(meta.get('max_opt') or 0)
             empty = torch.zeros((0, max_opt), device=device, dtype=hidden_states.dtype)
             return ScoringOutput(
                 logits=empty,
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
 
-        question_spans = meta["question_spans"]
-        option_spans = meta["option_spans"]
-        record_index = [int(r) for r in meta["record_index"]]
+        question_spans = meta['question_spans']
+        option_spans = meta['option_spans']
+        record_index = [int(r) for r in meta['record_index']]
         num_records = int(hidden_states.shape[0])
         padded_len = int(hidden_states.shape[1])
-        left_padding = bool(meta.get("left_padding", False))
-        seq_lens = meta.get("seq_lens") or [padded_len] * num_records
+        left_padding = bool(meta.get('left_padding', False))
+        seq_lens = meta.get('seq_lens') or [padded_len] * num_records
         output_embedding_weight = self._output_embeddings.weight
 
-        if (
-            _batched_enabled("SWIFT_CLEF_BATCHED")
-            and torch.is_tensor(input_ids)
-            and set(record_index) == set(range(num_records))
-                        and record_index == sorted(record_index)
-            and min(n_options) >= 1
-        ):
+        if (_batched_enabled('SWIFT_CLEF_BATCHED') and torch.is_tensor(input_ids)
+                and set(record_index) == set(range(num_records)) and record_index == sorted(record_index)
+                and min(n_options) >= 1):
             return self._forward_batched(hidden_states, meta, input_ids, output_embedding_weight)
 
         by_record: List[List[int]] = [[] for _ in range(num_records)]
@@ -1143,7 +1093,7 @@ class ClefJointSchemaHead(ScoringHead):
                 continue
             seq_len = int(seq_lens[rec])
             pad_offset = (padded_len - seq_len) if left_padding else 0
-            sequence_hidden = normalized_hidden[rec, pad_offset : pad_offset + seq_len]
+            sequence_hidden = normalized_hidden[rec, pad_offset:pad_offset + seq_len]
             record_logits = self._score_record(
                 sequence_hidden,
                 input_ids[rec],
@@ -1157,7 +1107,7 @@ class ClefJointSchemaHead(ScoringHead):
             per_question.extend(record_logits)
             per_kind.extend(kinds[qi] for qi in qidxs)
 
-        max_opt = int(meta.get("max_opt") or max(n_options))
+        max_opt = int(meta.get('max_opt') or max(n_options))
         logits, option_mask = pad_option_logits(per_question, width=max_opt)
         return ScoringOutput(
             logits=logits,
@@ -1191,7 +1141,7 @@ class ClefJointSchemaHead(ScoringHead):
             context_vectors = torch.stack([self._mean_span(sequence_hidden, span) for span in spans])
             lexical_vectors = []
             for start, end in spans:
-                token_ids = input_ids_row[pad_offset + int(start) : pad_offset + int(end)]
+                token_ids = input_ids_row[pad_offset + int(start):pad_offset + int(end)]
                 lexical_vectors.append(output_embedding_weight[token_ids].mean(dim=0))
             lexical_options.append(torch.stack(lexical_vectors))
             option_contexts.append(context_vectors)
@@ -1200,10 +1150,8 @@ class ClefJointSchemaHead(ScoringHead):
         option_queries = []
         for question_index, (context_vectors, lexical) in enumerate(zip(option_contexts, lexical_options)):
             option_queries.append(
-                self.option_context_projection(context_vectors)
-                + self.option_lexical_projection(lexical)
-                + self.option_question_projection(question_vectors[question_index].unsqueeze(0))
-            )
+                self.option_context_projection(context_vectors) + self.option_lexical_projection(lexical)
+                + self.option_question_projection(question_vectors[question_index].unsqueeze(0)))
         routed_options = torch.cat(option_queries, dim=0).unsqueeze(0)
         for layer in self.evidence_layers:
             routed_options = layer(routed_options, memory)
@@ -1216,11 +1164,8 @@ class ClefJointSchemaHead(ScoringHead):
             routing_weights = torch.softmax(torch.matmul(options, field) / math.sqrt(options.shape[-1]), dim=0)
             option_summaries.append(torch.sum(routing_weights.unsqueeze(-1) * options, dim=0))
         fields = (
-            base_fields
-            + self.option_summary_norm(torch.stack(option_summaries))
-            + self.global_projection(global_vector.unsqueeze(0))
-            + self.type_embedding(type_ids)
-        )
+            base_fields + self.option_summary_norm(torch.stack(option_summaries))
+            + self.global_projection(global_vector.unsqueeze(0)) + self.type_embedding(type_ids))
         fields = fields.unsqueeze(0)
         for layer in self.layers:
             fields = layer(fields, memory)
@@ -1236,8 +1181,8 @@ class ClefJointSchemaHead(ScoringHead):
             repeated_field = field.unsqueeze(0).expand_as(options)
             cosine = F.cosine_similarity(repeated_field, options, dim=-1)
             features = torch.cat(
-                [repeated_field, options, repeated_field * options, torch.abs(repeated_field - options)], dim=-1
-            )
+                [repeated_field, options, repeated_field * options,
+                 torch.abs(repeated_field - options)], dim=-1)
             residual = self.residual_scorer(features).squeeze(-1)
             joint_scale = self.joint_logit_scale.clamp(max=math.log(100.0)).exp()
             joint = joint_scale * cosine + residual
@@ -1253,21 +1198,19 @@ class ClefJointSchemaHead(ScoringHead):
     ) -> ScoringOutput:
         """Whole-batch scoring pass, numerically equivalent to the per-record loop above"""
         device = hidden_states.device
-        n_options = [int(n) for n in meta["n_options"]]
-        kinds = [int(k) for k in meta["kinds"]]
+        n_options = [int(n) for n in meta['n_options']]
+        kinds = [int(k) for k in meta['kinds']]
         padded_len = int(hidden_states.shape[1])
         batch = int(hidden_states.shape[0])
-        seq_lens = [int(s) for s in (meta.get("seq_lens") or [padded_len] * batch)]
-        left_padding = bool(meta.get("left_padding", False))
-        counts = meta.get("counts")
-        counts_t = (
-            torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
-        )
+        seq_lens = [int(s) for s in (meta.get('seq_lens') or [padded_len] * batch)]
+        left_padding = bool(meta.get('left_padding', False))
+        counts = meta.get('counts')
+        counts_t = (torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None)
         layout = _compile_clef_batch_layout(
-            [int(r) for r in meta["record_index"]],
+            [int(r) for r in meta['record_index']],
             n_options,
-            meta["question_spans"],
-            meta["option_spans"],
+            meta['question_spans'],
+            meta['option_spans'],
             kinds,
             seq_lens,
             padded_len,
@@ -1281,13 +1224,11 @@ class ClefJointSchemaHead(ScoringHead):
         memory = self.memory_projection(normalized)
 
         region_rows = normalized.reshape(-1, normalized.shape[-1])[layout.region_positions].to(torch.float32)
-        prefix = torch.cumsum(
-            torch.cat([region_rows.new_zeros(1, region_rows.shape[-1]), region_rows]), dim=0
-        )
+        prefix = torch.cumsum(torch.cat([region_rows.new_zeros(1, region_rows.shape[-1]), region_rows]), dim=0)
         span_counts = (layout.packed_ends - layout.packed_starts).clamp(min=1).unsqueeze(-1)
         pooled = ((prefix[layout.packed_ends] - prefix[layout.packed_starts]) / span_counts).to(compute_dtype)
-        question_vectors = pooled[:, : layout.q_max]
-        contexts = pooled[:, layout.q_max : layout.q_max + layout.p_max]
+        question_vectors = pooled[:, :layout.q_max]
+        contexts = pooled[:, layout.q_max:layout.q_max + layout.p_max]
         global_vector = pooled[:, -1]
 
         emb_dtype = output_embedding_weight.dtype
@@ -1295,47 +1236,35 @@ class ClefJointSchemaHead(ScoringHead):
         lex_rows = output_embedding_weight[option_token_ids].to(torch.float32)
         lex_sums = lex_rows.new_zeros(batch * layout.p_max, lex_rows.shape[-1])
         lex_sums.index_add_(0, layout.lex_segments, lex_rows)
-        option_counts = (
-            layout.packed_ends[:, layout.q_max : layout.q_max + layout.p_max]
-            - layout.packed_starts[:, layout.q_max : layout.q_max + layout.p_max]
-        ).clamp(min=1)
+        option_counts = (layout.packed_ends[:, layout.q_max:layout.q_max + layout.p_max]
+                         - layout.packed_starts[:, layout.q_max:layout.q_max + layout.p_max]).clamp(min=1)
         lexical = (lex_sums / option_counts.reshape(-1, 1)).view(batch, layout.p_max, -1).to(emb_dtype)
 
         positions = torch.arange(padded_len, device=device)
         pad_offsets = (padded_len - layout.seq_lens) if left_padding else torch.zeros_like(layout.seq_lens)
         padding = (positions.unsqueeze(0) < pad_offsets.unsqueeze(-1)) | (
-            positions.unsqueeze(0) >= (pad_offsets + layout.seq_lens).unsqueeze(-1)
-        )
+            positions.unsqueeze(0) >= (pad_offsets + layout.seq_lens).unsqueeze(-1))
 
         hidden_size = question_vectors.shape[-1]
-        owner_questions = question_vectors.gather(
-            1, layout.owner.unsqueeze(-1).expand(-1, -1, hidden_size)
-        )
+        owner_questions = question_vectors.gather(1, layout.owner.unsqueeze(-1).expand(-1, -1, hidden_size))
         routed = (
-            self.option_context_projection(contexts)
-            + self.option_lexical_projection(lexical)
-            + self.option_question_projection(owner_questions)
-        )
+            self.option_context_projection(contexts) + self.option_lexical_projection(lexical)
+            + self.option_question_projection(owner_questions))
         for layer in self.evidence_layers:
             routed = _route_evidence_padded(layer, routed, memory, padding)
 
         width = routed.shape[-1]
-        options_grid = routed.gather(
-            1, layout.option_index.view(batch, -1, 1).expand(-1, -1, width)
-        ).view(batch, layout.q_max, layout.o_max, width)
+        options_grid = routed.gather(1,
+                                     layout.option_index.view(batch, -1, 1).expand(-1, -1, width)).view(
+                                         batch, layout.q_max, layout.o_max, width)
         base_fields = self.question_projection(question_vectors)
         scores = torch.matmul(options_grid, base_fields.unsqueeze(-1)).squeeze(-1) / math.sqrt(width)
-        scores = scores.masked_fill(
-            ~layout.option_valid & layout.question_valid.unsqueeze(-1), float("-inf")
-        )
+        scores = scores.masked_fill(~layout.option_valid & layout.question_valid.unsqueeze(-1), float('-inf'))
         weights = torch.softmax(scores, dim=-1)
         summaries = (weights.unsqueeze(-1) * options_grid).sum(dim=2)
         fields = (
-            base_fields
-            + self.option_summary_norm(summaries)
-            + self.global_projection(global_vector).unsqueeze(1)
-            + self.type_embedding(layout.types)
-        )
+            base_fields + self.option_summary_norm(summaries) + self.global_projection(global_vector).unsqueeze(1)
+            + self.type_embedding(layout.types))
         field_padding = ~layout.question_valid
         for layer in self.layers:
             fields = _decode_fields_padded(layer, fields, memory, field_padding, padding)
@@ -1349,25 +1278,19 @@ class ClefJointSchemaHead(ScoringHead):
         owner_fields = fields.gather(1, layout.owner.unsqueeze(-1).expand(-1, -1, width))
         normed = self.option_norm(routed)
         cosine = F.cosine_similarity(owner_fields, normed, dim=-1)
-        features = torch.cat(
-            [owner_fields, normed, owner_fields * normed, (owner_fields - normed).abs()], dim=-1
-        )
+        features = torch.cat([owner_fields, normed, owner_fields * normed, (owner_fields - normed).abs()], dim=-1)
         residual = self.residual_scorer(features).squeeze(-1)
         joint_scale = self.joint_logit_scale.clamp(max=math.log(100.0)).exp()
         per_option = prior + torch.sigmoid(self.residual_gate) * (joint_scale * cosine + residual)
 
-        logits_grid = per_option.gather(1, layout.option_index.view(batch, -1)).view(
-            batch, layout.q_max, layout.o_max
-        )
-        logits_grid = logits_grid.masked_fill(~layout.option_valid, float("-inf"))
+        logits_grid = per_option.gather(1, layout.option_index.view(batch, -1)).view(batch, layout.q_max, layout.o_max)
+        logits_grid = logits_grid.masked_fill(~layout.option_valid, float('-inf'))
         logits = logits_grid.view(batch * layout.q_max, layout.o_max).index_select(0, layout.output_rows)
-        option_mask = layout.option_valid.view(batch * layout.q_max, layout.o_max).index_select(
-            0, layout.output_rows
-        )
-        max_opt = int(meta.get("max_opt") or layout.o_max)
+        option_mask = layout.option_valid.view(batch * layout.q_max, layout.o_max).index_select(0, layout.output_rows)
+        max_opt = int(meta.get('max_opt') or layout.o_max)
         if max_opt > layout.o_max:
             extra = max_opt - layout.o_max
-            logits = F.pad(logits, (0, extra), value=float("-inf"))
+            logits = F.pad(logits, (0, extra), value=float('-inf'))
             option_mask = F.pad(option_mask, (0, extra))
         elif max_opt < layout.o_max:
             logits, option_mask = logits[:, :max_opt], option_mask[:, :max_opt]
@@ -1382,62 +1305,57 @@ class ClefJointSchemaHead(ScoringHead):
         return dict(self._head_config)
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "ClefJointSchemaHead":
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'ClefJointSchemaHead':
         from safetensors.torch import load_file
 
-        config_file = cls._locate(model_dir, "joint_head_config.json", "CLEF_JOINT_HEAD_CONFIG")
-        weights_file = cls._locate(model_dir, "joint_head.safetensors", "CLEF_JOINT_HEAD_WEIGHTS")
+        config_file = cls._locate(model_dir, 'joint_head_config.json', 'CLEF_JOINT_HEAD_CONFIG')
+        weights_file = cls._locate(model_dir, 'joint_head.safetensors', 'CLEF_JOINT_HEAD_WEIGHTS')
         if config_file is None:
             raise FileNotFoundError(
-                f"Clef joint_head_config.json not found under {model_dir!r}. Set CLEF_JOINT_HEAD_CONFIG to its path."
-            )
+                f'Clef joint_head_config.json not found under {model_dir!r}. Set CLEF_JOINT_HEAD_CONFIG to its path.')
         if weights_file is None:
             raise FileNotFoundError(
-                f"Clef joint_head.safetensors not found under {model_dir!r}. Set CLEF_JOINT_HEAD_WEIGHTS to its path."
-            )
-        with open(config_file, "r") as f:
+                f'Clef joint_head.safetensors not found under {model_dir!r}. Set CLEF_JOINT_HEAD_WEIGHTS to its path.')
+        with open(config_file, 'r') as f:
             head_config = json.load(f)
         head = cls(**head_config)
         state = load_file(weights_file)
         missing, unexpected = head.load_state_dict(state, strict=False)
         if missing or unexpected:
-            raise RuntimeError(f"Clef joint head strict load failed: missing={missing}, unexpected={unexpected}")
+            raise RuntimeError(f'Clef joint head strict load failed: missing={missing}, unexpected={unexpected}')
         return head
 
 
-THX02_DECISION_CONFIG_KEYS = ("attention_mode", "codes", "temperature")
+THX02_DECISION_CONFIG_KEYS = ('attention_mode', 'codes', 'temperature')
 
 
 def load_thx02_decision_config(model_dir: str) -> Dict[str, Any]:
     """Read and validate THX-02's `decision_config.json` (answer codes, temperature, attention mode, image
     pixel bound). `THX02_DECISION_CONFIG` overrides the path; trained checkpoints can instead carry
     the same configuration under `config.json`'s `thx02_decision_config` key."""
-    config_file = ScoringHead._locate(model_dir, "decision_config.json", "THX02_DECISION_CONFIG")
+    config_file = ScoringHead._locate(model_dir, 'decision_config.json', 'THX02_DECISION_CONFIG')
     if config_file is None:
-        config_file = os.path.join(model_dir, "config.json")
+        config_file = os.path.join(model_dir, 'config.json')
         decision_config = None
         if os.path.isfile(config_file):
-            with open(config_file, "r") as f:
-                decision_config = json.load(f).get("thx02_decision_config")
+            with open(config_file, 'r') as f:
+                decision_config = json.load(f).get('thx02_decision_config')
         if decision_config is None:
-            raise FileNotFoundError(f"THX-02 decision_config.json not found under {model_dir!r}.")
+            raise FileNotFoundError(f'THX-02 decision_config.json not found under {model_dir!r}.')
     else:
-        with open(config_file, "r") as f:
+        with open(config_file, 'r') as f:
             decision_config = json.load(f)
     if not isinstance(decision_config, dict):
-        raise ValueError(f"THX-02 decision configuration in {config_file!r} must be an object.")
+        raise ValueError(f'THX-02 decision configuration in {config_file!r} must be an object.')
     missing = [key for key in THX02_DECISION_CONFIG_KEYS if key not in decision_config]
     if missing:
         raise ValueError(
-            f"THX-02 {config_file!r} is missing required keys {missing}; expected {list(THX02_DECISION_CONFIG_KEYS)}."
-        )
-    if decision_config["attention_mode"] != "noncausal_full_attention":
-        raise ValueError(
-            f"THX-02 expects attention_mode=noncausal_full_attention in {config_file!r}, got "
-            f"{decision_config['attention_mode']!r}."
-        )
-    if not decision_config["codes"]:
-        raise ValueError(f"THX-02 {config_file!r} lists no answer codes.")
+            f'THX-02 {config_file!r} is missing required keys {missing}; expected {list(THX02_DECISION_CONFIG_KEYS)}.')
+    if decision_config['attention_mode'] != 'noncausal_full_attention':
+        raise ValueError(f'THX-02 expects attention_mode=noncausal_full_attention in {config_file!r}, got '
+                         f"{decision_config['attention_mode']!r}.")
+    if not decision_config['codes']:
+        raise ValueError(f'THX-02 {config_file!r} lists no answer codes.')
     return decision_config
 
 
@@ -1447,10 +1365,10 @@ class Thx02ReadoutHead(ScoringHead):
     needs_output_embeddings = False
     needs_lm_logits = False
     keep_fp32 = False
-    head_type = "thx02"
+    head_type = 'thx02'
     factory_artifacts = (
-        ("readout.safetensors", "THX02_READOUT", None),
-        ("decision_config.json", "THX02_DECISION_CONFIG", None),
+        ('readout.safetensors', 'THX02_READOUT', None),
+        ('decision_config.json', 'THX02_DECISION_CONFIG', None),
     )
 
     def __init__(
@@ -1465,43 +1383,43 @@ class Thx02ReadoutHead(ScoringHead):
         self.readout = nn.Linear(hidden_size, num_codes, bias=False)
         self.temperature = float(temperature)
         temps = temperatures or {}
-        self.register_buffer("head_temperature", torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
         self.register_buffer(
-            "temperatures",
-            torch.as_tensor([float(temps.get(KIND_NAMES[k], 1.0)) for k in range(len(KIND_NAMES))], dtype=torch.float32),
+            'head_temperature', torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
+        self.register_buffer(
+            'temperatures',
+            torch.as_tensor([float(temps.get(KIND_NAMES[k], 1.0)) for k in range(len(KIND_NAMES))],
+                            dtype=torch.float32),
             persistent=False,
         )
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
         device = hidden_states.device
-        n_options = [int(n) for n in meta["n_options"]]
-        counts = meta.get("counts")
+        n_options = [int(n) for n in meta['n_options']]
+        counts = meta.get('counts')
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
-        max_opt = int(meta.get("max_opt") or max(n_options, default=0))
+        max_opt = int(meta.get('max_opt') or max(n_options, default=0))
         if not n_options:
             return ScoringOutput(
                 logits=torch.zeros((0, max_opt), device=device, dtype=hidden_states.dtype),
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
         padded_len = int(hidden_states.shape[1])
-        seq_lens = meta.get("seq_lens") or [padded_len] * int(hidden_states.shape[0])
-        left_padding = bool(meta.get("left_padding", False))
+        seq_lens = meta.get('seq_lens') or [padded_len] * int(hidden_states.shape[0])
+        left_padding = bool(meta.get('left_padding', False))
         rows, cols = [], []
-        for record, position in zip(meta["record_index"], meta["readout_positions"]):
+        for record, position in zip(meta['record_index'], meta['readout_positions']):
             offset = padded_len - int(seq_lens[int(record)]) if left_padding else 0
             rows.append(int(record))
             cols.append(offset + int(position))
         rows_t = torch.as_tensor(rows, dtype=torch.long, device=device)
         cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
-        kinds_t = torch.as_tensor([int(k) for k in meta["kinds"]], dtype=torch.long, device=device)
+        kinds_t = torch.as_tensor([int(k) for k in meta['kinds']], dtype=torch.long, device=device)
         calibration = (
             self.head_temperature.to(device=device, dtype=torch.float32)
-            * self.temperatures.to(device=device, dtype=torch.float32)[kinds_t]
-        )
+            * self.temperatures.to(device=device, dtype=torch.float32)[kinds_t])
         code_logits = self.readout(hidden_states[rows_t, cols_t]).float() / self.temperature / calibration[:, None]
         per_question = [code_logits[i, :n] for i, n in enumerate(n_options)]
         logits, option_mask = pad_option_logits(per_question, width=max_opt)
@@ -1509,39 +1427,41 @@ class Thx02ReadoutHead(ScoringHead):
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
-            "hidden_size": self.readout.in_features,
-            "num_codes": self.readout.out_features,
-            "temperature": self.temperature,
-            "head_temperature": float(self.head_temperature),
-            "temperatures": {KIND_NAMES[k]: float(self.temperatures[k]) for k in range(len(KIND_NAMES))},
+            'hidden_size': self.readout.in_features,
+            'num_codes': self.readout.out_features,
+            'temperature': self.temperature,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                KIND_NAMES[k]: float(self.temperatures[k])
+                for k in range(len(KIND_NAMES))
+            },
         }
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "Thx02ReadoutHead":
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'Thx02ReadoutHead':
         from safetensors.torch import load_file
 
-        weights_file = cls._locate(model_dir, "readout.safetensors", "THX02_READOUT")
+        weights_file = cls._locate(model_dir, 'readout.safetensors', 'THX02_READOUT')
         if weights_file is None:
-            raise FileNotFoundError(f"THX-02 readout.safetensors not found under {model_dir!r}.")
+            raise FileNotFoundError(f'THX-02 readout.safetensors not found under {model_dir!r}.')
         decision_config = load_thx02_decision_config(model_dir)
         state = load_file(weights_file)
-        num_codes, hidden_size = state["weight"].shape
-        if num_codes != len(decision_config["codes"]):
+        num_codes, hidden_size = state['weight'].shape
+        if num_codes != len(decision_config['codes']):
             raise ValueError(
-                f"THX-02 readout has {num_codes} codes, decision_config.json lists {len(decision_config['codes'])}."
-            )
-        head = cls(hidden_size=hidden_size, num_codes=num_codes, temperature=float(decision_config["temperature"]))
+                f"THX-02 readout has {num_codes} codes, decision_config.json lists {len(decision_config['codes'])}.")
+        head = cls(hidden_size=hidden_size, num_codes=num_codes, temperature=float(decision_config['temperature']))
         missing, unexpected = head.readout.load_state_dict(state, strict=False)
         if missing or unexpected:
-            raise RuntimeError(f"THX-02 readout strict load failed: missing={missing}, unexpected={unexpected}")
+            raise RuntimeError(f'THX-02 readout strict load failed: missing={missing}, unexpected={unexpected}')
         return head
 
 
 def load_h2o_serve_config(model_dir: str) -> Dict[str, Any]:
-    config_file = os.path.join(model_dir, "serve_config.json")
+    config_file = os.path.join(model_dir, 'serve_config.json')
     if not os.path.isfile(config_file):
         return {}
-    with open(config_file, encoding="utf-8") as f:
+    with open(config_file, encoding='utf-8') as f:
         return json.load(f) or {}
 
 
@@ -1551,18 +1471,16 @@ def load_h2o_labels(model_dir: str) -> List[str]:
     The label order IS the readout's row order (`label_rows`), so they must come from the checkpoint
     itself rather than a local copy.
     """
-    labels = load_h2o_serve_config(model_dir).get("labels")
+    labels = load_h2o_serve_config(model_dir).get('labels')
     if not labels:
-        raise FileNotFoundError(
-            f"H2O needs serve_config.json with a `labels` list under {model_dir!r} "
-            "(the released h2o-lightning-4b checkpoint ships one)."
-        )
+        raise FileNotFoundError(f'H2O needs serve_config.json with a `labels` list under {model_dir!r} '
+                                '(the released h2o-lightning-4b checkpoint ships one).')
     return list(labels)
 
 
-H2O_TWO_WAY_ENV = "H2O_TWO_WAY"
-_H2O_TWO_WAY_VALUES = {"1", "true", "yes", "on", "bidirectional", "two_way", "two-way"}
-_H2O_ONE_WAY_VALUES = {"0", "false", "no", "off", "unidirectional", "causal", "one_way", "one-way"}
+H2O_TWO_WAY_ENV = 'H2O_TWO_WAY'
+_H2O_TWO_WAY_VALUES = {'1', 'true', 'yes', 'on', 'bidirectional', 'two_way', 'two-way'}
+_H2O_ONE_WAY_VALUES = {'0', 'false', 'no', 'off', 'unidirectional', 'causal', 'one_way', 'one-way'}
 
 
 def _parse_h2o_two_way(value: Any) -> Optional[bool]:
@@ -1580,15 +1498,15 @@ def load_h2o_two_way_default(model_dir: str) -> bool:
     """`serve_config.json` declares `two_way.default = bidirectional`, so the checkpoint's own default is
     followable; a config without a `two_way` block (older layouts, test fixtures) means one-way.
     """
-    block = load_h2o_serve_config(model_dir).get("two_way") or {}
+    block = load_h2o_serve_config(model_dir).get('two_way') or {}
     if not isinstance(block, dict):
         return False
-    return bool(_parse_h2o_two_way(block.get("default")))
+    return bool(_parse_h2o_two_way(block.get('default')))
 
 
 def resolve_h2o_two_way(model_dir: str) -> bool:
     """`H2O_TWO_WAY` (1/0, true/false, ...) overrides the checkpoint's default."""
-    override = _parse_h2o_two_way(os.environ.get(H2O_TWO_WAY_ENV, ""))
+    override = _parse_h2o_two_way(os.environ.get(H2O_TWO_WAY_ENV, ''))
     if override is not None:
         return override
     return load_h2o_two_way_default(model_dir)
@@ -1599,8 +1517,8 @@ def load_h2o_serve_temperatures(model_dir: str, two_way: Optional[bool] = None) 
     config = load_h2o_serve_config(model_dir)
     if two_way is None:
         two_way = resolve_h2o_two_way(model_dir)
-    temps = (config.get("two_way") or {}).get("temperature") if two_way else None
-    temps = temps or config.get("temperature") or {}
+    temps = (config.get('two_way') or {}).get('temperature') if two_way else None
+    temps = temps or config.get('temperature') or {}
     return {str(k): float(v) for k, v in temps.items() if isinstance(v, (int, float))}
 
 
@@ -1610,8 +1528,8 @@ class H2OReadoutHead(ScoringHead):
     needs_output_embeddings = False
     needs_lm_logits = False
     keep_fp32 = True
-    head_type = "h2o"
-    factory_artifacts = (("label_rows.safetensors", "H2O_LABEL_ROWS", None),)
+    head_type = 'h2o'
+    factory_artifacts = (('label_rows.safetensors', 'H2O_LABEL_ROWS', None), )
 
     def __init__(
         self,
@@ -1625,41 +1543,42 @@ class H2OReadoutHead(ScoringHead):
         self.hidden_size = int(hidden_size)
         self.num_codes = int(num_codes)
         self.temperature = float(temperature)
-        self.register_buffer("label_rows", torch.zeros(self.num_codes, self.hidden_size, dtype=torch.float32))
-        self.register_buffer("label_token_ids", torch.zeros(self.num_codes, dtype=torch.long))
+        self.register_buffer('label_rows', torch.zeros(self.num_codes, self.hidden_size, dtype=torch.float32))
+        self.register_buffer('label_token_ids', torch.zeros(self.num_codes, dtype=torch.long))
         self.register_buffer(
-            "head_temperature", torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
+            'head_temperature', torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
         temps = temperatures or {}
         self.register_buffer(
-            "temperatures",
-            torch.as_tensor([float(temps.get(KIND_NAMES[k], 1.0)) for k in range(len(KIND_NAMES))], dtype=torch.float32),
+            'temperatures',
+            torch.as_tensor([float(temps.get(KIND_NAMES[k], 1.0)) for k in range(len(KIND_NAMES))],
+                            dtype=torch.float32),
             persistent=False,
         )
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> "H2OReadoutHead":
+    def _from_factory(cls, model_dir: str, model=None, config=None, **kwargs) -> 'H2OReadoutHead':
         from safetensors.torch import load_file
 
-        weights_file = cls._locate(model_dir, "label_rows.safetensors", "H2O_LABEL_ROWS")
+        weights_file = cls._locate(model_dir, 'label_rows.safetensors', 'H2O_LABEL_ROWS')
         if weights_file is None:
-            raise FileNotFoundError(f"H2O needs label_rows.safetensors under {model_dir!r} (or set H2O_LABEL_ROWS).")
+            raise FileNotFoundError(f'H2O needs label_rows.safetensors under {model_dir!r} (or set H2O_LABEL_ROWS).')
         state = load_file(weights_file)
-        if "W" not in state or "token_ids" not in state:
-            raise ValueError(f"{weights_file} must contain W and token_ids, got {list(state)}")
-        label_rows = state["W"].float()
-        token_ids = state["token_ids"].long()
+        if 'W' not in state or 'token_ids' not in state:
+            raise ValueError(f'{weights_file} must contain W and token_ids, got {list(state)}')
+        label_rows = state['W'].float()
+        token_ids = state['token_ids'].long()
         hidden_size = int(label_rows.shape[1])
         if config is not None:
-            expected = getattr(config, "hidden_size", None)
+            expected = getattr(config, 'hidden_size', None)
             if expected is None:
-                expected = getattr(getattr(config, "text_config", None), "hidden_size", None)
+                expected = getattr(getattr(config, 'text_config', None), 'hidden_size', None)
             if expected is not None and int(expected) != hidden_size:
-                raise ValueError(f"label_rows hidden_size={hidden_size} != config hidden_size={expected}")
+                raise ValueError(f'label_rows hidden_size={hidden_size} != config hidden_size={expected}')
         # `label_rows.safetensors` may come from H2O_LABEL_ROWS while the run reads a fine-tuned output dir;
         # serve_config.json then lives next to the weights rather than in model_dir.
         config_dir = model_dir
         for candidate in (model_dir, os.path.dirname(os.path.abspath(weights_file))):
-            if os.path.isfile(os.path.join(candidate, "serve_config.json")):
+            if os.path.isfile(os.path.join(candidate, 'serve_config.json')):
                 config_dir = candidate
                 break
         head = cls(
@@ -1671,36 +1590,34 @@ class H2OReadoutHead(ScoringHead):
         head.label_token_ids.copy_(token_ids)
         return head
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
         device = hidden_states.device
-        n_options = [int(n) for n in meta["n_options"]]
-        counts = meta.get("counts")
+        n_options = [int(n) for n in meta['n_options']]
+        counts = meta.get('counts')
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
-        max_opt = int(meta.get("max_opt") or max(n_options, default=0))
+        max_opt = int(meta.get('max_opt') or max(n_options, default=0))
         if not n_options:
             return ScoringOutput(
                 logits=torch.zeros((0, max_opt), device=device, dtype=torch.float32),
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
         padded_len = int(hidden_states.shape[1])
-        seq_lens = meta.get("seq_lens") or [padded_len] * int(hidden_states.shape[0])
-        left_padding = bool(meta.get("left_padding", False))
+        seq_lens = meta.get('seq_lens') or [padded_len] * int(hidden_states.shape[0])
+        left_padding = bool(meta.get('left_padding', False))
         rows, cols = [], []
-        for record, position in zip(meta["record_index"], meta["readout_positions"]):
+        for record, position in zip(meta['record_index'], meta['readout_positions']):
             offset = padded_len - int(seq_lens[int(record)]) if left_padding else 0
             rows.append(int(record))
             cols.append(offset + int(position))
         rows_t = torch.as_tensor(rows, dtype=torch.long, device=device)
         cols_t = torch.as_tensor(cols, dtype=torch.long, device=device)
-        kinds_t = torch.as_tensor([int(k) for k in meta["kinds"]], dtype=torch.long, device=device)
+        kinds_t = torch.as_tensor([int(k) for k in meta['kinds']], dtype=torch.long, device=device)
         calibration = (
             self.head_temperature.to(device=device, dtype=torch.float32)
-            * self.temperatures.to(device=device, dtype=torch.float32)[kinds_t]
-        )
+            * self.temperatures.to(device=device, dtype=torch.float32)[kinds_t])
         # label_rows is fp32 and fixed; cast the hidden state instead of the label rows.
         code_logits = F.linear(hidden_states[rows_t, cols_t].float(), self.label_rows)
         code_logits = code_logits / self.temperature / calibration[:, None]
@@ -1710,18 +1627,21 @@ class H2OReadoutHead(ScoringHead):
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
-            "hidden_size": self.hidden_size,
-            "num_codes": self.num_codes,
-            "temperature": self.temperature,
-            "head_temperature": float(self.head_temperature),
-            "temperatures": {KIND_NAMES[k]: float(self.temperatures[k]) for k in range(len(KIND_NAMES))},
+            'hidden_size': self.hidden_size,
+            'num_codes': self.num_codes,
+            'temperature': self.temperature,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                KIND_NAMES[k]: float(self.temperatures[k])
+                for k in range(len(KIND_NAMES))
+            },
         }
 
 
 class OmniOptionScorer(nn.Module):
     """OmniJev's decision head"""
 
-    def __init__(self, d_model: int, d_hidden: int = 1024, n_types: int = 3, norm: str = "sigmoid") -> None:
+    def __init__(self, d_model: int, d_hidden: int = 1024, n_types: int = 3, norm: str = 'sigmoid') -> None:
         super().__init__()
         self.opt = nn.Sequential(nn.Linear(d_model, d_hidden), nn.GELU(), nn.Linear(d_hidden, d_hidden))
         self.que = nn.Sequential(nn.Linear(d_model, d_hidden), nn.GELU(), nn.Linear(d_hidden, d_hidden))
@@ -1743,7 +1663,7 @@ class OmniOptionScorer(nn.Module):
         if feats is not None:
             logit = logit + self.feat_lin(feats).squeeze(-1)
         logit = logit / tau
-        if self.norm == "softmax" and type_id != 0:
+        if self.norm == 'softmax' and type_id != 0:
             a = self.abstain(g).squeeze(-1) / tau
             return torch.cat([logit, a[None]])
         return torch.cat([logit, torch.zeros_like(logit[:1])])
@@ -1773,11 +1693,11 @@ class OmniJevHead(ScoringHead):
 
     needs_lm_logits = False
     keep_fp32 = True
-    head_type = "omnijev"
+    head_type = 'omnijev'
     factory_artifacts = (
-        ("head_meta.json", "OMNIJEV_HEAD_META", None),
-        ("head.pt", "OMNIJEV_HEAD", None),
-        ("ord.pt", "OMNIJEV_ORD", None),
+        ('head_meta.json', 'OMNIJEV_HEAD_META', None),
+        ('head.pt', 'OMNIJEV_HEAD', None),
+        ('ord.pt', 'OMNIJEV_ORD', None),
     )
 
     def __init__(
@@ -1786,7 +1706,7 @@ class OmniJevHead(ScoringHead):
         head_hidden: int = 1024,
         ord_hidden: int = 512,
         n_types: int = 3,
-        norm: str = "softmax",
+        norm: str = 'softmax',
         ordinal: bool = True,
         temperatures: Optional[Dict[str, float]] = None,
         noul_bias: float = 0.0,
@@ -1798,14 +1718,13 @@ class OmniJevHead(ScoringHead):
         self.ordinal = bool(ordinal)
         temps = temperatures or {}
         self.register_buffer(
-            "head_temperature", torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False
-        )
+            'head_temperature', torch.as_tensor(float(head_temperature), dtype=torch.float32), persistent=False)
         self.register_buffer(
-            "temps",
+            'temps',
             torch.as_tensor([float(temps.get(KIND_NAMES[k], 1.0)) for k in range(n_types)], dtype=torch.float32),
             persistent=False,
         )
-        self.register_buffer("noul_bias", torch.as_tensor(float(noul_bias), dtype=torch.float32), persistent=False)
+        self.register_buffer('noul_bias', torch.as_tensor(float(noul_bias), dtype=torch.float32), persistent=False)
 
     def forward_features(
         self,
@@ -1813,16 +1732,16 @@ class OmniJevHead(ScoringHead):
         meta: Dict[str, Any],
     ) -> ScoringOutput:
         """Branch entry point: the loader runs the two-stage cached branch forward."""
-        kinds = [int(k) for k in meta["kinds"]]
-        n_options = [int(n) for n in meta["n_options"]]
-        counts = meta.get("counts")
+        kinds = [int(k) for k in meta['kinds']]
+        n_options = [int(n) for n in meta['n_options']]
+        counts = meta.get('counts')
         if not n_options:
-            return self._assemble([], kinds, counts, int(meta.get("max_opt") or 0), torch.device("cpu"))
+            return self._assemble([], kinds, counts, int(meta.get('max_opt') or 0), torch.device('cpu'))
         device = per_question_features[0][0].device
         per_question = [
             self.score_features(u, zq, feats, kinds[qi]) for qi, (u, zq, feats) in enumerate(per_question_features)
         ]
-        max_opt = int(meta.get("max_opt") or max(n_options))
+        max_opt = int(meta.get('max_opt') or max(n_options))
         return self._assemble(per_question, kinds, counts, max_opt, device)
 
     def _assemble(
@@ -1838,7 +1757,7 @@ class OmniJevHead(ScoringHead):
             return ScoringOutput(
                 logits=torch.zeros((0, max_opt), device=device, dtype=torch.float32),
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
         logits, option_mask = pad_option_logits(per_question, width=max_opt)
@@ -1849,9 +1768,8 @@ class OmniJevHead(ScoringHead):
             counts=counts_t,
         )
 
-    def score_features(
-        self, u: torch.Tensor, zq: torch.Tensor, feats: Optional[torch.Tensor], kind: int
-    ) -> torch.Tensor:
+    def score_features(self, u: torch.Tensor, zq: torch.Tensor, feats: Optional[torch.Tensor],
+                       kind: int) -> torch.Tensor:
         if self.ordinal and kind == 2:
             probs = self.ord(zq, u)
             cols = torch.log(probs.clamp(min=1e-8))
@@ -1870,46 +1788,47 @@ class OmniJevHead(ScoringHead):
     def extra_state_for_save(self) -> Dict[str, Any]:
         """Persist the calibration + flags so a reloaded checkpoint rebuilds the head without head_meta.json."""
         return {
-            "hidden_size": self.head.opt[0].in_features,
-            "head_hidden": self.head.opt[0].out_features,
-            "ord_hidden": self.ord.z[0].out_features,
-            "n_types": self.head.log_tau.numel(),
-            "norm": self.head.norm,
-            "ordinal": self.ordinal,
-            "head_temperature": float(self.head_temperature),
-            "temperatures": {KIND_NAMES[k]: float(self.temps[k]) for k in range(len(KIND_NAMES))},
-            "noul_bias": float(self.noul_bias),
+            'hidden_size': self.head.opt[0].in_features,
+            'head_hidden': self.head.opt[0].out_features,
+            'ord_hidden': self.ord.z[0].out_features,
+            'n_types': self.head.log_tau.numel(),
+            'norm': self.head.norm,
+            'ordinal': self.ordinal,
+            'head_temperature': float(self.head_temperature),
+            'temperatures': {
+                KIND_NAMES[k]: float(self.temps[k])
+                for k in range(len(KIND_NAMES))
+            },
+            'noul_bias': float(self.noul_bias),
         }
 
     def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
         """Restore fitted temperatures (shared base form, via the ``temps`` alias) + noul_bias."""
         super()._apply_calibration_meta(meta)
-        if "noul_bias" in meta:
-            self.noul_bias = torch.as_tensor(float(meta["noul_bias"]), dtype=torch.float32)
+        if 'noul_bias' in meta:
+            self.noul_bias = torch.as_tensor(float(meta['noul_bias']), dtype=torch.float32)
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "OmniJevHead":
-        meta_file = cls._locate(model_dir, "head_meta.json", "OMNIJEV_HEAD_META")
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'OmniJevHead':
+        meta_file = cls._locate(model_dir, 'head_meta.json', 'OMNIJEV_HEAD_META')
         head_meta: Dict[str, Any] = {}
         if meta_file is not None:
-            with open(meta_file, "r") as f:
+            with open(meta_file, 'r') as f:
                 head_meta = json.load(f)
-        norm = head_meta.get("norm", "sigmoid")
-        ordinal = bool(head_meta.get("ordinal"))
-        temps = head_meta.get("temperatures") or {}
-        biases = head_meta.get("biases") or {}
-        stray = [k for k in biases if k != "noul"]
+        norm = head_meta.get('norm', 'sigmoid')
+        ordinal = bool(head_meta.get('ordinal'))
+        temps = head_meta.get('temperatures') or {}
+        biases = head_meta.get('biases') or {}
+        stray = [k for k in biases if k != 'noul']
         if stray:
-            raise ValueError(
-                f"head_meta.json has biases for {sorted(stray)}, but only noul has a boundary a "
-                "bias can move (a renormalised softmax over several options is unchanged by a "
-                "constant)."
-            )
-        head_file = cls._locate(model_dir, "head.pt", "OMNIJEV_HEAD")
+            raise ValueError(f'head_meta.json has biases for {sorted(stray)}, but only noul has a boundary a '
+                             'bias can move (a renormalised softmax over several options is unchanged by a '
+                             'constant).')
+        head_file = cls._locate(model_dir, 'head.pt', 'OMNIJEV_HEAD')
         if head_file is None:
-            raise FileNotFoundError(f"OmniJev head.pt not found under {model_dir!r}. Set OMNIJEV_HEAD to its path.")
-        head_sd = torch.load(head_file, map_location="cpu")
-        opt0 = head_sd.get("opt.0.weight")
+            raise FileNotFoundError(f'OmniJev head.pt not found under {model_dir!r}. Set OMNIJEV_HEAD to its path.')
+        head_sd = torch.load(head_file, map_location='cpu')
+        opt0 = head_sd.get('opt.0.weight')
         hidden_size = int(opt0.shape[1]) if opt0 is not None else cls._resolve_hidden_size(model_dir, model, config)
         head = cls(
             hidden_size,
@@ -1917,41 +1836,43 @@ class OmniJevHead(ScoringHead):
             ord_hidden=min(512, hidden_size),
             norm=norm,
             ordinal=ordinal,
-            temperatures={k: float(v) for k, v in temps.items()},
-            noul_bias=float(biases.get("noul", 0.0)),
-            head_temperature=float(head_meta.get("head_temperature", 1.0)),
+            temperatures={
+                k: float(v)
+                for k, v in temps.items()
+            },
+            noul_bias=float(biases.get('noul', 0.0)),
+            head_temperature=float(head_meta.get('head_temperature', 1.0)),
         )
         missing, unexpected = head.head.load_state_dict(head_sd, strict=False)
         if missing or unexpected:
-            raise RuntimeError(f"OmniJev head.pt strict load failed: missing={missing}, unexpected={unexpected}")
+            raise RuntimeError(f'OmniJev head.pt strict load failed: missing={missing}, unexpected={unexpected}')
         if ordinal:
-            ord_file = cls._locate(model_dir, "ord.pt", "OMNIJEV_ORD")
+            ord_file = cls._locate(model_dir, 'ord.pt', 'OMNIJEV_ORD')
             if ord_file is None:
                 raise FileNotFoundError(
-                    f"OmniJev ord.pt not found under {model_dir!r} (ordinal=True). Set OMNIJEV_ORD to its path."
-                )
-            o_missing, o_unexpected = head.ord.load_state_dict(torch.load(ord_file, map_location="cpu"), strict=False)
+                    f'OmniJev ord.pt not found under {model_dir!r} (ordinal=True). Set OMNIJEV_ORD to its path.')
+            o_missing, o_unexpected = head.ord.load_state_dict(torch.load(ord_file, map_location='cpu'), strict=False)
             if o_missing or o_unexpected:
-                raise RuntimeError(f"OmniJev ord.pt strict load failed: missing={o_missing}, unexpected={o_unexpected}")
+                raise RuntimeError(f'OmniJev ord.pt strict load failed: missing={o_missing}, unexpected={o_unexpected}')
         return head
 
     @staticmethod
     def _resolve_hidden_size(model_dir: str, model, config) -> int:
         """The backbone text hidden size (== head.pt's `opt.0.weight` in-features). Prefer the live
         model/config, else read the checkpoint's `config.json` text_config."""
-        for cfg in (config, getattr(model, "config", None)):
-            text_cfg = getattr(cfg, "text_config", None) if cfg is not None else None
-            hidden = getattr(text_cfg, "hidden_size", None) or getattr(cfg, "hidden_size", None)
+        for cfg in (config, getattr(model, 'config', None)):
+            text_cfg = getattr(cfg, 'text_config', None) if cfg is not None else None
+            hidden = getattr(text_cfg, 'hidden_size', None) or getattr(cfg, 'hidden_size', None)
             if hidden:
                 return int(hidden)
-        cfg_path = os.path.join(model_dir, "config.json")
+        cfg_path = os.path.join(model_dir, 'config.json')
         if os.path.exists(cfg_path):
-            with open(cfg_path, "r") as f:
+            with open(cfg_path, 'r') as f:
                 raw = json.load(f)
-            hidden = (raw.get("text_config") or {}).get("hidden_size") or raw.get("hidden_size")
+            hidden = (raw.get('text_config') or {}).get('hidden_size') or raw.get('hidden_size')
             if hidden:
                 return int(hidden)
-        raise ValueError(f"OmniJevHead cannot resolve the backbone hidden_size from {model_dir!r} / model / config.")
+        raise ValueError(f'OmniJevHead cannot resolve the backbone hidden_size from {model_dir!r} / model / config.')
 
 
 def _compile_kev_batch_layout(
@@ -1971,26 +1892,20 @@ def _compile_kev_batch_layout(
     opt_rows = [[0] * o_max for _ in range(total_q)]
     for qi in range(total_q):
         if len(opt_idx[qi]) != n_options[qi]:
-            raise ValueError(
-                f"Kev meta mismatch: question {qi} has {n_options[qi]} options but "
-                f"{len(opt_idx[qi])} </opt> positions."
-            )
+            raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
+                             f'{len(opt_idx[qi])} </opt> positions.')
         rec = record_index[qi]
         offset = (padded_len - int(seq_lens[rec])) if left_padding else 0
         decide_col = offset + int(decide_idx[qi])
         if not 0 <= decide_col < padded_len:
-            raise ValueError(
-                f"Kev decide_idx {decide_idx[qi]} out of range for record {rec} "
-                f"(padded_len={padded_len}, left_padding={left_padding})."
-            )
+            raise ValueError(f'Kev decide_idx {decide_idx[qi]} out of range for record {rec} '
+                             f'(padded_len={padded_len}, left_padding={left_padding}).')
         decide_rows[qi] = rec * padded_len + decide_col
         for option, pos in enumerate(opt_idx[qi]):
             opt_col = offset + int(pos)
             if not 0 <= opt_col < padded_len:
-                raise ValueError(
-                    f"Kev opt_idx position {pos} (question {qi}, option {option}) out of range "
-                    f"for record {rec} (padded_len={padded_len}, left_padding={left_padding})."
-                )
+                raise ValueError(f'Kev opt_idx position {pos} (question {qi}, option {option}) out of range '
+                                 f'for record {rec} (padded_len={padded_len}, left_padding={left_padding}).')
             opt_rows[qi][option] = rec * padded_len + opt_col
     return (
         torch.as_tensor(decide_rows, dtype=torch.long, device=device),
@@ -2002,16 +1917,16 @@ class KevPointerHead(ScoringHead):
     needs_lm_logits = False
     keep_fp32 = True
     DEFAULT_POINTER_DIM = 256
-    head_type = "kev"
-    factory_artifacts = (("head.pt", "KEV_HEAD", None),)
+    head_type = 'kev'
+    factory_artifacts = (('head.pt', 'KEV_HEAD', None), )
 
     def __init__(self, hidden_size: int, pointer_dim: int = DEFAULT_POINTER_DIM, temperature: float = 1.0) -> None:
         super().__init__()
         # Attribute names q/k match head.pt['head'] keys exactly (strict load, 0 missing / 0 unexpected).
         self.q = nn.Linear(hidden_size, pointer_dim)
         self.k = nn.Linear(hidden_size, pointer_dim)
-        self.register_buffer("temperature", torch.tensor(float(temperature)), persistent=False)
-        self.scale = float(pointer_dim) ** -0.5
+        self.register_buffer('temperature', torch.tensor(float(temperature)), persistent=False)
+        self.scale = float(pointer_dim)**-0.5
 
     def _pointer_logits(self, h_decide: torch.Tensor, h_opts: torch.Tensor) -> torch.Tensor:
         """The pointer score: q(decide) · k(option) scaled; temperature (eval-time only) applied."""
@@ -2020,9 +1935,8 @@ class KevPointerHead(ScoringHead):
             z = z / self.temperature
         return z
 
-    def _assemble(
-        self, per_question: List[torch.Tensor], kinds: List[int], counts, max_opt: int, device
-    ) -> ScoringOutput:
+    def _assemble(self, per_question: List[torch.Tensor], kinds: List[int], counts, max_opt: int,
+                  device) -> ScoringOutput:
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
         logits, option_mask = pad_option_logits(per_question, width=max_opt)
         return ScoringOutput(
@@ -2032,50 +1946,46 @@ class KevPointerHead(ScoringHead):
             counts=counts_t,
         )
 
-    def forward_pointer(
-        self, features: Sequence[Tuple[torch.Tensor, torch.Tensor]], meta: Dict[str, Any]
-    ) -> ScoringOutput:
-        n_options = [int(n) for n in meta["n_options"]]
-        kinds = [int(k) for k in meta.get("kinds") or []]
+    def forward_pointer(self, features: Sequence[Tuple[torch.Tensor, torch.Tensor]], meta: Dict[str,
+                                                                                                Any]) -> ScoringOutput:
+        n_options = [int(n) for n in meta['n_options']]
+        kinds = [int(k) for k in meta.get('kinds') or []]
         total_q = len(n_options)
-        max_opt = int(meta.get("max_opt") or (max(n_options) if n_options else 0))
+        max_opt = int(meta.get('max_opt') or (max(n_options) if n_options else 0))
         if total_q == 0 or len(features) != total_q:
-            raise ValueError(f"Kev branch features ({len(features)}) do not match total_q ({total_q}).")
+            raise ValueError(f'Kev branch features ({len(features)}) do not match total_q ({total_q}).')
         for qi, (_, h_opts) in enumerate(features):
             if h_opts.shape[0] != n_options[qi]:
-                raise ValueError(
-                    f"Kev meta mismatch: question {qi} has {n_options[qi]} options but "
-                    f"{h_opts.shape[0]} </opt> hidden vectors."
-                )
+                raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
+                                 f'{h_opts.shape[0]} </opt> hidden vectors.')
         per_question = [self._pointer_logits(h_decide, h_opts) for h_decide, h_opts in features]
-        return self._assemble(per_question, kinds, meta.get("counts"), max_opt, features[0][0].device)
+        return self._assemble(per_question, kinds, meta.get('counts'), max_opt, features[0][0].device)
 
-    def forward(
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
-        n_options = [int(n) for n in meta["n_options"]]
-        kinds = [int(k) for k in meta.get("kinds") or []]
-        counts = meta.get("counts")
+    def forward(self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                                 Any]) -> ScoringOutput:
+        n_options = [int(n) for n in meta['n_options']]
+        kinds = [int(k) for k in meta.get('kinds') or []]
+        counts = meta.get('counts')
         device = hidden_states.device
         total_q = len(n_options)
-        max_opt = int(meta.get("max_opt") or (max(n_options) if n_options else 0))
+        max_opt = int(meta.get('max_opt') or (max(n_options) if n_options else 0))
         if total_q == 0:
             empty = torch.zeros((0, max_opt), device=device, dtype=torch.float32)
             return ScoringOutput(
                 logits=empty,
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None,
             )
 
-        record_index = [int(r) for r in meta["record_index"]]
-        decide_idx = meta["decide_idx"]
-        opt_idx = meta["opt_idx"]
+        record_index = [int(r) for r in meta['record_index']]
+        decide_idx = meta['decide_idx']
+        opt_idx = meta['opt_idx']
         padded_len = int(hidden_states.shape[1])
         num_records = int(hidden_states.shape[0])
-        left_padding = bool(meta.get("left_padding", False))
-        seq_lens = meta.get("seq_lens") or [padded_len] * num_records
-        if _batched_enabled("SWIFT_KEV_BATCHED") and min(n_options) >= 1:
+        left_padding = bool(meta.get('left_padding', False))
+        seq_lens = meta.get('seq_lens') or [padded_len] * num_records
+        if _batched_enabled('SWIFT_KEV_BATCHED') and min(n_options) >= 1:
             return self._forward_batched(hidden_states, meta)
 
         hidden = hidden_states.float()
@@ -2083,18 +1993,14 @@ class KevPointerHead(ScoringHead):
         per_question: List[torch.Tensor] = []
         for qi in range(total_q):
             if len(opt_idx[qi]) != n_options[qi]:
-                raise ValueError(
-                    f"Kev meta mismatch: question {qi} has {n_options[qi]} options but "
-                    f"{len(opt_idx[qi])} </opt> positions."
-                )
+                raise ValueError(f'Kev meta mismatch: question {qi} has {n_options[qi]} options but '
+                                 f'{len(opt_idx[qi])} </opt> positions.')
             rec = record_index[qi]
             seq_len = int(seq_lens[rec])
             offset = (padded_len - seq_len) if left_padding else 0
             if offset + int(decide_idx[qi]) >= padded_len:
-                raise ValueError(
-                    f"Kev decide_idx {decide_idx[qi]} out of range for record {rec} "
-                    f"(padded_len={padded_len}, left_padding={left_padding})."
-                )
+                raise ValueError(f'Kev decide_idx {decide_idx[qi]} out of range for record {rec} '
+                                 f'(padded_len={padded_len}, left_padding={left_padding}).')
             h_decide = hidden[rec, offset + int(decide_idx[qi])]  # [d]
             h_opts = hidden[rec, [offset + int(o) for o in opt_idx[qi]]]  # [K, d]
             per_question.append(self._pointer_logits(h_decide, h_opts))
@@ -2104,18 +2010,18 @@ class KevPointerHead(ScoringHead):
     def _forward_batched(self, hidden_states: torch.Tensor, meta: Dict[str, Any]) -> ScoringOutput:
         """Whole-batch pointer scoring, numerically equivalent to the per-question loop above"""
         device = hidden_states.device
-        n_options = [int(n) for n in meta["n_options"]]
+        n_options = [int(n) for n in meta['n_options']]
         padded_len = int(hidden_states.shape[1])
         batch = int(hidden_states.shape[0])
-        seq_lens = [int(s) for s in (meta.get("seq_lens") or [padded_len] * batch)]
+        seq_lens = [int(s) for s in (meta.get('seq_lens') or [padded_len] * batch)]
         decide_rows, opt_rows = _compile_kev_batch_layout(
-            [int(r) for r in meta["record_index"]],
+            [int(r) for r in meta['record_index']],
             n_options,
-            meta["decide_idx"],
-            meta["opt_idx"],
+            meta['decide_idx'],
+            meta['opt_idx'],
             seq_lens,
             padded_len,
-            bool(meta.get("left_padding", False)),
+            bool(meta.get('left_padding', False)),
             device,
         )
         flat = hidden_states.float().reshape(-1, hidden_states.shape[-1])
@@ -2127,45 +2033,42 @@ class KevPointerHead(ScoringHead):
         per_question = [scores[qi, :n] for qi, n in enumerate(n_options)]
         return self._assemble(
             per_question,
-            [int(k) for k in meta.get("kinds") or []],
-            meta.get("counts"),
-            int(meta.get("max_opt") or max(n_options)),
+            [int(k) for k in meta.get('kinds') or []],
+            meta.get('counts'),
+            int(meta.get('max_opt') or max(n_options)),
             device,
         )
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
-            "hidden_size": self.q.in_features,
-            "pointer_dim": self.q.out_features,
-            "temperature": float(self.temperature),
+            'hidden_size': self.q.in_features,
+            'pointer_dim': self.q.out_features,
+            'temperature': float(self.temperature),
         }
 
     def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
-        if "temperature" in meta:
-            self.temperature = torch.tensor(float(meta["temperature"]))
+        if 'temperature' in meta:
+            self.temperature = torch.tensor(float(meta['temperature']))
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "KevPointerHead":
-        head_file = cls._locate(model_dir, "head.pt", "KEV_HEAD")
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'KevPointerHead':
+        head_file = cls._locate(model_dir, 'head.pt', 'KEV_HEAD')
         if head_file is None:
             raise FileNotFoundError(
-                f"Kev head.pt not found under {model_dir!r}. The pointer head ships beside the LoRA "
-                "adapter in the jaredpalmer/kev-{0.8b,4b,9b} repo, NOT in the base repo; set KEV_HEAD to "
-                "its path (see examples/train/decision/kev.sh)."
-            )
-        state = torch.load(head_file, map_location="cpu")
-        head_sd = state.get("head") if isinstance(state, dict) else None
-        if not head_sd or "q.weight" not in head_sd or "k.weight" not in head_sd:
-            raise ValueError(
-                f'Kev head.pt {head_file!r} has no head state dict under the "head" key '
-                f"(expected q.weight / q.bias / k.weight / k.bias); "
-                f"got keys={list(state) if isinstance(state, dict) else type(state)}."
-            )
-        head = cls(hidden_size=int(head_sd["q.weight"].shape[1]), pointer_dim=int(head_sd["q.weight"].shape[0]))
+                f'Kev head.pt not found under {model_dir!r}. The pointer head ships beside the LoRA '
+                'adapter in the jaredpalmer/kev-{0.8b,4b,9b} repo, NOT in the base repo; set KEV_HEAD to '
+                'its path (see examples/train/decision/kev.sh).')
+        state = torch.load(head_file, map_location='cpu')
+        head_sd = state.get('head') if isinstance(state, dict) else None
+        if not head_sd or 'q.weight' not in head_sd or 'k.weight' not in head_sd:
+            raise ValueError(f'Kev head.pt {head_file!r} has no head state dict under the "head" key '
+                             f'(expected q.weight / q.bias / k.weight / k.bias); '
+                             f'got keys={list(state) if isinstance(state, dict) else type(state)}.')
+        head = cls(hidden_size=int(head_sd['q.weight'].shape[1]), pointer_dim=int(head_sd['q.weight'].shape[0]))
         missing, unexpected = head.load_state_dict(head_sd, strict=False)
         if missing or unexpected:
-            raise RuntimeError(f"Kev head.pt strict load failed: missing={missing}, unexpected={unexpected}")
-        head.temperature = torch.tensor(float(state.get("temperature", 1.0)))
+            raise RuntimeError(f'Kev head.pt strict load failed: missing={missing}, unexpected={unexpected}')
+        head.temperature = torch.tensor(float(state.get('temperature', 1.0)))
         return head
 
 
@@ -2174,10 +2077,10 @@ class LayaHead(ScoringHead):
     keep_fp32 = True
     # ModernBERT encoder backbone: the loader's forward wrapper feeds us last_hidden_state directly.
     encoder_backbone = True
-    head_type = "laya"
+    head_type = 'laya'
     factory_artifacts = (
-        ("rl_agent_config.json", "LAYA_CONFIG", "typed-decisions"),
-        ("rl_agent_config.json", "LAYA_CONFIG", "multilingual"),
+        ('rl_agent_config.json', 'LAYA_CONFIG', 'typed-decisions'),
+        ('rl_agent_config.json', 'LAYA_CONFIG', 'multilingual'),
     )
 
     # swift kind id -> Laya question-type id
@@ -2200,10 +2103,10 @@ class LayaHead(ScoringHead):
         self.type_emb = nn.Embedding(3, d)
         self.scorer = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1))
         self.register_buffer(
-            "temperature", torch.as_tensor([float(t) for t in (temperatures or (1.0, 1.0, 1.0))], dtype=torch.float32)
-        )
+            'temperature', torch.as_tensor([float(t) for t in (temperatures or (1.0, 1.0, 1.0))], dtype=torch.float32))
         self.temperature_by_options: Dict[str, float] = {
-            str(k): float(v) for k, v in (temperature_by_options or {}).items()
+            str(k): float(v)
+            for k, v in (temperature_by_options or {}).items()
         }
 
     def has_kind_temperatures(self) -> bool:
@@ -2221,56 +2124,51 @@ class LayaHead(ScoringHead):
         self._clear_buckets_for_kind(kind)
 
     def _clear_buckets_for_kind(self, kind: int) -> None:
-        prefix = f"{KIND_NAMES[kind]}:"
+        prefix = f'{KIND_NAMES[kind]}:'
         self.temperature_by_options = {k: v for k, v in self.temperature_by_options.items() if not k.startswith(prefix)}
 
     @staticmethod
     def _temp_bucket(n_options: int) -> str:
         if n_options <= 2:
-            return "2"
+            return '2'
         if n_options <= 5:
-            return "3-5"
+            return '3-5'
         if n_options <= 10:
-            return "6-10"
-        return "11+"
+            return '6-10'
+        return '11+'
 
     def forward(  # noqa: C901
-        self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str, Any]
-    ) -> ScoringOutput:
-        n_options = [int(n) for n in meta["n_options"]]
-        kinds = [int(k) for k in meta.get("kinds") or []]
-        counts = meta.get("counts")
+            self, hidden_states: torch.Tensor, lm_logits: Optional[torch.Tensor], meta: Dict[str,
+                                                                                             Any]) -> ScoringOutput:
+        n_options = [int(n) for n in meta['n_options']]
+        kinds = [int(k) for k in meta.get('kinds') or []]
+        counts = meta.get('counts')
         device = hidden_states.device
         counts_t = torch.as_tensor([int(c) for c in counts], dtype=torch.long, device=device) if counts else None
         total_q = len(n_options)
         batch, padded_len, _ = hidden_states.shape
         if total_q == 0:
-            max_opt = int(meta.get("max_opt") or 0)
+            max_opt = int(meta.get('max_opt') or 0)
             return ScoringOutput(
                 logits=torch.zeros((0, max_opt), device=device, dtype=torch.float32),
                 option_mask=torch.zeros((0, max_opt), dtype=torch.bool, device=device),
-                kinds=torch.zeros((0,), dtype=torch.long, device=device),
+                kinds=torch.zeros((0, ), dtype=torch.long, device=device),
                 counts=counts_t,
             )
         if batch != total_q:
-            raise ValueError(
-                f"LayaHead requires one question per row (batch={batch}, total_q={total_q}); "
-                "LayaTemplate fans records out into one row per question."
-            )
-        record_index = [int(r) for r in meta["record_index"]]
+            raise ValueError(f'LayaHead requires one question per row (batch={batch}, total_q={total_q}); '
+                             'LayaTemplate fans records out into one row per question.')
+        record_index = [int(r) for r in meta['record_index']]
         if record_index != list(range(total_q)):
-            raise ValueError(
-                f"LayaHead got record_index={record_index}, expected identity "
-                f"{list(range(total_q))} (one question per row)."
-            )
-        markers = meta["laya_markers"]  # per question, real-token-relative <mask> positions
+            raise ValueError(f'LayaHead got record_index={record_index}, expected identity '
+                             f'{list(range(total_q))} (one question per row).')
+        markers = meta['laya_markers']  # per question, real-token-relative <mask> positions
         if len(markers) != total_q or any(len(m) != n for m, n in zip(markers, n_options)):
             raise ValueError(
-                f"Laya meta mismatch: {len(markers)} marker lists vs {total_q} questions (n_options={n_options})."
-            )
+                f'Laya meta mismatch: {len(markers)} marker lists vs {total_q} questions (n_options={n_options}).')
 
-        left_padding = bool(meta.get("left_padding", False))
-        seq_lens = [int(s) for s in (meta.get("seq_lens") or [padded_len] * batch)]
+        left_padding = bool(meta.get('left_padding', False))
+        seq_lens = [int(s) for s in (meta.get('seq_lens') or [padded_len] * batch)]
 
         h = hidden_states.float()
         qtype_ids = torch.as_tensor([self.LAYA_QTYPE_OF_KIND.get(k, 0) for k in kinds], device=device)
@@ -2280,7 +2178,7 @@ class LayaHead(ScoringHead):
             for b in range(batch):
                 sl = min(seq_lens[b], padded_len)
                 if left_padding:
-                    pad[b, : padded_len - sl] = True
+                    pad[b, :padded_len - sl] = True
                 else:
                     pad[b, sl:] = True
             for layer in self.head.layers:
@@ -2294,10 +2192,8 @@ class LayaHead(ScoringHead):
             for j, m in enumerate(markers[qi]):
                 pos = offset + int(m)
                 if pos >= padded_len:
-                    raise ValueError(
-                        f"Laya marker {m} (padded pos {pos}) out of range "
-                        f"(padded_len={padded_len}, left_padding={left_padding})."
-                    )
+                    raise ValueError(f'Laya marker {m} (padded pos {pos}) out of range '
+                                     f'(padded_len={padded_len}, left_padding={left_padding}).')
                 marker_pos[qi, j] = pos
                 marker_mask[qi, j] = True
         idx = marker_pos[:, :, None].expand(-1, -1, h.size(-1))
@@ -2316,7 +2212,7 @@ class LayaHead(ScoringHead):
     def _calibrate(self, logits: torch.Tensor, kinds: List[int], n_options: List[int]) -> torch.Tensor:
         temps = []
         for kind, n in zip(kinds, n_options):
-            key = f"{KIND_NAMES[kind]}:{self._temp_bucket(n)}"
+            key = f'{KIND_NAMES[kind]}:{self._temp_bucket(n)}'
             fitted = self.temperature_by_options.get(key)
             if fitted is None:
                 fitted = float(self.temperature[self.LAYA_QTYPE_OF_KIND[kind]])
@@ -2326,60 +2222,57 @@ class LayaHead(ScoringHead):
 
     def extra_state_for_save(self) -> Dict[str, Any]:
         return {
-            "hidden_size": int(self.scorer[0].normalized_shape[0]),
-            "head_layers": 0 if self.head is None else len(self.head.layers),
-            "dropout": self.dropout,
-            "temperatures": self.temperature.detach().float().tolist(),
-            "temperature_by_options": dict(self.temperature_by_options),
+            'hidden_size': int(self.scorer[0].normalized_shape[0]),
+            'head_layers': 0 if self.head is None else len(self.head.layers),
+            'dropout': self.dropout,
+            'temperatures': self.temperature.detach().float().tolist(),
+            'temperature_by_options': dict(self.temperature_by_options),
         }
 
     def _apply_calibration_meta(self, meta: Dict[str, Any]) -> None:
-        temps = meta.get("temperatures", meta.get("temperature"))
+        temps = meta.get('temperatures', meta.get('temperature'))
         if isinstance(temps, (list, tuple)) and len(temps) == 3:
             self.temperature = torch.as_tensor([float(t) for t in temps], dtype=torch.float32)
-        buckets = meta.get("temperature_by_options")
+        buckets = meta.get('temperature_by_options')
         if isinstance(buckets, dict):
             self.temperature_by_options = {str(k): float(v) for k, v in buckets.items()}
 
     @classmethod
-    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, model=None, config=None, **kwargs) -> "LayaHead":
+    def _from_saved_meta(cls, meta: Dict[str, Any], model_dir: str, model=None, config=None, **kwargs) -> 'LayaHead':
         # Older checkpoints used the buffer name instead of the constructor argument.
         meta = dict(meta)
-        if "temperature" in meta:
-            meta.setdefault("temperatures", meta.pop("temperature"))
-        if not meta.get("hidden_size"):
-            meta["hidden_size"] = int(
-                getattr(config, "hidden_size", 0) or getattr(getattr(model, "config", None), "hidden_size", 0)
-            )
-        if not meta["hidden_size"]:
-            raise ValueError(f"LayaHead cannot resolve hidden_size from {model_dir!r} / config / model.")
+        if 'temperature' in meta:
+            meta.setdefault('temperatures', meta.pop('temperature'))
+        if not meta.get('hidden_size'):
+            meta['hidden_size'] = int(
+                getattr(config, 'hidden_size', 0) or getattr(getattr(model, 'config', None), 'hidden_size', 0))
+        if not meta['hidden_size']:
+            raise ValueError(f'LayaHead cannot resolve hidden_size from {model_dir!r} / config / model.')
         return cls(**meta)
 
     @classmethod
-    def _from_factory(cls, model_dir: str, model=None, config=None) -> "LayaHead":
+    def _from_factory(cls, model_dir: str, model=None, config=None) -> 'LayaHead':
         head_config: Dict[str, Any] = {}
-        config_file = cls._locate(model_dir, "rl_agent_config.json", "LAYA_CONFIG")
+        config_file = cls._locate(model_dir, 'rl_agent_config.json', 'LAYA_CONFIG')
         if config_file is None:
-            for subdir in ("typed-decisions", "multilingual"):
-                candidate = os.path.join(model_dir, subdir, "rl_agent_config.json")
+            for subdir in ('typed-decisions', 'multilingual'):
+                candidate = os.path.join(model_dir, subdir, 'rl_agent_config.json')
                 if os.path.exists(candidate):
                     config_file = candidate
                     break
         if config_file is None:
             raise FileNotFoundError(
-                f"Laya rl_agent_config.json not found under {model_dir!r} (or its typed-decisions / "
-                "multilingual subfolders). Set LAYA_CONFIG to its path."
-            )
-        with open(config_file, "r") as f:
+                f'Laya rl_agent_config.json not found under {model_dir!r} (or its typed-decisions / '
+                'multilingual subfolders). Set LAYA_CONFIG to its path.')
+        with open(config_file, 'r') as f:
             head_config = json.load(f)
         hidden_size = int(
-            getattr(config, "hidden_size", None) or getattr(getattr(model, "config", None), "hidden_size", 0)
-        )
+            getattr(config, 'hidden_size', None) or getattr(getattr(model, 'config', None), 'hidden_size', 0))
         if not hidden_size:
-            raise ValueError(f"LayaHead cannot resolve hidden_size from config {config!r} / model {model!r}.")
+            raise ValueError(f'LayaHead cannot resolve hidden_size from config {config!r} / model {model!r}.')
         return cls(
             hidden_size=hidden_size,
-            head_layers=int(head_config.get("head_layers", 2)),
-            temperatures=head_config.get("temperature") or (1.0, 1.0, 1.0),
-            temperature_by_options=head_config.get("temperature_by_options") or {},
+            head_layers=int(head_config.get('head_layers', 2)),
+            temperatures=head_config.get('temperature') or (1.0, 1.0, 1.0),
+            temperature_by_options=head_config.get('temperature_by_options') or {},
         )

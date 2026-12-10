@@ -1,19 +1,18 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import datetime as dt
 import json
+import numpy as np
 import os
 import random
 import re
 import sys
-from collections.abc import Mapping, Sequence
-from contextlib import contextmanager
-from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union
-
-import numpy as np
 import torch
 import torch.distributed as dist
+from collections.abc import Mapping, Sequence
+from contextlib import contextmanager
 from transformers import HfArgumentParser
 from transformers.utils import strtobool
+from typing import Any, Callable, Dict, List, Optional, Tuple, Type, TypeVar, Union
 
 from .logger import get_logger
 
@@ -274,7 +273,7 @@ def deepspeed_cpu_offload(spec: Union[str, Dict, None]) -> bool:
 
 # The fsdp2 preset maps to the bundled swift/config/fsdp2.json; any other existing path is read
 # as a custom FSDP config file.
-_FSDP_PRESETS = ('fsdp2',)
+_FSDP_PRESETS = ('fsdp2', )
 
 
 def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Optional[Dict]:
@@ -293,10 +292,9 @@ def resolve_fsdp_config(fsdp: Optional[str], fsdp_config: Optional[Dict]) -> Opt
     elif os.path.exists(fsdp):
         path = fsdp
     else:
-        raise ValueError(
-            f'DistributedConfig.fsdp={fsdp!r} names neither an FSDP preset ({list(_FSDP_PRESETS)}) nor an '
-            'existing JSON config file, so it selects no FSDP configuration at all. Pass --fsdp fsdp2, a '
-            'path to a custom FSDP config file, or drop --fsdp.')
+        raise ValueError(f'DistributedConfig.fsdp={fsdp!r} names neither an FSDP preset ({list(_FSDP_PRESETS)}) nor an '
+                         'existing JSON config file, so it selects no FSDP configuration at all. Pass --fsdp fsdp2, a '
+                         'path to a custom FSDP config file, or drop --fsdp.')
     config = json_parse_to_dict(path)
     if not isinstance(config, dict) or not isinstance(config.get('fsdp_config', {}), dict):
         raise ValueError(f'The FSDP config file {path!r} must be a JSON object with a fsdp_config section.')

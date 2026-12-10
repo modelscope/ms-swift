@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import json
 import re
+from twinkle.data_format import attach_user_data
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from twinkle.data_format import attach_user_data
-
 from swift.dev.utils import split_str_parts_by
-
-from .base import DatasetLoader, SubsetMeta, register_dataset
 from ..preprocessor import MessagesRepairPreprocessor, Preprocessor
-
+from .base import DatasetLoader, SubsetMeta, register_dataset
 
 # 1. Declaration only -- no preprocessor; the format layer detects the row shape.
 
@@ -624,9 +621,7 @@ class GuanacoPreprocessor(Preprocessor):
     without its answer, is dropped rather than guessed at.
     """
 
-    speaker_prefixes = [
-        'User:', 'User：', 'Assistant：', 'Assistant:', 'Asssistent:', 'Assistent:', 'Assistenz:'
-    ]
+    speaker_prefixes = ['User:', 'User：', 'Assistant：', 'Assistant:', 'Asssistent:', 'Assistent:', 'Assistenz:']
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         instruction, input_, output = row['instruction'], row['input'], row['output']
@@ -1241,6 +1236,3 @@ class SelfCognitionLoader(DatasetLoader):
         preprocessor = super().build_preprocessor(subset)
         preprocessor.set_name_author(self._kwargs.get('model_name'), self._kwargs.get('model_author'))
         return preprocessor
-
-
-

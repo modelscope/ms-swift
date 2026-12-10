@@ -78,7 +78,7 @@ An MoE model recomputes routing in the training forward. Numerical differences f
 - **R3: replay the routing exported by the sampler**. The vLLM engine records the top-k experts selected per layer for each token during generation and returns them with `SampledSequence.routed_experts`. They are written into the trajectory at record `merge` together with `replay_mask` (`labels != -100 & completion_mask`, only trainable tokens are replayed). The policy recipe (`recipe/policy/run_policy.py`, shared by GRPO and PPO as one training path) checks in `_prepare_routing_replay` before training that `routed_experts` exists for every trajectory, and raises an error if it is missing instead of degrading. The training forward consumes it with REPLAY, and the backward automatically switches to the matching replay mode. No extra forward is needed.
 - **R2: replay the routing captured by the training model itself**. Used when the sampler does not export routing. After weight sync, one `forward_only(router_replay_mode='R2')` pass is run over the whole batch of trajectories, the training model's routing under those weights is recorded into each trajectory's `routed_experts`, and then training proceeds. The cost is one extra full-sequence forward. With Megatron, record rebuilding under R2 raises an error outright when PP > 1 or VPP is used.
 
-Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both go through the same policy recipe, and validation admits them by `POLICY_RL_TYPES`). The policy loss of both compares the training logprob with the sampling logprob (the clipped ratio of GRPO, the clipped surrogate of PPO). Routing replay is set up once, after advantage and before the parameter update (`_prepare_routing_replay`), and the policy forward of every optimizer step replays the routing carried by the trajectory. The value / reference / teacher forwards do not receive this argument. The losses of other algorithms do not compare training and sampling logprobs (RFT is an SFT loss, GKD/OPSD/MOPD are KL-style distillation), and config validation rejects them explicitly instead of silently having no effect. It is mutually exclusive with `--chord_sft_dataset`. The model must be built with `enable_router_replay=True` (on the Megatron side this is translated into mcore's `moe_enable_routing_replay`, and in a remote deployment it is written into the model application arguments on the server). The routing tensor covers all transformer layers (including dense layers) with shape `[bs, seq, layers, topk]`, and each backend takes the slice for its own PP / CP / SP rank.
+Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both go through the same policy recipe, and validation admits them by `POLICY_RL_TYPES`). The policy loss of both compares the training logprob with the sampling logprob (the clipped ratio of GRPO, the clipped surrogate of PPO). Routing replay is set up once, after advantage and before the parameter update (`_prepare_routing_replay`), and the policy forward of every optimizer step replays the routing carried by the trajectory. The value / reference / teacher forwards do not receive this argument. The losses of other algorithms do not compare training and sampling logprobs (RFT is an SFT loss, GKD is KL-style distillation), and config validation rejects them explicitly instead of silently having no effect. It is mutually exclusive with `--chord_sft_dataset`. The model must be built with `enable_router_replay=True` (on the Megatron side this is translated into mcore's `moe_enable_routing_replay`, and in a remote deployment it is written into the model application arguments on the server). The routing tensor covers all transformer layers (including dense layers) with shape `[bs, seq, layers, topk]`, and each backend takes the slice for its own PP / CP / SP rank.
 
 ### Support under Ray and the training service
 
@@ -90,7 +90,7 @@ Shared constraints: `--router_replay_mode` is available for GRPO and PPO (both g
 
 ## Heterogeneous placement and colocate: trainer and sampler are two kinds of actor
 
-RL builds the trainer and the sampler as two independent kinds of actor, each with its own parallel layout. The trainer is described by `--parallel_spec` (or the `dp`/`dp tp` derived from `nproc_per_node`). The sampler is described by `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size` (or `--sglang_tp_size` / `--sglang_dp_size`). The two can have different widths and different replica counts. The training backend can be Megatron or transformers, and the sampling engine can be vLLM or SGLang. The reward model channel has its own `--orm_parallel_spec`. This is what the documentation means by heterogeneous: one training loop, with no requirement that training and sampling use the same GPUs or the same sharding.
+RL builds the trainer and the sampler as two independent kinds of actor, each with its own parallel layout. The trainer is described by `--parallel_spec`. The sampler is described by `--vllm_tensor_parallel_size` / `--vllm_data_parallel_size` (or `--sglang_tp_size` / `--sglang_dp_size`). The two can have different widths and different replica counts. The training backend can be Megatron or transformers, and the sampling engine can be vLLM or SGLang. The reward model channel has its own `--orm_parallel_spec`. This is what the documentation means by heterogeneous: one training loop, with no requirement that training and sampling use the same GPUs or the same sharding.
 
 On top of that there are two placement modes:
 
@@ -206,13 +206,13 @@ At the resource level there are three `--resource_mode` levels:
 The task: the model reads files, writes code, and runs tests inside a microVM. `checks` runs `pytest` in the same microVM, and the pass ratio is the reward. First prepare the data `swe_tasks.jsonl` (format as in the `checks` example above), deploy AgentENV, and build a template (dependencies are preinstalled in the template, and no `pip install` runs at run time). Then:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0,1 swift rl \
+CUDA_VISIBLE_DEVICES=0,1 USE_SWIFT_V5=1 swift rl \
     --rl_type grpo \
     --model Qwen/Qwen3.5-4B \
     --dataset ./swe_tasks.jsonl \
     --system 'You are a coding agent. Each command runs in a fresh process; make every snippet self-contained. Finish by passing the tests.' \
     --mode ray \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --sampler_mode colocate \
     --rollout_sampler vllm \
     --vllm_gpu_memory_utilization 0.5 \
@@ -286,7 +286,7 @@ def build_configs() -> RecipeConfigs:
             num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, learning_rate=1e-4,
             warmup_ratio=0.05, max_steps=200, gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', nproc_per_node=2),
+        distributed=DistributedConfig(mode='ray', parallel_spec='dp2'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, save_steps=50, save_total_limit=2),
         tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
         logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
@@ -443,7 +443,7 @@ The tool-call format and a basic policy can first be learned by SFT on high-qual
 ```
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --torch_dtype bfloat16 \

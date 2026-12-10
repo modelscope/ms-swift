@@ -6,15 +6,15 @@ consults after every step; ``True`` closes the running segment.
 """
 from __future__ import annotations
 
+from twinkle import remote_class, remote_function
+from twinkle.data_format import last_assistant_text
 from typing import Any, Callable, Dict, Optional, Type
 
 from swift.dev.utils.plugin import PluginRegistry, SwiftPlugin
 
-from twinkle import remote_class, remote_function
-from twinkle.data_format import last_assistant_text
-
-__all__ = ['PRMSegmentScorer', 'TurnPRMScorer', 'DelimiterPRMScorer', 'prm_scorers',
-           'PRM_STEP_SCORER', 'build_prm_segment']
+__all__ = [
+    'PRMSegmentScorer', 'TurnPRMScorer', 'DelimiterPRMScorer', 'prm_scorers', 'PRM_STEP_SCORER', 'build_prm_segment'
+]
 
 
 @remote_class(execute='first')
@@ -88,7 +88,9 @@ PRM_STEP_SCORER = PluginRegistry.register_kind(
     'prm_scorer', PRMSegmentScorer, config_field='prm_scorer', entries=prm_scorers)
 
 
-def build_prm_segment(reward_config: Optional[Any], rollout_config: Optional[Any], *,
+def build_prm_segment(reward_config: Optional[Any],
+                      rollout_config: Optional[Any],
+                      *,
                       remote_group: Optional[str] = None) -> Optional[Callable[[Any, Any], bool]]:
     """The driver's ``prm_segment`` predicate, or ``None`` (the driver default) without --prm.
 
@@ -103,10 +105,9 @@ def build_prm_segment(reward_config: Optional[Any], rollout_config: Optional[Any
     plugin = PluginRegistry.resolve(PRM_STEP_SCORER, spec, config=reward_config)
     if isinstance(plugin, PRMSegmentScorer):
         if reward_config.prm_step_delimiter is not None and isinstance(plugin, TurnPRMScorer):
-            raise ValueError(
-                f'prm_step_delimiter={reward_config.prm_step_delimiter!r} only shapes the delimiter '
-                "segmentation, but the resolved prm_scorer is 'turn': pass --prm_scorer delimiter "
-                'or drop the delimiter.')
+            raise ValueError(f'prm_step_delimiter={reward_config.prm_step_delimiter!r} only shapes the delimiter '
+                             "segmentation, but the resolved prm_scorer is 'turn': pass --prm_scorer delimiter "
+                             'or drop the delimiter.')
         predicate = plugin.build()
     elif callable(plugin):
         predicate = plugin

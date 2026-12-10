@@ -1,4 +1,6 @@
 # v5 streaming (--streaming true): train from a dataset read as a lazy stream, not fully downloaded/materialised.
+export USE_SWIFT_V5=1
+
 #
 # By default dev loads and encodes the whole dataset up front (fine for small sets, impossible for a 100M-row
 # corpus). `--streaming true` (DatasetConfig.streaming) switches the source to an IterableDataset: rows are

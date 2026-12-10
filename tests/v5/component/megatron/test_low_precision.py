@@ -7,9 +7,9 @@ move. The re-quantize step exists only on DistributedOptimizer, and dev carries 
 amax defaults, not megatron's.
 """
 from __future__ import annotations
-from types import SimpleNamespace
 
 import pytest
+from types import SimpleNamespace
 
 # === The config contract (pure function of the Configs, no I/O) ===
 
@@ -17,12 +17,16 @@ import pytest
 def _configs(*, use_distributed_optimizer=True, backend='megatron', **model_overrides):
     from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig
     return {
-        'model_config': ModelConfig(model='dummy', **model_overrides),
-        'template_config': TemplateConfig(template='qwen2_5'),
-        'dataset_config': DatasetConfig(dataset=['dummy']),
-        'train_config': TrainConfig(),
-        'distributed_config': DistributedConfig(
-            backend=backend, nproc_per_node=1, use_distributed_optimizer=use_distributed_optimizer),
+        'model_config':
+        ModelConfig(model='dummy', **model_overrides),
+        'template_config':
+        TemplateConfig(template='qwen2_5'),
+        'dataset_config':
+        DatasetConfig(dataset=['dummy']),
+        'train_config':
+        TrainConfig(),
+        'distributed_config':
+        DistributedConfig(backend=backend, nproc_per_node=1, use_distributed_optimizer=use_distributed_optimizer),
     }
 
 
@@ -101,10 +105,7 @@ def test_param_gather_is_forwarded_as_fp4_param_only():
 def test_every_forwarded_fp4_kwarg_is_a_real_megatron_field():
     """Guard the rename statically (importing mcore_bridge needs a CUDA/TE stack): every
     forwarded kwarg must be a real megatron TransformerConfig field."""
-    from tests.v5.component.megatron.test_mtp import (
-        _dataclass_fields_from_source,
-        _megatron_transformer_config_source,
-    )
+    from tests.v5.component.megatron.test_mtp import _dataclass_fields_from_source, _megatron_transformer_config_source
     megatron_fields = _dataclass_fields_from_source(_megatron_transformer_config_source(), 'TransformerConfig')
     if megatron_fields is None:
         pytest.skip('megatron-core source not available for a static field check')
@@ -282,10 +283,7 @@ def test_fp8_param_gather_is_forwarded_as_fp8_param_only():
 
 
 def test_every_forwarded_fp8_kwarg_is_a_real_megatron_field():
-    from tests.v5.component.megatron.test_mtp import (
-        _dataclass_fields_from_source,
-        _megatron_transformer_config_source,
-    )
+    from tests.v5.component.megatron.test_mtp import _dataclass_fields_from_source, _megatron_transformer_config_source
     megatron_fields = _dataclass_fields_from_source(_megatron_transformer_config_source(), 'TransformerConfig')
     if megatron_fields is None:
         pytest.skip('megatron-core source not available for a static field check')

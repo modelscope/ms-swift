@@ -8,8 +8,8 @@ from swift.dev.cli.infer import parse_infer_configs
 from swift.dev.config import DistributedConfig, InferConfig, ModelConfig, TemplateConfig
 from swift.dev.config.validate import validate_infer_config
 
-
 # --- validate_infer_config, sampler='openai' ------------------------------------------------------------
+
 
 def test_openai_sampler_needs_a_url_and_refuses_local_engine_knobs():
     """``sampler='openai'`` builds no local engine: a missing url or engine_kwargs is refused, and
@@ -26,6 +26,7 @@ def test_openai_sampler_needs_a_url_and_refuses_local_engine_knobs():
 
 # --- legacy remote-generation sampler names are refused with their replacement -------------------
 
+
 @pytest.mark.parametrize('spec', ['client', 'no', 'twinkle'])
 def test_legacy_remote_sampler_names_are_refused(spec):
     """The legacy ``client`` / ``no`` / ``twinkle`` sampler names are refused with their replacement
@@ -35,6 +36,7 @@ def test_legacy_remote_sampler_names_are_refused(spec):
 
 
 # --- openai + --stream true ---------------------------------------------------------------------------
+
 
 def test_openai_sampler_refuses_stream_true(tmp_path):
     """An API sampler answers a whole turn per request: the interactive default is single-shot and an
@@ -49,7 +51,9 @@ def test_openai_sampler_refuses_stream_true(tmp_path):
 
 # --- _forward_sampler releases the sampler it built ---------------------------------------------------
 
+
 class _Sampler:
+
     def __init__(self):
         self.shutdown_calls = 0
 
@@ -75,8 +79,8 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
     monkeypatch.setattr(builder, 'build_parallel_mesh', lambda distributed_config, **kwargs: 'MESH')
 
     model_config, template_config = ModelConfig(model='m'), TemplateConfig()
-    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), ['a'], None, 'vllm', {'tensor_parallel_size': 1},
-                          True) as (built, processor, adapter):
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), ['a'], None, 'vllm',
+                          {'tensor_parallel_size': 1}, True) as (built, processor, adapter):
         assert built is sampler and processor == 'PROC' and adapter == 'a'
         assert sampler.shutdown_calls == 0  # released on exit, not before the body runs
     assert sampler.shutdown_calls == 1
@@ -86,17 +90,20 @@ def test_forward_sampler_yields_the_sampler_and_shuts_it_down(monkeypatch):
 
     # an exception in the body still releases the sampler
     with pytest.raises(RuntimeError, match='boom'):
-        with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, True):
+        with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None,
+                              True):
             raise RuntimeError('boom')
     assert sampler.shutdown_calls == 2
 
     # shutdown=False hands the sampler's lifetime to the caller
-    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None, False) as (built, _, _):
+    with _forward_sampler(model_config, template_config, DistributedConfig(mode='local'), None, None, 'vllm', None,
+                          False) as (built, _, _):
         assert built is sampler
     assert sampler.shutdown_calls == 2
 
 
 # --- the decision route reads the resolved template family ------------------------------------------
+
 
 @pytest.mark.parametrize(
     ('model_type', 'template', 'backend', 'sglang'),
@@ -133,8 +140,8 @@ def test_decision_routes_to_sglang_by_loader_default_template(monkeypatch, model
     recipe.template_config = TemplateConfig(template=template)
     recipe.backend = backend
     recipe.infer_config = InferConfig()
-    for name in ('dataset_config', 'max_rows', 'split_dataset_ratio', 'distributed_config', 'adapters',
-                 'engine_args', 'shutdown', 'quantize_config', 'output_path'):
+    for name in ('dataset_config', 'max_rows', 'split_dataset_ratio', 'distributed_config', 'adapters', 'engine_args',
+                 'shutdown', 'quantize_config', 'output_path'):
         setattr(recipe, name, None)
 
     assert recipe._forward_pass('decision') == 'FINAL'

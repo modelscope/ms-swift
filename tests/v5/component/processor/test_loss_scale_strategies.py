@@ -9,10 +9,22 @@ OPEN, CLOSE = chr(60) + 'think' + chr(62), chr(60) + '/think' + chr(62)
 CTX = ['Q1', 'A1', 'Q2', 'A2']
 TYPES = [ContextType.OTHER, ContextType.RESPONSE, ContextType.OTHER, ContextType.RESPONSE]
 MSGS = [
-    {'role': 'user', 'content': 'Q1'},
-    {'role': 'assistant', 'content': 'A1'},
-    {'role': 'user', 'content': 'Q2'},
-    {'role': 'assistant', 'content': 'A2'},
+    {
+        'role': 'user',
+        'content': 'Q1'
+    },
+    {
+        'role': 'assistant',
+        'content': 'A1'
+    },
+    {
+        'role': 'user',
+        'content': 'Q2'
+    },
+    {
+        'role': 'assistant',
+        'content': 'A2'
+    },
 ]
 
 
@@ -60,16 +72,16 @@ class TestFamilyStrategies:
     def test_registered_families_all_resolve(self):
         """Every key in loss_scale_map resolves to a distinct LossScale subclass; the three
         base strategy names are NOT map keys (they parameterize the base class)."""
-        assert set(loss_scale_map) == {'agentflan', 'alpha_umi', 'base', 'hermes',
-                                       'ignore_empty_think', 'qwen', 'react'}
+        assert set(loss_scale_map) == {
+            'agentflan', 'alpha_umi', 'base', 'hermes', 'ignore_empty_think', 'qwen', 'react'
+        }
         classes = {get_loss_scale(name) for name in loss_scale_map}
         assert len(classes) == len(loss_scale_map), 'each key must resolve to its own instance'
 
     def test_qwen_keeps_think_and_answer_together(self):
         """The qwen strategy does NOT split a think-block response: the whole context stays one
         part at weight 1.0 (the model is trained to produce thought+answer jointly)."""
-        contexts, weights = get_loss_scale('qwen').get_loss_scale(
-            OPEN + 'reasoning' + CLOSE + 'answer', query='Q')
+        contexts, weights = get_loss_scale('qwen').get_loss_scale(OPEN + 'reasoning' + CLOSE + 'answer', query='Q')
         assert contexts == [OPEN + 'reasoning' + CLOSE + 'answer']
         assert weights == [1.0]
 
@@ -91,7 +103,7 @@ class TestFamilyStrategies:
 
         A named ValueError (not a bare KeyError): the message lists the unknown segment and the
         available ones, matching the template registry's contract for the same failure."""
-        with pytest.raises(ValueError, match="Unknown loss_scale segment"):
+        with pytest.raises(ValueError, match='Unknown loss_scale segment'):
             get_loss_scale('bogus')
-        with pytest.raises(ValueError, match="Unknown loss_scale segment"):
+        with pytest.raises(ValueError, match='Unknown loss_scale segment'):
             get_loss_scale('default+')  # trailing '+': an empty segment is unknown too

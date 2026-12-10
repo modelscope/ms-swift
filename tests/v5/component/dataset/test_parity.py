@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # Rows are compared with None values dropped: legacy always emitted all-null images/objects/
 # rejected_messages columns, dev deliberately does not.
-from typing import Any, Dict, List
-
 import pytest
 from datasets import Dataset as HfDataset
+from typing import Any, Dict, List
 
 
 def run(preprocessor, rows: List[Dict[str, Any]], **kwargs) -> List[Dict[str, Any]]:
@@ -268,13 +267,7 @@ def test_llava_mix_sft_flattens_content_parts():
 def test_coco_detection():
     from swift.dataset.dataset.mllm import CocoPreprocessor as LegacyCoco
     from swift.dev.dataset.loader.mllm import CocoDetectionPreprocessor
-    rows = [{
-        'images': ['a.jpg'],
-        'objects': {
-            'category': [0, 15],
-            'bbox': [[1, 2, 3, 4], [5, 6, 7, 8]]
-        }
-    }]
+    rows = [{'images': ['a.jpg'], 'objects': {'category': [0, 15], 'bbox': [[1, 2, 3, 4], [5, 6, 7, 8]]}}]
     assert_parity(LegacyCoco(), CocoDetectionPreprocessor(), rows)
 
 

@@ -3,7 +3,6 @@
 model, a tiny local dataset, and a collapsed training volume (``--max_steps 3``, tmp ``--output_dir``)."""
 import json
 import os
-
 import pytest
 
 #: Hub ids passed through verbatim (id -> family matching in resolve_loader_cls needs the id, not a
@@ -15,8 +14,7 @@ MODEL_THINK = 'Qwen/Qwen3-0.6B'
 
 def pytest_configure(config):
     config.addinivalue_line(
-        'markers',
-        'multi_device: the example script pins more than one GPU (multi-gpu/*), so the '
+        'markers', 'multi_device: the example script pins more than one GPU (multi-gpu/*), so the '
         'single-rank replay fixture must not force its width down to one.')
 
 
@@ -43,14 +41,26 @@ def sft_rows(tmp_path):
     for i in range(8):
         rows.append({
             'messages': [
-                {'role': 'user', 'content': '你是谁？'},
-                {'role': 'assistant', 'content': f'我是 Swift 训练的助手 {i} 号。'},
+                {
+                    'role': 'user',
+                    'content': '你是谁？'
+                },
+                {
+                    'role': 'assistant',
+                    'content': f'我是 Swift 训练的助手 {i} 号。'
+                },
             ]
         })
         rows.append({
             'messages': [
-                {'role': 'user', 'content': '你会什么？'},
-                {'role': 'assistant', 'content': f'我会微调大模型，编号 {i}。'},
+                {
+                    'role': 'user',
+                    'content': '你会什么？'
+                },
+                {
+                    'role': 'assistant',
+                    'content': f'我会微调大模型，编号 {i}。'
+                },
             ]
         })
     path = tmp_path / 'sft_rows.jsonl'

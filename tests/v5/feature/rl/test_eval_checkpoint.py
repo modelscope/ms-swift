@@ -3,9 +3,8 @@
 (the step counter is the strong contract), and save_total_limit rotates without deleting the
 just-written checkpoint."""
 import os
-from contextlib import contextmanager
-
 import pytest
+from contextlib import contextmanager
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
 
@@ -112,7 +111,10 @@ def test_offline_preference_resume_continues_trajectory(tiny_qwen2_5, rl_data, t
         dataset=data,
         out_dir=str(tmp_path / 'phase_b'),
         max_steps=4,
-        ckpt_over={'save_steps': 4, 'resume_from_checkpoint': ckpt2},
+        ckpt_over={
+            'save_steps': 4,
+            'resume_from_checkpoint': ckpt2
+        },
     )
     resumed = run_rl(configs_b)
 
@@ -161,12 +163,13 @@ def test_ppo_resume_rejects_policy_value_step_mismatch():
 
 @pytest.mark.slow
 @pytest.mark.accel(1)
-@pytest.mark.parametrize('limit,expected', [
-    (None, {'checkpoint-1', 'checkpoint-2', 'checkpoint-3', 'checkpoint-final'}),
-    (1, {'checkpoint-final'}),
-    (2, {'checkpoint-3', 'checkpoint-final'}),
-],
-                         ids=['none', 'one', 'two'])
+@pytest.mark.parametrize(
+    'limit,expected', [
+        (None, {'checkpoint-1', 'checkpoint-2', 'checkpoint-3', 'checkpoint-final'}),
+        (1, {'checkpoint-final'}),
+        (2, {'checkpoint-3', 'checkpoint-final'}),
+    ],
+    ids=['none', 'one', 'two'])
 def test_save_total_limit_rotates_and_protects_current(limit, expected, tiny_qwen2_5, rl_data, tmp_path):
     """``save_total_limit`` keeps the newest N checkpoints and NEVER deletes the one just written:
     rotation sorts by ``(is_current, mtime, name)`` so the current always survives."""
@@ -178,7 +181,10 @@ def test_save_total_limit_rotates_and_protects_current(limit, expected, tiny_qwe
         dataset=rl_data.preference(n=8),
         out_dir=str(tmp_path / f'out_limit_{limit}'),
         max_steps=3,
-        ckpt_over={'save_steps': 1, 'save_total_limit': limit},
+        ckpt_over={
+            'save_steps': 1,
+            'save_total_limit': limit
+        },
     )
     run_rl(configs)
 

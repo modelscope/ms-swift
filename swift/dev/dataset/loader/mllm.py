@@ -5,11 +5,9 @@ import os
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import get_hf_endpoint, use_hf_hub
-
-from .base import DatasetLoader, SubsetMeta, register_dataset
 from ..mm_download import MediaDownloader
 from ..preprocessor import Preprocessor
-
+from .base import DatasetLoader, SubsetMeta, register_dataset
 
 # 1. The media is usable straight from the row -- nothing to download.
 
@@ -376,8 +374,10 @@ class EgoSchemaPreprocessor(ArchiveMediaPreprocessor):
 
     def media_url(self) -> list:
         if use_hf_hub():
-            return [f'{get_hf_endpoint()}/datasets/lmms-lab/egoschema/resolve/main/videos_chunked_0{i}.zip'
-                    for i in range(1, 6)]
+            return [
+                f'{get_hf_endpoint()}/datasets/lmms-lab/egoschema/resolve/main/videos_chunked_0{i}.zip'
+                for i in range(1, 6)
+            ]
         return [
             f'https://modelscope.cn/datasets/AI-ModelScope/egoschema/resolve/master/videos_chunked_0{i}.zip'
             for i in range(1, 6)
@@ -591,9 +591,8 @@ class Voc2007MultilabelPreprocessor(Preprocessor):
     """
 
     columns = {'webp': 'images'}
-    CLASS_NAMES = ('aeroplane', 'bicycle', 'bird', 'boat', 'bottle', 'bus', 'car', 'cat', 'chair', 'cow',
-                   'diningtable', 'dog', 'horse', 'motorbike', 'person', 'pottedplant', 'sheep', 'sofa', 'train',
-                   'tvmonitor')
+    CLASS_NAMES = ('aeroplane', 'bicycle', 'bird', 'boat', 'bottle', 'bus', 'car', 'cat', 'chair', 'cow', 'diningtable',
+                   'dog', 'horse', 'motorbike', 'person', 'pottedplant', 'sheep', 'sofa', 'train', 'tvmonitor')
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.standardise(row)
@@ -983,8 +982,7 @@ class GroundingPreprocessor(Preprocessor):
                    ('Find the positions of <ref-object>', '<bbox>'), ('Where is <ref-object>', '<bbox>'),
                    ('Find <ref-object>', '<bbox>'), ('Show me <ref-object>', '<bbox>'),
                    ('Detect <ref-object>', '<bbox>'), ('Locate <ref-object>', '<bbox>'),
-                   ('Tell me the location of <ref-object>', '<bbox>'),
-                   ('Give the location of <ref-object>', '<bbox>'),
+                   ('Tell me the location of <ref-object>', '<bbox>'), ('Give the location of <ref-object>', '<bbox>'),
                    ('Provide the bounding box coordinate of <ref-object>', '<bbox>')],
             'zh': [('<ref-object>', '<bbox>'), ('<ref-object>的位置在图片中', '<bbox>'), ('<ref-object>在图片中', '<bbox>'),
                    ('<ref-object>在', '<bbox>'), ('找到<ref-object>的位置', '<bbox>'), ('<ref-object>在哪里', '<bbox>'),
@@ -1128,14 +1126,14 @@ class CocoDetectionPreprocessor(Preprocessor):
 
     query = 'Task: Object Detection'
     CATEGORIES = ('person', 'bicycle', 'car', 'motorcycle', 'airplane', 'bus', 'train', 'truck', 'boat',
-                  'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat', 'dog',
-                  'horse', 'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe', 'backpack', 'umbrella', 'handbag',
-                  'tie', 'suitcase', 'frisbee', 'skis', 'snowboard', 'sports ball', 'kite', 'baseball bat',
-                  'baseball glove', 'skateboard', 'surfboard', 'tennis racket', 'bottle', 'wine glass', 'cup', 'fork',
-                  'knife', 'spoon', 'bowl', 'banana', 'apple', 'sandwich', 'orange', 'broccoli', 'carrot', 'hot dog',
-                  'pizza', 'donut', 'cake', 'chair', 'couch', 'potted plant', 'bed', 'dining table', 'toilet', 'tv',
-                  'laptop', 'mouse', 'remote', 'keyboard', 'cell phone', 'microwave', 'oven', 'toaster', 'sink',
-                  'refrigerator', 'book', 'clock', 'vase', 'scissors', 'teddy bear', 'hair drier', 'toothbrush')
+                  'traffic light', 'fire hydrant', 'stop sign', 'parking meter', 'bench', 'bird', 'cat', 'dog', 'horse',
+                  'sheep', 'cow', 'elephant', 'bear', 'zebra', 'giraffe', 'backpack', 'umbrella', 'handbag', 'tie',
+                  'suitcase', 'frisbee', 'skis', 'snowboard', 'sports ball', 'kite', 'baseball bat', 'baseball glove',
+                  'skateboard', 'surfboard', 'tennis racket', 'bottle', 'wine glass', 'cup', 'fork', 'knife', 'spoon',
+                  'bowl', 'banana', 'apple', 'sandwich', 'orange', 'broccoli', 'carrot', 'hot dog', 'pizza', 'donut',
+                  'cake', 'chair', 'couch', 'potted plant', 'bed', 'dining table', 'toilet', 'tv', 'laptop', 'mouse',
+                  'remote', 'keyboard', 'cell phone', 'microwave', 'oven', 'toaster', 'sink', 'refrigerator', 'book',
+                  'clock', 'vase', 'scissors', 'teddy bear', 'hair drier', 'toothbrush')
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row = self.standardise(row)
@@ -1205,10 +1203,7 @@ class VideoChatGPTPreprocessor(ArchiveMediaPreprocessor):
     def prepare_dataset(self, dataset):
         dataset = super().prepare_dataset(dataset)
         self.video_dir = os.path.join(self.media_dir, 'Test_Videos')
-        self.video_names = {
-            name[:-len('.mp4')]
-            for name in os.listdir(self.video_dir) if name.endswith('.mp4')
-        }
+        self.video_names = {name[:-len('.mp4')] for name in os.listdir(self.video_dir) if name.endswith('.mp4')}
         return dataset
 
     def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -1246,11 +1241,14 @@ class MovieChat1KPreprocessor(ArchiveMediaPreprocessor):
     media_alias = 'moviechat_1k_test'
     media_file_type = 'files'
     # (prefix, count): `AWA-1.mp4` ... `AWA-9.mp4`, and a bare-numbered series either side of a gap.
-    VIDEO_SERIES = (('', range(1, 10)), ('', range(201, 240)), ('AWA-', range(1, 10)), ('AWB-', range(1, 16)),
-                    ('AWC-', range(1, 11)), ('AWD-', range(1, 8)), ('AWE-', range(1, 7)), ('AWG-', range(1, 12)),
-                    ('AWH-', range(1, 8)), ('BWA-', range(1, 7)), ('BWB-', range(1, 7)), ('BWD-', range(1, 6)),
-                    ('BWE-', range(1, 6)), ('BWG-', range(1, 6)), ('BWH-', range(1, 6)), ('TFS-', range(1, 13)),
-                    ('UWA-', range(1, 5)))
+    VIDEO_SERIES = (('', range(1,
+                               10)), ('', range(201,
+                                                240)), ('AWA-', range(1,
+                                                                      10)), ('AWB-', range(1,
+                                                                                           16)), ('AWC-', range(1, 11)),
+                    ('AWD-', range(1, 8)), ('AWE-', range(1, 7)), ('AWG-', range(1, 12)), ('AWH-', range(1, 8)),
+                    ('BWA-', range(1, 7)), ('BWB-', range(1, 7)), ('BWD-', range(1, 6)), ('BWE-', range(1, 6)),
+                    ('BWG-', range(1, 6)), ('BWH-', range(1, 6)), ('TFS-', range(1, 13)), ('UWA-', range(1, 5)))
     # Out of sequence in its own series, hence listed apart rather than by widening the range.
     EXTRA_VIDEOS = ('UWA-6.mp4', )
 
@@ -1368,8 +1366,10 @@ class Mind2WebPreprocessor(Preprocessor):
         }
     }, {
         'function': {
-            'name': 'TYPE',
-            'desc': 'Input some text into a web element like <input> or <textbox>',
+            'name':
+            'TYPE',
+            'desc':
+            'Input some text into a web element like <input> or <textbox>',
             'parameter': [{
                 'element': 'string, the element in the web page to input to',
                 'content': 'string, what content to input into the textbox element'
@@ -1377,8 +1377,10 @@ class Mind2WebPreprocessor(Preprocessor):
         }
     }, {
         'function': {
-            'name': 'SELECT',
-            'desc': 'Select an element from a combobox',
+            'name':
+            'SELECT',
+            'desc':
+            'Select an element from a combobox',
             'parameter': [{
                 'element': 'string, the combobox or dropdown in the web page on which the select happens',
                 'content': 'string, which choices to choose'
@@ -1445,5 +1447,3 @@ class Mind2WebLoader(DatasetLoader):
     datasets = [('swift/Multimodal-Mind2Web', 'osunlp/Multimodal-Mind2Web')]
     preprocessor = Mind2WebPreprocessor
     tags = ['agent', 'multi-modal']
-
-

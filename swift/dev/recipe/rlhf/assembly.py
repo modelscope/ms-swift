@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # The offline RLHF family's assembly: the preference config -> object stages + the reference.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Optional
 
 from swift.dev.config import PREFERENCE_RL_TYPES
@@ -10,16 +11,8 @@ from swift.dev.recipe.utils import REF_GROUP
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        DistributedConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        RLConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (DistributedConfig, MegatronConfig, ModelConfig, MoEConfig, RLConfig, TemplateConfig,
+                                  TrainConfig, TunerConfig)
     from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.recipe.resources import OfflineResources
@@ -32,7 +25,7 @@ logger = get_logger()
 _REF_TYPES = RL_TYPES_USING_REF_MODEL & PREFERENCE_RL_TYPES
 
 
-def _reference_needs_group(rl_config: "RLConfig", tuner_config: Optional["TunerConfig"]) -> bool:
+def _reference_needs_group(rl_config: 'RLConfig', tuner_config: Optional['TunerConfig']) -> bool:
     """Whether the reference build needs its own DeviceGroup (plan and build share this predicate).
 
     The reference-free types (cpo/orpo/simpo/rm), an explicit ``reference_free`` dpo/kto, and a LoRA
@@ -45,18 +38,18 @@ def _reference_needs_group(rl_config: "RLConfig", tuner_config: Optional["TunerC
 
 
 def _build_reference(
-    template: "Template",
-    model_config: "ModelConfig",
-    rl_config: "RLConfig",
-    tuner_config: Optional["TunerConfig"],
-    distributed_config: "DistributedConfig",
+    template: 'Template',
+    model_config: 'ModelConfig',
+    rl_config: 'RLConfig',
+    tuner_config: Optional['TunerConfig'],
+    distributed_config: 'DistributedConfig',
     model: TrainingModel,
     *,
     remote_group: Optional[str],
-    template_config: Optional["TemplateConfig"] = None,
-    megatron_config: Optional["MegatronConfig"] = None,
-    moe_config: Optional["MoEConfig"] = None,
-    train_config: Optional["TrainConfig"] = None,
+    template_config: Optional['TemplateConfig'] = None,
+    megatron_config: Optional['MegatronConfig'] = None,
+    moe_config: Optional['MoEConfig'] = None,
+    train_config: Optional['TrainConfig'] = None,
 ) -> Optional[TrainingModel]:
     """The frozen reference the encoder probes for ref-logps, or None for the reference-free types.
 
@@ -74,17 +67,13 @@ def _build_reference(
     if has_adapter(tuner_config) and not rl_config.ref_adapters:
         return model
     if rl_config.ref_model is None:
-        raise ValueError(
-            "dpo/kto full fine-tuning needs a reference model, but RLConfig.ref_model is None. It is "
-            "normally defaulted to the policy model by process.py::_derive_rl_ref_model; pass "
-            "--ref_model explicitly if you bypassed config processing."
-        )
-    if remote_group is None and distributed_config.mode != "remote":
-        raise ValueError(
-            "A full-parameter frozen reference must be built on its own DeviceGroup, but "
-            "remote_group is None: _reference_needs_group planned no group for it -- the "
-            "plan and the build have drifted."
-        )
+        raise ValueError('dpo/kto full fine-tuning needs a reference model, but RLConfig.ref_model is None. It is '
+                         'normally defaulted to the policy model by process.py::_derive_rl_ref_model; pass '
+                         '--ref_model explicitly if you bypassed config processing.')
+    if remote_group is None and distributed_config.mode != 'remote':
+        raise ValueError('A full-parameter frozen reference must be built on its own DeviceGroup, but '
+                         'remote_group is None: _reference_needs_group planned no group for it -- the '
+                         'plan and the build have drifted.')
     # mode='remote': the reference is another served-model handle (no DeviceGroup to plan).
     return build_ref_model(
         name=remote_group,
@@ -106,7 +95,7 @@ def build_preference_objects(
     configs: RecipeConfigs,
     *,
     recipe: str,
-    output_dir: str = "output",
+    output_dir: str = 'output',
 ) -> tuple[OfflineResources, Optional[TrainingModel]]:
     """Run the preference config -> object stages in the locked order, up to (not including) the loop.
 
@@ -130,9 +119,9 @@ def build_preference_objects(
         # 'delete' truncation is realised dataset-side, but a raw read never raises -- so validate at
         # read time and let MapRetryDataset substitute the over-length row (see builder/dataset.py).
         validate_raw=True,
-        template_mode=("kto" if rl_config.rl_type == "kto" else "rlhf"),
-        auxiliary_groups=(() if ref_remote_group is None else ((ref_remote_group, 1),)),
-        forward_task="causal_lm",
+        template_mode=('kto' if rl_config.rl_type == 'kto' else 'rlhf'),
+        auxiliary_groups=(() if ref_remote_group is None else ((ref_remote_group, 1), )),
+        forward_task='causal_lm',
         configure_loss=lambda model: configure_rl_loss(model, rl_config),
         configure_metric=lambda model: configure_rl_metrics(model, rl_config),
     )

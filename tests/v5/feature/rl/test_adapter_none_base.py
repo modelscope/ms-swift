@@ -42,8 +42,7 @@ def _hf_base_greedy(model_path, prompt_ids):
     tok = AutoTokenizer.from_pretrained(model_path)
     ids = torch.tensor([prompt_ids], dtype=torch.long)
     with torch.inference_mode():
-        out = model.generate(ids, max_new_tokens=12, do_sample=False,
-                             pad_token_id=tok.pad_token_id or tok.eos_token_id)
+        out = model.generate(ids, max_new_tokens=12, do_sample=False, pad_token_id=tok.pad_token_id or tok.eos_token_id)
     tokens = out[0, ids.shape[-1]:].tolist()
     del model
     return tokens
@@ -61,7 +60,6 @@ def _prompt_ids(model_path):
 
 def test_adapter_none_samples_base_and_illegal_adapter_raises(tiny_qwen2_5, tmp_path):
     import asyncio
-
     import torch
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
@@ -96,7 +94,6 @@ def test_reverse_base_context_disabled_rides_adapter(tiny_qwen2_5, tmp_path, mon
     adapter, diverging from the independent base oracle."""
     import asyncio
     import contextlib
-
     import torch
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 

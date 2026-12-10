@@ -1,4 +1,6 @@
 # v5 interactive tool-calling agent (multi-turn) on multiple GPUs.
+export USE_SWIFT_V5=1
+
 #
 # No --dataset => the REPL opens. --tools sandbox exposes the LocalEnv's own default tools
 # (run_command / write_file / read_file); the sandbox is a local LocalEnv by default because

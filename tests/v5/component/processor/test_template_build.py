@@ -2,37 +2,37 @@
 
 import copy
 import pickle
+import pytest
 import subprocess
 import sys
 
-import pytest
-
-MODEL = "Qwen/Qwen2.5-0.5B-Instruct"
-MSGS = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello there"}]
+MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
+MSGS = [{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'hello there'}]
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope='module')
 def processor():
     try:
         from swift.model import get_model_processor
 
         return get_model_processor(MODEL, load_model=False)[1]
-    except Exception as exc:  # noqa: BLE001 -- an unimportable legacy stack / unfetchable tokenizer is not a builder defect
-        pytest.skip(f"processor not available ({type(exc).__name__}: {exc})")
+    # an unimportable legacy stack / unfetchable tokenizer is not a builder defect
+    except Exception as exc:  # noqa: BLE001
+        pytest.skip(f'processor not available ({type(exc).__name__}: {exc})')
 
 
-@pytest.fixture(scope="module")
+@pytest.fixture(scope='module')
 def template(processor):
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
 
-    return build_template(TemplateConfig(template="qwen2_5", max_length=256), processor)
+    return build_template(TemplateConfig(template='qwen2_5', max_length=256), processor)
 
 
-def _legacy(processor, mode="train"):
+def _legacy(processor, mode='train'):
     from swift.template import get_template
 
-    legacy = get_template(processor, template_type="qwen2_5", max_length=256)
+    legacy = get_template(processor, template_type='qwen2_5', max_length=256)
     legacy.set_mode(mode)
     return legacy
 
@@ -42,54 +42,54 @@ def test_train_encode_is_legacy_plus_next_token_shift(template, processor):
     from swift.dev.template.base import Template as DevFamilyBase
 
     assert isinstance(template, DevFamilyBase)
-    assert type(template).__module__.startswith("swift.dev.template.")
-    encoded = template.encode({"messages": copy.deepcopy(MSGS)})
-    legacy_encoded = _legacy(processor).encode({"messages": copy.deepcopy(MSGS)})
-    assert list(encoded["input_ids"]) == list(legacy_encoded["input_ids"])
-    assert list(encoded["labels"]) == list(legacy_encoded["labels"])[1:] + [-100]
+    assert type(template).__module__.startswith('swift.dev.template.')
+    encoded = template.encode({'messages': copy.deepcopy(MSGS)})
+    legacy_encoded = _legacy(processor).encode({'messages': copy.deepcopy(MSGS)})
+    assert list(encoded['input_ids']) == list(legacy_encoded['input_ids'])
+    assert list(encoded['labels']) == list(legacy_encoded['labels'])[1:] + [-100]
 
 
 def test_intents_map_to_legacy_modes_without_mutating_the_template(template, processor):
     """Intent is per call: an INFER encode in between must not change what TRAIN produces."""
     from swift.dev.template import INFER, SCORE
 
-    before = template.encode({"messages": copy.deepcopy(MSGS)})
-    prompt = template.encode({"messages": copy.deepcopy(MSGS[:1])}, intent=INFER)
-    legacy_prompt = _legacy(processor, "transformers").encode({"messages": copy.deepcopy(MSGS[:1])})
-    assert list(prompt["input_ids"]) == list(legacy_prompt["input_ids"])
-    assert prompt.get("labels") is None
-    scored = template.encode({"messages": copy.deepcopy(MSGS)}, intent=SCORE)
-    assert scored.get("labels") is None
-    after = template.encode({"messages": copy.deepcopy(MSGS)})
+    before = template.encode({'messages': copy.deepcopy(MSGS)})
+    prompt = template.encode({'messages': copy.deepcopy(MSGS[:1])}, intent=INFER)
+    legacy_prompt = _legacy(processor, 'transformers').encode({'messages': copy.deepcopy(MSGS[:1])})
+    assert list(prompt['input_ids']) == list(legacy_prompt['input_ids'])
+    assert prompt.get('labels') is None
+    scored = template.encode({'messages': copy.deepcopy(MSGS)}, intent=SCORE)
+    assert scored.get('labels') is None
+    after = template.encode({'messages': copy.deepcopy(MSGS)})
     assert before == after
-    assert template.mode == "train"
+    assert template.mode == 'train'
 
 
 def test_sampler_api_returns_canonical_prompt_and_one_completion_result(template):
     from twinkle.template.contract import MediaBundle, engine_input_ids
 
-    prompt = template.encode_prompt({"messages": copy.deepcopy(MSGS[:1])}, backend="vllm")
-    assert prompt["input_ids"]
-    assert prompt["messages"] == MSGS[:1]
-    assert engine_input_ids(prompt) == prompt["input_ids"]
-    assert "engine_input_ids" not in prompt
+    prompt = template.encode_prompt({'messages': copy.deepcopy(MSGS[:1])}, backend='vllm')
+    assert prompt['input_ids']
+    assert prompt['messages'] == MSGS[:1]
+    assert engine_input_ids(prompt) == prompt['input_ids']
+    assert 'engine_input_ids' not in prompt
     assert not MediaBundle.from_sources(prompt)
 
-    tokens = template.tokenizer.encode("done", add_special_tokens=False)
+    tokens = template.tokenizer.encode('done', add_special_tokens=False)
     completion = template.append_completion(prompt, tokens)
-    assert completion["input_ids"][-len(tokens) :] == tokens
-    assert completion["messages"][-1] == {"role": "assistant", "content": "done"}
-    assert prompt["messages"] == MSGS[:1]
+    assert completion['input_ids'][-len(tokens):] == tokens
+    assert completion['messages'][-1] == {'role': 'assistant', 'content': 'done'}
+    assert prompt['messages'] == MSGS[:1]
 
 
 def test_add_generation_prompt_is_honoured_or_rejected(template):
     """twinkle's flag selects INFER; a flag that contradicts the messages raises instead of being ignored."""
-    prompt = template.encode({"messages": copy.deepcopy(MSGS[:1])}, add_generation_prompt=True)
-    assert prompt.get("labels") is None
-    with pytest.raises(ValueError, match="already ends with an assistant turn"):
-        template.encode({"messages": copy.deepcopy(MSGS)}, add_generation_prompt=True)
+    prompt = template.encode({'messages': copy.deepcopy(MSGS[:1])}, add_generation_prompt=True)
+    assert prompt.get('labels') is None
+    with pytest.raises(ValueError, match='already ends with an assistant turn'):
+        template.encode({'messages': copy.deepcopy(MSGS)}, add_generation_prompt=True)
     with pytest.raises(ValueError, match="ends with a 'user' turn"):
-        template.encode({"messages": copy.deepcopy(MSGS[:1])}, add_generation_prompt=False)
+        template.encode({'messages': copy.deepcopy(MSGS[:1])}, add_generation_prompt=False)
 
 
 def test_encode_routes_preference_by_type(template):
@@ -97,9 +97,9 @@ def test_encode_routes_preference_by_type(template):
     from swift.dev.template import INFER, KTOSample, PreferenceSample, TemplateInputs
     from swift.dev.template.inputs import kto_sample_from_row, preference_sample_from_row
 
-    row = {"messages": copy.deepcopy(MSGS), "rejected_response": "go away"}
+    row = {'messages': copy.deepcopy(MSGS), 'rejected_response': 'go away'}
     flat = template.encode(copy.deepcopy(row), return_length=True)
-    plain = template.encode({"messages": copy.deepcopy(MSGS)}, return_length=True)
+    plain = template.encode({'messages': copy.deepcopy(MSGS)}, return_length=True)
     structured = template.encode(TemplateInputs.from_dict(copy.deepcopy(row)), return_length=True)
     for key in ('input_ids', 'labels'):
         assert flat[key] == plain[key] == structured[key]
@@ -108,36 +108,46 @@ def test_encode_routes_preference_by_type(template):
     assert 'chosen' not in flat and 'rejected' not in flat
 
     preference = PreferenceSample(
-        chosen={"messages": copy.deepcopy(MSGS)},
-        rejected={"messages": copy.deepcopy(MSGS[:-1]) + [{"role": "assistant", "content": "go away"}]},
+        chosen={'messages': copy.deepcopy(MSGS)},
+        rejected={'messages': copy.deepcopy(MSGS[:-1]) + [{
+            'role': 'assistant',
+            'content': 'go away'
+        }]},
     )
     pair = template.encode(preference)
     assert pair == template.encode(preference_sample_from_row(copy.deepcopy(row)))
-    assert pair["chosen"]["input_ids"] != pair["rejected"]["input_ids"]
-    with pytest.raises(ValueError, match="labelled intent"):
+    assert pair['chosen']['input_ids'] != pair['rejected']['input_ids']
+    with pytest.raises(ValueError, match='labelled intent'):
         template.encode(preference, intent=INFER)
 
-    kto = template.encode(KTOSample(conversation={"messages": copy.deepcopy(MSGS)}, label=True))
-    assert kto["chosen"] is not None and kto["rejected"] is None and kto["label"] is True
-    with pytest.raises(ValueError, match="requires a boolean label"):
-        template.encode(kto_sample_from_row({"messages": copy.deepcopy(MSGS)}))
+    kto = template.encode(KTOSample(conversation={'messages': copy.deepcopy(MSGS)}, label=True))
+    assert kto['chosen'] is not None and kto['rejected'] is None and kto['label'] is True
+    with pytest.raises(ValueError, match='requires a boolean label'):
+        template.encode(kto_sample_from_row({'messages': copy.deepcopy(MSGS)}))
 
 
 def test_encode_accepts_message_list_and_std_inputs(template):
     from swift.dev.template import StdTemplateInputs
 
-    expected = template.encode({"messages": copy.deepcopy(MSGS)})
+    expected = template.encode({'messages': copy.deepcopy(MSGS)})
     assert template.encode(copy.deepcopy(MSGS)) == expected
-    std = template.encode(StdTemplateInputs.from_dict({"messages": copy.deepcopy(MSGS)}))
+    std = template.encode(StdTemplateInputs.from_dict({'messages': copy.deepcopy(MSGS)}))
     # StdTemplateInputs carries empty default media/kwargs raw columns that a sparse {'messages': ...}
     # dict omits, so compare every non-raw field and assert the extra raw columns are genuinely empty.
-    raw_cols = {'images', 'videos', 'audios', 'objects', 'tools', 'chat_template_kwargs',
-                'mm_processor_kwargs', '_trajectory_columns'}
-    assert {k: v for k, v in std.items() if k not in raw_cols} == {
-        k: v for k, v in expected.items() if k not in raw_cols}
+    raw_cols = {
+        'images', 'videos', 'audios', 'objects', 'tools', 'chat_template_kwargs', 'mm_processor_kwargs',
+        '_trajectory_columns'
+    }
+    assert {
+        k: v
+        for k, v in std.items() if k not in raw_cols
+    } == {
+        k: v
+        for k, v in expected.items() if k not in raw_cols
+    }
     assert all(not std[k] for k in raw_cols - {'_trajectory_columns'} if k in std)
-    with pytest.raises(TypeError, match="Cannot encode"):
-        template.encode("hi")
+    with pytest.raises(TypeError, match='Cannot encode'):
+        template.encode('hi')
 
 
 def test_template_pickles_in_a_fresh_process(template):
@@ -149,9 +159,9 @@ def test_template_pickles_in_a_fresh_process(template):
     child = subprocess.run(
         [
             sys.executable,
-            "-c",
-            "import pickle, sys;"
-            "t = pickle.loads(sys.stdin.buffer.read());"
+            '-c',
+            'import pickle, sys;'
+            't = pickle.loads(sys.stdin.buffer.read());'
             'm = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello there"}];'
             'print(t.encode({"messages": m})["input_ids"])',
         ],
@@ -159,8 +169,8 @@ def test_template_pickles_in_a_fresh_process(template):
         capture_output=True,
         timeout=600,
     )
-    assert child.returncode == 0, f"a fresh process could not use the pickled template:\n{child.stderr.decode()[-800:]}"
-    expected = template.encode({"messages": copy.deepcopy(MSGS)})["input_ids"]
+    assert child.returncode == 0, f'a fresh process could not use the pickled template:\n{child.stderr.decode()[-800:]}'
+    expected = template.encode({'messages': copy.deepcopy(MSGS)})['input_ids']
     assert child.stdout.decode().strip().splitlines()[-1] == str(list(expected))
 
 
@@ -182,25 +192,8 @@ DEV_ONLY_TEMPLATES = {
 
 #: Legacy families dev has not onboarded. Onboarding one is a decision, so it is registered here
 #: first: a name that lands in neither set still fails, which is what keeps the coverage honest.
-LEGACY_ONLY_TEMPLATES = {
-    'deepseek_v41',
-    'deepseek_v4_flash',
-    'flint',
-    'glm5_3',
-    'glm5_next',
-    'llava_onevision2',
-    'minicpm5_2b',
-    'minicpm_ocr',
-    'minicpmv4_7',
-    'monkeyocrv2',
-    'moss_vl',
-    'muse_glimmer',
-    'olmo3',
-    'qwen3_5_emb',
-    'spark2_5',
-    'wemm_embedding',
-    'xing4_0',
-}
+#: Every legacy family is now onboarded, so the set is empty.
+LEGACY_ONLY_TEMPLATES: set = set()
 
 
 def test_dev_registry_covers_every_legacy_template():
@@ -213,7 +206,7 @@ def test_dev_registry_covers_every_legacy_template():
     legacy_only = set(LEGACY_MAPPING) - set(DEV_MAPPING)
     assert dev_only == set(DEV_ONLY_TEMPLATES), (dev_only, set(DEV_ONLY_TEMPLATES) ^ dev_only)
     assert legacy_only == set(LEGACY_ONLY_TEMPLATES), (legacy_only, set(LEGACY_ONLY_TEMPLATES) ^ legacy_only)
-    assert all(meta.template_cls.__module__.startswith("swift.dev.template.") for meta in DEV_MAPPING.values())
+    assert all(meta.template_cls.__module__.startswith('swift.dev.template.') for meta in DEV_MAPPING.values())
 
 
 def test_one_template_class_backs_every_family():
@@ -275,7 +268,8 @@ def _template_probing_the_jinja(default_side, *, explicit=False):
         ('on', False, True),
         # jinja defaults OFF, same as the registration | unchanged | an override where there is nothing to override
         ('off', False, False),
-        # jinja defaults ON but the caller passed enable_thinking | caller wins | the probe silently discarding an explicit choice
+        # jinja defaults ON but the caller passed enable_thinking | caller wins |
+        # the probe silently discarding an explicit choice
         ('on', True, False),
     ],
 )
@@ -305,17 +299,18 @@ def test_dev_template_package_import_boundary():  # noqa: C901
     #: Deliberate cross-layer reaches, each naming the exact files allowed: decision families need the
     #: head's constants, and a module-level import would close a template -> model load cycle.
     deferred = {
-        "swift.dev.builder.template": (),
-        "swift.dev.model": ("families/decision.py", ),
-        "swift.dev.model.decision_head": ("base.py", "families/decision.py"),
-        "swift.dev.model.decision_branch": ("families/decision.py", ),
+        'swift.dev.builder.template': (),
+        'swift.dev.model': ('families/decision.py', ),
+        'swift.dev.model.decision_head': ('base.py', 'families/decision.py'),
+        'swift.dev.model.decision_branch': ('families/decision.py', ),
         # load_file materializes oss:// / s3:// media through the storage facade (a thin
         # twinkle.utils.storage re-export, no model weight); the reach is lazy and media-only.
-        "swift.dev.utils.storage": ("media.py", ),
+        'swift.dev.utils.storage': ('media.py', ),
     }
     used = set()
 
     class RuntimeImportVisitor(ast.NodeVisitor):
+
         def __init__(self, path, root):
             self.path = path
             self.root = root
@@ -323,12 +318,9 @@ def test_dev_template_package_import_boundary():  # noqa: C901
 
         @staticmethod
         def _is_type_checking(node):
-            return (isinstance(node, ast.Name) and node.id == "TYPE_CHECKING") or (
-                isinstance(node, ast.Attribute)
-                and isinstance(node.value, ast.Name)
-                and node.value.id == "typing"
-                and node.attr == "TYPE_CHECKING"
-            )
+            return (isinstance(node, ast.Name)
+                    and node.id == 'TYPE_CHECKING') or (isinstance(node, ast.Attribute) and isinstance(
+                        node.value, ast.Name) and node.value.id == 'typing' and node.attr == 'TYPE_CHECKING')
 
         def visit_If(self, node):
             if self._is_type_checking(node.test):
@@ -343,14 +335,11 @@ def test_dev_template_package_import_boundary():  # noqa: C901
                 if not allowed or str(self.path.relative_to(self.root)) in allowed:
                     used.add(module)
                     return
-            if (
-                module == "swift.dev.template"
-                or module.startswith("swift.dev.template.")
-            ):
+            if (module == 'swift.dev.template' or module.startswith('swift.dev.template.')):
                 return
-            if module == "swift" or module.startswith("swift."):
+            if module == 'swift' or module.startswith('swift.'):
                 relative = self.path.relative_to(self.root)
-                self.violations.append(f"{relative}:{lineno}: {module}")
+                self.violations.append(f'{relative}:{lineno}: {module}')
 
         def visit_Import(self, node):
             for alias in node.names:
@@ -361,7 +350,7 @@ def test_dev_template_package_import_boundary():  # noqa: C901
                 self._check(node.module, node.lineno)
 
         def visit_Call(self, node):
-            if isinstance(node.func, ast.Attribute) and node.func.attr == "import_module" and node.args:
+            if isinstance(node.func, ast.Attribute) and node.func.attr == 'import_module' and node.args:
                 module = node.args[0]
                 if isinstance(module, ast.Constant) and isinstance(module.value, str):
                     self._check(module.value, node.lineno)
@@ -369,24 +358,22 @@ def test_dev_template_package_import_boundary():  # noqa: C901
 
     root = Path(package.__file__).parent
     violations = []
-    for path in root.rglob("*.py"):
+    for path in root.rglob('*.py'):
         visitor = RuntimeImportVisitor(path, root)
-        visitor.visit(ast.parse(path.read_text(encoding="utf-8")))
+        visitor.visit(ast.parse(path.read_text(encoding='utf-8')))
         violations.extend(visitor.violations)
-    assert not violations, "\n".join(violations)
-    assert used == set(deferred), f"deferred-import allow-list out of sync: used={sorted(used)}"
+    assert not violations, '\n'.join(violations)
+    assert used == set(deferred), f'deferred-import allow-list out of sync: used={sorted(used)}'
 
 
 def test_template_from_spec_works_in_fresh_process_without_prior_build():
-    code = (
-        "from swift.dev.builder import build_template_spec; "
-        "from swift.dev.config import ModelConfig, TemplateConfig; "
-        "from swift.dev.template import Template; "
-        "spec = build_template_spec(TemplateConfig(template='qwen2_5'), "
-        "ModelConfig(model='Qwen/Qwen2.5-0.5B-Instruct')); "
-        "assert Template.from_spec(spec).template_meta.template_type == 'qwen2_5'"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    code = ('from swift.dev.builder import build_template_spec; '
+            'from swift.dev.config import ModelConfig, TemplateConfig; '
+            'from swift.dev.template import Template; '
+            "spec = build_template_spec(TemplateConfig(template='qwen2_5'), "
+            "ModelConfig(model='Qwen/Qwen2.5-0.5B-Instruct')); "
+            "assert Template.from_spec(spec).template_meta.template_type == 'qwen2_5'")
+    subprocess.run([sys.executable, '-c', code], check=True)
 
 
 def test_template_spec_rebuilds_processor_through_dev_loader(processor):
@@ -394,10 +381,10 @@ def test_template_spec_rebuilds_processor_through_dev_loader(processor):
     from swift.dev.config import TemplateConfig
     from swift.dev.template import INFER
 
-    template = build_template(TemplateConfig(template="qwen2_5"), processor)
+    template = build_template(TemplateConfig(template='qwen2_5'), processor)
     rebuilt = build_template_from_spec(template.spec)
-    sample = {"messages": [{"role": "user", "content": "hi"}]}
-    assert rebuilt.encode(sample, intent=INFER)["input_ids"] == template.encode(sample, intent=INFER)["input_ids"]
+    sample = {'messages': [{'role': 'user', 'content': 'hi'}]}
+    assert rebuilt.encode(sample, intent=INFER)['input_ids'] == template.encode(sample, intent=INFER)['input_ids']
 
 
 def test_qwen35_template_spec_rebuilds_without_processor_state_kwargs():
@@ -405,10 +392,10 @@ def test_qwen35_template_spec_rebuilds_without_processor_state_kwargs():
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
 
-    _, processor = get_model_processor("Qwen/Qwen3.5-0.8B", load_model=False)
-    template = build_template(TemplateConfig(template="qwen3_5"), processor)
+    _, processor = get_model_processor('Qwen/Qwen3.5-0.8B', load_model=False)
+    template = build_template(TemplateConfig(template='qwen3_5'), processor)
     assert dict(template.spec.model.processor_kwargs) == {}
-    assert build_template_from_spec(template.spec).template_meta.template_type == "qwen3_5"
+    assert build_template_from_spec(template.spec).template_meta.template_type == 'qwen3_5'
 
 
 def test_unwired_family_capabilities_are_explicit():
@@ -418,12 +405,8 @@ def test_unwired_family_capabilities_are_explicit():
     from swift.dev.template.families.deepseek import DeepseekJanus, UnlimitedOCR
     from swift.dev.template.families.gemma import DiffusionGemmaTemplate
     from swift.dev.template.families.molmo import MolmoTemplate
-    from swift.dev.template.families.qwen import (
-        Qwen2_5OmniTemplate,
-        Qwen3RerankerTemplate,
-        Qwen3TTSTemplate,
-        QwenPRMTemplate,
-    )
+    from swift.dev.template.families.qwen import (Qwen2_5OmniTemplate, Qwen3RerankerTemplate, Qwen3TTSTemplate,
+                                                  QwenPRMTemplate)
 
     expected = {
         DeepseekJanus: {TemplateCapability.HF_GENERATE},
@@ -452,38 +435,35 @@ def test_covered_family_overrides_are_removed():
     from swift.dev.template.families.minicpm import MiniCPMVTemplate
     from swift.dev.template.families.qwen import Qwen2VLTemplate
 
-    assert "packing_row" not in vars(Qwen2VLTemplate)
-    assert "packing_row" not in vars(GLM4vPackingTemplateMixin)
-    assert "forward_context" not in vars(Qwen2VLTemplate)
-    assert "forward_context" not in vars(InternvlTemplate)
-    assert "prepare_lmdeploy_turbomind_inputs" not in vars(MiniCPMVTemplate)
+    assert 'packing_row' not in vars(Qwen2VLTemplate)
+    assert 'packing_row' not in vars(GLM4vPackingTemplateMixin)
+    assert 'forward_context' not in vars(Qwen2VLTemplate)
+    assert 'forward_context' not in vars(InternvlTemplate)
+    assert 'prepare_lmdeploy_turbomind_inputs' not in vars(MiniCPMVTemplate)
 
 
 def test_template_contract_is_a_lightweight_leaf_package():
     import ast
-    from pathlib import Path
-
     import twinkle.template.contract as contract
+    from pathlib import Path
 
     root = Path(contract.__file__).parent
     violations = []
-    for path in root.glob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+    for path in root.glob('*.py'):
+        tree = ast.parse(path.read_text(encoding='utf-8'))
         for node in ast.walk(tree):
             modules = []
             if isinstance(node, ast.Import):
                 modules = [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 modules = [node.module]
+            twinkle_prefixes = ('twinkle.template.base', 'twinkle.sampler', 'twinkle.model')
             for module in modules:
-                if (module == "swift" or module.startswith("swift.")
-                        or module.startswith(("twinkle.template.base", "twinkle.sampler", "twinkle.model"))):
-                    violations.append(f"{path.name}:{node.lineno}: {module}")
-    assert not violations, "\n".join(violations)
+                if module == 'swift' or module.startswith('swift.') or module.startswith(twinkle_prefixes):
+                    violations.append(f'{path.name}:{node.lineno}: {module}')
+    assert not violations, '\n'.join(violations)
 
-    code = (
-        "import sys; import twinkle.template.contract; "
-        "assert 'swift.dev.template' not in sys.modules; "
-        "assert 'librosa' not in sys.modules; assert 'av' not in sys.modules"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
+    code = ('import sys; import twinkle.template.contract; '
+            "assert 'swift.dev.template' not in sys.modules; "
+            "assert 'librosa' not in sys.modules; assert 'av' not in sys.modules")
+    subprocess.run([sys.executable, '-c', code], check=True)

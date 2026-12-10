@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import gc
 import os
-
 import pytest
 
 from tests.v5.deploy.conftest import MODEL, MODEL_TYPE
@@ -78,7 +77,9 @@ def test_merge_lora_rejects_multiple_adapters():
         build_server_config(
             model_config,
             template_config,
-            adapter_mapping={'a': '/nonexistent/a',
-                             'b': '/nonexistent/b'},
+            adapter_mapping={
+                'a': '/nonexistent/a',
+                'b': '/nonexistent/b'
+            },
             deploy_config=deploy_config,
         )

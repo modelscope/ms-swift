@@ -1,4 +1,6 @@
 # v5 SFT with the Liger fused kernels (causal_lm, single GPU).
+export USE_SWIFT_V5=1
+
 #
 # `--use_liger_kernel true` patches the HF decoder's per-layer ops (rms_norm / rotary / swiglu / ...) in
 # place via twinkle.kernel.kernelize. Adding `fused_linear_cross_entropy` to `--liger_kernel_config`

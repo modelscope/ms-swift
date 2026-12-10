@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ALL_COMPLETED, Future, ThreadPoolExecutor, wait
+from concurrent.futures import ALL_COMPLETED, FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import is_dataclass
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
@@ -160,8 +160,12 @@ class DAGController:
     injected and owned by the session so iterator cursors survive across calls.
     """
 
-    def __init__(self, graph: Graph, *, resolve: Callable[[str], Any],
-                 event: Callable[..., None], record_output: Callable[[str, str, Any], None],
+    def __init__(self,
+                 graph: Graph,
+                 *,
+                 resolve: Callable[[str], Any],
+                 event: Callable[..., None],
+                 record_output: Callable[[str, str, Any], None],
                  sources: Optional[Dict[str, SourceHandle]] = None,
                  outputs: Optional[Dict[str, Dict[str, Any]]] = None):
         self.graph = graph
@@ -260,7 +264,10 @@ class DAGController:
 
     # -- execution entry points (the session's single execution thread) ------
 
-    def run_component(self, target: Optional[str] = None, *, steps: Optional[int] = None,
+    def run_component(self,
+                      target: Optional[str] = None,
+                      *,
+                      steps: Optional[int] = None,
                       observe: bool = False) -> Dict[str, Any]:
         """One click on ``target`` (default: the graph's last node).
 
@@ -281,7 +288,10 @@ class DAGController:
             return receipt
         return self._run_segment_click(target, observe=observe)
 
-    def run(self, target: Optional[str] = None, *, steps: Optional[int] = None,
+    def run(self,
+            target: Optional[str] = None,
+            *,
+            steps: Optional[int] = None,
             observe: bool = False) -> Dict[str, Any]:
         """The whole graph as an unceasing sequence of single-component runs.
 
@@ -295,18 +305,16 @@ class DAGController:
         if not self.graph.frames:
             # A pure DAG runs to completion once: one click on the sink.
             return self._run_segment_click(self.graph.order[-1], observe=observe)
-        participation = set().union(*(
-            self.graph.upstream_presence(node_id) for frame in self.graph.frames
-            for node_id in frame.members))
-        self._emit_plan(
-            participation,
-            feedback=[edge_id for frame in self.graph.frames for edge_id in frame.feedback])
+        participation = set().union(*(self.graph.upstream_presence(node_id) for frame in self.graph.frames
+                                      for node_id in frame.members))
+        self._emit_plan(participation, feedback=[edge_id for frame in self.graph.frames for edge_id in frame.feedback])
         rounds = 0
         completed = 0
         stalled: Dict[str, int] = {}
         while not self._stop.is_set():
-            live = [frame for frame in self._frame_order()
-                    if self._not_exhausted(frame) and stalled.get(frame.id, 0) < 2]
+            live = [
+                frame for frame in self._frame_order() if self._not_exhausted(frame) and stalled.get(frame.id, 0) < 2
+            ]
             if not live:
                 break
             for frame in live:
@@ -325,11 +333,14 @@ class DAGController:
                 break
         # A frame is terminal for this run when its own source exhausted or it
         # was dropped (starved producer or a no-progress stall).
-        terminal = all(not self._not_exhausted(frame)
-                       or stalled.get(frame.id, 0) >= 2 for frame in self.graph.frames)
-        return {'mode': 'run', 'rounds': rounds, 'optimizer_steps': completed,
-                'state': 'stopped' if self._stop.is_set() else 'completed',
-                'exhausted': terminal}
+        terminal = all(not self._not_exhausted(frame) or stalled.get(frame.id, 0) >= 2 for frame in self.graph.frames)
+        return {
+            'mode': 'run',
+            'rounds': rounds,
+            'optimizer_steps': completed,
+            'state': 'stopped' if self._stop.is_set() else 'completed',
+            'exhausted': terminal
+        }
 
     def _not_exhausted(self, frame: FrameSpec) -> bool:
         """Whether the frame's source may still deliver (peeks the handle; a
@@ -339,8 +350,7 @@ class DAGController:
 
     # -- frame rounds ---------------------------------------------------------
 
-    def _run_frame_click(self, frame: FrameSpec, target: str, *, steps: Optional[int],
-                         observe: bool) -> Dict[str, Any]:
+    def _run_frame_click(self, frame: FrameSpec, target: str, *, steps: Optional[int], observe: bool) -> Dict[str, Any]:
         """A click on a frame member: advance the circle to the target (an
         observe click previews one full circle instead, cursor untouched;
         preparation and cross-frame freshening ride each turn)."""
@@ -348,15 +358,13 @@ class DAGController:
         # upstream resources exist, changing the resident's fingerprint at the next resolve.
         handle = self.sources.get(frame.sources[0])
         if handle is not None and handle.exhausted:
-            raise DAGError(
-                f'source {handle.node_id!r} is exhausted; a loop never auto-rewinds -- '
-                'release and rebuild the source explicitly')
+            raise DAGError(f'source {handle.node_id!r} is exhausted; a loop never auto-rewinds -- '
+                           'release and rebuild the source explicitly')
         rounds = 0
         completed = 0
         while not self._stop.is_set():
             self._check_pause()
-            receipt = (self._turn_frame(frame, observe=True) if observe
-                       else self._click_frame(frame, target))
+            receipt = (self._turn_frame(frame, observe=True) if observe else self._click_frame(frame, target))
             rounds += 1
             completed += receipt.get('optimizer_steps', 0)
             if receipt.get('stopped') or receipt.get('exhausted'):
@@ -368,10 +376,13 @@ class DAGController:
             if rounds > 1 and receipt.get('optimizer_steps', 0) <= 0:
                 break  # no-progress guard: a lap that trains nothing ends the click
         handle = self.sources.get(frame.sources[0])
-        return {'mode': 'component', 'rounds': rounds,
-                'optimizer_steps': completed,
-                'state': 'stopped' if self._stop.is_set() else 'completed',
-                'exhausted': bool(handle is not None and handle.exhausted)}
+        return {
+            'mode': 'component',
+            'rounds': rounds,
+            'optimizer_steps': completed,
+            'state': 'stopped' if self._stop.is_set() else 'completed',
+            'exhausted': bool(handle is not None and handle.exhausted)
+        }
 
     def _click_frame(self, frame: FrameSpec, target: str) -> Dict[str, Any]:
         """One real click on a frame member: advance the circle to the target.
@@ -385,8 +396,7 @@ class DAGController:
         members = set(frame.members)
         stages = members - {source_id}
         done = self._frame_done.get(frame.id, set())
-        participation = set().union(*(self.graph.upstream_presence(node_id)
-                                      for node_id in frame.members))
+        participation = set().union(*(self.graph.upstream_presence(node_id) for node_id in frame.members))
         self._emit_plan(participation, feedback=frame.feedback)
         self._prepare_round(participation)
         handle = self._source(source_id)
@@ -413,8 +423,10 @@ class DAGController:
             batch = handle.take()  # the open circle's pending batch
         self._refresh_iterators()
         closure = self.graph.upstream_presence(target) & members
-        seg = [node_id for node_id in self.graph.order
-               if node_id in closure and node_id != source_id and node_id not in done]
+        seg = [
+            node_id for node_id in self.graph.order
+            if node_id in closure and node_id != source_id and node_id not in done
+        ]
         finished = self._execute_wave(seg, batch, observe=False)
         self._count_steps(frame.id, finished)
         done = done | finished
@@ -424,10 +436,13 @@ class DAGController:
         if not stopped and stages <= done:
             # The click landed on the circle's last member: acknowledge now.
             self._complete_circle(frame, handle)
-        self._event('frame_progress', frame=frame.id,
-                    rounds=self._frame_rounds.get(frame.id, 0),
-                    optimizer_steps=trained, pending=handle.has_pending,
-                    stopped=stopped)
+        self._event(
+            'frame_progress',
+            frame=frame.id,
+            rounds=self._frame_rounds.get(frame.id, 0),
+            optimizer_steps=trained,
+            pending=handle.has_pending,
+            stopped=stopped)
         return {'optimizer_steps': trained, 'stopped': stopped}
 
     def _complete_circle(self, frame: FrameSpec, handle: SourceHandle) -> Dict[str, Any]:
@@ -437,8 +452,7 @@ class DAGController:
         the acknowledged total (earlier clicks already reported their own)."""
         stages = set(frame.members) - {frame.sources[0]}
         done = self._frame_done.get(frame.id, set())
-        rest = [node_id for node_id in self.graph.order
-                if node_id in stages and node_id not in done]
+        rest = [node_id for node_id in self.graph.order if node_id in stages and node_id not in done]
         stopped = False
         fired = 0
         if rest:
@@ -486,17 +500,19 @@ class DAGController:
         try:
             # Presence, not data closure: control-wired producers extract no batch but must exist
             # -- started and projected -- before members build.
-            participation = set().union(*(self.graph.upstream_presence(node_id)
-                                          for node_id in frame.members))
+            participation = set().union(*(self.graph.upstream_presence(node_id) for node_id in frame.members))
             self._emit_plan(participation, feedback=frame.feedback)
             self._prepare_round(participation)
             handle = self._source(source_id)
             if not observe and self._frame_done.get(frame.id):
                 receipt = self._complete_circle(frame, handle)
-                self._event('frame_progress', frame=frame.id,
-                            rounds=self._frame_rounds.get(frame.id, 0),
-                            optimizer_steps=receipt['committed'],
-                            pending=handle.has_pending, stopped=receipt['stopped'])
+                self._event(
+                    'frame_progress',
+                    frame=frame.id,
+                    rounds=self._frame_rounds.get(frame.id, 0),
+                    optimizer_steps=receipt['committed'],
+                    pending=handle.has_pending,
+                    stopped=receipt['stopped'])
                 # The turn reports what THIS call fired; ``committed`` is the whole batch's total
                 # and earlier clicks already reported their own share of it.
                 return {'optimizer_steps': receipt['optimizer_steps'], 'stopped': receipt['stopped']}
@@ -516,16 +532,16 @@ class DAGController:
                 return {'optimizer_steps': 0, 'exhausted': True}
             self._refresh_iterators()
             members = set(frame.members)
-            plan = [node_id for node_id in self.graph.order
-                    if node_id in members and node_id != source_id]
+            plan = [node_id for node_id in self.graph.order if node_id in members and node_id != source_id]
             # An observe preview must not clobber the REAL outputs of members already fired on
             # the open batch; snapshot them here, restore after the wave.
             saved: Dict[str, Dict[str, Any]] = {}
             if observe:
                 with self._lock:
-                    saved = {nid: self._outputs[nid]
-                             for nid in self._frame_done.get(frame.id, set())
-                             if nid in self._outputs}
+                    saved = {
+                        nid: self._outputs[nid]
+                        for nid in self._frame_done.get(frame.id, set()) if nid in self._outputs
+                    }
             done = self._execute_wave(plan, batch, observe=observe)
             if saved:
                 with self._lock:
@@ -548,10 +564,13 @@ class DAGController:
                     # Stop leaves the circle open: the next click/turn resumes
                     # from the members that already fired on this batch.
                     self._frame_done[frame.id] = done
-            self._event('frame_progress', frame=frame.id,
-                        rounds=self._frame_rounds.get(frame.id, 0),
-                        optimizer_steps=trained, pending=handle.has_pending,
-                        stopped=stopped)
+            self._event(
+                'frame_progress',
+                frame=frame.id,
+                rounds=self._frame_rounds.get(frame.id, 0),
+                optimizer_steps=trained,
+                pending=handle.has_pending,
+                stopped=stopped)
             return {'optimizer_steps': trained, 'stopped': stopped}
         finally:
             self._turning.discard(frame.id)
@@ -593,9 +612,8 @@ class DAGController:
             if self._frame_rounds.get(producer_id, 0) == 0:
                 self._turn_frame(self._frames[producer_id])
                 if self._frame_rounds.get(producer_id, 0) == 0:
-                    raise DAGError(
-                        f'edge {edge.id}: producer frame {producer_id!r} exhausted '
-                        'before delivering anything the click can consume')
+                    raise DAGError(f'edge {edge.id}: producer frame {producer_id!r} exhausted '
+                                   'before delivering anything the click can consume')
 
     def _frame_order(self) -> List[FrameSpec]:
         """Frames ordered producer-first over cross-frame edges, so a cascade
@@ -629,8 +647,7 @@ class DAGController:
         the target; with everything already done, the target alone."""
         closure = self.graph.upstream_closure(target)
         self._ensure_cross_available(closure)
-        unrun = [node_id for node_id in self.graph.order
-                 if node_id in closure and node_id not in self._outputs]
+        unrun = [node_id for node_id in self.graph.order if node_id in closure and node_id not in self._outputs]
         if not unrun:
             unrun = [target]  # re-click re-runs the target alone
         elif target not in unrun:
@@ -638,14 +655,14 @@ class DAGController:
         participation = closure | {target}
         self._emit_plan(participation)
         self._prepare_round(participation)
-        sources = [node_id for node_id in self.graph.order if node_id in closure
-                   and self.graph.descriptor(node_id).lifecycle == 'Iterator']
-        plan = [node_id for node_id in unrun
-                if self.graph.descriptor(node_id).lifecycle != 'Resource']
+        sources = [
+            node_id for node_id in self.graph.order
+            if node_id in closure and self.graph.descriptor(node_id).lifecycle == 'Iterator'
+        ]
+        plan = [node_id for node_id in unrun if self.graph.descriptor(node_id).lifecycle != 'Resource']
         batch = None
-        needs_batch = (unrun != [target]
-                       and any(self.graph.descriptor(node_id).lifecycle == 'Stage'
-                               for node_id in plan))
+        needs_batch = (
+            unrun != [target] and any(self.graph.descriptor(node_id).lifecycle == 'Stage' for node_id in plan))
         if needs_batch and sources:
             batch = self._take_source(sources[0])
             self._refresh_iterators()
@@ -655,9 +672,13 @@ class DAGController:
             handle = self._source(sources[0])
             if handle.has_pending:
                 handle.commit(self._trained_steps(done))
-        return {'mode': 'component', 'target': target, 'nodes': len(done),
-                'optimizer_steps': self._trained_steps(done),
-                'state': 'stopped' if self._stop.is_set() else 'completed'}
+        return {
+            'mode': 'component',
+            'target': target,
+            'nodes': len(done),
+            'optimizer_steps': self._trained_steps(done),
+            'state': 'stopped' if self._stop.is_set() else 'completed'
+        }
 
     # -- the ready-set executor ------------------------------------------------
 
@@ -672,10 +693,14 @@ class DAGController:
         the un-started rest and re-raises.
         """
         members = set(plan)
-        dependencies = {node_id: {edge.source for edge in self.graph.incoming(node_id)
-                                  if edge.source in members
-                                  and not self.graph.is_feedback(edge.id)}
-                        for node_id in plan}
+        dependencies = {
+            node_id: {
+                edge.source
+                for edge in self.graph.incoming(node_id)
+                if edge.source in members and not self.graph.is_feedback(edge.id)
+            }
+            for node_id in plan
+        }
         pending = list(plan)
         done: Set[str] = set()
         futures: Dict[Future, str] = {}
@@ -694,8 +719,7 @@ class DAGController:
                                 done.add(node_id)
                 if futures:
                     finished, _unused = wait(
-                        list(futures),
-                        return_when=ALL_COMPLETED if self._paused.is_set() else FIRST_COMPLETED)
+                        list(futures), return_when=ALL_COMPLETED if self._paused.is_set() else FIRST_COMPLETED)
                     for future in finished:
                         node_id = futures.pop(future)
                         self._mark_running(node_id, running=False)
@@ -712,8 +736,7 @@ class DAGController:
                             raise error
                         with self._lock:
                             self._outputs[node_id] = future.result()
-                        self._record_output(node_id, self.graph.descriptor(node_id).type,
-                                            self._outputs[node_id])
+                        self._record_output(node_id, self.graph.descriptor(node_id).type, self._outputs[node_id])
                         done.add(node_id)
                     continue
                 if self._stop.is_set():
@@ -728,16 +751,16 @@ class DAGController:
                 break
         return done
 
-    def _submit_node(self, node_id: str, batch: Any, observe: bool,
-                     futures: Dict[Future, str], pool: ThreadPoolExecutor) -> bool:
+    def _submit_node(self, node_id: str, batch: Any, observe: bool, futures: Dict[Future, str],
+                     pool: ThreadPoolExecutor) -> bool:
         """Dispatch one node by lifecycle. Returns True when it completed
         inline (the driving thread); False when a pool future carries it."""
         descriptor = self.graph.descriptor(node_id)
         if observe and set(descriptor.effects) & SUPPRESSED_EFFECTS:
             # Suppressed on the driving thread: no inputs assembled, the node completes without
             # entering the pool.
-            self._event('node', node_id=node_id, state='cached',
-                        note='observe: side effect suppressed, batch stays pending')
+            self._event(
+                'node', node_id=node_id, state='cached', note='observe: side effect suppressed, batch stays pending')
             outputs = {'observe': True}
             with self._lock:
                 self._outputs[node_id] = outputs
@@ -763,16 +786,14 @@ class DAGController:
             return True
         if lifecycle == 'Stage':
             self._mark_running(node_id)
-            futures[pool.submit(self._invoke_stage, node_id, component, inputs,
-                                batch)] = node_id
+            futures[pool.submit(self._invoke_stage, node_id, component, inputs, batch)] = node_id
             return False
         # Task: one invocation per request, never per batch.
         self._mark_running(node_id)
         futures[pool.submit(self._invoke_task, node_id, component, inputs)] = node_id
         return False
 
-    def _invoke_stage(self, node_id: str, component: Any,
-                      inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
+    def _invoke_stage(self, node_id: str, component: Any, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
         self._event('node', node_id=node_id, state='running')
         try:
             outputs = component.invoke(inputs, batch)
@@ -781,12 +802,10 @@ class DAGController:
             self._event('node', node_id=node_id, state='failed', error=str(exc))
             raise
         note = _stage_note(outputs)
-        self._event('node', node_id=node_id, state='completed',
-                    **({'note': note} if note else {}))
+        self._event('node', node_id=node_id, state='completed', **({'note': note} if note else {}))
         return outputs
 
-    def _invoke_task(self, node_id: str, component: Any,
-                     inputs: Dict[str, Any]) -> Dict[str, Any]:
+    def _invoke_task(self, node_id: str, component: Any, inputs: Dict[str, Any]) -> Dict[str, Any]:
         self._event('node', node_id=node_id, state='running')
         try:
             outputs = component.run(inputs)
@@ -822,8 +841,7 @@ class DAGController:
         inputs: Dict[str, Any] = {}
         for port_key, source in self.graph.inputs_of(node_id).items():
             if isinstance(source, list):  # many: EdgeSpec list in declaration order
-                inputs[port_key] = [(edge.slot, self._output_value(edge.source, edge.source_port))
-                                    for edge in source]
+                inputs[port_key] = [(edge.slot, self._output_value(edge.source, edge.source_port)) for edge in source]
             else:
                 inputs[port_key] = self._output_value(source.source, source.source_port)
             for edge in source if isinstance(source, list) else [source]:
@@ -870,8 +888,10 @@ class DAGController:
         loop-free iterators feeding this segment (started once, projected
         resident -- the consumer pulls from the resident object)."""
         self._prepare_resources(participation)
-        for node_id in [nid for nid in self.graph.order if nid in participation
-                        and self.graph.descriptor(nid).lifecycle == 'Iterator']:
+        for node_id in [
+                nid for nid in self.graph.order
+                if nid in participation and self.graph.descriptor(nid).lifecycle == 'Iterator'
+        ]:
             if node_id in self._outputs:
                 continue
             handle = self._source(node_id)
@@ -885,12 +905,12 @@ class DAGController:
         """Build resources as dependencies become ready; dependency-free build chains (lanes) run in
         parallel, device resources included (ray actors on disjoint DeviceGroups are thread-safe).
         Binding/lazy imports stay serial on the calling thread; Stage-dependent resources run in normal waves."""
-        pending = [node_id for node_id in self.graph.order if node_id in participation
-                   and node_id not in self._outputs
-                   and self.graph.descriptor(node_id).lifecycle == 'Resource']
+        pending = [
+            node_id for node_id in self.graph.order if node_id in participation and node_id not in self._outputs
+            and self.graph.descriptor(node_id).lifecycle == 'Resource'
+        ]
         while pending:
-            ready = [node_id for node_id in pending
-                     if self._resource_dependencies(node_id) <= set(self._outputs)]
+            ready = [node_id for node_id in pending if self._resource_dependencies(node_id) <= set(self._outputs)]
             if not ready:
                 return
             # Binding and lazy imports happen on the calling thread; workers never touch residents or fingerprints.
@@ -900,15 +920,17 @@ class DAGController:
             # Every lane is a dependency-independent chain, so lanes build in parallel -- device
             # lanes too: creating ray actors on disjoint DeviceGroups is thread-safe.
             with ThreadPoolExecutor() as pool:
-                futures = [pool.submit(self._build_resource_lane, lane, bindings)
-                           for lane in lanes]
+                futures = [pool.submit(self._build_resource_lane, lane, bindings) for lane in lanes]
                 for future in futures:
                     self._merge_resource_lane(future.result())
             pending = [node_id for node_id in pending if node_id not in ready]
 
     def _resource_dependencies(self, node_id: str) -> Set[str]:
-        dependencies = {edge.source for source in self.graph.inputs_of(node_id).values()
-                        for edge in (source if isinstance(source, list) else [source])}
+        dependencies = {
+            edge.source
+            for source in self.graph.inputs_of(node_id).values()
+            for edge in (source if isinstance(source, list) else [source])
+        }
         dependencies.update(source for source, _port in self.graph.scope_of(node_id).values())
         return dependencies
 
@@ -918,10 +940,8 @@ class DAGController:
                 self._outputs[node_id] = outputs
             self._record_output(node_id, self.graph.descriptor(node_id).type, outputs)
 
-    def _build_resource_lane(self, lane: List[str],
-                             bindings: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
-        return {node_id: self._build_resource(node_id, bindings[node_id])
-                for node_id in lane}
+    def _build_resource_lane(self, lane: List[str], bindings: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+        return {node_id: self._build_resource(node_id, bindings[node_id]) for node_id in lane}
 
     def _build_resource(self, node_id: str, component: Any) -> Dict[str, Any]:
         if getattr(component, 'obj', None) is None:
@@ -1012,8 +1032,8 @@ class DAGController:
                     if edge.source in participation:
                         edge_ids.append(edge.id)
         edge_ids.extend(feedback)
-        self._event('run_plan', nodes=[node_id for node_id in self.graph.order
-                                       if node_id in participation], edges=edge_ids)
+        self._event(
+            'run_plan', nodes=[node_id for node_id in self.graph.order if node_id in participation], edges=edge_ids)
 
     def _mark_running(self, node_id: str, running: bool = True) -> None:
         with self._lock:

@@ -1,4 +1,6 @@
 # v5 export: Quanto load-time quantization (INT4).
+export USE_SWIFT_V5=1
+
 #
 # quanto is a LOAD-TIME scheme like bnb/fp8/hqq/eetq: no calibration dataset, dev loads the model with the
 # quanto quantization_config and saves a full, directly loadable directory. Accepted bit-widths for quanto

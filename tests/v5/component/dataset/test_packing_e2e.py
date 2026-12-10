@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-from itertools import chain
-
 import pytest
+from itertools import chain
 
 MODEL = os.environ.get('SWIFT_TEST_MODEL', '/mnt/workspace/yzhao/tastelikefeet/Qwen3.5-4B-CM-v2')
 MODEL_TYPE = os.environ.get('SWIFT_TEST_MODEL_TYPE', 'qwen3_5')
@@ -13,14 +12,38 @@ needs_model = pytest.mark.skipif(not os.path.isdir(MODEL), reason=f'no local mod
 # Short, varied-length rows. Lengths differ so a packing plan has a real choice to make, and are small
 # enough that a modest ``packing_length`` still groups several of them together.
 ROWS = [
-    {'query': 'hello there, how are you doing today', 'response': 'fine'},
-    {'query': 'hi', 'response': 'ok'},
-    {'query': 'give me a somewhat longer answer please', 'response': 'sure, here is a longer answer for you'},
-    {'query': 'and one more', 'response': 'done'},
-    {'query': 'count to three', 'response': 'one two three'},
-    {'query': 'name a colour', 'response': 'blue'},
-    {'query': 'what is the capital of france', 'response': 'paris'},
-    {'query': 'say something short', 'response': 'yes'},
+    {
+        'query': 'hello there, how are you doing today',
+        'response': 'fine'
+    },
+    {
+        'query': 'hi',
+        'response': 'ok'
+    },
+    {
+        'query': 'give me a somewhat longer answer please',
+        'response': 'sure, here is a longer answer for you'
+    },
+    {
+        'query': 'and one more',
+        'response': 'done'
+    },
+    {
+        'query': 'count to three',
+        'response': 'one two three'
+    },
+    {
+        'query': 'name a colour',
+        'response': 'blue'
+    },
+    {
+        'query': 'what is the capital of france',
+        'response': 'paris'
+    },
+    {
+        'query': 'say something short',
+        'response': 'yes'
+    },
 ]
 
 # Rows encode to ~33-47 tokens each; a budget of 100 groups two or three per pack while
@@ -134,8 +157,7 @@ def test_iterable_packing_dataset_packs_a_stream(processor, tmp_path):
     path = write_jsonl(tmp_path / 'a6_stream.jsonl', ROWS)
     train, _ = load_dataset([path], streaming=True)
     template = build_template(processor)
-    ipds = IterablePackingDataset(
-        template, train, num_proc=1, packing_interval=4, packing_length=PACKING_LENGTH)
+    ipds = IterablePackingDataset(template, train, num_proc=1, packing_interval=4, packing_length=PACKING_LENGTH)
 
     groups = list(ipds)
     assert groups, 'the stream produced no packed groups'

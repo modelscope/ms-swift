@@ -1,4 +1,6 @@
 # v5 merge: fold a LoRA adapter into its base weights and save one plain model.
+export USE_SWIFT_V5=1
+
 #
 # `swift merge` is dev's DEDICATED merge command (route swift.dev.cli.merge); `swift export
 # --merge_lora true` is the chained form that merges first, then runs a follow-up quantize / push_to_hub

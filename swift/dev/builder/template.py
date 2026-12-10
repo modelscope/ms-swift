@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import dataclasses
 from copy import deepcopy
 from functools import partial
@@ -19,27 +20,23 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
     import torch
     from transformers import AutoModelForCausalLM
 
-    from swift.dev.model.loader import (
-        MODEL_MAPPING,
-        get_model_loader,
-        match_model_type,
-        match_model_types_by_architectures,
-    )
+    from swift.dev.model.loader import (MODEL_MAPPING, get_model_loader, match_model_type,
+                                        match_model_types_by_architectures)
     from swift.dev.model.loader.base import expose_nested_multimodal_attrs
 
     if config is None:
-        raise RuntimeError("A template meta model needs processor.model_info.config; bind a real model instead.")
+        raise RuntimeError('A template meta model needs processor.model_info.config; bind a real model instead.')
     # Use only the dev registry and the already loaded HF config. In particular, do not resolve
     # plugin URLs or call build_model/from_pretrained: those paths can fetch code or weights.
     model_type = model_type or match_model_type(model_dir)
     if model_type is None:
-        candidates = match_model_types_by_architectures(getattr(config, "architectures", None))
+        candidates = match_model_types_by_architectures(getattr(config, 'architectures', None))
         if len(candidates) == 1:
             model_type = candidates[0]
         elif config.model_type in MODEL_MAPPING:
             model_type = config.model_type
     model_cls = get_model_loader(model_type).resolve_model_cls() if model_type else AutoModelForCausalLM
-    expected_config_cls = getattr(model_cls, "config_class", None)
+    expected_config_cls = getattr(model_cls, 'config_class', None)
     if expected_config_cls is not None and not isinstance(config, expected_config_cls):
         model_cls = AutoModelForCausalLM
     config = deepcopy(config)  # HF construction may mutate attention/dtype fields.
@@ -47,11 +44,11 @@ def _build_meta_model(config, model_type: Optional[str], model_dir: str):
     # meta tensors and raise; this meta model never holds weights (config-driven methods only).
     from transformers.modeling_utils import set_quantized_state
 
-    with torch.device("meta"), set_quantized_state():
-        if hasattr(model_cls, "from_config"):  # HF Auto* classes (e.g. GLM text models).
-            model = model_cls.from_config(config, trust_remote_code=False, attn_implementation="eager")
+    with torch.device('meta'), set_quantized_state():
+        if hasattr(model_cls, 'from_config'):  # HF Auto* classes (e.g. GLM text models).
+            model = model_cls.from_config(config, trust_remote_code=False, attn_implementation='eager')
         else:
-            model = model_cls._from_config(config, attn_implementation="eager")
+            model = model_cls._from_config(config, attn_implementation='eager')
     expose_nested_multimodal_attrs(model)
     return model
 
@@ -62,7 +59,7 @@ def _multimodal_graph_adapter(processor: Any):
     if not _media_types(processor):
         return None
     model_info = processor.model_info
-    model_type = model_info.model_type or getattr(processor.model_meta, "model_type", None)
+    model_type = model_info.model_type or getattr(processor.model_meta, 'model_type', None)
     if model_type is None:
         return None
     loader_cls = MODEL_MAPPING.get(model_type)
@@ -74,20 +71,20 @@ def _multimodal_graph_adapter(processor: Any):
     return loader.build_multimodal_graph_adapter(processor, model_info.config)
 
 
-def _media_types(processor: Any) -> FrozenSet[Literal["image", "video", "audio"]]:
+def _media_types(processor: Any) -> FrozenSet[Literal['image', 'video', 'audio']]:
     """Probe the processor's media handlers; a multimodal family without any falls back to image."""
     media_types = set()
-    if getattr(processor, "image_processor", None) is not None:
-        media_types.add("image")
-    if getattr(processor, "video_processor", None) is not None:
-        media_types.add("video")
-    if getattr(processor, "feature_extractor", None) is not None:
-        media_types.add("audio")
+    if getattr(processor, 'image_processor', None) is not None:
+        media_types.add('image')
+    if getattr(processor, 'video_processor', None) is not None:
+        media_types.add('video')
+    if getattr(processor, 'feature_extractor', None) is not None:
+        media_types.add('audio')
     if not media_types:
         model_info = processor.model_info
-        is_multimodal = model_info.is_multimodal or bool(getattr(processor.model_meta, "is_multimodal", False))
+        is_multimodal = model_info.is_multimodal or bool(getattr(processor.model_meta, 'is_multimodal', False))
         if is_multimodal:
-            media_types.add("image")
+            media_types.add('image')
     return frozenset(media_types)
 
 
@@ -108,12 +105,12 @@ def build_processor_from_ref(model: ModelRef, model_info: SpecModelInfo):
         tags=list(loader_cls.tags),
     )
     loader = loader_cls(info)
-    config_kwargs = {"trust_remote_code": model.trust_remote_code}
+    config_kwargs = {'trust_remote_code': model.trust_remote_code}
     config = loader.process_config(loader.build_config(model_dir, **config_kwargs))
     info.config = config
-    info.architectures = list(getattr(config, "architectures", None) or ())
+    info.architectures = list(getattr(config, 'architectures', None) or ())
     processor_kwargs = dict(model.processor_kwargs)
-    processor_kwargs.setdefault("trust_remote_code", model.trust_remote_code)
+    processor_kwargs.setdefault('trust_remote_code', model.trust_remote_code)
     processor = loader.process_tokenizer(loader.build_processor(model_dir, config, **processor_kwargs))
     processor.model_info = info
     processor.model_meta = SimpleNamespace(
@@ -126,13 +123,12 @@ def build_processor_from_ref(model: ModelRef, model_info: SpecModelInfo):
     return processor
 
 
-def _make_template_spec(
-    template_config, model: ModelRef, model_info: SpecModelInfo, template_type: str, media_types=()
-) -> TemplateSpec:
+def _make_template_spec(template_config, model: ModelRef, model_info: SpecModelInfo, template_type: str,
+                        media_types=()) -> TemplateSpec:
     # TemplateSpec mirrors every TemplateConfig field by name (only ``template`` is spelled
     # ``template_type``), so the config is spread instead of copied knob by knob.
     fields = dataclasses.asdict(template_config)
-    fields.pop("template")
+    fields.pop('template')
     return TemplateSpec(
         **fields,
         model=model,
@@ -142,25 +138,25 @@ def _make_template_spec(
     )
 
 
-def build_template_spec(template_config: "TemplateConfig", model_config) -> TemplateSpec:
+def build_template_spec(template_config: 'TemplateConfig', model_config) -> TemplateSpec:
     from swift.dev.model.loader.base import resolve_loader_cls
 
     if model_config.model is None:
-        raise ValueError("ModelConfig.model is required to build a TemplateSpec.")
+        raise ValueError('ModelConfig.model is required to build a TemplateSpec.')
     loader_cls = resolve_loader_cls(model_config.model_type, model_config.model)
     model_type = model_config.model_type or (loader_cls.model_type if loader_cls is not None else None)
     template_type = template_config.template or (loader_cls.template if loader_cls is not None else None)
     if template_type is None:
-        raise ValueError("TemplateConfig.template or a model loader default is required to build a TemplateSpec.")
-    is_multimodal = bool(getattr(loader_cls, "is_multimodal", False))
+        raise ValueError('TemplateConfig.template or a model loader default is required to build a TemplateSpec.')
+    is_multimodal = bool(getattr(loader_cls, 'is_multimodal', False))
     # No processor here (config stage), so the set only carries the bool the template needs.
-    media_types = {"image"} if is_multimodal else set()
+    media_types = {'image'} if is_multimodal else set()
     return _make_template_spec(
         template_config,
         ModelRef(model_config.model, revision=model_config.model_revision),
         SpecModelInfo(
-            torch_dtype_name=model_config.torch_dtype or "float32",
-            task_type=model_config.task_type or "causal_lm",
+            torch_dtype_name=model_config.torch_dtype or 'float32',
+            task_type=model_config.task_type or 'causal_lm',
             max_model_len=model_config.max_model_len,
             model_type=model_type,
             is_multimodal=is_multimodal,
@@ -198,11 +194,14 @@ def build_template_from_spec(spec: TemplateSpec, processor=None):
     )
     # The spec's own media_types is authoritative on rebuild (round-trip idempotence): an empty
     # tuple is a real value (text-only template), so it passes through rather than re-deriving.
-    return build_template(config, processor, task_type=spec.model_info.task_type,
-                          media_types=frozenset(spec.media_types))
+    return build_template(
+        config, processor, task_type=spec.model_info.task_type, media_types=frozenset(spec.media_types))
 
 
-def build_template(template_config: TemplateConfig, processor: Any, *, task_type: Optional[str] = None,
+def build_template(template_config: TemplateConfig,
+                   processor: Any,
+                   *,
+                   task_type: Optional[str] = None,
                    media_types: Optional[FrozenSet[str]] = None) -> Template:
     """TemplateConfig + processor -> :class:`swift.dev.template.Template`.
 
@@ -221,23 +220,20 @@ def build_template(template_config: TemplateConfig, processor: Any, *, task_type
     # None means "use the registry factory's default", not a false chat-template flag.
     kwargs = {}
     if template_config.use_chat_template is not None:
-        kwargs["use_chat_template"] = template_config.use_chat_template
+        kwargs['use_chat_template'] = template_config.use_chat_template
     template_meta = get_template_meta(processor.model_info, processor.model_meta, template_config.template)
     loss_scale = template_config.loss_scale
     auto_ignore_empty_think = template_meta.is_thinking and template_meta.non_thinking_prefix
     # Disable only automatic masking; an explicitly composed loss_scale remains authoritative.
-    if (
-        auto_ignore_empty_think
-        and not template_config.disable_ignore_empty_think
-        and "ignore_empty_think" not in loss_scale.split("+")
-    ):
-        loss_scale += "+ignore_empty_think"
+    if (auto_ignore_empty_think and not template_config.disable_ignore_empty_think
+            and 'ignore_empty_think' not in loss_scale.split('+')):
+        loss_scale += '+ignore_empty_think'
 
     model_info = processor.model_info
     model_factory = partial(
         _build_meta_model,
         deepcopy(model_info.config),
-        getattr(model_info, "model_type", None) or getattr(processor.model_meta, "model_type", None),
+        getattr(model_info, 'model_type', None) or getattr(processor.model_meta, 'model_type', None),
         model_info.model_dir,
     )
     template = get_template(
@@ -267,22 +263,21 @@ def build_template(template_config: TemplateConfig, processor: Any, *, task_type
     )
     # The append path (rollout incremental encoding) must return False on overflow, not raise;
     # the encoder-side strategy stays 'raise' -- a too-long training row is a dataset problem.
-    template._append_truncation_strategy = template_config.truncation_strategy or "delete"
+    template._append_truncation_strategy = template_config.truncation_strategy or 'delete'
 
-    model_type = getattr(model_info, "model_type", None) or getattr(processor.model_meta, "model_type", None)
-    dtype_name = getattr(model_info, "torch_dtype", None)
-    if dtype_name is not None and hasattr(dtype_name, "__str__"):
-        dtype_name = str(dtype_name).replace("torch.", "")
+    model_type = getattr(model_info, 'model_type', None) or getattr(processor.model_meta, 'model_type', None)
+    dtype_name = getattr(model_info, 'torch_dtype', None)
+    if dtype_name is not None and hasattr(dtype_name, '__str__'):
+        dtype_name = str(dtype_name).replace('torch.', '')
     template._spec = _make_template_spec(
         template_config,
-        getattr(processor, "_dev_model_ref", None)
-        or ModelRef(
-            model_id_or_dir=getattr(model_info.config, "_name_or_path", None) or model_info.model_dir,
-            revision=(getattr(processor, "init_kwargs", None) or {}).get("revision"),
-            trust_remote_code=bool((getattr(processor, "init_kwargs", None) or {}).get("trust_remote_code", True)),
+        getattr(processor, '_dev_model_ref', None) or ModelRef(
+            model_id_or_dir=getattr(model_info.config, '_name_or_path', None) or model_info.model_dir,
+            revision=(getattr(processor, 'init_kwargs', None) or {}).get('revision'),
+            trust_remote_code=bool((getattr(processor, 'init_kwargs', None) or {}).get('trust_remote_code', True)),
         ),
         SpecModelInfo(
-            torch_dtype_name=dtype_name or "float32",
+            torch_dtype_name=dtype_name or 'float32',
             task_type=template.task_type,
             max_model_len=model_info.max_model_len,
             model_type=model_type,

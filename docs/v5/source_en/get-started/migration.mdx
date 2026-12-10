@@ -13,18 +13,18 @@ pip install 'ms-swift>=5.0.0'
 
 Notes:
 
-1. After installing ms-swift >= 5.0.0, the v4 code can still be used by setting `USE_SWIFT_V5=0`.
-2. New models and new features are developed on v5, and the v4 code moves to maintenance mode. After a few iterations the v4 code may be removed. Since v5 is an overall improvement over v4, we recommend that users use v5.
-3. If your production environment uses v4 and you are concerned about incompatibilities after v5 is released, use `USE_SWIFT_V5=0`, or install `pip install 'ms-swift<5.0'` directly.
+1. After installing ms-swift >= 5.0.0, the CLI remains on v4 by default. Set `USE_SWIFT_V5=1` to opt into v5; `USE_SWIFT_V5=0` explicitly selects v4.
+2. New features are developed primarily on v5, while v4 moves to maintenance mode. New model examples may appear in both trees; follow the release notes for the recommended entry point. After a few iterations the v4 code may be removed. Since v5 is an overall improvement over v4, we recommend that users use v5.
+3. If your production environment uses v4, the default routing preserves the current behavior. You can also set `USE_SWIFT_V5=0` explicitly, or install `pip install 'ms-swift<5.0'` directly.
 
 ## New features in ms-swift 5
 
 ### Training
 
-- **Ray by default**: when no `--mode` is given, pt / sft / rl / infer / deploy / export run in ray mode and this process only drives (eval / merge do not take `--mode`). `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). Under ray, `--nproc_per_node` defaults to `NPROC_PER_NODE` or the number of visible devices.
+- **Ray by default**: when no `--mode` is given, pt / sft / rl / infer / deploy / export run in ray mode and this process only drives (eval / merge do not take `--mode`). `--mode local` goes back to in-process execution (torchrun multi-process or a single-process script). Under ray, the training-group width comes from `--parallel_spec`, else `NPROC_PER_NODE`, else the number of visible devices.
 - **Remote training with the same command**: `--mode remote` connects to the training service (twinkle-server). Only the client driver runs locally. Model loading, data encoding, training, and saving all happen on the server. Use `--server_base_url` and `--server_api_key` to specify the service, and put the server-side model name in `--model`. See [Server and client](../interfaces/server-client.mdx).
 - **Unified backend selection**: `--backend hf|megatron|unsloth`. Megatron is no longer a separate command, unsloth is no longer a backend switch of the tuner, and all arguments are shared with the transformers backend.
-- **Unified parallel layout**: `--parallel_spec` (for example `dp4tp2pp2`) is one DeviceMesh description covering dp/fsdp/tp/pp/cp/ep/etp/vpp/sp, shared by transformers and Megatron. Auxiliary models (`--ref_parallel_spec`, `--reference_parallel_spec`, `--teacher_parallel_spec`, `--orm_parallel_spec`, `--prm_parallel_spec`) each declare their own placement. The transformers backend adds FSDP2 (`--fsdp`, `--fsdp_config`) and Ulysses sequence parallelism (`--sequence_parallel_size`).
+- **Unified parallel layout**: `--parallel_spec` (for example `dp4tp2pp2`) is one DeviceMesh description covering dp/fsdp/tp/pp/cp/ep/etp/vpp/sp, shared by transformers and Megatron. Auxiliary models (`--ref_parallel_spec`, `--reference_parallel_spec`, `--teacher_model_parallel_spec`, `--teacher_sampler_parallel_spec`, `--orm_parallel_spec`, `--prm_parallel_spec`) each declare their own placement. The transformers backend adds FSDP2 (`--fsdp`, `--fsdp_config`) and Ulysses sequence parallelism (`--sequence_parallel_size`).
 - **Dynamic batching by token budget**: `--dynamic_batching`, `--max_tokens_per_micro_batch`, `--micro_batch_order`. The update size is still decided by the batch, DP, and gradient accumulation. `--packing_algorithm` selects the packing algorithm.
 - **New optimization knobs**: `--trainable_token_indices` (with `--tuner trainable_tokens`, to learn new special tokens), `--param_groups_plugins` (custom parameter grouping, for example per-tower learning rates), `--lorap_emb_lr`, `--qk_clip_enabled`/`--qk_clip_tau`, `--dp_balance`, `--label_smoothing_factor`, `--acc_strategy`.
 - **MTP training is now an explicit switch** (Megatron backend): `--enable_mtp_training`, with `--mtp_freeze`, `--mtp_decoder_input_detach`, and `--mtp_allow_random_init` controlling the training scope.
@@ -37,8 +37,41 @@ Notes:
 - **Resource scheduling**: `--resource_mode manual|estimate|adaptive` estimates from GPU memory or adjusts the sampling replicas dynamically during training. `--rollout_num_workers` splits rollout into CPU replicas.
 - **Process reward (PRM) channel**: `--prm`, `--prm_weights`, `--prm_scorer`, `--prm_step_delimiter`, `--prm_orm_mix`. Blends with the outcome reward per token in proportion.
 - **Multi-turn, sandbox, and harness**: `--tools`, `--max_turns`, `--max_trajectory_tokens`, `--sandbox_kind` and `--sandbox_*` (AgentENV, OpenEnv, local workspace), `--harness` (codex, ms_agent, and other external agent programs), `--segment_policy`. See [Agentic training](../algorithms/agentic.mdx).
-- **New algorithms and objectives**: `--rl_type` adds `opsd`, `mopd`, and `rft`. GRPO variants add `dro`, `dppo_tv`, `dppo_kl`, `geo_mean`, `clip_cov`, and `kl_cov`. `--enable_sampling_replay` reuses the sampled tokens for training.
+- **New algorithms and objectives**: `--rl_type` adds `rft`. GKD and GRPO share model or sampler teachers selected by `--teacher_backend`; GRPO variants add `dro`, `dppo_tv`, `dppo_kl`, `geo_mean`, `clip_cov`, and `kl_cov`. `--enable_sampling_replay` reuses the sampled tokens for training.
 - **Mixed reward sources**: each item of `--orm`/`--prm` can be a rule name, a reward model id, or a plugin registration name. The LoRA, template, and type of a model id are given by the accompanying lists `--orm_adapters`, `--orm_template`, `--orm_model_type`, and so on. `--judge_template` configures a generative judge model. `--env_reward_weight` and `--code_*` connect environment rewards and code-sandbox rewards.
+
+#### Distillation migration
+
+For distillation and teacher-based RL, the v4 workflows map to v5 as follows:
+
+- **GKD**: change `--rlhf_type gkd` to `--rl_type gkd`. The `lmbda` mix of on-policy rollouts and dataset completions is unchanged. For OPSD-style privileged supervision, keep `teacher_prompt` / `teacher_images` in the dataset; v5 uses the GKD objective for this workflow.
+- **GRPO with teachers**: keep `--rlhf_type grpo` (renamed to `--rl_type grpo`). OPD-RL, RLSD, SDAR, and self-teacher supervision remain available. A teacher-only run no longer requires an ORM/PRM reward.
+- **MOPD routing**: pass multiple `--teacher_model` values with matching `--teacher_tags`; each sample uses exactly one teacher. `teacher_weights`, `teacher_combination`, and weighted teacher mixtures are no longer supported.
+- **Teacher deployment**: `teacher_model_server` is removed. The default `teacher_backend=sampler` starts the teacher engine in the same job. For full-vocabulary logits, set `teacher_backend=model` and leave `gkd_logits_topk` unset. Sampler teachers require a positive `gkd_logits_topk`.
+- **Teacher parallelism**: replace `teacher_parallel_spec` with `teacher_model_parallel_spec` or `teacher_sampler_parallel_spec`, depending on the backend. Model-teacher and policy layouts must currently match; sampler-teacher layouts accept TP/DP only. `auxiliary_placement` and `opsd_reverse` are removed.
+- **Multi-teacher routing**: `teacher_tags` map positionally to `teacher_model`, and `teacher_tag_key` selects the dataset field (default: `dataset`). Missing or unknown tags are rejected.
+
+v5 also adds dynamic self-teachers that reuse the current policy weights. TrainBench exposes the same teacher backend and top-k options, with sampler + top-k 8 as the default.
+
+```bash
+USE_SWIFT_V5=1 swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --teacher_backend model
+```
+
+For a top-k sampler teacher, use the default backend and set the engine limit explicitly:
+
+```bash
+USE_SWIFT_V5=1 swift rl \
+    --rl_type gkd \
+    --model <student> \
+    --teacher_model <teacher> \
+    --gkd_logits_topk 64 \
+    --teacher_sampler_parallel_spec tp2dp1 \
+    --vllm_engine_kwargs '{"max_logprobs":64}'
+```
 
 ### Inference
 
@@ -87,7 +120,7 @@ swift sample --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler_engine lm
 The ms-swift 5 form:
 
 ```bash
-swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
+USE_SWIFT_V5=1 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sampler vllm \
     --num_samples 5 --n_best_to_keep 2 --output_format dpo --dataset tastelikefeet/competition_math#5 \
     --prm AI-ModelScope/GRM-llama3.2-3B-rewardmodel-ft --orm math
 ```
@@ -100,7 +133,7 @@ The left column is folded into the right column at parse time. Use the right col
 | --- | --- |
 | `--rlhf_type` | `--rl_type` |
 | `--loss_type` (supervised tasks such as pt/sft) | `--loss` (`swift rl` still uses `--loss_type`) |
-| `--tuner_type`, `--train_type` | `--tuner` (`--train_type` is not in the alias table and is rejected) |
+| `--tuner_type` | `--tuner` |
 | `--tuner_backend` | `--backend` (rejected, with a hint to the new argument) |
 | `--infer_backend`, `--sampler_engine` | `--sampler` |
 | `--vllm_mode` | `--sampler_mode` |
@@ -133,13 +166,13 @@ Passing these arguments raises an error directly with the replacement. The full 
 | `--reward_adapters`, `--reward_model_type`, `--reward_model_revision`, `--reward_template` | `--orm_adapters`, `--orm_model_type`, `--orm_model_revision`, `--orm_template` (PRM uses the same names with the `prm_*` prefix) |
 | `--reward_model_plugin` | Reward model scoring is built in. Configure `--orm`/`--prm` directly |
 | `--use_vllm` | `--rollout_sampler vllm` |
-| `--vllm_server_*`, `--teacher_model_server`, `--teacher_tag_key` | RL jobs start the sampler and the teacher model inside the job by `--parallel_spec` and no longer point to an external rollout service |
+| `--vllm_server_*`, `--teacher_model_server` | RL jobs start the sampler and the teacher model inside the job by `--parallel_spec` and no longer point to an external rollout service. `--teacher_tag_key` remains available for multi-teacher routing |
 | `--gym_env`, `--use_gym_env`, `--multi_turn_scheduler`, `--completion_length_limit_scope` | `--sandbox_*`, `--max_turns`, `--max_trajectory_tokens`, `--harness` |
 | `--steps_per_generation`, `--num_mini_batches` | `--num_iterations`, `--per_device_train_batch_size` |
 | `--seq_kd` | Express sequence-level distillation with GKD (`--rl_type gkd`) |
 | `--num_generations_eval` | `--eval_generation_config` |
 | `--generation_config`, `--temperature`, `--max_new_tokens`, `--top_p`, and other generation arguments | No longer accepted by training commands. Decoding for evaluation during training goes into `--eval_generation_config` |
-| `--train_type`, `--tuner_backend`, `--custom_register_path` | `--tuner`, `--backend`, `--external_plugins` |
+| `--tuner_backend`, `--custom_register_path` | `--backend`, `--external_plugins` |
 | `--device_map` | The model is placed by the parallel strategy at run time |
 | `--adalora_*`, `--lisa_*`, `--lora_ga_*`, `--fourier_*`, `--boft_*`, `--vera_*`, `--reft_*`, `--llamapro_*` | These tuners are retired. `--tuner` only offers `lora`, `full`, and `trainable_tokens` |
 | `--torch_compile*`, `--accelerator_config`, `--auto_find_batch_size`, `--ds3_gather_for_generation`, `--use_cpu`, `--debug`, `--ddp_backend`, `--device_groups` | No equivalent |
@@ -189,7 +222,7 @@ For details and examples see [Custom datasets](../interfaces/custom-dataset.mdx)
 Keep the model, data, optimization arguments, and effective batch. Change only the interface and execution configuration:
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
@@ -208,11 +241,14 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 
 The minimal change for online RL: `--rlhf_type grpo` becomes `--rl_type grpo`, `--use_vllm true` becomes `--rollout_sampler vllm`, `--vllm_mode colocate` becomes `--sampler_mode colocate`, and `--reward_funcs`/`--reward_weights` become `--orm`/`--orm_weights`. `--beta`, `--num_generations`, and `--max_completion_length` stay the same. See the example in [Quick start](./quick-start.mdx).
 
-The effective batch of data-parallel training is the product of the per-GPU batch, the number of data-parallel replicas, and the number of gradient accumulation steps. When switching to the remote client, the server may also shard the submitted batch. Align with the actual interface in [Server and client](../interfaces/server-client.mdx) instead of copying `nproc_per_node` mechanically.
+The effective batch of data-parallel training is the product of the per-GPU batch, the number of data-parallel replicas, and the number of gradient accumulation steps. When switching to the remote client, the server may also shard the submitted batch. Align with the actual interface in [Server and client](../interfaces/server-client.mdx) instead of copying `parallel_spec` mechanically.
 
 ## From the command line to Python
 
 MS-SWIFT 5 aims to fix the problem that the training process is hard to change and hard to understand, so we designed the training pipeline as a very simple API. Algorithm developers can use it without understanding distributed principles:
+
+<details>
+<summary>Complete Python migration example</summary>
 
 ```python
 import math
@@ -236,7 +272,7 @@ template_config = TemplateConfig(max_length=2048)
 dataset_config = DatasetConfig(dataset=['swift/self-cognition#600'])
 train_config = TrainConfig(num_train_epochs=3, per_device_train_batch_size=1, gradient_accumulation_steps=8,
                            learning_rate=1e-4)
-distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
+distributed_config = DistributedConfig(mode='ray', parallel_spec='dp1')
 tuner_config = TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32)
 checkpoint_config = CheckpointConfig(output_dir='output/migrated-python')
 logging_config = LoggingConfig(report_to=['tensorboard'], logging_steps=5)
@@ -282,6 +318,8 @@ state.handler.on_train_end()
 save_final_checkpoint(model, save, enabled=True)
 ```
 
+</details>
+
 On top of this, `swift sft` also has resume, evaluation during training, best-checkpoint tracking, and other logic. See `swift/dev/recipe/supervised.py`.
 
 For the distributed and plugin-based design see [Components and MP separation](../interfaces/mp-separation.mdx).
@@ -289,6 +327,6 @@ For the distributed and plugin-based design see [Components and MP separation](.
 ## torchrun / Ray and remote
 
 - v5 still supports torchrun mode. For code readability, we recommend the default ray mode for training except for single-GPU training.
-- The trainer, sampler, and auxiliary models of local online RL are managed by Ray. `--nproc_per_node` is the number of processes in the training group, not the sum of the GPU counts of the training group and the sampling group.
+- The trainer, sampler, and auxiliary models of local online RL are managed by Ray. `--parallel_spec` sizes the training group, not the sum of the GPU counts of the training group and the sampling group.
 - `--sampler_mode disaggregated` assigns separate GPUs to the sampler. `colocate` uses stage scheduling on shared GPUs.
 - `--mode remote` switches local training directly to the training service (twinkle-server), with the model and computation staying on the server.

@@ -4,9 +4,8 @@ with prompt-then-completion offsets; prior turns become an exact, non-trainable 
 from __future__ import annotations
 
 import asyncio
-import time
-
 import pytest
+import time
 from twinkle.data_format import InputFeature
 
 from tests.v5.deploy.conftest import SERVED_NAME, encode_prompt_ids
@@ -119,7 +118,11 @@ def test_data_plane_rollout_stores_group_and_accepts_rewards(sampler):
         data_plane = DataPlaneClient()
         ref = await sampler.asample_to_data_plane(
             [InputFeature(input_ids=list(prompt_ids))],
-            sampling_params={'max_tokens': 16, 'temperature': 1.0, 'logprobs': 1},
+            sampling_params={
+                'max_tokens': 16,
+                'temperature': 1.0,
+                'logprobs': 1
+            },
             num_samples=2,
             group_ids=['group-0'],
         )
@@ -131,8 +134,10 @@ def test_data_plane_rollout_stores_group_and_accepts_rewards(sampler):
         # Score on the client, then append the per-sequence training targets back onto the same ref.
         rewards = [1.0 if (row.get('decoded') or '').strip() else 0.0 for row in rows]
         mean = sum(rewards) / len(rewards)
-        scored_ref = await data_plane.aappend(
-            ref, [{'reward': float(r), 'advantage': float(r - mean)} for r in rewards])
+        scored_ref = await data_plane.aappend(ref, [{
+            'reward': float(r),
+            'advantage': float(r - mean)
+        } for r in rewards])
         scored = await data_plane.aget(scored_ref, fields=['reward', 'advantage'])
         assert len(scored) == 2
         assert all('reward' in row and 'advantage' in row for row in scored)

@@ -42,16 +42,17 @@ def _native_vision_messages(data_url: str):
 
 def _infer(server, messages, max_tokens=16):
     """One /infer call, returning the single record's prompt_token_ids and first sequence."""
-    resp = server.post('/infer', {
-        'infer_requests': [{
-            'messages': messages
-        }],
-        'request_config': {
-            'model': SERVED,
-            'max_tokens': max_tokens,
-            'temperature': 0.0
-        },
-    })
+    resp = server.post(
+        '/infer', {
+            'infer_requests': [{
+                'messages': messages
+            }],
+            'request_config': {
+                'model': SERVED,
+                'max_tokens': max_tokens,
+                'temperature': 0.0
+            },
+        })
     resp.raise_for_status()
     records = resp.json()
     assert isinstance(records, list) and len(records) == 1
@@ -96,13 +97,12 @@ def test_image_chat_streams(server):
     import json
     data_url = image_data_url(size=224, seed=3)
     lines = list(
-        server.stream(
-            '/chat/completions', {
-                'model': SERVED,
-                'messages': _openai_vision_messages(data_url),
-                'max_tokens': 16,
-                'stream': True,
-            }))
+        server.stream('/chat/completions', {
+            'model': SERVED,
+            'messages': _openai_vision_messages(data_url),
+            'max_tokens': 16,
+            'stream': True,
+        }))
     assert lines[-1].strip() == 'data: [DONE]'
     chunks = [
         json.loads(line[len('data: '):]) for line in lines

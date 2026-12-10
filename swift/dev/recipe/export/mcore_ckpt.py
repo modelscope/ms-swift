@@ -5,12 +5,12 @@
 an :class:`argparse.Namespace` and mirrored into ``args.json`` by the caller.
 """
 from __future__ import annotations
-import os
-from argparse import Namespace
-from typing import Any, Dict, List, Optional
 
+import os
 import torch
+from argparse import Namespace
 from packaging import version
+from typing import Any, Dict, List, Optional
 
 from swift.dev.utils.logger import get_logger
 
@@ -231,7 +231,9 @@ def _model_state_keys(n_models: int) -> List[str]:
     return ['model'] if n_models == 1 else [f'model{i}' for i in range(n_models)]
 
 
-def save_mcore_dist_checkpoint(models: List[Any], output_dir: str, parallel_meta: Dict[str, Any],
+def save_mcore_dist_checkpoint(models: List[Any],
+                               output_dir: str,
+                               parallel_meta: Dict[str, Any],
                                iteration: int = 1) -> None:
     """Write bare mcore models as a ``torch_dist`` checkpoint under ``output_dir``.
 

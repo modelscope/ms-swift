@@ -3,11 +3,11 @@
 committed total); ``group_width`` must name a declared param and match the upstream driver at
 submit time."""
 import dataclasses
+import pytest
 from types import SimpleNamespace
 
-import pytest
-
 # --- run receipt: only this call's fired steps ---------------------------------------------------
+
 
 def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
     from tests.v5.webui._fakes import base_declaration, build_controller
@@ -29,6 +29,7 @@ def test_17f4_run_receipt_counts_only_this_calls_fired_steps():
 
 
 # --- group_width declarations and submit-time validation -----------------------------------------
+
 
 def test_17d4a_group_width_naming_an_undeclared_param_raises():
     from swift.dev.webui.registry import REGISTRY
@@ -56,6 +57,7 @@ def _declaration_with_adv_width(width):
 
 def test_17d4c_mismatched_group_width_refused_at_submit():
     from swift.dev.webui.graph import Graph, GraphValidationError
+
     # adv consumes num_generations=4 while the upstream driver defaults to 8 -> refuse, naming adv.
     with pytest.raises(GraphValidationError) as excinfo:
         Graph.from_declaration(_declaration_with_adv_width(4))

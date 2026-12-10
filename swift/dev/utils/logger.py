@@ -88,7 +88,8 @@ def get_logger(log_file: Optional[str] = None, log_level: Optional[int] = None, 
     """
     # Read env flags lazily: a module-scope import of swift.dev.utils.env would run the heavy
     # package __init__ (torch / hub) and break this leaf module's stdlib-only load contract.
-    from swift.dev.utils.env import log_level as _env_log_level, log_only_master
+    from swift.dev.utils.env import log_level as _env_log_level
+    from swift.dev.utils.env import log_only_master
 
     if log_level is None:
         log_level = getattr(logging, _env_log_level(), logging.INFO)

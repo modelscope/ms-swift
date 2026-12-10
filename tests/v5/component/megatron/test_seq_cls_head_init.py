@@ -47,25 +47,22 @@ def _load_seq_cls_head(model_dir, *, num_labels):
     """Build a megatron seq_cls model over a causal_lm checkpoint and return its head weight;
     untie_embeddings_and_output_weights=True keeps the head separate from the embedding."""
     import torch
-    from transformers import AutoConfig
-
     from mcore_bridge import ModelConfig, get_mcore_model, hf_to_mcore_config
+    from transformers import AutoConfig
 
     hf_config = AutoConfig.from_pretrained(model_dir)
     kwargs = hf_to_mcore_config(hf_config)
     kwargs.update(task_type='seq_cls', num_labels=num_labels, untie_embeddings_and_output_weights=True)
     kwargs.pop('use_cpu_initialization', None)
     config = ModelConfig(
-        use_cpu_initialization=True, params_dtype=torch.bfloat16, bf16=True,
-        calculate_per_token_loss=True, **kwargs)
+        use_cpu_initialization=True, params_dtype=torch.bfloat16, bf16=True, calculate_per_token_loss=True, **kwargs)
 
     models = get_mcore_model(config)
     config.bridge.load_weights(models, model_dir)
     return models[0].output_layer.weight
 
 
-def test_seq_cls_head_is_finite_when_the_checkpoint_has_no_score_weight(
-        tiny_model_dir, single_rank_parallel_state):
+def test_seq_cls_head_is_finite_when_the_checkpoint_has_no_score_weight(tiny_model_dir, single_rank_parallel_state):
     """The head is random-initialised, not left as allocated memory."""
     import torch
 
@@ -73,8 +70,8 @@ def test_seq_cls_head_is_finite_when_the_checkpoint_has_no_score_weight(
     assert weight.shape[0] == 1, f'value head must be num_labels wide, got {tuple(weight.shape)}'
     finite = torch.isfinite(weight)
     assert bool(finite.all()), (f'seq_cls head has {int((~finite).sum())}/{weight.numel()} non-finite '
-                               'entries: the checkpoint has no score.weight and construction skipped '
-                               'init (perform_initialization=False)')
+                                'entries: the checkpoint has no score.weight and construction skipped '
+                                'init (perform_initialization=False)')
     # A correctly initialised head draws from normal_(0, init_method_std=0.02). Uninitialised memory
     # measured ~1e38 even when every entry happened to be finite, so finiteness alone is not the bar.
     absmax = float(weight.detach().abs().max())

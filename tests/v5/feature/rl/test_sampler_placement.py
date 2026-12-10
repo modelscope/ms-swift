@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-from types import SimpleNamespace
-
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -10,8 +9,7 @@ def check_replica(colocate, tp, pp, dp):
     from swift.dev.config import ModelConfig, RolloutConfig
     from swift.dev.recipe.utils import build_rl_sampler, plan_device_groups
 
-    config = RolloutConfig(vllm_tensor_parallel_size=tp, vllm_pipeline_parallel_size=pp,
-                           vllm_data_parallel_size=dp)
+    config = RolloutConfig(vllm_tensor_parallel_size=tp, vllm_pipeline_parallel_size=pp, vllm_data_parallel_size=dp)
     captured = {}
 
     def capture(model_config, **kwargs):
@@ -19,8 +17,8 @@ def check_replica(colocate, tp, pp, dp):
         return captured
 
     with patch.object(builders, 'build_sampler', capture):
-        build_rl_sampler(model_config=ModelConfig(model='unused'), rollout_config=config,
-                         template=None, colocate=colocate)
+        build_rl_sampler(
+            model_config=ModelConfig(model='unused'), rollout_config=config, template=None, colocate=colocate)
     groups, _ = plan_device_groups(8, 'colocate' if colocate else 'disaggregated', tp * pp * dp, [])
     ranks = dict(groups)[captured['remote_group']]
     assert captured['remote_group'] == 'sampler'
@@ -55,6 +53,7 @@ def check_planned():
 
 
 class SamplerPlacementTests(unittest.TestCase):
+
     def test_independent_parallel_layouts(self):
         for colocate in (True, False):
             for tp, pp, dp in ((1, 1, 8), (2, 1, 4), (4, 1, 2), (2, 2, 2)):

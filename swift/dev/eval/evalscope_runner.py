@@ -85,11 +85,7 @@ def run_evaluator(sampler,
     return summarize(evaluator.resolved_task_config)
 
 
-def run_evaluator_api(api,
-                      *,
-                      datasets: List[str],
-                      model_id: str,
-                      task_config: Dict[str, Any]) -> Any:
+def run_evaluator_api(api, *, datasets: List[str], model_id: str, task_config: Dict[str, Any]) -> Any:
     """Drive twinkle_agentic's Evaluator over an OpenAI-compatible API client.
 
     The template lives server-side (the endpoint already renders chat templates), so none is
@@ -98,10 +94,6 @@ def run_evaluator_api(api,
     """
     from twinkle_agentic.evaluator import Evaluator
 
-    evaluator = Evaluator(
-        api=api,
-        datasets=datasets,
-        model_id=model_id,
-        task_config=task_config)
+    evaluator = Evaluator(api=api, datasets=datasets, model_id=model_id, task_config=task_config)
     evaluator.run()
     return summarize(evaluator.resolved_task_config)

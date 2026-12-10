@@ -3,16 +3,16 @@
 circle declarations are preserved as rejection inputs); the numeric plane is always ray, and a
 session bootstrap failure must surface as a protocol error event, not a silent stdout EOF."""
 from __future__ import annotations
+
+import json
 import os
+import pytest
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-
-import json
-import pytest
 
 from swift.dev.webui.registry import REGISTRY_VERSION
 from tests.v5.tiny import TinyModel
@@ -34,8 +34,7 @@ _TIMEOUT = 1800.0
 def _tiny_tokenizer_dir() -> Optional[str]:
     """The cached tokenizer snapshot when present: building the tiny model must not depend on the
     hub being reachable; ``None`` keeps the normal download."""
-    cache = os.environ.get('MODELSCOPE_CACHE',
-                            os.path.expanduser('~/.cache/modelscope/hub'))
+    cache = os.environ.get('MODELSCOPE_CACHE', os.path.expanduser('~/.cache/modelscope/hub'))
     snapshot = Path(cache) / 'models' / 'Qwen--Qwen2.5-0.5B-Instruct' / 'snapshots' / 'master'
     if (snapshot / 'tokenizer_config.json').exists():
         return str(snapshot)
@@ -49,10 +48,8 @@ def _node(node_id: str, type_key: str, params: Optional[dict] = None) -> Dict[st
     return {'id': node_id, 'type': type_key, 'params': dict(params or {})}
 
 
-def _edge(eid: str, source: str, source_port: str, target: str, target_port: str,
-          slot: str = '') -> Dict[str, Any]:
-    value = {'id': eid, 'source': source, 'source_port': source_port,
-             'target': target, 'target_port': target_port}
+def _edge(eid: str, source: str, source_port: str, target: str, target_port: str, slot: str = '') -> Dict[str, Any]:
+    value = {'id': eid, 'source': source, 'source_port': source_port, 'target': target, 'target_port': target_port}
     if slot:
         value['slot'] = slot
     return value
@@ -62,24 +59,50 @@ def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> 
     """The GRPO circle (tiny model + vllm), stamped v4: the rejection input for the version gate
     and the subprocess bootstrap diagnostic."""
     return {
-        'version': 4, 'workflow_id': 'grpo-e2e',
-        'resource': {'mode': 'local', 'cards': list(cards)},
+        'version':
+        4,
+        'workflow_id':
+        'grpo-e2e',
+        'resource': {
+            'mode': 'local',
+            'cards': list(cards)
+        },
         'nodes': [
             _node('ds', 'dataset', {'dataset': [data]}),
             _node('loader', 'dataloader'),
-            _node('policy', 'model', {'model': model, 'gpu_count': 1,
-                                      'model_config': {'model_type': 'qwen2'}}),
-            _node('smp', 'sampler', {'model': model, 'engine': 'vllm', 'gpu_count': 1,
-                                     'model_config': {'model_type': 'qwen2'},
-                                     'engine_args': ENGINE_ARGS}),
+            _node('policy', 'model', {
+                'model': model,
+                'gpu_count': 1,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
+            _node(
+                'smp', 'sampler', {
+                    'model': model,
+                    'engine': 'vllm',
+                    'gpu_count': 1,
+                    'model_config': {
+                        'model_type': 'qwen2'
+                    },
+                    'engine_args': ENGINE_ARGS
+                }),
             _node('loss_n', 'loss', {'kind': 'grpo'}),
             _node('scorer', 'scorer', {'code': SCORER_CODE}),
-            _node('driver', 'streaming_driver', {'tokenizer': model,
-                                                 'model_config': {'model_type': 'qwen2'}}),
+            _node('driver', 'streaming_driver', {
+                'tokenizer': model,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
             _node('score', 'score'),
             _node('adv', 'advantage'),
-            _node('train', 'train_step', {'tokenizer': model,
-                                          'model_config': {'model_type': 'qwen2'}}),
+            _node('train', 'train_step', {
+                'tokenizer': model,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
             _node('sync', 'weight_sync'),
         ],
         'edges': [
@@ -97,9 +120,15 @@ def grpo_declaration(model: str, data: str, cards: Tuple[int, ...] = (0, 1)) -> 
             _edge('f1', 'sync', 'then', 'driver', 'after'),
         ],
         'frames': [
-            {'id': 'loop', 'name': 'grpo', 'members': ['driver', 'score', 'adv', 'train', 'sync'],
-             'sources': ['driver'], 'consumers': ['score', 'adv', 'train', 'sync'],
-             'budget_owner': 'train', 'feedback': ['f1']},
+            {
+                'id': 'loop',
+                'name': 'grpo',
+                'members': ['driver', 'score', 'adv', 'train', 'sync'],
+                'sources': ['driver'],
+                'consumers': ['score', 'adv', 'train', 'sync'],
+                'budget_owner': 'train',
+                'feedback': ['f1']
+            },
         ],
     }
 
@@ -127,10 +156,18 @@ def test_numeric_component_is_ray_actor() -> None:
 
     assert not hasattr(numeric, 'get_numeric_worker'), 'retired get_numeric_worker API still present'
     declaration = {
-        'version': REGISTRY_VERSION, 'workflow_id': 'numeric-probe',
-        'resource': {'mode': 'local', 'cards': [0]},
-        'nodes': [_node('policy', 'model', {'model': 'Qwen/Qwen2.5-0.5B', 'gpu_count': 1})],
-        'edges': [], 'frames': [],
+        'version': REGISTRY_VERSION,
+        'workflow_id': 'numeric-probe',
+        'resource': {
+            'mode': 'local',
+            'cards': [0]
+        },
+        'nodes': [_node('policy', 'model', {
+            'model': 'Qwen/Qwen2.5-0.5B',
+            'gpu_count': 1
+        })],
+        'edges': [],
+        'frames': [],
     }
     _bootstrap(declaration)
     assert infra._mode == 'ray'
@@ -149,11 +186,16 @@ class _SessionProcess:
     stdin, ``[workflow]`` JSON lines on stdout."""
 
     def __init__(self, graph_path: Path) -> None:
-        self._proc = subprocess.Popen(
-            [sys.executable, '-m', 'swift.dev.webui.session', str(graph_path)],
-            cwd=str(_REPO), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True,
-            env={**os.environ, 'PYTHONPATH': f'{_TWINKLE_SRC}{os.pathsep}{_REPO}'})
+        self._proc = subprocess.Popen([sys.executable, '-m', 'swift.dev.webui.session',
+                                       str(graph_path)],
+                                      cwd=str(_REPO),
+                                      stdin=subprocess.PIPE,
+                                      stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE,
+                                      text=True,
+                                      env={
+                                          **os.environ, 'PYTHONPATH': f'{_TWINKLE_SRC}{os.pathsep}{_REPO}'
+                                      })
         self._lines: List[str] = []
         # Continuously drain stderr: an unread PIPE fills (64 KiB) and BLOCKS the child mid-log
         # (a stalled actor misses its NCCL rendezvous); the tail doubles as failure diagnostics.
@@ -231,8 +273,7 @@ def test_session_subprocess_protocol(tmp_path: Any) -> None:
     """An invalid (v4) declaration must ride the stdout protocol as a loud ``error`` event and a
     clean non-zero exit -- not a silent EOF; the frontend only parses ``[workflow]`` lines."""
     graph_path = tmp_path / 'graph.json'
-    graph_path.write_text(json.dumps(grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')),
-                          encoding='utf-8')
+    graph_path.write_text(json.dumps(grpo_declaration('Qwen/Qwen2.5-0.5B', 'prompts.jsonl')), encoding='utf-8')
 
     proc = _SessionProcess(graph_path)
     try:
@@ -252,11 +293,18 @@ def test_two_card_model_group() -> None:
     itself is covered version-independently by test_placement.py."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = {
-        'version': 4, 'workflow_id': 'two-card',
-        'resource': {'mode': 'local', 'cards': [0, 1]},
+        'version': 4,
+        'workflow_id': 'two-card',
+        'resource': {
+            'mode': 'local',
+            'cards': [0, 1]
+        },
         'nodes': [
-            _node('policy', 'model', {'model': 'Qwen/Qwen2.5-0.5B', 'gpu_count': 2,
-                                      'parallel_spec': 'dp2'}),
+            _node('policy', 'model', {
+                'model': 'Qwen/Qwen2.5-0.5B',
+                'gpu_count': 2,
+                'parallel_spec': 'dp2'
+            }),
         ],
         'edges': [],
         'frames': [],
@@ -271,27 +319,63 @@ def test_a3_rejection_ema_circle() -> None:
     preserved as the rejection input."""
     from swift.dev.webui.graph import Graph, GraphValidationError
     declaration = {
-        'version': 4, 'workflow_id': 'a3-rejection-ema',
+        'version':
+        4,
+        'workflow_id':
+        'a3-rejection-ema',
         # Three GPU consumers (sampler + policy + anchor), so three cards.
-        'resource': {'mode': 'local', 'cards': [0, 1, 2]},
+        'resource': {
+            'mode': 'local',
+            'cards': [0, 1, 2]
+        },
         'nodes': [
             _node('data', 'dataset', {'dataset': ['prompts.jsonl']}),
             _node('loader', 'dataloader', {'batch_size': 4}),
-            _node('sampler', 'sampler', {'model': 'Qwen/Qwen2.5-0.5B', 'engine': 'vllm',
-                                         'gpu_count': 1, 'model_config': {'model_type': 'qwen2'},
-                                         'engine_args': ENGINE_ARGS}),
-            _node('policy', 'model', {'model': 'Qwen/Qwen2.5-0.5B', 'train_type': 'lora',
-                                      'gpu_count': 1, 'model_config': {'model_type': 'qwen2'}}),
-            _node('anchor', 'model', {'model': 'Qwen/Qwen2.5-0.5B', 'freeze': True,
-                                      'gpu_count': 1, 'model_config': {'model_type': 'qwen2'}}),
+            _node(
+                'sampler', 'sampler', {
+                    'model': 'Qwen/Qwen2.5-0.5B',
+                    'engine': 'vllm',
+                    'gpu_count': 1,
+                    'model_config': {
+                        'model_type': 'qwen2'
+                    },
+                    'engine_args': ENGINE_ARGS
+                }),
+            _node('policy', 'model', {
+                'model': 'Qwen/Qwen2.5-0.5B',
+                'train_type': 'lora',
+                'gpu_count': 1,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
+            _node('anchor', 'model', {
+                'model': 'Qwen/Qwen2.5-0.5B',
+                'freeze': True,
+                'gpu_count': 1,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
             _node('gen', 'generate', {'num_generations': 4}),
             _node('scor', 'scorer', {'code': SCORER_CODE}),
             _node('score', 'score'),
-            _node('sel', 'select', {'select': 'best_of_n', 'top_k': 1}),
+            _node('sel', 'select', {
+                'select': 'best_of_n',
+                'top_k': 1
+            }),
             _node('loss', 'loss', {'kind': 'cross_entropy'}),
-            _node('train', 'train_step', {'tokenizer': 'Qwen/Qwen2.5-0.5B', 'lr': 1e-4,
-                                          'model_config': {'model_type': 'qwen2'}}),
-            _node('wavg', 'weight_average', {'mode': 'ema', 'alpha': 0.9}),
+            _node('train', 'train_step', {
+                'tokenizer': 'Qwen/Qwen2.5-0.5B',
+                'lr': 1e-4,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
+            _node('wavg', 'weight_average', {
+                'mode': 'ema',
+                'alpha': 0.9
+            }),
             _node('sync', 'weight_sync'),
             _node('ckpt', 'checkpoint', {'profile': 'model'}),
         ],
@@ -315,10 +399,15 @@ def test_a3_rejection_ema_circle() -> None:
             _edge('g17', 'train', 'step', 'ckpt', 'step'),
         ],
         'frames': [
-            {'id': 'loop', 'name': 'a3', 'members': ['loader', 'gen', 'score', 'sel', 'train',
-                                                     'wavg', 'sync'],
-             'sources': ['loader'], 'consumers': ['gen', 'score', 'sel', 'train', 'wavg', 'sync'],
-             'budget_owner': 'train', 'feedback': ['g15']},
+            {
+                'id': 'loop',
+                'name': 'a3',
+                'members': ['loader', 'gen', 'score', 'sel', 'train', 'wavg', 'sync'],
+                'sources': ['loader'],
+                'consumers': ['gen', 'score', 'sel', 'train', 'wavg', 'sync'],
+                'budget_owner': 'train',
+                'feedback': ['g15']
+            },
         ],
     }
     with pytest.raises(GraphValidationError, match=f'仅运行 v{REGISTRY_VERSION}'):
@@ -341,13 +430,25 @@ def test_megatron_tier_circle() -> None:
 def test_sglang_sampler_surface(tmp_path: Any) -> None:
     """engine is a parameter: the sampler node with engine=sglang constructs the same
     disaggregated shape (its own DeviceGroup, mesh from the card spec; knobs ride engine_args)."""
-    model = TinyModel.build(str(tmp_path / "tiny_model"), tokenizer_id=_TINY_TOKENIZER)
+    model = TinyModel.build(str(tmp_path / 'tiny_model'), tokenizer_id=_TINY_TOKENIZER)
     declaration = {
-        'version': REGISTRY_VERSION, 'workflow_id': 'sglang-surface',
-        'resource': {'mode': 'local', 'cards': [0]},
+        'version':
+        REGISTRY_VERSION,
+        'workflow_id':
+        'sglang-surface',
+        'resource': {
+            'mode': 'local',
+            'cards': [0]
+        },
         'nodes': [
-            _node('smp', 'sampler', {'model': model, 'engine': 'sglang', 'gpu_count': 1,
-                                     'model_config': {'model_type': 'qwen2'}}),
+            _node('smp', 'sampler', {
+                'model': model,
+                'engine': 'sglang',
+                'gpu_count': 1,
+                'model_config': {
+                    'model_type': 'qwen2'
+                }
+            }),
         ],
         'edges': [],
         'frames': [],
@@ -358,8 +459,7 @@ def test_sglang_sampler_surface(tmp_path: Any) -> None:
     proc = _SessionProcess(graph_path)
     try:
         proc.wait_event('session', timeout=300.0)
-        reply = proc.command({'op': 'run', 'request_id': 'r1', 'mode': 'component',
-                              'target': 'smp'})
+        reply = proc.command({'op': 'run', 'request_id': 'r1', 'mode': 'component', 'target': 'smp'})
         assert reply['ok'] and reply['accepted'], reply
         end = proc.wait_event('run_end')
         assert end.get('result', {}).get('state') == 'completed', end.get('error') or end

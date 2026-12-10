@@ -1,14 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
-
 import pytest
 
 from swift.dev.webui.component import ComponentError
 from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
 from swift.dev.webui.components.resources import LossComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
-from swift.dev.webui.registry import REGISTRY, LOSS_OPTIONS, OPTIM_OPTIONS, SCHEDULER_OPTIONS
-
+from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, SCHEDULER_OPTIONS
 from ._fakes import MODEL_ID
 
 
@@ -69,8 +67,7 @@ class TestStageContracts:
 
     def test_score_emits_one_column_per_scorer(self):
         rows = [{'messages': [{'role': 'user', 'content': 'q'}]} for _ in range(3)]
-        scorers = [('math', lambda rs: [1.0] * len(rs)),
-                   ('format', lambda rs: [0.5] * len(rs))]
+        scorers = [('math', lambda rs: [1.0] * len(rs)), ('format', lambda rs: [0.5] * len(rs))]
         stage = ScoreStage('sc', {})
         out = stage.invoke({'scorers': scorers, 'trajectory': rows}, [])
         # each wired scorer contributes one named column under rewards.orm on copies of the rows;
@@ -230,11 +227,13 @@ def test_deref_resolves_a_stashed_list_behind_a_handle(monkeypatch):
         second: ObjectRef.from_random(),  # the stashed list holds references that are references again
         nested: inner,
         inner: rows[1],
-        holder: {'rows': [first]},
+        holder: {
+            'rows': [first]
+        },
     }
     payloads[outer] = [first, second]
     payloads[payloads[second]] = rows[1]
-    monkeypatch.setattr(numeric, "_ray_get", lambda ref: payloads[ref])
+    monkeypatch.setattr(numeric, '_ray_get', lambda ref: payloads[ref])
     assert deref(outer) == rows
     assert deref(holder) == {'rows': [rows[0]]}
     assert deref(nested) == rows[1]

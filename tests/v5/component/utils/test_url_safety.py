@@ -2,9 +2,8 @@
 """A refusal must mean the request never went out; every refusal case pairs with its env escape hatch."""
 import http.server
 import os
-import threading
-
 import pytest
+import threading
 
 from swift.dev.utils.url_safety import SafeMediaPath, SafeUrlFetcher
 
@@ -33,7 +32,7 @@ class _Counter(http.server.BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server():
-    handler = type('Handler', (_Counter,), {'hits': 0, 'redirect_to': None})
+    handler = type('Handler', (_Counter, ), {'hits': 0, 'redirect_to': None})
     httpd = http.server.HTTPServer(('127.0.0.1', 0), handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -79,7 +78,7 @@ def test_metadata_address_never_allowed_even_with_internal_escape(monkeypatch):
 
 def test_redirect_hop_is_rechecked(server, monkeypatch):
     httpd_a, handler_a = server
-    handler_b_type = type('H2', (_Counter,), {'hits': 0, 'redirect_to': None})
+    handler_b_type = type('H2', (_Counter, ), {'hits': 0, 'redirect_to': None})
     httpd_b = http.server.HTTPServer(('127.0.0.1', 0), handler_b_type)
     threading.Thread(target=httpd_b.serve_forever, daemon=True).start()
     handler_a.redirect_to = f'http://127.0.0.1:{httpd_b.server_port}/'

@@ -4,10 +4,9 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
-from swift.dev.utils.logger import get_logger
-
 from swift.dev.recipe.artifacts import DatasetArtifact
 from swift.dev.recipe.base import Recipe
+from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
@@ -89,10 +88,9 @@ class CachedDatasetExporter(Recipe):
         # store_encoded materialises the full encode output (input_ids AND vision tensors), so
         # re-encoding is correctly skipped; only store_fields omitting vision columns is unsafe.
         if self.store_encoded and template.model_meta.is_multimodal and self.store_fields:
-            logger.warning(
-                'store_fields is set on a multimodal store_encoded run: if the allow-list omits vision '
-                'columns (pixel_values, image_grid_thw, ...), the cached rows will reach the model without '
-                'their vision tensors. Leave store_fields=None (keep all columns) for a safe cache.')
+            logger.warning('store_fields is set on a multimodal store_encoded run: if the allow-list omits vision '
+                           'columns (pixel_values, image_grid_thw, ...), the cached rows will reach the model without '
+                           'their vision tensors. Leave store_fields=None (keep all columns) for a safe cache.')
 
     def _load_raw(self) -> tuple:
         """Load train (+val) exactly as build_dataset does (same kwargs, same split semantics)."""

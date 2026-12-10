@@ -3,10 +3,9 @@
 and no tool manager."""
 import pytest
 
-from swift.dev.config import RolloutConfig
 from swift.dev.builder import sandbox as sandbox_mod
 from swift.dev.builder.sandbox import SandboxTools, build_env_pool, build_tools, resolve_tool_plugins
-
+from swift.dev.config import RolloutConfig
 
 # --- default-off contract -------------------------------------------------------------
 
@@ -57,9 +56,12 @@ def test_build_env_pool_local_builds_one_slot_per_env(monkeypatch, tmp_path):
     class _FakeLocalEnv:
 
         def __init__(self, root, command_timeout, memory_limit_gb, max_sessions, session_wait_timeout=None):
-            built.update(root=root, command_timeout=command_timeout,
-                         memory_limit_gb=memory_limit_gb, max_sessions=max_sessions,
-                         session_wait_timeout=session_wait_timeout)
+            built.update(
+                root=root,
+                command_timeout=command_timeout,
+                memory_limit_gb=memory_limit_gb,
+                max_sessions=max_sessions,
+                session_wait_timeout=session_wait_timeout)
 
     import twinkle_agentic.envs as envs_mod
     monkeypatch.setattr(envs_mod, 'LocalEnv', _FakeLocalEnv, raising=False)

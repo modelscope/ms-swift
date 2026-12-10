@@ -7,9 +7,8 @@ Constructor contract: ``Cls(model, *, engine_args, device_mesh, template, remote
 from __future__ import annotations
 
 import logging
-from typing import Any, List
-
 from twinkle.sampler import TransformersSampler
+from typing import Any, List
 
 logger = logging.getLogger(__name__)
 

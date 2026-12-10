@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import copy
 import os
+import torch
+import torch.utils.checkpoint
 from collections import OrderedDict
 from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Sequence, Tuple
-
-import torch
-import torch.utils.checkpoint
 
 
 def _rep(v, K):
@@ -35,7 +34,7 @@ def expand_cache(cache, K):
 
 @contextmanager
 def grad_ckpt_disabled(backbone_model):
-    touched = [m for m in backbone_model.modules() if getattr(m, "gradient_checkpointing", False)]
+    touched = [m for m in backbone_model.modules() if getattr(m, 'gradient_checkpointing', False)]
     for m in touched:
         m.gradient_checkpointing = False
     try:
@@ -46,24 +45,24 @@ def grad_ckpt_disabled(backbone_model):
 
 
 def is_hybrid(model) -> bool:
-    cfg = getattr(model, "config", None)
-    tc = getattr(cfg, "text_config", cfg)
-    lt = getattr(tc, "layer_types", None)
-    return bool(lt) and any("linear" in str(t) for t in lt)
+    cfg = getattr(model, 'config', None)
+    tc = getattr(cfg, 'text_config', cfg)
+    lt = getattr(tc, 'layer_types', None)
+    return bool(lt) and any('linear' in str(t) for t in lt)
 
 
-OPT_OPEN = "<|opt|>"
-OPT_CLOSE = "<|/opt|>"
+OPT_OPEN = '<|opt|>'
+OPT_CLOSE = '<|/opt|>'
 N_FEAT = 6
-_PIX_KEYS = ("pixel_values", "image_grid_thw", "pixel_values_videos", "video_grid_thw", "mm_token_type_ids")
+_PIX_KEYS = ('pixel_values', 'image_grid_thw', 'pixel_values_videos', 'video_grid_thw', 'mm_token_type_ids')
 
 
 def find_rope_owner(m, depth: int = 0):
     if depth > 6:
         return None
-    if hasattr(m, "get_rope_index"):
+    if hasattr(m, 'get_rope_index'):
         return m
-    for attr in ("model", "base_model", "module"):
+    for attr in ('model', 'base_model', 'module'):
         sub = getattr(m, attr, None)
         if sub is not None and sub is not m:
             r = find_rope_owner(sub, depth + 1)
@@ -75,23 +74,23 @@ def find_rope_owner(m, depth: int = 0):
 def rope_positions(rope_owner, enc: Dict[str, Any]) -> Optional[torch.Tensor]:
     if rope_owner is None:
         return None
-    mm = enc.get("mm_token_type_ids")
+    mm = enc.get('mm_token_type_ids')
     if mm is None:
         # transformers 5.x wants 0=text 1=image 2=video per token; rebuild it from the ids.
-        cfg = getattr(rope_owner, "config", None)
-        img_id = getattr(cfg, "image_token_id", None)
-        vid_id = getattr(cfg, "video_token_id", None)
-        ids = enc["input_ids"]
+        cfg = getattr(rope_owner, 'config', None)
+        img_id = getattr(cfg, 'image_token_id', None)
+        vid_id = getattr(cfg, 'video_token_id', None)
+        ids = enc['input_ids']
         mm = torch.zeros_like(ids)
         if img_id is not None:
             mm[ids == img_id] = 1
         if vid_id is not None:
             mm[ids == vid_id] = 2
     kw = {
-        "input_ids": enc["input_ids"],
-        "image_grid_thw": enc.get("image_grid_thw"),
-        "video_grid_thw": enc.get("video_grid_thw"),
-        "attention_mask": enc.get("attention_mask"),
+        'input_ids': enc['input_ids'],
+        'image_grid_thw': enc.get('image_grid_thw'),
+        'video_grid_thw': enc.get('video_grid_thw'),
+        'attention_mask': enc.get('attention_mask'),
     }
     try:
         pos, _ = rope_owner.get_rope_index(mm_token_type_ids=mm, **kw)  # transformers >= 5.x
@@ -101,11 +100,11 @@ def rope_positions(rope_owner, enc: Dict[str, Any]) -> Optional[torch.Tensor]:
 
 
 def prefix_inputs(enc: Dict[str, Any], L: int) -> Dict[str, Any]:
-    ids = enc["input_ids"][:, :L]
-    p = {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+    ids = enc['input_ids'][:, :L]
+    p = {'input_ids': ids, 'attention_mask': torch.ones_like(ids)}
     for k in _PIX_KEYS:
         if k in enc:
-            p[k] = enc[k][:, :L] if k == "mm_token_type_ids" else enc[k]
+            p[k] = enc[k][:, :L] if k == 'mm_token_type_ids' else enc[k]
     return p
 
 
@@ -113,18 +112,18 @@ def rows_from_ids(ids, L: int, opens: Sequence[int], closes: Sequence[int], k: O
     ids = list(ids)
     if not opens or not closes:
         return [ids[L:]]
-    head = ids[L : opens[0]]
+    head = ids[L:opens[0]]
     pairs = [(o, c) for o, c in zip(opens, closes) if c >= o]
     if k is not None:
         pairs = pairs[:k]
-    return [head + ids[o : c + 1] for o, c in pairs]
+    return [head + ids[o:c + 1] for o, c in pairs]
 
 
 def _marks(r: Sequence[int], open_ids: Sequence[int], close_ids: Sequence[int]):
     ol, cl = len(open_ids), len(close_ids)
     r = list(r)
-    opens = [k for k in range(len(r) - ol + 1) if r[k : k + ol] == list(open_ids)]
-    closes = [k for k in range(len(r) - cl + 1) if r[k : k + cl] == list(close_ids)]
+    opens = [k for k in range(len(r) - ol + 1) if r[k:k + ol] == list(open_ids)]
+    closes = [k for k in range(len(r) - cl + 1) if r[k:k + cl] == list(close_ids)]
     o_ = opens[0] if opens else 0
     c_ = (closes[-1] + cl - 1) if closes else len(r) - 1
     return o_, c_, list(range(o_ + ol, c_ - cl + 1))
@@ -146,42 +145,43 @@ def branch_forward(  # noqa: C901
     mrope_axes: int = 3,
 ) -> Dict[str, Any]:
     R = len(rows)
-    prefix_ids = penc["input_ids"]
+    prefix_ids = penc['input_ids']
     L = int(prefix_ids.shape[1])
-    kw: Dict[str, Any] = {"input_ids": prefix_ids, "attention_mask": torch.ones_like(prefix_ids), "use_cache": True}
+    kw: Dict[str, Any] = {'input_ids': prefix_ids, 'attention_mask': torch.ones_like(prefix_ids), 'use_cache': True}
     kw.update({k: v for k, v in penc.items() if k in _PIX_KEYS})
     if prefix_pos is not None:
-        kw["position_ids"] = prefix_pos
+        kw['position_ids'] = prefix_pos
     out = backbone(**kw, logits_to_keep=1)
     cache0 = out.past_key_values
     if pos_start is None:
         pos_start = (int(prefix_pos.max()) + 1) if prefix_pos is not None else L
     p0 = int(pos_start)
-    chunk = chunk or int(os.environ.get("MSO_BRANCH_CHUNK", "64"))
+    chunk = chunk or int(os.environ.get('MSO_BRANCH_CHUNK', '64'))
     us, zqs, sums_l, cnts_l, first_l = [], [], [], [], []
     for s in range(0, R, chunk):
-        sub = rows[s : s + chunk]
+        sub = rows[s:s + chunk]
         Rc = len(sub)
         n = max(len(r) for r in sub)
         ids = torch.full((Rc, n), pad_id, device=dev, dtype=torch.long)
         att = torch.zeros((Rc, n), dtype=torch.long, device=dev)
         for i, r in enumerate(sub):
-            ids[i, : len(r)] = torch.tensor(r, device=dev)
-            att[i, : len(r)] = 1
+            ids[i, :len(r)] = torch.tensor(r, device=dev)
+            att[i, :len(r)] = 1
         full_att = torch.cat([torch.ones((Rc, L), dtype=torch.long, device=dev), att], dim=1)
         pos = torch.arange(p0, p0 + n, device=dev)[None, None, :].expand(mrope_axes, Rc, n).contiguous()
         cache_pos = torch.arange(L, L + n, device=dev)
 
-        if torch.is_grad_enabled() and os.environ.get("MSO_BRANCH_CKPT", "0") == "1":
+        if torch.is_grad_enabled() and os.environ.get('MSO_BRANCH_CKPT', '0') == '1':
 
             def _chunk_h_ckpt(ids_, att_, pos_, cpos_, pids_, patt_, ppos_):
                 pkw = {
-                    k: v for k, v in kw.items() if k != "input_ids" and k != "attention_mask" and k != "position_ids"
+                    k: v
+                    for k, v in kw.items() if k != 'input_ids' and k != 'attention_mask' and k != 'position_ids'
                 }
-                pkw["input_ids"] = pids_
-                pkw["attention_mask"] = patt_
+                pkw['input_ids'] = pids_
+                pkw['attention_mask'] = patt_
                 if prefix_pos is not None:
-                    pkw["position_ids"] = ppos_
+                    pkw['position_ids'] = ppos_
                 pout = backbone(**pkw, logits_to_keep=1)
                 c0 = pout.past_key_values
                 o_ = backbone(
@@ -272,7 +272,7 @@ def branch_forward(  # noqa: C901
         feats[:, 3] = dist
         feats[:, 4] = first
         feats[:, 5] = valid.float()
-    return {"u": u, "zq": zq, "feats": feats}
+    return {'u': u, 'zq': zq, 'feats': feats}
 
 
 def branch_questions(
@@ -311,13 +311,12 @@ def branch_questions(
     for g in groups:
         gi = torch.tensor(g, device=dev)
         out.append(
-            (br["u"][gi].float(), br["zq"][g[0]].float(), (br["feats"][gi] if br["feats"] is not None else None))
-        )
+            (br['u'][gi].float(), br['zq'][g[0]].float(), (br['feats'][gi] if br['feats'] is not None else None)))
     return out
 
 
 def add_option_tokens(model, proc, emb_path: Optional[str] = None) -> List[int]:
-    proc.tokenizer.add_special_tokens({"additional_special_tokens": [OPT_OPEN, OPT_CLOSE]})
+    proc.tokenizer.add_special_tokens({'additional_special_tokens': [OPT_OPEN, OPT_CLOSE]})
     n_old = model.get_input_embeddings().weight.shape[0]
     model.resize_token_embeddings(len(proc.tokenizer))
     emb = model.get_input_embeddings().weight
@@ -335,12 +334,11 @@ def add_option_tokens(model, proc, emb_path: Optional[str] = None) -> List[int]:
 
 
 def kev_branch_enabled() -> bool:
-    return os.environ.get("KEV_BRANCH", "1") == "1"
+    return os.environ.get('KEV_BRANCH', '1') == '1'
 
 
-def group_rows_by_prefix(
-    reals: Sequence[List[int]], branch_idx: Sequence[int]
-) -> "OrderedDict[Tuple[int, ...], List[int]]":
+def group_rows_by_prefix(reals: Sequence[List[int]],
+                         branch_idx: Sequence[int]) -> 'OrderedDict[Tuple[int, ...], List[int]]':
     groups: OrderedDict[Tuple[int, ...], List[int]] = OrderedDict()
     for r, (real, bi) in enumerate(zip(reals, branch_idx)):
         groups.setdefault(tuple(real[:bi]), []).append(r)
@@ -359,31 +357,31 @@ def kev_branch_hidden(
     L = len(prefix_ids)
     pids = torch.tensor([prefix_ids], device=dev, dtype=torch.long)
     kw: Dict[str, Any] = {
-        "input_ids": pids,
-        "attention_mask": torch.ones_like(pids),
-        "use_cache": True,
-        "logits_to_keep": 1,
+        'input_ids': pids,
+        'attention_mask': torch.ones_like(pids),
+        'use_cache': True,
+        'logits_to_keep': 1,
     }
     out = backbone(**kw)
     cache0 = out.past_key_values
     R = len(suffixes)
-    chunk = chunk or int(os.environ.get("KEV_BRANCH_CHUNK", "64"))
+    chunk = chunk or int(os.environ.get('KEV_BRANCH_CHUNK', '64'))
     feats: List[Tuple[torch.Tensor, torch.Tensor]] = []
     for s in range(0, R, chunk):
-        sub = suffixes[s : s + chunk]
-        pos_list = gather[s : s + chunk]
+        sub = suffixes[s:s + chunk]
+        pos_list = gather[s:s + chunk]
         Rc = len(sub)
         n = max(len(r) for r in sub)
         ids = torch.full((Rc, n), pad_id, device=dev, dtype=torch.long)
         att = torch.zeros((Rc, n), dtype=torch.long, device=dev)
         for i, r in enumerate(sub):
-            ids[i, : len(r)] = torch.tensor(r, device=dev)
-            att[i, : len(r)] = 1
+            ids[i, :len(r)] = torch.tensor(r, device=dev)
+            att[i, :len(r)] = 1
         full_att = torch.cat([torch.ones((Rc, L), dtype=torch.long, device=dev), att], dim=1)
         pos = torch.arange(L, L + n, device=dev)[None, None, :].expand(3, Rc, n).contiguous()
         cache_pos = torch.arange(L, L + n, device=dev)
 
-        if torch.is_grad_enabled() and os.environ.get("KEV_BRANCH_CKPT", "0") == "1":
+        if torch.is_grad_enabled() and os.environ.get('KEV_BRANCH_CKPT', '0') == '1':
 
             def _chunk_h_ckpt(ids_, att_, pos_, cpos_, pids_, patt_):
                 pout = backbone(input_ids=pids_, attention_mask=patt_, use_cache=True, logits_to_keep=1)
@@ -400,8 +398,7 @@ def kev_branch_hidden(
                 return o_.hidden_states[-1]
 
             h = torch.utils.checkpoint.checkpoint(
-                _chunk_h_ckpt, ids, full_att, pos, cache_pos, pids, torch.ones_like(pids), use_reentrant=False
-            )
+                _chunk_h_ckpt, ids, full_att, pos, cache_pos, pids, torch.ones_like(pids), use_reentrant=False)
         else:
 
             def _chunk_h(ids_, att_, pos_, cpos_):
@@ -426,23 +423,22 @@ def kev_branch_hidden(
 
 
 def kev_forward_branch(  # noqa: C901
-    origin_forward, head, backbone_model, kwargs: Dict[str, Any], meta: Dict[str, Any], pad_id: int = 0
-):
-    input_ids = kwargs.get("input_ids")
+        origin_forward, head, backbone_model, kwargs: Dict[str, Any], meta: Dict[str, Any], pad_id: int = 0):
+    input_ids = kwargs.get('input_ids')
     if input_ids is None or input_ids.dim() != 2:
         return None
-    branch_idx = meta.get("branch_idx")
+    branch_idx = meta.get('branch_idx')
     B = int(input_ids.shape[0])
     if B < 2 or not branch_idx or len(branch_idx) != B:
         return None
-    decide_idx = meta["decide_idx"]
-    opt_idx = meta["opt_idx"]
+    decide_idx = meta['decide_idx']
+    opt_idx = meta['opt_idx']
     if len(decide_idx) != B or len(opt_idx) != B:
         return None
-    attention_mask = kwargs.get("attention_mask")
+    attention_mask = kwargs.get('attention_mask')
     T = int(input_ids.shape[1])
-    left_padding = bool(meta.get("left_padding", False))
-    seq_lens = meta.get("seq_lens")
+    left_padding = bool(meta.get('left_padding', False))
+    seq_lens = meta.get('seq_lens')
     if not seq_lens:
         seq_lens = attention_mask.sum(-1).tolist() if attention_mask is not None else [T] * B
     dev = input_ids.device
@@ -450,7 +446,7 @@ def kev_forward_branch(  # noqa: C901
     reals: List[List[int]] = []
     for r in range(B):
         sl = int(seq_lens[r])
-        real = input_ids[r, T - sl :].tolist() if left_padding else input_ids[r, :sl].tolist()
+        real = input_ids[r, T - sl:].tolist() if left_padding else input_ids[r, :sl].tolist()
         bi, di = int(branch_idx[r]), int(decide_idx[r])
         if not 0 < bi <= di < len(real) or any(not bi <= int(o) < len(real) for o in opt_idx[r]):
             return None
@@ -465,11 +461,9 @@ def kev_forward_branch(  # noqa: C901
     with grad_ckpt_disabled(backbone_model):
         for key, rows in shared:
             prefix = list(key)
-            suffixes = [reals[r][int(branch_idx[r]) :] for r in rows]
-            gather = [
-                (int(decide_idx[r]) - int(branch_idx[r]), [int(o) - int(branch_idx[r]) for o in opt_idx[r]])
-                for r in rows
-            ]
+            suffixes = [reals[r][int(branch_idx[r]):] for r in rows]
+            gather = [(int(decide_idx[r]) - int(branch_idx[r]), [int(o) - int(branch_idx[r]) for o in opt_idx[r]])
+                      for r in rows]
             feats = kev_branch_hidden(origin_forward, prefix, suffixes, gather, dev, pad_id=pad_id)
             for r, f in zip(rows, feats):
                 features[r] = f

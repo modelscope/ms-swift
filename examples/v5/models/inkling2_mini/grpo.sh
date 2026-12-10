@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # inkling2_mini LoRA GRPO: Ray + vLLM colocate on 8 GPUs. Reference-only with a hard prerequisite:
 # the installed vLLM must register the Inkling2Loop architecture (brand-new looped MoE decoder,
 # transformers>=5.24). Rollout decoding happens inside vLLM -- without arch support this run cannot

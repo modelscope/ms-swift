@@ -1,4 +1,6 @@
 # v5 models / paddle_ocr: OCR LoRA SFT of PaddleOCR-VL (PaddlePaddle/PaddleOCR-VL-1.6).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `paddleocr_vl` (swift/dev/model/loader/baidu.py, PaddleOCR1_5Loader; template
 # `paddle_ocr_1_5`). swift resolves it from --model, so no explicit --model_type/--template is needed.

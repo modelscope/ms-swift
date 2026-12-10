@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # inkling2_mini LoRA SFT: transformers backend + FSDP2, 8 GPUs through Ray (run once on the head node).
 # Reference-only (not smoke-run). Requires transformers>=5.24.0. --attn_impl eager is REQUIRED: the
 # looped sliding attention builds a 4D mask, so packing/padding_free are rejected. all-linear auto-excludes

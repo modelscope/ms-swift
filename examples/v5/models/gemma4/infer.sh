@@ -1,4 +1,6 @@
 # v5 models / gemma4: multimodal inference for Google Gemma-4 (gemma4 model_type).
+export USE_SWIFT_V5=1
+
 #
 # model_type = `gemma4` (resolved from --model). `--sampler vllm` serves generation through vLLM; use
 # `--sampler transformers` for the HF engine. Interactive REPL by default (no --dataset): send an image or

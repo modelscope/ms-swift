@@ -4,10 +4,9 @@ requires_<engine> markers skip absent engines; SWIFT_UT_STRICT_SKIP=1 fails whol
 import ctypes
 import importlib.util
 import os
+import pytest
 import re
 import shutil
-
-import pytest
 
 
 def _preload_pip_cudnn():

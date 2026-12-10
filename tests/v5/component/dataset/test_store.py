@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import logging
 import os
-
 import pytest
 from datasets import Dataset as HfDataset
 
-from swift.dev.dataset.storage import (CORE_STORE_FIELDS, KNOWN_STORE_FIELDS, load_dataset_store,
-                                     validate_store_fields, write_dataset_store)
+from swift.dev.dataset.storage import (CORE_STORE_FIELDS, KNOWN_STORE_FIELDS, load_dataset_store, validate_store_fields,
+                                       write_dataset_store)
 
 
 def _rows():
@@ -181,8 +180,15 @@ def test_load_renames_legacy_length_to_lengths(tmp_path):
     """ms-swift 3.x wrote the token count as ``length``; the reader normalises it to ``lengths`` so a
     cache exported by either side loads into the same contract."""
     path = str(tmp_path / 'legacy')
-    rows = [{'input_ids': [1, 2], 'labels': [-100, 2], 'length': 2},
-            {'input_ids': [3, 4, 5], 'labels': [-100, 4, 5], 'length': 3}]
+    rows = [{
+        'input_ids': [1, 2],
+        'labels': [-100, 2],
+        'length': 2
+    }, {
+        'input_ids': [3, 4, 5],
+        'labels': [-100, 4, 5],
+        'length': 3
+    }]
     write_dataset_store(rows, path, backend='arrow')
     ds = load_dataset_store(path)
     assert 'lengths' in ds.column_names and 'length' not in ds.column_names
@@ -210,9 +216,21 @@ def test_delete_filter_uses_longest_of_packed_list(tmp_path):
     real sequence length, i.e. the longest segment, not the list length or its sum."""
     path = str(tmp_path / 'store')
     rows = [
-        {'input_ids': [1], 'labels': [1], 'lengths': [30, 40]},   # longest 40 -> kept at max_length=100
-        {'input_ids': [2], 'labels': [2], 'lengths': [60, 70]},   # longest 70 -> kept
-        {'input_ids': [3], 'labels': [3], 'lengths': [50, 120]},  # longest 120 -> dropped
+        {
+            'input_ids': [1],
+            'labels': [1],
+            'lengths': [30, 40]
+        },  # longest 40 -> kept at max_length=100
+        {
+            'input_ids': [2],
+            'labels': [2],
+            'lengths': [60, 70]
+        },  # longest 70 -> kept
+        {
+            'input_ids': [3],
+            'labels': [3],
+            'lengths': [50, 120]
+        },  # longest 120 -> dropped
     ]
     write_dataset_store(rows, path, backend='arrow')
     ds = load_dataset_store(path, max_length=100, truncation_strategy='delete')

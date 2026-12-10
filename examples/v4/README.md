@@ -14,13 +14,13 @@ USE_SWIFT_V5=0 swift sft \
 
 ## Routing to the v4 CLI
 
-The `swift` CLI defaults to v5 (`swift/dev`). Everything under `examples/v4` and `docs/v4` targets the v4 stack, so every `swift <cmd>` / `megatron <cmd>` command line in those directories is written as:
+The `swift` CLI defaults to v4. Everything under `examples/v4` and `docs/v4` targets the v4 stack, so every `swift <cmd>` / `megatron <cmd>` command line in those directories keeps an explicit `USE_SWIFT_V5=0` prefix:
 
 ```shell
 USE_SWIFT_V5=0 swift sft ...
 USE_SWIFT_V5=0 megatron sft ...
 ```
 
-Put the prefix in front of the other environment assignments (`USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=0 swift sft ...`), or `export USE_SWIFT_V5=0` once in the shell. Without it the v4 arguments are rejected by the v5 CLI, and `megatron`/`sample`/`merge-lora` fail with a redirect error.
+Put the prefix in front of the other environment assignments (`USE_SWIFT_V5=0 CUDA_VISIBLE_DEVICES=0 swift sft ...`), or `export USE_SWIFT_V5=0` once in the shell. The prefix is redundant when the environment is unset, but it protects these examples when the caller has `USE_SWIFT_V5=1` exported; otherwise v4 arguments may be rejected by the v5 CLI, and `megatron`/`sample`/`merge-lora` fail with a redirect error.
 
 The `.py` scripts here import `swift.*` directly, which is the v4 package regardless of the variable, so they do not set it. The exception is a script that shells out to the `swift` CLI (see `train/rft/rft.py`): the child inherits the environment, so it has to set `USE_SWIFT_V5=0` itself.

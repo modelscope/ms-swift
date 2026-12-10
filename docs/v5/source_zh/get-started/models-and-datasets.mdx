@@ -10,7 +10,7 @@ ms-swift 支持纯文本大模型，多模态大模型和任务专用模型的�
 使用其他模型进行训练时，修改 `--model`。模型可以是 ModelScope / Hugging Face 的模型 ID，也可以是本地模型目录：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset 'swift/self-cognition#600' \
     --max_length 2048 \
@@ -31,7 +31,7 @@ CUDA_VISIBLE_DEVICES=0 swift sft \
 默认使用 ModelScope 进行模型和数据集下载。使用 Hugging Face 有两种方式：给 ID 加 `hf://` 前缀（如 `--model hf://Qwen/Qwen3.5-4B`），只影响这一个 ID；或在同一条训练命令上指定 `--use_hf true`，模型 ID 与数据集 ID 随之按 Hugging Face 解析：
 
 ```bash
-CUDA_VISIBLE_DEVICES=0 swift sft \
+CUDA_VISIBLE_DEVICES=0 USE_SWIFT_V5=1 swift sft \
     --model Qwen/Qwen3.5-4B \
     --dataset <Hugging Face 数据集 ID> \
     --use_hf true

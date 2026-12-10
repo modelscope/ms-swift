@@ -1,29 +1,17 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Fast tests for dev CLI self-parsing (argv -> atomic Configs)."""
 from __future__ import annotations
+
 import dataclasses
 import inspect
-
 import pytest
 
 from swift.cli.main import ROUTE_MAPPING, cli_main, resolve_route
 from swift.dev.cli.export import parse_export_configs
 from swift.dev.cli.sft import parse_sft_configs
-from swift.dev.config import (
-    CheckpointConfig,
-    DatasetConfig,
-    DistributedConfig,
-    LoggingConfig,
-    ModelConfig,
-    QuantizeConfig,
-    RLConfig,
-    TemplateConfig,
-    TrainConfig,
-    TunerConfig,
-    bootstrap_run,
-    process_configs,
-)
+from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, ModelConfig,
+                              QuantizeConfig, RLConfig, TemplateConfig, TrainConfig, TunerConfig, bootstrap_run,
+                              process_configs)
 from swift.dev.recipe.utils import _resolve_step_interval
 
 
@@ -42,11 +30,39 @@ def test_defaults_come_from_configs():
 
 def test_explicit_values_land_in_owning_configs():
     configs = parse_sft_configs([
-        '--model', 'm', '--load_args', 'false', '--dataset', 'd1', 'd2', '--val_dataset', 'v', '--torch_dtype', 'bfloat16',
-        '--padding_side', 'left', '--max_length', '256', '--learning_rate', '0.0001', '--save_steps', '500',
-        '--eval_steps', '100', '--logging_steps', '2', '--cp_comm_type', 'p2p', '--tuner_type', 'lora', '--lora_rank',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--dataset',
+        'd1',
+        'd2',
+        '--val_dataset',
+        'v',
+        '--torch_dtype',
+        'bfloat16',
+        '--padding_side',
+        'left',
+        '--max_length',
+        '256',
+        '--learning_rate',
+        '0.0001',
+        '--save_steps',
+        '500',
+        '--eval_steps',
+        '100',
+        '--logging_steps',
+        '2',
+        '--cp_comm_type',
+        'p2p',
+        '--tuner_type',
+        'lora',
+        '--lora_rank',
         '16',
-        '--lora_alpha', '64', '--target_modules', 'q_proj',
+        '--lora_alpha',
+        '64',
+        '--target_modules',
+        'q_proj',
     ])
     model, template, dataset = configs['model_config'], configs['template_config'], configs['dataset_config']
     train, dist, checkpoint = configs['train_config'], configs['distributed_config'], configs['checkpoint_config']
@@ -73,8 +89,18 @@ def test_mapping_annotations_parse_stably_after_other_typing_imports():
     import swift.rollout.gym_env  # noqa: F401 -- reproduces typing Union cache reordering
 
     configs = parse_sft_configs([
-        '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--model_kwargs', '{"x": 1}', '--liger_kernel_config',
-        '{"fused_linear_cross_entropy": true}', '--fsdp_config', '{"limit_all_gathers": true}',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--dataset',
+        'd',
+        '--model_kwargs',
+        '{"x": 1}',
+        '--liger_kernel_config',
+        '{"fused_linear_cross_entropy": true}',
+        '--fsdp_config',
+        '{"limit_all_gathers": true}',
     ])
     model, train, dist = configs['model_config'], configs['train_config'], configs['distributed_config']
     process_configs(model, TemplateConfig(), DatasetConfig(), train, dist)
@@ -84,10 +110,12 @@ def test_mapping_annotations_parse_stably_after_other_typing_imports():
 
 
 def test_legacy_precision_aliases_map_to_torch_dtype():
-    model = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16', 'true'])['model_config']
+    model = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16',
+                               'true'])['model_config']
     assert model.torch_dtype == 'bfloat16'
     with pytest.raises(ValueError, match='Conflicting values for --torch_dtype'):
-        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16', 'true', '--fp16', 'true'])
+        parse_sft_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16', 'true', '--fp16', 'true'])
 
 
 def test_full_training_yields_no_tuner_config():
@@ -119,7 +147,8 @@ def test_unknown_and_unwired_flags_fail_loudly():
 
 
 def test_megatron_aliases_work_on_transformers_backend():
-    train = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--lr', '0.001'])['train_config']
+    train = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--lr',
+                               '0.001'])['train_config']
     assert train.learning_rate == 0.001
 
 
@@ -135,23 +164,28 @@ def test_aliases_accept_space_equals_hyphens_and_equal_double_writes(argv):
 
 def test_aliases_reject_conflicting_double_writes():
     with pytest.raises(ValueError, match='Conflicting values for --learning_rate'):
-        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--lr=0.001', '--learning-rate', '0.002'])
+        parse_sft_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--lr=0.001', '--learning-rate', '0.002'])
     with pytest.raises(ValueError, match='Conflicting values for --torch_dtype'):
-        parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16=1', '--torch-dtype', 'float16'])
+        parse_sft_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16=1', '--torch-dtype', 'float16'])
 
 
 def test_false_precision_alias_does_not_override_canonical_dtype():
     model = parse_sft_configs(
-        ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16=0', '--torch_dtype', 'float16'])['model_config']
+        ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--bf16=0', '--torch_dtype',
+         'float16'])['model_config']
     assert model.torch_dtype == 'float16'
 
 
 def test_unconsumed_existing_configs_fail_loudly():
-    logging = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--report_to', 'wandb'])['logging_config']
+    logging = parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--report_to',
+                                 'wandb'])['logging_config']
     assert logging.report_to == ['wandb']
-    quantize = parse_sft_configs(
-        ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--tuner_type', 'lora', '--quant_method', 'bnb', '--quant_bits',
-         '4'])['quantize_config']
+    quantize = parse_sft_configs([
+        '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--tuner_type', 'lora', '--quant_method', 'bnb',
+        '--quant_bits', '4'
+    ])['quantize_config']
     assert quantize.quant_method == 'bnb' and quantize.quant_bits == 4
     with pytest.raises(ValueError, match='unsupported by `sft`'):
         parse_sft_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--top_p', '0.9'])
@@ -209,11 +243,11 @@ def test_bootstrap_versions_output_and_abspaths_resume(tmp_path):
     assert model.model_kwargs == {'cli_runtime_test': 'yes'}
 
 
-def test_dev_route_switch_defaults_to_v5_with_v4_opt_out(monkeypatch):
-    # v5 is the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v5, and '0' opts into v4.
+def test_dev_route_switch_defaults_to_v4_with_v5_opt_in(monkeypatch):
+    # v4 is the DEFAULT CLI: an unset USE_SWIFT_V5 routes to v4, and '1' opts into v5.
     monkeypatch.delenv('USE_SWIFT_V5', raising=False)
-    assert resolve_route('sft', ROUTE_MAPPING) == 'swift.dev.cli.sft'
-    assert resolve_route('export', ROUTE_MAPPING) == 'swift.dev.cli.export'
+    assert resolve_route('sft', ROUTE_MAPPING) == 'swift.cli.sft'
+    assert resolve_route('export', ROUTE_MAPPING) == 'swift.cli.export'
 
     monkeypatch.setenv('USE_SWIFT_V5', '0')
     assert resolve_route('sft', ROUTE_MAPPING) == 'swift.cli.sft'
@@ -248,16 +282,37 @@ def test_dev_torchrun_route_executes_as_module(monkeypatch):
     cli_main()
     # `swift export --backend megatron` is the single distributed Megatron export entry, so the dev
     # export route relaunches under torchrun as a module when NPROC_PER_NODE/NNODES is set.
-    assert captured['args'][-6:] == [
-        '--module', 'swift.dev.cli.export', '--model', 'm', '--backend', 'megatron'
-    ]
+    assert captured['args'][-6:] == ['--module', 'swift.dev.cli.export', '--model', 'm', '--backend', 'megatron']
 
 
 def test_export_parses_actions_into_existing_configs():
     configs = parse_export_configs([
-        '--model', 'm', '--load_args', 'false', '--adapters', 'a', '--merge_lora', 'true', '--quant_method', 'gptq',
-        '--quant_bits', '4', '--quant_n_samples', '12', '--quant_batch_size', '2', '--group_size', '64',
-        '--dataset', 'd', '--output_dir', 'out', '--exist_ok', 'true', '--test_convert_dtype', 'bfloat16',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--adapters',
+        'a',
+        '--merge_lora',
+        'true',
+        '--quant_method',
+        'gptq',
+        '--quant_bits',
+        '4',
+        '--quant_n_samples',
+        '12',
+        '--quant_batch_size',
+        '2',
+        '--group_size',
+        '64',
+        '--dataset',
+        'd',
+        '--output_dir',
+        'out',
+        '--exist_ok',
+        'true',
+        '--test_convert_dtype',
+        'bfloat16',
     ])
     assert configs['convert_config'].merge_lora is True
     assert configs['convert_config'].exist_ok is True
@@ -266,6 +321,29 @@ def test_export_parses_actions_into_existing_configs():
     assert configs['quantize_config'].quant_n_samples == 12
     assert configs['tuner_config'].adapters == ['a']
     assert configs['checkpoint_config'].output_dir == 'out'
+
+
+@pytest.mark.parametrize('value', [None, '', '0', 'false', 'no', 'off'])
+def test_v4_route_is_the_default(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv('USE_SWIFT_V5', raising=False)
+    else:
+        monkeypatch.setenv('USE_SWIFT_V5', value)
+    assert resolve_route('sft', ROUTE_MAPPING) == ROUTE_MAPPING['sft']
+
+
+@pytest.mark.parametrize('value', ['1', 'true', 'yes', 'on'])
+def test_v5_route_requires_an_explicit_opt_in(monkeypatch, value):
+    from swift.cli.main import DEV_ROUTE_MAPPING
+
+    monkeypatch.setenv('USE_SWIFT_V5', value)
+    assert resolve_route('sft', ROUTE_MAPPING) == DEV_ROUTE_MAPPING['sft']
+
+
+def test_invalid_v5_switch_is_rejected(monkeypatch):
+    monkeypatch.setenv('USE_SWIFT_V5', 'maybe')
+    with pytest.raises(ValueError, match='USE_SWIFT_V5'):
+        resolve_route('sft', ROUTE_MAPPING)
 
 
 def test_all_v5_routes_are_complete(monkeypatch):
@@ -291,8 +369,10 @@ def test_all_cli_parsers_accept_minimal_argv(tmp_path):
 
     assert parse_infer_configs(['--model', 'm', '--load_args', 'false'])['model_config'].model == 'm'
     assert parse_deploy_configs(['--model', 'm', '--load_args', 'false'])['model_config'].model == 'm'
-    assert parse_eval_configs(['--model', 'm', '--load_args', 'false', '--eval_dataset', 'bench'])['eval_config'].eval_dataset == ['bench']
-    assert parse_merge_configs(['--model', 'm', '--load_args', 'false', '--adapters', 'a'])['tuner_config'].adapters == ['a']
+    assert parse_eval_configs(['--model', 'm', '--load_args', 'false', '--eval_dataset',
+                               'bench'])['eval_config'].eval_dataset == ['bench']
+    assert parse_merge_configs(['--model', 'm', '--load_args', 'false', '--adapters',
+                                'a'])['tuner_config'].adapters == ['a']
     for rl_type in ('dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm', 'grpo', 'ppo', 'gkd'):
         configs = parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', rl_type])
         assert configs['rl_config'].rl_type == rl_type
@@ -303,8 +383,26 @@ def test_megatron_rlhf_parser_applies_megatron_surface(monkeypatch):
 
     monkeypatch.setenv('WORLD_SIZE', '4')
     configs = parse_rl_configs([
-        '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rlhf_type', 'dpo', '--lr', '0.0002', '--micro_batch_size', '2',
-        '--global_batch_size', '8', '--bf16', 'true', '--attention_backend', 'fused', '--backend', 'megatron',
+        '--model',
+        'm',
+        '--load_args',
+        'false',
+        '--dataset',
+        'd',
+        '--rlhf_type',
+        'dpo',
+        '--lr',
+        '0.0002',
+        '--micro_batch_size',
+        '2',
+        '--global_batch_size',
+        '8',
+        '--bf16',
+        'true',
+        '--attention_backend',
+        'fused',
+        '--backend',
+        'megatron',
     ])
     assert configs['distributed_config'].backend == 'megatron'
     assert configs['distributed_config'].nproc_per_node == 4
@@ -319,9 +417,9 @@ def test_rl_mode_remote_survives_parse_for_every_family():
     sampler owns its own placement)."""
     from swift.dev.cli.rl import parse_rl_configs
 
-    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'opsd', 'mopd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
-        configs = parse_rl_configs([
-            '--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', rl_type, '--mode', 'remote'])
+    for rl_type in ('grpo', 'ppo', 'rft', 'gkd', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'rm'):
+        configs = parse_rl_configs(
+            ['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', rl_type, '--mode', 'remote'])
         assert configs['distributed_config'].mode == 'remote', rl_type
         assert configs['rollout_config'].sampler_mode is None, rl_type
 
@@ -343,28 +441,41 @@ def test_rl_mode_defaults_to_ray_with_a_disaggregated_sampler():
 # names AND order, or run_rl_configs' single dispatch call binds configs to wrong parameters.
 
 _ONLINE_POSITIONALS = (
-    'model_config', 'template_config', 'dataset_config', 'train_config', 'distributed_config',
-    'checkpoint_config', 'rollout_config', 'rl_config', 'reward_config', 'tuner_config',
-    'generation_config', 'logging_config', 'quantize_config', 'megatron_config', 'moe_config',
+    'model_config',
+    'template_config',
+    'dataset_config',
+    'train_config',
+    'distributed_config',
+    'checkpoint_config',
+    'rollout_config',
+    'rl_config',
+    'reward_config',
+    'tuner_config',
+    'generation_config',
+    'logging_config',
+    'quantize_config',
+    'megatron_config',
+    'moe_config',
 )
 # The offline RLHF family takes no rollout and no generation config (see run_rl_configs' branch).
 _OFFLINE_POSITIONALS = tuple(
     name for name in _ONLINE_POSITIONALS if name not in ('rollout_config', 'generation_config'))
 # What run_rl_configs actually passes to the online recipes: eight positionals, then these.
 _DISPATCH_POSITIONAL_COUNT = 8
-_DISPATCH_KEYWORDS = ('reward_config', 'tuner_config', 'generation_config', 'logging_config',
-                      'quantize_config', 'megatron_config', 'moe_config', 'output_dir')
+_DISPATCH_KEYWORDS = ('reward_config', 'tuner_config', 'generation_config', 'logging_config', 'quantize_config',
+                      'megatron_config', 'moe_config', 'output_dir')
 
 
 def _online_recipes():
     from swift.dev.recipe.distill import run_distill
     from swift.dev.recipe.rft import run_rft
-    return {'rft': run_rft, 'distill(gkd/opsd/mopd)': run_distill}
+    return {'rft': run_rft, 'distill(gkd)': run_distill}
 
 
 def _positionals(recipe):
-    return tuple(p.name for p in inspect.signature(recipe).parameters.values()
-                 if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    return tuple(
+        p.name for p in inspect.signature(recipe).parameters.values()
+        if p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD)
 
 
 @pytest.mark.parametrize('rl_type', sorted(_online_recipes()))
@@ -430,34 +541,39 @@ def test_the_cli_dispatch_binds_against_the_policy_recipe():
     from swift.dev.recipe.configs import RecipeConfigs
     recipe = _policy_recipe()
     configs = RecipeConfigs(
-        model=ModelConfig(), template=TemplateConfig(), dataset=DatasetConfig(), train=TrainConfig(),
+        model=ModelConfig(),
+        template=TemplateConfig(),
+        dataset=DatasetConfig(),
+        train=TrainConfig(),
         distributed=DistributedConfig())
     inspect.signature(recipe).bind(configs, output_dir=object())
     with pytest.raises(TypeError):
         inspect.signature(recipe).bind(*[object()] * _DISPATCH_POSITIONAL_COUNT,
-                                       **{name: object() for name in _DISPATCH_KEYWORDS})
+                                       **{name: object()
+                                          for name in _DISPATCH_KEYWORDS})
 
 
 def _rl_cli_source_path():
     """The CLI module whose policy branch constructs RecipeConfigs (repo root/swift/dev/cli/rl.py)."""
     from pathlib import Path
+
     # parents: [0]=config [1]=component [2]=v5 [3]=tests [4]=repo root.
-    return Path(__file__).resolve().parents[4] / "swift" / "dev" / "cli" / "rl.py"
+    return Path(__file__).resolve().parents[4] / 'swift' / 'dev' / 'cli' / 'rl.py'
 
 
 def _recipe_configs_cli_keywords(source_path):
     """The keyword set the CLI actually passes to ``RecipeConfigs(...)``, read from the source
     with ``ast`` -- not a hardcoded copy of the dataclass, which would never see cli/rl.py."""
     import ast
-    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    tree = ast.parse(source_path.read_text(encoding='utf-8'))
     calls = [
         node for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "RecipeConfigs"
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'RecipeConfigs'
     ]
-    assert len(calls) == 1, f"expected exactly one RecipeConfigs(...) construction in {source_path}, found {len(calls)}"
+    assert len(calls) == 1, f'expected exactly one RecipeConfigs(...) construction in {source_path}, found {len(calls)}'
     call = calls[0]
-    assert not call.args, "RecipeConfigs(...) must be built by keyword; positional args escape the field pin"
-    assert all(kw.arg is not None for kw in call.keywords), "a **splat hides the threaded names from the pin"
+    assert not call.args, 'RecipeConfigs(...) must be built by keyword; positional args escape the field pin'
+    assert all(kw.arg is not None for kw in call.keywords), 'a **splat hides the threaded names from the pin'
     return {kw.arg for kw in call.keywords}
 
 
@@ -470,8 +586,8 @@ def test_recipe_configs_carries_every_config_the_policy_branch_threads():
     threaded = _recipe_configs_cli_keywords(_rl_cli_source_path())
     fields = {f.name for f in dataclasses.fields(RecipeConfigs)}
     assert threaded == fields, (
-        f"cli/rl.py threads {sorted(threaded)} into RecipeConfigs but the dataclass declares "
-        f"{sorted(fields)}; missing={sorted(fields - threaded)} unexpected={sorted(threaded - fields)}")
+        f'cli/rl.py threads {sorted(threaded)} into RecipeConfigs but the dataclass declares '
+        f'{sorted(fields)}; missing={sorted(fields - threaded)} unexpected={sorted(threaded - fields)}')
 
 
 def test_no_signature_line_carries_a_parameter_after_a_comment():
@@ -487,7 +603,7 @@ def test_no_signature_line_carries_a_parameter_after_a_comment():
     looks_like_parameter = re.compile(r"""\b\w+\s*:\s*['\["]|(?<![=!<>])\b\w+\s*=\s*[^=]""")
     offenders = []
     # parents: [0]=config [1]=component [2]=v5 [3]=tests [4]=repo root; dev's tree is root/swift/dev.
-    root = Path(__file__).resolve().parents[4] / "swift" / "dev"
+    root = Path(__file__).resolve().parents[4] / 'swift' / 'dev'
     scanned = 0
     for path in sorted(root.rglob('*.py')):
         source = path.read_text(encoding='utf-8')
@@ -514,6 +630,5 @@ def test_no_signature_line_carries_a_parameter_after_a_comment():
                     offenders.append(f'{path.relative_to(root)}:{number}')
     # Control: a scan that visits nothing passes vacuously, so the visited count is asserted too.
     assert scanned > 100, f'the signature scan only saw {scanned} files under {root}'
-    assert not offenders, (
-        'a comment inside these parameter lists is followed by parameter-looking text, which Python '
-        f'swallows along with the comment: {offenders}')
+    assert not offenders, ('a comment inside these parameter lists is followed by parameter-looking text, which Python '
+                           f'swallows along with the comment: {offenders}')

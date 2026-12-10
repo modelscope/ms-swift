@@ -1,6 +1,8 @@
 # v5 AGENTIC GRPO: multi-turn rollout with TOOL CALLING, LoRA, on 2 GPUs through Ray + vLLM.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
 # swift.dev.recipe.grpo.run_grpo. This builds on ../grpo/grpo.sh (read it first for the GRPO objective); what
 # makes it AGENTIC is `--max_turns` (a multi-turn rollout) + `--tools` (the model can call tools mid-episode).
 #
@@ -31,7 +33,7 @@
 # trajectory is capped by --max_trajectory_tokens (optional). Multi-turn trajectories are longer than a single
 # completion, so --max_length must fit the accumulated turns.
 #
-# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler, --nproc_per_node required). Each episode
+# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler, --parallel_spec dp2 sets the trainer width). Each episode
 # is admitted per-sample on the streaming driver and runs turn-by-turn on its own thread, so multi-turn overlaps
 # naturally; concurrency is bounded by the sandbox env pool's leases.
 #
@@ -67,7 +69,7 @@ swift rl \
     --sandbox_command_timeout 60 \
     --sandbox_memory_limit_gb 2.0 \
     --max_trajectory_tokens 3072 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \

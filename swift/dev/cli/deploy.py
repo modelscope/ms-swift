@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import Any, Dict, List, Optional
 
 from swift.dev.config.adapter_config import has_adapter
@@ -53,32 +54,20 @@ def _strip_adapter_names(argv: List[str]):
 def parse_deploy_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import normalize_sampler, parse_configs_strict, resolve_argv, select_tuner
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DeployConfig,
-        DistributedConfig,
-        GenerationConfig,
-        InferConfig,
-        ModelConfig,
-        PluginConfig,
-        QuantizeConfig,
-        RolloutConfig,
-        RuntimeConfig,
-        TemplateConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DeployConfig, DistributedConfig, GenerationConfig,
+                                  InferConfig, ModelConfig, PluginConfig, QuantizeConfig, RolloutConfig, RuntimeConfig,
+                                  TemplateConfig, TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags('deploy', effective_argv)
     effective_argv, adapter_names = _strip_adapter_names(effective_argv)
-    classes = [ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig,
-               TunerConfig, GenerationConfig, RolloutConfig, InferConfig, DeployConfig, QuantizeConfig,
-               RuntimeConfig]
+    classes = [
+        ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig, TunerConfig,
+        GenerationConfig, RolloutConfig, InferConfig, DeployConfig, QuantizeConfig, RuntimeConfig
+    ]
     # ``sampler_type`` (DeployConfig's twinkle-server sampler kind) and ``strict`` (DatasetConfig's
     # column-mapping gate) are each unique across these Configs, so no owner pinning is needed.
-    configs = parse_configs_strict(
-        classes, effective_argv, command='swift deploy', load_args_default=True)
+    configs = parse_configs_strict(classes, effective_argv, command='swift deploy', load_args_default=True)
     names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'distributed_config',
              'checkpoint_config', 'tuner_config', 'generation_config', 'rollout_config', 'infer_config',
              'deploy_config', 'quantize_config', 'runtime_config')
@@ -87,8 +76,9 @@ def parse_deploy_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     # Re-attach the served names the parser never saw, onto the (possibly checkpoint-resolved) paths.
     tuner_config = result['tuner_config']
     if has_adapter(tuner_config) and adapter_names and len(adapter_names) == len(tuner_config.adapters):
-        tuner_config.adapters = [f'{name}={path}' if name else path
-                                 for name, path in zip(adapter_names, tuner_config.adapters)]
+        tuner_config.adapters = [
+            f'{name}={path}' if name else path for name, path in zip(adapter_names, tuner_config.adapters)
+        ]
     normalize_sampler(result['infer_config'])
     return result
 
@@ -108,8 +98,7 @@ def deploy_main(argv: Optional[List[str]] = None) -> None:
     tuner_config = configs['tuner_config']
     adapters = tuner_config.adapters if has_adapter(tuner_config) else []
     deploy = configs['deploy_config']
-    engine_args = build_engine_args(configs['infer_config'].sampler, configs['infer_config'],
-                                    configs['rollout_config'])
+    engine_args = build_engine_args(configs['infer_config'].sampler, configs['infer_config'], configs['rollout_config'])
     # engine_kwargs is the generic escape hatch into the engine args, merged exactly like the infer
     # and eval commands: without it the field is silently dead under deploy.
     if configs['infer_config'].engine_kwargs:

@@ -1,24 +1,15 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # The infer entry point: plugin load, adapter resolution, optional merge-lora, then the Inferencer.
 from __future__ import annotations
+
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        DatasetConfig,
-        DistributedConfig,
-        GenerationConfig,
-        InferConfig,
-        ModelConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RolloutConfig,
-        TemplateConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
+                                  QuantizeConfig, RewardConfig, RolloutConfig, TemplateConfig, TunerConfig)
 
 logger = get_logger()
 

@@ -1,6 +1,7 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 # ruff: noqa: C901
 from __future__ import annotations
+
 from copy import copy
 from typing import TYPE_CHECKING, List, Optional, Tuple
 
@@ -16,15 +17,13 @@ if TYPE_CHECKING:
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
-    from swift.dev.config import (
-        RewardConfig,
-    )
+    from swift.dev.config import RewardConfig
     from swift.dev.template import Template
 
 logger = get_logger()
 
 
-def rft_group_requests(reward_config: "RewardConfig") -> List[Tuple[str, Optional[str]]]:
+def rft_group_requests(reward_config: 'RewardConfig') -> List[Tuple[str, Optional[str]]]:
     """The disjoint DeviceGroups RFT's frozen reward models need -> ``[(name, spec)]``.
 
     One ``reward_<i>`` group per orm MODEL, matching the names :func:`resolve_reward_scorers`
@@ -32,10 +31,8 @@ def rft_group_requests(reward_config: "RewardConfig") -> List[Tuple[str, Optiona
     """
     from swift.dev.reward.scorer import split_channel
 
-    return [
-        (f"reward_{index}", reward_config.orm_parallel_spec)
-        for index in range(len(split_channel(list(reward_config.orm))[1]))
-    ]
+    return [(f'reward_{index}', reward_config.orm_parallel_spec)
+            for index in range(len(split_channel(list(reward_config.orm))[1]))]
 
 
 def initialize_rft_cluster(
@@ -60,28 +57,20 @@ def initialize_rft_cluster(
     generation_config = configs.generation
     assert rl_config is not None and rollout_config is not None and reward_config is not None
     from swift.dev.builder import build_dp_mesh
-    from swift.dev.builder.streaming import (
-        CONTROL_GROUP,
-        effective_colocate,
-        build_rollout,
-        rollout_sampling_params,
-    )
+    from swift.dev.builder.streaming import CONTROL_GROUP, build_rollout, effective_colocate, rollout_sampling_params
     from swift.dev.loss import configure_loss
 
-    if resource_plan is not None and rollout_config.resource_mode == "adaptive":
-        raise ValueError(
-            "RFT does not support resource_mode='adaptive' (no runtime ClusterAdapter); "
-            "use 'manual' or 'estimate' for a static plan."
-        )
+    if resource_plan is not None and rollout_config.resource_mode == 'adaptive':
+        raise ValueError("RFT does not support resource_mode='adaptive' (no runtime ClusterAdapter); "
+                         "use 'manual' or 'estimate' for a static plan.")
     sp = template_config.sequence_parallel_size
     # mode='remote' runs ONE client process; the sampler / weight sync / rollout take their
     # remote object sources below.
-    remote_run = distributed_config.mode == "remote"
+    remote_run = distributed_config.mode == 'remote'
     # build_dp_mesh is the only seam that reads and validates parallel_spec on the local path, so
     # it must not be gated behind SP>1; ray keeps the gate (see its docstring) so no ray chain moves.
-    sp_mesh = (
-        None if remote_run or (distributed_config.mode == "ray" and sp <= 1) else build_dp_mesh(distributed_config, sp)
-    )
+    sp_mesh = (None if remote_run or
+               (distributed_config.mode == 'ray' and sp <= 1) else build_dp_mesh(distributed_config, sp))
 
     def sft_loss(model):
         if remote_run:
@@ -89,11 +78,11 @@ def initialize_rft_cluster(
 
             configure_remote_loss(model, train_config, task_type=model_config.task_type, model_config=model_config)
         else:
-            configure_loss(model, loss_type="cross_entropy", reduction="sum")
+            configure_loss(model, loss_type='cross_entropy', reduction='sum')
 
     build_config = model_config
     resume = checkpoint_config.resume_from_checkpoint if checkpoint_config is not None else None
-    if resume and not has_adapter(tuner_config) and distributed_config.mode != "remote":
+    if resume and not has_adapter(tuner_config) and distributed_config.mode != 'remote':
         build_config = copy(model_config)
         build_config.model = resume
     model = prepare_training_model(
@@ -112,6 +101,7 @@ def initialize_rft_cluster(
         resource_plan=resource_plan,
         colocate=colocate,
         enable_sampling_replay=rl_config.enable_sampling_replay,
+        router_replay_mode=rl_config.router_replay_mode,
         distributed_config=distributed_config,
         template_config=template_config,
     )
@@ -119,16 +109,20 @@ def initialize_rft_cluster(
     # One rollout for every generation; under ray an actor on the CPU rollout group, remotely an
     # in-process object. Seeded from --seed so rejection sampling reproduces across runs.
     rollout = build_rollout(
-        sampler, template, rollout_config, sampling_params=params, remote=not remote_run, inflight=inflight,
+        sampler,
+        template,
+        rollout_config,
+        sampling_params=params,
+        remote=not remote_run,
+        inflight=inflight,
         seed=train_config.seed,
     )
     from swift.dev.recipe.online import build_policy_stream
 
     engine, _ = build_policy_stream(
-        model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate
-    )
+        model, sampler, rollout_config, distributed_config, resource_plan, colocate=colocate)
     orm_scorers, orm_scorer_names = resolve_reward_scorers(
-        "orm",
+        'orm',
         reward_config=reward_config,
         model_config=model_config,
         template_config=template_config,
@@ -140,16 +134,12 @@ def initialize_rft_cluster(
         quantize_config=quantize_config,
     )
     if not orm_scorers:
-        raise ValueError(
-            "RFT needs at least one --orm scorer: rejection sampling selects completions BY reward, so "
-            "an empty outcome channel would silently train on random samples. Register a rule or place "
-            "a scalar reward model in --orm."
-        )
+        raise ValueError('RFT needs at least one --orm scorer: rejection sampling selects completions BY reward, so '
+                         'an empty outcome channel would silently train on random samples. Register a rule or place '
+                         'a scalar reward model in --orm.')
     if list(reward_config.prm):
-        raise ValueError(
-            "RFT does not consume a --prm channel (it trains on whole completions); put the "
-            "reward in --orm, or use the policy recipe (rl_type=grpo/ppo) for per-token process rewards."
-        )
+        raise ValueError('RFT does not consume a --prm channel (it trains on whole completions); put the '
+                         'reward in --orm, or use the policy recipe (rl_type=grpo/ppo) for per-token process rewards.')
     return RFTResources(
         model=model,
         sampler=sampler,
@@ -162,9 +152,8 @@ def initialize_rft_cluster(
     )
 
 
-def build_rft_driver(
-    configs: RecipeConfigs, *, cluster: RFTResources, prompt_dataloader: DataLoader, num_samples: int, window: int
-) -> StreamingDriver:
+def build_rft_driver(configs: RecipeConfigs, *, cluster: RFTResources, prompt_dataloader: DataLoader, num_samples: int,
+                     window: int) -> StreamingDriver:
     """One round's StreamingDriver: every prompt once, one group of ``num_samples`` per batch.
 
     No checkpoint manager: the policy is frozen for the round, so every group is handed out;
@@ -184,6 +173,7 @@ def build_rft_driver(
         num_train_epochs=1,
         orms=cluster.orm_scorers,
         orm_names=cluster.orm_scorer_names,
-        max_staleness=max(0, math.ceil(window / rollout_config.parameter_sync_step) - 1),
+        max_staleness=max(0,
+                          math.ceil(window / rollout_config.parameter_sync_step) - 1),
         remote=True,
     )

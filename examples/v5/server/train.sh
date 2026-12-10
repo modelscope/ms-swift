@@ -1,5 +1,7 @@
 # v5 server: drive client.py to attach + train multi-LoRA adapters and sample them, all
 # over HTTP against the twinkle-server started by serve.sh.
+export USE_SWIFT_V5=1
+
 #
 # Run serve.sh first (in another shell) and wait until it prints that the gateway is up.
 # This script only issues client calls; it loads no model weights locally.

@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from typing import Any, Dict, List, Optional
 
 
@@ -15,20 +16,9 @@ def parse_sft_configs(
     """
     from swift.dev.cli._megatron_compat import configure_megatron, is_megatron_argv
     from swift.dev.cli.parser import parse_configs, resolve_argv, select_tuner
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        LoggingConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        PluginConfig,
-        QuantizeConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, LoggingConfig, MegatronConfig,
+                                  ModelConfig, MoEConfig, PluginConfig, QuantizeConfig, TemplateConfig, TrainConfig,
+                                  TunerConfig)
 
     effective_argv = resolve_argv(argv)
     is_megatron = is_megatron_argv(effective_argv)
@@ -43,8 +33,8 @@ def parse_sft_configs(
     if remaining:
         raise ValueError(f'Unrecognized arguments: {remaining}. The dev SFT CLI parses the Config surface '
                          'directly; a flag with no matching Config field is refused rather than dropped.')
-    (model_config, plugin_config, template_config, dataset_config, train_config, distributed_config,
-     checkpoint_config, logging_config, tuner, quantize_config, megatron_config, moe_config) = configs[:12]
+    (model_config, plugin_config, template_config, dataset_config, train_config, distributed_config, checkpoint_config,
+     logging_config, tuner, quantize_config, megatron_config, moe_config) = configs[:12]
 
     if is_megatron:
         tuner = configure_megatron(model_config, train_config, distributed_config, tuner)
@@ -84,7 +74,7 @@ def sft_main(argv: Optional[List[str]] = None) -> List[dict]:
         'embedding': run_embedding,
         'reranker': run_reranker,
         'generative_reranker': run_reranker,
-        "decision": run_decision,
+        'decision': run_decision,
     }
     if task_type not in recipes:
         raise ValueError(f'Unsupported SFT task_type: {task_type!r}.')

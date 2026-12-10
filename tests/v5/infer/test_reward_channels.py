@@ -4,8 +4,8 @@ GPU-resident kinds (scalar, independent judge) require ``mode='ray'``."""
 import pytest
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 
-from swift.dev.reward.scorer import (judge_query, parse_judge_score, render_conversation,
-                                      resolve_reward_model as _resolve_reward_model)
+from swift.dev.reward.scorer import judge_query, parse_judge_score, render_conversation
+from swift.dev.reward.scorer import resolve_reward_model as _resolve_reward_model
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 #: The judge template's candidate marker -- only a judge query carries it, so the reused sampler tells a
@@ -19,9 +19,9 @@ def _patch_task_type(monkeypatch, task_type):
     from swift.dev.model.loader.base import LoaderModelInfo
     from tests.v5.tiny import TinyModel
     model_dir = TinyModel.tokenizer_dir(MODEL)
-    monkeypatch.setattr('swift.dev.model.loader.resolve_model_info',
-                        lambda value, **k: LoaderModelInfo(
-                            task_type=task_type, model_type='qwen2', model_dir=model_dir))
+    monkeypatch.setattr(
+        'swift.dev.model.loader.resolve_model_info',
+        lambda value, **k: LoaderModelInfo(task_type=task_type, model_type='qwen2', model_dir=model_dir))
 
 
 # --- _resolve_reward_model: the scalar / generative / api decision -----------------------
@@ -90,13 +90,7 @@ def test_resolve_unknown_task_type_raises(monkeypatch):
 
 
 def test_render_conversation_flattens_role_content_lines():
-    rendered = render_conversation([{
-        'role': 'user',
-        'content': 'hi'
-    }, {
-        'role': 'assistant',
-        'content': 'hello'
-    }])
+    rendered = render_conversation([{'role': 'user', 'content': 'hi'}, {'role': 'assistant', 'content': 'hello'}])
     assert rendered == 'User: hi\nAssistant: hello'
 
 
@@ -113,10 +107,9 @@ def test_judge_query_strips_the_candidate_turn_and_fills_the_template():
     assert query == 'P=[User: Q] C=[A]'
 
 
-@pytest.mark.parametrize(
-    'text,expected',
-    [('Reward: 0.85', 0.85), ('reward: 1', 1.0), ('analysis...\nReward: 0.0', 0.0), ('bare 0.7 here', 0.7),
-     ('no verdict at all', None), ('', None), (None, None)])
+@pytest.mark.parametrize('text,expected', [('Reward: 0.85', 0.85), ('reward: 1', 1.0),
+                                           ('analysis...\nReward: 0.0', 0.0), ('bare 0.7 here', 0.7),
+                                           ('no verdict at all', None), ('', None), (None, None)])
 def testparse_judge_score(text, expected):
     """Prefers the ``Reward: <score>`` convention, falls back to the first bare number, and returns None
     (recorded as nan, never a guessed 0) when nothing numeric is present."""
@@ -136,10 +129,14 @@ def test_scalar_reward_needs_ray(monkeypatch):
     _patch_task_type(monkeypatch, 'seq_cls')
     with pytest.raises(ValueError, match="mode='ray'"):
         run_infer(
-            ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(),
-            InferConfig(num_return_sequences=1, output_format='all'), GenerationConfig(),
+            ModelConfig(task_type='causal_lm'),
+            TemplateConfig(),
+            DatasetConfig(),
+            InferConfig(num_return_sequences=1, output_format='all'),
+            GenerationConfig(),
             reward_config=RewardConfig(prm=['Qwen/Qwen2.5-Math-PRM-7B']),
-            backend='transformers', distributed_config=DistributedConfig(mode='local'))
+            backend='transformers',
+            distributed_config=DistributedConfig(mode='local'))
 
 
 # --- the full generative-judge chain, end to end, no GPU --------------------------------
@@ -187,8 +184,11 @@ class _ScriptedJudgeSampler:
             if _JUDGE_MARKER in content:
                 verdict = next((f'Reward: {score}' for text, score in self.verdicts.items() if text in content),
                                'Reward: 0')
-                seq = SampledSequence(stop_reason='stop', tokens=[0], decoded=verdict,
-                                      new_input_feature=self._feature(traj, [0]) or {'input_ids': [1]})
+                seq = SampledSequence(
+                    stop_reason='stop',
+                    tokens=[0],
+                    decoded=verdict,
+                    new_input_feature=self._feature(traj, [0]) or {'input_ids': [1]})
                 responses.append(SampleResponse(sequences=[seq], prompt_token_ids=[1]))
             else:
                 # one sequence per call (the rollout path asks once per candidate); cycle the answers
@@ -196,12 +196,17 @@ class _ScriptedJudgeSampler:
                 self.gen_index += 1
                 prompt_ids = self.template.tokenizer.encode('prompt', add_special_tokens=False) or [1]
                 tokens = self.template.tokenizer.encode(text, add_special_tokens=False)
-                responses.append(SampleResponse(
-                    sequences=[SampledSequence(
-                        stop_reason='stop', tokens=tokens, decoded=text,
-                        new_input_feature=self._feature(traj, tokens)
-                        or {'input_ids': list(prompt_ids) + list(tokens)})],
-                    prompt_token_ids=prompt_ids))
+                responses.append(
+                    SampleResponse(
+                        sequences=[
+                            SampledSequence(
+                                stop_reason='stop',
+                                tokens=tokens,
+                                decoded=text,
+                                new_input_feature=self._feature(traj, tokens)
+                                or {'input_ids': list(prompt_ids) + list(tokens)})
+                        ],
+                        prompt_token_ids=prompt_ids))
         return responses
 
     def shutdown(self):
@@ -219,20 +224,21 @@ def test_generative_judge_scores_candidates_through_run_infer(template, monkeypa
     """An ``--orm`` naming the sampler's model resolves to ``generative_reuse``: the judge scores
     through the (scripted) sampler and its parsed verdicts are emitted per candidate as exact scores."""
     import swift.dev.builder as builders
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
-                                  TemplateConfig)
+    from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig, TemplateConfig
     from swift.dev.recipe.infer.run_infer import run_infer
 
     _patch_task_type(monkeypatch, 'causal_lm')  # the ORM model is a causal_lm -> a generative judge
     answers = ['good answer', 'bad answer']
     verdicts = {'good answer': 0.9, 'bad answer': 0.2}
-    monkeypatch.setattr(builders, 'load_prompt_only_rows',
-                        lambda *a, **k: [{'messages': [{
-                            'role': 'user',
-                            'content': 'Say something.'
-                        }]}])
+    monkeypatch.setattr(builders, 'load_prompt_only_rows', lambda *a, **k: [{
+        'messages': [{
+            'role': 'user',
+            'content': 'Say something.'
+        }]
+    }])
     monkeypatch.setattr(
-        builders, 'build_sampler',
+        builders,
+        'build_sampler',
         lambda model_config, *, template=None, **kwargs: _ScriptedJudgeSampler(template, answers, verdicts))
 
     rows = run_infer(

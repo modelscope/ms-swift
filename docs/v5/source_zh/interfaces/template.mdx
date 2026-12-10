@@ -12,7 +12,7 @@ description: 模板选择，messages 编码，多模态输入，thinking 与 los
 ms-swift 根据模型注册信息选择默认模板，也可以显式指定：
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --model_type qwen3_5 \
     --template qwen3_5 \
     --torch_dtype bfloat16 \
@@ -103,7 +103,7 @@ SFT 默认监督 assistant 回复，prompt 和 padding 位置的 `labels` 为 `-
 `enable_thinking` 控制支持该开关的模型在推理时是否添加 thinking 生成前缀；它不会为没有推理能力的模型增加能力。`preserve_thinking` 决定历史回复中的 thinking 是否保留。训练数据中的推理过程属于目标内容，应与部署时采用的模板约定一致。
 
 ```bash
-swift infer --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift infer --model Qwen/Qwen3.5-4B \
     --sampler transformers \
     --enable_thinking false \
     --max_new_tokens 512

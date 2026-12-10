@@ -2,9 +2,8 @@
 
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple, Type
-
 from transformers import PreTrainedTokenizerBase
+from typing import List, Optional, Tuple, Type
 
 from .base import Template
 from .utils import Prompt, Word
@@ -30,7 +29,7 @@ class TemplateMeta:
     prefix: Prompt
     prompt: Prompt
     chat_sep: Optional[Prompt]
-    suffix: Prompt = field(default_factory=lambda: [["eos_token_id"]])
+    suffix: Prompt = field(default_factory=lambda: [['eos_token_id']])
     template_cls: Type[Template] = Template
     system_prefix: Optional[Prompt] = None
     default_system: Optional[str] = None
@@ -48,8 +47,8 @@ class TemplateMeta:
     detect_thinking_default_from_jinja: bool = False
     #: Thinking-only models ignore an explicit request to disable reasoning.
     force_thinking: bool = False
-    thinking_prefix: str = ""  # response prefix when thinking is enabled
-    non_thinking_prefix: str = ""  # response prefix without thinking (the empty thinking block)
+    thinking_prefix: str = ''  # response prefix when thinking is enabled
+    non_thinking_prefix: str = ''  # response prefix without thinking (the empty thinking block)
     #: empty think block the official jinja places before the final response of a training render
     #: (Qwen3-style templates); None when the official renders the final turn as bare content.
     train_final_think_block: Optional[str] = None
@@ -71,17 +70,17 @@ class TemplateMeta:
     #: A prompt-final opener distinct from the response opener (LLaVA-OneVision writes
     #: 'assistant \n' before a response but 'assistant\n' at the generation prompt).
     generation_opener: Optional[Prompt] = None
-    history_thinking_prefix: str = ""  # head of a history turn once its thinking is removed
+    history_thinking_prefix: str = ''  # head of a history turn once its thinking is removed
     #: Content markers to encode as ordinary text, like the official `allow_special=False` path.
     content_text_markers: List[str] = field(default_factory=list)
 
-    def to_generate_template_meta(self) -> "TemplateMeta":
+    def to_generate_template_meta(self) -> 'TemplateMeta':
         """The generation-only variant for ``use_chat_template=False``: bare ``{{QUERY}}`` prompt, bos on."""
         self = deepcopy(self)  # stop_words: the copy keeps init()'s eos append off the registry meta
         return TemplateMeta(
             self.template_type,
             prefix=[],
-            prompt=["{{QUERY}}"],
+            prompt=['{{QUERY}}'],
             chat_sep=None,
             template_cls=self.template_cls,
             auto_add_bos=True,
@@ -90,11 +89,11 @@ class TemplateMeta:
 
     @staticmethod
     def _has_system(prefix_or_prompt: Prompt) -> bool:
-        return any("{{SYSTEM}}" in p for p in prefix_or_prompt)
+        return any('{{SYSTEM}}' in p for p in prefix_or_prompt)
 
     @staticmethod
     def _replace_system(prefix: Prompt) -> Prompt:
-        return [p.replace("{{SYSTEM}}", "") if isinstance(p, str) else p for p in prefix]
+        return [p.replace('{{SYSTEM}}', '') if isinstance(p, str) else p for p in prefix]
 
     def _check_template_meta(self):
         for x in [self.prefix, self.prompt, self.suffix]:
@@ -106,17 +105,16 @@ class TemplateMeta:
         if self.force_thinking:
             self.default_enable_thinking = True
         if self._has_system(self.prefix):
-            assert self.system_prefix is None, "The prefix already contains {{SYSTEM}}."
+            assert self.system_prefix is None, 'The prefix already contains {{SYSTEM}}.'
             self.system_prefix = self.prefix
             self.prefix = self._replace_system(self.prefix)
 
         self.is_post_system = self._has_system(self.prompt)  # mistral_nemo
         assert not (self.tools_after_system and self.is_post_system), (
-            "tools_after_system needs a system block ahead of the turns, not a post-system prompt"
-        )
+            'tools_after_system needs a system block ahead of the turns, not a post-system prompt')
         if self.is_post_system:
             self.system_prompt = self.prompt
-            self.prompt = [context for context in self.prompt if "{{SYSTEM}}" not in context]
+            self.prompt = [context for context in self.prompt if '{{SYSTEM}}' not in context]
 
         if self.system_prefix is None and not self.is_post_system:
             self.support_system = False
@@ -139,7 +137,7 @@ class TemplateMeta:
         return res_value
 
     def init(self, tokenizer: PreTrainedTokenizerBase) -> None:
-        for key in ["prefix", "prompt", "chat_sep", "suffix", "system_prefix", "response_opener"]:
+        for key in ['prefix', 'prompt', 'chat_sep', 'suffix', 'system_prefix', 'response_opener']:
             value = getattr(self, key)
             value = self._token_attr_to_id(tokenizer, value)
             setattr(self, key, value)
@@ -167,5 +165,4 @@ class TemplateMeta:
     def check_system(self, system: Optional[str]) -> None:
         if system is not None and not self.support_system:
             raise NotImplementedError(
-                f"The template does not support `system`, template_type: {self.template_type}, system: {system}"
-            )
+                f'The template does not support `system`, template_type: {self.template_type}, system: {system}')

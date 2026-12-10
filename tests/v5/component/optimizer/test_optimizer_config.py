@@ -28,20 +28,18 @@ def _recording_megatron_model():
 
 def _configure(**cfg_kwargs):
     """Run configure_optimizer against a recording Megatron model; return the recorded calls."""
-    from swift.dev.config import DistributedConfig, TrainConfig
     from swift.dev.builder.optimizer import configure_optimizer
+    from swift.dev.config import DistributedConfig, TrainConfig
 
     cfg = TrainConfig(**cfg_kwargs)
     model = _recording_megatron_model()
     # the megatron branch is selected by DistributedConfig, not by the model's class
-    configure_optimizer(model, cfg, num_training_steps=10,
-                        distributed_config=DistributedConfig(backend='megatron'))
+    configure_optimizer(model, cfg, num_training_steps=10, distributed_config=DistributedConfig(backend='megatron'))
     return model.calls
 
 
 def test_megatron_forwards_weight_decay_clip_grad_and_decay_style():
-    calls = _configure(
-        learning_rate=3e-5, weight_decay=0.123, clip_grad=0.456, lr_scheduler='linear', warmup_ratio=0.1)
+    calls = _configure(learning_rate=3e-5, weight_decay=0.123, clip_grad=0.456, lr_scheduler='linear', warmup_ratio=0.1)
 
     _, opt_kwargs = calls['optimizer']
     assert opt_kwargs['weight_decay'] == 0.123
@@ -67,7 +65,6 @@ def test_megatron_weight_decay_survives_a_scheduler_step():
     """OptimizerParamScheduler.step() rewrites param_group['weight_decay'] every step, so forwarding
     weight_decay to set_optimizer alone holds for zero steps."""
     import torch
-
     from twinkle.model.megatron import MegatronModel
 
     calls = _configure(learning_rate=3e-5, weight_decay=0.123, lr_scheduler='cosine')
@@ -104,14 +101,8 @@ def test_megatron_ramped_weight_decay_uses_both_ends():
 
 def _validate(**cfg_kwargs):
     """Run validate_configs on a minimal Megatron config, overriding TrainConfig fields."""
-    from swift.dev.config import (
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-        validate_configs,
-    )
+    from swift.dev.config import (DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig,
+                                  validate_configs)
 
     validate_configs(
         ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), TrainConfig(**cfg_kwargs),
@@ -136,15 +127,9 @@ def test_grad_clipping_threshold_is_one_knob_on_both_backends():
     The clipping threshold means the same thing in both, so setting it under either name must take
     effect rather than raise.
     """
-    from swift.dev.config import (
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-        validate_configs,
-    )
     from swift.dev.builder.optimizer import resolve_max_grad_norm
+    from swift.dev.config import (DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig,
+                                  validate_configs)
 
     # Neither name is backend-restricted.
     _validate(max_grad_norm=0.5)
@@ -170,15 +155,9 @@ def test_megatron_recompute_flag_mismatch_warns_but_contradiction_fails(monkeypa
     Records are collected off the module logger, not caplog: swift's logging setup turns propagation
     off, so nothing reaches pytest's root handler.
     """
-    from swift.dev.config import (
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-        validate_configs,
-    )
+    from swift.dev.config import DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig
     from swift.dev.config import validate as validate_mod
+    from swift.dev.config import validate_configs
 
     warnings: list = []
     monkeypatch.setattr(validate_mod.logger, 'warning', lambda msg, *a: warnings.append(msg))
@@ -233,14 +212,8 @@ def test_megatron_optimizer_fields_are_refused_on_the_hf_backend():
     start_weight_decay is checked at 0.0 on purpose -- ramping up from no decay is the ordinary use,
     and a falsy value must still count as "the user set this" (see _is_off).
     """
-    from swift.dev.config import (
-        DatasetConfig,
-        DistributedConfig,
-        ModelConfig,
-        TemplateConfig,
-        TrainConfig,
-        validate_configs,
-    )
+    from swift.dev.config import (DatasetConfig, DistributedConfig, ModelConfig, TemplateConfig, TrainConfig,
+                                  validate_configs)
 
     for field, value in (('weight_decay_incr_style', 'linear'), ('start_weight_decay', 0.0), ('end_weight_decay', 0.1)):
         with pytest.raises(ValueError, match=field):
@@ -265,9 +238,9 @@ def test_hf_backed_schedules_reproduce_hf_lr_curve(swift_name, specific):
     diverging curve rather than a plausible-looking run.
     """
     import torch
+    from transformers import get_scheduler
 
     from swift.dev.utils.naming import resolve_scheduler
-    from transformers import get_scheduler
 
     def curve(build):
         param = torch.nn.Parameter(torch.zeros(2))
@@ -347,8 +320,8 @@ def _recording_hf_model():
 
 def _hf_warmup_steps(warmup_ratio, num_training_steps):
     """The warmup step count dev actually hands to the HF scheduler."""
-    from swift.dev.config import TrainConfig
     from swift.dev.builder.optimizer import configure_optimizer
+    from swift.dev.config import TrainConfig
 
     model = _recording_hf_model()
     configure_optimizer(
@@ -378,7 +351,6 @@ def test_hf_warmup_steps_match_transformers_exactly(warmup_ratio, num_training_s
     anchor passes the ratio through ``warmup_steps``.
     """
     import warnings
-
     from transformers import TrainingArguments
 
     with warnings.catch_warnings():
@@ -440,12 +412,11 @@ def test_hf_lr_curve_matches_transformers_with_nonzero_warmup(sched_type, warmup
     dev does not reuse HF's get_scheduler -- 'cosine'/'linear' go to twinkle's own warmup schedulers
     and the rest to dev/scheduler.py adapters -- so equality of the curve must be asserted.
     """
-    import warnings
-
     import torch
+    import warnings
+    from transformers import TrainingArguments, get_scheduler
 
     from swift.dev.utils.naming import resolve_scheduler
-    from transformers import TrainingArguments, get_scheduler
 
     # resolve_scheduler returns a CLASS for dev adapters but a twinkle NAME for cosine/linear; resolve
     # the name the same way twinkle does so this drives whatever the real run would drive.

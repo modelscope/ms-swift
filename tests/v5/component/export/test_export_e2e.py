@@ -3,7 +3,6 @@
 # transformers pin; bnb load-time quantization needs a GPU (slow + accel(1) below).
 import json
 import os
-
 import pytest
 
 from tests.v5.tiny import TinyData, TinyModel
@@ -51,9 +50,10 @@ def test_merge_lora_matches_online_peft_and_hand_computed_delta(tmp_path, tiny_b
     """
     import torch
     from safetensors.torch import load_file
+    from transformers import AutoModelForCausalLM
+
     from swift.dev.config import TemplateConfig, TunerConfig
     from swift.dev.recipe.export import run_merge_lora
-    from transformers import AutoModelForCausalLM
 
     merged_dir = run_merge_lora(
         _model_config(tiny_base),
@@ -99,8 +99,10 @@ def test_merge_lora_directory_semantics(tmp_path, tiny_base, lora_adapter):
     from swift.dev.config import TemplateConfig, TunerConfig
     from swift.dev.recipe.export import run_merge_lora
 
-    merged = run_merge_lora(_model_config(tiny_base), TunerConfig(adapters=[lora_adapter]),
-                            template_config=TemplateConfig(template='qwen2_5'))
+    merged = run_merge_lora(
+        _model_config(tiny_base),
+        TunerConfig(adapters=[lora_adapter]),
+        template_config=TemplateConfig(template='qwen2_5'))
     assert merged == f'{lora_adapter}-merged'
 
     marker = os.path.join(merged, 'sentinel.txt')
@@ -108,14 +110,19 @@ def test_merge_lora_directory_semantics(tmp_path, tiny_base, lora_adapter):
         f.write('keep me')
     weights = os.path.join(merged, 'model.safetensors')
     first_mtime = os.path.getmtime(weights)
-    again = run_merge_lora(_model_config(tiny_base), TunerConfig(adapters=[lora_adapter]),
-                           template_config=TemplateConfig(template='qwen2_5'))
+    again = run_merge_lora(
+        _model_config(tiny_base),
+        TunerConfig(adapters=[lora_adapter]),
+        template_config=TemplateConfig(template='qwen2_5'))
     assert again == merged
     assert os.path.isfile(marker)  # untouched: skip() short-circuits without replace_if_exists
     assert os.path.getmtime(weights) == first_mtime  # the weights were not re-written either
 
-    replaced = run_merge_lora(_model_config(tiny_base), TunerConfig(adapters=[lora_adapter]),
-                              template_config=TemplateConfig(template='qwen2_5'), replace_if_exists=True)
+    replaced = run_merge_lora(
+        _model_config(tiny_base),
+        TunerConfig(adapters=[lora_adapter]),
+        template_config=TemplateConfig(template='qwen2_5'),
+        replace_if_exists=True)
     assert replaced == merged
     assert os.path.getmtime(weights) >= first_mtime  # replace_if_exists re-wrote the weights
     # 'replace' means re-writing the artifact, not wiping the directory: unrelated files survive.
@@ -129,8 +136,8 @@ def test_quant_n_samples_truncates_the_calibration_set(tmp_path, tiny_base):
     """Exactly ``n_samples`` encoded rows feed the calibration blocks — never the whole dataset
     (an uncapped loop would let a large dataset dominate the quantization run)."""
     from swift.dev.builder import build_template, load_model_processor
-    from swift.dev.recipe.export.quantize import ModelQuantizer
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
+    from swift.dev.recipe.export.quantize import ModelQuantizer
 
     dataset_path = TinyData.sft(tmp_path / 'calib.jsonl', n=4)
     _, processor = load_model_processor(ModelConfig(model=tiny_base, model_type='qwen2'))
@@ -138,8 +145,7 @@ def test_quant_n_samples_truncates_the_calibration_set(tmp_path, tiny_base):
     template.set_mode('train')
 
     blocks = ModelQuantizer._build_calib_data(
-        'gptq', template, DatasetConfig(dataset=[dataset_path]),
-        max_length=16, n_samples=1, is_multimodal=False)
+        'gptq', template, DatasetConfig(dataset=[dataset_path]), max_length=16, n_samples=1, is_multimodal=False)
 
     # The blocks carry exactly ONE encoded row's tokens, truncated to whole block_size units
     # (the tail beyond the last full block is dropped by design).
@@ -160,6 +166,7 @@ def test_export_cached_dataset_roundtrip(tmp_path, tiny_base):
     """The cache is a standalone load_from_disk target whose encoded features match the in-memory
     template.encode output row by row."""
     from datasets import load_from_disk
+
     from swift.dev.builder import build_template, load_model_processor
     from swift.dev.config import DatasetConfig, ModelConfig, TemplateConfig
     from swift.dev.recipe.export import export_cached_dataset
@@ -170,7 +177,8 @@ def test_export_cached_dataset_roundtrip(tmp_path, tiny_base):
         ModelConfig(model=tiny_base, model_type='qwen2'),
         TemplateConfig(template='qwen2_5'),
         DatasetConfig(dataset=[dataset_path], split_dataset_ratio=0),
-        output_dir=output_dir, store_encoded=True)
+        output_dir=output_dir,
+        store_encoded=True)
     assert val_dir is None  # split_dataset_ratio=0 -> no val split
     assert train_dir == os.path.join(output_dir, 'train')
 
@@ -204,15 +212,17 @@ def test_bnb_quantize_e2e_produces_a_loadable_4bit_model(tmp_path, tiny_base):
     """bnb 4-bit load-time quantization: the config declares the scheme, reloading materializes
     packed 4-bit weights, and generation runs on the result."""
     import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
     from swift.dev.config import QuantizeConfig, TemplateConfig
     from swift.dev.recipe.export import run_quantize
-    from transformers import AutoModelForCausalLM, AutoTokenizer
 
     out = run_quantize(
         _model_config(tiny_base, torch_dtype='bfloat16'),
         TemplateConfig(template='qwen2_5'),
         QuantizeConfig(quant_method='bnb', quant_bits=4),
-        output_dir=str(tmp_path / 'bnb-out'), exist_ok=True)
+        output_dir=str(tmp_path / 'bnb-out'),
+        exist_ok=True)
 
     with open(os.path.join(out, 'config.json')) as f:
         quantization_config = json.load(f)['quantization_config']

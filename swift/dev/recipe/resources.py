@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Tuple
 
@@ -8,6 +9,7 @@ if TYPE_CHECKING:
     from twinkle.dataloader import DataLoader
     from twinkle.processor import RoutingReplay, TrajectoryFilter, TrajectoryUpdate
     from twinkle.reward import FunctionWorker, GenerativeWorker
+    from twinkle.teacher import TeacherCluster
     from twinkle_agentic.async_rl import ClusterAdapter
     from twinkle_agentic.rollout import MultiTurnRollout
 
@@ -45,11 +47,8 @@ class OnlineResources:
 
     def closers(self) -> List[Tuple[str, int, Callable[[], None]]]:
         """``owned()`` reduced to what has a ``close``, in the order the teardown should run."""
-        return [
-            (label, id(actor), close)
-            for label, actor in self.owned()
-            if actor is not None and callable(close := getattr(actor, "close", None))
-        ]
+        return [(label, id(actor), close) for label, actor in self.owned()
+                if actor is not None and callable(close := getattr(actor, 'close', None))]
 
 
 @dataclass(kw_only=True)
@@ -58,7 +57,7 @@ class PolicyResources(OnlineResources):
     critic: Optional[TrainingModel] = None
     adapter: Optional[ClusterAdapter] = None
     reference: Optional[TrainingModel] = None
-    teacher: Optional[TrainingModel] = None
+    teacher: Optional[TeacherCluster] = None
     orm_scorers: list[FunctionWorker | GenerativeWorker] = field(default_factory=list)
     orm_names: list[str] = field(default_factory=list)
     prm_scorers: list[FunctionWorker] = field(default_factory=list)
@@ -71,35 +70,33 @@ class PolicyResources(OnlineResources):
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
-            ("adapter", self.adapter),
-            ("reference", self.reference),
-            ("teacher", self.teacher),
-            ("advantage", self.advantage),
-            ("routing", self.routing),
-            ("privileged", self.privileged),
-            ("traj_filter", self.traj_filter),
-            ("prm_segment", self.prm_segment),
-            ("traj_update", self.traj_update),
-            *((f"orm_scorers[{i}]", scorer) for i, scorer in enumerate(self.orm_scorers)),
-            *((f"prm_scorers[{i}]", scorer) for i, scorer in enumerate(self.prm_scorers)),
+            ('adapter', self.adapter),
+            ('reference', self.reference),
+            ('teacher', self.teacher),
+            ('advantage', self.advantage),
+            ('routing', self.routing),
+            ('privileged', self.privileged),
+            ('traj_filter', self.traj_filter),
+            ('prm_segment', self.prm_segment),
+            ('traj_update', self.traj_update),
+            *((f'orm_scorers[{i}]', scorer) for i, scorer in enumerate(self.orm_scorers)),
+            *((f'prm_scorers[{i}]', scorer) for i, scorer in enumerate(self.prm_scorers)),
         ]
 
 
 @dataclass(kw_only=True)
 class DistillResources(OnlineResources):
-    """The distillation cluster; ``teacher_options`` describes the teachers for :func:`teacher_signal`."""
+    """The distillation cluster; GKD consumes the shared teacher component directly."""
 
-    teachers: list[TrainingModel]
-    signal: str
-    teacher_options: dict[str, Any]
+    teacher: Optional[TeacherCluster] = None
     adapter: Optional[ClusterAdapter] = None
     privileged: Optional[PrivilegedView] = None
 
     def owned(self) -> List[Tuple[str, Any]]:
         return [
-            ("adapter", self.adapter),
-            ("privileged", self.privileged),
-            *((f"teachers[{i}]", teacher) for i, teacher in enumerate(self.teachers)),
+            ('adapter', self.adapter),
+            ('teacher', self.teacher),
+            ('privileged', self.privileged),
         ]
 
 
@@ -109,4 +106,4 @@ class RFTResources(OnlineResources):
     orm_scorer_names: list[str]
 
     def owned(self) -> List[Tuple[str, Any]]:
-        return [*((f"orm_scorers[{i}]", scorer) for i, scorer in enumerate(self.orm_scorers))]
+        return [*((f'orm_scorers[{i}]', scorer) for i, scorer in enumerate(self.orm_scorers))]

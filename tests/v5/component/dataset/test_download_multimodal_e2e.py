@@ -5,14 +5,13 @@ row's image name against the unpacked folder, drop rows whose file is absent), d
 local ``file://`` archive so the whole fetch/resolve/drop/encode chain runs offline. One slow
 test crosses the network to prove the transport hop; it skips when unreachable.
 """
+import numpy as np
 import os
+import pytest
 import shutil
 import socket
-import zipfile
-
-import numpy as np
-import pytest
 import torch
+import zipfile
 from datasets import Dataset as HfDataset
 from PIL import Image
 
@@ -133,8 +132,13 @@ def test_archive_dataset_fetches_resolves_drops_and_encodes(vl_template, tmp_pat
 
     def row(name):
         return {
-            'messages': [{'role': 'user', 'content': '<image>What is this?'},
-                         {'role': 'assistant', 'content': 'A cat.'}],
+            'messages': [{
+                'role': 'user',
+                'content': '<image>What is this?'
+            }, {
+                'role': 'assistant',
+                'content': 'A cat.'
+            }],
             'images': name,
         }
 

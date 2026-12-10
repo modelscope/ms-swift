@@ -1,4 +1,6 @@
 # v5 GRPO + MTP: train the model's own multi-token-prediction head and use it as the rollout drafter.
+export USE_SWIFT_V5=1
+
 #
 # MTP is three coupled pieces. Each one alone is a silent no-op, which is why they are set together:
 #
@@ -60,7 +62,7 @@ swift rl \
     --mtp_loss_scaling_factor 0.2 \
     --mtp_decoder_input_detach true \
     --orm accuracy \
-    --nproc_per_node 4 \
+    --parallel_spec dp4 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.30 \
     --offload_optimizer true \

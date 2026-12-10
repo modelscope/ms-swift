@@ -9,14 +9,14 @@ from .base import ModelLoader, register_model
 
 @register_model
 class BgeRerankerLoader(ModelLoader):
-    model_type = "bge_reranker"
-    model_cls = "transformers:AutoModelForSequenceClassification"
-    architectures = ["XLMRobertaForSequenceClassification"]
-    template = "bge_reranker"
-    task_type = "reranker"
-    tags = ["reranker"]
+    model_type = 'bge_reranker'
+    model_cls = 'transformers:AutoModelForSequenceClassification'
+    architectures = ['XLMRobertaForSequenceClassification']
+    template = 'bge_reranker'
+    task_type = 'reranker'
+    tags = ['reranker']
     models = [
-        "BAAI/bge-reranker-base",
-        "BAAI/bge-reranker-v2-m3",
-        "BAAI/bge-reranker-large",
+        'BAAI/bge-reranker-base',
+        'BAAI/bge-reranker-v2-m3',
+        'BAAI/bge-reranker-large',
     ]

@@ -1,4 +1,6 @@
 # v5 eval: score a LoRA adapter, loaded live into the engine.
+export USE_SWIFT_V5=1
+
 #
 # --adapters points at a trained checkpoint; the engine is built with LoRA enabled and the adapter is
 # selected for every request, so there is no merge step and no merged weights on disk. (eval scores a

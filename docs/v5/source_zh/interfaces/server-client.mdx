@@ -118,7 +118,7 @@ applications:
       max_length: 2048
       mixed_precision: bf16
       gradient_checkpointing: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: model, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -141,7 +141,7 @@ applications:
         max_model_len: 4096
         gpu_memory_utilization: 0.5
         enable_lora: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: sampler, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -222,7 +222,7 @@ model application 默认是 `causal_lm` 的基座宿主。训练序列分类、r
       num_labels: 3               # seq_cls 必填
       train_mode: lora
       max_loras: 2
-      nproc_per_node: 1
+      parallel_spec: dp1
 ```
 
 | 任务 | 读出方式 | 配置方式 | 用途 |
@@ -360,7 +360,7 @@ Tinker SDK 中的 `create_sampling_client(model_path=...)` 直接接受 `twinkle
 不写客户端代码时，`swift` 命令行以 `--mode remote` 接入同一服务端：命令行与 recipe 在客户端运行，数据读取与模板编码留在客户端进程，模型计算发往服务端。这是 Twinkle 客户端与 Tinker SDK 之外的第三种入口，服务端不需要为此额外配置。
 
 ```bash
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
     --model Qwen/Qwen3.5-4B \
@@ -397,6 +397,8 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 ## Checkpoint 与多租户
 
 服务端保存返回 `twinkle://` URI，表示受管理的远端 checkpoint，不是客户端文件路径。优先使用服务端存储；只有两端确实共享文件系统时，客户端传入的目录才可能成为服务端可用路径。恢复训练需要 adapter，optimizer 状态和算法进度；仅有采样用 adapter 不足以等价恢复训练。
+
+当前 remote `SaveRequest` 只传输 `consumed_train_samples`，不传输 `component_states`。因此 resume 通过 `skip_consumed_samples` 恢复累计样本计数，而不是完整的 streaming driver 或 weight-manager 状态；超出该累计计数位置的进度不会恢复。
 
 同一基础模型可承载多个命名 LoRA adapter。session / token 标识调用方，`per_token_model_limit` 限制每个 token 的模型句柄数量，`max_loras` 限制每实例驻留 adapter 容量，`queue_config` 的 RPS / TPS 约束请求资源。多租户不意味着无限并发或完全独立的基础权重；设置容量，访问权限和数据保留规则，并在训练结束后调用 `remove_adapter()` 释放句柄。
 

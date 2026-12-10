@@ -3,9 +3,8 @@
 gets its own ToolManager and really executes the tool; only the sampler is scripted."""
 import json
 import os
-from pathlib import Path
-
 import pytest
+from pathlib import Path
 from twinkle.data_format.sampling import SampledSequence, SampleResponse
 from twinkle.template.tools import HermesQwenParser
 
@@ -50,8 +49,7 @@ class _ScriptedToolSampler:
             logprobs = [[(tok, -0.1)] for tok in tokens]
             completion = self.template.append_completion(state, list(tokens))
             seq = SampledSequence(
-                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text,
-                new_input_feature=completion)
+                stop_reason='stop', tokens=tokens, logprobs=logprobs, decoded=text, new_input_feature=completion)
             responses.append(SampleResponse(sequences=[seq]))
         return responses
 
@@ -118,9 +116,8 @@ def group_run(template, tmp_path_factory):
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(builders, 'load_prompt_only_rows', lambda *a, **k: [prompt])
-        patch.setattr(
-            builders, 'build_sampler',
-            _fake_build_sampler(_hermes_call('calculator', 'expression', '2*(3+4)'), 'The answer is 14.'))
+        patch.setattr(builders, 'build_sampler',
+                      _fake_build_sampler(_hermes_call('calculator', 'expression', '2*(3+4)'), 'The answer is 14.'))
         patch.setattr(inferencer, '_emit_all', emit_capture)
         rows = run_infer(
             ModelConfig(model=MODEL, task_type='causal_lm'),
@@ -129,8 +126,7 @@ def group_run(template, tmp_path_factory):
             InferConfig(num_return_sequences=2, batch_size=1),
             GenerationConfig(max_new_tokens=64, temperature=1.0),
             rollout_config=RolloutConfig(
-                max_turns=4, tools=['calculator'], sandbox_num_envs=1,
-                sandbox_workspace_root=str(work / 'sandbox')),
+                max_turns=4, tools=['calculator'], sandbox_num_envs=1, sandbox_workspace_root=str(work / 'sandbox')),
             plugin_config=PluginConfig(external_plugins=[str(_CUSTOM_TOOLS)]),
             backend='transformers',
             distributed_config=DistributedConfig(mode='local'),
@@ -216,11 +212,10 @@ def test_cli_loads_external_tool_plugin_in_a_fresh_interpreter():
     import subprocess
     import sys
 
-    script = (
-        'from swift.dev.utils.plugin import PluginRegistry;'
-        'from swift.dev.config import PluginConfig;'
-        f'PluginRegistry.load_configured(PluginConfig(external_plugins=[{str(_CUSTOM_TOOLS)!r}]));'
-        "print('REGISTERED' if PluginRegistry.get('tool', 'calculator') else 'MISSING')")
+    script = ('from swift.dev.utils.plugin import PluginRegistry;'
+              'from swift.dev.config import PluginConfig;'
+              f'PluginRegistry.load_configured(PluginConfig(external_plugins=[{str(_CUSTOM_TOOLS)!r}]));'
+              "print('REGISTERED' if PluginRegistry.get('tool', 'calculator') else 'MISSING')")
     env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(_REPO / 'twinkle' / 'src'), str(_REPO)]))
     proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, env=env, cwd=str(_REPO))
     assert proc.returncode == 0, proc.stderr
@@ -262,8 +257,7 @@ def test_infer_cli_multiturn_sandbox_executes_a_real_command(template, monkeypat
         GenerationConfig(max_new_tokens=64, temperature=1.0),
         backend='transformers',
         rollout_config=RolloutConfig(
-            max_turns=4, tools=['sandbox'], sandbox_num_envs=1,
-            sandbox_workspace_root=str(tmp_path / 'sandbox')))
+            max_turns=4, tools=['sandbox'], sandbox_num_envs=1, sandbox_workspace_root=str(tmp_path / 'sandbox')))
 
     out = capsys.readouterr().out
     assert 'called tools: run_command' in out, out

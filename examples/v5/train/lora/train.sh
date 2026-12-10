@@ -1,6 +1,8 @@
 # v5 text SFT (causal_lm) with LoRA on a single GPU.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift sft` to the v5 dev CLI (swift.dev.cli.sft), which parses argv straight
+# With USE_SWIFT_V5=1, the CLI routes `swift sft` to the v5 dev CLI (swift.dev.cli.sft), which parses argv straight
 # into the dev Config dataclasses -- there is no legacy SftArguments bridge. `--tuner lora` selects the
 # LoRA adapter path (TunerConfig); drop it (or set `--tuner full`) for full-parameter training.
 # The 4B model keeps the example light; swap in a larger Qwen3.5 for a real run.

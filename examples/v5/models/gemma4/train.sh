@@ -1,4 +1,6 @@
 # v5 models / gemma4: multimodal LoRA SFT of Google Gemma-4.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `gemma4` (swift/dev/model/loader/gemma.py:213; Gemma4ForConditionalGeneration, template
 # `gemma4_nothinking`, tags vision+audio). Siblings: `gemma4_thinking` (gemma-4-31B / 26B-A4B) and
@@ -18,7 +20,7 @@
 # MEASURED: not run — model not cached (2026-11-24)
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --model google/gemma-4-E2B-it \
     --task_type causal_lm \
     --torch_dtype bfloat16 \

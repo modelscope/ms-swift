@@ -24,6 +24,7 @@ class TorchConv3dPatch(Patch):
 
     def __call__(self, module=None, *args, **kwargs):
         import torch.nn as nn
+
         # Version-gated: a no-op outside the affected torch range, so always safe to apply.
         if not _torch_needs_conv3d_patch():
             return module
@@ -35,8 +36,8 @@ class TorchConv3dPatch(Patch):
         origin_forward = nn.Conv3d.forward
 
         def forward(self, x):
-            if any(s != k for s, k in zip(self.stride, self.kernel_size)) or any(
-                    p != 0 for p in self.padding) or any(d != 1 for d in self.dilation) or self.groups != 1:
+            if any(s != k for s, k in zip(self.stride, self.kernel_size)) or any(p != 0 for p in self.padding) or any(
+                    d != 1 for d in self.dilation) or self.groups != 1:
                 raise NotImplementedError(
                     'Patched Conv3d only supports stride=kernel_size, padding=0, dilation=1, groups=1')
             N = x.shape[0]

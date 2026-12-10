@@ -1,5 +1,4 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Interrupted infer must exit and release the GPU, never hang on interpreter shutdown: a live
 non-daemon sleeper thread would be joined forever without the wrapper's hard exit. Oracle is
 real subprocess exit codes + a cleanup marker file; the clean path must NOT hard-exit, and the
@@ -7,11 +6,10 @@ first SystemExit must restore SIGTERM to SIG_DFL for second-signal escalation.
 """
 
 import os
+import pytest
 import subprocess
 import sys
 import textwrap
-
-import pytest
 
 _CHILD = textwrap.dedent('''
     import os, signal, sys, threading, time
@@ -50,8 +48,8 @@ def _run(tmp_path, mode):
     env = dict(os.environ, USE_SWIFT_V5='1', HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1')
     repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..', '..'))
     env['PYTHONPATH'] = os.pathsep.join([os.path.join(repo, 'twinkle', 'src'), repo])
-    return subprocess.run([sys.executable, str(script), mode, str(marker)],
-                          capture_output=True, timeout=60, env=env), marker
+    return subprocess.run([sys.executable, str(script), mode, str(marker)], capture_output=True, timeout=60,
+                          env=env), marker
 
 
 @pytest.mark.parametrize('mode,code', [('sigterm', 143), ('sigint', 130)])

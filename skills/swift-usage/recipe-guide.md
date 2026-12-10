@@ -39,11 +39,11 @@ Essentials:
 
 - Pass **Config objects by keyword**; do not explode fields into dozens of kwargs.
 - Sibling entries: `run_pt / run_embedding / run_reranker / run_seq_cls`
-  (`swift.dev.recipe.sft`); `run_grpo / run_ppo / run_rft / run_dpo / run_opsd ...`
-  (`recipe/grpo|ppo|rft|distill|rlhf`); `run_infer`; the export and eval entries.
+  (`swift.dev.recipe.sft`); `run_grpo / run_ppo / run_rft / run_dpo`
+  (`recipe/grpo|ppo|rft|distill|rlhf`); `run_gkd` (`recipe/distill`); `run_infer`; the export and eval entries.
 - **Plugins work here too**: pass `PluginConfig(external_plugins=['my_plugin.py'])` and
-  registered names resolve as usual. A real example: `examples/v5/rl/opsd/opsd.py`, which loads
-  a custom dataset plugin and writes the RL training loop in code form.
+  registered names resolve as usual. GKD accepts teacher prompts, teacher images, and per-sample
+  teacher tags through the same `RLConfig` fields as the CLI.
 - The authoritative list of every Config knob: read `swift/dev/config/<name>_config.py`
   field comments.
 

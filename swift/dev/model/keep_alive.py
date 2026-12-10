@@ -4,17 +4,17 @@
 batches containing real media are left unchanged."""
 
 from __future__ import annotations
-from dataclasses import dataclass
-from typing import Callable, Dict, Sequence, Tuple
 
 import torch
+from dataclasses import dataclass
+from typing import Callable, Dict, Sequence, Tuple
 
 from swift.dev.data_format import VISION_DUMMY_FLAG
 
 __all__ = [
-    "MediaGraphPath",
-    "MultimodalGraphAdapter",
-    "inject_dummy_media",
+    'MediaGraphPath',
+    'MultimodalGraphAdapter',
+    'inject_dummy_media',
 ]
 
 
@@ -28,6 +28,7 @@ class MediaGraphPath:
 
 
 class MultimodalGraphAdapter:
+
     def __init__(self, paths: Sequence[MediaGraphPath], processor, image_token_id: int):
         self.paths = tuple(paths)
         self.processor = processor
@@ -37,26 +38,28 @@ class MultimodalGraphAdapter:
         from PIL import Image
 
         image_processor = self.processor.image_processor
-        dummy = dict(image_processor(images=[Image.new("RGB", (32, 32))], return_tensors="pt"))
-        grid = dummy.get("image_grid_thw")
+        dummy = dict(image_processor(images=[Image.new('RGB', (32, 32))], return_tensors='pt'))
+        grid = dummy.get('image_grid_thw')
         if grid is None:
-            raise RuntimeError("The multimodal graph adapter requires image_grid_thw from the image processor.")
-        merge_size = getattr(image_processor, "merge_size", 1)
-        dummy["num_tokens"] = int((grid.prod(dim=-1) // (merge_size**2)).sum())
+            raise RuntimeError('The multimodal graph adapter requires image_grid_thw from the image processor.')
+        merge_size = getattr(image_processor, 'merge_size', 1)
+        dummy['num_tokens'] = int((grid.prod(dim=-1) // (merge_size**2)).sum())
         return dummy
 
     def inject_missing_paths(self, batch: Dict) -> Dict:
         for path in self.paths:
-            if path.media_type != "image":
-                raise NotImplementedError(f"No dummy injector is registered for {path.media_type!r}.")
+            if path.media_type != 'image':
+                raise NotImplementedError(f'No dummy injector is registered for {path.media_type!r}.')
             if not any(batch.get(key) is not None for key in path.input_keys):
                 inject_dummy_media(batch, make_dummy=self._make_image_dummy, image_token_id=self.image_token_id)
         return batch
 
 
-def inject_dummy_media(
-    batch: Dict, *, make_dummy: Callable[[], Dict], image_token_id: int, flag_key: str = VISION_DUMMY_FLAG
-) -> Dict:
+def inject_dummy_media(batch: Dict,
+                       *,
+                       make_dummy: Callable[[], Dict],
+                       image_token_id: int,
+                       flag_key: str = VISION_DUMMY_FLAG) -> Dict:
     """Data side of the keep-alive: give a text-only batch a dummy image so the stock forward runs.
 
     A batch that already carries images is returned untouched -- the vision path runs naturally and
@@ -77,18 +80,16 @@ def inject_dummy_media(
     Returns:
         The same ``batch`` dict, mutated in place.
     """
-    if batch.get("pixel_values") is not None or batch.get("pixel_values_videos") is not None:
+    if batch.get('pixel_values') is not None or batch.get('pixel_values_videos') is not None:
         return batch
-    input_ids = batch["input_ids"]
+    input_ids = batch['input_ids']
     # Invariant the model-side blanket `*0` relies on: a flagged batch is wholly dummy -- a batch
     # with no pixel_values must carry no image placeholders either. Fail loudly instead.
     if bool((input_ids == image_token_id).any()):
-        raise ValueError(
-            "inject_dummy_media: batch has image placeholder tokens but no pixel_values; "
-            "the wholly-text-only invariant is violated."
-        )
+        raise ValueError('inject_dummy_media: batch has image placeholder tokens but no pixel_values; '
+                         'the wholly-text-only invariant is violated.')
     dummy = make_dummy()
-    n = dummy["num_tokens"]
+    n = dummy['num_tokens']
 
     def _extend(key: str, first_row_fill: int, other_rows_fill: int) -> None:
         tensor = batch.get(key)
@@ -101,15 +102,15 @@ def inject_dummy_media(
             pad[..., 0, :].fill_(first_row_fill)
         batch[key] = torch.cat([tensor, pad], dim=-1)
 
-    _extend("input_ids", image_token_id, 0)
-    _extend("attention_mask", 1, 0)
-    _extend("labels", -100, -100)
-    _extend("completion_mask", 0, 0)
-    _extend("loss_scale", 0, 0)
-    _extend("replay_mask", 0, 0)
-    _extend("token_type_ids", 0, 0)
-    _extend("mm_token_type_ids", 1, 0)
-    position_ids = batch.get("position_ids")
+    _extend('input_ids', image_token_id, 0)
+    _extend('attention_mask', 1, 0)
+    _extend('labels', -100, -100)
+    _extend('completion_mask', 0, 0)
+    _extend('loss_scale', 0, 0)
+    _extend('replay_mask', 0, 0)
+    _extend('token_type_ids', 0, 0)
+    _extend('mm_token_type_ids', 1, 0)
+    position_ids = batch.get('position_ids')
     if position_ids is not None:
         step = torch.arange(1, n + 1, dtype=position_ids.dtype, device=position_ids.device)
         # Continue position_ids from the last REAL position: continuing from the -1 padding sentinel
@@ -119,13 +120,13 @@ def inject_dummy_media(
             pad[1:] = -1
         else:
             pad[..., 1:, :] = -1
-        batch["position_ids"] = torch.cat([position_ids, pad], dim=-1)
+        batch['position_ids'] = torch.cat([position_ids, pad], dim=-1)
 
-    for key in ("pixel_values", "image_grid_thw"):
+    for key in ('pixel_values', 'image_grid_thw'):
         if key in dummy:
             batch[key] = dummy[key]
     for key, value in dummy.items():
-        if key not in ("num_tokens", "pixel_values", "image_grid_thw"):
+        if key not in ('num_tokens', 'pixel_values', 'image_grid_thw'):
             batch[key] = value
     batch[flag_key] = True
     return batch

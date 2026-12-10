@@ -1,4 +1,6 @@
 # v5 models / qwen3_tts: full-parameter SFT of a Qwen3-TTS voice model.
+export USE_SWIFT_V5=1
+
 #
 # model_type = `qwen3_tts` (swift/dev/model/loader/qwen.py:1161; Qwen3TTSForConditionalGeneration,
 # template `qwen3_tts`, tags audio/tts, is_multimodal). swift resolves it from --model. The TTS tower is a
@@ -17,7 +19,7 @@
 SPEAKER_NAME='speaker_test' \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --model Qwen/Qwen3-TTS-12Hz-1.7B-Base \
     --dataset 'tts_data.parquet' \
     --split_dataset_ratio 0.01 \

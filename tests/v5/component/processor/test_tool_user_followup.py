@@ -1,11 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import copy
-from types import SimpleNamespace
-
 import json
 import pytest
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
+from types import SimpleNamespace
 
 from swift.dev.builder.template import build_template
 from swift.dev.config import TemplateConfig
@@ -143,7 +142,11 @@ def test_qwen_literal_placeholders_and_structured_calls():
     structured['messages'][1] = {
         'role': 'assistant',
         'content': '',
-        'tool_calls': [{'id': 'call_1', 'type': 'function', 'function': call}],
+        'tool_calls': [{
+            'id': 'call_1',
+            'type': 'function',
+            'function': call
+        }],
     }
     structured['messages'][2]['tool_call_id'] = 'call_1'
     native = copy.deepcopy(structured)
@@ -197,12 +200,30 @@ def test_hermes_followup_byte_match():
     call = '<tool_call>\n{"name": "weather", "arguments": {}}\n</tool_call>'
     data = {
         'messages': [
-            {'role': 'system', 'content': ''},
-            {'role': 'user', 'content': 'question'},
-            {'role': 'assistant', 'content': call},
-            {'role': 'tool', 'content': 'result_0'},
-            {'role': 'user', 'content': 'followup_0'},
-            {'role': 'assistant', 'content': 'final_answer'},
+            {
+                'role': 'system',
+                'content': ''
+            },
+            {
+                'role': 'user',
+                'content': 'question'
+            },
+            {
+                'role': 'assistant',
+                'content': call
+            },
+            {
+                'role': 'tool',
+                'content': 'result_0'
+            },
+            {
+                'role': 'user',
+                'content': 'followup_0'
+            },
+            {
+                'role': 'assistant',
+                'content': 'final_answer'
+            },
         ]
     }
     encoded = template.encode(data)
@@ -233,9 +254,20 @@ GLM_TOOL_CALL = {
 def _glm_data(users=2):
     """Structured tool calls: the shape both the shipped jinja and dev render as one tool turn."""
     messages = [
-        {'role': 'user', 'content': 'question'},
-        {'role': 'assistant', 'content': '', 'tool_calls': [copy.deepcopy(GLM_TOOL_CALL)]},
-        {'role': 'tool', 'content': 'result_0', 'tool_call_id': 'call_1'},
+        {
+            'role': 'user',
+            'content': 'question'
+        },
+        {
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [copy.deepcopy(GLM_TOOL_CALL)]
+        },
+        {
+            'role': 'tool',
+            'content': 'result_0',
+            'tool_call_id': 'call_1'
+        },
     ]
     messages += [{'role': 'user', 'content': f'followup_{i}'} for i in range(users)]
     messages.append({'role': 'assistant', 'content': 'final_answer'})
@@ -279,17 +311,21 @@ def test_glm4_5_tool_followup_keeps_one_turn_opener(users):
 
 def _hunyuan_data(count=2, users=2, style='serialized'):
     calls = [{'name': f'lookup{i}', 'arguments': {'city': '北京'}} for i in range(count)]
-    call = '<tool_calls>' + '\n'.join(
-        '<tool_call>' + c['name'] + '\n```json\n{"city": "北京"}\n```</tool_call>' for c in calls) + '</tool_calls>'
+    call = '<tool_calls>' + '\n'.join('<tool_call>' + c['name'] + '\n```json\n{"city": "北京"}\n```</tool_call>'
+                                      for c in calls) + '</tool_calls>'
     if style == 'serialized':
         assistants = [{'role': 'assistant', 'content': call}]
     elif style == 'openai':
         assistants = [{
-            'role': 'assistant',
-            'content': '',
-            'tool_calls': [
-                {'id': f'call{i}', 'type': 'function', 'function': c} for i, c in enumerate(calls)
-            ],
+            'role':
+            'assistant',
+            'content':
+            '',
+            'tool_calls': [{
+                'id': f'call{i}',
+                'type': 'function',
+                'function': c
+            } for i, c in enumerate(calls)],
         }]
     else:
         assistants = [{'role': 'tool_call', 'content': c} for c in calls]
@@ -341,9 +377,8 @@ def test_deepseek_followup_boundaries(strategy):
     messages.append({'role': 'assistant', 'content': 'answer'})
     encoded = template.encode({'messages': messages})
     results = ''.join(f'<｜tool▁output▁begin｜>result_{i}<｜tool▁output▁end｜>' for i in range(2))
-    expected = ('<｜begin▁of▁sentence｜><｜User｜>question<｜Assistant｜></think>' + call
-                + '<｜end▁of▁sentence｜>' + results + '<｜User｜>followup_0<｜User｜>followup_1<｜Assistant｜>'
-                + '</think>answer<｜end▁of▁sentence｜>')
+    expected = ('<｜begin▁of▁sentence｜><｜User｜>question<｜Assistant｜></think>' + call + '<｜end▁of▁sentence｜>' + results
+                + '<｜User｜>followup_0<｜User｜>followup_1<｜Assistant｜>' + '</think>answer<｜end▁of▁sentence｜>')
     assert tokenizer.decode(encoded['input_ids']) == expected
     supervised = _supervised(tokenizer, encoded)
     assert 'answer' in supervised and 'result_' not in supervised and 'followup_' not in supervised
@@ -386,11 +421,26 @@ def test_react_followup_keeps_single_observation(agent):
     action = f'{keyword.action} lookup\n{keyword.action_input} {{"q": "x"}}'
     data = {
         'messages': [
-            {'role': 'user', 'content': 'question'},
-            {'role': 'assistant', 'content': action},
-            {'role': 'tool', 'content': 'observation_text'},
-            {'role': 'user', 'content': 'followup_text'},
-            {'role': 'assistant', 'content': 'final_answer'},
+            {
+                'role': 'user',
+                'content': 'question'
+            },
+            {
+                'role': 'assistant',
+                'content': action
+            },
+            {
+                'role': 'tool',
+                'content': 'observation_text'
+            },
+            {
+                'role': 'user',
+                'content': 'followup_text'
+            },
+            {
+                'role': 'assistant',
+                'content': 'final_answer'
+            },
         ]
     }
     encoded = template.encode(data)
@@ -411,8 +461,15 @@ NATIVE_FAMILIES = [
 
 def _native_call(template):
     call = template.agent_template._format_tool_calls([{
-        'role': 'tool_call',
-        'content': json.dumps({'name': 'lookup', 'arguments': {'q': 'x'}}),
+        'role':
+        'tool_call',
+        'content':
+        json.dumps({
+            'name': 'lookup',
+            'arguments': {
+                'q': 'x'
+            }
+        }),
     }])
     return ''.join(part for part in call if isinstance(part, str)) if isinstance(call, list) else call
 
@@ -425,11 +482,26 @@ def test_native_families_accept_followup(agent, template_type, mode):
     template.set_mode(mode)
     data = {
         'messages': [
-            {'role': 'user', 'content': 'question'},
-            {'role': 'assistant', 'content': _native_call(template)},
-            {'role': 'tool', 'content': 'OBS'},
-            {'role': 'user', 'content': 'follow'},
-            {'role': 'assistant', 'content': 'answer'},
+            {
+                'role': 'user',
+                'content': 'question'
+            },
+            {
+                'role': 'assistant',
+                'content': _native_call(template)
+            },
+            {
+                'role': 'tool',
+                'content': 'OBS'
+            },
+            {
+                'role': 'user',
+                'content': 'follow'
+            },
+            {
+                'role': 'assistant',
+                'content': 'answer'
+            },
         ]
     }
     if mode != 'train':
@@ -451,9 +523,18 @@ def test_every_user_turn_is_closed(agent, template_type, n_users):
     template = get_template(tokenizer, template_type=template_type, agent_template=agent)
     template.set_mode('train')
     messages = [
-        {'role': 'user', 'content': 'q1'},
-        {'role': 'assistant', 'content': _native_call(template)},
-        {'role': 'tool', 'content': 'OBS'},
+        {
+            'role': 'user',
+            'content': 'q1'
+        },
+        {
+            'role': 'assistant',
+            'content': _native_call(template)
+        },
+        {
+            'role': 'tool',
+            'content': 'OBS'
+        },
     ]
     messages += [{'role': 'user', 'content': f'f{i}'} for i in range(n_users)]
     messages.append({'role': 'assistant', 'content': 'answer'})
@@ -474,11 +555,26 @@ def test_multiple_tool_followup_rounds(agent, template_type):
     messages = []
     for i in range(2):
         messages += [
-            {'role': 'user', 'content': f'q{i}'},
-            {'role': 'assistant', 'content': call},
-            {'role': 'tool', 'content': f'OBS{i}'},
-            {'role': 'user', 'content': f'follow{i}'},
-            {'role': 'assistant', 'content': f'answer{i}'},
+            {
+                'role': 'user',
+                'content': f'q{i}'
+            },
+            {
+                'role': 'assistant',
+                'content': call
+            },
+            {
+                'role': 'tool',
+                'content': f'OBS{i}'
+            },
+            {
+                'role': 'user',
+                'content': f'follow{i}'
+            },
+            {
+                'role': 'assistant',
+                'content': f'answer{i}'
+            },
         ]
     encoded = template.encode({'messages': messages})
     text = tokenizer.decode(encoded['input_ids'])

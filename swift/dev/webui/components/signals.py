@@ -8,6 +8,7 @@ from ..component import ComponentError, StageComponent
 from ..numeric import LaneRef, deref, lane_handle
 from ..placement import NUMERIC_GROUP
 
+
 class ModelForwardStage(StageComponent):
     """model_forward: one independent forward call with an explicit field set.
 
@@ -40,14 +41,12 @@ class ModelForwardStage(StageComponent):
             raise ComponentError(f'{self.node_id}: model_forward needs at least one output field')
         if 'topk' in fields:
             # topk was never implemented; reject rather than silently degrade to truncated logits.
-            raise ComponentError(
-                f'{self.node_id}: the native forward path returns no global top-k channel; '
-                'a topk output is rejected rather than silently degraded to truncated logits')
+            raise ComponentError(f'{self.node_id}: the native forward path returns no global top-k channel; '
+                                 'a topk output is rejected rather than silently degraded to truncated logits')
         if 'values' in fields and any(field in fields for field in ('logps', 'logits', 'embeddings')):
-            raise ComponentError(
-                f'{self.node_id}: values come from the value head (task=value) while '
-                'logps/logits/embeddings use the language-model task; wire one '
-                'model_forward node per task')
+            raise ComponentError(f'{self.node_id}: values come from the value head (task=value) while '
+                                 'logps/logits/embeddings use the language-model task; wire one '
+                                 'model_forward node per task')
         kwargs: Dict[str, Any] = {'compute_loss': False, 'output_fields': tuple(fields)}
         if {'logps', 'values'} & set(fields):
             # Response projection for the token-score channels; logits/embeddings keep
@@ -79,18 +78,18 @@ class PrivilegedViewStage(StageComponent):
     def _view(self) -> Any:
         view = getattr(self, '_view_instance', None)
         if view is None:
-            from .resources import build_template_from
-
             from twinkle.processor import PrivilegedView
+
+            from .resources import build_template_from
             template = build_template_from(
                 str(self.params.get('tokenizer') or ''),
-                dict(self.params.get('template_config') or {}), self.node_id,
+                dict(self.params.get('template_config') or {}),
+                self.node_id,
                 model_kv=dict(self.params.get('model_config') or {}))
             # instance_id feeds the actor NAME: node id keeps same-type nodes distinct, the random
             # suffix avoids colliding with a predecessor whose kill may not have landed in the GCS.
             view = self._view_instance = PrivilegedView(
-                template=template, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}',
-                remote_group=NUMERIC_GROUP)
+                template=template, instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}', remote_group=NUMERIC_GROUP)
         return view
 
     def invoke(self, inputs: Dict[str, Any], batch: Any) -> Dict[str, Any]:
@@ -126,8 +125,7 @@ class AdvantageStage(StageComponent):
             from twinkle.advantage.estimate import ESTIMATORS
 
             if name not in ESTIMATORS:
-                raise ComponentError(
-                    f'{self.node_id}: unknown estimator {name!r}; one of {sorted(ESTIMATORS)} or gae')
+                raise ComponentError(f'{self.node_id}: unknown estimator {name!r}; one of {sorted(ESTIMATORS)} or gae')
             cls = ESTIMATORS[name]
         kwargs = dict(self.params.get('kwargs') or {})
         if name != 'gae':
@@ -159,9 +157,12 @@ class AdvantageStage(StageComponent):
             estimator = self._estimator_instance = self._estimator()
         # The estimator resolves data at its compute boundary; only its summary is materialized here.
         new_trajs, summary = estimator(
-            trajs, scores=inputs.get('score'),
-            ref_out=lane_handle(inputs.get('ref_out')), teacher_out=lane_handle(inputs.get('teacher_out')),
-            old_out=lane_handle(inputs.get('old_out')), value_out=lane_handle(inputs.get('value_out')))
+            trajs,
+            scores=inputs.get('score'),
+            ref_out=lane_handle(inputs.get('ref_out')),
+            teacher_out=lane_handle(inputs.get('teacher_out')),
+            old_out=lane_handle(inputs.get('old_out')),
+            value_out=lane_handle(inputs.get('value_out')))
         # Nested scalar dicts in the summary flatten to prefixed keys: the metric port carries
         # scalars only, and dropping the dict would silently hide the diagnostics.
         values: Dict[str, float] = {}

@@ -1,6 +1,8 @@
 # v5 sequence packing (--packing true): concatenate many short samples into few dense fixed-length rows.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift sft` to the dev CLI. `--packing true` (DatasetConfig.packing) groups encoded
+# With USE_SWIFT_V5=1, the CLI routes `swift sft` to the dev CLI. `--packing true` (DatasetConfig.packing) groups encoded
 # samples with a bin-packer into rows of `--packing_length` tokens, so one forward/backward covers several
 # logical samples instead of one sample + padding. Packing AUTO-ENABLES padding_free (see
 # swift/dev/config/process.py: `Setting padding_free=True because packing is enabled`): the packed row is a

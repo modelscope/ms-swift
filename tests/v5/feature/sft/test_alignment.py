@@ -230,10 +230,10 @@ def test_resolve_optim_target_matches_transformers_trainer():
     torch.optim.Adafactor, whose defaults differ). Compared against the real HF resolver.
     """
     import torch
+    from transformers import TrainingArguments
     from transformers.trainer import Trainer
 
     from swift.dev.utils.naming import resolve_optim_target
-    from transformers import TrainingArguments
 
     for name in ('adamw_torch', 'adamw_torch_fused', 'adafactor', 'sgd'):
         args = TrainingArguments(
@@ -275,8 +275,8 @@ def test_configure_optimizer_applies_extra_and_optim_args():
     optim_args overriding our defaults (HF merges _parse_optim_args into optimizer_kwargs too)."""
     from unittest.mock import MagicMock
 
-    from swift.dev.config import TrainConfig
     from swift.dev.builder.optimizer import configure_optimizer
+    from swift.dev.config import TrainConfig
 
     def _kwargs(**cfg_kw):
         m = MagicMock()
@@ -299,8 +299,8 @@ def test_configure_optimizer_does_not_pass_params():
     weight_decay to norms/biases, so dev must leave it out."""
     from unittest.mock import MagicMock
 
-    from swift.dev.config import TrainConfig
     from swift.dev.builder.optimizer import configure_optimizer
+    from swift.dev.config import TrainConfig
 
     m = MagicMock()
     configure_optimizer(m, TrainConfig(learning_rate=1e-4), num_training_steps=10)
@@ -404,11 +404,10 @@ def test_resume_param_trajectory_bit_identical_oddphase(tmp_path, text_model_pat
     from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
     from swift.dev.builder.dataset import _encode, _identity_collate
-
+    from swift.dev.builder.optimizer import configure_optimizer
     # Self-contained: drive the offline loop's contract directly on an in-memory dataset so the
     # test doesn't depend on a registered dataset id.
     from swift.dev.loss import configure_loss
-    from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
@@ -553,9 +552,9 @@ def test_lora_resume_param_trajectory_bit_identical_seed_independent(tmp_path, t
 
     from swift.dev.builder.adapter import apply_tuner
     from swift.dev.builder.dataset import _encode, _identity_collate
+    from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.loss import configure_loss
     from swift.dev.model import TransformersModel
-    from swift.dev.builder.optimizer import configure_optimizer
     from swift.dev.processor import InputProcessor
     from swift.dev.recipe.utils import num_optimizer_steps
     from swift.model import get_model_processor
@@ -649,9 +648,10 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal(text_model_path):
     if not torch.cuda.is_available():
         pytest.skip('CUDA not available')
 
-    from twinkle.data_format import InputFeature, ModelOutput
-    from swift.dev.loss import GRPOLoss
     from transformers import AutoModelForCausalLM
+    from twinkle.data_format import InputFeature, ModelOutput
+
+    from swift.dev.loss import GRPOLoss
 
     torch.manual_seed(0)
     device = 'cuda'
@@ -685,9 +685,8 @@ def test_grpo_ga_equivalence_equal_seq_strong_signal(text_model_path):
         logps = torch.log_softmax(logits, -1).gather(-1, masked.unsqueeze(-1)).squeeze(-1)
         # Anchor old_logps to the model's own logps (+-0.05 seq-seed-bound perturbation): random
         # old_logps put the ratio far below the 1-eps clamp and zero the gradient on every token.
-        old = logps.detach() + torch.stack([
-            torch.rand(L, generator=torch.Generator().manual_seed(s + 7)) * 0.1 - 0.05 for s in seeds
-        ]).to(device)
+        old = logps.detach() + torch.stack(
+            [torch.rand(L, generator=torch.Generator().manual_seed(s + 7)) * 0.1 - 0.05 for s in seeds]).to(device)
         return loss_fn(
             InputFeature({'labels': labels}), ModelOutput({'logps': logps}), old_logps=old, advantages=adv)['loss']
 

@@ -12,7 +12,8 @@ from dataclasses import dataclass
 from typing import Any, Dict, Sequence, Tuple, Type
 
 try:
-    from ray import ObjectRef as _RayObjectRef, get as _ray_get
+    from ray import ObjectRef as _RayObjectRef
+    from ray import get as _ray_get
 except ImportError:  # pragma: no cover -- a driver that never imports ray
     _RayObjectRef, _ray_get = None, None
 
@@ -27,7 +28,7 @@ def _resolve(value: Any):
     """
     if _RayObjectRef is not None and isinstance(value, _RayObjectRef):
         return True, _ray_get(value)
-    if not isinstance(value, (list, tuple, dict)) and hasattr(value, "result"):
+    if not isinstance(value, (list, tuple, dict)) and hasattr(value, 'result'):
         return True, value.result()
     # Not a reference: the value itself is the payload (``deref`` passes plain values through).
     return False, value

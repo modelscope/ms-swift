@@ -1,4 +1,6 @@
 # v5 SFT with GaLore gradient projection (causal_lm, single GPU).
+export USE_SWIFT_V5=1
+
 #
 # `--use_galore true` upgrades the AdamW base optimizer to GaLoreAdamW, which projects the FULL-parameter
 # gradient into a low-rank subspace before the step -- memory savings without an adapter. GaLore is

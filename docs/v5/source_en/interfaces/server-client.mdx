@@ -118,7 +118,7 @@ applications:
       max_length: 2048
       mixed_precision: bf16
       gradient_checkpointing: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: model, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -141,7 +141,7 @@ applications:
         max_model_len: 4096
         gpu_memory_utilization: 0.5
         enable_lora: true
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group: {name: sampler, ranks: 1, device_type: cuda}
       device_mesh: {device_type: cuda, dp_size: 1}
       queue_config:
@@ -222,7 +222,7 @@ By default the model application is a `causal_lm` base-model host. To train task
       num_labels: 3               # required for seq_cls
       train_mode: lora
       max_loras: 2
-      nproc_per_node: 1
+      parallel_spec: dp1
 ```
 
 | Task | Readout | Configuration | Use |
@@ -360,7 +360,7 @@ training_client = service_client.create_lora_training_client(base_model='Qwen/Qw
 Without writing client code, the `swift` command line connects to the same server with `--mode remote`: the command line and recipe run on the client, data reading and template encoding stay in the client process, and model computation is sent to the server. This is the third entry point besides the Twinkle client and the Tinker SDK, and the server needs no extra configuration for it.
 
 ```bash
-swift sft \
+USE_SWIFT_V5=1 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
     --model Qwen/Qwen3.5-4B \
@@ -397,6 +397,8 @@ TWINKLE_SERVER_URL=http://127.0.0.1:8000 bash examples/v5/server/train.sh
 ## Checkpoints and multi-tenancy
 
 Saving on the server returns a `twinkle://` URI, which denotes a managed remote checkpoint and not a client file path. Prefer server storage. Only when both ends really share a file system can a directory passed by the client become a usable server path. Resuming training needs the adapter, the optimizer state and the algorithm progress; an adapter used only for sampling is not enough to resume training equivalently.
+
+The current remote `SaveRequest` transmits `consumed_train_samples` but not `component_states`. Resume therefore restores the cumulative sample counter through `skip_consumed_samples`, not the full streaming driver or weight-manager state. Positions beyond that cumulative counter are not restored.
 
 One base model can host several named LoRA adapters. The session / token identifies the caller, `per_token_model_limit` limits the number of model handles per token, `max_loras` limits the resident adapter capacity per instance, and the RPS / TPS in `queue_config` constrain request resources. Multi-tenancy does not mean unlimited concurrency or fully independent base weights. Set capacity, access permissions and data retention rules, and call `remove_adapter()` after training to release the handle.
 

@@ -1,6 +1,8 @@
 # v5 interactive inference (TUI) on multiple GPUs.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. With no --dataset the run opens the
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. With no --dataset the run opens the
 # interactive REPL and `stream` defaults on. Multi-GPU here is vLLM tensor parallelism (TP=2), NOT
 # data parallelism: the interactive guard (_guard_interactive) rejects dp>1 because every DP driver
 # would open its own competing REPL, while a single driver sharded by TP inside one engine is fine.

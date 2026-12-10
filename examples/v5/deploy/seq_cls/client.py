@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """Seq_cls classify client (reference-only: needs a trained seq_cls checkpoint; match LABELS to its classes)."""
 from __future__ import annotations
+
+import httpx
 import os
 import time
 import uuid
-
-import httpx
 from twinkle.protocol.headers import build_request_headers
 
 BASE_URL = os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000/api/v1')
@@ -26,8 +25,15 @@ def encode_classify(texts: list[str]) -> list[list[float]]:
     url = f'{BASE_URL}/sampler/{MODEL}/twinkle/encode'
     headers = build_request_headers(uuid.uuid4().hex, f'Bearer {API_KEY}')
     body = {
-        'inputs': [{'messages': [{'role': 'user', 'content': t}]} for t in texts],
-        'pooling_params': {'task': 'classify'},
+        'inputs': [{
+            'messages': [{
+                'role': 'user',
+                'content': t
+            }]
+        } for t in texts],
+        'pooling_params': {
+            'task': 'classify'
+        },
         'adapter_name': MODEL,
     }
     last_err: str | None = None

@@ -5,9 +5,8 @@ import pytest
 import torch
 
 from swift.dev.builder.adapter import (_HEAD_SAVING_TASK_TYPES, _SEQ_CLS_HEAD_MODULES, _build_adapter_config,
-                               _lora_common_kwargs, apply_tuner)
+                                       _lora_common_kwargs, apply_tuner)
 from swift.dev.config import TunerConfig
-
 
 # --- _lora_common_kwargs: the head-append seam --------------------------------------------------------
 
@@ -125,8 +124,7 @@ def _trained_head_checkpoint(tmp_path, modules_to_save):
 
     torch.manual_seed(0)
     model = _TinySeqCls()
-    config = peft.LoraConfig(r=4, lora_alpha=8, target_modules=['backbone'],
-                             modules_to_save=modules_to_save)
+    config = peft.LoraConfig(r=4, lora_alpha=8, target_modules=['backbone'], modules_to_save=modules_to_save)
     peft_model = peft.get_peft_model(model, config)
     # A known "trained" head value distinct from the fresh init.
     trained = torch.arange(16, dtype=torch.float32).reshape(2, 8) / 16.0

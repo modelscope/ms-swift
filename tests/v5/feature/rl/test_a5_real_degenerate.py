@@ -3,7 +3,6 @@
 independent oracles; single-point data/parameter reverse controls, no product source edited."""
 
 import math
-
 import numpy as np
 import torch
 from twinkle.loss.grpo import REALLoss
@@ -14,31 +13,28 @@ MEASUREMENTS = []
 
 
 def _record(tag, expected, measured, tol, reverse_measured=None, reverse_msg=None):
-    MEASUREMENTS.append(
-        {
-            "tag": tag,
-            "expected": float(expected),
-            "measured": float(measured),
-            "tol": tol,
-            "reverse_measured": None if reverse_measured is None else float(reverse_measured),
-            "reverse_red": reverse_msg,
-        }
-    )
+    MEASUREMENTS.append({
+        'tag': tag,
+        'expected': float(expected),
+        'measured': float(measured),
+        'tol': tol,
+        'reverse_measured': None if reverse_measured is None else float(reverse_measured),
+        'reverse_red': reverse_msg,
+    })
 
 
 def _close(measured, expected, tol, tag):
     assert abs(float(measured) - float(expected)) <= tol, (
-        f"{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}"
-    )
+        f'{tag} measured={float(measured):.9g} expected={float(expected):.9g} tol={tol:g}')
 
 
 def _red(fn, tag):
     try:
         fn()
     except AssertionError as exc:
-        assert tag in str(exc), f"{tag}: red for the wrong reason: {exc}"
+        assert tag in str(exc), f'{tag}: red for the wrong reason: {exc}'
         return str(exc)
-    raise AssertionError(f"{tag}: reverse control did NOT go red")
+    raise AssertionError(f'{tag}: reverse control did NOT go red')
 
 
 def _batch(logps, old_logps, adv_rows, n_resp=3):
@@ -60,8 +56,8 @@ def _real_oracle(logps, old_logps, adv_rows, tau, num_generations, beta=0.0, ref
     n_groups = len(scores) // num_generations
     total = 0.0
     for g in range(n_groups):
-        s = scores[g * num_generations : (g + 1) * num_generations]
-        a = adv[g * num_generations : (g + 1) * num_generations]
+        s = scores[g * num_generations:(g + 1) * num_generations]
+        a = adv[g * num_generations:(g + 1) * num_generations]
         pos = s[a > 0]
         neg = s[a <= 0]
         if len(pos) == 0 or len(neg) == 0:
@@ -80,53 +76,54 @@ def _real_oracle(logps, old_logps, adv_rows, tau, num_generations, beta=0.0, ref
 
 def _call(loss_fn, logps, old_logps, adv_rows, ref_logps=None):
     labels, advantages = _batch(logps, old_logps, adv_rows)
-    return loss_fn(
-        {"labels": labels}, {"logps": logps}, old_logps=old_logps, ref_logps=ref_logps, advantages=advantages
-    )
+    return loss_fn({'labels': labels}, {'logps': logps},
+                   old_logps=old_logps,
+                   ref_logps=ref_logps,
+                   advantages=advantages)
 
 
 # --- degenerate groups: exactly zero, still connected to autograd --------------------------------
 
 
 def test_degenerate_group_zero_but_connected():
-    tag = "a5.degenerate_zero_connected"
+    tag = 'a5.degenerate_zero_connected'
     torch.manual_seed(7)
     old_logps = torch.randn(4, 4)
     for name, adv_rows in (
-        ("all_positive", [1.0, 0.5, 2.0, 0.1]),
-        ("all_negative", [-1.0, -0.5, -2.0, -0.1]),
-        ("all_zero", [0.0, 0.0, 0.0, 0.0]),
+        ('all_positive', [1.0, 0.5, 2.0, 0.1]),
+        ('all_negative', [-1.0, -0.5, -2.0, -0.1]),
+        ('all_zero', [0.0, 0.0, 0.0, 0.0]),
     ):
         logps = (old_logps + 0.3).clone().requires_grad_(True)
         loss_fn = REALLoss(real_tau=0.5, num_generations=4)
         out = _call(loss_fn, logps, old_logps, adv_rows)
-        loss = out["loss"]
-        assert float(loss.item()) == 0.0, f"{tag}.{name}: loss not exactly 0: {loss.item()}"
-        assert loss.requires_grad, f"{tag}.{name}: loss lost requires_grad (detached constant)"
-        assert loss.grad_fn is not None, f"{tag}.{name}: loss has no grad_fn (detached constant)"
+        loss = out['loss']
+        assert float(loss.item()) == 0.0, f'{tag}.{name}: loss not exactly 0: {loss.item()}'
+        assert loss.requires_grad, f'{tag}.{name}: loss lost requires_grad (detached constant)'
+        assert loss.grad_fn is not None, f'{tag}.{name}: loss has no grad_fn (detached constant)'
         loss.backward()
-        assert logps.grad is not None, f"{tag}.{name}: backward never reached logps"
-        assert float(logps.grad.abs().max()) == 0.0, f"{tag}.{name}: degenerate grad not zero"
-        _record(f"{tag}.{name}", 0.0, loss.item(), TOL)
+        assert logps.grad is not None, f'{tag}.{name}: backward never reached logps'
+        assert float(logps.grad.abs().max()) == 0.0, f'{tag}.{name}: degenerate grad not zero'
+        _record(f'{tag}.{name}', 0.0, loss.item(), TOL)
     # reverse control: flip ONE advantage sign (single point) -> the group carries contrast ->
     # the "exactly zero" assertion must go RED for the right reason.
     logps_r = (old_logps + 0.3).clone().requires_grad_(True)
     out_r = _call(REALLoss(real_tau=0.5, num_generations=4), logps_r, old_logps, [1.0, 0.5, 2.0, -0.1])
-    msg = _red(lambda: _close(out_r["loss"].item(), 0.0, 0.0, tag), tag)
-    assert out_r["loss"].item() > 0.0
-    MEASUREMENTS[-1]["reverse_measured"] = float(out_r["loss"].item())
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    msg = _red(lambda: _close(out_r['loss'].item(), 0.0, 0.0, tag), tag)
+    assert out_r['loss'].item() > 0.0
+    MEASUREMENTS[-1]['reverse_measured'] = float(out_r['loss'].item())
+    MEASUREMENTS[-1]['reverse_red'] = msg
     # restore GREEN: the untouched all-positive case above already passed; re-assert it
     logps_g = (old_logps + 0.3).clone().requires_grad_(True)
     out_g = _call(REALLoss(real_tau=0.5, num_generations=4), logps_g, old_logps, [1.0, 0.5, 2.0, 0.1])
-    _close(out_g["loss"].item(), 0.0, 0.0, tag)
+    _close(out_g['loss'].item(), 0.0, 0.0, tag)
 
 
 # --- mixed-group closed form, degenerate denominator, beta KL ------------------------------------
 
 
 def test_real_mixed_closed_form():
-    tag = "a5.real_closed_form"
+    tag = 'a5.real_closed_form'
     torch.manual_seed(11)
     old_logps = torch.randn(8, 4)
     logps = (old_logps + torch.randn(8, 4) * 0.4).clone().requires_grad_(True)
@@ -137,21 +134,21 @@ def test_real_mixed_closed_form():
         loss_fn = REALLoss(real_tau=0.5, num_generations=4, beta=beta)
         out = _call(loss_fn, logps, old_logps, adv_rows, ref_logps=ref_logps if beta else None)
         expected = _real_oracle(logps, old_logps, adv_rows, 0.5, 4, beta=beta, ref_logps=ref_logps if beta else None)
-        _close(out["loss"].item(), expected, TOL, f"{tag}.beta{beta}")
-        _record(f"{tag}.beta{beta}", expected, out["loss"].item(), TOL)
+        _close(out['loss'].item(), expected, TOL, f'{tag}.beta{beta}')
+        _record(f'{tag}.beta{beta}', expected, out['loss'].item(), TOL)
     # reverse control: single point -- product tau 0.5 -> 0.25 while the oracle stays at 0.5 -> RED
     out_bad = _call(REALLoss(real_tau=0.25, num_generations=4), logps, old_logps, adv_rows)
     exp05 = _real_oracle(logps, old_logps, adv_rows, 0.5, 4)
-    msg = _red(lambda: _close(out_bad["loss"].item(), exp05, TOL, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = float(out_bad["loss"].item())
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    msg = _red(lambda: _close(out_bad['loss'].item(), exp05, TOL, tag), tag)
+    MEASUREMENTS[-1]['reverse_measured'] = float(out_bad['loss'].item())
+    MEASUREMENTS[-1]['reverse_red'] = msg
 
 
 # --- group-permutation invariance -----------------------------------------------------------------
 
 
 def test_real_group_permutation_invariance():
-    tag = "a5.real_permutation_invariance"
+    tag = 'a5.real_permutation_invariance'
     torch.manual_seed(13)
     old_logps = torch.randn(8, 4)
     logps0 = old_logps + torch.randn(8, 4) * 0.4
@@ -161,36 +158,36 @@ def test_real_group_permutation_invariance():
     loss_fn = REALLoss(real_tau=0.5, num_generations=4)
     base = logps0.clone().requires_grad_(True)
     out0 = _call(loss_fn, base, old_logps, adv_rows)
-    out0["loss"].backward()
+    out0['loss'].backward()
     permuted = logps0[perm].clone().requires_grad_(True)
     out1 = _call(loss_fn, permuted, old_logps[perm], [adv_rows[i] for i in perm])
-    out1["loss"].backward()
-    _close(out1["loss"].item(), out0["loss"].item(), TOL, tag)
+    out1['loss'].backward()
+    _close(out1['loss'].item(), out0['loss'].item(), TOL, tag)
     # gradients permute with the rows (chain rule through the same objective)
-    _close(float((permuted.grad - base.grad[perm]).abs().max()), 0.0, TOL, f"{tag}.grad")
-    _record(tag, out0["loss"].item(), out1["loss"].item(), TOL)
+    _close(float((permuted.grad - base.grad[perm]).abs().max()), 0.0, TOL, f'{tag}.grad')
+    _record(tag, out0['loss'].item(), out1['loss'].item(), TOL)
     # also swap the two groups' ORDER (whole-group permutation)
     perm_g = [6, 4, 7, 5, 2, 0, 3, 1]
     out_g = _call(loss_fn, logps0[perm_g].clone(), old_logps[perm_g], [adv_rows[i] for i in perm_g])
-    _close(out_g["loss"].item(), out0["loss"].item(), TOL, f"{tag}.group_order")
-    _record(f"{tag}.group_order", out0["loss"].item(), out_g["loss"].item(), TOL)
+    _close(out_g['loss'].item(), out0['loss'].item(), TOL, f'{tag}.group_order')
+    _record(f'{tag}.group_order', out0['loss'].item(), out_g['loss'].item(), TOL)
     # reverse control: perturb ONE logps entry by +0.3 (single point) -> invariance RED
     broken = logps0.clone()
     broken[0, 1] += 0.3
     out2 = _call(loss_fn, broken, old_logps, adv_rows)
-    msg = _red(lambda: _close(out2["loss"].item(), out0["loss"].item(), TOL, tag), tag)
-    MEASUREMENTS[-1]["reverse_measured"] = float(out2["loss"].item())
-    MEASUREMENTS[-1]["reverse_red"] = msg
+    msg = _red(lambda: _close(out2['loss'].item(), out0['loss'].item(), TOL, tag), tag)
+    MEASUREMENTS[-1]['reverse_measured'] = float(out2['loss'].item())
+    MEASUREMENTS[-1]['reverse_red'] = msg
     # restore GREEN: re-run the unperturbed within-group permutation
     out3 = _call(loss_fn, logps0[perm].clone(), old_logps[perm], [adv_rows[i] for i in perm])
-    _close(out3["loss"].item(), out0["loss"].item(), TOL, tag)
+    _close(out3['loss'].item(), out0['loss'].item(), TOL, tag)
 
 
 # --- real_tau enters the closed form ---------------------------------------------------------------
 
 
 def test_real_tau_closed_form_two_settings():
-    tag = "a5.real_tau"
+    tag = 'a5.real_tau'
     torch.manual_seed(17)
     old_logps = torch.randn(4, 4)
     logps = (old_logps + torch.randn(4, 4) * 0.5).clone().requires_grad_(True)
@@ -198,9 +195,8 @@ def test_real_tau_closed_form_two_settings():
     for tau in (0.5, 0.25):
         out = _call(REALLoss(real_tau=tau, num_generations=4), logps, old_logps, adv_rows)
         expected = _real_oracle(logps, old_logps, adv_rows, tau, 4)
-        _close(out["loss"].item(), expected, TOL, f"{tag}.tau{tau}")
-        _record(f"{tag}.tau{tau}", expected, out["loss"].item(), TOL)
+        _close(out['loss'].item(), expected, TOL, f'{tag}.tau{tau}')
+        _record(f'{tag}.tau{tau}', expected, out['loss'].item(), TOL)
     # the two temperatures must actually differ on this construction (knob is alive)
-    assert abs(MEASUREMENTS[-1]["measured"] - MEASUREMENTS[-2]["measured"]) > 1e-4, (
-        f"{tag}: real_tau did not change the loss"
-    )
+    assert abs(MEASUREMENTS[-1]['measured']
+               - MEASUREMENTS[-2]['measured']) > 1e-4, (f'{tag}: real_tau did not change the loss')

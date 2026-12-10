@@ -2,13 +2,11 @@
 """Offline pipeline tests: ``sampler='no'`` builds no sampler, so every candidate must be served
 from ``cache_files``."""
 import json
-import sys
 import os
-
 import pytest
+import sys
 
-from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
-                             TemplateConfig)
+from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig, TemplateConfig
 from swift.dev.recipe.infer.run_infer import run_infer
 from tests.v5.infer.conftest import write_cache_file
 
@@ -44,8 +42,10 @@ def _exact_reward(rows, **kwargs):
 
     The scorer passes the group's trajectory rows with the dataset's flat extras (e.g. ``solution``).
     """
-    return [1.0 if str(row.get('solution', '')).strip() == str(row['messages'][-1]['content']).strip()
-            else 0.0 for row in rows]
+    return [
+        1.0 if str(row.get('solution', '')).strip() == str(row['messages'][-1]['content']).strip() else 0.0
+        for row in rows
+    ]
 
 
 # --- 'all' format ---------------------------------------------------------------------
@@ -54,10 +54,16 @@ def _exact_reward(rows, **kwargs):
 def test_all_format_stores_every_candidate(tmp_path, patch_prompt_rows):
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
-    infer_config = InferConfig(cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
+    infer_config = InferConfig(
+        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no',
+        output_path=out_path)
 
     assert len(results) == 2
     r0 = results[0]
@@ -72,10 +78,16 @@ def test_all_format_stores_every_candidate(tmp_path, patch_prompt_rows):
 def test_all_format_scores_with_callable_reward(tmp_path, patch_prompt_rows):
     """A reward func scores every candidate even in 'all' format; scoring is orthogonal to storage."""
     patch_prompt_rows(_rows())
-    infer_config = InferConfig(cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
+    infer_config = InferConfig(
+        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), reward_config=RewardConfig(orm=[_exact_reward]), backend='no')
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        reward_config=RewardConfig(orm=[_exact_reward]),
+        backend='no')
 
     # only the first candidate matches the solution, and normalize_rewards is off by default
     assert results[0]['scores'] == [1.0, 0.0, 0.0]
@@ -85,15 +97,16 @@ def test_all_format_scores_with_callable_reward(tmp_path, patch_prompt_rows):
 def test_all_format_metric_acc_against_reference(tmp_path, patch_prompt_rows):
     """A trailing assistant turn becomes the reference: it is stripped from the prompt, surfaced as
     ``labels``, and scored by ``metric='acc'`` (exact string match on the first candidate)."""
-    patch_prompt_rows([{
-        'messages': P1 + [{'role': 'assistant', 'content': '4'}],
-        'solution': '4'
-    }])
+    patch_prompt_rows([{'messages': P1 + [{'role': 'assistant', 'content': '4'}], 'solution': '4'}])
     infer_config = InferConfig(
         cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=1, output_format='all', metric='acc')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no')
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no')
 
     assert results[0]['labels'] == '4'
     assert results[0]['response'] == '4'  # first candidate matches the reference -> acc 1.0
@@ -109,11 +122,15 @@ def test_arrow_format_writes_one_table_not_jsonl(tmp_path, patch_prompt_rows):
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
     infer_config = InferConfig(
-        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all',
-        store_format='arrow')
+        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all', store_format='arrow')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no',
+        output_path=out_path)
 
     arrow_path = str(tmp_path / 'out.arrow')
     assert not os.path.exists(out_path)  # the jsonl writer was not used
@@ -131,11 +148,20 @@ def test_arrow_format_honours_store_fields(tmp_path, patch_prompt_rows):
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
     infer_config = InferConfig(
-        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all',
-        store_format='arrow', store_fields=['response', 'messages'])
+        cache_files=[_cache(tmp_path)],
+        num_return_sequences=3,
+        batch_size=2,
+        output_format='all',
+        store_format='arrow',
+        store_fields=['response', 'messages'])
     run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no',
+        output_path=out_path)
 
     ds = load_dataset_store(str(tmp_path / 'out.arrow'))
     assert set(ds.column_names) == {'response', 'messages'}  # 'responses' / 'solution' dropped
@@ -148,11 +174,21 @@ def test_arrow_format_overrides_dpo_checkpoint_writer(tmp_path, patch_prompt_row
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'dpo.jsonl')
     infer_config = InferConfig(
-        cache_files=[_cache(tmp_path)], num_return_sequences=3, n_best_to_keep=1, batch_size=1,
-        output_format='dpo', store_format='arrow')
+        cache_files=[_cache(tmp_path)],
+        num_return_sequences=3,
+        n_best_to_keep=1,
+        batch_size=1,
+        output_format='dpo',
+        store_format='arrow')
     run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), reward_config=RewardConfig(orm=[_exact_reward]), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        reward_config=RewardConfig(orm=[_exact_reward]),
+        backend='no',
+        output_path=out_path)
 
     assert not os.path.exists(out_path)  # no checkpointed jsonl was published
     assert os.path.isdir(str(tmp_path / 'dpo.arrow'))
@@ -165,10 +201,16 @@ def test_jsonl_is_the_default_store_format(tmp_path, patch_prompt_rows):
     patch_prompt_rows(_rows())
     out_path = str(tmp_path / 'out.jsonl')
     assert InferConfig().store_format == 'jsonl'
-    infer_config = InferConfig(cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
+    infer_config = InferConfig(
+        cache_files=[_cache(tmp_path)], num_return_sequences=3, batch_size=2, output_format='all')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no',
+        output_path=out_path)
 
     assert os.path.isfile(out_path) and not os.path.isdir(str(tmp_path / 'out.arrow'))
     assert _read_jsonl(out_path) == results
@@ -181,14 +223,15 @@ def test_dpo_format_pairs_best_against_worst(tmp_path, patch_prompt_rows):
     """'dpo' + a reward func: the top-scoring candidate is chosen, the lowest is the rejected_response."""
     patch_prompt_rows(_rows())
     infer_config = InferConfig(
-        cache_files=[_cache(tmp_path)],
-        num_return_sequences=3,
-        n_best_to_keep=1,
-        batch_size=2,
-        output_format='dpo')
+        cache_files=[_cache(tmp_path)], num_return_sequences=3, n_best_to_keep=1, batch_size=2, output_format='dpo')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), reward_config=RewardConfig(orm=[_exact_reward]), backend='no')
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        reward_config=RewardConfig(orm=[_exact_reward]),
+        backend='no')
 
     assert len(results) == 2  # one chosen/rejected pair per prompt (n_best_to_keep=1)
     row = results[0]
@@ -209,8 +252,12 @@ def test_dpo_format_without_reward_emits_positives_only(tmp_path, patch_prompt_r
     infer_config = InferConfig(
         cache_files=[_cache(tmp_path)], num_return_sequences=3, n_best_to_keep=1, batch_size=2, output_format='dpo')
     results = run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), backend='no')
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        backend='no')
 
     assert len(results) == 6  # 3 positives x 2 prompts
     assert all('rejected_response' not in row and 'rejected_messages' not in row for row in results)
@@ -224,8 +271,14 @@ def test_dpo_format_writes_checkpointed_final(tmp_path, patch_prompt_rows):
     infer_config = InferConfig(
         cache_files=[_cache(tmp_path)], num_return_sequences=3, n_best_to_keep=1, batch_size=1, output_format='dpo')
     run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-        GenerationConfig(), reward_config=RewardConfig(orm=[_exact_reward]), backend='no', output_path=out_path)
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
+        infer_config,
+        GenerationConfig(),
+        reward_config=RewardConfig(orm=[_exact_reward]),
+        backend='no',
+        output_path=out_path)
 
     rows = _read_jsonl(out_path)
     assert len(rows) == 2
@@ -242,10 +295,14 @@ def test_backend_no_requires_full_cache_coverage(tmp_path, patch_prompt_rows):
     # a cache covering only the first prompt
     cache = write_cache_file(str(tmp_path / 'partial.jsonl'), [(P1, ['4', 'five', '22'])])
     infer_config = InferConfig(cache_files=[cache], num_return_sequences=3, batch_size=2, output_format='all')
-    with pytest.raises(ValueError, match="requires cache_files"):
+    with pytest.raises(ValueError, match='requires cache_files'):
         run_infer(
-            ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-            GenerationConfig(), backend='no')
+            ModelConfig(task_type='causal_lm'),
+            TemplateConfig(),
+            DatasetConfig(),
+            infer_config,
+            GenerationConfig(),
+            backend='no')
 
 
 def test_empty_dataset_raises(tmp_path, patch_prompt_rows):
@@ -253,20 +310,27 @@ def test_empty_dataset_raises(tmp_path, patch_prompt_rows):
     infer_config = InferConfig(cache_files=[_cache(tmp_path)], num_return_sequences=3, output_format='all')
     with pytest.raises(ValueError, match='empty dataset'):
         run_infer(
-            ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-            GenerationConfig(), backend='no')
+            ModelConfig(task_type='causal_lm'),
+            TemplateConfig(),
+            DatasetConfig(),
+            infer_config,
+            GenerationConfig(),
+            backend='no')
 
 
 def test_dpo_format_requires_at_least_two_candidates(tmp_path, patch_prompt_rows):
     """'dpo' needs both a chosen and a rejected candidate, so num_return_sequences < 2 is rejected up
     front rather than producing pairs with no negative."""
     patch_prompt_rows(_rows())
-    infer_config = InferConfig(
-        cache_files=[_cache(tmp_path)], num_return_sequences=1, output_format='dpo')
+    infer_config = InferConfig(cache_files=[_cache(tmp_path)], num_return_sequences=1, output_format='dpo')
     with pytest.raises(ValueError, match='num_return_sequences >= 2'):
         run_infer(
-            ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(), infer_config,
-            GenerationConfig(), backend='no')
+            ModelConfig(task_type='causal_lm'),
+            TemplateConfig(),
+            DatasetConfig(),
+            infer_config,
+            GenerationConfig(),
+            backend='no')
 
 
 # --- the run_infer entry: adapter merge + component orchestration -------
@@ -302,12 +366,12 @@ def test_run_infer_entry_orders_plugin_load_merge_then_component(monkeypatch, pa
     # so reach the module itself through sys.modules
     import swift.dev.recipe.infer.run_infer  # noqa: F401 -- registers the submodule
     entry = sys.modules['swift.dev.recipe.infer.run_infer']
-    from swift.dev.config import (DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig,
-                                  TemplateConfig)
+    from swift.dev.config import DatasetConfig, GenerationConfig, InferConfig, ModelConfig, RewardConfig, TemplateConfig
 
     events = []
 
     class _RecordingComponent:
+
         def __init__(self, *args, **kwargs):
             events.append('component-init')
             self.kwargs = kwargs
@@ -327,10 +391,15 @@ def test_run_infer_entry_orders_plugin_load_merge_then_component(monkeypatch, pa
     monkeypatch.setattr(entry, '_merge_adapters', fake_merge)
 
     rows = entry.run_infer(
-        ModelConfig(task_type='causal_lm'), TemplateConfig(), DatasetConfig(),
+        ModelConfig(task_type='causal_lm'),
+        TemplateConfig(),
+        DatasetConfig(),
         InferConfig(num_return_sequences=1, batch_size=1, output_format='all'),
-        GenerationConfig(), backend='no',
-        reward_config=RewardConfig(orm=[]), adapters=['/tmp/adapter'], merge_lora=True,
+        GenerationConfig(),
+        backend='no',
+        reward_config=RewardConfig(orm=[]),
+        adapters=['/tmp/adapter'],
+        merge_lora=True,
         split_dataset_ratio=0.0)
     assert rows == [{'response': 'ok'}]
     assert events == ['merge:[\'/tmp/adapter\']', 'component-init', 'component-call']

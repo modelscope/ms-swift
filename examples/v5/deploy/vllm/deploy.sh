@@ -1,4 +1,6 @@
 # v5 deploy: serve a model as an OpenAI endpoint AND a token-in-token-out sampler.
+export USE_SWIFT_V5=1
+
 #
 # `swift deploy` no longer hand-rolls a FastAPI app; it builds a twinkle-server ServerConfig (a gateway
 # app + a sampler app) and launches it on Ray Serve. With no cluster running, dev starts an in-process

@@ -20,6 +20,8 @@ TrainBench 的页面分为三组：任务页（训练，评测，导出，部署
 
 以训练页为例：左侧表单选运行位置，任务类型（SFT / PT / RL），模型，数据集与 tuner，右侧同步显示最终要执行的命令，附加参数按空白分隔直接追加到命令尾。运行位置有三种，所有任务页同一表单：`local` 以 `CUDA_VISIBLE_DEVICES` 选本机卡；`cluster` 填 Ray 集群地址与卡数；`remote` 填训练服务地址与 api key，本机无 GPU 也可训练。表单旁的并行规划器按卡数与后端给出 dp / fsdp / tp / pp / ep 组合与每卡显存估算，在线 RL 的 GPU 规划器管理 actor 与 sampler 两组的放卡。
 
+GKD 表单提供 `teacher_model`、`teacher_backend`、`gkd_logits_topk`、`teacher_tags` 与 `teacher_tag_key`。默认有效组合为 `teacher_backend=sampler` + top-k 8；选择 `model` 并清空 top-k 即使用 full-vocab 蒸馏。并行规划器为 model teacher 生成 `teacher_model_parallel_spec`，为 sampler teacher 生成 `teacher_sampler_parallel_spec`，后者的可编辑维度仅限 TP/DP。未显式配置 teacher adapter 时，teacher 等于 policy 的 LoRA 自蒸馏复用 policy 的 base view，全参自蒸馏则加载独立的冻结 teacher。GRPO 也允许无 ORM/PRM reward、仅由 teacher 信号驱动。
+
 五类任务共用创建，列表，详情的操作方式，状态保存在 `SWIFT_WEBUI_HOME` 下的文件中，关闭浏览器不终止任务。每个任务目录含 `run.sh`，可脱离页面重放。
 
 ## agent 工具
@@ -93,7 +95,7 @@ AutoResearch 由 agent 执行一次调优实验的完整循环：根据用户目
 
 ### 使用步骤
 
-1. 新建编排，选择训练类型（LoRA / 全参），再从“换示例”选择脚手架：GRPO，PPO，RFT，OPSD，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision。
+1. 新建编排，选择训练类型（LoRA / 全参），再从“换示例”选择脚手架：GRPO，PPO，RFT，RSI，SFT，DPO，KTO，Embedding，Reranker，SeqCls，Decision。
 2. 编辑画布：点击节点，在面板中修改参数（模型 id，数据集，学习率，loss 的 epsilon / beta）；从左侧面板拖入新节点，拖线连接端口。端口按数据类型校验，非法连线在编辑期被拒绝。
 3. 在左上角“全局配置”选择运行位置：本机选卡，集群卡数，或远端训练服务。
 4. 点击任意节点运行到该节点，在右侧面板查看该节点的实际输出（采样引擎交付的样本，优势估计写回的优势值，训练步的回执）；“运行全部”执行完整图。

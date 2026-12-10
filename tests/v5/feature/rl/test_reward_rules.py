@@ -1,13 +1,18 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import math
-
 import pytest
 
 
 def _row(completion, **extra):
     return {
-        'messages': [{'role': 'user', 'content': 'q'}, {'role': 'assistant', 'content': completion}],
+        'messages': [{
+            'role': 'user',
+            'content': 'q'
+        }, {
+            'role': 'assistant',
+            'content': completion
+        }],
         **extra,
     }
 
@@ -56,8 +61,7 @@ class TestCosineReward:
         from swift.dev.reward.rules import CosineReward
 
         rule = CosineReward(self._args())
-        rows = [_row('the answer is \\boxed{4}', solution='4', response_token_ids=[1] * t)
-                for t in (1, 10)]
+        rows = [_row('the answer is \\boxed{4}', solution='4', response_token_ids=[1] * t) for t in (1, 10)]
         oracle = [1.0 - 0.5 * (1 - math.cos(t * math.pi / 10)) / 2 for t in (1, 10)]
         assert rule(rows) == pytest.approx(oracle)  # [~0.9878, 0.5]
 
@@ -65,8 +69,7 @@ class TestCosineReward:
         from swift.dev.config import RewardConfig
         from swift.dev.reward.rules import CosineReward
 
-        args = RewardConfig(
-            cosine_max_len=10, cosine_max_len_value_wrong=-0.1, cosine_max_len_value_correct=0.2)
+        args = RewardConfig(cosine_max_len=10, cosine_max_len_value_wrong=-0.1, cosine_max_len_value_correct=0.2)
         rule = CosineReward(args)
         rows = [
             _row('wrong', response_token_ids=[1] * 15),
@@ -125,8 +128,9 @@ class TestDirectTwinkleRules:
         funcs, names = get_reward_funcs(['math'])
         assert names == ['MathReward']
         assert type(funcs[0]._func).__module__.startswith('twinkle')
-        scores = funcs[0]([_row('the answer is \\boxed{4}', solution='4'),
-                           _row('the answer is \\boxed{5}', solution='4')])
+        scores = funcs[0](
+            [_row('the answer is \\boxed{4}', solution='4'),
+             _row('the answer is \\boxed{5}', solution='4')])
         assert scores == pytest.approx([1.0, 0.0])
 
 

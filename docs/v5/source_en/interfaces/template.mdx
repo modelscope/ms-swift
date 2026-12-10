@@ -12,7 +12,7 @@ The encoding flow is: `messages` and media columns → template rendering → to
 ms-swift selects the default template from the model's registration information. It can also be specified explicitly:
 
 ```bash
-swift sft --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift sft --model Qwen/Qwen3.5-4B \
     --model_type qwen3_5 \
     --template qwen3_5 \
     --torch_dtype bfloat16 \
@@ -103,7 +103,7 @@ A sample can override message-level supervision:
 `enable_thinking` controls whether models that support the switch add a thinking generation prefix at inference time; it does not add capability to models without reasoning ability. `preserve_thinking` decides whether the thinking in earlier replies is kept. The reasoning in training data is part of the target content and should be consistent with the template convention used at deployment.
 
 ```bash
-swift infer --model Qwen/Qwen3.5-4B \
+USE_SWIFT_V5=1 swift infer --model Qwen/Qwen3.5-4B \
     --sampler transformers \
     --enable_thinking false \
     --max_new_tokens 512

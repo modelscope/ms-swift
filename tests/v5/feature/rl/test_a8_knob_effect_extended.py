@@ -4,11 +4,10 @@
 neutralize the wire via auto-restored monkeypatch, never source writes."""
 
 import os
-import time
-
 import pytest
+import time
 import torch
-from twinkle.loss import CPOLoss, DPOLoss, GKDLoss, KTOLoss, MOPDLoss, OPSDLoss, ORPOLoss, SimPOLoss
+from twinkle.loss import CPOLoss, DPOLoss, GKDLoss, KTOLoss, OPSDLoss, ORPOLoss, SimPOLoss
 
 THRESH = 1e-4
 MASK_TOL = 1e-6
@@ -44,26 +43,84 @@ def test_dpo_knobs():
     rc, rr = _ref_seq(dl, dlab, 1), _ref_seq(dl, dlab, 1) - 0.2
 
     def build(kw):
-        return DPOLoss(**kw)({"labels": dlab}, {"logits": dl}, ref_chosen_logps=rc, ref_rejected_logps=rr)[
-            "loss"
-        ].item()
+        return DPOLoss(**kw)({
+            'labels': dlab
+        }, {
+            'logits': dl
+        }, ref_chosen_logps=rc, ref_rejected_logps=rr)['loss'].item()
 
     cases = [
-        ({"beta": 0.1}, {"beta": 0.9}),
-        ({"beta": 0.1, "label_smoothing": 0.0}, {"beta": 0.1, "label_smoothing": 0.3}),
-        ({"beta": 0.1, "sft_weight": 0.0}, {"beta": 0.1, "sft_weight": 0.5}),
-        ({"beta": 0.1, "loss_type": "sigmoid"}, {"beta": 0.1, "loss_type": "hinge"}),
-        ({"beta": 0.1, "loss_type": "sigmoid"}, {"beta": 0.1, "loss_type": "ipo"}),
+        ({
+            'beta': 0.1
+        }, {
+            'beta': 0.9
+        }),
+        ({
+            'beta': 0.1,
+            'label_smoothing': 0.0
+        }, {
+            'beta': 0.1,
+            'label_smoothing': 0.3
+        }),
+        ({
+            'beta': 0.1,
+            'sft_weight': 0.0
+        }, {
+            'beta': 0.1,
+            'sft_weight': 0.5
+        }),
+        ({
+            'beta': 0.1,
+            'loss_type': 'sigmoid'
+        }, {
+            'beta': 0.1,
+            'loss_type': 'hinge'
+        }),
+        ({
+            'beta': 0.1,
+            'loss_type': 'sigmoid'
+        }, {
+            'beta': 0.1,
+            'loss_type': 'ipo'
+        }),
         (
-            {"beta": 0.1, "loss_type": "discopop", "discopop_tau": 0.05},
-            {"beta": 0.1, "loss_type": "discopop", "discopop_tau": 0.5},
+            {
+                'beta': 0.1,
+                'loss_type': 'discopop',
+                'discopop_tau': 0.05
+            },
+            {
+                'beta': 0.1,
+                'loss_type': 'discopop',
+                'discopop_tau': 0.5
+            },
         ),
-        ({"beta": 0.1, "f_divergence_type": "reverse_kl"}, {"beta": 0.1, "f_divergence_type": "js_divergence"}),
+        ({
+            'beta': 0.1,
+            'f_divergence_type': 'reverse_kl'
+        }, {
+            'beta': 0.1,
+            'f_divergence_type': 'js_divergence'
+        }),
         (
-            {"beta": 0.1, "f_divergence_type": "alpha_divergence", "f_alpha_divergence_coef": 0.5},
-            {"beta": 0.1, "f_divergence_type": "alpha_divergence", "f_alpha_divergence_coef": 0.2},
+            {
+                'beta': 0.1,
+                'f_divergence_type': 'alpha_divergence',
+                'f_alpha_divergence_coef': 0.5
+            },
+            {
+                'beta': 0.1,
+                'f_divergence_type': 'alpha_divergence',
+                'f_alpha_divergence_coef': 0.2
+            },
         ),
-        ({"beta": 0.1, "reference_free": False}, {"beta": 0.1, "reference_free": True}),
+        ({
+            'beta': 0.1,
+            'reference_free': False
+        }, {
+            'beta': 0.1,
+            'reference_free': True
+        }),
     ]
     for d, p in cases:
         assert abs(build(d) - build(p)) > THRESH, (d, p)
@@ -75,25 +132,31 @@ def test_dpo_ld_alpha_unequal_length():
     rc, rr = _ref_seq(dl, dlab, 1), _ref_seq(dl, dlab, 1) - 0.2
 
     def build(kw):
-        return DPOLoss(**kw)({"labels": dlab}, {"logits": dl}, ref_chosen_logps=rc, ref_rejected_logps=rr)[
-            "loss"
-        ].item()
+        return DPOLoss(**kw)({
+            'labels': dlab
+        }, {
+            'logits': dl
+        }, ref_chosen_logps=rc, ref_rejected_logps=rr)['loss'].item()
 
-    assert abs(build({"beta": 0.1}) - build({"beta": 0.1, "ld_alpha": 0.3})) > THRESH
+    assert abs(build({'beta': 0.1}) - build({'beta': 0.1, 'ld_alpha': 0.3})) > THRESH
 
 
 def test_dpo_mask_strict():
     dl, dlab, mask = _paired(seed=1)
     rc, rr = _ref_seq(dl, dlab, 1), _ref_seq(dl, dlab, 1) - 0.2
-    base = DPOLoss(beta=0.1)({"labels": dlab}, {"logits": dl}, ref_chosen_logps=rc, ref_rejected_logps=rr)[
-        "loss"
-    ].item()
+    base = DPOLoss(beta=0.1)({
+        'labels': dlab
+    }, {
+        'logits': dl
+    }, ref_chosen_logps=rc, ref_rejected_logps=rr)['loss'].item()
     with torch.no_grad():
         pert = dl.clone()
         pert[~mask] += 3.0
-    got = DPOLoss(beta=0.1)({"labels": dlab}, {"logits": pert}, ref_chosen_logps=rc, ref_rejected_logps=rr)[
-        "loss"
-    ].item()
+    got = DPOLoss(beta=0.1)({
+        'labels': dlab
+    }, {
+        'logits': pert
+    }, ref_chosen_logps=rc, ref_rejected_logps=rr)['loss'].item()
     assert abs(base - got) <= MASK_TOL
 
 
@@ -109,52 +172,88 @@ def test_kto_knobs():
     kl, klab, _, kref, label = _kto_setup()
 
     def build(kw):
-        return KTOLoss(**kw)({"labels": klab}, {"logits": kl}, label=label, ref_logps=kref, z_kl=0.1)["loss"].item()
+        return KTOLoss(**kw)({'labels': klab}, {'logits': kl}, label=label, ref_logps=kref, z_kl=0.1)['loss'].item()
 
     for d, p in [
-        ({"beta": 0.1}, {"beta": 0.9}),
-        ({"desirable_weight": 1.0}, {"desirable_weight": 2.0}),
-        ({"undesirable_weight": 1.0}, {"undesirable_weight": 2.0}),
+        ({
+            'beta': 0.1
+        }, {
+            'beta': 0.9
+        }),
+        ({
+            'desirable_weight': 1.0
+        }, {
+            'desirable_weight': 2.0
+        }),
+        ({
+            'undesirable_weight': 1.0
+        }, {
+            'undesirable_weight': 2.0
+        }),
     ]:
         assert abs(build(d) - build(p)) > THRESH, (d, p)
 
 
 def test_kto_mask_strict():
     kl, klab, mask, kref, label = _kto_setup()
-    base = KTOLoss(beta=0.1)({"labels": klab}, {"logits": kl}, label=label, ref_logps=kref, z_kl=0.1)["loss"].item()
+    base = KTOLoss(beta=0.1)({'labels': klab}, {'logits': kl}, label=label, ref_logps=kref, z_kl=0.1)['loss'].item()
     with torch.no_grad():
         pert = kl.clone()
         pert[~mask] += 3.0
-    got = KTOLoss(beta=0.1)({"labels": klab}, {"logits": pert}, label=label, ref_logps=kref, z_kl=0.1)["loss"].item()
+    got = KTOLoss(beta=0.1)({'labels': klab}, {'logits': pert}, label=label, ref_logps=kref, z_kl=0.1)['loss'].item()
     assert abs(base - got) <= MASK_TOL
 
 
 # ---- CPO / ORPO / SimPO ----
 @pytest.mark.parametrize(
-    "cls,kw_d,kw_p",
+    'cls,kw_d,kw_p',
     [
-        (CPOLoss, {"beta": 0.1}, {"beta": 0.9}),
-        (CPOLoss, {"beta": 0.1, "bc_coef": 1.0}, {"beta": 0.1, "bc_coef": 0.2}),
-        (ORPOLoss, {"lambda_orpo": 0.1}, {"lambda_orpo": 1.0}),
-        (SimPOLoss, {"beta": 2.5}, {"beta": 0.5}),
-        (SimPOLoss, {"beta": 2.5, "gamma": 0.5}, {"beta": 2.5, "gamma": 2.0}),
+        (CPOLoss, {
+            'beta': 0.1
+        }, {
+            'beta': 0.9
+        }),
+        (CPOLoss, {
+            'beta': 0.1,
+            'bc_coef': 1.0
+        }, {
+            'beta': 0.1,
+            'bc_coef': 0.2
+        }),
+        (ORPOLoss, {
+            'lambda_orpo': 0.1
+        }, {
+            'lambda_orpo': 1.0
+        }),
+        (SimPOLoss, {
+            'beta': 2.5
+        }, {
+            'beta': 0.5
+        }),
+        (SimPOLoss, {
+            'beta': 2.5,
+            'gamma': 0.5
+        }, {
+            'beta': 2.5,
+            'gamma': 2.0
+        }),
     ],
 )
 def test_cpo_orpo_simpo_knobs(cls, kw_d, kw_p):
     logits, labels, _ = _paired(seed=3)
-    d = cls(**kw_d)({"labels": labels}, {"logits": logits})["loss"].item()
-    p = cls(**kw_p)({"labels": labels}, {"logits": logits})["loss"].item()
+    d = cls(**kw_d)({'labels': labels}, {'logits': logits})['loss'].item()
+    p = cls(**kw_p)({'labels': labels}, {'logits': logits})['loss'].item()
     assert abs(d - p) > THRESH
 
 
-@pytest.mark.parametrize("cls", [CPOLoss, ORPOLoss, SimPOLoss])
+@pytest.mark.parametrize('cls', [CPOLoss, ORPOLoss, SimPOLoss])
 def test_cpo_orpo_simpo_mask_strict(cls):
     logits, labels, mask = _paired(seed=3)
-    base = cls()({"labels": labels}, {"logits": logits})["loss"].item()
+    base = cls()({'labels': labels}, {'logits': logits})['loss'].item()
     with torch.no_grad():
         pert = logits.clone()
         pert[~mask] += 3.0
-    got = cls()({"labels": labels}, {"logits": pert})["loss"].item()
+    got = cls()({'labels': labels}, {'logits': pert})['loss'].item()
     assert abs(base - got) <= MASK_TOL
 
 
@@ -170,26 +269,42 @@ def test_gkd_knobs():
     gl, glab, _, teacher = _gkd_setup()
 
     def build(kw):
-        sft = kw.pop("_sft", False)
-        return GKDLoss(**kw)({"labels": glab}, {"logits": gl}, teacher_logits=teacher, apply_sft_loss=sft)[
-            "loss"
-        ].item()
+        sft = kw.pop('_sft', False)
+        return GKDLoss(**kw)({
+            'labels': glab
+        }, {
+            'logits': gl
+        }, teacher_logits=teacher, apply_sft_loss=sft)['loss'].item()
 
     for d, p in [
-        ({"beta": 0.5}, {"beta": 0.0}),
-        ({"temperature": 1.0}, {"temperature": 2.0}),
-        ({"sft_alpha": 0.0, "_sft": True}, {"sft_alpha": 0.5, "_sft": True}),
+        ({
+            'beta': 0.5
+        }, {
+            'beta': 0.0
+        }),
+        ({
+            'temperature': 1.0
+        }, {
+            'temperature': 2.0
+        }),
+        ({
+            'sft_alpha': 0.0,
+            '_sft': True
+        }, {
+            'sft_alpha': 0.5,
+            '_sft': True
+        }),
     ]:
         assert abs(build(dict(d)) - build(dict(p))) > THRESH, (d, p)
 
 
 def test_gkd_mask_strict():
     gl, glab, mask, teacher = _gkd_setup()
-    base = GKDLoss(beta=0.5)({"labels": glab}, {"logits": gl}, teacher_logits=teacher)["loss"].item()
+    base = GKDLoss(beta=0.5)({'labels': glab}, {'logits': gl}, teacher_logits=teacher)['loss'].item()
     with torch.no_grad():
         pert = gl.clone()
         pert[~mask] += 3.0
-    got = GKDLoss(beta=0.5)({"labels": glab}, {"logits": pert}, teacher_logits=teacher)["loss"].item()
+    got = GKDLoss(beta=0.5)({'labels': glab}, {'logits': pert}, teacher_logits=teacher)['loss'].item()
     assert abs(base - got) <= MASK_TOL
 
 
@@ -201,68 +316,27 @@ def _opsd_setup():
     return logits, labels, mask, teacher
 
 
-def test_opsd_reverse_knob():
-    logits, labels, _, teacher = _opsd_setup()
-    d = OPSDLoss(reverse=True)({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
-    p = OPSDLoss(reverse=False)({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
-    assert abs(d - p) > THRESH
-
-
 def test_opsd_mask_strict():
     logits, labels, mask, teacher = _opsd_setup()
-    base = OPSDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=teacher)["loss"].item()
+    base = OPSDLoss()({'labels': labels}, {'logits': logits}, teacher_logps=teacher)['loss'].item()
     with torch.no_grad():
         pert = logits.clone()
         pert[~mask] += 3.0
-    got = OPSDLoss()({"labels": labels}, {"logits": pert}, teacher_logps=teacher)["loss"].item()
-    assert abs(base - got) <= MASK_TOL
-
-
-# ---- MOPD ----
-def _mopd_setup():
-    logits, labels, mask = _unpaired(seed=9, b=2)
-    with torch.no_grad():
-        base = torch.log_softmax(logits, -1).gather(-1, labels.clamp(0).unsqueeze(-1)).squeeze(-1)
-        t1, t2 = (base + 0.4).contiguous(), (base - 0.6).contiguous()
-    return logits, labels, mask, t1, t2
-
-
-def test_mopd_teacher_weights_knob():
-    logits, labels, _, t1, t2 = _mopd_setup()
-    d = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
-    p = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.9, 0.1])[
-        "loss"
-    ].item()
-    assert abs(d - p) > THRESH
-
-
-def test_mopd_mask_strict():
-    logits, labels, mask, t1, t2 = _mopd_setup()
-    base = MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
-    with torch.no_grad():
-        pert = logits.clone()
-        pert[~mask] += 3.0
-    got = MOPDLoss()({"labels": labels}, {"logits": pert}, teacher_logps=[t1, t2], teacher_weights=[0.5, 0.5])[
-        "loss"
-    ].item()
+    got = OPSDLoss()({'labels': labels}, {'logits': pert}, teacher_logps=teacher)['loss'].item()
     assert abs(base - got) <= MASK_TOL
 
 
 # ---- Reverse controls (monkeypatch auto-restores; runtime-only marker, no source writes) ----
 def _reverse(monkeypatch, cls, attr, neutral, build, kw_d, kw_p):
-    token = f"{os.getpid()}_{time.time_ns()}"
+    token = f'{os.getpid()}_{time.time_ns()}'
     orig = cls.__init__
 
     def patched(self, *a, **k):
         orig(self, *a, **k)
         setattr(self, attr, neutral)
-        print(f"A8_REVERSE_INJECT token={token} inside={cls.__name__}.__init__ attr={attr}")
+        print(f'A8_REVERSE_INJECT token={token} inside={cls.__name__}.__init__ attr={attr}')
 
-    monkeypatch.setattr(cls, "__init__", patched)
+    monkeypatch.setattr(cls, '__init__', patched)
     assert abs(build(kw_d) - build(kw_p)) <= THRESH  # neutralized -> RED
     monkeypatch.undo()
     assert abs(build(kw_d) - build(kw_p)) > THRESH  # restored -> GREEN
@@ -273,38 +347,19 @@ def test_reverse_dpo_beta(monkeypatch):
     rc, rr = _ref_seq(dl, dlab, 1), _ref_seq(dl, dlab, 1) - 0.2
 
     def build(kw):
-        return DPOLoss(**kw)({"labels": dlab}, {"logits": dl}, ref_chosen_logps=rc, ref_rejected_logps=rr)[
-            "loss"
-        ].item()
+        return DPOLoss(**kw)({
+            'labels': dlab
+        }, {
+            'logits': dl
+        }, ref_chosen_logps=rc, ref_rejected_logps=rr)['loss'].item()
 
-    _reverse(monkeypatch, DPOLoss, "beta", 0.1, build, {"beta": 0.1}, {"beta": 0.9})
+    _reverse(monkeypatch, DPOLoss, 'beta', 0.1, build, {'beta': 0.1}, {'beta': 0.9})
 
 
 def test_reverse_gkd_temperature(monkeypatch):
     gl, glab, _, teacher = _gkd_setup()
 
     def build(kw):
-        return GKDLoss(**kw)({"labels": glab}, {"logits": gl}, teacher_logits=teacher)["loss"].item()
+        return GKDLoss(**kw)({'labels': glab}, {'logits': gl}, teacher_logits=teacher)['loss'].item()
 
-    _reverse(monkeypatch, GKDLoss, "temperature", 1.0, build, {"temperature": 1.0}, {"temperature": 2.0})
-
-
-def test_reverse_mopd_weights(monkeypatch):
-    logits, labels, _, t1, t2 = _mopd_setup()
-
-    def build(kw):
-        return MOPDLoss()({"labels": labels}, {"logits": logits}, teacher_logps=[t1, t2], teacher_weights=kw["w"])[
-            "loss"
-        ].item()
-
-    token = f"{os.getpid()}_{time.time_ns()}"
-    orig = MOPDLoss._normalize_teacher_weights
-
-    def neutral(self, teacher_weights, num_teachers, device, dtype):
-        print(f"A8_REVERSE_INJECT token={token} inside=MOPDLoss._normalize_teacher_weights")
-        return orig(self, None, num_teachers, device, dtype)
-
-    monkeypatch.setattr(MOPDLoss, "_normalize_teacher_weights", neutral)
-    assert abs(build({"w": [0.5, 0.5]}) - build({"w": [0.9, 0.1]})) <= THRESH
-    monkeypatch.undo()
-    assert abs(build({"w": [0.5, 0.5]}) - build({"w": [0.9, 0.1]})) > THRESH
+    _reverse(monkeypatch, GKDLoss, 'temperature', 1.0, build, {'temperature': 1.0}, {'temperature': 2.0})

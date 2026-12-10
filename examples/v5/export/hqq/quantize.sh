@@ -1,4 +1,6 @@
 # v5 export: HQQ load-time quantization (4-bit).
+export USE_SWIFT_V5=1
+
 #
 # hqq (Half-Quadratic Quantization) is a LOAD-TIME scheme like bnb/fp8: it quantizes from the weights
 # alone (no calibration dataset), so dev loads the model with the hqq quantization_config and saves a full,

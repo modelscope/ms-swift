@@ -19,7 +19,11 @@ class OverriddenLlamaConfig(PretrainedConfig):
 @pytest.fixture
 def model_dir(tmp_path):
     (tmp_path / 'config.json').write_text(
-        json.dumps({'model_type': 'llama', 'hidden_size': 128, 'num_hidden_layers': 2}), encoding='utf-8')
+        json.dumps({
+            'model_type': 'llama',
+            'hidden_size': 128,
+            'num_hidden_layers': 2
+        }), encoding='utf-8')
     origin = CONFIG_MAPPING._extra_content.get('llama')
     CONFIG_MAPPING.register('llama', OverriddenLlamaConfig, exist_ok=True)
     yield tmp_path

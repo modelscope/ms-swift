@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
-from types import SimpleNamespace as NS
-
 import json
 import pytest
+from types import SimpleNamespace as NS
 
 from swift.dev.recipe import utils as batch_metrics
 from swift.dev.recipe.utils import RunTracker, rollout_metrics
@@ -11,8 +10,8 @@ from swift.dev.recipe.utils import RunTracker, rollout_metrics
 
 def sample(prompt=3, response=2, *, tool=0):
     ids = list(range(prompt + response + tool))
-    labels = [-100] * prompt + ids[prompt : prompt + response] + [-100] * tool
-    return NS(encoded={"input_ids": ids, "labels": labels[1:] + labels[:1]}, truncated=False)
+    labels = [-100] * prompt + ids[prompt:prompt + response] + [-100] * tool
+    return NS(encoded={'input_ids': ids, 'labels': labels[1:] + labels[:1]}, truncated=False)
 
 
 class _FakeClock:
@@ -51,24 +50,31 @@ def observed_state(path, groups=None):
     state.global_step = 0
     state.model = NS(memory_stats=lambda **kw: [])
     state.tracker = RunTracker(None, str(path))
-    state.setup_rollout_metrics(groups or [("model", [0])])
+    state.setup_rollout_metrics(groups or [('model', [0])])
     state.begin_rollout_iteration()
     return state
 
 
 def iteration_rows(path, state):
     state.tracker._metric_reporter.flush()
-    rows = [json.loads(line) for line in (path / "metrics_raw.jsonl").read_text().splitlines()]
+    rows = [json.loads(line) for line in (path / 'metrics_raw.jsonl').read_text().splitlines()]
     return [
-        dict(row["attributes"], data=row["values"], run_id=row["run_id"]) for row in rows if row["stage"] == "rollout"
+        dict(row['attributes'], data=row['values'], run_id=row['run_id']) for row in rows if row['stage'] == 'rollout'
     ]
 
 
 def test_shared_batch_statistics_do_not_require_rewards_or_recipe_state():
     values = rollout_metrics(
-        prompt_lengths=[3, 6, 4], response_lengths=[0, 2, 5],
-        timings={'step': 5, 'gen': 3.5}, num_devices=2, wall_seconds=7,
-        truncated=[False, True, False], turns=[1, 2, 3],
+        prompt_lengths=[3, 6, 4],
+        response_lengths=[0, 2, 5],
+        timings={
+            'step': 5,
+            'gen': 3.5
+        },
+        num_devices=2,
+        wall_seconds=7,
+        truncated=[False, True, False],
+        turns=[1, 2, 3],
     )
     assert values['perf/total_num_tokens'] == 20
     assert values['perf/throughput'] == 2
@@ -85,8 +91,12 @@ def test_shared_batch_statistics_do_not_require_rewards_or_recipe_state():
 @pytest.mark.parametrize('turns', [(), (1, None), (1, '2')])
 def test_unavailable_turn_counts_are_omitted(turns):
     values = rollout_metrics(
-        prompt_lengths=[3, 3], response_lengths=[2, 2],
-        timings={'step': 1}, num_devices=1, wall_seconds=1, turns=turns,
+        prompt_lengths=[3, 3],
+        response_lengths=[2, 2],
+        timings={'step': 1},
+        num_devices=1,
+        wall_seconds=1,
+        turns=turns,
     )
     assert not any(key.startswith('rollout/assistant_turns/') for key in values)
 
@@ -94,28 +104,27 @@ def test_unavailable_turn_counts_are_omitted(turns):
 def test_replay_counts_visits_but_tokens_once_and_devices_without_duplicates(tmp_path, perf_clock):
     from twinkle.perf import default_recorder
 
-    state = observed_state(tmp_path, [("model", [0, 1]), ("shared", [0])])
+    state = observed_state(tmp_path, [('model', [0, 1]), ('shared', [0])])
     state.observe_rollout_batch({'prompt_lengths': [3, 4], 'response_lengths': [2, 3]})
     for _ in range(4):
         state.record_rollout_training([0, 1])
     state.global_step = 4
-    with default_recorder.span("forward_backward"):
+    with default_recorder.span('forward_backward'):
         perf_clock.advance(2)
     state.fold_iteration_metrics(publications=1)
     row = iteration_rows(tmp_path, state)[0]
-    assert row["data"]["perf/total_num_tokens"] == 12
-    assert row["data"]["perf/throughput"] == 3
-    assert row["data"]["training/sample_visits"] == 8
-    assert row["data"]["training/unique_samples_trained"] == 2
-    assert row["data"]["training/weight_publications_this_iteration"] == 1
-    assert row["step_unit"] == "rl_iteration"
+    assert row['data']['perf/total_num_tokens'] == 12
+    assert row['data']['perf/throughput'] == 3
+    assert row['data']['training/sample_visits'] == 8
+    assert row['data']['training/unique_samples_trained'] == 2
+    assert row['data']['training/weight_publications_this_iteration'] == 1
+    assert row['step_unit'] == 'rl_iteration'
     state.tracker.close()
 
 
 def test_shared_batch_lifecycle_accepts_another_sample_format(tmp_path):
     state = observed_state(tmp_path)
-    state.observe_rollout_batch({'prompt_lengths': [3, 4], 'response_lengths': [2, 3],
-                                 'truncated': [False, True]})
+    state.observe_rollout_batch({'prompt_lengths': [3, 4], 'response_lengths': [2, 3], 'truncated': [False, True]})
     state.global_step = 1
     state.record_rollout_training([0])
     state.fold_iteration_metrics(publications=1)
@@ -129,17 +138,15 @@ def test_shared_batch_lifecycle_accepts_another_sample_format(tmp_path):
 
 
 def test_balancing_and_batch_observations_record_the_same_update(tmp_path):
-    from tests.v5.component.recipe.test_grpo_micro_batch import make_state, train
-
     from swift.dev.recipe.utils import RolloutStepState
+    from tests.v5.component.recipe.test_grpo_micro_batch import make_state, train
 
     lengths = [2000, 1900, 1800, 1700, 300, 250, 200, 150]
     state = make_state(ga=2)
     # Adopt the statistics methods without StepState.__init__ (make_state's namespace is
     # the micro-batch harness under test here): plain unbound-method attachment.
-    for name in ('setup_rollout_metrics', 'begin_rollout_iteration', 'observe_rollout_batch',
-                 'record_rollout_training', 'rollout_memory_metrics', 'fold_iteration_metrics',
-                 'finish_rollout_metrics'):
+    for name in ('setup_rollout_metrics', 'begin_rollout_iteration', 'observe_rollout_batch', 'record_rollout_training',
+                 'rollout_memory_metrics', 'fold_iteration_metrics', 'finish_rollout_metrics'):
         setattr(state, name, getattr(RolloutStepState, name).__get__(state))
     state._metric_context = {}
     state._run_metric = None
@@ -170,7 +177,6 @@ def test_balancing_and_batch_observations_record_the_same_update(tmp_path):
 
 def test_batch_completion_can_run_on_a_different_thread(tmp_path, perf_clock):
     from concurrent.futures import ThreadPoolExecutor
-
     from twinkle.perf import default_recorder
 
     state = observed_state(tmp_path)
@@ -218,7 +224,7 @@ def test_a_remote_shaped_state_still_states_a_terminal_run_record(tmp_path):
     state = RolloutStepState.__new__(RolloutStepState)
     state.global_step, state.micro_step, state.max_steps = 3, 6, 3
     state._run_metric = None
-    state.stream_stats = {"batches_handed": 3, "idle_ratio": 0.25, "labels": [1, 2]}
+    state.stream_stats = {'batches_handed': 3, 'idle_ratio': 0.25, 'labels': [1, 2]}
     state.tracker = RunTracker(None, str(tmp_path))
 
     def run_rows():
@@ -246,18 +252,18 @@ def test_nested_logging_excludes_overlap_once(tmp_path, perf_clock):
 
     state = observed_state(tmp_path)
     state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2]})
-    with default_recorder.span("update_actor"):
+    with default_recorder.span('update_actor'):
         perf_clock.advance(1)
-        with default_recorder.span("_logging"):
+        with default_recorder.span('_logging'):
             perf_clock.advance(1)
-            with default_recorder.span("_logging"):
+            with default_recorder.span('_logging'):
                 perf_clock.advance(1)
             perf_clock.advance(1)
         perf_clock.advance(2)
     state.fold_iteration_metrics()
     row = iteration_rows(tmp_path, state)[0]
-    assert row["data"]["timing_s/update_actor"] == row["data"]["timing_s/step"] == 3
-    assert row["data"]["observability/iteration_wall_seconds"] == 6
+    assert row['data']['timing_s/update_actor'] == row['data']['timing_s/step'] == 3
+    assert row['data']['observability/iteration_wall_seconds'] == 6
     state.tracker.close()
 
 
@@ -271,19 +277,18 @@ def test_publication_counter_deltas_and_terminal_summary_use_existing_tracker(tm
         state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2]})
         perf_clock.advance(1)
         state.global_step = step
-        state.fold_iteration_metrics(
-            stream_stats={"publish_time": publish_time, "publishes": publications})
+        state.fold_iteration_metrics(stream_stats={'publish_time': publish_time, 'publishes': publications})
     rows = iteration_rows(tmp_path, state)
-    assert [row["data"]["training/weight_publications_this_iteration"] for row in rows] == [1, 0]
-    assert [row["data"]["timing_s/update_weights"] for row in rows] == [0.5, 0]
-    assert all(row["data"]["timing_s/gen"] == 1 for row in rows)
-    state.finish_rollout_metrics(stream_stats={"dropped_incomplete": 3, "final_version": 2})
+    assert [row['data']['training/weight_publications_this_iteration'] for row in rows] == [1, 0]
+    assert [row['data']['timing_s/update_weights'] for row in rows] == [0.5, 0]
+    assert all(row['data']['timing_s/gen'] == 1 for row in rows)
+    state.finish_rollout_metrics(stream_stats={'dropped_incomplete': 3, 'final_version': 2})
     state.tracker.close()
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    assert summary["result"]["completed_iterations"] == 2
-    assert summary["result"]["stream/dropped_incomplete"] == 3
-    assert summary["result"]["stream/final_version"] == 2
-    assert "stream/dropped_incomplete" not in rows[0]["data"]
+    summary = json.loads((tmp_path / 'summary.json').read_text())
+    assert summary['result']['completed_iterations'] == 2
+    assert summary['result']['stream/dropped_incomplete'] == 3
+    assert summary['result']['stream/final_version'] == 2
+    assert 'stream/dropped_incomplete' not in rows[0]['data']
 
 
 def test_default_worker_recorder_reset_does_not_erase_iteration_observations(tmp_path, perf_clock):
@@ -291,13 +296,13 @@ def test_default_worker_recorder_reset_does_not_erase_iteration_observations(tmp
 
     state = observed_state(tmp_path)
     state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2]})
-    with default_recorder.span("gen"):
+    with default_recorder.span('gen'):
         perf_clock.advance(2)
     # The logging-cadence dump resets the window aggregates but must not erase the
     # event stream the iteration's phase reduction still reads.
     Perf.dump_process()
     state.fold_iteration_metrics()
-    assert iteration_rows(tmp_path, state)[0]["data"]["timing_s/gen"] == 2
+    assert iteration_rows(tmp_path, state)[0]['data']['timing_s/gen'] == 2
     state.tracker.close()
 
 
@@ -305,41 +310,45 @@ def raw_rollout_rows(path, state):
     """Raw stage='rollout' rows: policy_version is a top-level record field, so the summary-folding
     contract can only be checked against the raw line."""
     state.tracker._metric_reporter.flush()
-    rows = [json.loads(line) for line in (path / "metrics_raw.jsonl").read_text().splitlines()]
-    return [row for row in rows if row["stage"] == "rollout"]
+    rows = [json.loads(line) for line in (path / 'metrics_raw.jsonl').read_text().splitlines()]
+    return [row for row in rows if row['stage'] == 'rollout']
 
 
 def folded_policy_version(tmp_path, state):
     """The version the run summary reports for this context: the max over the iteration records."""
     state.finish_rollout_metrics()
     state.tracker.close()
-    summary = json.loads((tmp_path / "summary.json").read_text())
-    versions = [context.get("policy_version") for context in (summary.get("per_context") or {}).values()]
+    summary = json.loads((tmp_path / 'summary.json').read_text())
+    versions = [context.get('policy_version') for context in (summary.get('per_context') or {}).values()]
     return versions
 
 
 @pytest.mark.parametrize(
-    "versions, expected",
+    'versions, expected',
     [
         ([9, 3, 7], 3),  # unsorted: the anchor is the minimum, not the first, last or largest
         ([None, 5, None, 2], 2),  # a producer that could not resolve some rows must not poison it
-        (["4", "2"], 2),  # versions arriving as JSON strings still order numerically, not lexically
+        (['4', '2'], 2),  # versions arriving as JSON strings still order numerically, not lexically
     ],
 )
 def test_iteration_record_stamps_the_conservative_batch_version(tmp_path, versions, expected):
     state = observed_state(tmp_path)
-    state.observe_rollout_batch({'prompt_lengths': [3, 4], 'response_lengths': [2, 3],
-                                 'policy_versions': versions})
+    state.observe_rollout_batch({'prompt_lengths': [3, 4], 'response_lengths': [2, 3], 'policy_versions': versions})
     state.global_step = 1
     state.record_rollout_training([0, 1])
     state.fold_iteration_metrics(publications=1)
-    assert raw_rollout_rows(tmp_path, state)[0]["policy_version"] == expected
+    assert raw_rollout_rows(tmp_path, state)[0]['policy_version'] == expected
     state.tracker.close()
 
 
-@pytest.mark.parametrize("summary", [{'prompt_lengths': [3], 'response_lengths': [2]},
-                                     {'prompt_lengths': [3], 'response_lengths': [2],
-                                      'policy_versions': []}])
+@pytest.mark.parametrize('summary', [{
+    'prompt_lengths': [3],
+    'response_lengths': [2]
+}, {
+    'prompt_lengths': [3],
+    'response_lengths': [2],
+    'policy_versions': []
+}])
 def test_iteration_record_leaves_the_version_unset_when_the_batch_carries_none(tmp_path, summary):
     """A summary with no versions (missing key or empty list) must neither raise nor stamp 0; the
     record stays None so an uninstrumented producer stays visibly uninstrumented."""
@@ -348,7 +357,7 @@ def test_iteration_record_leaves_the_version_unset_when_the_batch_carries_none(t
     state.global_step = 1
     state.record_rollout_training([0])
     state.fold_iteration_metrics(publications=1)
-    assert raw_rollout_rows(tmp_path, state)[0]["policy_version"] is None
+    assert raw_rollout_rows(tmp_path, state)[0]['policy_version'] is None
     state.tracker.close()
 
 
@@ -358,12 +367,11 @@ def test_each_iteration_stamps_its_own_version_and_the_summary_folds_the_latest(
     for step, version in [(1, 3), (2, 7)]:
         if step > 1:
             state.begin_rollout_iteration()
-        state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2],
-                                     'policy_versions': [version]})
+        state.observe_rollout_batch({'prompt_lengths': [3], 'response_lengths': [2], 'policy_versions': [version]})
         state.global_step = step
         state.record_rollout_training([0])
         state.fold_iteration_metrics(publications=1)
-    assert [row["policy_version"] for row in raw_rollout_rows(tmp_path, state)] == [3, 7]
+    assert [row['policy_version'] for row in raw_rollout_rows(tmp_path, state)] == [3, 7]
     assert folded_policy_version(tmp_path, state) == [7]
 
 

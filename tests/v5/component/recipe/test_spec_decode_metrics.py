@@ -1,12 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
-
 """The sampler returns per-replica counts, not rates: aggregation must sum counts first and divide
 once, or a barely-used replica would weigh as much as a busy one."""
 
 from __future__ import annotations
-from types import SimpleNamespace as NS
 
 import pytest
+from types import SimpleNamespace as NS
 
 from swift.dev.recipe.policy.run_policy import _spec_decode_metrics
 

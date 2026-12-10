@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+export USE_SWIFT_V5=1
 # inkling2_mini LoRA DPO: offline preference training through Ray (no sampler). Reference-only.
 # Requires transformers>=5.24.0. Under LoRA the frozen reference is the policy's own base weights with
 # the adapter disabled -- no second model, no extra GPUs. --attn_impl eager is REQUIRED (4D looped mask);

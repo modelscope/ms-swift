@@ -1,13 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import os
 from typing import List, Literal, Optional, Tuple
-
-import json
 
 from ..utils import ContextType, Messages, get_last_user_round
 from .utils import calculate_loss_scale
 
-ALL_BASE_STRATEGY = ["default", "last_round", "all"]
+ALL_BASE_STRATEGY = ['default', 'last_round', 'all']
 
 
 class LossScale:
@@ -20,18 +19,17 @@ class LossScale:
 
     is_binary = True
 
-    def __init__(self, base_strategy: Literal["default", "last_round", "all"] = "default"):
+    def __init__(self, base_strategy: Literal['default', 'last_round', 'all'] = 'default'):
         if base_strategy not in ALL_BASE_STRATEGY:
-            raise ValueError(f"ALL_BASE_STRATEGY: {ALL_BASE_STRATEGY}, base_strategy: {base_strategy}")
+            raise ValueError(f'ALL_BASE_STRATEGY: {ALL_BASE_STRATEGY}, base_strategy: {base_strategy}')
         self.base_strategy = base_strategy
 
     def get_loss_scale(self, context: str, **kwargs) -> Tuple[List[str], List[float]]:
         """Split one context into (parts, weights); the base keeps it whole at weight 1."""
         return [context], [1.0]
 
-    def __call__(
-        self, context_list: List[str], context_types: List[ContextType], messages: Messages, **kwargs
-    ) -> Tuple[List[str], List[float]]:
+    def __call__(self, context_list: List[str], context_types: List[ContextType], messages: Messages,
+                 **kwargs) -> Tuple[List[str], List[float]]:
         """Weigh the rendered conversation; returns ``(contexts, weights)`` aligned 1:1.
 
         A RESPONSE segment maps to ``messages[2 * i + 1]`` (strict query/response pairs), whose
@@ -48,21 +46,18 @@ class LossScale:
             if context_type == ContextType.RESPONSE:
                 if 2 * i + 1 >= len(messages):
                     raise ValueError(
-                        "More response contexts than assistant messages: one round can carry exactly one "
-                        "`{{RESPONSE}}`; render multiple frames (thinking/text/tool) as one response string "
-                        "instead of several contexts."
-                    )
-                query = messages[2 * i]["content"]
+                        'More response contexts than assistant messages: one round can carry exactly one '
+                        '`{{RESPONSE}}`; render multiple frames (thinking/text/tool) as one response string '
+                        'instead of several contexts.')
+                query = messages[2 * i]['content']
                 # Currently, we only support applying loss/mask to the response part.
-                loss = messages[2 * i + 1].get("loss")
-                loss_scale = messages[2 * i + 1].get("loss_scale")
-                if context != messages[2 * i + 1]["content"]:
+                loss = messages[2 * i + 1].get('loss')
+                loss_scale = messages[2 * i + 1].get('loss_scale')
+                if context != messages[2 * i + 1]['content']:
                     # Not an assert: it would vanish under `python -O`, letting a mispaired
                     # context/weight through unweighed.
-                    raise ValueError(
-                        f'Loss-scale context pairing broke at turn {i}: rendered {context!r} does not '
-                        f"match the message it was weighed against ({messages[2 * i + 1]['content']!r})."
-                    )
+                    raise ValueError(f'Loss-scale context pairing broke at turn {i}: rendered {context!r} does not '
+                                     f"match the message it was weighed against ({messages[2 * i + 1]['content']!r}).")
                 i += 1
             if not isinstance(context, list) or (len(context) > 0 and isinstance(context[0], int)):
                 context = [context]
@@ -82,22 +77,16 @@ class LossScale:
         return res_context_list, res_loss_scale
 
     def _inner_call(self, context, context_type, query, loss, loss_scale, is_last_round):
-        if isinstance(context, dict) and "loss_scale" in context:
-            new_context = [[token] for token in context["token_ids"]]
-            loss_scale = context["loss_scale"]
+        if isinstance(context, dict) and 'loss_scale' in context:
+            new_context = [[token] for token in context['token_ids']]
+            loss_scale = context['loss_scale']
         else:
-            if isinstance(context, dict) and "token_ids" in context:
-                context = context["token_ids"]
+            if isinstance(context, dict) and 'token_ids' in context:
+                context = context['token_ids']
             is_assistant = context_type in {ContextType.RESPONSE, ContextType.SUFFIX}
-            if (
-                loss
-                or loss is None
-                and (
-                    self.base_strategy == "all"
-                    or (self.base_strategy == "default" and is_assistant)
-                    or (self.base_strategy == "last_round" and is_assistant and is_last_round)
-                )
-            ):
+            if (loss or loss is None and
+                (self.base_strategy == 'all' or (self.base_strategy == 'default' and is_assistant) or
+                 (self.base_strategy == 'last_round' and is_assistant and is_last_round))):
                 if loss_scale is None:
                     new_context, loss_scale = self.get_loss_scale(context, query=query)
                 else:
@@ -118,13 +107,13 @@ class ConfigLossScale(LossScale):
     is_binary = None
     loss_scale_config = None  # path
 
-    def __init__(self, base_strategy: Literal["default", "last_round", "all"] = "default"):
+    def __init__(self, base_strategy: Literal['default', 'last_round', 'all'] = 'default'):
         super().__init__(base_strategy)
         self.loss_scale_map = None
         if self.loss_scale_config is not None:
             path = os.path.dirname(os.path.abspath(__file__))
-            config_path = os.path.join(path, "config", self.loss_scale_config)
-            with open(config_path, "r", encoding="utf-8") as json_file:
+            config_path = os.path.join(path, 'config', self.loss_scale_config)
+            with open(config_path, 'r', encoding='utf-8') as json_file:
                 self.loss_scale_map = json.load(json_file)
 
     @property
@@ -148,11 +137,11 @@ class ConcatLossScale(LossScale):
 
     is_binary = None
 
-    def __init__(
-        self, loss_scales: List[LossScale], base_strategy: Literal["default", "last_round", "all"] = "default"
-    ):
+    def __init__(self,
+                 loss_scales: List[LossScale],
+                 base_strategy: Literal['default', 'last_round', 'all'] = 'default'):
         super().__init__(base_strategy)
-        assert loss_scales, "loss_scales must be a non-empty list"
+        assert loss_scales, 'loss_scales must be a non-empty list'
         self.loss_scales = loss_scales
 
     def get_loss_scale(self, context, **kwargs):

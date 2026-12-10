@@ -24,6 +24,7 @@ def reset_twinkle_runtime() -> None:
         pass
     try:
         import twinkle.infra as infra
+
         # Restore _mode to the import-time default, NOT None: runs that never call initialize()
         # rely on it, and @remote_class __init__ raises "Unsupported mode: None".
         infra._mode = 'ray' if os.environ.get('TWINKLE_MODE', 'local') == 'ray' else 'local'

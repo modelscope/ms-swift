@@ -1,12 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
+from swift.dev.dataset.storage.writers import StoreWriter, _CheckpointPaths, store_output_complete, store_writer_kind
 from swift.dev.recipe.infer.inferencer import _CandidateCache
-from swift.dev.dataset.storage.writers import (StoreWriter, _CheckpointPaths, store_output_complete,
-                                               store_writer_kind)
 from tests.v5.infer.conftest import write_cache_file
 
 
@@ -278,8 +276,22 @@ def test_checkpoint_state_records_byte_offset(tmp_path):
 def _rows():
     """Two infer-emit-shaped rows: a semantic column plus the token/rollout columns infer produces."""
     return [
-        {'response': 'a', 'messages': [{'role': 'user', 'content': 'q'}], 'id': 0},
-        {'response': 'b', 'messages': [{'role': 'user', 'content': 'q'}], 'id': 1},
+        {
+            'response': 'a',
+            'messages': [{
+                'role': 'user',
+                'content': 'q'
+            }],
+            'id': 0
+        },
+        {
+            'response': 'b',
+            'messages': [{
+                'role': 'user',
+                'content': 'q'
+            }],
+            'id': 1
+        },
     ]
 
 

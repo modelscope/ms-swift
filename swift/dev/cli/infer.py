@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import datetime as dt
 import os
 from dataclasses import dataclass
@@ -21,31 +22,19 @@ class InferCliConfig:
 def parse_infer_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import flag_names, normalize_sampler, parse_configs_strict, resolve_argv, select_tuner
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        GenerationConfig,
-        InferConfig,
-        ModelConfig,
-        PluginConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RolloutConfig,
-        RuntimeConfig,
-        TemplateConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, InferConfig,
+                                  ModelConfig, PluginConfig, QuantizeConfig, RewardConfig, RolloutConfig, RuntimeConfig,
+                                  TemplateConfig, TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags('infer', effective_argv)
     # infer absorbs the whole synthesis surface: InferConfig carries the best-of-n / reward / token-dump
     # knobs, RewardConfig the reward channels, RolloutConfig the multi-turn knobs. All names unique here.
-    classes = [ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig,
-               TunerConfig, GenerationConfig, RolloutConfig, InferConfig, RewardConfig,
-               QuantizeConfig, InferCliConfig, RuntimeConfig]
-    configs = parse_configs_strict(
-        classes, effective_argv, command='swift infer', load_args_default=True)
+    classes = [
+        ModelConfig, PluginConfig, TemplateConfig, DatasetConfig, DistributedConfig, CheckpointConfig, TunerConfig,
+        GenerationConfig, RolloutConfig, InferConfig, RewardConfig, QuantizeConfig, InferCliConfig, RuntimeConfig
+    ]
+    configs = parse_configs_strict(classes, effective_argv, command='swift infer', load_args_default=True)
     names = ('model_config', 'plugin_config', 'template_config', 'dataset_config', 'distributed_config',
              'checkpoint_config', 'tuner_config', 'generation_config', 'rollout_config', 'infer_config',
              'reward_config', 'quantize_config', 'cli_config', 'runtime_config')
@@ -69,9 +58,10 @@ def parse_infer_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         result['cli_config'].num_samples = infer_config.num_return_sequences
     if infer_config.output_format != 'dpo':
         # The best-of-n ranking knobs only shape 'dpo' output; say so instead of dropping them silently.
-        ignored = [name for name, value in (('reward_threshold', infer_config.reward_threshold),
-                                            ('easy_query_threshold', infer_config.easy_query_threshold))
-                   if value is not None]
+        ignored = [
+            name for name, value in (('reward_threshold', infer_config.reward_threshold),
+                                     ('easy_query_threshold', infer_config.easy_query_threshold)) if value is not None
+        ]
         if 'n_best_to_keep' in passed:
             ignored.append('n_best_to_keep')
         if ignored:
@@ -84,8 +74,8 @@ def parse_infer_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
         result['generation_config'].stream = not has_dataset and infer_config.sampler != 'openai'
     if infer_config.sampler == 'openai' and result['generation_config'].stream:
         raise ValueError(
-            "--sampler openai answers one request per turn and cannot --stream true; drop --stream (or pass "
-            "--stream false).")
+            '--sampler openai answers one request per turn and cannot --stream true; drop --stream (or pass '
+            '--stream false).')
     if result['generation_config'].stream and result['generation_config'].num_beams != 1:
         result['generation_config'].stream = False
     return result
@@ -123,22 +113,21 @@ def _guard_interactive(distributed_config: Any, task_type: Optional[str]) -> Non
     """Reject interactive REPL runs it cannot drive: a non-generative task_type only scores a forward
     pass, and dp>1 would open competing REPLs (torchrun) or shard the batch (DP>1 sampler)."""
     from swift.dev.builder import is_pooling_task
+
     # The REPL builds its own sampler and never enters Inferencer.__call__, so the dataset path's
     # remote refusal does not cover it; guard here or --mode remote silently chats with a LOCAL engine.
     if distributed_config is not None and distributed_config.mode == 'remote':
         from swift.dev.recipe.infer.inferencer import REMOTE_MODE_REFUSAL
         raise ValueError(REMOTE_MODE_REFUSAL)
     task_type = task_type or 'causal_lm'
-    if is_pooling_task(task_type) or task_type in ("generative_reranker", "decision"):
-        raise ValueError(
-            f'task_type={task_type!r} scores a forward pass, which the interactive REPL cannot drive (it '
-            'only generates text). Run over a dataset (--dataset / --val_dataset) to score it.')
+    if is_pooling_task(task_type) or task_type in ('generative_reranker', 'decision'):
+        raise ValueError(f'task_type={task_type!r} scores a forward pass, which the interactive REPL cannot drive (it '
+                         'only generates text). Run over a dataset (--dataset / --val_dataset) to score it.')
     dp = _interactive_dp_width(distributed_config)
     if dp > 1:
-        raise ValueError(
-            f'The interactive REPL needs a single data-parallel driver, but this run has dp={dp}: under '
-            'torchrun every rank would open its own REPL, and a DP>1 sampler shards the batch across '
-            'ranks. Run with dp=1 (tensor parallelism is fine), or infer over a dataset.')
+        raise ValueError(f'The interactive REPL needs a single data-parallel driver, but this run has dp={dp}: under '
+                         'torchrun every rank would open its own REPL, and a DP>1 sampler shards the batch across '
+                         'ranks. Run with dp=1 (tensor parallelism is fine), or infer over a dataset.')
 
 
 def infer_main(argv: Optional[List[str]] = None):
@@ -187,8 +176,7 @@ def _infer_main(argv: Optional[List[str]] = None):
     # 'no' and 'openai' load no local weights, so a dataset run skips model resolution (--model is
     # the served name); interactive 'no' still resolves -- the REPL builds its chat template from it.
     resolve_model = infer_config.sampler not in ('no', 'openai') or (interactive and infer_config.sampler == 'no')
-    process_and_validate_configs(
-        configs, add_version=False, create_output_dir=False, resolve_model=resolve_model)
+    process_and_validate_configs(configs, add_version=False, create_output_dir=False, resolve_model=resolve_model)
     _derive_result_path(configs)
     adapters = configs['tuner_config'].adapters if configs['tuner_config'] is not None else None
     # backend is unified on sampler, whose value names the message-only 'no' too.

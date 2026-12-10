@@ -1,6 +1,8 @@
 # v5 Kahneman-Tversky Optimization (KTO) with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type kto` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type kto` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What KTO does: it is the UNPAIRED cousin of DPO. Where DPO needs a (chosen, rejected) pair per prompt, KTO
@@ -39,7 +41,7 @@
 #
 # Data / NO periodic eval / placement: --dataset is the unpaired kto set. Offline preference training has no
 # eval loop, so there is no --split_dataset_ratio / --eval_steps (an eval split raises NotImplementedError).
-# mode='ray' forced, no vLLM sampler; --nproc_per_node required. `#10000` takes a 10000-row slice of the real
+# mode='ray' forced, no vLLM sampler; --parallel_spec dp2 sets the trainer width. `#10000` takes a 10000-row slice of the real
 # hub dataset AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto. --padding_free true is wired for kto.
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
@@ -49,7 +51,7 @@
 # not hit the SDPA NaN.
 #
 # DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Global batch is
-# per_device * dp * grad_accum; --nproc_per_node 1 halves dp, so double --gradient_accumulation_steps to 16.
+# per_device * dp * grad_accum; --parallel_spec dp1 halves dp, so double --gradient_accumulation_steps to 16.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
@@ -68,7 +70,7 @@ swift rl \
     --beta 0.1 \
     --desirable_weight 1.0 \
     --undesirable_weight 1.0 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \

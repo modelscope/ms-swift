@@ -45,7 +45,7 @@
 - **通过命令行配置分布式训练。** 用 `--backend` 选择 transformers 或 Megatron 后端，`--mode` 选择运行方式。Megatron 的 TP / PP / CP / EP / VPP 并行也通过同一套训练命令配置。
 - **编写自定义训练循环。** `swift.dev` 提供 `ModelConfig`、`TrainConfig`、`RolloutConfig` 等配置类，以及用于组装模型、loss、reward 和采样器的 builder。
 - **本地没有 GPU 也能训练。** `--mode remote` 连接 twinkle-server，模型和采样器在服务端运行，driver 留在本地。可自建服务，或使用 ModelScope、Tinker 服务；可用模型和资源取决于服务配置。
-- **运行在线 RL 与蒸馏。** 支持 GRPO 及其变体（DAPO / GSPO / CISPO / CHORD / DRO）、PPO、RFT、GKD、OPSD 和 MOPD，并提供异步采样、delta 权重同步与采样器自适应扩缩容。Agentic RL 可通过插件接入多轮工具调用、沙箱（AgentENV / OpenEnv / 本地工作区）和外部 agent harness。
+- **运行在线 RL 与蒸馏。** 支持 GRPO 及其变体（DAPO / GSPO / CISPO / CHORD / DRO）、PPO、RFT 和 GKD，并提供异步采样、delta 权重同步与采样器自适应扩缩容。GKD 通过同一 recipe 覆盖全词表/model teacher、top-k/sampler teacher、privileged view 与多教师路由。Agentic RL 可通过插件接入多轮工具调用、沙箱（AgentENV / OpenEnv / 本地工作区）和外部 agent harness。
 - **训练偏好与打分模型。** DPO / ORPO / SimPO / KTO / CPO / RM 用于偏好学习；SFT 还支持 Embedding、Reranker、生成式 Reranker、序列分类与决策打分。
 - **评测和部署 checkpoint。** 支持 vLLM / SGLang / transformers 采样、OpenAI 兼容接口部署、EvalScope / OpenCompass 评测、GPTQ / AWQ / FP8 / BNB 量化导出，以及向 ModelScope 或 Hugging Face 推送权重。[TrainBench](#trainbenchwebui) 提供训练管理、AutoResearch 与拖拽式工作流编排。
 
@@ -59,22 +59,27 @@
 pip install 'ms-swift>=5.0.0'
 ```
 
-按任务选择入口：
+### 我该用哪套 CLI？
 
-| 方式 | 入口 | 适用场景 |
+ms-swift 5 在同一个安装包中提供两套 CLI。v4 仍是已有训练脚本的稳定选择，v5 是新特性的主要开发线。未设置 `USE_SWIFT_V5=1` 时，`swift` 仍运行 v4，因此既有 4.x 脚本和 CI 无需修改即可继续使用。
+
+| 如果你的情况是 … | CLI | 操作 |
 | --- | --- | --- |
-| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数对应配置字段 |
-| Python API | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward |
-| [TrainBench](#trainbenchwebui) | `trainbench` | 查看训练日志与曲线、运行 AutoResearch 实验，或在画布上连接工作流任务 |
-| [远程训练](#远程训练) | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
+| 已有可正常运行的 4.x 脚本或 CI，不想改动参数 | v4 | 无需操作（默认） |
+| 依赖 `swift rollout`、v4 的 server 模式 RL（v5 已移除），或独立的 `megatron pt/sft/rl` 入口 | v4 | 无需操作（默认） |
+| 需要一套 CLI 覆盖 transformers / Megatron 与 local / Ray / remote，或需要 Agentic RL、`swift.dev`、TrainBench | v5 | `USE_SWIFT_V5=1` |
+| 正在编写没有 4.x 约束的新脚本 | v5 | `USE_SWIFT_V5=1` |
 
-本地没有 GPU 时，可通过[远程训练](#远程训练)连接已配置的服务端或服务账号。
+没有 4.x 包袱就用 v5；已有可正常运行的 4.x 脚本就留在 v4（示例见 [examples/v4](examples/v4/README.md)），需要新特性时再按迁移指南切换。
+
+命令与参数对应关系：[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/) ｜ v5 文档：[Swift 5](https://modelscope.github.io/ms-swift-space/zh/) ｜ v4 文档：[Swift 4](https://swift.readthedocs.io/zh-cn/latest/)
 
 ### 命令行（推荐）
 
 使用内置自我认知数据集，对 Qwen3.5-4B 做 LoRA 微调：
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
@@ -91,11 +96,38 @@ swift sft \
 训练完成后，将 `<run_name>` 替换为日志中的实验名，使用保存的 adapter 对话：
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift infer \
     --adapters 'output/sft/<run_name>/checkpoint-final' \
     --eval_human true
 ```
+
+<details>
+<summary>仍在使用 4.x？</summary>
+
+既有脚本请使用 [v4 示例](examples/v4/README.md)，命令与参数迁移请参考[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。这条命令需要显式选择 v4：
+
+```shell
+USE_SWIFT_V5=0 \
+swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --tuner_type lora \
+    --output_dir output/sft
+```
+
+</details>
+
+按任务选择入口：
+
+| 方式 | 入口 | 适用场景 |
+| --- | --- | --- |
+| 命令行 | `swift pt / sft / rl / infer / deploy / eval / export / merge` | 固定流程的训练、推理与部署；参数对应配置字段 |
+| Python API（v5） | `swift.dev` 中的配置类与 builder | 自定义训练循环、loss 与 reward |
+| [TrainBench](#trainbenchwebui)（v5） | `trainbench` | 查看训练日志与曲线、运行 AutoResearch 实验，或在画布上连接工作流任务 |
+| [远程训练](#远程训练)（v5） | `--mode remote` 或 `twinkle-client` | 本地无 GPU，连接 twinkle-server 或托管服务 |
+
+本地没有 GPU 时，可通过[远程训练](#远程训练)连接已配置的服务端或服务账号。
 
 ### TrainBench（WebUI）
 
@@ -108,109 +140,43 @@ trainbench
 
 [![AutoResearch 流程演示](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
 
+支持大模型 AutoResearch 能力，我们提供了适配 ms-swift 和大模型 research 的工具，训练耗时更短。
+
 使用 AutoResearch 时，你设定目标和指标，agent 迭代数据与训练方案，并记录每次实验。演示视频省略了等待训练的时间，评测条件见[基准测试协议](https://modelscope.github.io/ms-swift-space/zh/webui/benchmarks/)。
 
 ### 使用 Python
 
-使用 `swift.dev` 编写自定义训练循环。下面的 MOPD 示例结合两个冻结的教师模型和 vLLM 采样器，训练学生模型。
-
-<details><summary>完整 MOPD Python 示例</summary>
-
+使用 `swift.dev` 的 Config 对象和 recipe 入口在 Python 中组织训练。直接 import `swift.dev` 始终使用 v5，无需设置 `USE_SWIFT_V5` 环境变量。GKD、GRPO 等变体见[功能脚手架](docs/v5/source_zh/get-started/scaffolds.mdx)。
 
 ```python
-# pip install vllm
-# CUDA_VISIBLE_DEVICES=0,1 python mopd.py
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.config import (
-    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
-    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.distill.signal import teacher_signal
-from swift.dev.recipe.batching import optimizer_batch_slices
-from swift.dev.recipe.utils import (
-    initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
-from swift.dev.utils.scoring import copy_inputs
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    ModelConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.sft import run_sft
 
-
-def main():
-    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
-    template_config = TemplateConfig(max_length=8192)
-    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
-    train_config = TrainConfig(
-        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
-    generation_batch_size = 16  # 每个批次 rollout 的 prompt 数
-    rollout_config = RolloutConfig(
-        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
-        generation_batch_size=generation_batch_size)
-    # 两个冻结的教师为学生自己的 rollout 打分；权重归一化后求和为 1。
-    rl_config = RLConfig(
-        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
-        max_completion_length=2048)
-
-    # 1. prompt：学生模型要 rollout 的数据行。
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
-
-    # 2. 设备：模板，设备组规划与 twinkle（Ray）本身。
-    template, resource_plan, teacher_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=RewardConfig(), tuner_config=TunerConfig(),
-        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    # 3. 集群：学生（LoRA），vLLM 采样器，冻结的教师（由循环里的 `teacher_signal` 发起教师 forward）。
-    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
-    batch_size = stream_batch_size(
-        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
-    cluster = initialize_distill_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
-        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
-
-    # 4. driver：流式产出学生的 rollout，每批 `batch_size` 行。
-    dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    driver = build_distill_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=train_config.max_steps * train_batch_size // batch_size)
-
-    # 5. 循环：rollout，教师打分，更新，把权重发布给采样器。
-    cluster.engine.sync_weights()
-    for trajs, _ in driver:
-        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
-            update = trajs[lo:hi]
-            signal = teacher_signal(cluster, update, True)
-            cluster.model.forward_backward(
-                inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                micro_batch_size=train_config.per_device_train_batch_size, **signal)
-            cluster.model.clip_grad_and_step(
-                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
-            print(cluster.model.calculate_metric(is_training=True))
-        cluster.engine.sync_weights()
-
-
-if __name__ == '__main__':
-    main()
+run_sft(
+    model_config=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+    template_config=TemplateConfig(max_length=2048),
+    dataset_config=DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0),
+    train_config=TrainConfig(
+        num_train_epochs=3,
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=8,
+        learning_rate=1e-4,
+    ),
+    distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+    checkpoint_config=CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
+    tuner_config=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+)
 ```
 
-</details>
-
-组件 API 与自定义 loss、reward 见[组件与 MP 分离](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/mp-separation/)。
+更多 recipe（GKD / GRPO teacher / RFT）见 `examples/v5/rl/`。
 
 ---
 
@@ -231,9 +197,9 @@ if __name__ == '__main__':
 | 性能 | [基准测试与训练回归](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/performance/) |
 
 ## 🎉 新闻
-- 🔥 2026.12.01: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。既有 4.x 脚本设置 `USE_SWIFT_V5=0` 即可继续运行，见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
-- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例](examples/v4/models/qwen4_moe)。
-- 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT示例](examples/v4/models/hy4_flash)。
+- 🔥 2026.12.09: **ms-swift 5.0** 正式发布：transformers 与 Megatron 后端、local / Ray / remote 三种运行方式共用一套命令行，新增 `swift.dev` 代码 API，支持沙箱与外部 harness 的 Agentic RL，基于 twinkle-server 的远程训练（ModelScope 与 Tinker 提供托管服务），以及全新 TrainBench WebUI。发布说明请参考[这里](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0)。见[迁移指南](https://modelscope.github.io/ms-swift-space/zh/docs/latest/get-started/migration/)。
+- 🔥 2026.12.04: Day-0 支持 [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B)，训练示例参考 [SFT 示例（v4）](examples/v4/models/qwen4_moe)；[v5 示例](examples/v5/models/qwen4_moe) 仅供参考，尚未完成端到端验证。
+- 🔥 2026.11.18: 支持 [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) 训练，基于腾讯混元团队提供的官方 ms-swift 插件，感谢混元团队的 Day-0 支持。训练示例参考 [SFT 示例（v4）](examples/v4/models/hy4_flash)；[v5 示例](examples/v5/models/hy4_flash) 从 v4 迁移，尚未在 v5 完成端到端验证。
 
 <details><summary>更多版本</summary>
 
@@ -292,7 +258,7 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 
 ## ✨ 如何使用
 
-下面的表格与命令模板涵盖训练、推理、部署和导出。将模型与数据集 ID 替换为受支持的资源，并在 `...` 处补充任务参数。完整脚本见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
+下面的表格与命令模板涵盖训练、推理、部署和导出。每条命令都以 `USE_SWIFT_V5=1` 开头，无需执行 `export`。将模型与数据集 ID 替换为受支持的资源，并在 `...` 处补充任务参数。完整脚本见 [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) 与 [Swift 5 文档](https://modelscope.github.io/ms-swift-space/zh/)。
 
 ### 训练
 
@@ -312,8 +278,6 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 | [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo)（DAPO / GSPO / CISPO / CHORD / DRO 等变体通过参数开启） | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | ✅ |
 | [RFT](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | ✅ |
 | [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | ✅ |
-| [OPSD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | ✅ |
-| [MOPD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | ✅ |
 | [Agentic RL](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic)（多轮工具，沙箱，外部 harness） | `swift rl --rl_type grpo --tools ... --max_turns N` | — | ✅ |
 
 非训练功能：
@@ -329,6 +293,7 @@ StreamingDriver 逐样本调度多轮采样与沙箱交互。采样集群可在�
 使用 Ray 在 8 张 GPU 上预训练：
 ```shell
 # 8*A100
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift pt \
     --mode ray \
@@ -344,7 +309,9 @@ swift pt \
 
 使用 torchrun 做数据并行 SFT：
 ```shell
-NPROC_PER_NODE=8 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
+USE_SWIFT_V5=1 \
+NPROC_PER_NODE=8 \
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \
     --mode local \
     --parallel_spec dp8 \
@@ -358,6 +325,7 @@ swift sft \
 
 使用 Megatron 在 2 张 GPU 上做张量并行 SFT：
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode ray \
@@ -376,6 +344,7 @@ swift sft \
 GRPO，分离式 vLLM 采样（GPU 0 训练，GPU 1 采样）：
 ```shell
 # pip install vllm math-verify
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift rl \
     --rl_type grpo \
@@ -401,7 +370,9 @@ GPU 0 运行训练器，GPU 1 运行 vLLM 采样器（`--sampler_mode colocate` 
 
 偏好对齐：
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift rl \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift rl \
     --rl_type dpo \
     --model Qwen/Qwen3.5-4B \
     --dataset hjh0119/shareAI-Llama3-DPO-zh-en-emoji \
@@ -415,6 +386,7 @@ CUDA_VISIBLE_DEVICES=0 swift rl \
 连接已配置的 twinkle-server，并将 `--server_base_url` 替换为服务地址。客户端无需 GPU。
 
 ```shell
+USE_SWIFT_V5=1 \
 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
@@ -426,10 +398,28 @@ swift sft \
 
 自建服务和托管服务接入见[服务端与客户端](https://modelscope.github.io/ms-swift-space/zh/docs/latest/interfaces/server-client/)。
 
+ModelScope 托管服务当前部署的基座模型如下：训练后端为 **Megatron** 或 **Transformers**（逐行标注），采样后端为 **vLLM**，长度单位为 token；列表以能力查询返回的为准。
+
+| 模型 | 训练 | 训练最大长度 | 采样 | 采样最大长度 | 支持的任务类型 |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · 常驻 | 32,768 | vLLM · 常驻 | 32,768 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · 常驻 | 16,384 | vLLM · 常驻 | 16,384 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · 按需 | 4,096 | vLLM · 常驻 | 8,192 | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · 按需 | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · 按需 | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-E4B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+| `google/gemma-4-12B-it` | Transformers · 按需 | 4,096 | — | — | `causal_lm`（生成式）、`decision`、`seq_cls`、`reranker`、`embedding` |
+
+常驻副本一直在线，按需副本在收到请求后加载；采样列为 `—` 的模型不提供采样服务，不能用于需要服务端采样的训练。`Qwen/Qwen3-Reranker-0.6B` 按 `causal_lm` 部署，该模型是带 yes/no 打分的 causal LM。完整说明见 [ModelScope 服务](https://modelscope.github.io/ms-swift-space/zh/services/modelscope/)。
+
 ### 推理
 ```shell
 # --eval_human true 进入交互式对话；批量推理时改用 --dataset
-CUDA_VISIBLE_DEVICES=0 swift infer \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift infer \
     --model Qwen/Qwen3.5-4B \
     --eval_human true \
     --sampler transformers \
@@ -438,14 +428,18 @@ CUDA_VISIBLE_DEVICES=0 swift infer \
 
 ### 部署
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift deploy \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift deploy \
     --model Qwen/Qwen3.5-4B \
     --sampler vllm
 ```
 
 ### 评测
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift eval \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift eval \
     --model Qwen/Qwen3.5-4B \
     --sampler sglang \
     --eval_dataset ARC_c
@@ -453,7 +447,9 @@ CUDA_VISIBLE_DEVICES=0 swift eval \
 
 ### 量化
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift export \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift export \
     --model Qwen/Qwen3.5-4B \
     --quant_method fp8 \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh \
@@ -462,6 +458,7 @@ CUDA_VISIBLE_DEVICES=0 swift export \
 
 ### 推送模型
 ```shell
+USE_SWIFT_V5=1 \
 swift export \
     --model <model-path> \
     --push_to_hub true \

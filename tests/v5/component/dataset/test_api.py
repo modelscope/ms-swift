@@ -1,13 +1,12 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Tests for dev dataset/dataloader APIs."""
-import sys
-from unittest.mock import MagicMock, patch
-
 import numpy as np
 import pytest
+import sys
 import torch
 from datasets import Dataset as HfDataset
 from torch.utils.data import DataLoader, Dataset, IterableDataset
+from unittest.mock import MagicMock, patch
 
 
 def make_mock_template(max_length=2048, truncation_strategy='delete'):
@@ -209,8 +208,11 @@ class TestPack:
         worker = IterablePackingDataset.__new__(IterablePackingDataset)  # the loop reads only these four
         worker.template = MagicMock()
         worker.template.max_length = 64
-        worker.template.encode.side_effect = [
-            {'input_ids': [4, 5], 'labels': [4, 5], 'length': 2}, RuntimeError('stop the worker loop')]
+        worker.template.encode.side_effect = [{
+            'input_ids': [4, 5],
+            'labels': [4, 5],
+            'length': 2
+        }, RuntimeError('stop the worker loop')]
         worker.strict = True
         worker._in_queue, worker._out_queue = _queue.Queue(), _queue.Queue()
         for i, row in enumerate((encoded, plain, plain)):
@@ -453,8 +455,7 @@ class TestTwinkleLoaderLayout:
         from swift.dev.builder.dataset import _twinkle_loader_layout
         monkeypatch.setenv('RANK', '0')
         monkeypatch.setenv('WORLD_SIZE', '4')
-        global_batch, mesh = _twinkle_loader_layout(
-            self._dc(backend='megatron', mode='ray', nproc_per_node=4), 2)
+        global_batch, mesh = _twinkle_loader_layout(self._dc(backend='megatron', mode='ray', nproc_per_node=4), 2)
         assert mesh is None
         assert global_batch == 8  # dp == 4 (no tp/pp/cp)
 
@@ -487,24 +488,14 @@ class TestDropLast:
 
         # The global-batch invariant holds regardless of who performs the DP scatter, so ray mode
         # must not differ from local here (unlike _twinkle_loader_layout, which does).
-        assert (
-            _drop_last(
-                self._dc(backend='megatron', mode='ray'),
-            )
-            is True
-        )
+        assert (_drop_last(self._dc(backend='megatron', mode='ray'), ) is True)
 
     def test_hf_train_does_not_drop_remainder(self):
         from swift.dev.builder.dataset import _drop_last
 
         # legacy defers to TrainingArguments.dataloader_drop_last, whose default is False. Flipping
         # this globally would silently discard training samples on the transformers path.
-        assert (
-            _drop_last(
-                self._dc(backend='hf', mode='local'),
-            )
-            is False
-        )
+        assert (_drop_last(self._dc(backend='hf', mode='local'), ) is False)
 
     def test_megatron_eval_also_drops_matching_legacy(self):
         from swift.dev.builder.dataset import _drop_last
@@ -519,7 +510,7 @@ class TestDropLast:
         # Unchanged on the transformers path: legacy defers to dataloader_drop_last (default False).
         assert _drop_last(self._dc(backend='hf', mode='local')) is False  # eval keeps the remainder too
 
-    @pytest.mark.parametrize("drop_last", [False, True])
+    @pytest.mark.parametrize('drop_last', [False, True])
     @patch('twinkle.dataloader.DataLoader', return_value='L')
     @patch('swift.dev.builder.dataset._encode', return_value='E')
     @patch('swift.dev.dataset.load_dataset')
@@ -534,30 +525,32 @@ class TestDropLast:
             # nproc_per_node is mandatory on the Megatron path (build_device_mesh fails fast without
             # it); harmless on hf, so pass it for both to keep the two cases symmetric.
             build_dataset(
-                DatasetConfig(dataset=['d'], dataloader_drop_last=drop_last), make_mock_template(), TrainConfig(),
+                DatasetConfig(dataset=['d'], dataloader_drop_last=drop_last),
+                make_mock_template(),
+                TrainConfig(),
                 DistributedConfig(backend=backend, mode='local', nproc_per_node=1),
             )
             train_call, eval_call = mock_dl.call_args_list
-            assert train_call.kwargs['drop_last'] is (drop_last or backend == "megatron")
-            assert eval_call.kwargs["drop_last"] is (drop_last or backend == "megatron")
+            assert train_call.kwargs['drop_last'] is (drop_last or backend == 'megatron')
+            assert eval_call.kwargs['drop_last'] is (drop_last or backend == 'megatron')
 
     @pytest.mark.parametrize(
-        "backend,mode,dp,count",
+        'backend,mode,dp,count',
         [
-            ("hf", "local", 1, 10),
-            ("megatron", "local", 1, 10),
-            ("megatron", "ray", 2, 18),
+            ('hf', 'local', 1, 10),
+            ('megatron', 'local', 1, 10),
+            ('megatron', 'ray', 2, 18),
         ],
     )
     def test_dataset_size_need_not_be_a_multiple_of_ga(self, backend, mode, dp, count):
         from swift.dev.builder.dataset import build_dataset
         from swift.dev.config import DatasetConfig, DistributedConfig, TrainConfig
 
-        with patch("swift.dev.dataset.load_dataset", return_value=(make_mock_dataset(count), None)), patch(
-            "twinkle.dataloader.DataLoader"
-        ) as loader:
+        with patch(
+                'swift.dev.dataset.load_dataset',
+                return_value=(make_mock_dataset(count), None)), patch('twinkle.dataloader.DataLoader') as loader:
             build_dataset(
-                DatasetConfig(dataset=["d"]),
+                DatasetConfig(dataset=['d']),
                 make_mock_template(),
                 TrainConfig(per_device_train_batch_size=2, gradient_accumulation_steps=4),
                 DistributedConfig(backend=backend, mode=mode, nproc_per_node=dp),
@@ -589,8 +582,7 @@ class ShardedBatchSamplerCase:
         from torch.utils.data import BatchSampler
         from twinkle.dataloader.epoch_sampler import EpochSampler
         from twinkle.dataloader.sharded_batch_sampler import ShardedBatchSampler
-        base = BatchSampler(
-            EpochSampler(total, shuffle=shuffle, data_seed=0), batch_size=global_batch, drop_last=False)
+        base = BatchSampler(EpochSampler(total, shuffle=shuffle, data_seed=0), batch_size=global_batch, drop_last=False)
         sampler = ShardedBatchSampler(base, mesh, dataset_length=total, batch_size=global_batch, data_seed=0, **kw)
         # the sampler yields SampleIndex(index, epoch) now; these assertions are index arithmetic
         return [getattr(idx, 'index', idx) for batch in sampler for idx in batch]
@@ -620,7 +612,6 @@ class TestShardedBatchSampler(ShardedBatchSamplerCase):
         assert idx[0][:4] == [0, 1, 4, 5], f'rank 0 did not take its half of each batch: {idx[0][:8]}'
 
 
-
 class TestGroupByLength:
     """group_by_length: length-grouped batching (cut padding), mirroring legacy swift which reads
     a `lengths` column off the eagerly-encoded train dataset (trainers/mixin.py:1306-1309) and
@@ -645,7 +636,6 @@ class TestGroupByLength:
         intra-batch length spread must be far below a random-batching baseline (grouping happens
         within mega-batches, so no perfect global sorting is claimed; needs enough samples to bite)."""
         import random as _random
-
         from twinkle.dataloader import DataLoader as TwinkleDataLoader
         _random.seed(0)
         lengths = [_random.randint(10, 1000) for _ in range(200)]
@@ -691,11 +681,7 @@ class TestDataSharding(ShardedBatchSamplerCase):
         idx = {}
         for rank in range(dp_world):
             idx[rank] = self.indices(
-                self.mesh(rank, dp_world, monkeypatch),
-                total=total,
-                global_batch=4,
-                shuffle=True,
-                data_sharding=True)
+                self.mesh(rank, dp_world, monkeypatch), total=total, global_batch=4, shuffle=True, data_sharding=True)
             expected = set(range(rank * per_rank, (rank + 1) * per_rank))
             assert set(idx[rank]) == expected, (
                 f'rank {rank} left its bucket: got {sorted(set(idx[rank]))}, expected {sorted(expected)}')
@@ -704,8 +690,7 @@ class TestDataSharding(ShardedBatchSamplerCase):
 
     def test_data_sharding_shuffles_within_the_bucket(self, monkeypatch):
         """It must still be a shuffle -- a contiguous bucket read in order would defeat the purpose."""
-        order = self.indices(
-            self.mesh(0, 2, monkeypatch), total=40, global_batch=4, shuffle=True, data_sharding=True)
+        order = self.indices(self.mesh(0, 2, monkeypatch), total=40, global_batch=4, shuffle=True, data_sharding=True)
         assert order != sorted(order), 'data_sharding did not shuffle within the bucket'
 
     def test_data_sharding_off_uses_global_permutation(self, monkeypatch):
@@ -1051,8 +1036,7 @@ class TestValidateConfigs:
         from swift.dev.config.validate import _HF_ONLY
 
         assert 'lisa_activated_layers' not in {field.name for field in dataclasses.fields(TunerConfig)}
-        assert not any(holder == 'tuner_config' and field == 'lisa_activated_layers'
-                       for holder, field, _ in _HF_ONLY)
+        assert not any(holder == 'tuner_config' and field == 'lisa_activated_layers' for holder, field, _ in _HF_ONLY)
 
     def test_parallel_size_gt_1_on_hf_backend_raises(self):
         """TP/PP/CP/EP > 1 needs Megatron; the transformers path cannot provide that layout.
@@ -1138,6 +1122,7 @@ class TestValidateConfigs:
         """
         from swift.dev.config import DistributedConfig, TrainConfig, TunerConfig
         from swift.dev.config import validate as validate_module
+
         # A DEFAULT run does not name these fields; the table-integrity test pins every off value
         # to the dataclass default, so a bare holder is exactly the default Megatron run.
         for holder, field_name, off_value in validate_module._HF_ONLY:
@@ -1146,13 +1131,11 @@ class TestValidateConfigs:
             elif holder == 'tuner_config':
                 overrides = {'tuner_config': TunerConfig()}
             elif holder == 'distributed_config':
-                overrides = {
-                    'distributed_config': DistributedConfig(backend='megatron', nproc_per_node=1)
-                }
+                overrides = {'distributed_config': DistributedConfig(backend='megatron', nproc_per_node=1)}
             else:
                 continue
-            assert getattr(overrides[holder], field_name) == off_value or (
-                not off_value and not getattr(overrides[holder], field_name)), (
-                f'{holder}.{field_name} default drifted from the _HF_ONLY off value {off_value!r}')
+            assert getattr(overrides[holder],
+                           field_name) == off_value or (not off_value and not getattr(overrides[holder], field_name)), (
+                               f'{holder}.{field_name} default drifted from the _HF_ONLY off value {off_value!r}')
             overrides.setdefault('distributed_config', DistributedConfig(backend='megatron', nproc_per_node=1))
             self._validate(**overrides)

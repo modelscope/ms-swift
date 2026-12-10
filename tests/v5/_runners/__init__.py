@@ -36,12 +36,7 @@ class Runners:
         """
         with tempfile.TemporaryFile(mode='w+') as out_file, tempfile.TemporaryFile(mode='w+') as err_file:
             proc = subprocess.Popen(
-                cmd,
-                env=dict(os.environ),
-                stdout=out_file,
-                stderr=err_file,
-                text=True,
-                start_new_session=True)
+                cmd, env=dict(os.environ), stdout=out_file, stderr=err_file, text=True, start_new_session=True)
             try:
                 proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired as expired:

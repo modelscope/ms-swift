@@ -4,20 +4,16 @@
 configure_* family forwards, and assembly guards that fail loudly on remote-unsupported knobs.
 """
 from __future__ import annotations
-from typing import Any, List, Optional, Tuple
 
 import pytest
+from typing import Any, List, Optional, Tuple
 
 from swift.dev.builder.model import build_ref_model
 from swift.dev.builder.remote import RemoteWeightSync, _cp_needs_packing
 from swift.dev.builder.reward import _build_frozen_reward_model
-from swift.dev.config import DistributedConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
-from swift.dev.loss.configure import (
-    configure_ppo_value_loss,
-    configure_ppo_value_metric,
-    configure_rl_loss,
-    configure_rl_metrics,
-)
+from swift.dev.config import DistributedConfig, GenerationConfig, ModelConfig, RLConfig, RolloutConfig, TemplateConfig
+from swift.dev.loss.configure import (configure_ppo_value_loss, configure_ppo_value_metric, configure_rl_loss,
+                                      configure_rl_metrics)
 from swift.dev.recipe.utils import build_rl_sampler
 from swift.dev.reward.scorer import RewardSpec
 
@@ -70,8 +66,7 @@ def test_remote_weight_sync_saves_a_sampler_checkpoint_and_stamps_the_uri():
     engine = RemoteWeightSync(save_model, sampler)
     engine.sync_weights()
     # exactly the sampler-serving checkpoint face: no optimizer state, newest-only server-side
-    assert save_model.save_calls == [
-        (('remote-sampler-weights',), {'save_optimizer': False, 'is_sampler': True})]
+    assert save_model.save_calls == [(('remote-sampler-weights', ), {'save_optimizer': False, 'is_sampler': True})]
     assert sampler.adapter_uri == 'twinkle://ckpts/step-1'
     assert engine.version() == 1
 
@@ -112,13 +107,13 @@ def test_remote_weight_sync_reclaims_previous_snapshot_after_lease():
 
 
 def test_remote_weight_sync_recovers_save_after_wait_timeout():
-    from types import SimpleNamespace
-
     from twinkle_client.exceptions import TaskWaitTimeoutError
+    from types import SimpleNamespace
 
     deleted = []
 
     class Model:
+
         def save_tracked(self, name, *, on_outcome_unknown, **kwargs):
             self.uri = f'twinkle://run/sampler_weights/{name}'
             on_outcome_unknown('save-request')
@@ -283,7 +278,7 @@ def test_remote_close_shares_deadline_between_query_and_delete(monkeypatch):
     assert model.client.delete_checkpoint.call_count == 1
     message, snapshots, saves, samples = warn.call_args.args
     assert 'snapshots still pending after shutdown' in message
-    assert snapshots == (uri,) and saves == samples == {}
+    assert snapshots == (uri, ) and saves == samples == {}
 
 
 def test_remote_close_returns_while_delete_is_still_in_flight(monkeypatch):
@@ -317,7 +312,7 @@ def test_remote_close_returns_while_delete_is_still_in_flight(monkeypatch):
             closing.result(timeout=1)
             message, snapshots, saves, samples = warn.call_args.args
             assert 'snapshots still pending after shutdown' in message
-            assert snapshots == (uri,) and saves == samples == {}
+            assert snapshots == (uri, ) and saves == samples == {}
         finally:
             release.set()
     with engine._publish_lock:
@@ -361,24 +356,18 @@ def test_remote_rl_loss_ppo_uses_the_shared_surrogate_with_cliprange():
     assert model.losses == [('GRPOLoss', {'epsilon': 0.15})]
 
 
-def test_remote_rl_loss_kto_gkd_opsd_mopd_rm_forward_their_own_knobs():
+def test_remote_rl_loss_kto_gkd_rm_forward_their_own_knobs():
     model = _RecordingModel()
-    configure_rl_loss(
-        model, RLConfig(rl_type='kto', beta=0.2, desirable_weight=1.4, undesirable_weight=0.8))
+    configure_rl_loss(model, RLConfig(rl_type='kto', beta=0.2, desirable_weight=1.4, undesirable_weight=0.8))
     assert model.losses == [('KTOLoss', {'beta': 0.2, 'desirable_weight': 1.4, 'undesirable_weight': 0.8})]
 
     model = _RecordingModel()
-    configure_rl_loss(
-        model, RLConfig(rl_type='gkd', beta=0.1, distill_temperature=2.0, sft_alpha=0.3))
+    configure_rl_loss(model, RLConfig(rl_type='gkd', beta=0.1, sft_alpha=0.3), GenerationConfig(temperature=2.0))
     assert model.losses == [('GKDLoss', {'beta': 0.1, 'temperature': 2.0, 'sft_alpha': 0.3})]
 
     model = _RecordingModel()
-    configure_rl_loss(model, RLConfig(rl_type='opsd', opsd_reverse=False))
-    assert model.losses == [('OPSDLoss', {'reverse': False})]
-
-    model = _RecordingModel()
-    configure_rl_loss(model, RLConfig(rl_type='mopd'))
-    assert model.losses == [('MOPDLoss', {'reverse': True})]
+    configure_rl_loss(model, RLConfig(rl_type='gkd', beta=0.1, sft_alpha=0.3))
+    assert model.losses == [('GKDLoss', {'beta': 0.1, 'temperature': 1.0, 'sft_alpha': 0.3})]
 
     model = _RecordingModel()
     configure_rl_loss(model, RLConfig(rl_type='rm'))
@@ -405,8 +394,8 @@ def test_remote_rl_loss_registers_the_chord_mixture_as_two_named_losses():
     """CHORD must register BOTH the policy-gradient and supervised CE losses under their
     loss_keys, or the mixture silently degrades to plain GRPO."""
     model = _RecordingModel()
-    configure_rl_loss(
-        model, RLConfig(rl_type='grpo', epsilon=0.2, chord_sft_dataset=['d'], chord_enable_phi_function=True))
+    configure_rl_loss(model,
+                      RLConfig(rl_type='grpo', epsilon=0.2, chord_sft_dataset=['d'], chord_enable_phi_function=True))
     assert [name for name, _ in model.losses] == ['GRPOLoss', 'CrossEntropyLoss']
     assert model.losses[0][1]['loss_key'] == 'grpo' and model.losses[0][1]['epsilon'] == 0.2
     assert model.losses[1][1]['loss_key'] == 'sft' and model.losses[1][1]['reduction'] == 'sum'
@@ -423,7 +412,7 @@ def test_remote_rl_loss_names_resolve_on_the_server_face():
     from twinkle.loss import Loss
     from twinkle.utils import construct_class
 
-    for rl_type in ('grpo', 'ppo', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'gkd', 'opsd', 'mopd', 'rm'):
+    for rl_type in ('grpo', 'ppo', 'dpo', 'kto', 'cpo', 'orpo', 'simpo', 'gkd', 'rm'):
         model = _RecordingModel()
         configure_rl_loss(model, RLConfig(rl_type=rl_type))
         for name, _ in model.losses:
@@ -467,7 +456,7 @@ def test_remote_rl_metrics_for_ppo_and_the_preference_family():
     configure_rl_metrics(model, RLConfig(rl_type='orpo'))  # beta unset: kwarg not forwarded
     assert model.metrics == [('DPOMetric', {'is_training': True})]
 
-    for rl_type in ('kto', 'rm', 'gkd', 'opsd', 'mopd'):  # no algorithm-specific component
+    for rl_type in ('kto', 'rm', 'gkd'):  # no algorithm-specific component
         model = _RecordingModel()
         configure_rl_metrics(model, RLConfig(rl_type=rl_type))
         assert model.metrics == [], rl_type
@@ -507,12 +496,21 @@ def test_build_ref_model_remote_guards():
     server deployment's own configuration, refused instead of silently not applying."""
     with pytest.raises(ValueError, match='template_config'):
         build_ref_model(
-            name='ref', model_id='ms://other/model', model_config=ModelConfig(model='m'), template=None,
-            distributed_config=_remote_dist(), template_config=None)
+            name='ref',
+            model_id='ms://other/model',
+            model_config=ModelConfig(model='m'),
+            template=None,
+            distributed_config=_remote_dist(),
+            template_config=None)
     with pytest.raises(ValueError, match='frozen adapter'):
         build_ref_model(
-            name='ref', model_id='ms://other/model', model_config=ModelConfig(model='m'), template=None,
-            distributed_config=_remote_dist(), template_config=TemplateConfig(), adapters=('a',))
+            name='ref',
+            model_id='ms://other/model',
+            model_config=ModelConfig(model='m'),
+            template=None,
+            distributed_config=_remote_dist(),
+            template_config=TemplateConfig(),
+            adapters=('a', ))
 
 
 def test_build_ref_model_remote_disable_adapter_returns_the_policy_itself():
@@ -520,36 +518,45 @@ def test_build_ref_model_remote_disable_adapter_returns_the_policy_itself():
     to the policy handle BEFORE any client call (no network, no second served model)."""
     policy = object()
     out = build_ref_model(
-        name='ref', model_id='ms://other/model', model_config=ModelConfig(model='m'), template=policy,
-        distributed_config=_remote_dist(), policy_model=policy, disable_adapter=True)
+        name='ref',
+        model_id='ms://other/model',
+        model_config=ModelConfig(model='m'),
+        template=policy,
+        distributed_config=_remote_dist(),
+        policy_model=policy,
+        disable_adapter=True)
     assert out is policy
 
 
 def test_build_rl_sampler_remote_needs_vllm_and_a_template_config():
     with pytest.raises(ValueError, match="rollout_sampler='vllm'"):
         build_rl_sampler(
-            model_config=ModelConfig(model='m'), rollout_config=RolloutConfig(rollout_sampler='sglang'),
-            template=None, distributed_config=_remote_dist(),
+            model_config=ModelConfig(model='m'),
+            rollout_config=RolloutConfig(rollout_sampler='sglang'),
+            template=None,
+            distributed_config=_remote_dist(),
             template_config=TemplateConfig())
     with pytest.raises(ValueError, match='template_config'):
         build_rl_sampler(
-            model_config=ModelConfig(model='m'), rollout_config=RolloutConfig(), template=None,
-            distributed_config=_remote_dist(), template_config=None)
+            model_config=ModelConfig(model='m'),
+            rollout_config=RolloutConfig(),
+            template=None,
+            distributed_config=_remote_dist(),
+            template_config=None)
 
 
 def test_frozen_reward_model_remote_loads_a_pretrained_lora_head(monkeypatch):
     """A pre-trained scalar RM (LoRA + seq_cls head): the adapter is created with the checkpoint's
     OWN config plus the head kwargs, then load() pours the LoRA weights and head back in."""
+    import peft
     import types
 
-    import peft
     import swift.dev.builder as builders
     import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
-    monkeypatch.setattr(
-        model_loader, 'resolve_model_info',
-        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
+    monkeypatch.setattr(model_loader, 'resolve_model_info',
+                        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
     monkeypatch.setattr(builders, 'load_model_processor', lambda *a, **k: (None, None))
     monkeypatch.setattr(builders, 'build_template', lambda *a, **k: types.SimpleNamespace())
     handle = _RecordingModel()
@@ -574,16 +581,15 @@ def test_frozen_reward_model_remote_loads_from_the_server_store(monkeypatch):
     """A twinkle:// store URI is SERVER-LOCAL: the client cannot read its adapter_config, so the
     adapter uses the dev DEFAULT LoRA shape and load() pours the weights from the store; a
     rank/shape mismatch fails loudly at load time instead of being pre-refused here."""
+    import peft
     import types
 
-    import peft
     import swift.dev.builder as builders
     import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
-    monkeypatch.setattr(
-        model_loader, 'resolve_model_info',
-        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
+    monkeypatch.setattr(model_loader, 'resolve_model_info',
+                        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
     monkeypatch.setattr(builders, 'load_model_processor', lambda *a, **k: (None, None))
     monkeypatch.setattr(builders, 'build_template', lambda *a, **k: types.SimpleNamespace())
     handle = _RecordingModel()
@@ -606,16 +612,15 @@ def test_frozen_reward_model_remote_loads_from_the_server_store(monkeypatch):
 def test_frozen_reward_model_remote_refuses_an_unreadable_adapter(monkeypatch):
     """A frozen adapter the client cannot READ fails loudly; a hand-built config guessing the
     rank would crash at load time or silently train a re-initialized RM."""
+    import peft
     import types
 
-    import peft
     import swift.dev.builder as builders
     import swift.dev.builder.remote as remote_mod
     import swift.dev.model.loader as model_loader
 
-    monkeypatch.setattr(
-        model_loader, 'resolve_model_info',
-        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
+    monkeypatch.setattr(model_loader, 'resolve_model_info',
+                        lambda *a, **k: types.SimpleNamespace(model_type='qwen2', task_type='seq_cls', num_labels=1))
     monkeypatch.setattr(builders, 'load_model_processor', lambda *a, **k: (None, None))
     monkeypatch.setattr(builders, 'build_template', lambda *a, **k: types.SimpleNamespace())
     handle = _RecordingModel()
@@ -627,19 +632,17 @@ def test_frozen_reward_model_remote_refuses_an_unreadable_adapter(monkeypatch):
     monkeypatch.setattr(peft.PeftConfig, 'from_pretrained', staticmethod(_boom))
     spec = RewardSpec(kind='scalar', model_id='ms://rm/model', adapter='/nowhere/rm-ckpt')
     with pytest.raises(ValueError, match='cannot read the frozen adapter'):
-        _build_frozen_reward_model(
-            spec, ModelConfig(model='m'), TemplateConfig(), distributed_config=_remote_dist())
+        _build_frozen_reward_model(spec, ModelConfig(model='m'), TemplateConfig(), distributed_config=_remote_dist())
     assert handle.adapter_calls == [] and handle.load_calls == []
 
 
 def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_finishes(tmp_path):
+    import requests
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-    from types import SimpleNamespace
-
-    import requests
     from twinkle_client.rollout import HTTPSampler
     from twinkle_client.sampler.vllm_sampler import vLLMSampler
+    from types import SimpleNamespace
 
     from swift.dev.recipe.online import build_policy_stream
 
@@ -670,7 +673,7 @@ def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_fin
 
         def save_tracked(self, name, *, on_outcome_unknown, **kwargs):
             ref = f'twinkle://run/sampler_weights/{name}'
-            paths[ref] = tmp_path/name
+            paths[ref] = tmp_path / name
             paths[ref].write_text(name)
             return SimpleNamespace(twinkle_path=ref)
 
@@ -707,7 +710,6 @@ def test_remote_first_sample_reply_lost_preserves_checkpoint_until_execution_fin
     assert not paths[old].exists()
     sync.close()
     assert all(not path.exists() for path in paths.values())
-
 
 
 def test_remote_close_rechecks_unconfirmed_sampling_before_reclaim():

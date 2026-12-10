@@ -1,6 +1,8 @@
 # v5 batch inference with the transformers (HF) backend over a DATASET.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift infer` to the v5 dev CLI. `--sampler transformers` picks the plain
+# With USE_SWIFT_V5=1, the CLI routes `swift infer` to the v5 dev CLI. `--sampler transformers` picks the plain
 # HuggingFace forward/generate engine ('pt' is a compatibility alias of it); switch to `--sampler vllm`
 # or `sglang` to run the same command on a served engine (see ../vllm/, ../sglang/). Because a --dataset
 # is given this is an OFFLINE batch run, not the interactive REPL: `stream` defaults OFF and every row's

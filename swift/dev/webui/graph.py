@@ -8,8 +8,7 @@ import uuid
 from dataclasses import dataclass, field, replace
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
-from .descriptor import (KIND_CATEGORIES, KIND_CATEGORY_FLOW, ComponentDescriptor,
-                         PortSpec)
+from .descriptor import KIND_CATEGORIES, KIND_CATEGORY_FLOW, ComponentDescriptor, PortSpec
 from .registry import REGISTRY, REGISTRY_VERSION
 from .schema import CHANNEL_SCHEMAS
 
@@ -64,8 +63,13 @@ class ResourceSpec:
 
 
 class Graph:
-    def __init__(self, nodes: List[NodeSpec], edges: List[EdgeSpec],
-                 frames: Optional[List[FrameSpec]] = None, *, workflow_id: str = '',
+
+    def __init__(self,
+                 nodes: List[NodeSpec],
+                 edges: List[EdgeSpec],
+                 frames: Optional[List[FrameSpec]] = None,
+                 *,
+                 workflow_id: str = '',
                  resource: Optional[ResourceSpec] = None):
         self.workflow_id = workflow_id or uuid.uuid4().hex
         self.nodes = copy.deepcopy(list(nodes))
@@ -138,8 +142,7 @@ class Graph:
     def from_declaration(cls, raw: Dict[str, Any]) -> 'Graph':
         raw = cls._mapping(raw, 'graph', {'version', 'workflow_id', 'nodes', 'edges', 'frames', 'resource'})
         if type(raw.get('version')) is not int or raw['version'] != REGISTRY_VERSION:
-            raise GraphValidationError(
-                f'version: 仅运行 v{REGISTRY_VERSION}；旧图必须显式升级并确认，原声明不会修改')
+            raise GraphValidationError(f'version: 仅运行 v{REGISTRY_VERSION}；旧图必须显式升级并确认，原声明不会修改')
         workflow_id = cls._identity(raw.get('workflow_id'), 'workflow_id')
         nodes = []
         for index, value in enumerate(cls._list(raw.get('nodes'), 'nodes')):
@@ -150,14 +153,18 @@ class Graph:
             code = value.get('code', '')
             if type(code) is not str:
                 raise GraphValidationError(f'nodes[{index}].code: 需要字符串，代码空白原样保留')
-            nodes.append(NodeSpec(cls._identity(value.get('id'), f'nodes[{index}].id'),
-                                  cls._identity(value.get('type'), f'nodes[{index}].type'), params, code))
+            nodes.append(
+                NodeSpec(
+                    cls._identity(value.get('id'), f'nodes[{index}].id'),
+                    cls._identity(value.get('type'), f'nodes[{index}].type'), params, code))
         edges = []
         for index, value in enumerate(cls._list(raw.get('edges', []), 'edges')):
             value = cls._mapping(value, f'edges[{index}]',
                                  {'id', 'source', 'source_port', 'target', 'target_port', 'slot'})
-            fields = [cls._identity(value.get(key), f'edges[{index}].{key}')
-                      for key in ('id', 'source', 'source_port', 'target', 'target_port')]
+            fields = [
+                cls._identity(value.get(key), f'edges[{index}].{key}')
+                for key in ('id', 'source', 'source_port', 'target', 'target_port')
+            ]
             slot = value.get('slot', '')
             if type(slot) is not str:
                 raise GraphValidationError(f'edges[{index}].slot: 需要字符串')
@@ -168,14 +175,19 @@ class Graph:
                                  {'id', 'name', 'members', 'feedback', 'budget_owner', 'sources', 'consumers'})
             collections = {}
             for key in ('members', 'feedback', 'sources', 'consumers'):
-                collections[key] = tuple(cls._identity(item, f'frames[{index}].{key}')
-                                         for item in cls._list(value.get(key, []), f'frames[{index}].{key}'))
+                collections[key] = tuple(
+                    cls._identity(item, f'frames[{index}].{key}')
+                    for item in cls._list(value.get(key, []), f'frames[{index}].{key}'))
             name = value.get('name', '')
             owner = value.get('budget_owner', '')
             if type(name) is not str or type(owner) is not str:
                 raise GraphValidationError(f'frames[{index}]: name/budget_owner 需要字符串')
-            frames.append(FrameSpec(**collections, budget_owner=owner, name=name,
-                                    id=cls._identity(value.get('id'), f'frames[{index}].id')))
+            frames.append(
+                FrameSpec(
+                    **collections,
+                    budget_owner=owner,
+                    name=name,
+                    id=cls._identity(value.get('id'), f'frames[{index}].id')))
         resource = cls._parse_resource(raw.get('resource'))
         return cls(nodes, edges, frames, workflow_id=workflow_id, resource=resource)
 
@@ -185,8 +197,7 @@ class Graph:
         if value is None:
             return ResourceSpec()
         Graph._mapping(value, 'resource',
-                       {'mode', 'cards', 'cluster_address', 'cluster_gpus',
-                        'server_url', 'server_api_key'})
+                       {'mode', 'cards', 'cluster_address', 'cluster_gpus', 'server_url', 'server_api_key'})
         mode = value.get('mode', 'local')
         if mode not in ('local', 'cluster', 'remote'):
             raise GraphValidationError('resource.mode: 需要 local、cluster 或 remote')
@@ -205,8 +216,7 @@ class Graph:
                 raise GraphValidationError('resource.server_url: remote 模式必须给出 twinkle-server 地址')
             if not isinstance(api_key, str):
                 raise GraphValidationError('resource.server_api_key: 必须是字符串（可留空 = 无鉴权）')
-            return ResourceSpec(mode='remote', server_url=server_url.strip(),
-                                server_api_key=api_key)
+            return ResourceSpec(mode='remote', server_url=server_url.strip(), server_api_key=api_key)
         cards = value.get('cards', [])
         if type(cards) is not list or any(type(card) is not int or card < 0 for card in cards):
             raise GraphValidationError('resource.cards: 需要非负整数卡编号列表')
@@ -255,7 +265,7 @@ class Graph:
         result = []
         for port in descriptor.output_ports(node.params):
             if port.profile_param:
-                result.append(replace(port, profiles=(node.params[port.profile_param],)))
+                result.append(replace(port, profiles=(node.params[port.profile_param], )))
             elif port.mirror_input:
                 incoming = [edge for edge in self.incoming(node_id) if edge.target_port == port.mirror_input]
                 if not incoming:
@@ -303,8 +313,12 @@ class Graph:
                 try:
                     inputs = tuple(PortSpec(**port) for port in self._custom_ports(params['ports_in']))
                     outputs = tuple(PortSpec(**port) for port in self._custom_ports(params['ports_out']))
-                    descriptor = replace(descriptor, lifecycle=params['lifecycle'], ports_in=inputs,
-                                         ports_out=outputs, effects=tuple(dict.fromkeys(('code', *params['effects']))))
+                    descriptor = replace(
+                        descriptor,
+                        lifecycle=params['lifecycle'],
+                        ports_in=inputs,
+                        ports_out=outputs,
+                        effects=tuple(dict.fromkeys(('code', *params['effects']))))
                 except (TypeError, ValueError) as exc:
                     raise GraphValidationError(f'{node.id}: 自定义端口声明错误：{exc}') from None
             for port in descriptor.ports_in + descriptor.ports_out:
@@ -380,18 +394,15 @@ class Graph:
                     # upstream Resource variable; sources already bound by this node are not candidates.
                     bound = {edge.source for edge in self.incoming(node.id)}
                     candidates = sorted(
-                        item for item in self._scope_sources(node.id).get(port.kind, ())
-                        if item[0] not in bound)
+                        item for item in self._scope_sources(node.id).get(port.kind, ()) if item[0] not in bound)
                     if len(candidates) == 1:
                         self._scope_resolution[(node.id, port.key)] = candidates[0]
                         continue
                     if len(candidates) > 1:
-                        raise GraphValidationError(
-                            f'{node.id}.{port.key}: 作用域内多个 {port.kind} 候选 '
-                            f'{[item[0] for item in candidates]}，需显式连线消歧')
+                        raise GraphValidationError(f'{node.id}.{port.key}: 作用域内多个 {port.kind} 候选 '
+                                                   f'{[item[0] for item in candidates]}，需显式连线消歧')
                     if not port.optional:
-                        raise GraphValidationError(
-                            f'{node.id}.{port.key}: 必需输入未接线且作用域内无 {port.kind} 资源')
+                        raise GraphValidationError(f'{node.id}.{port.key}: 必需输入未接线且作用域内无 {port.kind} 资源')
                     continue
                 if not port.optional and port.key not in keys:
                     raise GraphValidationError(f'{node.id}.{port.key}: 必需输入未接线')
@@ -429,8 +440,7 @@ class Graph:
     def scope_of(self, node_id: str) -> Dict[str, Tuple[str, str]]:
         """Input ports of this node resolved via scope: port_key -> (source node, source output port)."""
         self.node(node_id)
-        return {port_key: source for (nid, port_key), source in self._scope_resolution.items()
-                if nid == node_id}
+        return {port_key: source for (nid, port_key), source in self._scope_resolution.items() if nid == node_id}
 
     def _validate_frames(self) -> None:
         frame_ids = set()
@@ -454,10 +464,10 @@ class Graph:
             if not sources or set(frame.sources) != sources or len(set(frame.sources)) != len(frame.sources):
                 raise GraphValidationError(f'frame {frame.id}: sources 必须明确列出全部 Iterator 成员')
             if len(sources) != 1:
-                raise GraphValidationError(
-                    f'frame {frame.id}: 一个环恰有一个批源 Iterator；辅助流（dataloader 等）留在环外，'
-                    '环间喂料用跨环数据边表达')
-            if not frame.consumers or len(set(frame.consumers)) != len(frame.consumers) or not set(frame.consumers) <= members - sources:
+                raise GraphValidationError(f'frame {frame.id}: 一个环恰有一个批源 Iterator；辅助流（dataloader 等）留在环外，'
+                                           '环间喂料用跨环数据边表达')
+            if not frame.consumers or len(set(frame.consumers)) != len(
+                    frame.consumers) or not set(frame.consumers) <= members - sources:
                 raise GraphValidationError(f'frame {frame.id}: consumers 必须明确列出唯一非 source 消费终点')
             if frame.budget_owner not in frame.consumers or 'train' not in self.descriptor(frame.budget_owner).effects:
                 raise GraphValidationError(f'frame {frame.id}: budget_owner 必须是消费者中的真实训练节点 ID')
@@ -473,7 +483,8 @@ class Graph:
             # Declared consumers must cover all side effects of the frame, else completion is unprovable.
             effects = {node_id for node_id in members if self.descriptor(node_id).effects}
             if not effects <= set(frame.consumers):
-                raise GraphValidationError(f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
+                raise GraphValidationError(
+                    f'frame {frame.id}: consumers 遗漏副作用节点 {sorted(effects - set(frame.consumers))}')
 
     def _validate_group_width(self) -> None:
         """Members declaring a group width (registry ``group_width``) in one frame must agree; mismatch
@@ -498,9 +509,8 @@ class Graph:
                 if value is None:
                     continue
                 if seen is not None and value != seen[1]:
-                    raise GraphValidationError(
-                        f'frame {frame.id}: 组宽不一致（{seen[0]} 的 {seen[1]} vs {member} 的 {value}）；'
-                        '组宽参数必须同值（改上游时同步改消费侧）')
+                    raise GraphValidationError(f'frame {frame.id}: 组宽不一致（{seen[0]} 的 {seen[1]} vs {member} 的 {value}）；'
+                                               '组宽参数必须同值（改上游时同步改消费侧）')
                 if seen is None:
                     seen = (member, value)
 
@@ -541,6 +551,7 @@ class Graph:
         mismatch is rejected by name at submit time. Graphs without an explicit sampling temperature
         (engine default) are not compared.
         """
+
         def sampling_temperature(node_id: str) -> Optional[float]:
             descriptor = self.descriptor(node_id)
             if descriptor.type not in ('streaming_driver', 'generate'):
@@ -557,18 +568,18 @@ class Graph:
             source, expected = sampled[0]
             # Only the logps-reading forwards are scaled by the temperature (the recipes pass it to
             # ``output_fields=("logps",)`` alone); a values / logits forward has nothing to compare.
-            compared = sampled[1:] + [
-                (m, self._param_float(m, 'temperature')) for m in frame.members
-                if self.descriptor(m).type == 'train_step' or (
-                    self.descriptor(m).type == 'model_forward'
-                    and 'logps' in (self._nodes[m].params.get('outputs') or ('logps', )))
+            compared = sampled[1:] + [(m, self._param_float(m, 'temperature'))
+                                      for m in frame.members if self.descriptor(m).type == 'train_step' or
+                                      (self.descriptor(m).type == 'model_forward' and 'logps' in
+                                       (self._nodes[m].params.get('outputs') or ('logps', )))]
+            drifted = [
+                f'{node_id} {value}' for node_id, value in compared
+                if value is not None and abs(value - expected) > 1e-9
             ]
-            drifted = [f'{node_id} {value}' for node_id, value in compared
-                       if value is not None and abs(value - expected) > 1e-9]
             if drifted:
-                raise GraphValidationError(
-                    f'frame {frame.id}: 温度不一致（{source} 采样 {expected} vs ' + '、'.join(drifted) + '）；'
-                    '前向 logps 与损失按采样温度读取，train_step / model_forward 的 temperature 必须同值')
+                raise GraphValidationError(f'frame {frame.id}: 温度不一致（{source} 采样 {expected} vs ' + '、'.join(drifted)
+                                           + '）；'
+                                           '前向 logps 与损失按采样温度读取，train_step / model_forward 的 temperature 必须同值')
 
     def _param_float(self, node_id: str, name: str) -> Optional[float]:
         descriptor = self.descriptor(node_id)
@@ -617,23 +628,25 @@ class Graph:
             # ordering the producing loop's finished round already expresses.
             port = self.descriptor(edge.target).port(edge.target_port, 'in')
             if port.control or KIND_CATEGORIES.get(port.kind) == KIND_CATEGORY_FLOW:
-                raise GraphValidationError(
-                    f'edge {edge.id}: 跨环只能是数据边；环间顺序由供数环完成一圈表达')
+                raise GraphValidationError(f'edge {edge.id}: 跨环只能是数据边；环间顺序由供数环完成一圈表达')
 
     def _data_edges(self) -> List[EdgeSpec]:
         """Same-round dependencies include forward CTRL; feedback, cross-frame edges and control
         handles trigger no data extraction. Cross-frame edges stay out of the same-round closure:
         the producer is an independent unit fed round by round by the controller."""
-        return [edge for edge in self.edges if not self._is_feedback(edge)
-                and not self._is_cross_frame(edge)
-                and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
+        return [
+            edge for edge in self.edges if not self._is_feedback(edge) and not self._is_cross_frame(edge)
+            and not self.descriptor(edge.target).port(edge.target_port, 'in').control
+        ]
 
     def _identity_edges(self) -> List[EdgeSpec]:
         """Identity-sharing edges: data edges and forward CTRL (incl. cross-frame and loop-to-outside).
         A cross-frame edge is a round boundary for feeding timing, not for identity; scope resolution
         and same-round scheduling use different edge sets."""
-        return [edge for edge in self.edges if not self._is_feedback(edge)
-                and not self.descriptor(edge.target).port(edge.target_port, 'in').control]
+        return [
+            edge for edge in self.edges
+            if not self._is_feedback(edge) and not self.descriptor(edge.target).port(edge.target_port, 'in').control
+        ]
 
     def _order(self) -> List[str]:
         dependencies = {node_id: set() for node_id in self._nodes}
@@ -683,8 +696,7 @@ class Graph:
     def upstream_presence(self, target: str) -> Set[str]:
         """Everything that must EXIST before ``target`` runs: the data closure plus the producers
         behind wired control ports (a control edge extracts no batch but its resident must be started)."""
-        edges = [edge for edge in self.edges
-                 if not self._is_feedback(edge) and not self._is_cross_frame(edge)]
+        edges = [edge for edge in self.edges if not self._is_feedback(edge) and not self._is_cross_frame(edge)]
         return self._reachable(target, edges)
 
     def training_frame(self, target: str) -> Optional[FrameSpec]:
@@ -752,33 +764,68 @@ class Graph:
                 for param in self.descriptor(node.id).params:
                     if param.secret:
                         params.pop(param.name, None)
-            nodes.append({'id': node.id, 'type': node.type, 'params': params,
-                          **({'code': node.code} if node.code else {})})
-        return {'version': REGISTRY_VERSION, 'workflow_id': self.workflow_id, 'nodes': nodes,
-                'edges': [{'id': edge.id, 'source': edge.source, 'source_port': edge.source_port,
-                           'target': edge.target, 'target_port': edge.target_port,
-                           **({'slot': edge.slot} if edge.slot else {})} for edge in self.edges],
-                'frames': [{'id': frame.id, 'name': frame.name, 'members': list(frame.members),
-                            'feedback': list(frame.feedback), 'budget_owner': frame.budget_owner,
-                            'sources': list(frame.sources), 'consumers': list(frame.consumers)} for frame in self.frames],
-                'resource': {'mode': self.resource.mode, 'cards': list(self.resource.cards),
-                             'cluster_address': self.resource.cluster_address,
-                             'cluster_gpus': self.resource.cluster_gpus}}
+            nodes.append({
+                'id': node.id,
+                'type': node.type,
+                'params': params,
+                **({
+                    'code': node.code
+                } if node.code else {})
+            })
+        return {
+            'version':
+            REGISTRY_VERSION,
+            'workflow_id':
+            self.workflow_id,
+            'nodes':
+            nodes,
+            'edges': [{
+                'id': edge.id,
+                'source': edge.source,
+                'source_port': edge.source_port,
+                'target': edge.target,
+                'target_port': edge.target_port,
+                **({
+                    'slot': edge.slot
+                } if edge.slot else {})
+            } for edge in self.edges],
+            'frames': [{
+                'id': frame.id,
+                'name': frame.name,
+                'members': list(frame.members),
+                'feedback': list(frame.feedback),
+                'budget_owner': frame.budget_owner,
+                'sources': list(frame.sources),
+                'consumers': list(frame.consumers)
+            } for frame in self.frames],
+            'resource': {
+                'mode': self.resource.mode,
+                'cards': list(self.resource.cards),
+                'cluster_address': self.resource.cluster_address,
+                'cluster_gpus': self.resource.cluster_gpus
+            }
+        }
 
 
 class GraphUpgrade:
     """Old graphs expand on a copy only; confirm is blocked while choices or validation errors remain."""
 
-    RENAMES = {'forward_signal': 'model_forward',
-               'reference_update': 'weight_average'}
-    USE_ARGUMENTS = {'training_old': 'old_logps', 'ref': 'ref_logps',
-                     'teacher': 'teacher_logps', 'rollout': 'rollout_logps'}
+    RENAMES = {'forward_signal': 'model_forward', 'reference_update': 'weight_average'}
+    USE_ARGUMENTS = {
+        'training_old': 'old_logps',
+        'ref': 'ref_logps',
+        'teacher': 'teacher_logps',
+        'rollout': 'rollout_logps'
+    }
     # Params owned by the v3->v4 upgrader: the v2->v3 migration must not report them as dead-end
     # leftovers (the upgrade later moves each to its new home).
-    V4_LIFTED_PARAMS = {'model': ('mode',), 'sampler': ('mode',),
-                        'train_step': ('loss', 'loss_kwargs'),
-                        'score': ('scorer', 'scorer_kwargs'),
-                        'streaming_driver': ('batch_size',)}
+    V4_LIFTED_PARAMS = {
+        'model': ('mode', ),
+        'sampler': ('mode', ),
+        'train_step': ('loss', 'loss_kwargs'),
+        'score': ('scorer', 'scorer_kwargs'),
+        'streaming_driver': ('batch_size', )
+    }
 
     def __init__(self, declaration: dict):
         self.original = copy.deepcopy(declaration)
@@ -794,17 +841,26 @@ class GraphUpgrade:
         return {node['id']: node for node in self.candidate['nodes']}
 
     def _incoming(self, node_id: str, port: str = '') -> list:
-        return [edge for edge in self.candidate['edges'] if edge['target'] == node_id
-                and (not port or edge['target_port'] == port)]
+        return [
+            edge for edge in self.candidate['edges']
+            if edge['target'] == node_id and (not port or edge['target_port'] == port)
+        ]
 
     def _add_edge(self, source: str, source_port: str, target: str, target_port: str, slot: str = '') -> None:
         edge_id = f'upgrade:{source}:{source_port}:{target}:{target_port}:{slot}'
         existing = {edge['id'] for edge in self.candidate['edges']}
         while edge_id in existing:
             edge_id += ':1'
-        self.candidate['edges'].append({'id': edge_id, 'source': source, 'source_port': source_port,
-                                        'target': target, 'target_port': target_port,
-                                        **({'slot': slot} if slot else {})})
+        self.candidate['edges'].append({
+            'id': edge_id,
+            'source': source,
+            'source_port': source_port,
+            'target': target,
+            'target_port': target_port,
+            **({
+                'slot': slot
+            } if slot else {})
+        })
 
     def _new_node(self, node_id: str, type_key: str, params: dict) -> str:
         while node_id in self._nodes():
@@ -815,8 +871,9 @@ class GraphUpgrade:
 
     def _remove_node(self, node_id: str) -> None:
         self.candidate['nodes'] = [node for node in self.candidate['nodes'] if node['id'] != node_id]
-        self.candidate['edges'] = [edge for edge in self.candidate['edges']
-                                   if edge['source'] != node_id and edge['target'] != node_id]
+        self.candidate['edges'] = [
+            edge for edge in self.candidate['edges'] if edge['source'] != node_id and edge['target'] != node_id
+        ]
         self.changes.append({'node': node_id, 'action': 'remove'})
 
     def preview(self, selections: Optional[dict] = None) -> dict:
@@ -883,21 +940,26 @@ class GraphUpgrade:
                 if node.setdefault('params', {}).pop('mode', None) is not None:
                     self.changes.append({'node': node['id'], 'param': 'mode', 'action': 'remove'})
         for driver in [n for n in self.candidate['nodes'] if n['type'] == 'streaming_driver']:
-            for edge in [e for e in self.candidate['edges']
-                         if e['target'] == driver['id'] and e['target_port'] == 'prompts']:
+            for edge in [
+                    e for e in self.candidate['edges'] if e['target'] == driver['id'] and e['target_port'] == 'prompts'
+            ]:
                 if self._nodes().get(edge['source'], {}).get('type') == 'dataloader':
                     continue
                 origin_source, origin_port = edge['source'], edge['source_port']
                 # v3 carried prompt-face batching on the driver; v4 owns it on the dataloader
                 # node, so the knob MOVES there (a stale undeclared param would block confirm).
                 batch_size = driver.setdefault('params', {}).pop('batch_size', 8)
-                loader_id = self._new_node(
-                    f'{driver["id"]}:loader', 'dataloader',
-                    {'batch_size': batch_size, 'source': 'prompts'})
+                loader_id = self._new_node(f'{driver["id"]}:loader', 'dataloader', {
+                    'batch_size': batch_size,
+                    'source': 'prompts'
+                })
                 edge.update(source=loader_id, source_port='source')
                 self._add_edge(origin_source, origin_port, loader_id, 'data')
-                self.changes.append({'node': loader_id, 'action': 'insert',
-                                     'reason': 'dataset feeds the driver through a dataloader'})
+                self.changes.append({
+                    'node': loader_id,
+                    'action': 'insert',
+                    'reason': 'dataset feeds the driver through a dataloader'
+                })
         for step in [n for n in self.candidate['nodes'] if n['type'] == 'train_step']:
             params = step.setdefault('params', {})
             kind = params.pop('loss', 'cross_entropy')
@@ -908,8 +970,7 @@ class GraphUpgrade:
             params = scored.setdefault('params', {})
             kind = params.pop('scorer', 'math')
             kwargs = params.pop('scorer_kwargs', {}) or {}
-            scorer_id = self._new_node(f'{scored["id"]}:scorer', 'scorer',
-                                       {'kind': kind, 'scorer_kwargs': kwargs})
+            scorer_id = self._new_node(f'{scored["id"]}:scorer', 'scorer', {'kind': kind, 'scorer_kwargs': kwargs})
             self._add_edge(scorer_id, 'scorer', scored['id'], 'scorers', slot=scorer_id)
         self.candidate['version'] = 4
 
@@ -930,8 +991,7 @@ class GraphUpgrade:
             consumers = {edge['target'] for edge in outgoing}
             sole = next(iter(consumers), '')
             if len(consumers) != 1 or self._nodes().get(sole, {}).get('type') != 'advantage':
-                self._issue(node['id'],
-                            'reward shaping 数学已并入优势估计器；此处去处不确定，需手动迁移 beta/kl 后删除')
+                self._issue(node['id'], 'reward shaping 数学已并入优势估计器；此处去处不确定，需手动迁移 beta/kl 后删除')
                 continue
             advantage = self._nodes()[sole]
             kwargs = dict(advantage.setdefault('params', {}).get('kwargs') or {})
@@ -940,8 +1000,12 @@ class GraphUpgrade:
             if params.get('kl') not in (None, 'none'):
                 kwargs['kl'] = params['kl']
             advantage['params']['kwargs'] = kwargs
-            self.changes.append({'node': advantage['id'], 'action': 'fold',
-                                 'from': node['id'], 'params': ['beta', 'kl']})
+            self.changes.append({
+                'node': advantage['id'],
+                'action': 'fold',
+                'from': node['id'],
+                'params': ['beta', 'kl']
+            })
             incoming = self._incoming(node['id'])
             reward_in = [edge for edge in incoming if edge['target_port'] == 'reward']
             for edge in outgoing:
@@ -949,20 +1013,25 @@ class GraphUpgrade:
                 # trajectory port (source ports later unify into trajectory).
                 if edge['target_port'] == 'reward' and len(reward_in) == 1:
                     origin = reward_in[0]
-                    edge.update(source=origin['source'], source_port=origin['source_port'],
-                                 target=advantage['id'], target_port='trajectory')
+                    edge.update(
+                        source=origin['source'],
+                        source_port=origin['source_port'],
+                        target=advantage['id'],
+                        target_port='trajectory')
                 else:
                     self.candidate['edges'].remove(edge)
-                    self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                         'reason': 'reward shaping 输出随估计器内部化'})
+                    self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': 'reward shaping 输出随估计器内部化'})
             for edge in list(incoming):
                 if edge['target_port'] == 'reference':
                     # The comparison reference forward feeds estimator ref_out (source ports later unify into out).
                     edge.update(target=advantage['id'], target_port='ref_out')
                 elif edge['target_port'] != 'reward':  # reward source already consumed via direct wiring
                     self.candidate['edges'].remove(edge)
-                    self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                         'reason': '被比较 logps/基线在 v5 由轨迹与估计器内部承载'})
+                    self.changes.append({
+                        'edge': edge['id'],
+                        'action': 'remove',
+                        'reason': '被比较 logps/基线在 v5 由轨迹与估计器内部承载'
+                    })
             self._remove_node(node['id'])
             self._strip_frames(node['id'])
 
@@ -981,14 +1050,13 @@ class GraphUpgrade:
             # Source-port replay
             if st in ('streaming_driver', 'generate') and edge['source_port'] == 'samples':
                 edge['source_port'] = 'trajectory'
-                self.changes.append({'edge': edge['id'], 'action': 'rename',
-                                     'port': 'samples', 'to': 'trajectory'})
+                self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': 'samples', 'to': 'trajectory'})
             elif st == 'score' and edge['source_port'] in ('reward', 'process'):
                 if tt == 'advantage':
                     edge['source_port'] = 'trajectory'  # named columns write back to trajectory; estimator consumes it
                 else:
                     drop_reason = '评分列随轨迹交付，REWARD 出口已除名'
-            elif st == 'model_forward' and edge['source_port'] in self._V5_FORWARD_FIELDS + ('topk',):
+            elif st == 'model_forward' and edge['source_port'] in self._V5_FORWARD_FIELDS + ('topk', ):
                 if edge['source_port'] == 'topk':
                     self._issue(edge['id'], 'topk 输出从未实现，v5 拒绝该请求')
                     drop_reason = 'topk 前向输出从未实现'
@@ -1019,23 +1087,20 @@ class GraphUpgrade:
                 elif edge['target_port'] == 'baseline':
                     self._issue(edge['id'], '显式基线口已除名：remax 基线在估计器内部，需重新接线')
                     self.candidate['edges'].remove(edge)
-                    self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                         'reason': 'baseline 口在 v5 契约中不存在'})
+                    self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': 'baseline 口在 v5 契约中不存在'})
                     continue
                 elif edge['target_port'] == 'reward' and st in ('score', 'select'):
                     edge['target_port'] = 'trajectory'
-                elif edge['target_port'] in ('traj', 'trajectory') and st in (
-                        'streaming_driver', 'generate', 'select', 'dataloader'):
+                elif edge['target_port'] in ('traj', 'trajectory') and st in ('streaming_driver', 'generate', 'select',
+                                                                              'dataloader'):
                     # v4's extra identity port (spelled traj): _fold_reward_shapes ran first and rewired
                     # to the new name; the score/select chain's trajectory edge already feeds the estimator.
                     self.candidate['edges'].remove(edge)
-                    self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                         'reason': '估计器的轨迹口由评分/筛选链提供'})
+                    self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': '估计器的轨迹口由评分/筛选链提供'})
                     continue
             elif tt == 'select' and edge['target_port'] == 'reward':
                 self.candidate['edges'].remove(edge)
-                self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                     'reason': '筛选判据改读轨迹具名评分列'})
+                self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': '筛选判据改读轨迹具名评分列'})
                 continue
             elif tt == 'train_step' and edge['target_port'] == 'arguments':
                 slot = edge.get('slot', '')
@@ -1056,8 +1121,7 @@ class GraphUpgrade:
             for edge in list(self.candidate['edges']):
                 if edge['target'] == step_id and edge['target_port'] == 'batch':
                     self.candidate['edges'].remove(edge)
-                    self.changes.append({'edge': edge['id'], 'action': 'remove',
-                                         'reason': '训练批改由优势估计链提供'})
+                    self.changes.append({'edge': edge['id'], 'action': 'remove', 'reason': '训练批改由优势估计链提供'})
             self._add_edge(advantage_id, 'trajectory', step_id, 'batch')
 
     _V6_PORT_RENAMES = {'traj': 'trajectory', 'scores': 'score'}
@@ -1071,8 +1135,7 @@ class GraphUpgrade:
                 if old_name not in self._V6_PORT_RENAMES:
                     continue
                 edge[side] = self._V6_PORT_RENAMES[old_name]
-                self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': old_name,
-                                     'to': edge[side]})
+                self.changes.append({'edge': edge['id'], 'action': 'rename', 'port': old_name, 'to': edge[side]})
         for node in self.candidate['nodes']:
             self._retire_encoder_params(node, check_wires=True)
         self.candidate['version'] = 6
@@ -1104,16 +1167,23 @@ class GraphUpgrade:
                     self.changes.append({'node': node['id'], 'param': 'gamma', 'action': 'fold'})
                 if 'lam' in params:
                     kwargs.setdefault('gae_lambda', params.pop('lam'))
-                    self.changes.append({'node': node['id'], 'param': 'lam', 'action': 'fold',
-                                         'to': 'kwargs.gae_lambda'})
+                    self.changes.append({
+                        'node': node['id'],
+                        'param': 'lam',
+                        'action': 'fold',
+                        'to': 'kwargs.gae_lambda'
+                    })
                 profile = params.pop('profile', None)
                 if profile not in (None, 'token'):
-                    self.changes.append({'node': node['id'], 'param': 'profile', 'action': 'remove',
-                                         'reason': 'v5 优势统一 token 帧；row 标量由估计器广播'})
+                    self.changes.append({
+                        'node': node['id'],
+                        'param': 'profile',
+                        'action': 'remove',
+                        'reason': 'v5 优势统一 token 帧；row 标量由估计器广播'
+                    })
                 params['kwargs'] = kwargs
             if node['type'] == 'reduce':
-                self._issue(node['id'],
-                            'reduce 无默认画布等价：观测归约并入 metric 摘要；自定义归约改写为 code_component 后重连')
+                self._issue(node['id'], 'reduce 无默认画布等价：观测归约并入 metric 摘要；自定义归约改写为 code_component 后重连')
                 continue
             self._retire_encoder_params(node, check_wires=True)
             descriptor = REGISTRY.get(node['type'])
@@ -1147,9 +1217,8 @@ class GraphUpgrade:
         if any(edge['target'] == node['id'] and edge['target_port'] == data_port
                and self._nodes().get(edge['source'], {}).get('type') == 'dataloader'
                for edge in self.candidate['edges']):
-            self._issue(
-                f'{node["id"]}.{data_port}',
-                f'{node["type"]} 不再编码原始行：请在 dataloader 与该节点之间接入 encode 节点（format 按数据选择）')
+            self._issue(f'{node["id"]}.{data_port}',
+                        f'{node["type"]} 不再编码原始行：请在 dataloader 与该节点之间接入 encode 节点（format 按数据选择）')
 
     def _expand_views(self, selections: dict) -> None:
         for node in list(self.candidate['nodes']):
@@ -1164,8 +1233,7 @@ class GraphUpgrade:
             if view == 'frozen':
                 selection = selections.get(f'{node["id"]}.view')
                 if selection not in ('independent_frozen', 'shared_base'):
-                    self._issue(f'{node["id"]}.view', '冻结视图不能猜测为独立权重或共享 base',
-                                ('independent_frozen', 'shared_base'))
+                    self._issue(f'{node["id"]}.view', '冻结视图不能猜测为独立权重或共享 base', ('independent_frozen', 'shared_base'))
                     continue
                 if selection == 'independent_frozen':
                     original = self._nodes()[source]
@@ -1223,8 +1291,8 @@ class GraphUpgrade:
                         if wired is None:
                             continue
                         source_params = self._nodes()[wired['source']].get('params', {})
-                        for param_key in ('lr', 'lr_scheduler_type', 'warmup_ratio',
-                                          'weight_decay', 'num_training_steps'):
+                        for param_key in ('lr', 'lr_scheduler_type', 'warmup_ratio', 'weight_decay',
+                                          'num_training_steps'):
                             if param_key in source_params:
                                 params[param_key] = source_params[param_key]
                         if node_type == 'loss' and source_params.get('kwargs'):
@@ -1250,7 +1318,8 @@ class GraphUpgrade:
                 if self._nodes()[target]['type'] != 'train_step':
                     self._issue(consumer['id'], '信号绑定输出不是训练输入')
                     continue
-                consumer.update(source=features[0]['source'], source_port=features[0]['source_port'], target_port='batch')
+                consumer.update(
+                    source=features[0]['source'], source_port=features[0]['source_port'], target_port='batch')
                 for edge in incoming:
                     if edge['target_port'] in ('signals', 'adv'):
                         slot = edge.get('slot') or ('advantages' if edge['target_port'] == 'adv' else '')
@@ -1367,9 +1436,14 @@ class GraphUpgrade:
                 Graph.from_declaration(self.candidate)
             except GraphValidationError as exc:
                 validation_error = str(exc)
-        return {'original': copy.deepcopy(self.original), 'candidate': copy.deepcopy(self.candidate),
-                'changes': copy.deepcopy(self.changes), 'choices': copy.deepcopy(self.choices),
-                'validation_error': validation_error, 'can_confirm': not self.choices and not validation_error}
+        return {
+            'original': copy.deepcopy(self.original),
+            'candidate': copy.deepcopy(self.candidate),
+            'changes': copy.deepcopy(self.changes),
+            'choices': copy.deepcopy(self.choices),
+            'validation_error': validation_error,
+            'can_confirm': not self.choices and not validation_error
+        }
 
     @staticmethod
     def confirm(preview: dict) -> Graph:

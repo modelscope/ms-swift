@@ -1,5 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import hashlib
 import os
 from dataclasses import replace
@@ -8,14 +9,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from swift.dev.config import (
-        DeployConfig,
-        DistributedConfig,
-        GenerationConfig,
-        ModelConfig,
-        QuantizeConfig,
-        TemplateConfig,
-    )
+    from swift.dev.config import (DeployConfig, DistributedConfig, GenerationConfig, ModelConfig, QuantizeConfig,
+                                  TemplateConfig)
 
 logger = get_logger()
 
@@ -29,7 +24,7 @@ def run_deploy(
     template_config: TemplateConfig,
     generation_config: Optional[GenerationConfig] = None,
     *,
-    backend: Literal["vllm", "sglang", "transformers"] = "vllm",
+    backend: Literal['vllm', 'sglang', 'transformers'] = 'vllm',
     engine_args: Optional[Dict[str, Any]] = None,
     adapter_mapping: Optional[Dict[str, str]] = None,
     quantize_config: Optional[QuantizeConfig] = None,
@@ -71,8 +66,7 @@ def run_deploy(
             # non-loopback listener would serve every route to anyone who can reach the port.
             raise ValueError(
                 f'run_deploy refuses to listen on {deploy_config.host!r} without api_key: set DeployConfig.api_key '
-                '(the callers that hold it are the allowlist) or keep the default host 127.0.0.1.'
-            )
+                '(the callers that hold it are the allowlist) or keep the default host 127.0.0.1.')
         logger.warning('run_deploy is starting WITHOUT api_key: anyone on this machine can use the model.')
 
     # Requests carry local media paths, so serving confines them to the working directory and the
@@ -86,20 +80,19 @@ def run_deploy(
     # ray_address alone decides attach-vs-start: None/'local' starts a local head, 'auto' attaches;
     # mode does not imply 'auto'.
     ensure_ray_cluster(
-        namespace=deploy_config.ray_namespace, address=deploy_config.ray_address, persistent=deploy_config.detach
-    )
+        namespace=deploy_config.ray_namespace, address=deploy_config.ray_address, persistent=deploy_config.detach)
 
     routes = _serve_routes()
-    route_prefix = deploy_config.route_prefix.rstrip("/")
-    sampler_prefix = f"{route_prefix}/sampler/"
-    sampler_models = [route[len(sampler_prefix) :] for route in routes.values() if route.startswith(sampler_prefix)]
+    route_prefix = deploy_config.route_prefix.rstrip('/')
+    sampler_prefix = f'{route_prefix}/sampler/'
+    sampler_models = [route[len(sampler_prefix):] for route in routes.values() if route.startswith(sampler_prefix)]
     if public_name in sampler_models:
-        raise ValueError(f"Model {public_name!r} is already deployed. Stop it first or choose another served name.")
+        raise ValueError(f'Model {public_name!r} is already deployed. Stop it first or choose another served name.')
     sampler_app = _sampler_app_name(public_name)
     if sampler_app in routes:
-        raise ValueError(f"Ray Serve application name {sampler_app!r} is already in use.")
-    if "server" in routes and routes["server"] != route_prefix:
-        raise ValueError("The running gateway uses a different route_prefix.")
+        raise ValueError(f'Ray Serve application name {sampler_app!r} is already in use.')
+    if 'server' in routes and routes['server'] != route_prefix:
+        raise ValueError('The running gateway uses a different route_prefix.')
 
     config = build_server_config(
         model_config,
@@ -112,7 +105,7 @@ def run_deploy(
         distributed_config=distributed_config,
         deploy_config=deploy_config,
         gateway_supported_models=[public_name, *sampler_models],
-        skip_apps=routes.keys() & {"data-plane"},
+        skip_apps=routes.keys() & {'data-plane'},
     )
     launch_server(
         config=config,
@@ -123,11 +116,9 @@ def run_deploy(
     )
     if deploy_config.detach:
         scheme = _url_scheme(deploy_config)
-        logger.info(
-            f"detached deployment ready: {scheme}://{deploy_config.host}:{deploy_config.port}"
-            f"{deploy_config.route_prefix} (model={public_name!r}); it stays up on the "
-            "Ray cluster until stopped with --stop true."
-        )
+        logger.info(f'detached deployment ready: {scheme}://{deploy_config.host}:{deploy_config.port}'
+                    f'{deploy_config.route_prefix} (model={public_name!r}); it stays up on the '
+                    'Ray cluster until stopped with --stop true.')
 
 
 def build_server_config(
@@ -135,7 +126,7 @@ def build_server_config(
     template_config: TemplateConfig,
     generation_config: Optional[GenerationConfig] = None,
     *,
-    backend: str = "vllm",
+    backend: str = 'vllm',
     engine_args: Optional[Dict[str, Any]] = None,
     adapter_mapping: Optional[Dict[str, str]] = None,
     quantize_config: Optional[QuantizeConfig] = None,
@@ -152,15 +143,8 @@ def build_server_config(
     ``TWINKLE_WORKER_SETUP_HOOK``) before the workers start. ``gateway_supported_models``
     overrides the gateway registry; ``skip_apps`` leaves already-running shared apps untouched.
     """
-    from twinkle_server.config import (
-        ApplicationSpec,
-        DataPlaneArgs,
-        HttpOptions,
-        PersistenceConfig,
-        SamplerArgs,
-        ServerArgs,
-        ServerConfig,
-    )
+    from twinkle_server.config import (ApplicationSpec, DataPlaneArgs, HttpOptions, PersistenceConfig, SamplerArgs,
+                                       ServerArgs, ServerConfig)
 
     from swift.dev.builder import resolve_twinkle_template
     from swift.dev.builder.sampler import _derive_sampler_type, _enable_lora
@@ -174,7 +158,7 @@ def build_server_config(
     if deploy_config.merge_lora and adapter_mapping:
         model_config, adapter_mapping = _merge_single_adapter(model_config, template_config, adapter_mapping)
     if model_config.model is None:
-        raise ValueError("ModelConfig.model is required to deploy (it is the model id/path the sampler loads).")
+        raise ValueError('ModelConfig.model is required to deploy (it is the model id/path the sampler loads).')
 
     public_name = _public_name(deploy_config, model_config)
     sampler_type = deploy_config.sampler_type or _derive_sampler_type(backend, deploy_config.enable_data_plane)
@@ -188,39 +172,39 @@ def build_server_config(
     # 127.0.0.1 is deliberate: the sampler actor dials its own node's co-located Ray Serve proxy, so
     # loopback reaches the data plane without exposing it; the scheme follows TLS (no plaintext dial).
     scheme = _url_scheme(deploy_config)
-    data_plane_url = (
-        f"{scheme}://127.0.0.1:{deploy_config.port}{route_prefix}/data-plane"
-        if deploy_config.enable_data_plane
-        else None
-    )
+    data_plane_url = (f'{scheme}://127.0.0.1:{deploy_config.port}{route_prefix}/data-plane'
+                      if deploy_config.enable_data_plane else None)
 
     supported_models: List[Any] = list(gateway_supported_models or [public_name])
     if conflicting_names := adapter_mapping.keys() & supported_models:
         raise ValueError(f"Adapter names conflict with base models: {', '.join(sorted(conflicting_names))}")
     # Adapter names join the registry as dict entries carrying base_model; the gateway routes an
     # adapter's name to this deployment's sampler through it.
-    supported_models += [{"model_name": name, "base_model": public_name} for name in adapter_mapping]
+    supported_models += [{'model_name': name, 'base_model': public_name} for name in adapter_mapping]
     skip = set(skip_apps or ())
     applications: List[Any] = []
-    if "server" not in skip:
+    if 'server' not in skip:
         applications.append(_gateway_app_spec(deploy_config, supported_models))
     # Three Ray Serve applications: 'server' (the OpenAI gateway + proxy), optional 'data-plane'
     # (server-side rollout groups via DataRef), and 'sampler-<name>' (the engine replica).
-    if deploy_config.enable_data_plane and "data-plane" not in skip:
+    if deploy_config.enable_data_plane and 'data-plane' not in skip:
         applications.append(
             ApplicationSpec(
-                name="data-plane",
-                route_prefix=f"{route_prefix}/data-plane",
-                import_path="data_plane",
-                args=DataPlaneArgs(config={"backend": {"SimpleStorage": {"num_data_storage_units": 2}}}),
-                deployments=[_deployment("DataPlaneManagement", deploy_config)],
-            )
-        )
+                name='data-plane',
+                route_prefix=f'{route_prefix}/data-plane',
+                import_path='data_plane',
+                args=DataPlaneArgs(config={'backend': {
+                    'SimpleStorage': {
+                        'num_data_storage_units': 2
+                    }
+                }}),
+                deployments=[_deployment('DataPlaneManagement', deploy_config)],
+            ))
     applications.append(
         ApplicationSpec(
             name=_sampler_app_name(public_name),
-            route_prefix=f"{route_prefix}/sampler/{public_name}",
-            import_path="sampler",
+            route_prefix=f'{route_prefix}/sampler/{public_name}',
+            import_path='sampler',
             args=SamplerArgs(
                 model_id=str(model_config.model),
                 nproc_per_node=nproc,
@@ -236,9 +220,8 @@ def build_server_config(
                 adapters=adapter_mapping or None,
                 **_sampler_pool(deploy_config),
             ),
-            deployments=[_deployment("SamplerManagement", deploy_config)],
-        )
-    )
+            deployments=[_deployment('SamplerManagement', deploy_config)],
+        ))
 
     return ServerConfig(
         ray_namespace=deploy_config.ray_namespace,
@@ -256,13 +239,13 @@ def build_server_config(
 def _public_name(deploy_config: DeployConfig, model_config: ModelConfig) -> str:
     """The name clients pass as ``model``: an explicit served_model_name, else the loaded
     checkpoint's basename (serving one's own merged/finetuned artifacts under their dir name)."""
-    return deploy_config.served_model_name or os.path.basename(str(model_config.model).rstrip("/"))
+    return deploy_config.served_model_name or os.path.basename(str(model_config.model).rstrip('/'))
 
 
 def _sampler_app_name(public_name: str) -> str:
     """Keep slash and underscore variants distinct in Ray Serve's app names."""
-    if "/" not in public_name:
-        return f"sampler-{public_name}"
+    if '/' not in public_name:
+        return f'sampler-{public_name}'
     digest = hashlib.sha256(public_name.encode()).hexdigest()[:12]
     return f"sampler-{public_name.replace('/', '_')}-{digest}"
 
@@ -274,8 +257,8 @@ def _serve_routes() -> Dict[str, str]:
     if client is None:
         return {}
     return {
-        name: (app.get("route_prefix") or "").rstrip("/")
-        for name, app in client.get_serve_details()["applications"].items()
+        name: (app.get('route_prefix') or '').rstrip('/')
+        for name, app in client.get_serve_details()['applications'].items()
     }
 
 
@@ -285,16 +268,16 @@ def _gateway_app_spec(deploy_config: DeployConfig, supported_models: List[Any]) 
 
     route_prefix = deploy_config.route_prefix
     return ApplicationSpec(
-        name="server",
+        name='server',
         route_prefix=route_prefix,
-        import_path="server",
+        import_path='server',
         args=ServerArgs(
             supported_models=supported_models,
             route_prefix=route_prefix,
             api_key=deploy_config.api_key,
             owned_by=deploy_config.owned_by,
         ),
-        deployments=[_deployment("GatewayServer", deploy_config)],
+        deployments=[_deployment('GatewayServer', deploy_config)],
     )
 
 
@@ -303,17 +286,16 @@ def stop_deployment(deploy_config: DeployConfig, model_config: Optional[ModelCon
     from twinkle_server import ServerLauncher
 
     public_name = deploy_config.served_model_name
-    if public_name is None and model_config is not None and getattr(model_config, "model", None):
-        public_name = os.path.basename(str(model_config.model).rstrip("/"))
+    if public_name is None and model_config is not None and getattr(model_config, 'model', None):
+        public_name = os.path.basename(str(model_config.model).rstrip('/'))
     if not public_name:
         raise ValueError(
-            "--stop needs the model name: pass --served_model_name (or --model whose basename serves as the name)."
-        )
+            '--stop needs the model name: pass --served_model_name (or --model whose basename serves as the name).')
 
     config = _server_config_with(_gateway_app_spec(deploy_config, []), deploy_config)
     ServerLauncher(
-        config=config, ray_namespace=deploy_config.ray_namespace, ray_address=deploy_config.ray_address or "auto"
-    ).stop_model(public_name)
+        config=config, ray_namespace=deploy_config.ray_namespace, ray_address=deploy_config.ray_address
+        or 'auto').stop_model(public_name)
 
 
 def _server_config_with(gateway_spec: Any, deploy_config: DeployConfig) -> Any:
@@ -338,32 +320,26 @@ def _url_scheme(deploy_config: DeployConfig) -> str:
 
     Every URL built for the running server must agree with how Ray Serve's proxy was started.
     """
-    return "https" if deploy_config.ssl_certfile else "http"
+    return 'https' if deploy_config.ssl_certfile else 'http'
 
 
 def _validate(deploy_config: DeployConfig, quantize_config: Optional[QuantizeConfig], backend: str) -> None:
     """Fail loudly on knob combinations the twinkle-server path cannot honour, before anything starts."""
     if bool(deploy_config.ssl_keyfile) != bool(deploy_config.ssl_certfile):
-        raise ValueError(
-            "HTTPS needs both ssl_keyfile and ssl_certfile; one alone would start a plain HTTP "
-            "server while the operator believed it was encrypted."
-        )
+        raise ValueError('HTTPS needs both ssl_keyfile and ssl_certfile; one alone would start a plain HTTP '
+                         'server while the operator believed it was encrypted.')
     # A pinned sampler_type bypasses _derive_sampler_type: the data plane rides the non-blocking
     # submit on the async engine backends -- guard here or every token-in-token-out call 503s.
-    if deploy_config.enable_data_plane and deploy_config.sampler_type not in (None, "vllm_async", "sglang_async"):
-        raise ValueError(
-            f"sampler_type={deploy_config.sampler_type!r} cannot serve the data plane: "
-            "sample_to_data_plane needs the sampler's non-blocking submit, which "
-            'only "vllm_async" and "sglang_async" provide. Use one of those, or leave '
-            "sampler_type=None to derive it from the backend, or drop enable_data_plane."
-        )
-    quant_method = getattr(quantize_config, "quant_method", None)
+    if deploy_config.enable_data_plane and deploy_config.sampler_type not in (None, 'vllm_async', 'sglang_async'):
+        raise ValueError(f'sampler_type={deploy_config.sampler_type!r} cannot serve the data plane: '
+                         "sample_to_data_plane needs the sampler's non-blocking submit, which "
+                         'only "vllm_async" and "sglang_async" provide. Use one of those, or leave '
+                         'sampler_type=None to derive it from the backend, or drop enable_data_plane.')
+    quant_method = getattr(quantize_config, 'quant_method', None)
     if quant_method is not None:
-        raise ValueError(
-            f"quant_method={quant_method!r} is a transformers load-time setting and cannot be "
-            "applied by the Ray Serve sampler. Deploy a pre-quantized checkpoint, or pass the "
-            "engine's own quantization arg via engine_args (e.g. vllm_quantization)."
-        )
+        raise ValueError(f'quant_method={quant_method!r} is a transformers load-time setting and cannot be '
+                         'applied by the Ray Serve sampler. Deploy a pre-quantized checkpoint, or pass the '
+                         "engine's own quantization arg via engine_args (e.g. vllm_quantization).")
 
 
 def _warn_unapplied_generation_defaults(generation_config: Optional[GenerationConfig]) -> None:
@@ -374,31 +350,27 @@ def _warn_unapplied_generation_defaults(generation_config: Optional[GenerationCo
     """
     if generation_config is None:
         return
-    watched = ("temperature", "top_p", "top_k", "max_new_tokens", "repetition_penalty")
+    watched = ('temperature', 'top_p', 'top_k', 'max_new_tokens', 'repetition_penalty')
     set_fields = [name for name in watched if getattr(generation_config, name, None) is not None]
     if generation_config.stop_words:
-        set_fields.append("stop_words")
+        set_fields.append('stop_words')
     if set_fields:
-        logger.warning(
-            f"swift deploy serves through twinkle-server, which applies sampling per request: the "
-            f"GenerationConfig default(s) {set_fields} are NOT injected server-side. Send them in "
-            "each request body (temperature/top_p/max_tokens/...) instead."
-        )
+        logger.warning(f'swift deploy serves through twinkle-server, which applies sampling per request: the '
+                       f'GenerationConfig default(s) {set_fields} are NOT injected server-side. Send them in '
+                       'each request body (temperature/top_p/max_tokens/...) instead.')
     # Knobs the per-request translation has no field for at all (the infer entry point rejects these
     # by name); naming them here keeps a deploy run from silently dropping them.
     unsupported = []
     if generation_config.logprobs or generation_config.top_logprobs is not None:
-        unsupported.append("logprobs/top_logprobs")
+        unsupported.append('logprobs/top_logprobs')
     if generation_config.num_beams and generation_config.num_beams > 1:
-        unsupported.append(f"num_beams={generation_config.num_beams}")
+        unsupported.append(f'num_beams={generation_config.num_beams}')
     if generation_config.structured_outputs_regex:
-        unsupported.append("structured_outputs_regex")
+        unsupported.append('structured_outputs_regex')
     if unsupported:
-        logger.warning(
-            f"swift deploy serves through twinkle-server, which has no server-side counterpart "
-            f"for {unsupported}: the settings are dropped. Drop them from the deploy config, or "
-            "run swift infer if you need them."
-        )
+        logger.warning(f'swift deploy serves through twinkle-server, which has no server-side counterpart '
+                       f'for {unsupported}: the settings are dropped. Drop them from the deploy config, or '
+                       'run swift infer if you need them.')
 
 
 def _sampler_engine_args(
@@ -416,8 +388,8 @@ def _sampler_engine_args(
     resolved = dict(engine_args or {})
     # max_logprobs is a vLLM engine-startup flag (sglang has no equivalent -- its logprobs are
     # per-request), so vllm-only; LoRA sizing uses the same helper the in-process sampler uses.
-    if backend == "vllm" and deploy_config.max_logprobs:
-        resolved.setdefault("max_logprobs", deploy_config.max_logprobs)
+    if backend == 'vllm' and deploy_config.max_logprobs:
+        resolved.setdefault('max_logprobs', deploy_config.max_logprobs)
     if adapter_mapping:
         enable_lora(resolved, backend, list(adapter_mapping.values()))
     if model_config is not None:
@@ -425,12 +397,12 @@ def _sampler_engine_args(
 
         loader = _resolve_model_loader(model_config)
         if loader is not None:
-            resolved.setdefault("trust_remote_code", loader.trust_remote_code)
-            if backend in ("pt", "transformers") and "model_cls" not in resolved:
+            resolved.setdefault('trust_remote_code', loader.trust_remote_code)
+            if backend in ('pt', 'transformers') and 'model_cls' not in resolved:
                 # The served TransformersEngine must replay the family loader's construction, or
                 # it falls back to AutoModelForCausalLM while the pinned SwiftTemplate is the family's.
                 cls = type(loader)
-                resolved.setdefault("model_loader", f"{cls.__module__}:{cls.__name__}")
+                resolved.setdefault('model_loader', f'{cls.__module__}:{cls.__name__}')
     return resolved
 
 
@@ -445,26 +417,24 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
 
     nproc = distributed_config.nproc_per_node or 1
     engine_args = engine_args or {}
-    tp = int(engine_args.get("tensor_parallel_size") or 1)
-    pp = int(engine_args.get("pipeline_parallel_size") or 1)
+    tp = int(engine_args.get('tensor_parallel_size') or 1)
+    pp = int(engine_args.get('pipeline_parallel_size') or 1)
     width = tp * pp
     if width > 1 and nproc % width:
-        raise ValueError(
-            f"deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs "
-            f"nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans "
-            f"{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it."
-        )
+        raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs '
+                         f'nproc_per_node to be a multiple of {width} (got {nproc}): each engine worker spans '
+                         f'{width} GPUs. Adjust --nproc_per_node, or set the parallel sizes so they divide it.')
     from swift.dev.builder import build_parallel_mesh
 
     mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
-    dp_size = int(getattr(mesh, "data_world_size", 1)) if mesh is not None else 1
+    dp_size = int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
     device_group = {
-        "name": "sampler",
-        "ranks": nproc,
-        "device_type": Platform.get_platform().__name__,
-        "gpus_per_worker": width,
+        'name': 'sampler',
+        'ranks': nproc,
+        'device_type': Platform.get_platform().__name__,
+        'gpus_per_worker': width,
     }
-    device_mesh = {"dp_size": dp_size}
+    device_mesh = {'dp_size': dp_size}
     return device_group, device_mesh, nproc
 
 
@@ -474,17 +444,17 @@ def _deployment(name: str, deploy_config: DeployConfig) -> Dict[str, Any]:
     The launcher strips ``name`` and applies the rest via ``.options(...)``, so ``num_replicas`` /
     ``max_ongoing_requests`` / ``autoscaling_config`` are Ray Serve's own deployment options.
     """
-    options: Dict[str, Any] = {"name": name}
+    options: Dict[str, Any] = {'name': name}
     if deploy_config.autoscaling:
-        options["autoscaling_config"] = {
-            "min_replicas": 1,
-            "max_replicas": max(1, deploy_config.num_replicas or 1),
-            "target_ongoing_requests": deploy_config.max_concurrency,
+        options['autoscaling_config'] = {
+            'min_replicas': 1,
+            'max_replicas': max(1, deploy_config.num_replicas or 1),
+            'target_ongoing_requests': deploy_config.max_concurrency,
         }
     else:
         if deploy_config.num_replicas is not None:
-            options["num_replicas"] = deploy_config.num_replicas
-        options["max_ongoing_requests"] = deploy_config.max_concurrency
+            options['num_replicas'] = deploy_config.num_replicas
+        options['max_ongoing_requests'] = deploy_config.max_concurrency
     return options
 
 
@@ -498,16 +468,16 @@ def _sampler_pool(deploy_config: DeployConfig) -> Dict[str, Any]:
     if deploy_config.num_replicas is None:
         return {}
     if deploy_config.num_replicas < 1:
-        raise ValueError("deploy num_replicas must be >= 1")
+        raise ValueError('deploy num_replicas must be >= 1')
     if deploy_config.autoscaling:
         return {
-            "min_replicas": 1,
-            "max_replicas": deploy_config.num_replicas,
-            "target_ongoing_requests": deploy_config.max_concurrency,
+            'min_replicas': 1,
+            'max_replicas': deploy_config.num_replicas,
+            'target_ongoing_requests': deploy_config.max_concurrency,
         }
     return {
-        "min_replicas": deploy_config.num_replicas,
-        "max_replicas": deploy_config.num_replicas,
+        'min_replicas': deploy_config.num_replicas,
+        'max_replicas': deploy_config.num_replicas,
     }
 
 
@@ -517,16 +487,13 @@ def _merge_single_adapter(model_config: ModelConfig, template_config: TemplateCo
     from swift.dev.recipe.export import run_merge_lora
 
     if len(adapter_mapping) > 1:
-        raise ValueError(
-            f"merge_lora=True cannot serve {len(adapter_mapping)} adapters: merging bakes one "
-            "adapter into the weights, after which per-request routing is impossible. Drop "
-            "merge_lora to route between them, or start one deployment per adapter."
-        )
+        raise ValueError(f'merge_lora=True cannot serve {len(adapter_mapping)} adapters: merging bakes one '
+                         'adapter into the weights, after which per-request routing is impossible. Drop '
+                         'merge_lora to route between them, or start one deployment per adapter.')
     adapter = next(iter(adapter_mapping.values()))
     merged = run_merge_lora(
-        model_config, TunerConfig(adapters=[adapter]), template_config=template_config, device_map="cpu"
-    )
-    logger.info(f"run_deploy: merged {adapter} into {merged}")
+        model_config, TunerConfig(adapters=[adapter]), template_config=template_config, device_map='cpu')
+    logger.info(f'run_deploy: merged {adapter} into {merged}')
     return replace(model_config, model=merged), {}
 
 
@@ -540,25 +507,29 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
 
     from swift.dev.config import DeployConfig
 
-    deploy_config = kwargs.get("deploy_config") or DeployConfig()
+    deploy_config = kwargs.get('deploy_config') or DeployConfig()
     deploy_config = replace(deploy_config, port=port)
-    kwargs["deploy_config"] = deploy_config
+    kwargs['deploy_config'] = deploy_config
     scheme = _url_scheme(deploy_config)
 
     @contextmanager
     def _manager():
-        process = multiprocessing.get_context("spawn").Process(target=run_deploy, args=args, kwargs=kwargs, daemon=True)
+        process = multiprocessing.get_context('spawn').Process(target=run_deploy, args=args, kwargs=kwargs, daemon=True)
         process.start()
         try:
             # /models answers before the engine finishes loading; wait for one real 1-token
             # generation so the yielded endpoint can actually serve (its route is not reconstructible).
-            model_config = args[0] if args else kwargs.get("model_config")
+            model_config = args[0] if args else kwargs.get('model_config')
             ready_probe = None
             if model_config is not None:
                 public_name = _public_name(deploy_config, model_config)
                 ready_probe = (
-                    f"{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}/completions",
-                    {"model": public_name, "prompt": "hello", "max_tokens": 1},
+                    f'{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}/completions',
+                    {
+                        'model': public_name,
+                        'prompt': 'hello',
+                        'max_tokens': 1
+                    },
                 )
             _wait_until_accessible(
                 port,
@@ -569,16 +540,15 @@ def run_deploy_process(*args, port: int = 8000, timeout: float = 300.0, **kwargs
                 api_key=deploy_config.api_key,
                 ready_probe=ready_probe,
             )
-            yield f"{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}"
+            yield f'{scheme}://127.0.0.1:{port}{deploy_config.route_prefix}'
         finally:
             process.terminate()
             # The launcher's graceful teardown takes well over ten seconds; a short grace SIGKILLs
             # the child mid-teardown, orphaning the Serve controller/proxy and its bound listener.
             process.join(timeout=_DEPLOY_TEARDOWN_GRACE_S)
             if process.is_alive():
-                logger.warning(
-                    f"deploy subprocess did not exit within {_DEPLOY_TEARDOWN_GRACE_S}s of SIGTERM; "
-                    "forcing SIGKILL (Serve listener / detached controllers may leak).")
+                logger.warning(f'deploy subprocess did not exit within {_DEPLOY_TEARDOWN_GRACE_S}s of SIGTERM; '
+                               'forcing SIGKILL (Serve listener / detached controllers may leak).')
                 process.kill()
 
     return _manager()
@@ -589,7 +559,7 @@ def _wait_until_accessible(
     timeout: float,
     process,
     route_prefix: str,
-    scheme: str = "http",
+    scheme: str = 'http',
     api_key: Optional[str] = None,
     ready_probe: Optional[Tuple[str, Dict[str, Any]]] = None,
 ) -> None:
@@ -599,28 +569,25 @@ def _wait_until_accessible(
     ``ready_probe`` is a ``(url, body)`` minimal generation request: /models answers long before
     the engine finishes loading, so a second phase waits for one real generation to return 200.
     """
+    import json
     import ssl
     import time
     import urllib.error
     import urllib.request
 
-    import json
-
-    auth = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    context = ssl._create_unverified_context() if scheme == "https" else None
+    auth = {'Authorization': f'Bearer {api_key}'} if api_key else {}
+    context = ssl._create_unverified_context() if scheme == 'https' else None
     deadline = time.time() + timeout
 
     def _poll(url: str, body: Optional[Dict[str, Any]]) -> None:
         data = json.dumps(body).encode() if body is not None else None
         headers = dict(auth)
         if data is not None:
-            headers["Content-Type"] = "application/json"
+            headers['Content-Type'] = 'application/json'
         while time.time() < deadline:
             if not process.is_alive():
-                raise RuntimeError(
-                    f"deploy subprocess exited with code {process.exitcode} before the endpoint "
-                    "opened; its traceback is on this process's stderr."
-                )
+                raise RuntimeError(f'deploy subprocess exited with code {process.exitcode} before the endpoint '
+                                   "opened; its traceback is on this process's stderr.")
             try:
                 request = urllib.request.Request(url, data=data, headers=headers)
                 with urllib.request.urlopen(request, timeout=10.0, context=context) as response:
@@ -629,8 +596,8 @@ def _wait_until_accessible(
             except (urllib.error.URLError, OSError, ValueError):
                 pass
             time.sleep(1.0)
-        raise TimeoutError(f"deploy did not become ready at {url} within {timeout}s.")
+        raise TimeoutError(f'deploy did not become ready at {url} within {timeout}s.')
 
-    _poll(f"{scheme}://127.0.0.1:{port}{route_prefix}/models", None)
+    _poll(f'{scheme}://127.0.0.1:{port}{route_prefix}/models', None)
     if ready_probe is not None:
         _poll(ready_probe[0], ready_probe[1])

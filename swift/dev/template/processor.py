@@ -1,11 +1,11 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 
 from __future__ import annotations
-import os
-from typing import Union
 
+import os
 from transformers import FeatureExtractionMixin, PreTrainedTokenizerBase
 from transformers import ProcessorMixin as HfProcessorMixin
+from typing import Union
 
 try:
     from transformers import BaseImageProcessor
@@ -14,7 +14,7 @@ try:
 except ImportError:
     Processor = Union[PreTrainedTokenizerBase, FeatureExtractionMixin, HfProcessorMixin]
 
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault('TOKENIZERS_PARALLELISM', 'false')
 
 
 def unwrap_tokenizer(processor):
@@ -23,12 +23,13 @@ def unwrap_tokenizer(processor):
     Never unwrap a ``PreTrainedTokenizerBase``: e.g. MistralCommonBackend's ``.tokenizer``
     is the raw mistral_common object without pad/eos ids.
     """
-    if not isinstance(processor, PreTrainedTokenizerBase) and hasattr(processor, "tokenizer"):
+    if not isinstance(processor, PreTrainedTokenizerBase) and hasattr(processor, 'tokenizer'):
         return processor.tokenizer
     return processor
 
 
 class ProcessorMixin:
+
     @property
     def tokenizer(self):
         return unwrap_tokenizer(self.processor)
@@ -38,4 +39,4 @@ class ProcessorMixin:
         if self.processor is self.tokenizer:
             self.processor = value
         elif self.tokenizer is not value:
-            raise AttributeError("Please use `self.processor` for assignment.")
+            raise AttributeError('Please use `self.processor` for assignment.')

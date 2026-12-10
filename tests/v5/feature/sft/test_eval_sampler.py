@@ -3,10 +3,9 @@
 transformers-live or co-resident vllm/sglang sampler; the engine branch is Ray-mode only)."""
 import json
 import os
-from contextlib import contextmanager
-
 import pytest
 import torch
+from contextlib import contextmanager
 
 from tests.v5._runners import Runners
 
@@ -32,15 +31,13 @@ def _write_train_jsonl(path):
         for question, answer in _QA_PAIRS:
             f.write(
                 json.dumps(
-                    {
-                        'messages': [{
-                            'role': 'user',
-                            'content': question
-                        }, {
-                            'role': 'assistant',
-                            'content': answer
-                        }]
-                    },
+                    {'messages': [{
+                        'role': 'user',
+                        'content': question
+                    }, {
+                        'role': 'assistant',
+                        'content': answer
+                    }]},
                     ensure_ascii=False) + '\n')
 
 
@@ -69,6 +66,7 @@ def _captured_evaluator():
     observing the REAL return values rather than stubbing ``evaluate``.
     """
     import importlib
+
     # importlib fetches the MODULE (`import ... as` would bind the re-exported function); the
     # supervised loop is the caller, so its module globals are the names to swap.
     supervised_mod = importlib.import_module('swift.dev.recipe.supervised')
@@ -204,8 +202,7 @@ def test_val_loss_eval_under_torchrun(tmp_path):
 
 def _run_generative(tmp_path, text_model_path, *, backend, distributed_config, per_device_batch):
     """One ``predict_with_generate=True`` run over the hermetic general_qa; returns ``(history, evaluator, out)``."""
-    from swift.dev.config import (CheckpointConfig, DatasetConfig, ModelConfig, TemplateConfig, TrainConfig,
-                                  TunerConfig)
+    from swift.dev.config import CheckpointConfig, DatasetConfig, ModelConfig, TemplateConfig, TrainConfig, TunerConfig
     from swift.dev.recipe.sft.run_sft import run_sft
 
     _ensure_nltk_punkt()
@@ -236,8 +233,10 @@ def _run_generative(tmp_path, text_model_path, *, backend, distributed_config, p
                     'local_path': qa_path
                 }},
                 eval_limit=3,
-                eval_generation_config={'max_tokens': 16,
-                                        'temperature': 0.0},
+                eval_generation_config={
+                    'max_tokens': 16,
+                    'temperature': 0.0
+                },
                 eval_sampler_backend=backend),
             distributed_config,
             CheckpointConfig(),
@@ -275,7 +274,10 @@ def test_generative_eval_transformers_sampler_single_card(tmp_path, text_model_p
 
     from swift.dev.config import DistributedConfig
     history, evaluator, out_dir = _run_generative(
-        tmp_path, text_model_path, backend='transformers', distributed_config=DistributedConfig(mode='local'),
+        tmp_path,
+        text_model_path,
+        backend='transformers',
+        distributed_config=DistributedConfig(mode='local'),
         per_device_batch=1)
     reports = _assert_generative_scored(history, evaluator, out_dir, 'generative/transformers/single')
     print(f'\ngenerative transformers single: reports={[os.path.basename(r) for r in reports]}')

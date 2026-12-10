@@ -2,6 +2,7 @@
 """The streaming rollout over already-built resources: rollout, checkpoint manager, driver.
 Scoring, the group verdicts (``on_group``) and the advantage stay with the callers."""
 from __future__ import annotations
+
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 #: CPU groups of a remote run: rollout replicas, sandbox env replicas, and one control rank for
@@ -30,7 +31,8 @@ def inflight_rows(rollout_config: Any, batch_size: int, num_generations: int) ->
     return rows + rows // max(1, num_generations)
 
 
-def rollout_sampling_params(max_tokens: Optional[int], generation_config: Any = None,
+def rollout_sampling_params(max_tokens: Optional[int],
+                            generation_config: Any = None,
                             **overrides: Any) -> Dict[str, Any]:
     """The rollout's sampling knobs: the algorithm's completion budget (``max_tokens``) over the
     generation knobs, mapped exactly as every other sampling path maps them
@@ -83,13 +85,11 @@ def build_rollout(sampler: Any,
     if harness:
         # Fail loudly before anything is built: the agent program owns each episode's tools, so
         # any tool plugin beside the env would be built here and silently dropped below.
-        tool_names = [name for name in (getattr(rollout_config, 'tools', None) or [])
-                      if name != 'sandbox']
+        tool_names = [name for name in (getattr(rollout_config, 'tools', None) or []) if name != 'sandbox']
         if tool_names:
-            raise ValueError(
-                f'--harness {harness!r} owns each episode\'s tools; --tools {tool_names} would be '
-                "silently ignored. Drop them ('sandbox' may stay: the env survives, the agent "
-                'program runs inside the episode\'s session).')
+            raise ValueError(f'--harness {harness!r} owns each episode\'s tools; --tools {tool_names} would be '
+                             "silently ignored. Drop them ('sandbox' may stay: the env survives, the agent "
+                             'program runs inside the episode\'s session).')
     env, tool_manager = build_tools(rollout_config, env_group=(ENV_GROUP if remote else None), inflight=inflight)
     agent = None
     if harness:
@@ -104,6 +104,11 @@ def build_rollout(sampler: Any,
         placement['remote_group'] = ROLLOUT_GROUP
         if inflight is not None:
             placement['max_concurrency'] = inflight
+    episode_end = getattr(rollout_config, 'episode_end', None)
+    if episode_end:
+        from swift.dev.utils.plugin import PluginRegistry
+
+        kwargs['on_episode_end'] = PluginRegistry.resolve('episode_end', episode_end, config=rollout_config)
     return MultiTurnRollout(
         sampler,
         template,
@@ -129,7 +134,11 @@ def effective_colocate(rollout_config: Any, resource_plan: Any) -> bool:
     return resource_plan is None and rollout_config.sampler_mode == 'colocate'
 
 
-def build_checkpoint_manager(model: Any, sampler: Any, rollout_config: Any, *, remote: bool = False,
+def build_checkpoint_manager(model: Any,
+                             sampler: Any,
+                             rollout_config: Any,
+                             *,
+                             remote: bool = False,
                              colocate: bool = False) -> Any:
     """The policy -> sampler weight sync: colocate wakes / offloads around it, standalone pauses generation.
 
@@ -146,7 +155,9 @@ def build_checkpoint_manager(model: Any, sampler: Any, rollout_config: Any, *, r
         sleep_level=(rollout_config.sleep_level if colocate else 0),
         offload_kwargs=(offload_kwargs(rollout_config) if colocate else None),
         rpc_timeout=rollout_config.weight_sync_timeout,
-        **({'remote_group': CONTROL_GROUP} if remote else {}))
+        **({
+            'remote_group': CONTROL_GROUP
+        } if remote else {}))
 
 
 def build_streaming_driver(*,
@@ -199,11 +210,18 @@ def build_streaming_driver(*,
         on_group=on_group,
         max_group_regenerations=max_group_regenerations,
         cluster_adapter=cluster_adapter,
-        **({'remote_group': CONTROL_GROUP} if remote else {}))
+        **({
+            'remote_group': CONTROL_GROUP
+        } if remote else {}))
 
 
-def build_cluster_adapter(resource_plan: Any, rollout_config: Any, *, model: Any, sampler: Any,
-                          checkpoint_manager: Any, lend: bool = True) -> Any:
+def build_cluster_adapter(resource_plan: Any,
+                          rollout_config: Any,
+                          *,
+                          model: Any,
+                          sampler: Any,
+                          checkpoint_manager: Any,
+                          lend: bool = True) -> Any:
     """``resource_mode='adaptive'``: grow the sampler onto the flex ranks, and onto the trainer's while it waits.
 
     A new sampler replica takes the current weights through ``checkpoint_manager.warm`` before it
@@ -212,15 +230,14 @@ def build_cluster_adapter(resource_plan: Any, rollout_config: Any, *, model: Any
     """
     from twinkle_agentic.async_rl import ClusterAdapter, engine_memory_fraction
 
-    return ClusterAdapter(
-        {'sampler': sampler},
-        model=model,
-        lend_ranks=(list(resource_plan.trainer.ranks) if lend else None),
-        spare_ranks=list(resource_plan.flex_ranks),
-        warmups={'sampler': checkpoint_manager.warm},
-        before_lend={'sampler': checkpoint_manager.prepare_for_lending},
-        after_reclaim={'sampler': checkpoint_manager.restore_after_lending},
-        widths={'sampler': resource_plan.sampler.gpus_per_worker},
-        window=rollout_config.resource_window_steps,
-        cooldown=rollout_config.resource_min_hold_steps,
-        engine_memory_fraction=engine_memory_fraction(rollout_config))
+    return ClusterAdapter({'sampler': sampler},
+                          model=model,
+                          lend_ranks=(list(resource_plan.trainer.ranks) if lend else None),
+                          spare_ranks=list(resource_plan.flex_ranks),
+                          warmups={'sampler': checkpoint_manager.warm},
+                          before_lend={'sampler': checkpoint_manager.prepare_for_lending},
+                          after_reclaim={'sampler': checkpoint_manager.restore_after_lending},
+                          widths={'sampler': resource_plan.sampler.gpus_per_worker},
+                          window=rollout_config.resource_window_steps,
+                          cooldown=rollout_config.resource_min_hold_steps,
+                          engine_memory_fraction=engine_memory_fraction(rollout_config))

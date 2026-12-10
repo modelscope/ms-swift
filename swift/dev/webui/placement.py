@@ -39,10 +39,12 @@ class DevicePlan:
     def signature(self) -> str:
         """A stable fingerprint: any change here needs a session rebuild."""
         import json
-        return json.dumps({
-            'nproc': self.nproc_per_node,
-            'groups': [[group.name, list(group.ranks), group.gpus_per_worker]
-                       for group in self.groups]}, sort_keys=True)
+        return json.dumps(
+            {
+                'nproc': self.nproc_per_node,
+                'groups': [[group.name, list(group.ranks), group.gpus_per_worker] for group in self.groups]
+            },
+            sort_keys=True)
 
 
 def group_name(node_id: str) -> str:
@@ -74,8 +76,7 @@ def sampler_tp(spec: str, cards: int) -> int:
                 raise GraphValidationError(f'parallel_spec: tp 需要正整数，得到 {spec!r}')
             tp = int(digits)
             if cards % tp:
-                raise GraphValidationError(
-                    f'parallel_spec: tp={tp} 不整除占卡数 {cards}，无法分片引擎')
+                raise GraphValidationError(f'parallel_spec: tp={tp} 不整除占卡数 {cards}，无法分片引擎')
             return tp
         text = text[match.end():]
     return cards
@@ -97,25 +98,21 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
     for node in gpu_nodes:
         name = group_name(node.id)
         if name in names:
-            raise GraphValidationError(
-                f'节点 {node.id!r} 与 {names[name]!r} 的组名同为 {name!r}；重命名其中一个')
+            raise GraphValidationError(f'节点 {node.id!r} 与 {names[name]!r} 的组名同为 {name!r}；重命名其中一个')
         ids = list(node.params.get('gpu_ids') or [])
         count = int(node.params.get('gpu_count') or 1)
         if ids:
             if count != 1 and count != len(ids):
-                raise GraphValidationError(
-                    f'{node.id}: gpu_ids 与 gpu_count 同时设置是构造错误；'
-                    '卡列表优先，请只保留其一')
+                raise GraphValidationError(f'{node.id}: gpu_ids 与 gpu_count 同时设置是构造错误；'
+                                           '卡列表优先，请只保留其一')
             segment = []
             for card in ids:
                 if card not in slot_of_card:
-                    raise GraphValidationError(
-                        f'{node.id}.gpu_ids: 卡 {card} 不在资源页分配的卡内 '
-                        f'{sorted(slot_of_card)}')
+                    raise GraphValidationError(f'{node.id}.gpu_ids: 卡 {card} 不在资源页分配的卡内 '
+                                               f'{sorted(slot_of_card)}')
                 slot = slot_of_card[card]
                 if slot in owner:
-                    raise GraphValidationError(
-                        f'卡 {card}（槽位 {slot}）同时被 {owner[slot]!r} 与 {node.id!r} 声明')
+                    raise GraphValidationError(f'卡 {card}（槽位 {slot}）同时被 {owner[slot]!r} 与 {node.id!r} 声明')
                 owner[slot] = node.id
                 segment.append(slot)
                 free.remove(slot)
@@ -123,9 +120,8 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
             if count < 1:
                 raise GraphValidationError(f'{node.id}.gpu_count: 需要 >= 1 的占卡数')
             if count > len(free):
-                raise GraphValidationError(
-                    f'{node.id}: 需要再占 {count} 张卡，但资源页仅剩 {len(free)} 张空闲'
-                    f'（共 {slot_count} 张）；请扩大分配或调低占卡数')
+                raise GraphValidationError(f'{node.id}: 需要再占 {count} 张卡，但资源页仅剩 {len(free)} 张空闲'
+                                           f'（共 {slot_count} 张）；请扩大分配或调低占卡数')
             segment = free[:count]
             free = free[count:]
             owner.update({slot: node.id for slot in segment})
@@ -137,9 +133,9 @@ def plan_device_groups(graph: Graph) -> DevicePlan:
         segment = cards[node.id]
         if graph.descriptor(node.id).type == 'sampler':
             tp = sampler_tp(str(node.params.get('parallel_spec') or ''), len(segment))
-            width, rank_count = tp, len(segment) // tp
+            width = tp
         else:
-            width, rank_count = 1, len(segment)
+            width = 1
         groups.append(GroupSpec(group_name(node.id), tuple(segment), width))
     # nproc_per_node is the GPU bundle's reserved size: reserve what the GPU groups actually take
     # (not the page's full card count) so a co-located deploy fits; GPU-free graphs keep slot_count.
@@ -156,8 +152,7 @@ def _slots(graph: Graph) -> Tuple[int, Dict[int, int]]:
             raise GraphValidationError('resource.cluster_gpus: 集群卡数必须是正整数')
         return resource.cluster_gpus, {slot: slot for slot in range(resource.cluster_gpus)}
     if not resource.cards:
-        raise GraphValidationError(
-            'resource: 本机模式未选择任何卡 -- 在资源页选择卡；空分配意味着没有 GPU')
+        raise GraphValidationError('resource: 本机模式未选择任何卡 -- 在资源页选择卡；空分配意味着没有 GPU')
     ordered = sorted(resource.cards)
     return len(ordered), {card: slot for slot, card in enumerate(ordered)}
 

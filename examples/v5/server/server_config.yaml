@@ -90,7 +90,7 @@ applications:
       # Only allowed for backend: transformers with train_mode: lora and no `hybrid` block.
       max_loras: 4
       max_length: 2048
-      nproc_per_node: 1
+      parallel_spec: dp1
       device_group:
         name: model
         ranks: 1
@@ -123,7 +123,7 @@ applications:
     import_path: sampler
     args:
       model_id: "ms://Qwen/Qwen3.5-4B"
-      nproc_per_node: 1
+      parallel_spec: dp1
       sampler_type: vllm
       engine_args:
         max_model_len: 2048

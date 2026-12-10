@@ -29,6 +29,7 @@ def flash_version_pin(attn_impl: Optional[str]) -> Optional[int]:
             return int(key[len(prefix):])
     return None
 
+
 # optimizer: swift optim name -> torch.optim class name, or a (type, extra_kwargs) pair when the
 # name does not map to a plain torch.optim class with default kwargs.
 _OPTIM_NAME_MAP = {
@@ -105,7 +106,6 @@ _HF_TO_MEGATRON_ATTN = {
 # transformers-only kernels with no Megatron counterpart -> rejected rather than silently downgraded.
 _HF_ONLY_ATTN_NAMES = ('flex_attention', )
 
-
 # --- strategy: swift/dev strategy name -> twinkle strategy string ---
 _STRATEGY_NAME_MAP = {
     'accelerate': 'accelerate',
@@ -114,7 +114,6 @@ _STRATEGY_NAME_MAP = {
     'native_fsdp': 'native_fsdp',
     'deepspeed': 'deepspeed',
 }
-
 
 _DEV_LOSS_MAPPING: Dict[str, Type] = {}
 
@@ -141,8 +140,7 @@ def resolve_loss(swift_name: str) -> Type:
     cls = torch_loss_mapping.get(key) or _DEV_LOSS_MAPPING.get(key)
     if cls is None:
         raise NotImplementedError(
-            f"Unknown loss {swift_name!r}. Known: {sorted(torch_loss_mapping)} + dev {sorted(_DEV_LOSS_MAPPING)}"
-        )
+            f'Unknown loss {swift_name!r}. Known: {sorted(torch_loss_mapping)} + dev {sorted(_DEV_LOSS_MAPPING)}')
     return cls
 
 
@@ -304,11 +302,11 @@ def mixed_precision_for(torch_dtype: Optional[str]) -> str:
 
     float32 -> 'no' deliberately diverges from legacy, which autocasts a float32 run to fp16.
     """
-    if torch_dtype == "float32":
-        return "no"
-    if torch_dtype == "float16":
-        return "fp16"
-    return "bf16"
+    if torch_dtype == 'float32':
+        return 'no'
+    if torch_dtype == 'float16':
+        return 'fp16'
+    return 'bf16'
 
 
 def resolve_megatron_attn_backend(attn_impl: Optional[str], mixed_precision: Optional[str] = None):

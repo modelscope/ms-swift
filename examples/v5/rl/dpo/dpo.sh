@@ -1,6 +1,8 @@
 # v5 Direct Preference Optimization (DPO) with LoRA, on 2 GPUs through Ray.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type dpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type dpo` dispatches to
 # swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
 #
 # What DPO does: it turns a preference dataset into a policy update WITHOUT a reward model and WITHOUT
@@ -45,7 +47,7 @@
 #
 # Placement: the offline preference family runs mode='ray' like every RL path -- the policy is a Ray actor on
 # the 'model' DeviceGroup -- but it rolls out NOTHING, so there is no vLLM sampler and no vllm_mode flag. The
-# dev CLI forces mode=ray for --rlhf_type dpo; --nproc_per_node IS required because in Ray mode the driver
+# dev CLI forces mode=ray for --rlhf_type dpo; --parallel_spec dp2 sets the trainer width because in Ray mode the driver
 # orchestrates and holds no GPU (it sizes the data-parallel actor group).
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
@@ -57,7 +59,7 @@
 #
 # DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Adjust
 # CUDA_VISIBLE_DEVICES to the cards you actually have; a LoRA DPO on a 7B fits a single ~24GB card, so
-# --nproc_per_node 1 with one device also works (the global batch is per_device * dp * grad_accum, so double
+# --parallel_spec dp1 with one device also works (the global batch is per_device * dp * grad_accum, so double
 # --gradient_accumulation_steps to 16 to keep the same effective batch when dp drops from 2 to 1).
 #
 # This is a real training scaffold (a full pass over a 10000-row slice), not a 2-step demo, so it downloads a
@@ -76,7 +78,7 @@ swift rl \
     --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
     --beta 0.1 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \

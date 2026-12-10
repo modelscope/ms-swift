@@ -45,7 +45,7 @@
 - **Configure distributed training from the CLI.** Select the transformers or Megatron backend with `--backend` and the execution mode with `--mode`. Megatron parallelism (TP / PP / CP / EP / VPP) is configured through the same training commands.
 - **Write custom training loops.** The Python API in `swift.dev` exposes configuration classes such as `ModelConfig`, `TrainConfig` and `RolloutConfig`, plus builders for composing models, losses, rewards and samplers.
 - **Train without a local GPU.** `--mode remote` connects to a twinkle-server that runs the model and sampler while the driver stays local. Use a self-hosted server or the ModelScope and Tinker services; available models and resources depend on the service.
-- **Run online RL and distillation.** GRPO and its variants (DAPO / GSPO / CISPO / CHORD / DRO), PPO, RFT, GKD, OPSD and MOPD support workflows with asynchronous sampling, delta weight sync and adaptive sampler scaling. Agentic RL adds multi-turn tool calls, sandboxes (AgentENV / OpenEnv / local workspace) and external agent harnesses through plugins.
+- **Run online RL and distillation.** GRPO and its variants (DAPO / GSPO / CISPO / CHORD / DRO), PPO, RFT and GKD support workflows with asynchronous sampling, delta weight sync and adaptive sampler scaling. GKD covers full-vocabulary/model-teacher, top-k/sampler-teacher, privileged-view and multi-teacher routing through one recipe. Agentic RL adds multi-turn tool calls, sandboxes (AgentENV / OpenEnv / local workspace) and external agent harnesses through plugins.
 - **Train preference and scoring models.** DPO / ORPO / SimPO / KTO / CPO / RM cover preference learning. SFT also supports embedding, reranker, generative reranker, sequence classification and decision-scoring tasks.
 - **Evaluate and serve checkpoints.** Use vLLM / SGLang / transformers for sampling, deploy OpenAI-compatible endpoints, evaluate with EvalScope / OpenCompass, export GPTQ / AWQ / FP8 / BNB quantized models, or push weights to ModelScope or Hugging Face. [TrainBench](#trainbench-webui) provides training management, AutoResearch and drag-and-drop workflow orchestration.
 
@@ -59,22 +59,27 @@ First install PyTorch for your hardware; see [Installation](https://modelscope.g
 pip install 'ms-swift>=5.0.0'
 ```
 
-Choose an entry point:
+### Which CLI should I use?
 
-| Way | Entry point | Use when |
+ms-swift 5 ships two CLIs in one package. v4 remains the stable choice for existing training scripts; v5 is the development line for new features. `swift` runs v4 unless `USE_SWIFT_V5=1` is set, so existing 4.x scripts and CI keep working without changes.
+
+| If you … | CLI | What to do |
 | --- | --- | --- |
-| CLI | `swift pt / sft / rl / infer / deploy / eval / export / merge` | Training, inference and deployment with a fixed flow; flags are config fields |
-| Python API | config classes and builders in `swift.dev` | Custom training loops, losses and rewards |
-| [TrainBench](#trainbench-webui) | `trainbench` | Monitor training logs and curves, run AutoResearch experiments, or connect tasks on a workflow canvas |
-| [Remote training](#remote-training) | `--mode remote` or `twinkle-client` | No local GPU; connect to a twinkle-server or a hosted service |
+| have 4.x scripts or CI that work today and do not want to touch arguments | v4 | nothing (default) |
+| depend on `swift rollout`, v4 server-mode RL (removed in v5), or separate `megatron pt/sft/rl` entry points | v4 | nothing (default) |
+| need one CLI for transformers / Megatron and local / Ray / remote, or need Agentic RL, `swift.dev`, or TrainBench | v5 | `USE_SWIFT_V5=1` |
+| are writing a new script with no 4.x constraints | v5 | `USE_SWIFT_V5=1` |
 
-Without a local GPU, use [Remote Training](#remote-training) with a configured server or service account.
+No 4.x constraints? Use v5. Already have working 4.x scripts? Stay on v4 (see [examples/v4](examples/v4/README.md)) until you need a new feature, then follow the migration guide.
+
+Command and argument mapping: [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/) ｜ v5 documentation: [Swift 5](https://modelscope.github.io/ms-swift-space/en/) ｜ v4 documentation: [Swift 4](https://swift.readthedocs.io/en/latest/)
 
 ### Command Line Interface (Recommended)
 
 Fine-tune Qwen3.5-4B with LoRA on the built-in self-cognition dataset:
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
@@ -91,11 +96,38 @@ Models and datasets download from ModelScope by default; set `--use_hf true` to 
 After training, replace `<run_name>` with the experiment name printed in the log and chat with the saved adapter:
 
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0 \
 swift infer \
     --adapters 'output/sft/<run_name>/checkpoint-final' \
     --eval_human true
 ```
+
+<details>
+<summary>Still on 4.x?</summary>
+
+Use the [v4 examples](examples/v4/README.md) for existing scripts and the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/) for command and argument mapping. Select v4 explicitly for this command:
+
+```shell
+USE_SWIFT_V5=0 \
+swift sft \
+    --model Qwen/Qwen3.5-4B \
+    --tuner_type lora \
+    --output_dir output/sft
+```
+
+</details>
+
+Choose an entry point:
+
+| Way | Entry point | Use when |
+| --- | --- | --- |
+| CLI | `swift pt / sft / rl / infer / deploy / eval / export / merge` | Training, inference and deployment with a fixed flow; flags are config fields |
+| Python API (v5) | config classes and builders in `swift.dev` | Custom training loops, losses and rewards |
+| [TrainBench](#trainbench-webui) (v5) | `trainbench` | Monitor training logs and curves, run AutoResearch experiments, or connect tasks on a workflow canvas |
+| [Remote training](#remote-training) (v5) | `--mode remote` or `twinkle-client` | No local GPU; connect to a twinkle-server or a hosted service |
+
+Without a local GPU, use [Remote Training](#remote-training) with a configured server or service account.
 
 ### TrainBench (WebUI)
 
@@ -108,110 +140,43 @@ trainbench
 
 [![AutoResearch flow demo](docs/v5/assets/trainbench-autoresearch-poster.png)](docs/v5/assets/trainbench-autoresearch.mp4)
 
+Supports LLM AutoResearch. We provide tools adapted to ms-swift and LLM research, with shorter training time.
+
 In AutoResearch, you set the goal and target metric; the agent iterates on data and training plans and records each experiment. The demo omits the wait for training. See the [benchmark protocol](https://modelscope.github.io/ms-swift-space/en/webui/benchmarks/) for evaluation conditions.
 
 ### Using Python
 
-Use `swift.dev` for custom training loops. The MOPD example below trains a student with two frozen teachers and a vLLM sampler.
-
-<details><summary>Complete MOPD Python example</summary>
-
+Use `swift.dev` Config objects and recipe entry points to write training in Python. Direct `swift.dev` imports always use v5, so no `USE_SWIFT_V5` environment variable is needed. For GKD, GRPO, and other variants, see the [feature scaffolds](docs/v5/source_en/get-started/scaffolds.mdx).
 
 ```python
-# pip install vllm
-# CUDA_VISIBLE_DEVICES=0,1 python mopd.py
-import math
-
-from swift.dev.builder import build_prompt_dataloader, resolve_rl_dp_size
 from swift.dev.config import (
-    CheckpointConfig, DatasetConfig, DistributedConfig, ModelConfig, RLConfig, RewardConfig,
-    RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
-from swift.dev.recipe.distill.assembly import (
-    DISTILL_SIGNALS, build_distill_driver, distill_group_requests, initialize_distill_cluster)
-from swift.dev.recipe.distill.signal import teacher_signal
-from swift.dev.recipe.batching import optimizer_batch_slices
-from swift.dev.recipe.utils import (
-    initialize_rl_devices, optimizer_batch_slices, prompt_rows_from_dataset, stream_batch_size)
-from swift.dev.utils.scoring import copy_inputs
+    CheckpointConfig,
+    DatasetConfig,
+    DistributedConfig,
+    ModelConfig,
+    TemplateConfig,
+    TrainConfig,
+    TunerConfig,
+)
+from swift.dev.recipe.sft import run_sft
 
-
-def main():
-    model_config = ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2')
-    template_config = TemplateConfig(max_length=8192)
-    dataset_config = DatasetConfig(dataset=['AI-MO/NuminaMath-TIR#2000'])
-    train_config = TrainConfig(
-        max_steps=20, per_device_train_batch_size=4, learning_rate=2e-5, gradient_checkpointing=True)
-    distributed_config = DistributedConfig(mode='ray', nproc_per_node=1)
-    checkpoint_config = CheckpointConfig(output_dir='output/mopd')
-    generation_batch_size = 16  # prompts rolled out per batch
-    rollout_config = RolloutConfig(
-        sampler_mode='disaggregated', vllm_gpu_memory_utilization=0.8,
-        generation_batch_size=generation_batch_size)
-    # Two frozen teachers score the student's own rollouts; the weights are normalized to sum 1.
-    rl_config = RLConfig(
-        rl_type='mopd', teacher_model=['Qwen/Qwen3.5-4B', 'Qwen/Qwen3.5-9B'],
-        teacher_weights=[0.7, 0.3], lmbda=1.0, num_generations=1, sampling_temperature=1.0,
-        max_completion_length=2048)
-
-    # 1. Prompts: the rows the student rolls out on.
-    prompt_rows, prompts, prompt_extras = prompt_rows_from_dataset(dataset_config)
-
-    # 2. Devices: the template, the device-group plan and twinkle (Ray) itself.
-    template, resource_plan, teacher_meshes = initialize_rl_devices(
-        model_config=model_config, template_config=template_config, dataset_config=dataset_config,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        reward_config=RewardConfig(), tuner_config=TunerConfig(),
-        output_dir=checkpoint_config.output_dir, prompt_rows=prompt_rows,
-        group_requests=lambda: distill_group_requests(rl_config))
-
-    # 3. Cluster: the student (LoRA), the vLLM sampler, the frozen teachers, and the worker that
-    #    turns each teacher forward into the training signal.
-    train_batch_size = train_config.per_device_train_batch_size * resolve_rl_dp_size(distributed_config)
-    batch_size = stream_batch_size(
-        colocate=False, generation_batch_size=generation_batch_size, num_generations=rl_config.num_generations,
-        train_batch_size=train_batch_size,
-        gradient_accumulation_steps=train_config.gradient_accumulation_steps)
-    cluster = initialize_distill_cluster(
-        model_config=model_config, template_config=template_config, template=template,
-        train_config=train_config, distributed_config=distributed_config,
-        checkpoint_config=checkpoint_config, rollout_config=rollout_config, rl_config=rl_config,
-        tuner_config=TunerConfig(), max_steps=train_config.max_steps,
-        signal=DISTILL_SIGNALS['mopd'], train_batch_size=train_batch_size, batch_size=batch_size,
-        resource_plan=resource_plan, auxiliary_meshes=teacher_meshes)
-
-    # 4. Driver: streams the student's rollouts, `batch_size` rows per batch.
-    dataloader = build_prompt_dataloader(
-        prompts, prompt_extras, seed=dataset_config.data_seed,
-        shuffle=dataset_config.train_dataloader_shuffle, batch_size=generation_batch_size)
-    driver = build_distill_driver(
-        cluster=cluster, rl_config=rl_config, rollout_config=rollout_config,
-        prompt_dataloader=dataloader, batch_size=batch_size,
-        num_train_epochs=math.ceil(train_config.num_train_epochs),
-        max_steps=train_config.max_steps * train_batch_size // batch_size)
-
-    # 5. Loop: roll out, score with the teachers, update, publish the weights to the sampler.
-    cluster.engine.sync_weights()
-    for trajs, _ in driver:
-        for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, 1):
-            update = trajs[lo:hi]
-            signal = teacher_signal(cluster, update, True)
-            cluster.model.forward_backward(
-                inputs=copy_inputs(update), gradient_accumulation_steps=1,
-                micro_batch_size=train_config.per_device_train_batch_size, **signal)
-            cluster.model.clip_grad_and_step(
-                max_grad_norm=train_config.max_grad_norm, gradient_accumulation_steps=1)
-            print(cluster.model.calculate_metric(is_training=True))
-        cluster.engine.sync_weights()
-
-
-if __name__ == '__main__':
-    main()
+run_sft(
+    model_config=ModelConfig(model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16'),
+    template_config=TemplateConfig(max_length=2048),
+    dataset_config=DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0),
+    train_config=TrainConfig(
+        num_train_epochs=3,
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=8,
+        learning_rate=1e-4,
+    ),
+    distributed_config=DistributedConfig(mode='ray', nproc_per_node=1),
+    checkpoint_config=CheckpointConfig(output_dir='output/sft', save_steps=100, save_total_limit=2),
+    tuner_config=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+)
 ```
 
-</details>
-
-For component APIs and custom losses or rewards, see [Components and MP separation](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/mp-separation/).
+More recipes (GKD / GRPO teacher / RFT): `examples/v5/rl/`.
 
 ---
 
@@ -232,9 +197,9 @@ If you find ms-swift useful, [star the repository](https://github.com/modelscope
 | Performance | [Benchmarks and regression](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/performance/) |
 
 ## 🎉 News
-- 🔥 2026.12.07: **ms-swift 5.0** is released: one CLI for the transformers and Megatron backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). Existing 4.x scripts keep running with `USE_SWIFT_V5=0`; see the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/).
-- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B). Refer to the [SFT examples](examples/v4/models/qwen4_moe).
-- 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples](examples/v4/models/hy4_flash).
+- 🔥 2026.12.09: **ms-swift 5.0** is released: one CLI for the transformers and Megatron backends and the local / Ray / remote modes, the `swift.dev` code API, Agentic RL with sandboxes and external harnesses, remote training on twinkle-server (ModelScope and Tinker hosted), and the new TrainBench WebUI. For release notes, please refer to [here](https://github.com/modelscope/ms-swift/releases/tag/v5.0.0). See the [migration guide](https://modelscope.github.io/ms-swift-space/en/docs/latest/get-started/migration/).
+- 🔥 2026.12.04: Day-0 Support for [Qwen4-35B-A3B](https://modelscope.cn/models/Qwen/Qwen4-35B-A3B). Refer to the [SFT examples (v4)](examples/v4/models/qwen4_moe); the [v5 examples](examples/v5/models/qwen4_moe) are reference-only and have not yet been validated end-to-end.
+- 🔥 2026.11.18: Support training for [Hy4-flash](https://modelscope.cn/models/Tencent-Hunyuan/Hy4-flash) through the official ms-swift plugin released by the Tencent Hunyuan team. Thanks to the Hunyuan team for the Day-0 support. Refer to the [SFT examples (v4)](examples/v4/models/hy4_flash); the [v5 example](examples/v5/models/hy4_flash) was ported from v4 and has not yet been validated end-to-end in v5.
 
 <details><summary>More releases</summary>
 
@@ -293,7 +258,7 @@ StreamingDriver schedules multi-turn sampling and sandbox interactions per sampl
 
 ## ✨ Usage
 
-The tables and command templates below cover training, inference, deployment and export. Replace model and dataset IDs with supported resources, and fill in task-specific options where `...` appears. For complete scripts, see [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/ms-swift-space/en/).
+The tables and command templates below cover training, inference, deployment and export. Each command starts with `USE_SWIFT_V5=1`, so no `export` is required. Replace model and dataset IDs with supported resources, and fill in task-specific options where `...` appears. For complete scripts, see [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5) and the [Swift 5 documentation](https://modelscope.github.io/ms-swift-space/en/).
 
 ### Training
 
@@ -313,8 +278,6 @@ Choose a training method below. Backend, parallelism and launch options are cove
 | [GRPO](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/grpo) (DAPO / GSPO / CISPO / CHORD / DRO variants through flags) | `swift rl --rl_type grpo` | [DeepSeekMath](https://arxiv.org/abs/2402.03300) | ✅ |
 | [RFT](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/rft) | `swift rl --rl_type rft` | [RFT](https://arxiv.org/abs/2308.01825) | ✅ |
 | [GKD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/gkd) | `swift rl --rl_type gkd` | [GKD](https://arxiv.org/abs/2306.13649) | ✅ |
-| [OPSD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/opsd) | `swift rl --rl_type opsd` | [OPSD](https://arxiv.org/abs/2601.18734) | ✅ |
-| [MOPD](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/mopd) | `swift rl --rl_type mopd` | [MOPD](https://arxiv.org/abs/2606.30406) | ✅ |
 | [Agentic RL](https://github.com/modelscope/ms-swift/tree/main/examples/v5/rl/agentic) (multi-turn tools, sandboxes, external harnesses) | `swift rl --rl_type grpo --tools ... --max_turns N` | — | ✅ |
 
 Non-training features:
@@ -330,6 +293,7 @@ Non-training features:
 Pre-training on 8 GPUs with Ray:
 ```shell
 # 8*A100
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift pt \
     --mode ray \
@@ -345,7 +309,9 @@ swift pt \
 
 Data-parallel SFT with torchrun:
 ```shell
-NPROC_PER_NODE=8 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
+USE_SWIFT_V5=1 \
+NPROC_PER_NODE=8 \
+CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \
     --mode local \
     --parallel_spec dp8 \
@@ -359,6 +325,7 @@ For multi-node setup, see the [distributed training options](https://modelscope.
 
 Megatron SFT with tensor parallelism on 2 GPUs:
 ```shell
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode ray \
@@ -377,6 +344,7 @@ swift sft \
 GRPO with a disaggregated vLLM sampler (GPU 0 trains, GPU 1 samples):
 ```shell
 # pip install vllm math-verify
+USE_SWIFT_V5=1 \
 CUDA_VISIBLE_DEVICES=0,1 \
 swift rl \
     --rl_type grpo \
@@ -402,7 +370,9 @@ GPU 0 runs the trainer and GPU 1 runs the vLLM sampler (`--sampler_mode colocate
 
 Preference alignment:
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift rl \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift rl \
     --rl_type dpo \
     --model Qwen/Qwen3.5-4B \
     --dataset hjh0119/shareAI-Llama3-DPO-zh-en-emoji \
@@ -416,6 +386,7 @@ CUDA_VISIBLE_DEVICES=0 swift rl \
 Connect to a configured twinkle-server and replace `--server_base_url` with your endpoint. The client does not need a GPU.
 
 ```shell
+USE_SWIFT_V5=1 \
 swift sft \
     --mode remote \
     --server_base_url http://127.0.0.1:8000 \
@@ -427,10 +398,28 @@ swift sft \
 
 Self-hosting and service access are covered in [Server and client](https://modelscope.github.io/ms-swift-space/en/docs/latest/interfaces/server-client/).
 
+The base models currently deployed by the ModelScope hosted service are listed below: the training backend is **Megatron** or **Transformers** (marked per row) and the sampling backend is **vLLM**; lengths are in tokens, and the list returned by the capability query is authoritative.
+
+| Model | Training | Max training length | Sampling | Max sampling length | Supported task types |
+| --- | --- | --- | --- | --- | --- |
+| `Qwen/Qwen3.8-27B` | Megatron · resident | 32,768 | vLLM · resident | 32,768 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen4-35B-A3B` | Megatron · resident | 16,384 | vLLM · resident | 16,384 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-4B` | Megatron · on demand | 4,096 | vLLM · resident | 8,192 | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3.5-9B` | Megatron · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `Qwen/Qwen3-Embedding-0.6B` | Transformers · on demand | 2,048 | — | — | `embedding` |
+| `Qwen/Qwen3-Reranker-0.6B` | Megatron · on demand | 2,048 | — | — | `causal_lm` |
+| `google/gemma-4-E2B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-E4B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+| `google/gemma-4-12B-it` | Transformers · on demand | 4,096 | — | — | `causal_lm` (generative), `decision`, `seq_cls`, `reranker`, `embedding` |
+
+A resident replica is always online, while an on-demand replica is loaded when a request arrives. A model whose sampling column is `—` provides no sampler and cannot be used for training that samples on the server. `Qwen/Qwen3-Reranker-0.6B` is deployed as `causal_lm`; that model is a causal LM with yes/no scoring. The full description is in [ModelScope Service](https://modelscope.github.io/ms-swift-space/en/services/modelscope/).
+
 ### Inference
 ```shell
 # --eval_human true enters the interactive chat; use --dataset for batch inference
-CUDA_VISIBLE_DEVICES=0 swift infer \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift infer \
     --model Qwen/Qwen3.5-4B \
     --eval_human true \
     --sampler transformers \
@@ -439,14 +428,18 @@ CUDA_VISIBLE_DEVICES=0 swift infer \
 
 ### Deployment
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift deploy \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift deploy \
     --model Qwen/Qwen3.5-4B \
     --sampler vllm
 ```
 
 ### Evaluation
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift eval \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift eval \
     --model Qwen/Qwen3.5-4B \
     --sampler sglang \
     --eval_dataset ARC_c
@@ -454,7 +447,9 @@ CUDA_VISIBLE_DEVICES=0 swift eval \
 
 ### Quantization
 ```shell
-CUDA_VISIBLE_DEVICES=0 swift export \
+USE_SWIFT_V5=1 \
+CUDA_VISIBLE_DEVICES=0 \
+swift export \
     --model Qwen/Qwen3.5-4B \
     --quant_method fp8 \
     --dataset AI-ModelScope/alpaca-gpt4-data-zh \
@@ -463,6 +458,7 @@ CUDA_VISIBLE_DEVICES=0 swift export \
 
 ### Push Model
 ```shell
+USE_SWIFT_V5=1 \
 swift export \
     --model <model-path> \
     --push_to_hub true \

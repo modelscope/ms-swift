@@ -1,6 +1,8 @@
 # v5 Proximal Policy Optimization (PPO) with LoRA, on 3 GPUs through Ray + vLLM.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type ppo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type ppo` dispatches to
 # swift.dev.recipe.ppo.run_ppo.
 #
 # What PPO does: it is the online RL method WITH a learned value function -- the piece GRPO drops. Each step:
@@ -49,10 +51,10 @@
 # --whiten_rewards standardises the advantages across the rollout. --num_generations is completions per prompt.
 #
 # Placement: PPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, like GRPO/RFT. The dev CLI
-# forces vllm_mode (colocate by default) and mode=ray; --nproc_per_node IS required (the driver
-# holds no GPU). Device budget = nproc_per_node for the policy (the sampler colocates on it) PLUS one
+# forces vllm_mode (colocate by default) and mode=ray; --parallel_spec dp2 sets the trainer width (the driver
+# holds no GPU). Device budget = dp2 for the policy (the sampler colocates on it) PLUS one
 # disjoint GPU for the critic (--critic_parallel_spec sizes it) PLUS one per full-parameter reward model --
-# so nproc_per_node 2 below needs 4 cards. PPO runs
+# so dp2 below needs 4 cards. PPO runs
 # SP=1: the per-token value head does not cover sequence-parallel/packed layouts, and --sequence_parallel_size
 # > 1 is rejected. --padding_free/--packing are likewise not used by the critic path.
 #
@@ -71,7 +73,7 @@
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy AND reward model (Qwen/Qwen3.5-4B for both), a tiny slice (`#256`),
-# --nproc_per_node 1 (then 3 cards: 1 trainer + 1 critic + 1 reward), --num_generations 2, and cap `--max_steps 4`.
+# --parallel_spec dp1 (then 3 cards: 1 trainer + 1 critic + 1 reward), --num_generations 2, and cap `--max_steps 4`.
 # MEASURED: not run — FAIL: process exited during NCCL init (2026-11-24)
 CUDA_VISIBLE_DEVICES=1,3,5,7 \
 swift rl \
@@ -85,7 +87,7 @@ swift rl \
     --lora_alpha 32 \
     --target_modules all-linear \
     --torch_dtype bfloat16 \
-    --nproc_per_node 2 \
+    --parallel_spec dp2 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.4 \
     --num_generations 2 \

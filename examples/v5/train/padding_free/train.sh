@@ -1,4 +1,6 @@
 # v5 padding-free training (--padding_free true): drop pad tokens by flattening a batch into one sequence.
+export USE_SWIFT_V5=1
+
 #
 # Without padding_free, a batch of B variable-length samples is a [B, T] tensor padded to the longest T, and
 # the pad tokens are wasted compute masked out of the loss. `--padding_free true` (TemplateConfig.padding_free)

@@ -1,8 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
+from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
-from twinkle.data_format import last_assistant_text
 
 
 @pytest.mark.slow
@@ -25,9 +25,14 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
         out_dir=str(tmp_path / 'out_disagg_grpo'),
         nproc=1,
         max_steps=6,
-        rlhf_over={'num_generations': 2}, reward_over={'orm': [_varied_content_reward]},
+        rlhf_over={'num_generations': 2},
+        reward_over={'orm': [_varied_content_reward]},
         rollout_over={'sampler_mode': 'disaggregated'},
-        generation_over={'temperature': 1.0, 'top_p': 1.0, 'max_new_tokens': 16},
+        generation_over={
+            'temperature': 1.0,
+            'top_p': 1.0,
+            'max_new_tokens': 16
+        },
     )
     history = run_rl(configs)
 
@@ -42,13 +47,13 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
     # Sampler world size as initialize_rl_devices computes it: per-replica engine width (tp x pp) times
     # the replica count (dp), read off the resolved rollout_config for the backend in play.
     if rollout_config.rollout_sampler == 'sglang':
-        sampler_ws = (rollout_config.sglang_tp_size * rollout_config.sglang_pp_size
-                      * rollout_config.sglang_dp_size)
+        sampler_ws = (rollout_config.sglang_tp_size * rollout_config.sglang_pp_size * rollout_config.sglang_dp_size)
     else:
-        sampler_ws = (rollout_config.vllm_tensor_parallel_size * rollout_config.vllm_pipeline_parallel_size
-                      * rollout_config.vllm_data_parallel_size)
-    groups, colocate = plan_device_groups(
-        configs['distributed_config'].nproc_per_node, rollout_config.sampler_mode, sampler_ws, [])
+        sampler_ws = (
+            rollout_config.vllm_tensor_parallel_size * rollout_config.vllm_pipeline_parallel_size
+            * rollout_config.vllm_data_parallel_size)
+    groups, colocate = plan_device_groups(configs['distributed_config'].nproc_per_node, rollout_config.sampler_mode,
+                                          sampler_ws, [])
     assert not colocate, 'plan_device_groups resolved colocate=True for a disaggregated run'
     ranks = dict(groups)
     model_ranks, sampler_ranks = set(ranks[MODEL_GROUP]), set(ranks[SAMPLER_GROUP])
@@ -56,8 +61,7 @@ def test_disaggregated_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_p
         f'trainer {sorted(model_ranks)} and sampler {sorted(sampler_ranks)} device groups OVERLAP: an NCCL '
         f'broadcast between two actors on the SAME card conflicts, so a disjoint layout is required')
 
-    assert_rl_trained(
-        history, configs, 'grpo', max_loss=20.0, require_keys=('policy_version', 'version_span_mean'))
+    assert_rl_trained(history, configs, 'grpo', max_loss=20.0, require_keys=('policy_version', 'version_span_mean'))
 
     spans = [r['version_span_mean'] for r in history]
     assert all(s == 0 for s in spans), (

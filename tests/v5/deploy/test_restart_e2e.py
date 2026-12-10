@@ -2,9 +2,8 @@
 """A deploy must release its port on teardown so a new server can rebind the identical port."""
 from __future__ import annotations
 
-import time
-
 import pytest
+import time
 
 from tests.v5.deploy.conftest import SERVED_NAME, free_port, port_is_closed
 

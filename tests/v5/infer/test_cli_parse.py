@@ -2,12 +2,11 @@
 """CLI parsing / dispatch tests for ``swift infer``; ``--model`` is a local directory so the
 checkpoint-args restore never reaches the hub."""
 import os
-
 import pytest
 
 from swift.dev.builder import build_engine_args
-from swift.dev.cli.infer import (_derive_result_path, _guard_interactive, _interactive_dp_width,
-                                 infer_main, parse_infer_configs)
+from swift.dev.cli.infer import (_derive_result_path, _guard_interactive, _interactive_dp_width, infer_main,
+                                 parse_infer_configs)
 from swift.dev.config import DistributedConfig, RolloutConfig
 
 
@@ -23,8 +22,8 @@ def fake_model(tmp_path):
 def test_parse_returns_every_config_key(fake_model):
     result = parse_infer_configs(['--model', fake_model])
     for key in ('model_config', 'template_config', 'dataset_config', 'infer_config', 'generation_config',
-                'reward_config', 'rollout_config', 'distributed_config', 'tuner_config',
-                'quantize_config', 'plugin_config', 'cli_config', 'runtime_config'):
+                'reward_config', 'rollout_config', 'distributed_config', 'tuner_config', 'quantize_config',
+                'plugin_config', 'cli_config', 'runtime_config'):
         assert key in result, f'missing config key {key}'
     # the multi-turn surface (tools/max_turns/...) lives on RolloutConfig -- no alias key
 
@@ -198,9 +197,20 @@ def test_infer_main_dispatches_to_repl_without_dataset(fake_model, monkeypatch):
 def test_tui_multigpu_flags(fake_model):
     """tui_multigpu.sh: interactive vLLM TP=2. Engine knobs -> RolloutConfig, decoding -> GenerationConfig."""
     r = parse_infer_configs([
-        '--model', fake_model, '--infer_backend', 'vllm', '--vllm_tensor_parallel_size', '2',
-        '--vllm_gpu_memory_utilization', '0.9', '--max_new_tokens', '2048', '--temperature', '0.7',
-        '--stream', 'true',
+        '--model',
+        fake_model,
+        '--infer_backend',
+        'vllm',
+        '--vllm_tensor_parallel_size',
+        '2',
+        '--vllm_gpu_memory_utilization',
+        '0.9',
+        '--max_new_tokens',
+        '2048',
+        '--temperature',
+        '0.7',
+        '--stream',
+        'true',
     ])
     assert r['infer_config'].sampler == 'vllm'
     # vLLM engine parameters live on RolloutConfig, never on InferConfig/GenerationConfig
@@ -219,10 +229,28 @@ def test_tui_tools_multiturn_flags(fake_model):
     """tui_tools_multiturn.sh: interactive sandbox tools. tools/sandbox and the multi-turn carrier
     (max_turns / max_trajectory_tokens) -> RolloutConfig, decoding -> GenerationConfig."""
     r = parse_infer_configs([
-        '--model', fake_model, '--infer_backend', 'vllm', '--vllm_tensor_parallel_size', '2',
-        '--vllm_gpu_memory_utilization', '0.9', '--tools', 'sandbox', '--max_turns', '8',
-        '--max_trajectory_tokens', '8192', '--sandbox_num_envs', '1', '--sandbox_command_timeout', '60',
-        '--max_new_tokens', '2048', '--temperature', '0.7',
+        '--model',
+        fake_model,
+        '--infer_backend',
+        'vllm',
+        '--vllm_tensor_parallel_size',
+        '2',
+        '--vllm_gpu_memory_utilization',
+        '0.9',
+        '--tools',
+        'sandbox',
+        '--max_turns',
+        '8',
+        '--max_trajectory_tokens',
+        '8192',
+        '--sandbox_num_envs',
+        '1',
+        '--sandbox_command_timeout',
+        '60',
+        '--max_new_tokens',
+        '2048',
+        '--temperature',
+        '0.7',
     ])
     assert r['rollout_config'].tools == ['sandbox']
     assert r['rollout_config'].sandbox_num_envs == 1
@@ -242,12 +270,38 @@ def test_dataset_tools_flags(fake_model):
     PluginConfig, tools/sandbox/max_turns -> RolloutConfig, num_samples/output_format ->
     InferConfig, mode/nproc -> DistributedConfig."""
     r = parse_infer_configs([
-        '--model', fake_model, '--infer_backend', 'vllm', '--dataset', '/tmp/x.jsonl',
-        '--external_plugins', 'examples/infer/code/custom_tools.py', '--tools', 'calculator',
-        '--max_turns', '8', '--max_trajectory_tokens', '8192', '--sandbox_num_envs', '4',
-        '--num_samples', '8', '--output_format', 'all',
-        '--mode', 'ray', '--nproc_per_node', '4', '--vllm_gpu_memory_utilization', '0.85',
-        '--max_new_tokens', '2048', '--temperature', '1.0', '--result_path', './output/tools_rollout.jsonl',
+        '--model',
+        fake_model,
+        '--infer_backend',
+        'vllm',
+        '--dataset',
+        '/tmp/x.jsonl',
+        '--external_plugins',
+        'examples/infer/code/custom_tools.py',
+        '--tools',
+        'calculator',
+        '--max_turns',
+        '8',
+        '--max_trajectory_tokens',
+        '8192',
+        '--sandbox_num_envs',
+        '4',
+        '--num_samples',
+        '8',
+        '--output_format',
+        'all',
+        '--mode',
+        'ray',
+        '--nproc_per_node',
+        '4',
+        '--vllm_gpu_memory_utilization',
+        '0.85',
+        '--max_new_tokens',
+        '2048',
+        '--temperature',
+        '1.0',
+        '--result_path',
+        './output/tools_rollout.jsonl',
     ])
     assert r['plugin_config'].external_plugins == ['examples/infer/code/custom_tools.py']
     assert r['rollout_config'].tools == ['calculator']
@@ -269,10 +323,30 @@ def test_math_prm_orm_ray_flags(fake_model):
     land on the RLConfig reward surface (``reward_config``) -- rules and model ids share one merged list
     per channel; num_samples/output_format -> InferConfig, mode/nproc -> DistributedConfig."""
     r = parse_infer_configs([
-        '--model', fake_model, '--infer_backend', 'vllm', '--dataset', '/tmp/x.jsonl',
-        '--num_samples', '8', '--output_format', 'all', '--orm', 'accuracy',
-        '--prm', 'Qwen/Qwen2.5-Math-PRM-7B', '--mode', 'ray', '--nproc_per_node', '2',
-        '--vllm_gpu_memory_utilization', '0.85', '--max_new_tokens', '2048', '--temperature', '1.0',
+        '--model',
+        fake_model,
+        '--infer_backend',
+        'vllm',
+        '--dataset',
+        '/tmp/x.jsonl',
+        '--num_samples',
+        '8',
+        '--output_format',
+        'all',
+        '--orm',
+        'accuracy',
+        '--prm',
+        'Qwen/Qwen2.5-Math-PRM-7B',
+        '--mode',
+        'ray',
+        '--nproc_per_node',
+        '2',
+        '--vllm_gpu_memory_utilization',
+        '0.85',
+        '--max_new_tokens',
+        '2048',
+        '--temperature',
+        '1.0',
     ])
     # both reward channels are the RLConfig registry surface (shared with GRPO): the ORM rule and the
     # PRM model id each land on their own channel, in the order typed.
@@ -285,9 +359,7 @@ def test_math_prm_orm_ray_flags(fake_model):
 
 
 def test_temperature_owner_is_generation_config(fake_model):
-    """``--temperature`` binds GenerationConfig's sampling knob, its only declarer. The RL distillation
-    temperature is a separate field (``RLConfig.distill_temperature``), so --temperature leaves it at
-    its own default."""
+    """``--temperature`` has one owner: GenerationConfig, shared by inference and RL rollout."""
     r = parse_infer_configs(['--model', fake_model, '--temperature', '0.7'])
     assert r['generation_config'].temperature == 0.7
 

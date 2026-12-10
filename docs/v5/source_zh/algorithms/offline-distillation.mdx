@@ -117,6 +117,9 @@ messages 格式的 JSONL，每行单个样本。`solution` 列在过滤阶段由
 
 ### 学生 SFT
 
+<details>
+<summary>完整 SFT 示例</summary>
+
 ```python
 import math
 
@@ -127,7 +130,6 @@ from swift.dev.config import (
 )
 from swift.dev.loss import configure_loss
 from swift.dev.recipe.configs import RecipeConfigs
-from swift.dev.recipe.distill.signal import teacher_signal
 from swift.dev.recipe.offline import build_offline_objects
 from swift.dev.recipe.batching import grouped_training_batches
 from swift.dev.recipe.utils import (
@@ -146,8 +148,8 @@ def build_configs() -> dict:
         'train_config': TrainConfig(num_train_epochs=2, per_device_train_batch_size=1,
                                     gradient_accumulation_steps=8, learning_rate=1e-4,
                                     lr_scheduler='cosine', warmup_ratio=0.05),
-        # mode='ray'：模型在 Ray worker 上，本进程只做调度；nproc_per_node 为训练卡数
-        'distributed_config': DistributedConfig(mode='ray', nproc_per_node=8),
+        # mode='ray'：模型在 Ray worker 上，本进程只做调度；parallel_spec 为训练卡数
+        'distributed_config': DistributedConfig(mode='ray', parallel_spec='dp8'),
         'checkpoint_config': CheckpointConfig(output_dir='output/distill-4b', save_steps=100, save_total_limit=2),
         'logging_config': LoggingConfig(report_to=['tensorboard'], logging_steps=5),
         'tuner_config': TunerConfig(tuner='lora', lora_rank=16, lora_alpha=32, target_modules=['all-linear']),
@@ -209,21 +211,51 @@ def main() -> None:
     ckpt_dir = save_final_checkpoint(model, save, enabled=True)
 ```
 
+</details>
+
 循环中与训练经验对应的几处：`attn_impl='flash_attention_2'` 对应 cuDNN SDPA 反向 NaN 的规避；`TemplateConfig(max_length=8192)` 覆盖教师最长输出；`lr_scheduler='cosine'` 配合 `warmup_ratio=0.05` 与 2 个 epoch 对应学生开始记忆教师措辞前的停止点；`forward_backward` 内只对 label 不为 `-100` 的位置计 loss，工具调用轨迹中的观察位置由此排除在梯度之外。需要 logits 蒸馏时不改这个循环，改走下文的 GKD 并设 `lmbda=0`，教师分布替代 one-hot 作为目标。
 
 ### 在线蒸馏
 
-GKD 在同一组组件上增加教师。教师是独立的冻结 Ray actor，独占一组 DeviceGroup，与学生共享 tokenizer；学生的每条轨迹由教师 `forward_only(return_logits=True)` 重新打分；这次前向由 driver 经 `teacher_signal` 发起，返回的全词表 logits 以引用形式随训练 kwargs 传到训练 rank，driver 不持有教师张量：
+GKD 复用同一套共享 teacher 组件。`teacher_backend` 缺省为 `sampler`，top-k 蒸馏使用推理引擎的 `prompt_logprobs`；full-vocab 蒸馏必须显式选择 `teacher_backend='model'`。每个样本只由一个 teacher 打分，多教师通过 `teacher_tags` 与 `teacher_tag_key` 路由。privileged view 可以替换教师侧 prompt 或图像输入，但学生与教师的 response token ids 必须完全一致。
 
 ```python
 'rl_config': RLConfig(
     rl_type='gkd',
-    teacher_model=['Qwen/Qwen3.5-9B'],  # 独立教师需额外一组 GPU；与 --model 相同则为关闭 adapter 的自蒸馏
-    lmbda=0.5,          # 每轮以该概率用学生自身采样，否则用数据集自带的 completion
-    beta=0.5,           # 0 为 forward KL，1 为 reverse KL，0.5 为对称 JSD
-    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
+    teacher_model=['Qwen/Qwen3.5-9B'],
+    teacher_backend='model',  # full-vocab；top-k 可省略并改用默认 sampler
+    gkd_logits_topk=None,     # None 为 full-vocab，正整数为 teacher top-K support
+    lmbda=0.5,                # 每轮以该概率用学生自身采样，否则用数据集自带的 completion
+    beta=0.5,                 # 0 为 forward KL，1 为 reverse KL，0.5 为对称 JSD
+    num_generations=1, max_completion_length=2048),
+'generation_config': GenerationConfig(temperature=1.0),
 'reward_config': RewardConfig(),  # 蒸馏不使用奖励通道
 ```
+
+后端选择决定可用的教师分布：
+
+| 参数 | 契约 |
+|---|---|
+| `teacher_backend='sampler'` | 默认值。使用 `prompt_logprobs`，必须设置正整数 `gkd_logits_topk`；引擎 `max_logprobs` 不得小于该值。 |
+| `teacher_backend='model'` | 运行冻结 teacher forward。`gkd_logits_topk=None` 表示 full-vocab logits，正整数表示只保留 teacher top-K support。 |
+| `teacher_model_parallel_spec` | model teacher 的训练 mesh。P0 必须与 policy 有效布局一致；省略表示继承。 |
+| `teacher_sampler_parallel_spec` | sampler teacher 的推理 mesh。只接受 TP/DP，PP 固定为 1；省略表示继承 student sampler 的 TP/DP。 |
+| `teacher_tags` + `teacher_tag_key` | 多教师必填。每个样本只路由到一个 teacher；未知或缺失 tag 会 fail-fast。 |
+
+sampler teacher 使用同一 recipe，教师显存占用更小：
+
+```python
+'rl_config': RLConfig(
+    rl_type='gkd',
+    teacher_model=['Qwen/Qwen3.5-9B'],
+    teacher_backend='sampler',
+    gkd_logits_topk=64,
+    teacher_sampler_parallel_spec='tp4dp2',
+    lmbda=0.5,
+    num_generations=1, max_completion_length=2048),
+```
+
+同一套 teacher 组件也用于 GRPO OPD-RL、RLSD 与 SDAR。teacher 信号作为学习目标时，GRPO 允许无 ORM/PRM reward 运行。从 v4 迁移的用法与参数变化见[蒸馏迁移](../get-started/migration.mdx#蒸馏迁移)。
 
 训练循环中的教师信号（on-policy 轮）：
 
@@ -232,26 +264,15 @@ for trajs, batch_facts in driver:
     for lo, hi in optimizer_batch_slices(len(trajs), train_batch_size, ga):
         update, balance_metrics = balance_update(state, trajs[lo:hi], lengths[lo:hi],
                                                  micro_batch_kwargs={'micro_batch_size': micro_batch_size})
-        # use_student=True：教师对学生自己采样的 response token 打分，不附加 SFT 项
-        signal = teacher_signal(cluster, update, use_student=True)
+        scores = cluster.teacher.score_gkd(update, topk=rl_config.gkd_logits_topk)
+        signal = scores.gkd_kwargs(topk=rl_config.gkd_logits_topk,
+                                   apply_sft_loss=rl_config.sft_alpha > 0 and not use_student)
         cluster.model.forward_backward(inputs=copy_inputs(update), gradient_accumulation_steps=1,
                                        micro_batch_size=micro_batch_size, **signal)
         cluster.model.clip_grad_and_step(max_grad_norm=state.max_grad_norm, gradient_accumulation_steps=1)
 ```
 
-OPSD 复用同一循环与 `teacher_signal`，差别在教师侧输入与 loss：数据集增加 `teacher_prompt` 列，`distill_encode_row` 读到该列后经 `attach_user_data` 编码进教师侧输入，学生侧输入不变；`rl_type='opsd'` 时教师只返回 response token 的 logp，不传全词表 logits，loss 为采样 token 上的 k3 形式。
-
-```python
-'rl_config': RLConfig(
-    rl_type='opsd',
-    teacher_model=['Qwen/Qwen3.5-4B'],  # 冻结教师，与 --model 同为 4B；持有独立的一组 GPU
-    lmbda=1.0,          # 纯 on-policy：每轮都用学生自身采样
-    opsd_reverse=True,  # reverse-KL 方向
-    num_generations=1, sampling_temperature=1.0, max_completion_length=2048),
-'train_config': TrainConfig(learning_rate=2e-5, ...),  # k3 形式对 lr 的容忍区间窄于 JSD
-```
-
-该路径没有奖励通道，loss 本身即教师与学生的分歧，loss 下降是收敛信号。k3 形式的代理梯度为 `exp(teacher_logp - student_logp) - 1`，教师与学生在个别 token 上分歧大时指数项放大梯度：lr 1e-4 时第 2 步 grad_norm 为 13323，示例脚本据此取 2e-5。
+privileged GKD 仍使用 `rl_type='gkd'`：数据集增加 `teacher_prompt` 或 `teacher_images` 列，共享 teacher 组件在教师侧编码这些特权输入，学生侧输入不变。OPSD 不再作为独立算法入口，v4 的 OPSD 用法迁移为 privileged GKD。多教师 MOPD 也不再使用 mixture，而是将每个样本路由到一个 teacher。
 
 ## 参考
 

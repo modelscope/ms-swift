@@ -18,6 +18,7 @@ from .minicpm5 import MiniCPM5AgentTemplate
 from .minimax_m2 import MinimaxM2AgentTemplate
 from .minimax_m3 import MinimaxM3AgentTemplate
 from .mistral import MistralAgentTemplate
+from .nanbeige import NanbeigeAgentTemplate
 from .nemotron import Nemotron3_5AgentTemplate
 from .qwen import QwenEnAgentTemplate, QwenEnParallelAgentTemplate, QwenZhAgentTemplate, QwenZhParallelAgentTemplate
 from .qwen3_coder import Qwen3_5AgentTemplate, Qwen3CoderAgentTemplate
@@ -43,6 +44,7 @@ agent_template_map = {
     'lfm3': LFM3AgentTemplate,
     'qwen3_coder': Qwen3CoderAgentTemplate,
     'qwen3_5': Qwen3_5AgentTemplate,
+    'nanbeige': NanbeigeAgentTemplate,
     'qwen4_moe': Qwen4MoeAgentTemplate,
     'hermes': HermesAgentTemplate,
     'hunyuan_hermes': HunyuanHermesAgentTemplate,

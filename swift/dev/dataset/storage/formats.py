@@ -1,18 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
 import json
 import os
 from typing import Any, Optional, Sequence
 
 from swift.dev.utils import get_logger
-
-from .base import DataType, DatasetStorage, register_storage, restrict_columns, validate_store_fields
+from .base import DatasetStorage, DataType, register_storage, restrict_columns, validate_store_fields
 
 logger = get_logger()
 
-__all__ = [
-    'ArrowStorage', 'JsonlStorage', 'BinStorage', 'OrcStorage', 'LanceStorage', 'DatasetsBuilderStorage'
-]
+__all__ = ['ArrowStorage', 'JsonlStorage', 'BinStorage', 'OrcStorage', 'LanceStorage', 'DatasetsBuilderStorage']
 
 
 @register_storage
@@ -27,10 +25,10 @@ class ArrowStorage(DatasetStorage):
     writable = True
 
     def read(self, path: str, *, split: str = 'train', **kwargs) -> Any:
-        from datasets import load_from_disk
         # One table, no splits; ``split``/loading kwargs are signature parity only. A zero-row store
         # is legal; load_from_disk IndexErrors on zero shards, so answer 0 rows here.
         import glob
+        from datasets import load_from_disk
         if not glob.glob(os.path.join(path, '*.arrow')):
             from datasets import Dataset as HfDataset
             return HfDataset.from_list([])
@@ -65,6 +63,7 @@ class JsonlStorage(DatasetStorage):
 
     def read(self, path: str, *, split: str = 'train', **kwargs) -> Any:
         from datasets import load_dataset as hf_load_dataset
+
         # An empty dump (a run that produced no rows) is degenerate but legal; the HF json
         # builder raises StopIteration on a 0-byte file, so answer 0 rows here.
         if os.path.getsize(path) == 0:
@@ -152,7 +151,6 @@ class OrcStorage(DatasetStorage):
 
     def read(self, path: str, *, split: str = 'train', **kwargs) -> Any:
         import glob
-
         import pyarrow as pa
         import pyarrow.orc
         from datasets import Dataset as HfDataset

@@ -1,10 +1,10 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import pytest
 import re
 from pathlib import Path
 
-import pytest
-
 EXAMPLES = Path(__file__).parents[4] / 'examples'
+
 
 #: The set of subcommands a USE_SWIFT_V5=1 script may invoke. Read from the router itself so this
 #: test cannot drift from the real dispatch table.
@@ -61,6 +61,15 @@ def _swift_invocations(text):
     return out
 
 
+def test_v5_shell_examples_opt_in_explicitly():
+    """Every v5 shell scaffold must select the v5 CLI now that v4 is the default."""
+    invalid = [
+        path for path in sorted((EXAMPLES / 'v5').rglob('*.sh'))
+        if path.read_text(encoding='utf-8', errors='replace').count('export USE_SWIFT_V5=1') != 1
+    ]
+    assert not invalid, [str(path.relative_to(EXAMPLES)) for path in invalid]
+
+
 def test_v5_examples_only_call_routed_subcommands():
     """A USE_SWIFT_V5=1 script must call only subcommands with a dev route -- anything else dies
     at resolve_route before the first training step."""
@@ -73,9 +82,8 @@ def test_v5_examples_only_call_routed_subcommands():
         for sub in _invoked_subcommands(text):
             if sub not in routes:
                 offenders.append(f'{sh.relative_to(EXAMPLES)}: swift {sub}')
-    assert not offenders, (
-        'v5-flagged examples invoke subcommands with no dev route (they would raise at '
-        f'resolve_route): {offenders}')
+    assert not offenders, ('v5-flagged examples invoke subcommands with no dev route (they would raise at '
+                           f'resolve_route): {offenders}')
 
 
 def test_retired_and_legacy_only_entries_never_riding_the_v5_flag():
@@ -119,7 +127,8 @@ def test_v5_examples_declare_their_routing_in_the_header():
         if 'USE_SWIFT_V5=1' not in text:
             continue
         header = '\n'.join(line for line in text.splitlines()[:30] if _is_comment(line))
-        if not re.search(r'USE_SWIFT_V5|swift\.dev|dev CLI|v5', header):
+        header_text = '\n'.join(text.splitlines()[:30])
+        if not re.search(r'USE_SWIFT_V5|swift\.dev|dev CLI|v5', header) and 'export USE_SWIFT_V5=1' not in header_text:
             silent.append(str(sh.relative_to(EXAMPLES)))
     assert not silent, f'v5-flagged scripts whose header never mentions the routing: {silent}'
 
@@ -141,29 +150,20 @@ def test_v5_examples_survive_the_legacy_flag_gate():
                 reject_legacy_only_flags(command, argv)
             except ValueError as exc:
                 failures.append(f'{sh.relative_to(EXAMPLES)}: {exc}')
-    assert not failures, (
-        'v5-flagged examples use options the dev CLI refuses at parse time (they die before the '
-        f'first training step): {failures}')
+    assert not failures, ('v5-flagged examples use options the dev CLI refuses at parse time (they die before the '
+                          f'first training step): {failures}')
 
 
-def test_rl_examples_pass_no_dead_sampling_temperature():
-    """``--temperature`` is dead on the distill family (assembly overrides it with
-    ``rl_config.sampling_temperature``); on policy/rft paths it IS the live rollout knob, so the
-    dead-knob scan keys on the product's own DISTILL_RL_TYPES."""
-    from swift.dev.config.rl_config import DISTILL_RL_TYPES
+def test_rl_examples_use_the_single_temperature():
+    """GKD examples use --temperature and no removed split-temperature flag is taught."""
     failures = []
-    for sh in sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')):
-        for line in _logical_lines(sh.read_text(encoding='utf-8', errors='replace')):
-            for sub, argv in _swift_invocations(line):
-                if sub != 'rl':
-                    continue
-                rl_type = next((argv[i + 1] for i, t in enumerate(argv[:-1]) if t == '--rlhf_type'), None)
-                if rl_type in DISTILL_RL_TYPES and any(t.startswith('--temperature') for t in argv):
-                    failures.append(
-                        f'{sh.relative_to(EXAMPLES)}: --temperature is not read by swift rl --rlhf_type {rl_type}')
+    examples = sorted((EXAMPLES / 'v5' / 'rl').rglob('*.sh')) + sorted((EXAMPLES / 'v5' / 'rl').rglob('*.py'))
+    for example in examples:
+        for line in _logical_lines(example.read_text(encoding='utf-8', errors='replace')):
+            if 'distill_temperature' in line or 'sampling_temperature' in line:
+                failures.append(f'{example.relative_to(EXAMPLES)}: {line.strip()}')
     assert not failures, failures
-    # the knob the distillation path DOES read is the one the example passes
-    assert '--distill_temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
+    assert '--temperature' in (EXAMPLES / 'v5' / 'rl' / 'gkd' / 'gkd.sh').read_text()
 
 
 def test_v4_examples_reference_existing_example_paths():

@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import json
 import os
-
 import pytest
 
 from swift.dev.cli.deploy import _adapter_mapping, _strip_adapter_names, deploy_main, parse_deploy_configs
@@ -93,9 +92,8 @@ def test_deploy_identity_and_address(fake_model):
         '--model', fake_model, '--served_model_name', 'policy', '--route_prefix', '/v1', '--api_key', 'EMPTY',
         '--owned_by', 'me', '--host', '127.0.0.1', '--port', '8123'
     ])['deploy_config']
-    assert (d.served_model_name, d.route_prefix, d.api_key, d.owned_by, d.host, d.port) == ('policy', '/v1',
-                                                                                            'EMPTY', 'me',
-                                                                                            '127.0.0.1', 8123)
+    assert (d.served_model_name, d.route_prefix, d.api_key, d.owned_by, d.host, d.port) == ('policy', '/v1', 'EMPTY',
+                                                                                            'me', '127.0.0.1', 8123)
 
 
 def test_deploy_defaults(fake_model):
@@ -108,8 +106,8 @@ def test_deploy_defaults(fake_model):
 
 
 def test_deploy_tls_fields(fake_model):
-    d = parse_deploy_configs(
-        ['--model', fake_model, '--ssl_keyfile', '/tmp/k.pem', '--ssl_certfile', '/tmp/c.pem'])['deploy_config']
+    d = parse_deploy_configs(['--model', fake_model, '--ssl_keyfile', '/tmp/k.pem', '--ssl_certfile',
+                              '/tmp/c.pem'])['deploy_config']
     assert d.ssl_keyfile == '/tmp/k.pem' and d.ssl_certfile == '/tmp/c.pem'
 
 
@@ -179,8 +177,8 @@ def test_rollout_vllm_engine_args(fake_model):
 
 def test_rollout_sglang_engine_args(fake_model):
     ro = parse_deploy_configs([
-        '--model', fake_model, '--infer_backend', 'sglang', '--sglang_tp_size', '2', '--sglang_context_length',
-        '4096', '--sglang_mem_fraction_static', '0.6'
+        '--model', fake_model, '--infer_backend', 'sglang', '--sglang_tp_size', '2', '--sglang_context_length', '4096',
+        '--sglang_mem_fraction_static', '0.6'
     ])['rollout_config']
     assert ro.sglang_tp_size == 2 and ro.sglang_context_length == 4096 and ro.sglang_mem_fraction_static == 0.6
 
@@ -188,8 +186,8 @@ def test_rollout_sglang_engine_args(fake_model):
 def test_generation_args_parse_but_are_per_request(fake_model):
     """Generation knobs parse into GenerationConfig but are NOT applied server-side (run_deploy
     warns); the fields exist and carry the CLI value."""
-    g = parse_deploy_configs(['--model', fake_model, '--temperature', '0.7', '--max_new_tokens', '64'
-                              ])['generation_config']
+    g = parse_deploy_configs(['--model', fake_model, '--temperature', '0.7', '--max_new_tokens',
+                              '64'])['generation_config']
     assert g.temperature == 0.7 and g.max_new_tokens == 64
 
 

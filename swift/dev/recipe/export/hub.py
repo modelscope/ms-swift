@@ -8,8 +8,8 @@ if TYPE_CHECKING:
     from swift.dev.config import CheckpointConfig, DatasetConfig
 
 
-def run_push_to_hub(folder_path: str, checkpoint_config: CheckpointConfig,
-                    dataset_config: DatasetConfig, commit_message: str) -> str:
+def run_push_to_hub(folder_path: str, checkpoint_config: CheckpointConfig, dataset_config: DatasetConfig,
+                    commit_message: str) -> str:
     """Upload one produced model directory via twinkle's ``HubOperation`` (dev's hub classes are download-only).
 
     Honors ``private`` / ``revision``; ``use_hf`` selects the ModelScope vs HF repo_id prefix.

@@ -1,13 +1,13 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
+
+import json
 import math
 import os
 import sys
 import time
 from dataclasses import asdict, replace
 from typing import TYPE_CHECKING, Any, Callable, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
-
-import json
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
@@ -19,27 +19,14 @@ if TYPE_CHECKING:
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
     from twinkle_agentic.rollout import MultiTurnRollout
 
-    from swift.dev.config import (
-        CheckpointConfig,
-        DatasetConfig,
-        DistributedConfig,
-        LoggingConfig,
-        MegatronConfig,
-        ModelConfig,
-        MoEConfig,
-        QuantizeConfig,
-        RewardConfig,
-        RLConfig,
-        RolloutConfig,
-        TemplateConfig,
-        TrainConfig,
-        TunerConfig,
-    )
+    from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, GenerationConfig, LoggingConfig,
+                                  MegatronConfig, ModelConfig, MoEConfig, QuantizeConfig, RewardConfig, RLConfig,
+                                  RolloutConfig, TemplateConfig, TrainConfig, TunerConfig)
     from swift.dev.model import TrainableModel
     from swift.dev.recipe.configs import RecipeConfigs
     from swift.dev.recipe.online import RolloutSampler, WeightSync
-    from swift.dev.recipe.resources import OnlineResources
     from swift.dev.recipe.preparation import TrainingModel
+    from swift.dev.recipe.resources import OnlineResources
     from swift.dev.template import Template
 
 logger = get_logger()
@@ -53,7 +40,7 @@ def close_driver_preserving_error(driver: StreamingDriver) -> Dict[str, Any]:
     except BaseException:
         if primary_error is None:
             raise
-        logger.exception("Streaming driver close failed while preserving the original exception.")
+        logger.exception('Streaming driver close failed while preserving the original exception.')
         return {}
 
 
@@ -70,8 +57,8 @@ def finalize_rl_resources(
     finish: Optional[Callable[[], None]] = None,
     driver: Optional[StreamingDriver] = None,
     companions: Sequence[Optional[WeightSync]] = (),
-    recipe: str = "rl",
-    resources: Optional["OnlineResources"] = None,
+    recipe: str = 'rl',
+    resources: Optional['OnlineResources'] = None,
 ) -> None:
     """Teardown in fixed order; a cleanup error must not mask the in-flight training exception.
 
@@ -91,7 +78,7 @@ def finalize_rl_resources(
         try:
             fn()
         except BaseException as e:
-            logger.warning("%s cleanup %s failed: %s", recipe, label, e, exc_info=True)
+            logger.warning('%s cleanup %s failed: %s', recipe, label, e, exc_info=True)
             errors.append(e)
 
     closed = set()
@@ -99,83 +86,72 @@ def finalize_rl_resources(
     def _close(label, resource):
         if isinstance(resource, (list, tuple)):
             for index, item in enumerate(resource):
-                _close(f"{label}[{index}]", item)
+                _close(f'{label}[{index}]', item)
             return
         if resource is None or id(resource) in closed:
             return
-        close = getattr(resource, "close", None)
+        close = getattr(resource, 'close', None)
         if callable(close):
             closed.add(id(resource))
-            _guard(f"{label}.close", close)
+            _guard(f'{label}.close', close)
 
     if finish is not None:
-        _guard("finish_metrics", finish)
-    _close("driver", driver)
-    _guard("Perf.shutdown", Perf.shutdown)
-    _close("companions", companions)
-    _close("engine", engine)
-    _close("rollout", rollout)
+        _guard('finish_metrics', finish)
+    _close('driver', driver)
+    _guard('Perf.shutdown', Perf.shutdown)
+    _close('companions', companions)
+    _close('engine', engine)
+    _close('rollout', rollout)
     for label, identity, close in auxiliary_closers:
         if identity not in closed:
             closed.add(identity)
-            _guard(f"{label}.close", close)
-    _close("value_model", value_model)
-    _close("model", model)
+            _guard(f'{label}.close', close)
+    _close('value_model', value_model)
+    _close('model', model)
     # An HTTP sampler is server-owned; closing a training binding never stops that server.
     if not remote_run:
-        _close("sampler", sampler)
-    _guard("tracker.close", state.tracker.close)
+        _close('sampler', sampler)
+    _guard('tracker.close', state.tracker.close)
     if orig[0] is None and errors:
         # Every failure was logged by _guard; the raise carries them ALL -- a plain
         # errors[0] would silently drop the rest of the teardown failures.
-        raise BaseExceptionGroup(f"{recipe} teardown is incomplete", errors)
+        raise BaseExceptionGroup(f'{recipe} teardown is incomplete', errors)
 
 
-MODEL_GROUP = "model"
-SAMPLER_GROUP = "sampler"
-#: A separate frozen teacher (a GRPO RLSD/SDAR or a distillation teacher) is its own Ray DeviceGroup;
-#: a disable_adapter / dynamic-self teacher reuses the policy actor and plans no group.
-TEACHER_GROUP = "teacher"
+MODEL_GROUP = 'model'
+SAMPLER_GROUP = 'sampler'
 #: A FULL-PARAMETER frozen reference is an independent weight copy: its own DeviceGroup. A LoRA /
 #: disable_adapter reference reuses the policy's base and plans no group.
-REF_GROUP = "ref"
+REF_GROUP = 'ref'
 #: The PPO critic is a second TRAINABLE model: its own optimizer state and gradients live beside the
 #: policy's for the whole run, so it gets its own DeviceGroup instead of the policy's cards.
-CRITIC_GROUP = "critic"
-
+CRITIC_GROUP = 'critic'
 
 #: The console cadence when no LoggingConfig was supplied (every step).
 _FALLBACK_LOGGING_STEPS = 1
 
 
-def rollout_metrics(
-    *, prompt_lengths, response_lengths, timings, num_devices, wall_seconds, truncated=(), turns=()
-):
+def rollout_metrics(*, prompt_lengths, response_lengths, timings, num_devices, wall_seconds, truncated=(), turns=()):
     """Batch statistics as a pure function: twinkle's ThroughputMetric plus recipe-free extras."""
     from twinkle.metric import ThroughputMetric
 
     metric = ThroughputMetric()
     metric.accumulate(
-        prompt_lengths=prompt_lengths, response_lengths=response_lengths, timings=timings, num_devices=num_devices
-    )
+        prompt_lengths=prompt_lengths, response_lengths=response_lengths, timings=timings, num_devices=num_devices)
     values = metric.calculate()
-    values.update(
-        {
-            "perf/gpu_seconds": timings["step"] * num_devices,
-            "observability/iteration_wall_seconds": wall_seconds,
-            "observability/excluded_logging_seconds": max(0.0, wall_seconds - timings["step"]),
-        }
-    )
+    values.update({
+        'perf/gpu_seconds': timings['step'] * num_devices,
+        'observability/iteration_wall_seconds': wall_seconds,
+        'observability/excluded_logging_seconds': max(0.0, wall_seconds - timings['step']),
+    })
     if truncated:
-        values["response/truncated_ratio"] = sum(truncated) / len(truncated)
+        values['response/truncated_ratio'] = sum(truncated) / len(truncated)
     if turns and all(isinstance(turn, (int, float)) for turn in turns):
-        values.update(
-            {
-                "rollout/assistant_turns/mean": sum(turns) / len(turns),
-                "rollout/assistant_turns/min": min(turns),
-                "rollout/assistant_turns/max": max(turns),
-            }
-        )
+        values.update({
+            'rollout/assistant_turns/mean': sum(turns) / len(turns),
+            'rollout/assistant_turns/min': min(turns),
+            'rollout/assistant_turns/max': max(turns),
+        })
     return values
 
 
@@ -201,10 +177,10 @@ class SaveKnobs(NamedTuple):
 
 
 def build_save_knobs(
-    checkpoint_config: Optional["CheckpointConfig"],
-    dataset_config: Optional["DatasetConfig"],
-    distributed_config: "DistributedConfig",
-    tuner_config: Optional["TunerConfig"],
+    checkpoint_config: Optional['CheckpointConfig'],
+    dataset_config: Optional['DatasetConfig'],
+    distributed_config: 'DistributedConfig',
+    tuner_config: Optional['TunerConfig'],
     *,
     output_dir: str,
 ) -> SaveKnobs:
@@ -215,13 +191,13 @@ def build_save_knobs(
         no_save_optim=bool(ckpt and (ckpt.no_save_optim or ckpt.save_only_model)),
         no_save_rng=bool(ckpt and (ckpt.no_save_rng or ckpt.save_only_model)),
         safe_serialization=ckpt.safe_serialization if ckpt else True,
-        max_shard_size=ckpt.max_shard_size if ckpt else "5GB",
+        max_shard_size=ckpt.max_shard_size if ckpt else '5GB',
         save_total_limit=ckpt.save_total_limit if ckpt else None,
         async_save=bool(ckpt and ckpt.async_save),
         initial_adapter_dir=initial_adapter_dir(tuner_config, distributed_config, output_dir),
         hub_pusher=build_hub_pusher(ckpt, dataset_config, distributed_config=distributed_config),
-        hub_strategy=ckpt.hub_strategy if ckpt else "every_save",
-        remote=distributed_config.mode == "remote",
+        hub_strategy=ckpt.hub_strategy if ckpt else 'every_save',
+        remote=distributed_config.mode == 'remote',
     )
 
 
@@ -235,9 +211,8 @@ def is_main_process() -> bool:
     return not (dist.is_available() and dist.is_initialized()) or dist.get_rank() == 0
 
 
-def initial_adapter_dir(
-    tuner_config: Optional["TunerConfig"], distributed_config: "DistributedConfig", output_dir: str
-) -> Optional[str]:
+def initial_adapter_dir(tuner_config: Optional['TunerConfig'], distributed_config: 'DistributedConfig',
+                        output_dir: str) -> Optional[str]:
     """``output_dir/initial_model`` when a base-modifying LoRA init rewrites the base weight.
 
     A plain init needs neither snapshot nor converted copy, so the knob stays None.
@@ -247,18 +222,18 @@ def initial_adapter_dir(
 
     if not has_adapter(tuner_config) or not is_base_modifying_init(tuner_config.init_weights):
         return None
-    if distributed_config.mode == "remote":
+    if distributed_config.mode == 'remote':
         # The client handle has no save_initial_adapter (the snapshot lives in the server's
         # store); a base-modifying init is refused at validate time rather than half-wired here.
         return None
     if is_megatron_backend(distributed_config):
         logger.warning(
-            "base-modifying LoRA init %r on the megatron backend: checkpoint conversion "
-            "(converted/default) is not wired there; only the raw adapter is saved.",
+            'base-modifying LoRA init %r on the megatron backend: checkpoint conversion '
+            '(converted/default) is not wired there; only the raw adapter is saved.',
             tuner_config.init_weights,
         )
         return None
-    return os.path.join(output_dir, "initial_model")
+    return os.path.join(output_dir, 'initial_model')
 
 
 def snapshot_initial_adapter(model: Any, initial_adapter_dir: Optional[str]) -> None:
@@ -272,17 +247,17 @@ def snapshot_initial_adapter(model: Any, initial_adapter_dir: Optional[str]) -> 
 
     # Probed on the dir's own medium (a local path or an oss:// / s3:// one); the model's
     # save_initial_adapter creates the dir and writes through to its medium.
-    marker = os.path.join(initial_adapter_dir, "adapter_config.json")
+    marker = os.path.join(initial_adapter_dir, 'adapter_config.json')
     if Storage.from_url(marker).exists(marker):
         return
     model.save_initial_adapter(initial_adapter_dir)
 
 
 def build_hub_pusher(
-    checkpoint_config: Optional["CheckpointConfig"],
-    dataset_config: Optional["DatasetConfig"],
+    checkpoint_config: Optional['CheckpointConfig'],
+    dataset_config: Optional['DatasetConfig'],
     *,
-    distributed_config: Optional["DistributedConfig"] = None,
+    distributed_config: Optional['DistributedConfig'] = None,
 ) -> Optional[Callable[..., None]]:
     """A callable that uploads one checkpoint to the hub, or None when pushing is off.
 
@@ -294,27 +269,25 @@ def build_hub_pusher(
     cfg = checkpoint_config
     if cfg is None or not cfg.push_to_hub:
         return None
-    remote = distributed_config is not None and distributed_config.mode == "remote"
+    remote = distributed_config is not None and distributed_config.mode == 'remote'
     if not cfg.hub_model_id and not remote:
-        raise ValueError(
-            "CheckpointConfig.push_to_hub is set but hub_model_id is empty, so there is no "
-            "target repo to upload to. Pass --hub_model_id <repo_id>."
-        )
+        raise ValueError('CheckpointConfig.push_to_hub is set but hub_model_id is empty, so there is no '
+                         'target repo to upload to. Pass --hub_model_id <repo_id>.')
     from twinkle.hub import HubOperation
 
     token = dataset_config.hub_token if dataset_config is not None else None
     repo_id = cfg.hub_model_id
     private = cfg.hub_private_repo
-    revision = cfg.hub_revision or "master"
+    revision = cfg.hub_revision or 'master'
     # hub_always_push blocks until each upload lands, for a run where a dropped push would go
     # unnoticed; off by default so uploads run on a background thread and do not stall training.
     async_upload = not cfg.hub_always_push
 
     def push(checkpoint_dir: str, model: Any = None) -> None:
-        if checkpoint_dir.startswith("twinkle://"):
+        if checkpoint_dir.startswith('twinkle://'):
             # An empty id lets the server name the repo; without a token the server uses the
             # request's own credential.
-            model.upload_to_hub(checkpoint_dir=checkpoint_dir, hub_model_id=repo_id or "", hub_token=token)
+            model.upload_to_hub(checkpoint_dir=checkpoint_dir, hub_model_id=repo_id or '', hub_token=token)
             return
         push_kwargs = dict(
             repo_id=repo_id,
@@ -335,13 +308,15 @@ def build_hub_pusher(
 def write_ckpt_args_json(
     ckpt_dir: str,
     processor: Any,
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    tuner_config: Optional["TunerConfig"] = None,
-    quantize_config: Optional["QuantizeConfig"] = None,
-    dataset_config: Optional["DatasetConfig"] = None,
+    model_config: 'ModelConfig',
+    template_config: 'TemplateConfig',
+    tuner_config: Optional['TunerConfig'] = None,
+    quantize_config: Optional['QuantizeConfig'] = None,
+    dataset_config: Optional['DatasetConfig'] = None,
     *,
     task_type: Optional[str] = None,
+    rl_config: Optional['RLConfig'] = None,
+    generation_config: Optional['GenerationConfig'] = None,
 ) -> None:
     """Write the self-describing args.json ``swift infer`` reads back from the checkpoint.
 
@@ -356,26 +331,25 @@ def write_ckpt_args_json(
     if dist.is_available() and dist.is_initialized() and dist.get_rank() != 0:
         return
 
-    from swift.dev.config.checkpoint_config import (
-        CHECKPOINT_DATA_FIELDS,
-        CHECKPOINT_FORCE_LOAD_FIELDS,
-        CHECKPOINT_LOAD_FIELDS,
-    )
+    from swift.dev.config.checkpoint_config import (CHECKPOINT_DATA_FIELDS, CHECKPOINT_FORCE_LOAD_FIELDS,
+                                                    CHECKPOINT_LOAD_FIELDS)
     from swift.dev.utils.version import __version__ as swift_version
 
-    model_meta = getattr(processor, "model_meta", None)
+    model_meta = getattr(processor, 'model_meta', None)
     configs = {
-        "model_config": model_config,
-        "quantize_config": quantize_config,
+        'model_config': model_config,
+        'quantize_config': quantize_config,
         # A default full-parameter run has no tuner_config: a full checkpoint reads back as full. One
         # that froze a tower keeps its full TunerConfig (select_tuner), so the freeze knobs persist.
-        "tuner_config": tuner_config,
-        "template_config": template_config,
+        'tuner_config': tuner_config,
+        'template_config': template_config,
+        'rl_config': rl_config,
+        'generation_config': generation_config,
     }
     args: Dict[str, Any] = {
         # swift_version gates model_type loading in BaseArguments.load_args_from_ckpt
         # (model_type is only honored when swift_version >= 4.0.0.dev); must be present.
-        "swift_version": swift_version,
+        'swift_version': swift_version,
     }
     # force-load keys: the reader applies these regardless of its current value.
     for config_name, names in CHECKPOINT_FORCE_LOAD_FIELDS.items():
@@ -385,7 +359,7 @@ def write_ckpt_args_json(
         for entry in names:
             key, field_name = entry if isinstance(entry, tuple) else (entry, entry)
             value = getattr(config, field_name, None)
-            if value is not None:
+            if value is not None or (config_name == 'rl_config' and key == 'gkd_logits_topk'):
                 args[key] = value
     # load keys: the reader applies these only when its own value is None/empty.
     for config_name, names in CHECKPOINT_LOAD_FIELDS.items():
@@ -404,29 +378,31 @@ def write_ckpt_args_json(
                 args[name] = value
     # Resolved metadata and portable ids win over the CLI spellings: the model id re-resolves on
     # any machine, and the template the run actually built reproduces this checkpoint.
-    args["model"] = getattr(model_config, "_model_id_or_path", None) or model_config.model
-    if getattr(model_meta, "model_type", None) is not None:
-        args["model_type"] = model_meta.model_type
-    args["template"] = template_config.template or getattr(model_meta, "template", None)
-    args["task_type"] = model_config.task_type or task_type
-    if "tuner_type" not in args:
+    args['model'] = getattr(model_config, '_model_id_or_path', None) or model_config.model
+    if getattr(model_meta, 'model_type', None) is not None:
+        args['model_type'] = model_meta.model_type
+    args['template'] = template_config.template or getattr(model_meta, 'template', None)
+    args['task_type'] = model_config.task_type or task_type
+    if 'tuner_type' not in args:
         # tuner_config is absent exactly on full-parameter runs, whose checkpoints infer must read
         # back as full too (the reader force-loads tuner_type over its own default 'lora').
-        args["tuner_type"] = "full"
-    args = {key: value for key, value in args.items() if value is not None}
+        args['tuner_type'] = 'full'
+    # None is meaningful here: it selects full-vocab GKD rather than top-k.
+    nullable_rl_keys = {'gkd_logits_topk'} if rl_config is not None else set()
+    args = {key: value for key, value in args.items() if value is not None or key in nullable_rl_keys}
     # write_dir takes the local dir directly; an oss:// / s3:// ckpt_dir stages, uploads
     # and drops the staging copy, so run-level metadata reaches the store too.
     from swift.dev.utils.storage import write_dir
 
     with write_dir(ckpt_dir) as local:
-        with open(os.path.join(local, "args.json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(local, 'args.json'), 'w', encoding='utf-8') as f:
             json.dump(args, f, ensure_ascii=False, indent=2)
 
 
 #: Component-state keys of the online recipe, spelled as twinkle's own cookbook spells them, so a
 #: checkpoint written by either side resumes on the other.
-DRIVER_STATE_KEY = "streaming_driver"
-MANAGER_STATE_KEY = "checkpoint_manager"
+DRIVER_STATE_KEY = 'streaming_driver'
+MANAGER_STATE_KEY = 'checkpoint_manager'
 
 
 def streaming_driver_state(driver: Any, *, trained_rows: int = 0) -> Optional[dict]:
@@ -443,26 +419,31 @@ def streaming_driver_state(driver: Any, *, trained_rows: int = 0) -> Optional[di
     return state if isinstance(state, dict) else None
 
 
-def rollout_component_states(driver: Any, engine: Any, *, trained_rows: int = 0,
-                              final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
+def rollout_component_states(driver: Any,
+                             engine: Any,
+                             *,
+                             trained_rows: int = 0,
+                             final_driver_state: Optional[dict] = None) -> Dict[str, dict]:
     """What an online recipe saves beside the training state: the rollout's own resume state.
 
     The driver's state holds the prompt stream as the driver sees it; the weight manager's
     logical version is saved with it (twinkle refuses to resume without it). ``trained_rows`` is
     how many rows of the delivery being trained the checkpoint already covers.
     """
-    manager_state = getattr(engine, "state_dict", None)
+    manager_state = getattr(engine, 'state_dict', None)
     if not callable(manager_state):
         return {}
-    driver_state = final_driver_state if final_driver_state is not None else streaming_driver_state(driver, trained_rows=trained_rows)
+    driver_state = final_driver_state if final_driver_state is not None else streaming_driver_state(
+        driver, trained_rows=trained_rows)
     if driver_state is None:
         return {}
     return {DRIVER_STATE_KEY: driver_state, MANAGER_STATE_KEY: manager_state()}
 
 
-def restore_rollout_state(
-    component_states: Dict[str, dict], *, engine: Any, ignore_data_skip: bool = False
-) -> Optional[dict]:
+def restore_rollout_state(component_states: Dict[str, dict],
+                          *,
+                          engine: Any,
+                          ignore_data_skip: bool = False) -> Optional[dict]:
     """Restore the weight manager's version; return the driver state for ``fit_rollout`` to apply.
 
     NOT applied here: the saved queries re-roll out and must generate with the restored weights
@@ -473,9 +454,8 @@ def restore_rollout_state(
         return None
     manager_state = component_states.get(MANAGER_STATE_KEY)
     if manager_state is None:
-        raise ValueError(
-            "the checkpoint holds a streaming-driver state but no weight-manager state; the two are "
-            "saved together and the driver state alone cannot be resumed safely")
+        raise ValueError('the checkpoint holds a streaming-driver state but no weight-manager state; the two are '
+                         'saved together and the driver state alone cannot be resumed safely')
     engine.load_state_dict(manager_state)
     return driver_state
 
@@ -501,19 +481,18 @@ def save_training_step(
         # have no directory; component_states cannot ride SaveRequest (only consumed_train_samples).
         if component_states:
             logger.warning(
-                "remote save does not transmit component_states (SaveRequest has no field for them): "
-                "the full dataloader state in %s is not stored server-side. Resume falls back to the "
-                "transmitted consumed_train_samples counter (skip_consumed_samples); any position "
-                "beyond that cumulative counter is NOT restored.",
+                'remote save does not transmit component_states (SaveRequest has no field for them): '
+                'the full dataloader state in %s is not stored server-side. Resume falls back to the '
+                'transmitted consumed_train_samples counter (skip_consumed_samples); any position '
+                'beyond that cumulative counter is NOT restored.',
                 sorted(component_states),
             )
         response = model.save(
-            name, save_optimizer=not knobs.no_save_optim, consumed_train_samples=consumed_train_samples
-        )
-        path = getattr(response, "twinkle_path", name)
+            name, save_optimizer=not knobs.no_save_optim, consumed_train_samples=consumed_train_samples)
+        path = getattr(response, 'twinkle_path', name)
         # The URI reaches the log on purpose: it is the resume handle, and its run-id segment is
         # what the webui executor parses to drive the server-side training-run APIs.
-        logger.info(f"remote checkpoint saved: {path}")
+        logger.info(f'remote checkpoint saved: {path}')
         # The remote push waits for the upload to land (the server-side call blocks), so it runs
         # once, on the final checkpoint: the task ends with the LoRA already on the hub.
         if knobs.hub_pusher is not None and is_final and is_main_process():
@@ -521,7 +500,7 @@ def save_training_step(
         return path
 
     component_states = dict(component_states or {})
-    component_states["training"] = {"micro_step": handler.state.micro_step}
+    component_states['training'] = {'micro_step': handler.state.micro_step}
     save_training_checkpoint(
         model,
         name,
@@ -546,10 +525,10 @@ def save_training_step(
     if knobs.initial_adapter_dir is not None and is_main_process():
         # The portable form of a base-modifying adapter: fold the init factor back out, so a
         # consumer merges the converted copy instead of the residual-base-only raw one.
-        model.save_converted_adapter(os.path.join(ckpt_dir, "converted", "default"), knobs.initial_adapter_dir)
+        model.save_converted_adapter(os.path.join(ckpt_dir, 'converted', 'default'), knobs.initial_adapter_dir)
     handler.on_save(checkpoint_dir=ckpt_dir)
     # 'end' pushes only the final checkpoint; the push-on-save strategies push every one.
-    if knobs.hub_pusher is not None and (knobs.hub_strategy != "end" or is_final) and is_main_process():
+    if knobs.hub_pusher is not None and (knobs.hub_strategy != 'end' or is_final) and is_main_process():
         handler.on_push_begin(checkpoint_dir=ckpt_dir)
         # The pusher takes a local directory: to_local passes locals through and reads a
         # remote checkpoint from its local cache.
@@ -559,10 +538,10 @@ def save_training_step(
 
 def _restore_training(
     model: Any,
-    checkpoint_config: Optional["CheckpointConfig"],
-    distributed_config: "DistributedConfig",
-    megatron_config: Optional["MegatronConfig"],
-    tuner_config: Optional["TunerConfig"],
+    checkpoint_config: Optional['CheckpointConfig'],
+    distributed_config: 'DistributedConfig',
+    megatron_config: Optional['MegatronConfig'],
+    tuner_config: Optional['TunerConfig'],
 ) -> dict:
     """Restore the trainable model and return twinkle's training-progress state ({} when no resume).
 
@@ -575,12 +554,12 @@ def _restore_training(
     path = checkpoint_config.resume_from_checkpoint if checkpoint_config is not None else None
     if not path:
         return {}
-    resume_kwargs = {"resume_only_model": bool(checkpoint_config and checkpoint_config.resume_only_model)}
-    if distributed_config.mode == "remote":
+    resume_kwargs = {'resume_only_model': bool(checkpoint_config and checkpoint_config.resume_only_model)}
+    if distributed_config.mode == 'remote':
         # A twinkle:// URI names a checkpoint in the server's store; the handle restores everything
         # in one call, so the local trainer_state.json probe and megatron kwargs do not apply.
         if has_adapter(tuner_config):
-            resume_kwargs["adapter_name"] = "default"
+            resume_kwargs['adapter_name'] = 'default'
         return model.resume_from_checkpoint(path, **resume_kwargs)
     if checkpoint_config is not None and is_megatron_backend(distributed_config):
         resume_kwargs.update(
@@ -588,53 +567,52 @@ def _restore_training(
             no_load_rng=checkpoint_config.no_load_rng,
             data_parallel_random_init=bool(megatron_config and megatron_config.data_parallel_random_init),
         )
-    adapter_name = "default" if has_adapter(tuner_config) else None
+    adapter_name = 'default' if has_adapter(tuner_config) else None
     if adapter_name is not None:
-        resume_kwargs["adapter_name"] = adapter_name
+        resume_kwargs['adapter_name'] = adapter_name
 
-    trainer_state_path = os.path.join(path, "trainer_state.json")
+    trainer_state_path = os.path.join(path, 'trainer_state.json')
     # Probed on the checkpoint's own medium: a local isfile misreads every oss:// one.
     if not Storage.from_url(path).exists(trainer_state_path):
-        if not resume_kwargs["resume_only_model"]:
+        if not resume_kwargs['resume_only_model']:
             raise FileNotFoundError(
-                f"{trainer_state_path} is missing, so this model-only checkpoint cannot resume "
-                "optimizer, scheduler, RNG, or progress state. Set --resume_only_model true to start "
-                "a new run from its weights, or resume from a checkpoint saved without "
-                "--no_save_optim/--save_only_model."
-            )
+                f'{trainer_state_path} is missing, so this model-only checkpoint cannot resume '
+                'optimizer, scheduler, RNG, or progress state. Set --resume_only_model true to start '
+                'a new run from its weights, or resume from a checkpoint saved without '
+                '--no_save_optim/--save_only_model.')
         # No trainer state means a new run at step 0: only the adapter weights need loading (the
         # full-parameter model was already constructed from ``path`` by build_model).
         if adapter_name:
             model.load(path, adapter_name=adapter_name)
-        return {"cur_step": 0, "consumed_train_samples": 0}
+        return {'cur_step': 0, 'consumed_train_samples': 0}
     return model.resume_from_checkpoint(path, **resume_kwargs)
 
 
 def training_progress(state: dict) -> Tuple[int, int]:
     """Read completed optimizer updates and an optional micro-batch statistic."""
-    global_step = int(state.get("cur_step", 0))
-    progress = state.get("component_states", {}).get("training", {})
-    return global_step, int(progress.get("micro_step", 0))
+    global_step = int(state.get('cur_step', 0))
+    progress = state.get('component_states', {}).get('training', {})
+    return global_step, int(progress.get('micro_step', 0))
 
 
 def _seed_counters(state: dict, *, dataloader: Any, ignore_data_skip: bool) -> Tuple[int, int, int]:
     """Restore update/micro counters and the independent dataloader position."""
     global_step, micro_step = training_progress(state)
-    component_states = state.get("component_states", {})
+    component_states = state.get('component_states', {})
     if not ignore_data_skip and dataloader is not None:
-        if "dataloader" in component_states:
-            dataloader.load_state(component_states["dataloader"])
+        if 'dataloader' in component_states:
+            dataloader.load_state(component_states['dataloader'])
         else:
             # Remote resume: only consumed_train_samples crossed the wire; twinkle's DataLoader
             # rebuilds the pass/offset from it (skip_consumed_samples) instead of replaying row 0.
-            consumed = int(state.get("consumed_train_samples", 0) or 0)
-            skip = getattr(dataloader, "skip_consumed_samples", None)
+            consumed = int(state.get('consumed_train_samples', 0) or 0)
+            skip = getattr(dataloader, 'skip_consumed_samples', None)
             if consumed > 0 and skip is not None:
                 skip(consumed)
     if ignore_data_skip or dataloader is None:
         return global_step, micro_step, 0
-    get_state = getattr(dataloader, "get_state", None)
-    start_epoch = int((get_state() if get_state is not None else {}).get("epoch", 0))
+    get_state = getattr(dataloader, 'get_state', None)
+    start_epoch = int((get_state() if get_state is not None else {}).get('epoch', 0))
     return global_step, micro_step, start_epoch
 
 
@@ -650,10 +628,10 @@ class ResumeProgress(NamedTuple):
 def resume_training(
     model: Any,
     *,
-    checkpoint_config: Optional["CheckpointConfig"],
-    distributed_config: "DistributedConfig",
-    megatron_config: Optional["MegatronConfig"],
-    tuner_config: Optional["TunerConfig"],
+    checkpoint_config: Optional['CheckpointConfig'],
+    distributed_config: 'DistributedConfig',
+    megatron_config: Optional['MegatronConfig'],
+    tuner_config: Optional['TunerConfig'],
     dataloader: Any = None,
     ignore_data_skip: bool = False,
 ) -> Tuple[int, int, int]:
@@ -665,39 +643,31 @@ def resume_training(
     state = _restore_training(model, checkpoint_config, distributed_config, megatron_config, tuner_config)
     if not state:
         return ResumeProgress(0, 0, 0, {})
-    component_states = dict(state.get("component_states") or {})
-    if (
-        distributed_config.mode == "remote"
-        and dataloader is not None
-        and not ignore_data_skip
-        and "dataloader" not in component_states
-        and DRIVER_STATE_KEY not in component_states
-        and not int(state.get("consumed_train_samples") or 0)
-    ):
-        consumed = int(state.get("consumed_train_samples", 0) or 0)
-        if consumed > 0 and getattr(dataloader, "skip_consumed_samples", None) is not None:
-            logger.info(
-                "remote resume: component_states did not cross the wire at save (SaveRequest has no "
-                "field for them); restoring the client dataloader position from the transmitted "
-                f"consumed_train_samples={consumed} via skip_consumed_samples, so the data cursor "
-                "continues where the checkpoint stopped instead of replaying from the beginning."
-            )
+    component_states = dict(state.get('component_states') or {})
+    if (distributed_config.mode == 'remote' and dataloader is not None and not ignore_data_skip
+            and 'dataloader' not in component_states and DRIVER_STATE_KEY not in component_states
+            and not int(state.get('consumed_train_samples') or 0)):
+        consumed = int(state.get('consumed_train_samples', 0) or 0)
+        if consumed > 0 and getattr(dataloader, 'skip_consumed_samples', None) is not None:
+            logger.info('remote resume: component_states did not cross the wire at save (SaveRequest has no '
+                        'field for them); restoring the client dataloader position from the transmitted '
+                        f'consumed_train_samples={consumed} via skip_consumed_samples, so the data cursor '
+                        'continues where the checkpoint stopped instead of replaying from the beginning.')
         else:
-            logger.warning(
-                "remote resume restored weights/optimizer/step progress but NOT the client dataloader "
-                "position: component_states did not cross the wire at save (SaveRequest has no field) "
-                "and no usable consumed_train_samples counter came with it, so this run replays data "
-                "from the beginning while global_step continues. The step counter and the data "
-                "cursor are now out of sync."
-            )
-    global_step, micro_step, start_epoch = _seed_counters(state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
+            logger.warning('remote resume restored weights/optimizer/step progress but NOT the client dataloader '
+                           'position: component_states did not cross the wire at save (SaveRequest has no field) '
+                           'and no usable consumed_train_samples counter came with it, so this run replays data '
+                           'from the beginning while global_step continues. The step counter and the data '
+                           'cursor are now out of sync.')
+    global_step, micro_step, start_epoch = _seed_counters(
+        state, dataloader=dataloader, ignore_data_skip=ignore_data_skip)
     return ResumeProgress(global_step, micro_step, start_epoch, component_states)
 
 
 def _format_duration(seconds: float) -> str:
     """A compact h:mm:ss for the console step line."""
     total = int(max(seconds, 0.0))
-    return f"{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}"
+    return f'{total // 3600}:{total % 3600 // 60:02d}:{total % 60:02d}'
 
 
 def _log_line(record: dict, loss: float) -> str:
@@ -707,40 +677,36 @@ def _log_line(record: dict, loss: float) -> str:
     once the tracker has formatted it, or a float before that).
     """
 
-    def _fmt(value, spec=".4f"):
+    def _fmt(value, spec='.4f'):
         # A console head must never crash the training loop: coerce, fall back to the value as-is.
         try:
             return format(float(value), spec)
         except (TypeError, ValueError):
             return str(value)
 
-    gn = record.get("grad_norm")
+    gn = record.get('grad_norm')
     # The tracker hands over the metric's own string; .4f would round a small nonzero norm
     # (printed in scientific notation) back to 0.0000.
-    gn_str = f"  grad_norm={_fmt(gn, '.6g')}" if gn is not None else ""
+    gn_str = f"  grad_norm={_fmt(gn, '.6g')}" if gn is not None else ''
     # TrainMetric names single-group lr 'learning rate' and multi-group 'learning rate(param group N)'
     # (LoRA runs have several optimizer groups); the head line shows the first group's lr.
-    lr = record.get("learning rate")
+    lr = record.get('learning rate')
     if lr is None:
         for key in sorted(record):
-            if key.startswith("learning rate"):
+            if key.startswith('learning rate'):
                 lr = record[key]
                 break
-    lr_str = f"  lr={_fmt(lr, '.6e')}" if lr is not None else ""
-    mtp = record.get("mtp_loss")
-    mtp_str = f"  mtp_loss={_fmt(mtp)}" if mtp is not None else ""
-    channel_str = "".join(f"  {key}={_fmt(value)}" for key, value in record.items() if key.startswith("loss_"))
+    lr_str = f"  lr={_fmt(lr, '.6e')}" if lr is not None else ''
+    mtp = record.get('mtp_loss')
+    mtp_str = f'  mtp_loss={_fmt(mtp)}' if mtp is not None else ''
+    channel_str = ''.join(f'  {key}={_fmt(value)}' for key, value in record.items() if key.startswith('loss_'))
     # Rollout-correction diagnostics, when the loop computed them: the signed KL is the
     # acceptance number for a freshly synced sampler (target < 1e-2).
-    correction_str = "".join(
-        f"  {label}={_fmt(record[key], '.3g')}"
-        for label, key in (
-            ("rollout_kl", "rollout_correction/kl"),
-            ("rollout_k3_kl", "rollout_correction/k3_kl"),
-            ("rollout_logp_absdiff", "rollout_correction/log_ppl_abs_diff"),
-        )
-        if isinstance(record.get(key), (int, float))
-    )
+    correction_str = ''.join(f"  {label}={_fmt(record[key], '.3g')}" for label, key in (
+        ('rollout_kl', 'rollout_correction/kl'),
+        ('rollout_k3_kl', 'rollout_correction/k3_kl'),
+        ('rollout_logp_absdiff', 'rollout_correction/log_ppl_abs_diff'),
+    ) if isinstance(record.get(key), (int, float)))
     return f"step {record.get('step')}  loss={loss:.4f}{lr_str}{gn_str}{mtp_str}{channel_str}{correction_str}"
 
 
@@ -750,7 +716,7 @@ def _mtp_metrics(model: Any) -> Dict[str, float]:
     megatron accumulates the MTP loss in its own module-level tracker; it must be drained each
     step or the reported value grows without bound. Absent on transformers and when MTP is off.
     """
-    pop = getattr(model, "pop_mtp_metrics", None)
+    pop = getattr(model, 'pop_mtp_metrics', None)
     if pop is None:
         return {}
     return {key: float(value) for key, value in (pop() or {}).items()}
@@ -766,12 +732,12 @@ class StepState:
     def __init__(
         self,
         model: TrainingModel,
-        train_config: "TrainConfig",
+        train_config: 'TrainConfig',
         *,
         gradient_accumulation_steps: int,
         max_steps: int,
         max_grad_norm: float,
-        logging_config: Optional["LoggingConfig"],
+        logging_config: Optional['LoggingConfig'],
         output_dir: str,
         save_steps: Optional[int] = None,
         eval_steps: Optional[int] = None,
@@ -783,7 +749,7 @@ class StepState:
         log_formatter: Optional[Callable[[Dict[str, Any], float], str]] = None,
         padding_free: bool = False,
         dp_balance: bool = False,
-        extra_metrics_granularity: str = "step",
+        extra_metrics_granularity: str = 'step',
     ):
         # The tracker initializes its reporters as a construction side effect (validation ran above).
 
@@ -821,7 +787,7 @@ class StepState:
 
         self._output_dir = local_run_dir(output_dir)
         if self._output_dir != output_dir:
-            logger.info(f"Run logs for {output_dir} are written locally to {self._output_dir}.")
+            logger.info(f'Run logs for {output_dir} are written locally to {self._output_dir}.')
         self.tracker = RunTracker(logging_config, self._output_dir)
         self.handler = CallbackHandler(build_callbacks(train_config), output_dir=output_dir)
 
@@ -848,11 +814,11 @@ class StepState:
         """Position, elapsed and ETA for the console step line; ETA needs a known total."""
         elapsed = time.monotonic() - self._start_time
         per_step = elapsed / self.global_step
-        position = f"{self.global_step}/{self.max_steps}" if self.max_steps > 0 else f"{self.global_step}"
-        parts = [f"[{position}]", f"elapsed={_format_duration(elapsed)}", f"s/it={per_step:.2f}"]
+        position = f'{self.global_step}/{self.max_steps}' if self.max_steps > 0 else f'{self.global_step}'
+        parts = [f'[{position}]', f'elapsed={_format_duration(elapsed)}', f's/it={per_step:.2f}']
         if self.max_steps > 0:
-            parts.append(f"eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}")
-        return "  " + "  ".join(parts)
+            parts.append(f'eta={_format_duration(per_step * max(self.max_steps - self.global_step, 0))}')
+        return '  ' + '  '.join(parts)
 
     def record(self, *, extra_metrics: Optional[Dict[str, Any]] = None) -> dict:
         """Count one optimizer step: metrics, tracker write, console line, the on_log fan-out.
@@ -870,7 +836,7 @@ class StepState:
         # Tick every registered actor's profiler step counter once per optimizer step (non-blocking).
         Perf.advance_step()
         metrics = self.model.calculate_metric(is_training=True)
-        loss = float(metrics["loss"]) if metrics.get("loss") is not None else float("nan")
+        loss = float(metrics['loss']) if metrics.get('loss') is not None else float('nan')
         if self._logging_config is not None:
             due = self.tracker.should_log(self.global_step)
         else:
@@ -878,9 +844,9 @@ class StepState:
         should_log = due or self.handler.control.should_log
         # Merge the WHOLE component output, coercing display strings to numbers but keeping
         # genuinely textual values (the reporter routes them to attributes.non_numeric_values).
-        record = {"step": self.global_step}
+        record = {'step': self.global_step}
         record.update(normalize_metric_values(metrics))
-        record["loss"] = loss
+        record['loss'] = loss
         record.update(_mtp_metrics(self.model))
         extra: Dict[str, Any] = {}
         if self._extra_metrics_fn is not None:
@@ -894,23 +860,23 @@ class StepState:
             record.update(Perf.collect_step_summary())
         # Tag provenance only when the recipe declares its extra iteration-level: rollout aggregates
         # stay constant across the ga window's steps, unlike the per-step loss/grad_norm/lr.
-        if self._extra_metrics_granularity != "step" and extra:
-            granularity = {key: "step" for key in record if key not in ("step", "metric_granularity")}
+        if self._extra_metrics_granularity != 'step' and extra:
+            granularity = {key: 'step' for key in record if key not in ('step', 'metric_granularity')}
             for key in extra:
                 granularity[key] = self._extra_metrics_granularity
-            record["metric_granularity"] = granularity
+            record['metric_granularity'] = granularity
         from twinkle.perf import default_recorder
 
         # '_logging' on the shared recorder: the excluded band rollout_iteration_metrics carves
         # out of its phase windows (same name the GRPO recipe's own logging spans use).
-        with default_recorder.span("_logging"):
+        with default_recorder.span('_logging'):
             record = self.tracker.log(record, self.global_step)
             self.history.append(record)
             self.publish_state(loss=loss, metrics=record)
             if should_log:
                 # A recipe's own head signal (PPO's value_loss / reward / explained_variance line).
                 line = self._log_formatter(record, loss) if self._log_formatter is not None else _log_line(record, loss)
-                logger.info(f"{line}{self._progress_suffix()}")
+                logger.info(f'{line}{self._progress_suffix()}')
                 self.handler.on_log(logs=record)
                 self._write_metrics_jsonl(record)
         return record
@@ -923,10 +889,10 @@ class StepState:
         if not is_main_process():
             return
         try:
-            with open(os.path.join(self._output_dir, "metrics.jsonl"), "a") as f:
-                f.write(json.dumps(record, default=str) + "\n")
+            with open(os.path.join(self._output_dir, 'metrics.jsonl'), 'a') as f:
+                f.write(json.dumps(record, default=str) + '\n')
         except OSError:
-            logger.debug("metrics.jsonl write failed", exc_info=True)
+            logger.debug('metrics.jsonl write failed', exc_info=True)
 
     def should_stop(self) -> bool:
         """Whether a callback (early stop / graceful exit) asked the loop to break."""
@@ -940,22 +906,22 @@ class StepState:
             return False
         return self.global_step > self.eval_delay
 
-    def step_tail(
-        self, save: Optional[Callable[[str], Any]] = None, evaluate: Optional[Callable[[], Any]] = None
-    ) -> None:
+    def step_tail(self,
+                  save: Optional[Callable[[str], Any]] = None,
+                  evaluate: Optional[Callable[[], Any]] = None) -> None:
         """The end-of-optimizer-step tail: periodic save, periodic eval, on_step_end, its requests.
 
         Order: the save_steps checkpoint, a due eval, ``on_step_end``, then honour + clear the
         transient ``should_save`` / ``should_evaluate`` / ``should_log`` flags.
         """
         if save is not None and self.save_steps and self.global_step % self.save_steps == 0:
-            save(f"checkpoint-{self.global_step}")
+            save(f'checkpoint-{self.global_step}')
         if evaluate is not None and self._eval_due():
             evaluate()
         self.handler.on_step_end()
         control = self.handler.control
         if control.should_save and save is not None:
-            save(f"checkpoint-{self.global_step}")
+            save(f'checkpoint-{self.global_step}')
         if control.should_evaluate and evaluate is not None:
             evaluate()
         control.should_save = False
@@ -983,7 +949,7 @@ class StepState:
         self.record(extra_metrics=extra_metrics)
         self.step_tail(save=save, evaluate=evaluate)
 
-    def finish_metrics(self, *, stream_stats=None, status: str = "completed") -> None:
+    def finish_metrics(self, *, stream_stats=None, status: str = 'completed') -> None:
         """Emit the terminal run record, which is what takes the persisted summary out of 'running'.
 
         The reducer advances its run status only on a ``stage='run'`` record; each family states
@@ -993,24 +959,27 @@ class StepState:
         from twinkle.metric import MetricRecord
 
         values = {
-            "train_steps": self.global_step,
-            "micro_steps": self.micro_step,
-            "max_steps": self.max_steps,
+            'train_steps': self.global_step,
+            'micro_steps': self.micro_step,
+            'max_steps': self.max_steps,
         }
         # The remote RL run states its terminal record here; the driver's stream totals travel with
         # it the same way they do in ``RolloutStepState.finish_rollout_metrics``.
-        values.update(
-            {f"stream/{key}": value for key, value in (stream_stats or {}).items() if isinstance(value, (int, float))}
-        )
+        values.update({
+            f'stream/{key}': value
+            for key, value in (stream_stats or {}).items() if isinstance(value, (int, float))
+        })
         self.tracker.record(
             MetricRecord(
-                stage="run",
+                stage='run',
                 optimizer_step=self.global_step,
                 values=values,
-                status="failed" if status == "failed" else "completed",
-                attributes={"step_unit": "run_summary", "loop_status": status},
-            )
-        )
+                status='failed' if status == 'failed' else 'completed',
+                attributes={
+                    'step_unit': 'run_summary',
+                    'loop_status': status
+                },
+            ))
 
 
 class RolloutStepState(StepState):
@@ -1041,17 +1010,21 @@ class RolloutStepState(StepState):
 
     # ------------------------------------------------------------- lifecycle
 
-    def setup_rollout_metrics(
-        self, device_groups, *, mode="colocate", parameter_sync_step=1, num_generations=1, attributes=None
-    ) -> None:
+    def setup_rollout_metrics(self,
+                              device_groups,
+                              *,
+                              mode='colocate',
+                              parameter_sync_step=1,
+                              num_generations=1,
+                              attributes=None) -> None:
         """Enable per-iteration rollout accounting; the shared perf recorder needs no init."""
         from twinkle.metric import ThroughputMetric
 
         self._metric_context = {
-            "device_groups": device_groups,
-            "mode": mode,
-            "parameter_sync_step": parameter_sync_step,
-            "num_generations": num_generations,
+            'device_groups': device_groups,
+            'mode': mode,
+            'parameter_sync_step': parameter_sync_step,
+            'num_generations': num_generations,
             **(attributes or {}),
         }
         self._run_metric = ThroughputMetric()
@@ -1070,12 +1043,12 @@ class RolloutStepState(StepState):
             # end to end, or the window would select the wrong spans).
             self._iteration_started_ns = default_recorder.now_ns()
             self._iteration_facts = {
-                "lengths": [],
-                "truncated": [],
-                "turns": [],
-                "trained_indices": set(),
-                "sample_visits": 0,
-                "policy_versions": [],
+                'lengths': [],
+                'truncated': [],
+                'turns': [],
+                'trained_indices': set(),
+                'sample_visits': 0,
+                'policy_versions': [],
             }
             self._memory_rows = None
 
@@ -1086,23 +1059,23 @@ class RolloutStepState(StepState):
         batch = self._iteration_facts
         if batch is None:
             return
-        batch["lengths"] = list(zip(summary.get("prompt_lengths") or (), summary.get("response_lengths") or ()))
-        batch["truncated"] = [bool(flag) for flag in (summary.get("truncated") or ())]
-        batch["turns"] = list(summary.get("turns") or ())
+        batch['lengths'] = list(zip(summary.get('prompt_lengths') or (), summary.get('response_lengths') or ()))
+        batch['truncated'] = [bool(flag) for flag in (summary.get('truncated') or ())]
+        batch['turns'] = list(summary.get('turns') or ())
         # The admission version of every sample in the delivered batch; the anchor is a minimum,
         # so a superset stays conservative without an index-to-version mapping.
-        batch["policy_versions"] = [
-            int(version) for version in (summary.get("policy_versions") or ()) if version is not None
+        batch['policy_versions'] = [
+            int(version) for version in (summary.get('policy_versions') or ()) if version is not None
         ]
         # When the batch arrived -- the 'gen' fallback window end when no gen span exists.
-        batch["received_ns"] = default_recorder.now_ns()
+        batch['received_ns'] = default_recorder.now_ns()
 
     def record_rollout_training(self, indices) -> None:
         """Count successful sample visits without duplicating generated tokens on replay."""
         batch = self._iteration_facts
         if batch is not None:
-            batch["sample_visits"] += len(indices)
-            batch["trained_indices"].update(indices)
+            batch['sample_visits'] += len(indices)
+            batch['trained_indices'].update(indices)
 
     def rollout_memory_metrics(self) -> Dict[str, float]:
         """Aggregate worker memory once per iteration; returns {} when uninstrumented."""
@@ -1119,9 +1092,12 @@ class RolloutStepState(StepState):
 
     # ------------------------------------------------------------- accounting
 
-    def fold_iteration_metrics(
-        self, *, stream_stats=None, resource_metrics=None, terminal=False, publications=0
-    ) -> Dict[str, Any]:
+    def fold_iteration_metrics(self,
+                               *,
+                               stream_stats=None,
+                               resource_metrics=None,
+                               terminal=False,
+                               publications=0) -> Dict[str, Any]:
         """Fold one consumed rollout iteration into the shared metric pipeline.
 
         Returns the per-iteration values dict (also recorded through the run tracker).
@@ -1131,7 +1107,7 @@ class RolloutStepState(StepState):
 
         started_ns = self._iteration_started_ns
         batch = self._iteration_facts
-        if started_ns is None or batch is None or not batch["lengths"]:
+        if started_ns is None or batch is None or not batch['lengths']:
             return {}
         # The recorder's OWN clock (not a second perf_counter_ns site): window bounds and
         # span stamps must come from one clock or the window would select the wrong spans.
@@ -1140,91 +1116,85 @@ class RolloutStepState(StepState):
         # Phase timings from the driver recorder: auto-spanned remote calls folded to union-of-
         # intervals minus the logging band; 'step' is the window's wall time minus that band.
         raw = (
-            default_recorder.phase_totals(exclude=("_logging",), window=(started_ns, ended_ns))
-            if default_recorder.enabled
-            else {}
-        )
-        timings = {name: seconds for name, seconds in raw.items() if name != "window"}
-        timings["step"] = raw.get("window", (ended_ns - started_ns) / 1e9)
+            default_recorder.phase_totals(exclude=('_logging', ), window=(started_ns, ended_ns))
+            if default_recorder.enabled else {})
+        timings = {name: seconds for name, seconds in raw.items() if name != 'window'}
+        timings['step'] = raw.get('window', (ended_ns - started_ns) / 1e9)
 
         stats = stream_stats or {}
-        for name in ("publish_time", "publishes"):
+        for name in ('publish_time', 'publishes'):
             if name in stats:
                 delta = stats[name] - self._stream_previous.get(name, 0)
-                if name == "publish_time":
-                    timings["update_weights"] = delta
+                if name == 'publish_time':
+                    timings['update_weights'] = delta
                 else:
                     publications = delta
                 self._stream_previous[name] = stats[name]
 
         # The disaggregated branch has no 'gen' span on the driver; fall back to iteration-start ->
         # samples-received.
-        received_ns = batch.get("received_ns")
-        if "gen" not in timings and received_ns is not None:
-            timings["gen"] = max(0.0, (received_ns - started_ns) / 1e9)
+        received_ns = batch.get('received_ns')
+        if 'gen' not in timings and received_ns is not None:
+            timings['gen'] = max(0.0, (received_ns - started_ns) / 1e9)
 
-        groups = self._metric_context["device_groups"]
+        groups = self._metric_context['device_groups']
         num_devices = len({rank for _, ranks in groups for rank in ranks})
-        prompt_lengths = [p for p, _ in batch["lengths"]]
-        response_lengths = [r for _, r in batch["lengths"]]
+        prompt_lengths = [p for p, _ in batch['lengths']]
+        response_lengths = [r for _, r in batch['lengths']]
         inputs = {
-            "prompt_lengths": prompt_lengths,
-            "response_lengths": response_lengths,
-            "timings": timings,
-            "num_devices": num_devices,
+            'prompt_lengths': prompt_lengths,
+            'response_lengths': response_lengths,
+            'timings': timings,
+            'num_devices': num_devices,
         }
         self._run_metric.accumulate(**inputs)
         values = rollout_metrics(
-            **inputs, wall_seconds=(ended_ns - started_ns) / 1e9, truncated=batch["truncated"], turns=batch["turns"]
-        )
-        values.update(
-            {
-                "training/optimizer_step": self.global_step,
-                "training/weight_publications_this_iteration": publications,
-                "training/sample_visits": batch["sample_visits"],
-                "training/unique_samples_trained": len(batch["trained_indices"]),
-                "training/samples_not_trained": len(batch["lengths"]) - len(batch["trained_indices"]),
-            }
-        )
+            **inputs, wall_seconds=(ended_ns - started_ns) / 1e9, truncated=batch['truncated'], turns=batch['turns'])
+        values.update({
+            'training/optimizer_step': self.global_step,
+            'training/weight_publications_this_iteration': publications,
+            'training/sample_visits': batch['sample_visits'],
+            'training/unique_samples_trained': len(batch['trained_indices']),
+            'training/samples_not_trained': len(batch['lengths']) - len(batch['trained_indices']),
+        })
         values.update(self.rollout_memory_metrics())
         values.update(resource_metrics or {})
 
         self._completed_batches += 1
-        self._rollout_groups += len(batch["lengths"]) // self._metric_context["num_generations"]
-        self._trained_samples += batch["sample_visits"]
+        self._rollout_groups += len(batch['lengths']) // self._metric_context['num_generations']
+        self._trained_samples += batch['sample_visits']
         self._batch_wall_ns += ended_ns - started_ns
         self.tracker.record(
             MetricRecord(
-                stage="rollout",
+                stage='rollout',
                 optimizer_step=self.global_step,
                 # The version anchor of the trained batch: the minimum over its samples
                 # (conservative); the reporter folds it into the run summary's policy_version.
-                policy_version=(min(batch["policy_versions"]) if batch["policy_versions"] else None),
+                policy_version=(min(batch['policy_versions']) if batch['policy_versions'] else None),
                 values=values,
                 attributes={
-                    "scope": "iteration",
-                    "step_unit": "rl_iteration",
-                    "iteration": self._completed_batches,
-                    "iteration_scope": "one_consumed_rollout_batch",
+                    'scope': 'iteration',
+                    'step_unit': 'rl_iteration',
+                    'iteration': self._completed_batches,
+                    'iteration_scope': 'one_consumed_rollout_batch',
                     **self._metric_context,
-                    "parameter_sync_step_unit": "optimizer_update",
-                    "terminal": terminal,
+                    'parameter_sync_step_unit': 'optimizer_update',
+                    'terminal': terminal,
                 },
-            )
-        )
+            ))
         logger.info(
-            "[perf] iteration=%s step=%s seconds=%.3f tokens=%s tok/s/GPU=%.3f",
+            '[perf] iteration=%s step=%s seconds=%.3f tokens=%s tok/s/GPU=%.3f',
             self._completed_batches,
             self.global_step,
-            timings["step"],
-            values.get("perf/total_num_tokens", 0),
-            values.get("perf/throughput", 0.0),
+            timings['step'],
+            values.get('perf/total_num_tokens', 0),
+            values.get('perf/throughput', 0.0),
         )
         self._iteration_started_ns = None
         self._iteration_facts = None
         return values
 
-    def finish_rollout_metrics(self, *, stream_stats=None, status="completed") -> None:
+    def finish_rollout_metrics(self, *, stream_stats=None, status='completed') -> None:
         """Write terminal run totals through the existing metric reporter."""
         from twinkle.metric import MetricRecord
 
@@ -1232,28 +1202,31 @@ class RolloutStepState(StepState):
             return
         metrics = self._run_metric.calculate()
         values = {
-            "completed_iterations": self._completed_batches,
-            "optimizer_step": self.global_step,
-            "rollout_groups": self._rollout_groups,
-            "rollout_samples": metrics.get("perf/num_samples", 0),
-            "trained_samples": self._trained_samples,
-            "wall_time_s": self._batch_wall_ns / 1e9,
-            "total_num_tokens": metrics.get("perf/total_num_tokens", 0),
-            "sum_iteration_seconds": metrics.get("perf/time_per_step", 0),
-            "throughput": metrics.get("perf/throughput"),
+            'completed_iterations': self._completed_batches,
+            'optimizer_step': self.global_step,
+            'rollout_groups': self._rollout_groups,
+            'rollout_samples': metrics.get('perf/num_samples', 0),
+            'trained_samples': self._trained_samples,
+            'wall_time_s': self._batch_wall_ns / 1e9,
+            'total_num_tokens': metrics.get('perf/total_num_tokens', 0),
+            'sum_iteration_seconds': metrics.get('perf/time_per_step', 0),
+            'throughput': metrics.get('perf/throughput'),
         }
-        values.update(
-            {f"stream/{key}": value for key, value in (stream_stats or {}).items() if isinstance(value, (int, float))}
-        )
+        values.update({
+            f'stream/{key}': value
+            for key, value in (stream_stats or {}).items() if isinstance(value, (int, float))
+        })
         self.tracker.record(
             MetricRecord(
-                stage="run",
+                stage='run',
                 optimizer_step=self.global_step,
                 values=values,
-                status="failed" if status == "failed" else "completed",
-                attributes={"step_unit": "run_summary", "loop_status": status},
-            )
-        )
+                status='failed' if status == 'failed' else 'completed',
+                attributes={
+                    'step_unit': 'run_summary',
+                    'loop_status': status
+                },
+            ))
 
 
 # Optimizer updates each derived rollout batch covers; colocate pays a sleep/wake + weight-sync
@@ -1374,7 +1347,7 @@ class RolloutGeometry(NamedTuple):
 
 
 def rollout_batch_geometry(
-    configs: "RecipeConfigs",
+    configs: 'RecipeConfigs',
     *,
     resource_plan,
     num_prompts: int,
@@ -1427,7 +1400,8 @@ def rollout_batch_geometry(
         batch_size=batch_size,
         epochs=epochs,
         max_steps=resolve_rollout_max_steps(train.max_steps, budget, recipe=recipe),
-        steps_per_batch=max(1, batch_size * max(1, num_iterations) // (train_batch_size * ga)),
+        steps_per_batch=max(1,
+                            batch_size * max(1, num_iterations) // (train_batch_size * ga)),
     )
 
 
@@ -1437,17 +1411,15 @@ def resolve_rollout_max_steps(explicit_max_steps: int, budget: int, *, recipe: s
         return explicit_max_steps
     if budget <= 0:
         raise ValueError(
-            f"{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer "
-            "update under the configured training batch size and gradient accumulation policy. "
-            "Enlarge the dataset, generation batch or num_generations, lower the training batch size or GA, or set "
-            "--max_steps explicitly."
-        )
+            f'{recipe}: derived {budget} training steps -- the rollout data cannot form an optimizer '
+            'update under the configured training batch size and gradient accumulation policy. '
+            'Enlarge the dataset, generation batch or num_generations, lower the training batch size or GA, or set '
+            '--max_steps explicitly.')
     return budget
 
 
-def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
-                                resume_driver_state: Optional[dict], global_step: int,
-                                batch_size: int) -> int:
+def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *, resume_driver_state: Optional[dict],
+                                global_step: int, batch_size: int) -> int:
     """The StreamingDriver's budget in handed batches, resume-aware.
 
     The driver's state counts a partially-trained delivery as not handed (it replays it), so the
@@ -1468,9 +1440,8 @@ def resolve_driver_batch_budget(max_steps: int, steps_per_batch: int, *,
     return handed + math.ceil(remaining / steps_per_batch)
 
 
-def plan_device_groups(
-    nproc_per_node: int, sampler_mode: Optional[str], sampler_world_size: int, auxiliary: Sequence[Tuple[str, int]]
-) -> Tuple[List[Tuple[str, List[int]]], bool]:
+def plan_device_groups(nproc_per_node: int, sampler_mode: Optional[str], sampler_world_size: int,
+                       auxiliary: Sequence[Tuple[str, int]]) -> Tuple[List[Tuple[str, List[int]]], bool]:
     """Plan the twinkle DeviceGroups for an online-RL run (pure: no twinkle import).
 
     Colocate overlays separate trainer and sampler groups on the same GPUs (independent rank
@@ -1478,15 +1449,13 @@ def plan_device_groups(
     last, disjoint, in order. Returns ``(groups, colocate)``.
     """
     if nproc_per_node is None or nproc_per_node < 1:
-        raise ValueError(f"nproc_per_node must be >= 1 (the trainer GPU count), got {nproc_per_node!r}.")
+        raise ValueError(f'nproc_per_node must be >= 1 (the trainer GPU count), got {nproc_per_node!r}.')
     if sampler_world_size < 1:
-        raise ValueError(f"sampler_world_size must be >= 1, got {sampler_world_size}.")
-    if sampler_mode == "colocate":
+        raise ValueError(f'sampler_world_size must be >= 1, got {sampler_world_size}.')
+    if sampler_mode == 'colocate':
         if sampler_world_size > nproc_per_node:
-            raise ValueError(
-                f"colocate needs the sampler ({sampler_world_size} GPUs) to fit within the trainer "
-                f'GPUs ({nproc_per_node}). Use sampler_mode="disaggregated" for its own GPUs.'
-            )
+            raise ValueError(f'colocate needs the sampler ({sampler_world_size} GPUs) to fit within the trainer '
+                             f'GPUs ({nproc_per_node}). Use sampler_mode="disaggregated" for its own GPUs.')
         # The overlay has its own worker-rank space; reusing MODEL_GROUP would inherit the trainer's
         # worker count and DeviceMesh, wrong as soon as sampler TP/PP is wider than one GPU.
         groups = [(MODEL_GROUP, list(range(nproc_per_node))), (SAMPLER_GROUP, list(range(sampler_world_size)))]
@@ -1503,10 +1472,8 @@ def plan_device_groups(
         if world_size <= 0:
             continue
         if name in reserved:
-            raise ValueError(
-                f"auxiliary DeviceGroup name {name!r} collides with a reserved group "
-                f"({sorted(reserved)}); each frozen model needs a unique name."
-            )
+            raise ValueError(f'auxiliary DeviceGroup name {name!r} collides with a reserved group '
+                             f'({sorted(reserved)}); each frozen model needs a unique name.')
         groups.append((name, list(range(next_rank, next_rank + world_size))))
         next_rank += world_size
     return groups, colocate
@@ -1529,9 +1496,9 @@ def auxiliary_mesh(group: str, spec: Optional[str], meshes: Optional[Dict[str, A
 def initialize_rl_devices(
     configs: RecipeConfigs,
     *,
-    output_dir: str = "output",
+    output_dir: str = 'output',
     prompt_rows: Sequence[Dict[str, Any]] = (),
-    group_requests: Callable[[], List[Tuple[str, Optional[str]]]],
+    group_requests: Callable[[], List[Tuple[Any, ...]]],
 ) -> Tuple[Template, Optional[RLResourcePlan], Dict[str, Optional[DeviceMesh]]]:
     """Prepare the configs, build the template, and initialize twinkle + perf for an online-RL run.
 
@@ -1592,29 +1559,40 @@ def initialize_rl_devices(
 
     _, template = prepare_template(
         configs,
-        task_type=model_config.task_type or "causal_lm",
+        task_type=model_config.task_type or 'causal_lm',
         output_dir=output_dir,
     )
 
     backend = rollout_config.rollout_sampler
-    if backend not in ("vllm", "sglang"):
-        raise ValueError(
-            f"rollout_sampler={backend!r} cannot back an online-RL rollout: weight sync into the "
-            "sampler needs a CheckpointEngineMixin engine. Use 'vllm' or 'sglang'."
-        )
-    if distributed_config.mode == "remote":
+    if backend not in ('vllm', 'sglang'):
+        raise ValueError(f'rollout_sampler={backend!r} cannot back an online-RL rollout: weight sync into the '
+                         "sampler needs a CheckpointEngineMixin engine. Use 'vllm' or 'sglang'.")
+    if distributed_config.mode == 'remote':
         # Single-process client run: the server owns the trainer and sampler; no local runtime,
         # DeviceGroups, perf actors or placement plan to initialize.
-        if backend != "vllm":
-            raise ValueError(
-                f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                f"for the vLLM serving stack only (got {backend!r})."
-            )
+        if backend != 'vllm':
+            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
+                             f'for the vLLM serving stack only (got {backend!r}).')
         return template, None, {}
-    requests = group_requests()
+    raw_requests = group_requests()
+    requests = []
+    group_widths = {}
+    for request in raw_requests:
+        if len(request) == 2:
+            name, spec = request
+            width = 1
+        elif len(request) == 3:
+            name, spec, width = request
+        else:
+            raise ValueError(f'group request must be (name, spec) or (name, spec, width), got {request!r}.')
+        if width < 1:
+            raise ValueError(f'group {name!r} has invalid gpus_per_worker={width}.')
+        requests.append((name, spec))
+        group_widths[name] = width
     # One mesh per auxiliary, built once so the group's rank count and the model's sharding cannot
     # drift; an estimate plan rewrites the specs, so the dict is dropped and re-derived at the build.
     auxiliary_meshes: Dict[str, Any] = {name: (DeviceMesh.from_spec(spec) if spec else None) for name, spec in requests}
+    expected_group_sizes = {name: (mesh.world_size if mesh else 1) for name, mesh in auxiliary_meshes.items()}
     resource_plan = estimate_plan(
         model_config=model_config,
         distributed_config=distributed_config,
@@ -1624,7 +1602,7 @@ def initialize_rl_devices(
         auxiliary_groups=[(name, (mesh.world_size if mesh else 1)) for name, mesh in auxiliary_meshes.items()],
         max_completion_length=rl_config.max_completion_length,
     )
-    if backend == "sglang":
+    if backend == 'sglang':
         sampler_width = rollout_config.sglang_tp_size * rollout_config.sglang_pp_size
         sampler_replicas = rollout_config.sglang_dp_size
     else:
@@ -1639,13 +1617,20 @@ def initialize_rl_devices(
         )
     else:
         groups = resource_device_groups(resource_plan)
+        missing = sorted(set(auxiliary_meshes) - {name for name, _ in groups})
+        if missing:
+            raise ValueError(f'the adaptive resource plan dropped required auxiliary groups: {missing}.')
+        resized = {
+            name: (len(ranks), expected_group_sizes[name])
+            for name, ranks in groups if name in expected_group_sizes and len(ranks) != expected_group_sizes[name]
+        }
+        if resized:
+            raise ValueError(f'the adaptive resource plan changed required auxiliary group sizes: {resized}.')
         auxiliary_meshes = {}
-        logger.info("RL resource plan:\n%s", resource_plan.describe())
-    if distributed_config.mode != "ray":
-        raise ValueError(
-            "online RL requires DistributedConfig.mode='ray': the trainer and the rollout sampler "
-            "are separate Ray actors that the driver drives and syncs weights between."
-        )
+        logger.info('RL resource plan:\n%s', resource_plan.describe())
+    if distributed_config.mode != 'ray':
+        raise ValueError("online RL requires DistributedConfig.mode='ray': the trainer and the rollout sampler "
+                         'are separate Ray actors that the driver drives and syncs weights between.')
     allocated = set()
     device_groups = []
     for group_name, ranks in groups:
@@ -1653,8 +1638,11 @@ def initialize_rl_devices(
         shared = group_name != MODEL_GROUP and bool(rank_set) and rank_set.issubset(allocated)
         # A sampler group's workers each span the engine's parallel width; every other group is one
         # GPU per rank.
-        sampler_group = group_name in (SAMPLER_GROUP,) or group_name.startswith("sampler_")
-        width = sampler_width if sampler_group else 1
+        sampler_group = group_name in (SAMPLER_GROUP, ) or group_name.startswith('sampler_')
+        width = group_widths.get(group_name, sampler_width if sampler_group else 1)
+        if len(ranks) % width:
+            raise ValueError(
+                f'DeviceGroup {group_name!r} has {len(ranks)} ranks, not divisible by its worker width {width}.')
         device_groups.append(
             DeviceGroup(
                 name=group_name,
@@ -1662,8 +1650,7 @@ def initialize_rl_devices(
                 device_type=Platform.get_platform().__name__,
                 gpus_per_worker=width,
                 shared=shared,
-            )
-        )
+            ))
         if not shared:
             allocated.update(rank_set)
     # The throughput denominator is the physical allocation, not the sum of
@@ -1672,40 +1659,41 @@ def initialize_rl_devices(
     # The CPU groups of the stream: rollout replicas, sandbox env replicas, and one rank for the
     # driver / checkpoint manager / scoring workers.
     cpu_groups = [
-        DeviceGroup(name=ROLLOUT_GROUP, ranks=rollout_config.rollout_num_workers, device_type="CPU"),
-        DeviceGroup(name=CONTROL_GROUP, ranks=1, device_type="CPU"),
+        DeviceGroup(name=ROLLOUT_GROUP, ranks=rollout_config.rollout_num_workers, device_type='CPU'),
+        DeviceGroup(name=CONTROL_GROUP, ranks=1, device_type='CPU'),
     ]
     if SANDBOX in (rollout_config.tools or ()):
-        cpu_groups.append(DeviceGroup(name=ENV_GROUP, ranks=rollout_config.sandbox_num_workers, device_type="CPU"))
+        cpu_groups.append(DeviceGroup(name=ENV_GROUP, ranks=rollout_config.sandbox_num_workers, device_type='CPU'))
     # Pin NCCL_CUMEM_ENABLE so trainer and sampler agree: a cuMem/legacy-IPC mismatch leaves a
     # checkpoint broadcast waiting forever for a shareable fd; an explicit user value wins.
-    os.environ.setdefault("NCCL_CUMEM_ENABLE", "0")
+    os.environ.setdefault('NCCL_CUMEM_ENABLE', '0')
     twinkle.initialize(
-        mode="ray",
+        mode='ray',
         extra_torch_kwargs={
-            "seed": train_config.seed,
-            "full_determinism": train_config.full_determinism,
-            "tf32": train_config.tf32,
+            'seed': train_config.seed,
+            'full_determinism': train_config.full_determinism,
+            'tf32': train_config.tf32,
         },
         global_device_mesh=build_dp_mesh(distributed_config, template_config.sequence_parallel_size),
         name=distributed_config.ray_exp_name,
         groups=[*device_groups, *cpu_groups],
     )
-    logger.info("twinkle initialized with DeviceGroups: %s", [(g.name, g.ranks) for g in device_groups])
+    logger.info('twinkle initialized with DeviceGroups: %s', [(g.name, g.ranks) for g in device_groups])
     Perf.initialize({})  # the cluster's actors register themselves once built (see the run_*)
     return template, resource_plan, auxiliary_meshes
 
 
 def build_rl_sampler(
     *,
-    model_config: "ModelConfig",
-    rollout_config: "RolloutConfig",
+    model_config: 'ModelConfig',
+    rollout_config: 'RolloutConfig',
     template: Any,  # noqa: C901
     resource_plan: Any = None,
     colocate: bool = False,
     enable_sampling_replay: bool = False,
-    distributed_config: Optional["DistributedConfig"] = None,
-    template_config: Optional["TemplateConfig"] = None,
+    router_replay_mode: str = 'disabled',
+    distributed_config: Optional['DistributedConfig'] = None,
+    template_config: Optional['TemplateConfig'] = None,
 ) -> Any:
     """The weight-syncable rollout sampler: shaped engine args, then the planned or static build.
 
@@ -1713,17 +1701,13 @@ def build_rl_sampler(
     server's served engine (no local engine args or replicas); the dev TemplateSpec rebuilds the
     server-side template.
     """
-    if distributed_config is not None and distributed_config.mode == "remote":
-        if rollout_config.rollout_sampler != "vllm":
-            raise ValueError(
-                f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
-                f"for the vLLM serving stack only (got {rollout_config.rollout_sampler!r})."
-            )
+    if distributed_config is not None and distributed_config.mode == 'remote':
+        if rollout_config.rollout_sampler != 'vllm':
+            raise ValueError(f"--mode remote needs rollout_sampler='vllm': the served-sampler client face exists "
+                             f'for the vLLM serving stack only (got {rollout_config.rollout_sampler!r}).')
         if template_config is None:
-            raise ValueError(
-                "build_rl_sampler needs template_config under mode=remote: the client "
-                "sampler rebuilds the dev Template server-side from its serialized spec."
-            )
+            raise ValueError('build_rl_sampler needs template_config under mode=remote: the client '
+                             'sampler rebuilds the dev Template server-side from its serialized spec.')
         from twinkle_client.rollout import HTTPSampler
         from twinkle_client.sampler import vLLMSampler as ClientSampler
 
@@ -1731,46 +1715,50 @@ def build_rl_sampler(
 
         sampler = ClientSampler(model_config.model)
         spec = build_template_spec(template_config, model_config)
-        sampler.set_template("SwiftTemplate", template_spec=spec)
+        sampler.set_template('SwiftTemplate', template_spec=spec)
         # The HTTPSampler carries the episode's complete Trajectory, stamps the synced adapter per
         # call, and returns the twinkle SampleResponse the rollout's type guards require.
-        return HTTPSampler(sampler, template)
+        # R3 replays the routing the served engine reports, so ask for it per request.
+        return HTTPSampler(sampler, template, return_routed_experts=router_replay_mode == 'R3')
     from twinkle import DeviceMesh
 
     from swift.dev.builder import build_engine_args, build_sampler
 
     backend = rollout_config.rollout_sampler
     sampler_engine_args = build_engine_args(backend, None, rollout_config)
-    if backend == "vllm":
+    if router_replay_mode == 'R3' and backend == 'vllm':
+        # R3 replays the sampler-reported MoE routing, which the engine exports only on request.
+        sampler_engine_args.setdefault('enable_return_routed_experts', True)
+    if backend == 'vllm':
         # RL implements DP with independently dispatched sampler actors; forwarding the outer DP
         # size would make every vLLM engine launch that many replicas again outside its device range.
-        sampler_engine_args["data_parallel_size"] = 1
+        sampler_engine_args['data_parallel_size'] = 1
         # Install the quant-aware worker extension so an FP8/MXFP4 engine can absorb the trainer's
         # BF16 stream (pass-through when unquantized); an explicit engine arg wins.
         from twinkle.sampler.vllm_sampler.quant_sync import QUANT_SYNC_WORKER_EXTENSION
 
-        sampler_engine_args.setdefault("worker_extension_cls", QUANT_SYNC_WORKER_EXTENSION)
+        sampler_engine_args.setdefault('worker_extension_cls', QUANT_SYNC_WORKER_EXTENSION)
     if colocate:
-        sampler_engine_args["enable_sleep_mode" if backend == "vllm" else "enable_memory_saver"] = True
+        sampler_engine_args['enable_sleep_mode' if backend == 'vllm' else 'enable_memory_saver'] = True
     if enable_sampling_replay:
-        sampler_engine_args["enable_sampling_replay"] = True
-    if rollout_config.weight_sync_backend == "delta_sharded":
+        sampler_engine_args['enable_sampling_replay'] = True
+    if rollout_config.weight_sync_backend == 'delta_sharded':
         # The delta lane needs engine-side registration before the sampler starts (vLLM weight-
         # transfer engine / SGLang delta loader); the KV-release lane needs the sleep knob on.
-        if backend == "vllm":
+        if backend == 'vllm':
             from twinkle import Platform
 
-            wt_backend = "twinkle_delta_hccl" if Platform.get_platform().__name__ == "NPU" else "twinkle_delta_ipc"
-            sampler_engine_args.setdefault("weight_transfer_config", {"backend": wt_backend})
-            sampler_engine_args.setdefault("enable_sleep_mode", True)
+            wt_backend = 'twinkle_delta_hccl' if Platform.get_platform().__name__ == 'NPU' else 'twinkle_delta_ipc'
+            sampler_engine_args.setdefault('weight_transfer_config', {'backend': wt_backend})
+            sampler_engine_args.setdefault('enable_sleep_mode', True)
         else:
             from twinkle.checkpoint_engine.delta.rollout.sglang_loader import LOADER_FQN
 
-            loaders = list(sampler_engine_args.get("custom_weight_loader") or [])
+            loaders = list(sampler_engine_args.get('custom_weight_loader') or [])
             if LOADER_FQN not in loaders:
                 loaders.append(LOADER_FQN)
-            sampler_engine_args["custom_weight_loader"] = loaders
-            sampler_engine_args.setdefault("enable_memory_saver", True)
+            sampler_engine_args['custom_weight_loader'] = loaders
+            sampler_engine_args.setdefault('enable_memory_saver', True)
     if resource_plan is not None:
         return build_sampler(
             model_config,
@@ -1779,9 +1767,9 @@ def build_rl_sampler(
             device_mesh=DeviceMesh.from_sizes(dp_size=resource_plan.sampler.replica_count),
             template=template,
             remote_group=SAMPLER_GROUP,
-            instance_id="adaptive-sampler",
+            instance_id='adaptive-sampler',
         )
-    if backend == "sglang":
+    if backend == 'sglang':
         replicas = rollout_config.sglang_dp_size
     else:
         replicas = rollout_config.vllm_data_parallel_size
@@ -1799,14 +1787,14 @@ def resolve_reward_scorers(
     channel: str,
     *,
     reward_config: Any,
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    distributed_config: "DistributedConfig",
-    rollout_config: "RolloutConfig",
+    model_config: 'ModelConfig',
+    template_config: 'TemplateConfig',
+    distributed_config: 'DistributedConfig',
+    rollout_config: 'RolloutConfig',
     backend: str,
     sampler: Any,
     worker_group: Optional[str] = None,
-    quantize_config: Optional["QuantizeConfig"] = None,
+    quantize_config: Optional['QuantizeConfig'] = None,
 ) -> Tuple[List[Any], List[str]]:
     """One reward channel -> ``(scorer workers, metric names)``, one worker per ``--<channel>`` entry.
 
@@ -1823,12 +1811,12 @@ def resolve_reward_scorers(
     plan = resolve_channel(
         list(getattr(reward_config, channel)),
         ChannelCompanions(
-            adapters=getattr(reward_config, f"{channel}_adapters"),
-            model_types=getattr(reward_config, f"{channel}_model_type"),
-            task_types=getattr(reward_config, f"{channel}_task_type", None),
-            model_revisions=getattr(reward_config, f"{channel}_model_revision"),
-            template_names=getattr(reward_config, f"{channel}_template"),
-            parallel_spec=getattr(reward_config, f"{channel}_parallel_spec"),
+            adapters=getattr(reward_config, f'{channel}_adapters'),
+            model_types=getattr(reward_config, f'{channel}_model_type'),
+            task_types=getattr(reward_config, f'{channel}_task_type', None),
+            model_revisions=getattr(reward_config, f'{channel}_model_revision'),
+            template_names=getattr(reward_config, f'{channel}_template'),
+            parallel_spec=getattr(reward_config, f'{channel}_parallel_spec'),
         ),
         channel=channel,
         sampler_model=model_config.model,
@@ -1838,17 +1826,15 @@ def resolve_reward_scorers(
     # instance_id per entry: ray names a worker after its call site, so one comprehension would
     # give every handle the same actor name (ActorAlreadyExistsError).
     scorers = [
-        FunctionWorker(func, remote_group=worker_group, instance_id=f"{channel}{index}")
+        FunctionWorker(func, remote_group=worker_group, instance_id=f'{channel}{index}')
         for index, func in enumerate(funcs)
     ]
     names = list(names)
-    prefix = "reward" if channel == "orm" else channel
+    prefix = 'reward' if channel == 'orm' else channel
     for index, spec in enumerate(plan.specs):
-        if channel == "prm" and spec.kind != "scalar":
-            raise ValueError(
-                f"--prm model {spec.model_id!r} resolves to a {spec.kind!r} reward, but online RL "
-                "places only a SCALAR (seq_cls/reranker) frozen PRM today."
-            )
+        if channel == 'prm' and spec.kind != 'scalar':
+            raise ValueError(f'--prm model {spec.model_id!r} resolves to a {spec.kind!r} reward, but online RL '
+                             'places only a SCALAR (seq_cls/reranker) frozen PRM today.')
         scorers.append(
             build_reward_model(
                 spec,
@@ -1858,24 +1844,14 @@ def resolve_reward_scorers(
                 rollout_config=rollout_config,
                 backend=backend,
                 sampler=sampler,
-                remote_group=f"{prefix}_{index}",
+                remote_group=f'{prefix}_{index}',
                 worker_group=worker_group,
                 judge_template=reward_config.judge_template,
                 quantize_config=quantize_config,
-                instance_id=f"{prefix}{index}",
-            )
-        )
+                instance_id=f'{prefix}{index}',
+            ))
         names.append(spec.display_name)
     return scorers, names
-
-
-def teacher_group(index: int) -> str:
-    """The DeviceGroup name for the ``index``-th frozen teacher when MOPD SPREADS its K apart.
-
-    A spread placement gives each teacher its own group (a parallel ``forward_only``); the packed
-    placement builds all K into the single shared :data:`TEACHER_GROUP` and scores them serially.
-    """
-    return f"teacher_{index}"
 
 
 def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[dict]:
@@ -1884,10 +1860,10 @@ def _messages_under_system(messages: List[dict], system: Optional[str]) -> List[
     """
     if not system:
         return messages
-    return [{"role": "system", "content": system}] + [m for m in messages if m.get("role") != "system"]
+    return [{'role': 'system', 'content': system}] + [m for m in messages if m.get('role') != 'system']
 
 
-def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
+def load_prompt_rows(dataset_config: 'DatasetConfig') -> Any:
     """The online-RL prompt rows as the loaded dataset (arrow-backed), never a Python list.
 
     The estimator and dataloader read rows by index, so any dataset size costs no heap;
@@ -1897,13 +1873,12 @@ def load_prompt_rows(dataset_config: "DatasetConfig") -> Any:
 
     rows = load_prompt_only_rows(dataset_config, None, split_dataset_ratio=0.0)
     if not len(rows):
-        raise ValueError("online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.")
+        raise ValueError('online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.')
     return rows
 
 
-def prompt_rows_from_dataset(
-    dataset_config: "DatasetConfig", system: Optional[str] = None
-) -> Tuple[Any, List[List[dict]], List[Dict[str, Any]]]:
+def prompt_rows_from_dataset(dataset_config: 'DatasetConfig',
+                             system: Optional[str] = None) -> Tuple[Any, List[List[dict]], List[Dict[str, Any]]]:
     """The loaded prompt rows with their prompt message views and non-message columns.
 
     Returns ``(rows, prompts, extras)``: ``prompts`` are message lists with any trailing assistant
@@ -1914,16 +1889,16 @@ def prompt_rows_from_dataset(
     prompts: List[List[dict]] = []
     extras: List[Dict[str, Any]] = []
     for row in rows:
-        messages = row.get("messages") if isinstance(row, dict) else None
+        messages = row.get('messages') if isinstance(row, dict) else None
         if not messages:
             continue
         messages = _messages_under_system(list(messages), system)
-        if messages[-1].get("role") == "assistant":
+        if messages[-1].get('role') == 'assistant':
             messages = messages[:-1]
         prompts.append(list(messages))
-        extras.append({key: value for key, value in row.items() if key != "messages"})
+        extras.append({key: value for key, value in row.items() if key != 'messages'})
     if not prompts:
-        raise ValueError("online RL found no prompt messages in the dataset rows (expected a `messages` column).")
+        raise ValueError('online RL found no prompt messages in the dataset rows (expected a `messages` column).')
     return rows, prompts, extras
 
 
@@ -1944,12 +1919,12 @@ class GenerativeEval(NamedTuple):
 
 
 def initialize_supervised_twinkle(
-    distributed_config: "DistributedConfig",
-    *,
-    seed: int,
-    full_determinism: bool,
-    tf32: Optional[bool],
-    auxiliary_groups: Sequence[Tuple[str, int]] = (),
+        distributed_config: 'DistributedConfig',
+        *,
+        seed: int,
+        full_determinism: bool,
+        tf32: Optional[bool],
+        auxiliary_groups: Sequence[Tuple[str, int]] = (),
 ) -> None:
     """Initialize twinkle for EVERY offline backend -- required for a DeviceMesh to reach the model.
 
@@ -1959,43 +1934,37 @@ def initialize_supervised_twinkle(
     import twinkle
     from twinkle import DeviceGroup, Platform
 
-    extra_torch_kwargs = {"seed": seed, "full_determinism": full_determinism, "tf32": tf32}
-    if distributed_config.mode == "ray":
+    extra_torch_kwargs = {'seed': seed, 'full_determinism': full_determinism, 'tf32': tf32}
+    if distributed_config.mode == 'ray':
         nproc = distributed_config.nproc_per_node
         if nproc is None:
-            raise ValueError(
-                "DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the Ray "
-                "'model' DeviceGroup). Pass it explicitly -- there is no default."
-            )
+            raise ValueError("DistributedConfig.nproc_per_node is required in mode='ray' (it sizes the Ray "
+                             "'model' DeviceGroup). Pass it explicitly -- there is no default.")
         groups = [
             DeviceGroup(
-                name="model", ranks=list(range(nproc)), device_type=Platform.get_platform().__name__, gpus_per_worker=1
-            )
+                name='model', ranks=list(range(nproc)), device_type=Platform.get_platform().__name__, gpus_per_worker=1)
         ]
         next_rank = nproc
-        planned = ["model"]
+        planned = ['model']
         for name, world_size in auxiliary_groups:
             if world_size < 0:
-                raise ValueError(f"auxiliary DeviceGroup {name!r} world_size must be >= 0, got {world_size}.")
+                raise ValueError(f'auxiliary DeviceGroup {name!r} world_size must be >= 0, got {world_size}.')
             if world_size == 0:
                 continue
             if name in planned:
-                raise ValueError(
-                    f"auxiliary DeviceGroup name {name!r} collides with a reserved or already-planned "
-                    f"group ({planned}); each frozen model needs a unique name."
-                )
+                raise ValueError(f'auxiliary DeviceGroup name {name!r} collides with a reserved or already-planned '
+                                 f'group ({planned}); each frozen model needs a unique name.')
             groups.append(
                 DeviceGroup(
                     name=name,
                     ranks=list(range(next_rank, next_rank + world_size)),
                     device_type=Platform.get_platform().__name__,
                     gpus_per_worker=1,
-                )
-            )
+                ))
             planned.append(name)
             next_rank += world_size
         twinkle.initialize(
-            mode="ray",
+            mode='ray',
             extra_torch_kwargs=extra_torch_kwargs,
             # --ray_exp_name names this Ray run (the cluster/worker-name prefix); a local run has no
             # Ray experiment to name, so it is read only here. None keeps twinkle's default.
@@ -2003,24 +1972,24 @@ def initialize_supervised_twinkle(
             groups=groups,
         )
     else:
-        twinkle.initialize(mode="local", extra_torch_kwargs=extra_torch_kwargs)
+        twinkle.initialize(mode='local', extra_torch_kwargs=extra_torch_kwargs)
 
 
 def process_and_validate(
-    model_config: "ModelConfig",
-    template_config: "TemplateConfig",
-    dataset_config: "DatasetConfig",
-    train_config: "TrainConfig",
-    distributed_config: "DistributedConfig",
-    checkpoint_config: Optional["CheckpointConfig"],
-    tuner_config: Optional["TunerConfig"],
-    logging_config: Optional["LoggingConfig"],
-    quantize_config: Optional["QuantizeConfig"],
-    megatron_config: Optional["MegatronConfig"],
-    moe_config: Optional["MoEConfig"],
+    model_config: 'ModelConfig',
+    template_config: 'TemplateConfig',
+    dataset_config: 'DatasetConfig',
+    train_config: 'TrainConfig',
+    distributed_config: 'DistributedConfig',
+    checkpoint_config: Optional['CheckpointConfig'],
+    tuner_config: Optional['TunerConfig'],
+    logging_config: Optional['LoggingConfig'],
+    quantize_config: Optional['QuantizeConfig'],
+    megatron_config: Optional['MegatronConfig'],
+    moe_config: Optional['MoEConfig'],
     *,
-    rl_config: Optional["RLConfig"] = None,
-    reward_config: Optional["RewardConfig"] = None,
+    rl_config: Optional['RLConfig'] = None,
+    reward_config: Optional['RewardConfig'] = None,
 ) -> None:
     """Process and validate the Configs before building anything heavy (idempotent per stage).
 
@@ -2069,15 +2038,15 @@ def _resolve_step_interval(value: Optional[float], total_steps: int, name: str) 
     if value is None:
         return None
     if value < 0:
-        raise ValueError(f"{name} must be non-negative, got {value}.")
+        raise ValueError(f'{name} must be non-negative, got {value}.')
     if 0 < value < 1:
         return max(1, math.ceil(total_steps * value))
     if not float(value).is_integer():
-        raise ValueError(f"{name}={value} is not a ratio in (0, 1) or an integer step interval.")
+        raise ValueError(f'{name}={value} is not a ratio in (0, 1) or an integer step interval.')
     return int(value)
 
 
-def _resolve_eval_steps(train_config: "TrainConfig", total_steps: int) -> Optional[int]:
+def _resolve_eval_steps(train_config: 'TrainConfig', total_steps: int) -> Optional[int]:
     """Turn ``eval_strategy`` into the optimizer-step interval the loop counts evals against.
 
     ``process_configs`` already chose the strategy (defaulting it to ``save_strategy`` and forcing
@@ -2085,24 +2054,23 @@ def _resolve_eval_steps(train_config: "TrainConfig", total_steps: int) -> Option
     'steps' (or a bare ``--eval_steps``) to the configured interval.
     """
     strategy = train_config.eval_strategy
-    if strategy == "no":
+    if strategy == 'no':
         return None
-    if strategy == "epoch":
+    if strategy == 'epoch':
         epochs = train_config.num_train_epochs or 1.0
         return max(1, math.ceil(total_steps / epochs))
-    return _resolve_step_interval(train_config.eval_steps, total_steps, "eval_steps")
+    return _resolve_step_interval(train_config.eval_steps, total_steps, 'eval_steps')
 
 
-def resolve_step_intervals(
-    train_config: "TrainConfig", checkpoint_config: Optional["CheckpointConfig"], total_steps: int
-) -> None:
+def resolve_step_intervals(train_config: 'TrainConfig', checkpoint_config: Optional['CheckpointConfig'],
+                           total_steps: int) -> None:
     """Resolve the eval/save intervals into the concrete optimizer-step counts the loop uses."""
     train_config.eval_steps = _resolve_eval_steps(train_config, total_steps)
     if checkpoint_config is not None:
-        checkpoint_config.save_steps = _resolve_step_interval(checkpoint_config.save_steps, total_steps, "save_steps")
+        checkpoint_config.save_steps = _resolve_step_interval(checkpoint_config.save_steps, total_steps, 'save_steps')
 
 
-def plan_supervised_steps(recipe: str, train_config: "TrainConfig", dataloader: Any) -> int:
+def plan_supervised_steps(recipe: str, train_config: 'TrainConfig', dataloader: Any) -> int:
     """The optimizer-step budget, with the zero-step fail-fast.
 
     A dataloader too small for GA yields 0 optimizer steps; fail with an actionable message
@@ -2119,12 +2087,10 @@ def plan_supervised_steps(recipe: str, train_config: "TrainConfig", dataloader: 
     steps_per_epoch = math.ceil(micro_per_epoch / ga)
     total_opt_steps = math.ceil(steps_per_epoch * train_config.num_train_epochs)
     if total_opt_steps <= 0:
-        raise ValueError(
-            f"{recipe}: computed {total_opt_steps} optimizer steps -- the dataloader is too small for "
-            f"gradient_accumulation_steps={train_config.gradient_accumulation_steps}, or it is a "
-            f"streaming/iterable dataset with no max_steps. Set TrainConfig.max_steps explicitly, or "
-            "provide enough data."
-        )
+        raise ValueError(f'{recipe}: computed {total_opt_steps} optimizer steps -- the dataloader is too small for '
+                         f'gradient_accumulation_steps={train_config.gradient_accumulation_steps}, or it is a '
+                         f'streaming/iterable dataset with no max_steps. Set TrainConfig.max_steps explicitly, or '
+                         'provide enough data.')
     return total_opt_steps
 
 
@@ -2132,10 +2098,10 @@ def build_generative_eval(
     *,
     model: Any,
     template: Any,
-    model_config: "ModelConfig",
-    train_config: "TrainConfig",
-    distributed_config: "DistributedConfig",
-    template_config: "TemplateConfig",
+    model_config: 'ModelConfig',
+    train_config: 'TrainConfig',
+    distributed_config: 'DistributedConfig',
+    template_config: 'TemplateConfig',
     output_dir: str,
 ) -> Optional[GenerativeEval]:
     """Build the resident generative-eval sampler and its inputs; None when the run scores val-loss.
@@ -2154,7 +2120,7 @@ def build_generative_eval(
     # TrainConfig carries no eval_output_dir / eval_num_proc (those belong to ``swift eval``'s
     # EvalConfig): the work dir derives from output_dir, the concurrency is EvalScope's default.
     task_config = build_task_config(
-        work_dir=os.path.join(local_run_dir(output_dir), "eval"),
+        work_dir=os.path.join(local_run_dir(output_dir), 'eval'),
         limit=cfg.eval_limit,
         dataset_args=cfg.eval_dataset_args,
         generation_config=cfg.eval_generation_config,
@@ -2162,7 +2128,7 @@ def build_generative_eval(
     )
 
     backend = cfg.eval_sampler_backend
-    if backend == "transformers":
+    if backend == 'transformers':
         from twinkle.sampler import TransformersSampler
 
         sampler = TransformersSampler(template=template, model=model)
@@ -2182,7 +2148,7 @@ def build_generative_eval(
 
     # The hand-over sleeps the engine to free the GPU for the trainer, which each backend permits
     # only with its own memory-saver flag on (vLLM: enable_sleep_mode, sglang: enable_memory_saver).
-    sleep_arg = "enable_sleep_mode" if backend == "vllm" else "enable_memory_saver"
+    sleep_arg = 'enable_sleep_mode' if backend == 'vllm' else 'enable_memory_saver'
     sampler = build_sampler(
         model_config,
         backend=backend,
@@ -2191,16 +2157,19 @@ def build_generative_eval(
         # Co-resident in the trainer's 'model' DeviceGroup, carrying the SAME mesh the training
         # model was placed with: an engine slicing inputs on another rank layout would be wrong.
         device_mesh=build_dp_mesh(distributed_config, template_config.sequence_parallel_size),
-        remote_group="model",
+        remote_group='model',
     )
     # Eval has no RolloutConfig; sleep level 1 gives the device back, and the manager's colocate
     # sync follows the RL rollout's own wake/push/offload sequence.
     manager = CheckpointEngineManager(
         model=model,
         sampler=sampler,
-        mode="colocate",
+        mode='colocate',
         sleep_level=1,
-        offload_kwargs={"offload_model": True, "offload_optimizer": True},
+        offload_kwargs={
+            'offload_model': True,
+            'offload_optimizer': True
+        },
     )
 
     def exit_eval() -> None:
@@ -2228,7 +2197,7 @@ def filter_perf_actors(candidates: Dict[str, Any]) -> Dict[str, Any]:
     ``twinkle.infra`` injects ``perf_on`` onto every ``@remote_class`` and only those, so
     ``hasattr(handle, 'perf_on')`` is the profileable-actor test; None candidates are dropped too.
     """
-    return {label: handle for label, handle in candidates.items() if handle is not None and hasattr(handle, "perf_on")}
+    return {label: handle for label, handle in candidates.items() if handle is not None and hasattr(handle, 'perf_on')}
 
 
 def flatten_evalscope_report(summary: Any) -> Dict[str, float]:
@@ -2285,8 +2254,7 @@ def evaluate_loss(
         model.forward_only(**kwargs)
         # Loss INPUTS (ref_logps, KTO label/z_kl) must ride calculate_loss, but the forward's own
         # 'task'/'micro_batch_size' must NOT: the remote AdapterRequest declares neither.
-        model.calculate_loss(
-            **{k: v for k, v in kwargs.items() if k not in ("inputs", "task", "micro_batch_size")})
+        model.calculate_loss(**{k: v for k, v in kwargs.items() if k not in ('inputs', 'task', 'micro_batch_size')})
 
     group: list = []
     consumed = 0
@@ -2300,27 +2268,25 @@ def evaluate_loss(
             group, consumed = [], 0
     if group:
         if eval_group_size > 1:
-            logger.warning(
-                f"Dropped {len(group)} trailing eval sample(s): a partial group of "
-                f"{consumed} batch(es) cannot fill the {eval_group_size}-micro-batch forward "
-                "that the megatron VPP schedule requires."
-            )
+            logger.warning(f'Dropped {len(group)} trailing eval sample(s): a partial group of '
+                           f'{consumed} batch(es) cannot fill the {eval_group_size}-micro-batch forward '
+                           'that the megatron VPP schedule requires.')
         else:
             _forward(group)
     metrics = model.calculate_metric(is_training=False)
-    result = {"step": global_step}
-    if metrics.get("loss") is not None:
-        result["eval_loss"] = float(metrics["loss"])
+    result = {'step': global_step}
+    if metrics.get('loss') is not None:
+        result['eval_loss'] = float(metrics['loss'])
     for key, value in metrics.items():
-        if key.startswith("loss_"):
-            result[f"eval_{key}"] = float(value)
-        elif key != "loss":
+        if key.startswith('loss_'):
+            result[f'eval_{key}'] = float(value)
+        elif key != 'loss':
             # Non-loss metrics pass through under an eval_ prefix; numeric values stay numeric for
             # best-model tracking, formatted strings ride verbatim (float() would crash).
             try:
-                result[f"eval_{key}"] = float(value)
+                result[f'eval_{key}'] = float(value)
             except (TypeError, ValueError):
-                result[f"eval_{key}"] = value
+                result[f'eval_{key}'] = value
     if manual_gc and manual_gc_eval:
         import gc
 
@@ -2342,7 +2308,7 @@ def evaluate_generate(generative: Optional[GenerativeEval], *, global_step: int)
 
     distributed = dist.is_available() and dist.is_initialized() and dist.get_world_size() > 1
     is_main = (not distributed) or dist.get_rank() == 0
-    result: Dict[str, Any] = {"step": global_step}
+    result: Dict[str, Any] = {'step': global_step}
     if generative.enter is not None:
         generative.enter()
     try:
@@ -2355,7 +2321,7 @@ def evaluate_generate(generative: Optional[GenerativeEval], *, global_step: int)
                 task_config=generative.task_config,
             )
             result.update(flatten_evalscope_report(summary))
-            result["eval_report"] = summary
+            result['eval_report'] = summary
         if distributed:
             dist.barrier()
     finally:
@@ -2379,16 +2345,14 @@ def track_best(
         return best
     value = metrics.get(metric_for_best_model)
     if value is None:
-        logger.warning(
-            f"metric_for_best_model={metric_for_best_model!r} was not produced by this eval "
-            f"(got {sorted(key for key in metrics if key != 'step')}); best-model tracking "
-            "skipped for this pass."
-        )
+        logger.warning(f'metric_for_best_model={metric_for_best_model!r} was not produced by this eval '
+                       f"(got {sorted(key for key in metrics if key != 'step')}); best-model tracking "
+                       'skipped for this pass.')
         return best
     value = float(value)
     improved = best_metric is None or (value > best_metric if greater_is_better else value < best_metric)
     if improved:
-        return value, global_step, os.path.join(output_dir, f"checkpoint-{global_step}")
+        return value, global_step, os.path.join(output_dir, f'checkpoint-{global_step}')
     return best
 
 
@@ -2404,23 +2368,18 @@ def load_best_model(
     """Reload the best checkpoint at train end (the caller gates on load_best_model_at_end)."""
     if not best_ckpt:
         logger.warning(
-            "load_best_model_at_end is set but no eval produced metric_for_best_model; keeping the final weights."
-        )
+            'load_best_model_at_end is set but no eval produced metric_for_best_model; keeping the final weights.')
         return
     if not os.path.isdir(best_ckpt):
-        raise FileNotFoundError(
-            f"load_best_model_at_end wants {best_ckpt} (best {metric_for_best_model}="
-            f"{best_metric} at step {best_step}), but it does not exist: save_steps must align "
-            "with eval_steps so the best step is checkpointed, and save_total_limit must not have "
-            "pruned it."
-        )
-    logger.info(
-        f"load_best_model_at_end: reloading best checkpoint {best_ckpt} "
-        f"({metric_for_best_model}={best_metric} at step {best_step})."
-    )
+        raise FileNotFoundError(f'load_best_model_at_end wants {best_ckpt} (best {metric_for_best_model}='
+                                f'{best_metric} at step {best_step}), but it does not exist: save_steps must align '
+                                'with eval_steps so the best step is checkpointed, and save_total_limit must not have '
+                                'pruned it.')
+    logger.info(f'load_best_model_at_end: reloading best checkpoint {best_ckpt} '
+                f'({metric_for_best_model}={best_metric} at step {best_step}).')
     # LoRA checkpoints reload through their adapter group, so load() targets it rather than the
     # full-parameter weights.
-    kwargs = {"adapter_name": adapter_name} if adapter_name else {}
+    kwargs = {'adapter_name': adapter_name} if adapter_name else {}
     model.load(best_ckpt, **kwargs)
 
 
@@ -2477,7 +2436,7 @@ def collect_manual_gc(enabled: bool, interval: int, step: int) -> None:
         gc.collect()
 
 
-def collect_empty_cache(model: "TrainableModel", interval: Optional[int], step: int) -> None:
+def collect_empty_cache(model: 'TrainableModel', interval: Optional[int], step: int) -> None:
     """Release the device caching allocator every ``interval`` optimizer steps.
 
     A remote model call (dispatch='all'): under Ray the tensors live on the workers. None/0 disables.
@@ -2495,7 +2454,7 @@ def finish_manual_gc(was_enabled: Optional[bool]) -> None:
 
 
 def save_training_checkpoint(
-    model: "TrainableModel",
+    model: 'TrainableModel',
     name: str,
     *,
     output_dir: str,
@@ -2504,21 +2463,21 @@ def save_training_checkpoint(
     no_save_optim: bool = False,
     no_save_rng: bool = False,
     safe_serialization: bool = True,
-    max_shard_size: str = "5GB",
+    max_shard_size: str = '5GB',
     save_total_limit: Optional[int] = None,
     async_save: bool = False,
     requantize_source: Optional[str] = None,
 ) -> str:
     """Save one trainable model, then retain only the newest numbered/final checkpoints."""
     kwargs = {
-        "consumed_train_samples": consumed_train_samples,
-        "component_states": component_states or {},
-        "safe_serialization": safe_serialization,
-        "max_shard_size": max_shard_size,
-        "save_total_limit": save_total_limit,
+        'consumed_train_samples': consumed_train_samples,
+        'component_states': component_states or {},
+        'safe_serialization': safe_serialization,
+        'max_shard_size': max_shard_size,
+        'save_total_limit': save_total_limit,
         # TransformersModel accepts extra save kwargs; MegatronModel consumes this one.
-        "no_save_rng": no_save_rng,
-        "async_save": async_save,
+        'no_save_rng': no_save_rng,
+        'async_save': async_save,
     }
     model.save(name, output_dir=output_dir, save_optimizer=not no_save_optim, **kwargs)
     ckpt_dir = os.path.join(output_dir, name)
@@ -2531,10 +2490,9 @@ def save_training_checkpoint(
     return ckpt_dir
 
 
-_SUPPORTED_REPORTERS = frozenset({"tensorboard", "wandb", "swanlab"})
+_SUPPORTED_REPORTERS = frozenset({'tensorboard', 'wandb', 'swanlab'})
 
-
-_SECRET_FIELDS = {"swanlab_token", "swanlab_secret", "swanlab_webhook_url"}
+_SECRET_FIELDS = {'swanlab_token', 'swanlab_secret', 'swanlab_webhook_url'}
 
 
 def _coerce_scalar(value: Any) -> Optional[float]:
@@ -2547,7 +2505,7 @@ def _coerce_scalar(value: Any) -> Optional[float]:
 
     if isinstance(value, str):
         text = value.strip()
-        if text.endswith("%"):
+        if text.endswith('%'):
             text = text[:-1]
         return _finite_number(text)
     return _finite_number(value)
@@ -2568,7 +2526,7 @@ def normalize_metric_values(metrics: Dict[str, Any]) -> Dict[str, Any]:
 
 def _raw_metric_value(value: Any) -> Any:
     """Adapt percentage strings; leave all other normalization to Twinkle."""
-    if isinstance(value, str) and value.strip().endswith("%"):
+    if isinstance(value, str) and value.strip().endswith('%'):
         number = _coerce_scalar(value)
         if number is not None:
             return number
@@ -2578,7 +2536,7 @@ def _raw_metric_value(value: Any) -> Any:
 class RunTracker:
     """Own tracker setup, metric writes, and teardown for one training loop."""
 
-    def __init__(self, config: Optional["LoggingConfig"], output_dir: str):
+    def __init__(self, config: Optional['LoggingConfig'], output_dir: str):
         self.config = config
         self.output_dir = output_dir
         self._writers: Dict[str, Any] = {}
@@ -2586,46 +2544,40 @@ class RunTracker:
         self._loss_count = 0
         self._logged_prompts = set()
         import uuid
-
         from twinkle.metric import create_metrics_reporter
 
         self.run_id = uuid.uuid4().hex
         self._metric_reporter = (
             create_metrics_reporter(
                 {
-                    "jsonl": {
-                        "path": os.path.join(output_dir, "metrics_raw.jsonl"),
-                        "summary_path": os.path.join(output_dir, "summary.json"),
-                        "append": True,
-                        "batch_size": 1,
+                    'jsonl': {
+                        'path': os.path.join(output_dir, 'metrics_raw.jsonl'),
+                        'summary_path': os.path.join(output_dir, 'summary.json'),
+                        'append': True,
+                        'batch_size': 1,
                     }
                 },
                 run_id=self.run_id,
-            )
-            if _is_main_process()
-            else None
-        )
+            ) if _is_main_process() else None)
         if config is None or not _is_main_process():
             return
         reporters = {name.lower() for name in config.report_to}
-        reporters.discard("none")
+        reporters.discard('none')
         unknown = reporters - _SUPPORTED_REPORTERS
         if unknown:
             raise ValueError(
                 f'Unsupported report_to values: {sorted(unknown)}. Supported: {sorted(_SUPPORTED_REPORTERS)} or "none".'
             )
         for reporter in sorted(reporters):
-            getattr(self, f"_setup_{reporter}")()
+            getattr(self, f'_setup_{reporter}')()
 
     def should_log(self, step: int, *, epoch_end: bool = False) -> bool:
-        if self.config is None or self.config.logging_strategy == "no":
+        if self.config is None or self.config.logging_strategy == 'no':
             return False
-        if self.config.logging_strategy == "epoch":
+        if self.config.logging_strategy == 'epoch':
             return epoch_end
-        return bool(
-            (self.config.logging_first_step and step == 1)
-            or (self.config.logging_steps and step % self.config.logging_steps == 0)
-        )
+        return bool((self.config.logging_first_step and step == 1)
+                    or (self.config.logging_steps and step % self.config.logging_steps == 0))
 
     def record(self, record) -> None:
         """Send a typed observation through the existing metric output pipeline."""
@@ -2634,9 +2586,13 @@ class RunTracker:
                 record = replace(record, context_key=self.run_id)
             self._metric_reporter.record(record)
 
-    def log(
-        self, metrics: Dict[str, Any], step: int, *, epoch_end: bool = False, persist: bool = True, stage: str = "train"
-    ) -> Dict[str, Any]:
+    def log(self,
+            metrics: Dict[str, Any],
+            step: int,
+            *,
+            epoch_end: bool = False,
+            persist: bool = True,
+            stage: str = 'train') -> Dict[str, Any]:
         """Filter and write one metric record; returns the record actually emitted.
 
         ``persist=False`` fans the record out to the console and writers without writing it to
@@ -2651,25 +2607,25 @@ class RunTracker:
             # percentage strings need Swift's conversion.
             raw = {key: _raw_metric_value(value) for key, value in metrics.items()}
             self.record(
-                MetricRecord(stage=stage, optimizer_step=step, values=raw, attributes={"step_unit": "optimizer_update"})
-            )
+                MetricRecord(
+                    stage=stage, optimizer_step=step, values=raw, attributes={'step_unit': 'optimizer_update'}))
         if not self.should_log(step, epoch_end=epoch_end):
             return filtered
         scalars = {}
         for key, value in filtered.items():
-            if key == "step":
+            if key == 'step':
                 continue
             number = _coerce_scalar(value)
             if number is not None:
                 scalars[key] = number
-        writer = self._writers.get("tensorboard")
+        writer = self._writers.get('tensorboard')
         if writer is not None:
             for key, value in scalars.items():
                 writer.add_scalar(key, value, step)
-        writer = self._writers.get("wandb")
+        writer = self._writers.get('wandb')
         if writer is not None:
             writer.log(scalars, step=step)
-        writer = self._writers.get("swanlab")
+        writer = self._writers.get('swanlab')
         if writer is not None:
             writer.log(scalars, step=step)
         return filtered
@@ -2677,13 +2633,13 @@ class RunTracker:
     @property
     def logs_prompts(self) -> bool:
         """Whether :meth:`log_prompts` writes anything (W&B unique-prompt logging is on)."""
-        return bool(self.config and self.config.wandb_log_unique_prompts and self._writers.get("wandb") is not None)
+        return bool(self.config and self.config.wandb_log_unique_prompts and self._writers.get('wandb') is not None)
 
     def log_prompts(self, rows: Iterable[Tuple[Any, str]], step: int) -> None:
         """Log each distinct ``(prompt, completion)`` pair once when W&B prompt logging is enabled."""
         if not self.logs_prompts:
             return
-        writer = self._writers["wandb"]
+        writer = self._writers['wandb']
         table = []
         for prompt, completion in rows:
             prompt_key = json.dumps(prompt, ensure_ascii=False, sort_keys=True, default=str)
@@ -2692,49 +2648,49 @@ class RunTracker:
             self._logged_prompts.add(prompt_key)
             table.append([prompt_key, completion])
         if table:
-            writer.log({"completions": writer.Table(columns=["prompt", "completion"], data=table)}, step=step)
+            writer.log({'completions': writer.Table(columns=['prompt', 'completion'], data=table)}, step=step)
 
     def close(self) -> None:
         if self._metric_reporter is not None:
             self._metric_reporter.close()
-        writer = self._writers.get("tensorboard")
+        writer = self._writers.get('tensorboard')
         if writer is not None:
             writer.close()
-        writer = self._writers.get("wandb")
+        writer = self._writers.get('wandb')
         if writer is not None:
             writer.finish()
-        writer = self._writers.get("swanlab")
+        writer = self._writers.get('swanlab')
         if writer is not None:
-            finish = getattr(writer, "finish", None)
+            finish = getattr(writer, 'finish', None)
             if finish is not None:
                 finish()
         self._writers.clear()
 
     def _filter_metrics(self, metrics: Dict[str, Any]) -> Dict[str, Any]:
         result = dict(metrics)
-        loss = result.get("loss")
+        loss = result.get('loss')
         if isinstance(loss, (int, float)):
             if math.isfinite(loss):
                 self._loss_total += float(loss)
                 self._loss_count += 1
             elif self.config is not None and self.config.logging_nan_inf_filter and self._loss_count:
-                result["loss"] = self._loss_total / self._loss_count
+                result['loss'] = self._loss_total / self._loss_count
         return result
 
     def _setup_tensorboard(self) -> None:
         try:
             from torch.utils.tensorboard import SummaryWriter
         except ImportError as exc:
-            raise ImportError("report_to includes tensorboard; install tensorboard to enable it.") from exc
+            raise ImportError('report_to includes tensorboard; install tensorboard to enable it.') from exc
         config = self.config
-        log_dir = config.tensorboard_dir or config.logging_dir or os.path.join(self.output_dir, "runs")
-        self._writers["tensorboard"] = SummaryWriter(log_dir=log_dir, max_queue=config.tensorboard_queue_size)
+        log_dir = config.tensorboard_dir or config.logging_dir or os.path.join(self.output_dir, 'runs')
+        self._writers['tensorboard'] = SummaryWriter(log_dir=log_dir, max_queue=config.tensorboard_queue_size)
 
     def _setup_wandb(self) -> None:
         try:
             import wandb
         except ImportError as exc:
-            raise ImportError("report_to includes wandb; install wandb to enable it.") from exc
+            raise ImportError('report_to includes wandb; install wandb to enable it.') from exc
         config = self.config
         wandb.init(
             dir=config.logging_dir or self.output_dir,
@@ -2742,13 +2698,13 @@ class RunTracker:
             project=config.wandb_project,
             config=_public_config(config),
         )
-        self._writers["wandb"] = wandb
+        self._writers['wandb'] = wandb
 
     def _setup_swanlab(self) -> None:
         try:
             import swanlab
         except ImportError as exc:
-            raise ImportError("report_to includes swanlab; install swanlab to enable it.") from exc
+            raise ImportError('report_to includes swanlab; install swanlab to enable it.') from exc
         config = self.config
         if config.swanlab_token:
             swanlab.login(config.swanlab_token)
@@ -2761,42 +2717,36 @@ class RunTracker:
             mode=config.swanlab_mode,
             config=_public_config(config),
         )
-        self._writers["swanlab"] = swanlab
+        self._writers['swanlab'] = swanlab
 
 
 def _is_main_process() -> bool:
-    return int(os.environ.get("RANK", "0")) == 0
+    return int(os.environ.get('RANK', '0')) == 0
 
 
-def _public_config(config: "LoggingConfig") -> Dict[str, Any]:
+def _public_config(config: 'LoggingConfig') -> Dict[str, Any]:
     return {key: value for key, value in asdict(config).items() if key not in _SECRET_FIELDS}
 
 
-def _register_swanlab_notification(swanlab: Any, config: "LoggingConfig") -> None:
+def _register_swanlab_notification(swanlab: Any, config: 'LoggingConfig') -> None:
     method = config.swanlab_notification_method
     if method is None:
         return
-    from swanlab.plugin.notification import (
-        DingTalkCallback,
-        DiscordCallback,
-        EmailCallback,
-        LarkCallback,
-        SlackCallback,
-        WXWorkCallback,
-    )
+    from swanlab.plugin.notification import (DingTalkCallback, DiscordCallback, EmailCallback, LarkCallback,
+                                             SlackCallback, WXWorkCallback)
 
     callbacks = {
-        "dingtalk": DingTalkCallback,
-        "discord": DiscordCallback,
-        "email": EmailCallback,
-        "lark": LarkCallback,
-        "slack": SlackCallback,
-        "wxwork": WXWorkCallback,
+        'dingtalk': DingTalkCallback,
+        'discord': DiscordCallback,
+        'email': EmailCallback,
+        'lark': LarkCallback,
+        'slack': SlackCallback,
+        'wxwork': WXWorkCallback,
     }
     callback_cls = callbacks.get(method)
     if callback_cls is None:
-        raise ValueError(f"Unsupported swanlab_notification_method: {method!r}. Supported: {sorted(callbacks)}.")
-    if method == "email":
+        raise ValueError(f'Unsupported swanlab_notification_method: {method!r}. Supported: {sorted(callbacks)}.')
+    if method == 'email':
         required: Iterable[Optional[Any]] = (
             config.swanlab_sender_email,
             config.swanlab_receiver_email,
@@ -2805,8 +2755,7 @@ def _register_swanlab_notification(swanlab: Any, config: "LoggingConfig") -> Non
         )
         if not all(required):
             raise ValueError(
-                "SwanLab email notification requires sender_email, receiver_email, smtp_server, and smtp_port."
-            )
+                'SwanLab email notification requires sender_email, receiver_email, smtp_server, and smtp_port.')
         callback = callback_cls(
             sender_email=config.swanlab_sender_email,
             receiver_email=config.swanlab_receiver_email,
@@ -2820,32 +2769,15 @@ def _register_swanlab_notification(swanlab: Any, config: "LoggingConfig") -> Non
     swanlab.register_callbacks([callback])
 
 
-def single_teacher_id(teacher_model: Optional[List[str]], *, algo: str) -> Optional[str]:
-    """Resolve the one teacher id a single-teacher algorithm distils from, or ``None`` for no teacher.
-
-    ``None``/empty passes through to the caller's own no-teacher semantics; more than one entry
-    is rejected rather than silently training on the first.
-    """
-    if not teacher_model:
-        return None
-    if len(teacher_model) != 1:
-        raise ValueError(
-            f"{algo} distils from a single teacher but RLConfig.teacher_model has "
-            f"{len(teacher_model)} entries ({list(teacher_model)}); pass exactly one, or use "
-            "--rl_type mopd to distil from multiple teachers."
-        )
-    return teacher_model[0]
-
-
 def save_final_checkpoint(model: Any, save: Callable[..., str], *, enabled: bool) -> Optional[str]:
     """Flush asynchronous writes before the optional synchronous final checkpoint."""
     if enabled:
         # The final save is synchronous and its args.json must land after every background write;
         # the remote handle has no background writer, so the wait is a no-op there.
-        wait_async = getattr(model, "wait_async_saves", None)
+        wait_async = getattr(model, 'wait_async_saves', None)
         if callable(wait_async):
             wait_async()
-        return save("checkpoint-final", is_final=True)
+        return save('checkpoint-final', is_final=True)
     return None
 
 
@@ -2859,22 +2791,23 @@ class Checkpointer:
     def __init__(
         self,
         model: Any,
-        state: "StepState",
-        checkpoint_config: Optional["CheckpointConfig"],
-        dataset_config: Optional["DatasetConfig"],
-        distributed_config: "DistributedConfig",
-        tuner_config: Optional["TunerConfig"],
+        state: 'StepState',
+        checkpoint_config: Optional['CheckpointConfig'],
+        dataset_config: Optional['DatasetConfig'],
+        distributed_config: 'DistributedConfig',
+        tuner_config: Optional['TunerConfig'],
         *,
         output_dir: str,
         dataloader: Any = None,
         component_states: Optional[Callable[[], Dict[str, dict]]] = None,
+        args_writer: Optional[Callable[[str], None]] = None,
     ) -> None:
         self.model, self.state = model, state
         self.knobs = build_save_knobs(
-            checkpoint_config, dataset_config, distributed_config, tuner_config, output_dir=output_dir
-        )
+            checkpoint_config, dataset_config, distributed_config, tuner_config, output_dir=output_dir)
         self._dataloader = dataloader
         self._component_states = component_states
+        self._args_writer = args_writer
 
     def save(self, name: str, is_final: bool = False) -> str:
         """One training checkpoint: the twinkle-native write, the converted adapter, the hub push."""
@@ -2884,11 +2817,11 @@ class Checkpointer:
             consumed, components = state.global_step, self._component_states()
         else:
             # Under ray the dataloader is a proxy: its position is only readable via the remote call.
-            get_state = getattr(self._dataloader, "get_state", None)
+            get_state = getattr(self._dataloader, 'get_state', None)
             dataloader_state = get_state() if get_state is not None else {}
-            consumed = int(dataloader_state.get("consumed_train_samples", 0))
-            components = {"dataloader": dataloader_state}
-        return save_training_step(
+            consumed = int(dataloader_state.get('consumed_train_samples', 0))
+            components = {'dataloader': dataloader_state}
+        ckpt_dir = save_training_step(
             self.model,
             state.handler,
             name,
@@ -2897,6 +2830,9 @@ class Checkpointer:
             component_states=components,
             is_final=is_final,
         )
+        if self._args_writer is not None and not self.knobs.remote:
+            self._args_writer(ckpt_dir)
+        return ckpt_dir
 
     def snapshot_initial_adapter(self) -> None:
         """Before any training step: a base-modifying LoRA init (pissa ...) needs its initial snapshot."""

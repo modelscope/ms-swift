@@ -61,9 +61,8 @@ def _is_network_error(exc: BaseException) -> bool:
     EntryNotFoundError); real-error keywords are scanned before connectivity ones; anything
     unrecognized counts as a real error and propagates.
     """
-    import socket
-
     import requests.exceptions as req_exc
+    import socket
     from datasets import exceptions as ds_exceptions
     from huggingface_hub import errors as hf_errors
 
@@ -94,9 +93,9 @@ def _is_network_error(exc: BaseException) -> bool:
     real_keywords = ('401', '403', '404', 'gated', 'private', 'unauthorized', 'forbidden', 'auth')
     if any(keyword in msg for keyword in real_keywords):
         return False
-    network_keywords = ('connection', 'timed out', 'timeout', 'name or service not known',
-                        'name resolution', 'failed to resolve', 'unreachable', 'getaddrinfo',
-                        'max retries', "couldn't reach", 'offline', 'temporary failure', 'network')
+    network_keywords = ('connection', 'timed out', 'timeout', 'name or service not known', 'name resolution',
+                        'failed to resolve', 'unreachable', 'getaddrinfo', 'max retries', "couldn't reach", 'offline',
+                        'temporary failure', 'network')
     if any(keyword in msg for keyword in network_keywords):
         return True
     return False
@@ -104,10 +103,9 @@ def _is_network_error(exc: BaseException) -> bool:
 
 def _offline_cache_error(describe: str, exc: BaseException) -> Exception:
     """Error for "offline and dataset not cached", naming the dataset and chaining the cause."""
-    return ConnectionError(
-        f'Cannot load dataset {describe} offline: it is not present in the local cache '
-        f'({type(exc).__name__}: {exc}). Either connect once and load it so it gets cached, '
-        f'or point --dataset at the local directory/file that already holds it.')
+    return ConnectionError(f'Cannot load dataset {describe} offline: it is not present in the local cache '
+                           f'({type(exc).__name__}: {exc}). Either connect once and load it so it gets cached, '
+                           f'or point --dataset at the local directory/file that already holds it.')
 
 
 def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
@@ -117,11 +115,10 @@ def _resolve_hashed_cache_config(dataset_id: str, subset_name: str):
     a complete plain-name build already exists (upstream handles it) or nothing matches.
     """
     import glob
-    from pathlib import Path
-
     import json
     from datasets.naming import camelcase_to_snakecase
     from modelscope.utils.config_ds import MS_DATASETS_CACHE
+    from pathlib import Path
     parts = dataset_id.split('/')
     parts[-1] = camelcase_to_snakecase(parts[-1])
     root = os.path.join(MS_DATASETS_CACHE, '___'.join(parts))
@@ -299,9 +296,9 @@ class MSHub:
         from modelscope import MsDataset
         from packaging import version
         if trust_remote_code:
-            logger.warning('loading dataset %s with trust_remote_code=True: the dataset repo\'s own Python '
-                           'script will execute inside this process. Only use dataset sources you trust.',
-                           dataset_id)
+            logger.warning(
+                'loading dataset %s with trust_remote_code=True: the dataset repo\'s own Python '
+                'script will execute inside this process. Only use dataset sources you trust.', dataset_id)
         cls.try_login(token)
         if revision is None or revision == 'main':
             revision = 'master'
@@ -324,8 +321,7 @@ class MSHub:
         def offline_fn():
             return _ms_offline_load(dataset_id, subset_name, split, streaming, revision, download_mode, load_kwargs)
 
-        return _load_with_cache_fallback(
-            online_fn, offline_fn, describe=f'ms://{dataset_id}:{subset_name}#{split}')
+        return _load_with_cache_fallback(online_fn, offline_fn, describe=f'ms://{dataset_id}:{subset_name}#{split}')
 
     @classmethod
     def download_model(cls,
@@ -380,15 +376,9 @@ class HFHub:
         def offline_fn():
             # Forced-offline mode makes datasets resolve via CachedDatasetModuleFactory against
             # HF_DATASETS_CACHE; revision/download_mode are dropped as the cache scan ignores them.
-            return load_dataset(
-                dataset_id,
-                name=subset_name,
-                split=split,
-                streaming=streaming,
-                num_proc=num_proc)
+            return load_dataset(dataset_id, name=subset_name, split=split, streaming=streaming, num_proc=num_proc)
 
-        return _load_with_cache_fallback(
-            online_fn, offline_fn, describe=f'hf://{dataset_id}:{subset_name}#{split}')
+        return _load_with_cache_fallback(online_fn, offline_fn, describe=f'hf://{dataset_id}:{subset_name}#{split}')
 
     @classmethod
     def download_model(cls,
@@ -466,9 +456,8 @@ def safe_snapshot_download(model_id_or_path: str,
     if sep:
         # A scheme left at this point has no resolver here. Falling through would send it to the
         # hub as an organisation name and surface a 404 that says nothing about the real mistake.
-        raise ValueError(
-            f'{model_id_or_path!r} is not a source this function resolves: use a local directory, '
-            'a hub repo id (optionally prefixed hf:// or ms://), or an oss:// / s3:// URL.')
+        raise ValueError(f'{model_id_or_path!r} is not a source this function resolves: use a local directory, '
+                         'a hub repo id (optionally prefixed hf:// or ms://), or an oss:// / s3:// URL.')
     if check_local:
         model_suffix = model_id_or_path.rsplit('/', 1)[-1]
         if os.path.exists(model_suffix):

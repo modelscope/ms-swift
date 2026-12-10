@@ -1,9 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 from __future__ import annotations
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from datasets import Dataset as HfDataset
 from torch.utils.data import Dataset
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from swift.dev.utils import get_logger
 from ._diagnostics import note_row_error
@@ -12,7 +12,7 @@ from .preprocessor import MeasurePreprocessor
 if TYPE_CHECKING:
     from swift.dev.template import Template
 
-__all__ = ["SwiftDataset"]
+__all__ = ['SwiftDataset']
 
 logger = get_logger()
 
@@ -29,7 +29,7 @@ class SwiftDataset(Dataset):
     def __init__(
         self,
         dataset: HfDataset,
-        template: "Template",
+        template: 'Template',
         *,
         num_proc: int = 1,
         load_from_cache_file: bool = True,
@@ -78,13 +78,11 @@ class SwiftDataset(Dataset):
         )
         # A row the template splits into several sequences carries one length per sequence; the row
         # travels as a unit, so what a consumer wants is the total.
-        lengths = [sum(length) if isinstance(length, (list, tuple)) else length for length in measured["lengths"]]
+        lengths = [sum(length) if isinstance(length, (list, tuple)) else length for length in measured['lengths']]
         unusable = sum(1 for length in lengths if not length)
         if unusable:
-            logger.info(
-                f"{unusable} of {len(lengths)} rows could not be encoded and are marked unusable. "
-                "Raise `max_length` or change `truncation_strategy` to keep them."
-            )
+            logger.info(f'{unusable} of {len(lengths)} rows could not be encoded and are marked unusable. '
+                        'Raise `max_length` or change `truncation_strategy` to keep them.')
         return lengths
 
     def encode_row(self, row: Dict[str, Any]) -> Dict[str, Any]:
@@ -111,8 +109,8 @@ class SwiftDataset(Dataset):
             if not isinstance(e, MaxLengthError):
                 note_row_error(
                     self,
-                    "👆👆👆There are errors in the template.encode, so this row is "
-                    "unusable and the reader will serve another in its place.",
+                    '👆👆👆There are errors in the template.encode, so this row is '
+                    'unusable and the reader will serve another in its place.',
                 )
             raise
 

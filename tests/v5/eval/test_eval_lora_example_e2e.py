@@ -1,7 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import gc
 import os
-
 import pytest
 
 from tests.v5.eval.conftest import MODEL, read_jsonl, run_eval_cli
@@ -40,16 +39,26 @@ def test_eval_lora_example_scores_live_adapter_end_to_end(tmp_path, lora_adapter
     out_dir = tmp_path / 'eval_output'
     jsonl = out_dir / 'results.jsonl'
     proc = run_eval_cli([
-        '--model', MODEL,
-        '--adapters', lora_adapter,
-        '--infer_backend', 'vllm',
-        '--eval_dataset', 'gsm8k',
-        '--eval_limit', '5',
-        '--eval_num_proc', '8',
-        '--eval_generation_config', '{"max_tokens": 256, "temperature": 0.0}',
-        '--vllm_gpu_memory_utilization', '0.5',
-        '--eval_output_dir', str(out_dir),
-        '--result_jsonl', str(jsonl),
+        '--model',
+        MODEL,
+        '--adapters',
+        lora_adapter,
+        '--infer_backend',
+        'vllm',
+        '--eval_dataset',
+        'gsm8k',
+        '--eval_limit',
+        '5',
+        '--eval_num_proc',
+        '8',
+        '--eval_generation_config',
+        '{"max_tokens": 256, "temperature": 0.0}',
+        '--vllm_gpu_memory_utilization',
+        '0.5',
+        '--eval_output_dir',
+        str(out_dir),
+        '--result_jsonl',
+        str(jsonl),
     ])
     # A non-zero exit here would mean the engine rejected the live adapter (LoRA not enabled, or adapter_path
     # not honoured per request) -- the exact failure eval_lora.sh's live-load path must never hit.

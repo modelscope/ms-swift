@@ -9,7 +9,7 @@ from swift.dev.processor import InputProcessor
 
 
 def _collate(rows):
-    return InputProcessor(framework="transformers").collate_fn([dict(r) for r in rows])[0]
+    return InputProcessor(framework='transformers').collate_fn([dict(r) for r in rows])[0]
 
 
 def test_qwen_audio_contract_keeps_batched_layout():
@@ -18,12 +18,18 @@ def test_qwen_audio_contract_keeps_batched_layout():
     f0 = torch.arange(1 * freq * time, dtype=torch.float32).reshape(1, freq, time)
     f1 = torch.full((1, freq, time), -1.0)
     rows = [
-        {"input_features": f0.clone(), "feature_attention_mask": torch.ones(1, time, dtype=torch.long)},
-        {"input_features": f1.clone(), "feature_attention_mask": torch.ones(1, time, dtype=torch.long)},
+        {
+            'input_features': f0.clone(),
+            'feature_attention_mask': torch.ones(1, time, dtype=torch.long)
+        },
+        {
+            'input_features': f1.clone(),
+            'feature_attention_mask': torch.ones(1, time, dtype=torch.long)
+        },
     ]
     collated = _collate(rows)
-    feats = collated["input_features"]
-    mask = collated["feature_attention_mask"]
+    feats = collated['input_features']
+    mask = collated['feature_attention_mask']
     # get_audio_features wants [batch, freq, time] + [batch, time] -- NOT the channels-last fold.
     assert feats.shape == (2, freq, time), tuple(feats.shape)
     assert mask.shape == (2, time), tuple(mask.shape)
@@ -37,14 +43,20 @@ def test_qwen_audio_contract_keeps_multi_audio_leading_dim():
     n, freq, time = 3, 8, 16
     feats_in = torch.randn(n, freq, time)
     rows = [
-        {"input_features": feats_in.clone(), "feature_attention_mask": torch.ones(n, time, dtype=torch.long)},
-        {"input_features": torch.zeros(1, freq, time), "feature_attention_mask": torch.ones(1, time, dtype=torch.long)},
+        {
+            'input_features': feats_in.clone(),
+            'feature_attention_mask': torch.ones(n, time, dtype=torch.long)
+        },
+        {
+            'input_features': torch.zeros(1, freq, time),
+            'feature_attention_mask': torch.ones(1, time, dtype=torch.long)
+        },
     ]
     collated = _collate(rows)
     # dim-0 concat: 3 audios + 1 audio.
-    assert collated["input_features"].shape == (n + 1, freq, time), tuple(collated["input_features"].shape)
-    assert collated["feature_attention_mask"].shape == (n + 1, time)
-    assert torch.equal(collated["input_features"][:n], feats_in)
+    assert collated['input_features'].shape == (n + 1, freq, time), tuple(collated['input_features'].shape)
+    assert collated['feature_attention_mask'].shape == (n + 1, time)
+    assert torch.equal(collated['input_features'][:n], feats_in)
 
 
 def test_gemma4_channels_last_contract_preserved():
@@ -53,12 +65,18 @@ def test_gemma4_channels_last_contract_preserved():
     f0 = torch.arange(p0 * p1, dtype=torch.float32).reshape(p0, p1)
     f1 = torch.full((p0, p1), -2.0)
     rows = [
-        {"input_features": f0.clone(), "input_features_mask": torch.ones(p0, dtype=torch.long)},
-        {"input_features": f1.clone(), "input_features_mask": torch.ones(p0, dtype=torch.long)},
+        {
+            'input_features': f0.clone(),
+            'input_features_mask': torch.ones(p0, dtype=torch.long)
+        },
+        {
+            'input_features': f1.clone(),
+            'input_features_mask': torch.ones(p0, dtype=torch.long)
+        },
     ]
     collated = _collate(rows)
-    feats = collated["input_features"]
-    mask = collated["input_features_mask"]
+    feats = collated['input_features']
+    mask = collated['input_features_mask']
     # 2-D per-sample -> trailing singleton, batch folded into dim 0.
     assert feats.shape == (2 * p0, p1, 1), tuple(feats.shape)
     assert mask.shape == (2 * p0, p1), tuple(mask.shape)

@@ -2,7 +2,6 @@
 """The graph version gate on the product's own upgrade path (no binding replaced)."""
 from swift.dev.webui import upgrade
 from swift.dev.webui.graph import Graph
-
 from ._fakes import base_declaration
 
 

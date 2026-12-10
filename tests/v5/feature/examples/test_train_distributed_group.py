@@ -1,10 +1,9 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import os
+import pytest
 import signal
 import subprocess
 import sys
-
-import pytest
 
 from tests.v5.feature.examples.conftest import MODEL_INSTRUCT, assert_smoke
 
@@ -15,12 +14,7 @@ def _launch(cmd, env, *, timeout=1200):
     """Bounded subprocess launch with the caller's env; kills the process group on timeout because
     torchrun's worker grandchildren inherit the pipes, so a plain timeout never fires."""
     proc = subprocess.Popen(
-        cmd,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True)
+        cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired as expired:
@@ -37,28 +31,50 @@ def test_multi_gpu_torchrun_example_smokes(tmp_path, sft_rows):
     the exit code and landed checkpoint cover routing, rendezvous, both ranks and the final save."""
     out_dir = str(tmp_path / 'mg_torchrun_out')
     argv = [
-        '--mode', 'local',
-        '--model', MODEL_INSTRUCT,
-        '--task_type', 'causal_lm',
-        '--torch_dtype', 'bfloat16',
-        '--attn_impl', 'flash_attention_2',
-        '--dataset', sft_rows,
-        '--tuner', 'lora',
-        '--lora_rank', '8',
-        '--lora_alpha', '32',
-        '--target_modules', 'all-linear',
-        '--parallel_spec', 'dp2',
-        '--max_steps', '3',
-        '--per_device_train_batch_size', '2',
-        '--gradient_accumulation_steps', '4',
-        '--learning_rate', '1e-4',
-        '--lr_scheduler', 'cosine',
-        '--warmup_ratio', '0.05',
-        '--max_length', '2048',
-        '--logging_steps', '1',
-        '--save_steps', '100',
-        '--output_dir', out_dir,
-        '--report_to', 'none',
+        '--mode',
+        'local',
+        '--model',
+        MODEL_INSTRUCT,
+        '--task_type',
+        'causal_lm',
+        '--torch_dtype',
+        'bfloat16',
+        '--attn_impl',
+        'flash_attention_2',
+        '--dataset',
+        sft_rows,
+        '--tuner',
+        'lora',
+        '--lora_rank',
+        '8',
+        '--lora_alpha',
+        '32',
+        '--target_modules',
+        'all-linear',
+        '--parallel_spec',
+        'dp2',
+        '--max_steps',
+        '3',
+        '--per_device_train_batch_size',
+        '2',
+        '--gradient_accumulation_steps',
+        '4',
+        '--learning_rate',
+        '1e-4',
+        '--lr_scheduler',
+        'cosine',
+        '--warmup_ratio',
+        '0.05',
+        '--max_length',
+        '2048',
+        '--logging_steps',
+        '1',
+        '--save_steps',
+        '100',
+        '--output_dir',
+        out_dir,
+        '--report_to',
+        'none',
     ]
     env = dict(os.environ)
     env.update({
@@ -83,28 +99,50 @@ def test_multi_gpu_ray_example_smokes(tmp_path, sft_rows):
     out_dir = str(tmp_path / 'mg_ray_out')
     from swift.dev.cli.sft import sft_main
     history = sft_main([
-        '--model', MODEL_INSTRUCT,
-        '--task_type', 'causal_lm',
-        '--torch_dtype', 'bfloat16',
-        '--attn_impl', 'flash_attention_2',
-        '--dataset', sft_rows,
-        '--tuner', 'lora',
-        '--lora_rank', '8',
-        '--lora_alpha', '32',
-        '--target_modules', 'all-linear',
-        '--mode', 'ray',
-        '--nproc_per_node', '2',
-        '--max_steps', '3',
-        '--per_device_train_batch_size', '2',
-        '--gradient_accumulation_steps', '4',
-        '--learning_rate', '1e-4',
-        '--lr_scheduler', 'cosine',
-        '--warmup_ratio', '0.05',
-        '--max_length', '2048',
-        '--logging_steps', '1',
-        '--save_steps', '100',
-        '--output_dir', out_dir,
-        '--report_to', 'none',
+        '--model',
+        MODEL_INSTRUCT,
+        '--task_type',
+        'causal_lm',
+        '--torch_dtype',
+        'bfloat16',
+        '--attn_impl',
+        'flash_attention_2',
+        '--dataset',
+        sft_rows,
+        '--tuner',
+        'lora',
+        '--lora_rank',
+        '8',
+        '--lora_alpha',
+        '32',
+        '--target_modules',
+        'all-linear',
+        '--mode',
+        'ray',
+        '--nproc_per_node',
+        '2',
+        '--max_steps',
+        '3',
+        '--per_device_train_batch_size',
+        '2',
+        '--gradient_accumulation_steps',
+        '4',
+        '--learning_rate',
+        '1e-4',
+        '--lr_scheduler',
+        'cosine',
+        '--warmup_ratio',
+        '0.05',
+        '--max_length',
+        '2048',
+        '--logging_steps',
+        '1',
+        '--save_steps',
+        '100',
+        '--output_dir',
+        out_dir,
+        '--report_to',
+        'none',
     ])
     assert_smoke(history, out_dir, 'causal_lm')
     # Tear the ray session down so later modules in the same pytest process start clean.

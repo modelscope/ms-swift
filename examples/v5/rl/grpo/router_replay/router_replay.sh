@@ -1,6 +1,8 @@
 # v5 GRPO with MoE ROUTING REPLAY (R2/R3) -- a feature sub-example of ../grpo.sh, for a Qwen3-MoE policy.
+export USE_SWIFT_V5=1
+
 #
-# The default v5 CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
+# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type grpo` dispatches to
 # swift.dev.recipe.grpo.run_grpo. Read ../grpo.sh FIRST: this file changes only how the MoE router is handled in
 # the training forward, not the GRPO objective. Everything GRPO means is explained there.
 #
@@ -23,7 +25,7 @@
 #         recomputing -- switch to R2 in that case.
 #
 # Hard constraints (validate refuses the illegal ones up front; the model/engine ones are loud runtime errors):
-#   - GRPO-ONLY. R2/R3 replay is driven inside GRPOLoop; the RFT/GKD/OPSD/PPO loops build their own
+#   - GRPO-ONLY. R2/R3 replay is driven inside GRPOLoop; the RFT/GKD/PPO loops build their own
 #     forward_backward kwargs without it, so `--router_replay_mode` on a non-GRPO run is rejected.
 #   - MoE-ONLY. A dense policy has no expert routing to record, so R2 on a dense model raises at runtime.
 #   - CHORD-INCOMPATIBLE. CHORD's auxiliary SFT rows carry no expert routing, so they cannot share the replay
@@ -45,11 +47,11 @@
 # path executed: R2's RECORD is fail-loudly (a dense policy or dead wiring returns no routing and raises).
 #
 # DEVICES: Qwen3-30B-A3B is a 30B-total / 3B-active MoE (~60GB bf16). The default below runs colocate over 4
-# cards; pick FREE cards (this box keeps GPU 0 busy). Adjust CUDA_VISIBLE_DEVICES, --nproc_per_node and
+# cards; pick FREE cards (this box keeps GPU 0 busy). Adjust CUDA_VISIBLE_DEVICES, --parallel_spec dp4 and
 # --vllm_gpu_memory_utilization to the cards/memory you actually have.
 #
 # This is a real training scaffold. For a fast smoke run shrink the bounded dimensions only: a tiny slice
-# (`#64`), --max_steps 4, a short --max_completion_length, and fewer --nproc_per_node. Keep
+# (`#64`), --max_steps 4, a short --max_completion_length, and fewer --parallel_spec dp4. Keep
 # --router_replay_mode and the attention-only --target_modules -- they are the legality-defining flags; the
 # MoE model itself CANNOT be shrunk (the expert routing IS the feature), so this example needs a real MoE.
 # MEASURED: not run — FAIL: vLLM sampler OOM (2026-11-24)
@@ -66,7 +68,7 @@ swift rl \
     --torch_dtype bfloat16 \
     --orm accuracy \
     --router_replay_mode R2 \
-    --nproc_per_node 4 \
+    --parallel_spec dp4 \
     --vllm_mode colocate \
     --vllm_gpu_memory_utilization 0.4 \
     --num_generations 8 \
