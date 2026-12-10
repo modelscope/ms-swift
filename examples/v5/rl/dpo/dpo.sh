@@ -1,4 +1,4 @@
-# v5 Direct Preference Optimization (DPO) with LoRA, on 2 GPUs through Ray.
+# v5 Direct Preference Optimization (DPO) with LoRA, on one GPU through Ray.
 export USE_SWIFT_V5=1
 
 #
@@ -48,9 +48,9 @@ export USE_SWIFT_V5=1
 # --padding_free true is wired for the paired family and improves throughput on length-varied pairs.
 #
 # Placement: the offline preference family runs mode='ray' like every RL path -- the policy is a Ray actor on
-# the 'model' DeviceGroup -- but it rolls out NOTHING, so there is no vLLM sampler and no vllm_mode flag. The
-# dev CLI forces mode=ray for --rlhf_type dpo; --parallel_spec dp2 sets the trainer width because in Ray mode the driver
-# orchestrates and holds no GPU (it sizes the data-parallel actor group).
+# the 'model' DeviceGroup -- but it rolls out NOTHING, so there is no vLLM sampler. The dev CLI forces
+# mode=ray for --rlhf_type dpo. No --parallel_spec is written: without one the trainer takes every visible
+# card, one data-parallel rank per card, so CUDA_VISIBLE_DEVICES alone sets the width.
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
 # select a cuDNN attention kernel whose BACKWARD returns NaN on some torch/cuDNN builds (reproduced on torch
@@ -59,37 +59,24 @@ export USE_SWIFT_V5=1
 # needs the flash-attn package and an Ampere+ GPU. If your stack does not hit the SDPA NaN you may drop the
 # flag (or pass --attn_impl sdpa/eager), but flash_attention_2 is the safe default for bf16 preference training.
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Adjust
-# CUDA_VISIBLE_DEVICES to the cards you actually have; a LoRA DPO on a 7B fits a single ~24GB card, so
-# --parallel_spec dp1 with one device also works (the global batch is per_device * dp * grad_accum, so double
-# --gradient_accumulation_steps to 16 to keep the same effective batch when dp drops from 2 to 1).
+# DEVICES: one card; pick a free one in CUDA_VISIBLE_DEVICES. The global batch is
+# per_device * dp * grad_accum, so raise --gradient_accumulation_steps when fewer cards are visible.
 #
 # This is a real training scaffold (a full pass over a 10000-row slice), not a 2-step demo, so it downloads a
 # 7B policy and runs a while. For a fast smoke run, shrink everything at once: a smaller policy
 # (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
 # MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type dpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
-    --beta 0.1 \
-    --parallel_spec dp2 \
     --num_train_epochs 1 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
     --learning_rate 1e-4 \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

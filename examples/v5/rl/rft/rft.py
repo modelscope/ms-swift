@@ -26,7 +26,7 @@ def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as rft.sh."""
     return RecipeConfigs(
         model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
             max_length=3072,
@@ -37,16 +37,17 @@ def build_configs() -> RecipeConfigs:
         train=TrainConfig(
             num_train_epochs=1,
             per_device_train_batch_size=2,
-            gradient_accumulation_steps=1,
             learning_rate=1e-4,
             warmup_ratio=0.05,
-            gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_total_limit=2),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
-        generation=GenerationConfig(temperature=1.0),
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
+        generation=GenerationConfig(),
         # Algorithm knobs: rft_num_samples = completions per prompt per round; rft_select = the
         # rejection rule; rft_iterations = rounds. No beta / epsilon: no KL term, no clipping.
         rl=RLConfig(

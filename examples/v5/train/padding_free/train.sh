@@ -21,25 +21,15 @@ export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --dataset 'swift/self-cognition#2000' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --padding_free true \
     --attn_impl flash_attention_2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 4 \
     --gradient_accumulation_steps 4 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
     --split_dataset_ratio 0.01 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

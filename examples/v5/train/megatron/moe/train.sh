@@ -38,10 +38,6 @@ swift sft \
     --backend megatron \
     --model Qwen/Qwen3-30B-A3B \
     --dataset 'swift/self-cognition#600' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --expert_model_parallel_size 4 \
     --moe_token_dispatcher_type alltoall \
     --moe_grouped_gemm true \
@@ -53,15 +49,10 @@ swift sft \
     --recompute_method uniform \
     --recompute_num_layers 1 \
     --finetune true \
-    --cross_entropy_loss_fusion true \
     --attention_backend flash \
-    --lr 1e-4 \
     --min_lr 1e-5 \
     --lr_warmup_fraction 0.05 \
     --num_train_epochs 3 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
-    --save_safetensors true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

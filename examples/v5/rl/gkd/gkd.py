@@ -12,22 +12,23 @@ def build_configs() -> RecipeConfigs:
     """Full-vocab GKD with a separate frozen model teacher."""
     return RecipeConfigs(
         model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(template='qwen3_5', max_length=8192),
         dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#5000']),
         train=TrainConfig(
             num_train_epochs=1,
             per_device_train_batch_size=4,
-            gradient_accumulation_steps=1,
             learning_rate=2e-5,
             warmup_ratio=0.05,
-            gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(
             output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2, save_only_model=True),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
         rl=RLConfig(
             rl_type='gkd',
             teacher_model=['Qwen/Qwen3.5-9B'],
@@ -37,7 +38,7 @@ def build_configs() -> RecipeConfigs:
             num_generations=1,
             max_completion_length=2048,
         ),
-        generation=GenerationConfig(temperature=1.0),
+        generation=GenerationConfig(),
         rollout=RolloutConfig(sampler_mode='colocate', rollout_sampler='vllm', vllm_gpu_memory_utilization=0.5),
         reward=RewardConfig(),
     )

@@ -1,4 +1,4 @@
-# v5 Kahneman-Tversky Optimization (KTO) with LoRA, on 2 GPUs through Ray.
+# v5 Kahneman-Tversky Optimization (KTO) with LoRA, on one GPU through Ray.
 export USE_SWIFT_V5=1
 
 #
@@ -41,7 +41,8 @@ export USE_SWIFT_V5=1
 #
 # Data / NO periodic eval / placement: --dataset is the unpaired kto set. Offline preference training has no
 # eval loop, so there is no --split_dataset_ratio / --eval_steps (an eval split raises NotImplementedError).
-# mode='ray' forced, no vLLM sampler; --parallel_spec dp2 sets the trainer width. `#10000` takes a 10000-row slice of the real
+# mode='ray' forced, no vLLM sampler. No --parallel_spec is written, so the trainer takes every visible card,
+# one data-parallel rank per card. `#10000` takes a 10000-row slice of the real
 # hub dataset AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto. --padding_free true is wired for kto.
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
@@ -50,36 +51,25 @@ export USE_SWIFT_V5=1
 # divergence). flash-attn needs the flash-attn package and an Ampere+ GPU; drop the flag only if your stack does
 # not hit the SDPA NaN.
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Global batch is
-# per_device * dp * grad_accum; --parallel_spec dp1 halves dp, so double --gradient_accumulation_steps to 16.
+# DEVICES: one card; pick a free one in CUDA_VISIBLE_DEVICES. The global batch is
+# per_device * dp * grad_accum, so raise --gradient_accumulation_steps when fewer cards are visible.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
 # MEASURED: VRAM not measured — B 重跑 PASS 4步 (fix tw 5b67b46b/ms d44ba48bf Future物化), 未采B VRAM (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type kto \
     --model Qwen/Qwen3.5-4B \
     --dataset 'AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto#10000' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
-    --beta 0.1 \
     --desirable_weight 1.0 \
     --undesirable_weight 1.0 \
-    --parallel_spec dp2 \
     --num_train_epochs 1 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
     --learning_rate 1e-4 \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

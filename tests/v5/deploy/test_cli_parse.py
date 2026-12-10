@@ -303,3 +303,30 @@ def test_deploy_main_hands_the_sampler_layout_to_the_engine_args(fake_model, mon
     deploy_main(['--model', fake_model, '--infer_backend', 'vllm', '--parallel_spec', 'dp2tp2'])
     assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['data_parallel_size']) == (2, 1)
     assert captured['distributed_config'].parallel_spec == 'dp2tp2'
+
+
+def test_bare_deploy_is_one_engine_on_a_multi_card_box(fake_model, monkeypatch):
+    """``swift deploy --model m`` on an 8-card machine names no layout: ONE engine replica, not eight
+    copies on every visible card. A width knob widens that one replica; a replica count the user
+    wrote is kept."""
+    import swift.dev.builder.model as builder_model
+    import swift.dev.config as config_mod
+    import swift.dev.recipe.infer as recipe_mod
+
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 8)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    captured = {}
+    monkeypatch.setattr(config_mod, 'process_and_validate_configs', lambda *a, **k: None)
+    monkeypatch.setattr(recipe_mod, 'run_deploy', lambda *a, **k: captured.update(k))
+
+    def layout(*extra):
+        captured.clear()
+        deploy_main(['--model', fake_model, '--infer_backend', 'vllm', *extra])
+        dist = captured['distributed_config']
+        return dist.parallel_spec, dist.world_size, captured['engine_args'].get('tensor_parallel_size')
+
+    assert layout() == ('dp1', 1, 1)
+    assert layout('--vllm_tensor_parallel_size', '2') == ('tp2', 2, 2)
+    assert layout('--parallel_spec', 'dp8') == ('dp8', 8, 1)
+    assert layout('--parallel_spec', 'tp4') == ('tp4', 4, 4)

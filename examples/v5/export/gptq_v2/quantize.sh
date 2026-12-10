@@ -20,8 +20,6 @@ swift export \
     --attn_impl flash_attention_2 \
     --dataset 'AI-ModelScope/alpaca-gpt4-data-zh#500' \
               'AI-ModelScope/alpaca-gpt4-data-en#500' \
-    --quant_n_samples 256 \
-    --quant_batch_size 1 \
     --max_length 2048 \
     --quant_method gptq_v2 \
     --quant_bits 4 \

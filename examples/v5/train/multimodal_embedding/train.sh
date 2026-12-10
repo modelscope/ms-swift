@@ -24,17 +24,9 @@ swift sft \
     --attn_impl flash_attention_2 \
     --task_type embedding \
     --loss infonce \
-    --torch_dtype bfloat16 \
     --dataset examples/v5/train/data/vl_embedding.jsonl \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --num_train_epochs 3 \
     --per_device_train_batch_size 2 \
-    --gradient_accumulation_steps 1 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 2048 \
     --logging_steps 1 \
@@ -42,5 +34,4 @@ swift sft \
     --save_total_limit 2 \
     --split_dataset_ratio 0 \
     --dataset_num_proc 4 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

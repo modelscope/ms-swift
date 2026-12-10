@@ -35,7 +35,6 @@ swift deploy \
     --sampler vllm \
     --served_model_name policy \
     --host 0.0.0.0 \
-    --port 8000 \
     --route_prefix /api/v1 \
     --api_key EMPTY \
     --enable_data_plane true \

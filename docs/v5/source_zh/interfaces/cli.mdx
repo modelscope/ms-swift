@@ -107,7 +107,10 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl --rlhf_type grpo --sampler_
 USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2 swift rl --rlhf_type grpo --parallel_spec dp2 --sampler_parallel_spec dp1
 ```
 
-`swift infer`、`swift deploy` 和 `swift eval` 没有训练器，这三条命令里的 `--parallel_spec` 是采样器自己的布局：`tp` 和 `pp` 是推理引擎的 tensor 并行数与 pipeline 并行数，`dp` 是引擎副本数（`swift eval` 只启动一个本地引擎，因此只支持 `tp` 和 `pp`）。它与推理引擎自己的并行参数是同一个布局的两种写法：`--parallel_spec dp2tp2` 等价于 `--vllm_tensor_parallel_size 2 --vllm_pipeline_parallel_size 2 --vllm_data_parallel_size 2`（SGLang 对应 `--sglang_tp_size`、`--sglang_pp_size`、`--sglang_dp_size`）。两种写法任选其一，取值不一致时会报错。不写布局时，每张可见卡各放一个副本。
+`swift infer`、`swift deploy` 和 `swift eval` 没有训练器，这三条命令里的 `--parallel_spec` 是采样器自己的布局：`tp` 和 `pp` 是推理引擎的 tensor 并行数与 pipeline 并行数，`dp` 是引擎副本数（`swift eval` 只启动一个本地引擎，因此只支持 `tp` 和 `pp`）。它与推理引擎自己的并行参数是同一个布局的两种写法：`--parallel_spec dp2tp2` 等价于 `--vllm_tensor_parallel_size 2 --vllm_pipeline_parallel_size 2 --vllm_data_parallel_size 2`（SGLang 对应 `--sglang_tp_size`、`--sglang_pp_size`、`--sglang_dp_size`）。两种写法任选其一，取值不一致时会报错。不写布局时：
+
+- `swift infer` 带数据集：每张可见卡各放一个副本。
+- 交互模式（`swift infer --model <model>`，不带数据集）和 `swift deploy`：只启动一个副本、占一张卡；需要多个副本时写明 `dp`（如 `--parallel_spec dp4`）。
 
 ```bash
 # 4 张卡：2 个副本，每个副本是 tensor 并行数为 2 的引擎
@@ -285,7 +288,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 
 ## 训练参数
 
-- 🔥learning_rate: 学习率。默认为 1e-5；LoRA 训练通常设置为 1e-4。
+- 🔥learning_rate: 学习率。不传时按训练类型取默认值：全参 SFT 为 1e-5，`swift rl` 的各算法为 1e-6；LoRA 等适配器训练取对应的十倍，即 SFT 为 1e-4、RL 为 1e-5。显式传入时以传入值为准；日志中的 `Setting learning_rate=...` 一行给出实际采用的学习率。
   - 提示：设置 `min_lr` 需配合 `--lr_scheduler cosine_with_min_lr`（transformers）或 Megatron 的 `min_lr`。
 - lr_scheduler: 学习率调度器，由命名解析，也可传入外部类或源码；常见选择 `linear`，`constant`，`cosine_with_min_lr`。默认为 `cosine`。
 - lr_scheduler_kwargs: 调度器的其他参数，json 字符串。默认为 None。

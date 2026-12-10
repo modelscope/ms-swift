@@ -7,10 +7,10 @@ export USE_SWIFT_V5=1
 #   ORM channel -- a pure FUNCTION (accuracy = MathAccuracy, backed by math_verify) passed as an item of
 #                  --orm. It scores the sampled text and needs no GPU.
 #
-# A GPU-resident reward model needs its own Ray DeviceGroup, so mode=ray is REQUIRED (run_infer raises
-# otherwise). plan_sampling_device_groups sizes every role off parallel_spec: with dp2 the
-# sampler gets GPUs [0,1] and the PRM group gets [2,3] -- 4 GPUs total. Inside the sampler's 2 GPUs,
-# tp=pp=cp=1 so dp_size = 2 // 1 = 2: the sampler runs data-parallel across [0,1].
+# A GPU-resident reward model needs its own Ray DeviceGroup, so the run is mode=ray (the default).
+# --parallel_spec dp2 is the SAMPLER's layout here: two vLLM replicas on GPUs [0,1], data parallel
+# (tp=pp=1). It is written because the sampler must not take every card: the PRM group is appended after it
+# on [2,3], four GPUs in total. Without the flag the sampler would claim all four and leave the PRM none.
 #
 # --num_samples 8 draws a best-of-8 group per prompt; --output_format all stores every candidate plus
 # each channel's score per row (the ranking-only knobs --reward_threshold/--n_best_to_keep apply to
@@ -25,7 +25,6 @@ swift infer \
     --output_format all \
     --orm accuracy \
     --prm Qwen/Qwen2.5-Math-PRM-7B \
-    --mode ray \
     --parallel_spec dp2 \
     --vllm_gpu_memory_utilization 0.85 \
     --max_new_tokens 2048 \

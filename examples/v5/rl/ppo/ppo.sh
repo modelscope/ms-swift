@@ -50,11 +50,11 @@ export USE_SWIFT_V5=1
 # old_values that many times -- the genuine PPO batch re-use; --gamma (1.0) / --lam (0.95) parameterise GAE;
 # --whiten_rewards standardises the advantages across the rollout. --num_generations is completions per prompt.
 #
-# Placement: PPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, like GRPO/RFT. The dev CLI
-# forces vllm_mode (colocate by default) and mode=ray; --parallel_spec dp2 sets the trainer width (the driver
-# holds no GPU). Under colocate every role shares the trainer's cards: a role without a layout of its own (the
-# critic, a full-parameter reward model) takes the trainer's --parallel_spec dp2, so the run below needs 2
-# cards. --critic_parallel_spec / --orm_parallel_spec give a role another layout; it still shares these cards.
+# Placement: PPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, like GRPO/RFT, and the dev
+# CLI forces mode=ray. No --parallel_spec is written, so the trainer takes every visible card, one
+# data-parallel rank per card. Under --sampler_mode colocate every role shares the trainer's cards: a role
+# without a layout of its own (the critic, a full-parameter reward model) takes the trainer's layout.
+# --critic_parallel_spec / --orm_parallel_spec give a role another layout; it still shares these cards.
 # PPO runs
 # SP=1: the per-token value head does not cover sequence-parallel/packed layouts, and --sequence_parallel_size
 # > 1 is rejected. --padding_free/--packing are likewise not used by the critic path.
@@ -68,28 +68,22 @@ export USE_SWIFT_V5=1
 # -- a kernel NaN, not divergence; reproduced on torch 2.11 / cuDNN 9.19 for the offline-preference family),
 # pin `--attn_impl flash_attention_2` (needs the flash-attn package and an Ampere+ GPU).
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3
-# (the sampler, critic and reward model share the trainer's 2 cards). Adjust CUDA_VISIBLE_DEVICES and
-# --vllm_gpu_memory_utilization to the cards/memory you actually have: more models per card needs more memory.
+# DEVICES: one card, shared by the sampler, the critic, the reward model and the trainer; pick a free one
+# in CUDA_VISIBLE_DEVICES. Adjust --vllm_gpu_memory_utilization to the memory you actually have: more
+# models per card needs more memory.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy AND reward model (Qwen/Qwen3.5-4B for both), a tiny slice (`#256`),
-# --parallel_spec dp1 (a single card, shared by every role), --num_generations 2, and cap `--max_steps 4`.
+# --num_generations 2, and cap `--max_steps 4`.
 # MEASURED: not run — FAIL: process exited during NCCL init (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type ppo \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-ModelScope/alpaca-gpt4-data-zh#20000' \
     --orm Qwen/Qwen3.5-4B \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
-    --parallel_spec dp2 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.4 \
     --num_generations 2 \
     --num_ppo_epochs 4 \
@@ -99,16 +93,11 @@ swift rl \
     --lam 0.95 \
     --kl_coef 0.05 \
     --temperature 0.7 \
-    --max_completion_length 512 \
     --max_length 2048 \
     --num_train_epochs 1 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
-    --learning_rate 1e-5 \
     --warmup_ratio 0.05 \
     --logging_steps 1 \
     --save_steps 100 \
     --save_total_limit 2 \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

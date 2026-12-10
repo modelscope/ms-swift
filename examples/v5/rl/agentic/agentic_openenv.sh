@@ -36,18 +36,13 @@ export USE_SWIFT_V5=1
 # MEASURED: not run — coding_env module not installed (2026-11-24)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 PYTHONPATH="$HERE${PYTHONPATH:+:$PYTHONPATH}" \
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. You may run Python in a sandbox to verify computations. Put your final answer within \boxed{}." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --orm accuracy \
     --max_turns 3 \
     --tools sandbox \
@@ -56,15 +51,8 @@ swift rl \
     --sandbox_env_kwargs '{"command_timeout": 60, "memory_limit_gb": 2.0}' \
     --sandbox_num_envs 2 \
     --max_trajectory_tokens 3072 \
-    --parallel_spec dp2 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 1024 \
     --max_length 4096 \
     --num_train_epochs 1 \
@@ -76,6 +64,4 @@ swift rl \
     --save_steps 100 \
     --save_total_limit 2 \
     --log_completions true \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

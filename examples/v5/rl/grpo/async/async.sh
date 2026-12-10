@@ -21,7 +21,7 @@ export USE_SWIFT_V5=1
 # driver drops a ready group that has fallen further behind (counted in dropped_stale).
 #
 # Why staleness > 0 needs two companions (validate refuses the run without them -- they are not optional):
-#   1. --vllm_mode disaggregated: overlap needs the sampler on its OWN GPUs. 'colocate' time-shares ONE
+#   1. --sampler_mode disaggregated: overlap needs the sampler on its OWN GPUs. 'colocate' time-shares ONE
 #      DeviceGroup between trainer and sampler (a sleep/wake hand-over each step), so it physically cannot
 #      generate while training -- validate rejects colocate + an overlapping async_mode.
 #   2. --rollout_importance_sampling_mode: GRPO trains on RAW sampled tokens, so a stale (off-policy) batch
@@ -32,9 +32,11 @@ export USE_SWIFT_V5=1
 # them where it cannot), swaps the weights, then releases it: one episode may span versions, and is
 # stamped with the version it was admitted under.
 #
-# Device budget (disaggregated): total GPUs = --parallel_spec dp2 (trainer) + sampler_world_size
-# (--vllm_tensor_parallel_size, default 1) on DISJOINT ranks. Below: dp2 (trainer) + 1 (sampler)
-# = 3 cards, so CUDA_VISIBLE_DEVICES lists three.
+# Device budget (disaggregated): the groups are laid out in order on the visible cards. Both layouts are
+# written, because a disaggregated run has to name the trainer's:
+#   --parallel_spec dp2          trainer: two data-parallel ranks on GPUs [0,1].
+#   --sampler_parallel_spec dp1  sampler: one vLLM replica on GPU [2].
+# Three cards in total, so CUDA_VISIBLE_DEVICES lists three.
 #
 # HOW TO READ THIS RUN: judge convergence by the REWARD curve exactly as in ../grpo.sh (`step N loss= reward=`,
 # tensorboard train/total_reward climbing). Async ADDS a set of staleness scalars (bare keys, no train/
@@ -50,41 +52,29 @@ export USE_SWIFT_V5=1
 # So the async proof is policy_version advancing WHILE every span stays <= max_staleness -- not a non-zero
 # span. (At staleness 0, ../grpo.sh, every span is EXACTLY 0 by construction.)
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3,5. Adjust
-# CUDA_VISIBLE_DEVICES, --parallel_spec dp2 and --vllm_tensor_parallel_size to the cards you actually have.
+# DEVICES: pick three FREE cards. Adjust CUDA_VISIBLE_DEVICES, --parallel_spec and --sampler_parallel_spec
+# to the cards you actually have.
 #
 # This is a real training scaffold (a full pass over a 5000-row slice). For a fast smoke run shrink the
 # bounded dimensions only: a smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#64`),
 # --parallel_spec dp1 (then 2 cards total: 1 trainer + 1 sampler), and --max_steps 4. Keep --async_mode,
-# --vllm_mode disaggregated and --rollout_importance_sampling_mode -- they are the legality-defining flags;
+# --sampler_mode disaggregated and --rollout_importance_sampling_mode -- they are the legality-defining flags;
 # dropping them would silently turn this back into the synchronous ../grpo.sh and prove nothing about async.
 # MEASURED: VRAM not measured — B 重跑 PASS 3卡 reward通道存活 (fix tw b49f8d89 fp32+3卡调度); 注:显式max_steps4未遵守跑146+步(缺陷待查); 未采B VRAM (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3,5 \
+CUDA_VISIBLE_DEVICES=0,1,2 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. Solve the problem step by step and put your final answer within \boxed{}." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --orm accuracy \
     --parallel_spec dp2 \
-    --vllm_mode disaggregated \
-    --vllm_tensor_parallel_size 1 \
+    --sampler_mode disaggregated \
+    --sampler_parallel_spec dp1 \
     --vllm_gpu_memory_utilization 0.5 \
     --async_mode one_step_off \
     --rollout_importance_sampling_mode token_truncate \
-    --parameter_sync_step 1 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 2048 \
     --max_length 3072 \
     --num_train_epochs 1 \
@@ -96,6 +86,4 @@ swift rl \
     --save_steps 100 \
     --save_total_limit 2 \
     --log_completions true \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

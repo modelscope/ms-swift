@@ -18,24 +18,13 @@ MAX_PIXELS=1003520 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --dataset 'OK-VQA_train#2000' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --num_train_epochs 3 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 4 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 4096 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
     --split_dataset_ratio 0 \
     --dataset_num_proc 4 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

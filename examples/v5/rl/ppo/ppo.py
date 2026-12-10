@@ -25,22 +25,22 @@ def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as ppo.sh."""
     return RecipeConfigs(
         model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', task_type='causal_lm', torch_dtype='bfloat16', attn_impl='flash_attention_2'),
+            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(max_length=2048),
         dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#20000']),
         train=TrainConfig(
             num_train_epochs=1,
-            per_device_train_batch_size=1,
             gradient_accumulation_steps=8,
-            learning_rate=1e-5,
             warmup_ratio=0.05,
             max_steps=20,
-            gradient_checkpointing=True,
         ),
-        distributed=DistributedConfig(mode='ray', backend='hf', parallel_spec='dp2'),
+        # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
+        # trainer takes every visible card, one rank per card (the .sh spells this with
+        # CUDA_VISIBLE_DEVICES=0).
+        distributed=DistributedConfig(parallel_spec='dp1'),
         checkpoint=CheckpointConfig(output_dir=OUTPUT_DIR, add_version=False, save_steps=10, save_total_limit=2),
-        tuner=TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
-        logging=LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        tuner=TunerConfig(),
+        logging=LoggingConfig(logging_steps=1),
         generation=GenerationConfig(temperature=0.7),
         # num_ppo_epochs = batch replays; cliprange/cliprange_value = policy/value clipping;
         # gamma/lam = GAE discount/trace; kl_coef = per-token KL penalty (beta is unused).

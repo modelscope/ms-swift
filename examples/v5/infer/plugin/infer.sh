@@ -34,7 +34,6 @@ swift infer \
     --orm length_bonus async_length_bonus \
     --tools word_count \
     --max_turns 4 \
-    --sandbox_num_envs 1 \
     --num_samples 4 \
     --output_format all \
     --max_new_tokens 256 \

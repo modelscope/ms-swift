@@ -105,7 +105,9 @@ def _interactive_dp_width(distributed_config: Any,
 
     Ray mode runs one driver with DP inside the sampler mesh (data world size), one rank per sampler
     worker (a worker spans the engine's tp*pp cards, else ``sampler_gpus_per_worker``); local
-    (torchrun) mode runs this recipe on every rank, so the width is the torchrun world size.
+    (torchrun) mode runs this recipe on every rank, so the width is the torchrun world size. The
+    REPL sends one request at a time to one sampler, so a replica count nobody wrote is one worker,
+    not one per visible card.
     """
     if distributed_config is not None and distributed_config.mode == 'ray':
         from swift.dev.builder import build_parallel_mesh
@@ -113,6 +115,8 @@ def _interactive_dp_width(distributed_config: Any,
         from swift.dev.recipe.infer.inferencer import _sampler_gpus_per_worker, _sampler_mesh_config
 
         layout = sampler_engine_parallel(distributed_config, rollout_config, backend)
+        if layout[2] is None:
+            return 1
         cards = _sampler_gpus_per_worker(layout, sampler_gpus_per_worker)
         workers = distributed_config.world_size // cards
         mesh = build_parallel_mesh(_sampler_mesh_config(distributed_config, workers), none_if_single_rank=True)

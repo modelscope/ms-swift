@@ -5,8 +5,7 @@ export USE_SWIFT_V5=1
 # Training defaults to mode='ray'; this example opts into torchrun with an explicit `--mode local`.
 # With it, NPROC_PER_NODE makes swift/cli/main.py relaunch the dev CLI under `torch.distributed.run`:
 # each of the 2 ranks runs the same recipe over its shard, and the transformers backend
-# builds a pure data-parallel mesh from the world size. `--parallel_spec dp2` states that layout
-# explicitly (it is the default here). per_device_train_batch_size must be >= the dp size, since the
+# builds a pure data-parallel mesh from the world size. per_device_train_batch_size must be >= the dp size, since the
 # driver batch is scattered across the dp ranks.
 #
 # SEQUENCE PARALLEL (Ulysses) instead splits each sequence along the token dim inside attention: add
@@ -32,23 +31,13 @@ CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --mode local \
     --model Qwen/Qwen3.5-4B \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
     --dataset 'AI-ModelScope/alpaca-gpt4-data-zh#500' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 2 \
     --gradient_accumulation_steps 4 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

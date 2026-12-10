@@ -25,7 +25,7 @@
 # None). With the 2 GB default the screenshot step dies with "Browser.new_page: Target crashed";
 # any cap up to 64 GB still crashes Chromium, 512 GB and above work.
 #
-# mode=remote (twinkle-server): drop CUDA_VISIBLE_DEVICES, --parallel_spec and --vllm_mode (the sampler
+# mode=remote (twinkle-server): drop CUDA_VISIBLE_DEVICES and --sampler_mode (the sampler
 # is the server's own) and --attn_impl / --torch_dtype (the server owns the served model), add the
 # server's flags, and point the adapter at its saved checkpoint:
 #   --mode remote --backend megatron --server_base_url <url> --orm_adapters twinkle://<training id>/...
@@ -34,7 +34,7 @@
 # --max_completion_length and --sandbox_num_envs 1. Keep --tools sandbox, --sandbox_rewards true and
 # --episode_end score_page.
 # MEASURED: not run (added 2026-12-09).
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \
 swift rl \
     --rlhf_type grpo \
@@ -42,11 +42,6 @@ swift rl \
     --attn_impl flash_attention_2 \
     --dataset prompts.jsonl \
     --system "You are a front-end engineer. Write the page the user asks for to index.html with your file tools, then open it in a browser to check it." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --external_plugins score_page.py \
     --orm "Qwen/Qwen3.5-4B" \
     --orm_adapters "$RM_ADAPTER" \
@@ -59,20 +54,12 @@ swift rl \
     --sandbox_command_timeout 120 \
     --sandbox_memory_limit_gb 9999 \
     --max_trajectory_tokens 6144 \
-    --parallel_spec dp2 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 1024 \
     --max_length 8192 \
     --max_steps 20 \
     --log_completions true \
     --output_dir output/coding \
-    --gradient_checkpointing true \
     --save_steps 10 \
     --save_total_limit 2

@@ -1,4 +1,4 @@
-# v5 AGENTIC GRPO: multi-turn rollout with TOOL CALLING, LoRA, on 2 GPUs through Ray + vLLM.
+# v5 AGENTIC GRPO: multi-turn rollout with TOOL CALLING, LoRA, on one GPU through Ray + vLLM.
 export USE_SWIFT_V5=1
 
 #
@@ -33,7 +33,8 @@ export USE_SWIFT_V5=1
 # trajectory is capped by --max_trajectory_tokens (optional). Multi-turn trajectories are longer than a single
 # completion, so --max_length must fit the accumulated turns.
 #
-# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler, --parallel_spec dp2 sets the trainer width). Each episode
+# Placement: same as grpo.sh (Ray-only, weight-syncable vLLM sampler; no --parallel_spec, so the trainer
+# takes every visible card). Each episode
 # is admitted per-sample on the streaming driver and runs turn-by-turn on its own thread, so multi-turn overlaps
 # naturally; concurrency is bounded by the sandbox env pool's leases.
 #
@@ -42,42 +43,28 @@ export USE_SWIFT_V5=1
 # length (tool observations included). As the policy learns to use tools well, reward rises and the trajectory
 # length typically stabilises. There are no agentic-specific tensorboard tags.
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0 busy, so the default below uses 1,3 (colocate). Adjust
-# CUDA_VISIBLE_DEVICES and --vllm_gpu_memory_utilization to the cards/memory you actually have.
+# DEVICES: one card (colocate); pick a free one in CUDA_VISIBLE_DEVICES. Adjust
+# --vllm_gpu_memory_utilization to the memory you actually have.
 #
 # This is a real training scaffold (a full pass over a 5000-row slice). For a fast smoke run shrink the bounded
 # dimensions only: a smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#64`), --max_steps 4, a short
 # --max_completion_length, and --sandbox_num_envs 1. Keep --max_turns and --tools sandbox -- they are what make
 # the rollout agentic; dropping them collapses it back to the single-turn ../grpo/grpo.sh.
 # MEASURED: not run — HUNG: no steps after 2min (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. You may run Python in a sandbox to verify computations. Put your final answer within \boxed{}." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --orm accuracy \
     --max_turns 3 \
     --tools sandbox \
     --sandbox_num_envs 2 \
-    --sandbox_command_timeout 60 \
-    --sandbox_memory_limit_gb 2.0 \
     --max_trajectory_tokens 3072 \
-    --parallel_spec dp2 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 1024 \
     --max_length 4096 \
     --num_train_epochs 1 \
@@ -89,6 +76,4 @@ swift rl \
     --save_steps 100 \
     --save_total_limit 2 \
     --log_completions true \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

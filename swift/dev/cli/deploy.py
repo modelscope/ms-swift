@@ -83,6 +83,24 @@ def parse_deploy_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     return result
 
 
+def _deployment_layout(distributed_config: Any, rollout_config: Any, backend: str) -> Any:
+    """The layout of the deployment: one engine worker unless the user wrote a replica count.
+
+    ``swift deploy --model m`` on an 8-card machine names no layout, and the bare default would be
+    every visible card -- eight copies of the model, on cards that may be taken. A count the user did
+    write (``--parallel_spec dpN``, the engine's data-parallel size) is kept as is.
+    """
+    import dataclasses
+
+    from swift.dev.config import sampler_engine_parallel
+
+    tp, pp, replicas = sampler_engine_parallel(distributed_config, rollout_config, backend)
+    if replicas is not None:
+        return distributed_config
+    parts = [f'{axis}{size}' for axis, size in (('tp', tp), ('pp', pp)) if size > 1]
+    return dataclasses.replace(distributed_config, parallel_spec=''.join(parts) or 'dp1')
+
+
 def deploy_main(argv: Optional[List[str]] = None) -> None:
     from swift.dev.builder import build_engine_args
     from swift.dev.config import process_and_validate_configs
@@ -94,6 +112,8 @@ def deploy_main(argv: Optional[List[str]] = None) -> None:
     if configs['deploy_config'].stop:
         stop_deployment(configs['deploy_config'], configs['model_config'])
         return
+    configs['distributed_config'] = _deployment_layout(configs['distributed_config'], configs['rollout_config'],
+                                                        configs['infer_config'].sampler)
     process_and_validate_configs(configs, add_version=False, create_output_dir=False)
     tuner_config = configs['tuner_config']
     adapters = tuner_config.adapters if has_adapter(tuner_config) else []

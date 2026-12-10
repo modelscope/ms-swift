@@ -16,7 +16,7 @@ def build_configs() -> dict:
     return {
         # attention_backend flash -> attn_impl='flash' (the megatron attention selector).
         'model_config':
-        ModelConfig(model='Qwen/Qwen3-30B-A3B', torch_dtype='bfloat16', attn_impl='flash'),
+        ModelConfig(model='Qwen/Qwen3-30B-A3B', attn_impl='flash'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
@@ -24,16 +24,13 @@ def build_configs() -> dict:
         'train_config':
         TrainConfig(
             num_train_epochs=3,
-            per_device_train_batch_size=1,
             global_batch_size=8,
-            learning_rate=1e-4,
             min_lr=1e-5,
             warmup_ratio=0.05),
         # THE MoE PARALLEL PLAN: EP=4 across 4 ranks + full recompute (dp4ep4: 4 ranks, 4-way expert
-        # parallel, each rank holding one expert shard).
+        # parallel, each rank holding one expert shard). parallel_spec='dp4ep4' names it: 4 ranks.
         'distributed_config':
         DistributedConfig(
-            mode='ray',
             parallel_spec='dp4ep4',
             backend='megatron',
             recompute_granularity='full',
@@ -51,9 +48,9 @@ def build_configs() -> dict:
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_safetensors=True, resume_only_model=True),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        LoggingConfig(),
         'tuner_config':
-        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        TunerConfig(),
         'quantize_config':
         QuantizeConfig(),
     }

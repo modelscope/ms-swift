@@ -12,7 +12,6 @@ swift infer \
     --model Qwen/Qwen3.5-4B \
     --sampler vllm \
     --vllm_tensor_parallel_size 2 \
-    --vllm_gpu_memory_utilization 0.9 \
     --max_new_tokens 2048 \
     --temperature 0.7 \
     --stream true

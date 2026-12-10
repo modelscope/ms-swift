@@ -27,26 +27,14 @@ CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --dataset 'swift/Chinese-Qwen3-235B-2507-Distill-data-110k-SFT' \
     --streaming true \
-    --shuffle_buffer_size 1000 \
     --max_steps 50 \
     --truncation_strategy delete \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 4 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 4096 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
     --split_dataset_ratio 0 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

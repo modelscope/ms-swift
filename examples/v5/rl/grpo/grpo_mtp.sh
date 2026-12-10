@@ -49,40 +49,30 @@ export USE_SWIFT_V5=1
 #     squeezes the sampler out -- offloading it during rollout is what makes the two fit;
 #   * the accumulation-fusion kernel comes from APEX (`fused_weight_gradient_mlp_cuda`); without an
 #     APEX install Megatron raises at the first backward.
-CUDA_VISIBLE_DEVICES=0,1,2,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --backend megatron \
+    --tuner full \
     --dataset 'AI-MO/NuminaMath-TIR#128' \
     --system "You are a helpful math assistant. Solve the problem step by step and put your final answer within \boxed{}." \
-    --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
     --mtp_num_layers 1 \
     --mtp_loss_scaling_factor 0.2 \
     --mtp_decoder_input_detach true \
     --orm accuracy \
-    --parallel_spec dp4 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.30 \
     --offload_optimizer true \
     --vllm_speculative_config '{"method":"mtp","num_speculative_tokens":1}' \
     --sleep_level 1 \
     --num_generations 4 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
     --beta 0 \
-    --temperature 1.0 \
     --max_completion_length 4096 \
     --max_length 1536 \
-    --per_device_train_batch_size 1 \
-    --gradient_accumulation_steps 1 \
-    --learning_rate 1e-6 \
-    --warmup_ratio 0.0 \
     --max_steps 3 \
     --logging_steps 1 \
     --save_steps 1000 \
-    --gradient_checkpointing true \
     --gradient_accumulation_fusion false \
-    --output_dir output/grpo_mtp \
-    --report_to tensorboard
+    --output_dir output/grpo_mtp

@@ -107,7 +107,10 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl --rlhf_type grpo --sampler_
 USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2 swift rl --rlhf_type grpo --parallel_spec dp2 --sampler_parallel_spec dp1
 ```
 
-`swift infer`, `swift deploy` and `swift eval` have no trainer: there `--parallel_spec` is the layout of the sampler itself. Its `tp` and `pp` are the engine's tensor and pipeline width, and its `dp` is the number of engine replicas (`swift eval` runs one local engine, so it accepts `tp` and `pp` only). The layout is another way to write the engine's own size knobs: `--parallel_spec dp2tp2` is the same as `--vllm_tensor_parallel_size 2 --vllm_pipeline_parallel_size 2 --vllm_data_parallel_size 2` (for SGLang `--sglang_tp_size`, `--sglang_pp_size`, `--sglang_dp_size`). Use either spelling; values that disagree are an error. Without a layout every visible card holds one replica.
+`swift infer`, `swift deploy` and `swift eval` have no trainer: there `--parallel_spec` is the layout of the sampler itself. Its `tp` and `pp` are the engine's tensor and pipeline width, and its `dp` is the number of engine replicas (`swift eval` runs one local engine, so it accepts `tp` and `pp` only). The layout is another way to write the engine's own size knobs: `--parallel_spec dp2tp2` is the same as `--vllm_tensor_parallel_size 2 --vllm_pipeline_parallel_size 2 --vllm_data_parallel_size 2` (for SGLang `--sglang_tp_size`, `--sglang_pp_size`, `--sglang_dp_size`). Use either spelling; values that disagree are an error. Without a layout:
+
+- `swift infer` over a dataset puts one replica on every visible card.
+- The interactive REPL (`swift infer --model <model>` with no dataset) and `swift deploy` start one replica on one card; write a `dp` size (`--parallel_spec dp4`) for more.
 
 ```bash
 # 4 cards: 2 replicas of a 2-way tensor-parallel engine
@@ -285,7 +288,7 @@ These arguments act on encoding and are not sampler configuration. See [Template
 
 ## Training arguments
 
-- 🔥learning_rate: learning rate. Default: 1e-5. LoRA training usually sets it to 1e-4.
+- 🔥learning_rate: learning rate. When left unset it follows the run: 1e-5 for full-parameter SFT and 1e-6 for every `swift rl` algorithm. LoRA and the other adapters take ten times that, 1e-4 for SFT and 1e-5 for RL. An explicit value always wins, and the log line `Setting learning_rate=...` shows the rate in effect.
   - Tip: setting `min_lr` requires `--lr_scheduler cosine_with_min_lr` (transformers) or Megatron's `min_lr`.
 - lr_scheduler: learning rate scheduler. Resolved by name. An external class or source can also be passed. Common choices are `linear`, `constant`, `cosine_with_min_lr`. Default: `cosine`.
 - lr_scheduler_kwargs: other scheduler arguments, json string. Default: None.

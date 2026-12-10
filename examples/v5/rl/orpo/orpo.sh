@@ -1,4 +1,4 @@
-# v5 Odds Ratio Preference Optimization (ORPO) with LoRA, on 2 GPUs through Ray.
+# v5 Odds Ratio Preference Optimization (ORPO) with LoRA, on one GPU through Ray.
 export USE_SWIFT_V5=1
 
 #
@@ -32,7 +32,8 @@ export USE_SWIFT_V5=1
 #
 # Data / NO periodic eval / placement: identical to DPO. --dataset is a chosen/rejected preference set fed
 # INTERLEAVED; --per_device_train_batch_size counts preference ROWS (pairs). No eval loop, so no
-# --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler; --parallel_spec dp2 sets the trainer width.
+# --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler. No --parallel_spec is written, so
+# the trainer takes every visible card, one data-parallel rank per card.
 # `#10000` takes a 10000-row slice. --padding_free true is wired for orpo.
 #
 # Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
@@ -41,34 +42,23 @@ export USE_SWIFT_V5=1
 # divergence). flash-attn needs the flash-attn package and an Ampere+ GPU; drop the flag only if your stack does
 # not hit the SDPA NaN.
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Global batch is
-# per_device * dp * grad_accum; --parallel_spec dp1 halves dp, so double --gradient_accumulation_steps to 16.
+# DEVICES: one card; pick a free one in CUDA_VISIBLE_DEVICES. The global batch is
+# per_device * dp * grad_accum, so raise --gradient_accumulation_steps when fewer cards are visible.
 #
 # This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
 # smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
 # MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type orpo \
     --model Qwen/Qwen3.5-4B \
     --dataset 'hjh0119/shareAI-Llama3-DPO-zh-en-emoji#10000' \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --attn_impl flash_attention_2 \
-    --beta 0.1 \
-    --parallel_spec dp2 \
     --num_train_epochs 1 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
     --learning_rate 1e-4 \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

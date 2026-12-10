@@ -46,37 +46,26 @@ export USE_SWIFT_V5=1
 # stays honest as the policy drifts. A green run that trains lora_B is itself the evidence the RECORD->REPLAY
 # path executed: R2's RECORD is fail-loudly (a dense policy or dead wiring returns no routing and raises).
 #
-# DEVICES: Qwen3-30B-A3B is a 30B-total / 3B-active MoE (~60GB bf16). The default below runs colocate over 4
-# cards; pick FREE cards (this box keeps GPU 0 busy). Adjust CUDA_VISIBLE_DEVICES, --parallel_spec dp4 and
-# --vllm_gpu_memory_utilization to the cards/memory you actually have.
+# DEVICES: Qwen3-30B-A3B is a 30B-total / 3B-active MoE (~60GB bf16). The default below runs colocate on
+# one card (data parallel only replicates the model, so more cards add throughput, not memory); pick a
+# free card in CUDA_VISIBLE_DEVICES and adjust --vllm_gpu_memory_utilization to the memory you actually have.
 #
 # This is a real training scaffold. For a fast smoke run shrink the bounded dimensions only: a tiny slice
-# (`#64`), --max_steps 4, a short --max_completion_length, and fewer --parallel_spec dp4. Keep
+# (`#64`), --max_steps 4, a short --max_completion_length. Keep
 # --router_replay_mode and the attention-only --target_modules -- they are the legality-defining flags; the
 # MoE model itself CANNOT be shrunk (the expert routing IS the feature), so this example needs a real MoE.
 # MEASURED: not run — FAIL: vLLM sampler OOM (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,2,3,4 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3-30B-A3B \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. Solve the problem step by step and put your final answer within \boxed{}." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
     --target_modules q_proj k_proj v_proj o_proj \
-    --torch_dtype bfloat16 \
     --orm accuracy \
     --router_replay_mode R2 \
-    --parallel_spec dp4 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.4 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 2048 \
     --max_length 3072 \
     --num_train_epochs 1 \
@@ -88,9 +77,7 @@ swift rl \
     --save_steps 100 \
     --save_total_limit 2 \
     --log_completions true \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output
 
 # R3 variant: replay the SAMPLER's exported routing instead of recording it on the training model. Change
 # `--router_replay_mode R2` to `R3` and ask the vLLM engine to export each MoE layer's routing:

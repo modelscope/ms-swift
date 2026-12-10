@@ -466,3 +466,32 @@ def test_interactive_dp_width_counts_workers_not_cards():
         _guard_interactive(two, 'causal_lm', rollout_config=rollout, backend='vllm')
     with pytest.raises(ValueError, match='disagrees with the sampler layout'):
         _interactive_dp_width(two, 4, rollout_config=rollout, backend='vllm')
+
+
+def test_interactive_repl_is_one_driver_on_a_multi_card_box(monkeypatch):
+    """``swift infer --model m`` on an 8-card machine names no layout: the REPL drives ONE sampler,
+    as it always did on a single card -- not one replica per visible card. A replica count the user
+    wrote is still honoured, and still refused above one."""
+    import swift.dev.builder.model as builder_model
+
+    monkeypatch.setattr(builder_model, '_visible_device_count', lambda: 8)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
+    rollout = RolloutConfig()
+    bare = DistributedConfig(mode='ray')
+    assert bare.world_size == 8
+    assert _interactive_dp_width(bare, 1, rollout_config=rollout, backend='vllm') == 1
+    _guard_interactive(bare, 'causal_lm', rollout_config=rollout, backend='vllm')
+    # the transformers sampler spells the same default, dp only
+    assert _interactive_dp_width(bare, 1, rollout_config=rollout, backend='transformers') == 1
+    # an engine knob naming the replica count is a written count: one that spans the cards is
+    # honoured (and refused above one), one that does not is rejected as a layout
+    eight = RolloutConfig(vllm_data_parallel_size=8)
+    assert _interactive_dp_width(bare, 1, rollout_config=eight, backend='vllm') == 8
+    with pytest.raises(ValueError, match='single data-parallel driver'):
+        _guard_interactive(bare, 'causal_lm', rollout_config=eight, backend='vllm')
+    with pytest.raises(ValueError, match='but the run has 8 cards'):
+        _interactive_dp_width(bare, 1, rollout_config=RolloutConfig(vllm_data_parallel_size=2), backend='vllm')
+    # --vllm_tensor_parallel_size alone widens the one worker instead
+    assert _interactive_dp_width(bare, 1, rollout_config=RolloutConfig(vllm_tensor_parallel_size=2),
+                                 backend='vllm') == 1

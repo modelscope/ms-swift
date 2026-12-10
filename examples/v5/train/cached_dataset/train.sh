@@ -33,26 +33,14 @@ swift export \
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --cached_dataset ./self_cognition_cached/train \
     --cached_val_dataset ./self_cognition_cached/val \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
     --num_train_epochs 1 \
-    --per_device_train_batch_size 1 \
-    --per_device_eval_batch_size 1 \
     --gradient_accumulation_steps 8 \
-    --learning_rate 1e-4 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 2048 \
     --eval_strategy steps \
     --eval_steps 20 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

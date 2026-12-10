@@ -21,14 +21,10 @@ CUDA_VISIBLE_DEVICES=0 \
 swift pt \
     --model Qwen/Qwen3.5-4B-Base \
     --attn_impl flash_attention_2 \
-    --torch_dtype bfloat16 \
     --dataset examples/v5/train/data/pretrain.jsonl \
     --tuner full \
     --num_train_epochs 5 \
-    --per_device_train_batch_size 1 \
-    --gradient_accumulation_steps 1 \
     --learning_rate 2e-5 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 1024 \
     --logging_steps 1 \
@@ -36,5 +32,4 @@ swift pt \
     --save_total_limit 2 \
     --split_dataset_ratio 0 \
     --dataset_num_proc 4 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

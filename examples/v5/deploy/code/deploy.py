@@ -13,7 +13,7 @@ def build_configs():
     ``served_model_name`` is the model name clients pass; ``route_prefix`` must stay ``/api/v1`` for the
     token-in-token-out client to resolve; ``api_key=None`` serves unauthenticated.
     """
-    model_config = ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', torch_dtype='bfloat16')
+    model_config = ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B')
     # An empty TemplateConfig lets the template be resolved from the model; set ``template=`` to pin one.
     template_config = TemplateConfig()
     deploy_config = DeployConfig(

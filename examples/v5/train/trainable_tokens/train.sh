@@ -23,21 +23,15 @@ CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
-    --task_type causal_lm \
-    --torch_dtype bfloat16 \
     --dataset 'swift/self-cognition#600' \
     --tuner trainable_tokens \
     --trainable_token_indices 9053 532 1719 74455 3710 40 64 951 \
     --num_train_epochs 3 \
-    --per_device_train_batch_size 1 \
     --gradient_accumulation_steps 8 \
     --learning_rate 1e-3 \
-    --lr_scheduler cosine \
     --warmup_ratio 0.05 \
     --max_length 2048 \
-    --logging_steps 5 \
     --save_steps 100 \
     --save_total_limit 2 \
     --split_dataset_ratio 0.01 \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

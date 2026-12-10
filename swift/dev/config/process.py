@@ -76,10 +76,13 @@ def process_configs(
     quantize_config: Optional['QuantizeConfig'] = None,
     plugin_config: Optional['PluginConfig'] = None,
     reward_config: Optional['RewardConfig'] = None,
+    training: bool = True,
 ) -> None:
     """Load configured plugins and resolve every cross-Config derived value in place.
 
     Idempotent: running it twice leaves the same result, so callers may repeat the lifecycle.
+    ``training`` is False for the commands that only run a model (infer, eval, deploy, export, merge):
+    their TrainConfig is a placeholder and its learning rate is left alone.
     """
     # Bridge the NPU model-patch switch to the env var BEFORE the first swift.model import (read once
     # at import); platform-detected: ON for NPU only, since the patch imports torch_npu unconditionally.
@@ -109,6 +112,8 @@ def process_configs(
 
     normalize_rl_type(rl_config)
     _derive_gradient_accumulation_steps(train_config, distributed_config, is_megatron)
+    if training:
+        _derive_learning_rate(train_config, tuner_config, rl_config)
     # Order matters: the eval schedule reads split_dataset_ratio after the val-dataset rule zeroed
     # it, and task_type must settle (rm -> seq_cls) before the per-token-loss default reads it.
     _derive_vit_gradient_checkpointing(train_config, tuner_config)
@@ -167,6 +172,7 @@ def process_and_validate_configs(
         quantize_config=configs.get('quantize_config'),
         plugin_config=configs.get('plugin_config'),
         reward_config=configs.get('reward_config'),
+        training='train_config' in configs,
     )
     if before_validate is not None:
         before_validate()
@@ -531,6 +537,28 @@ def _derive_vit_gradient_checkpointing(train_config: 'TrainConfig', tuner_config
     if train_config.gradient_checkpointing is None:
         return
     train_config.vit_gradient_checkpointing = train_config.gradient_checkpointing
+
+
+def _derive_learning_rate(train_config: 'TrainConfig', tuner_config: Optional['TunerConfig'],
+                         rl_config: Optional['RLConfig']) -> None:
+    """Fill the learning rate the user left alone with the one its tuner and family train well at.
+
+    Full-parameter training takes 1e-5, an RL run (any ``swift rl`` type) 1e-6; an adapter (LoRA,
+    trainable tokens) takes ten times the full-parameter rate of its family. Only a rate nobody wrote
+    is filled: an explicit one, even one equal to a default, stands. Idempotent.
+    """
+    from .validate import _changed_fields
+
+    if 'learning_rate' in _changed_fields(train_config):
+        return
+    family = 'RL' if rl_config is not None else 'SFT'
+    rate = 1e-6 if rl_config is not None else 1e-5
+    if has_adapter(tuner_config):
+        rate *= 10
+        family = f'{family} with an adapter'
+    train_config.learning_rate = rate
+    logger.info(f'Setting learning_rate={rate:g}, the default for {family} training. Pass --learning_rate to '
+                'override it.')
 
 
 def _derive_packing(dataset_config: 'DatasetConfig', template_config: 'TemplateConfig') -> None:

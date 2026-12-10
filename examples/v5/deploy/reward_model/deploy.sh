@@ -36,9 +36,7 @@ swift deploy \
     --vllm_engine_kwargs '{"runner": "pooling"}' \
     --served_model_name reward \
     --host 0.0.0.0 \
-    --port 8000 \
     --route_prefix /api/v1 \
     --api_key EMPTY \
     --vllm_enable_prefix_caching false \
-    --vllm_enforce_eager true \
-    --vllm_gpu_memory_utilization 0.9
+    --vllm_enforce_eager true

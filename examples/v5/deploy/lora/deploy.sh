@@ -22,10 +22,8 @@ swift deploy \
     --sampler vllm \
     --served_model_name merged \
     --host 0.0.0.0 \
-    --port 8000 \
     --route_prefix /api/v1 \
-    --api_key EMPTY \
-    --vllm_gpu_memory_utilization 0.9
+    --api_key EMPTY
 
 # --- Online multi-LoRA hot-swap (REFERENCE-ONLY, not wired end-to-end yet) ------------------------------
 # The intended one-server-many-adapters shape names each adapter so `/models` lists the base plus every

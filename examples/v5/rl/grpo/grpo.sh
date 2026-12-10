@@ -1,4 +1,4 @@
-# v5 Group-Relative Policy Optimization (GRPO) with LoRA, on 2 GPUs through Ray + vLLM.
+# v5 Group-Relative Policy Optimization (GRPO) with LoRA, on one GPU through Ray + vLLM.
 export USE_SWIFT_V5=1
 
 #
@@ -44,43 +44,34 @@ export USE_SWIFT_V5=1
 # needs NO second model and NO extra GPUs. Pass `--beta 0` to drop the reference entirely (a full-parameter
 # run instead loads a separate frozen reference on its own DeviceGroup).
 #
-# Placement: GRPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler. The dev CLI forces
-# vllm_mode (colocate by default) and mode=ray for --rlhf_type grpo, so those need not be
-# passed; --parallel_spec dp2 sets the trainer width because in Ray mode the driver orchestrates and holds no GPU.
-#   - vllm_mode=colocate (below): the sampler SHARES the trainer GPUs (CUDA-IPC weight sync, with a
-#     sleep/wake device hand-over each step). --vllm_gpu_memory_utilization must leave room for training.
-#   - vllm_mode=disaggregated: the sampler gets its OWN GPUs (NCCL weight sync); required for --async_mode
-#     (one_step_off / fully_async), which overlaps rollout with training.
+# Placement: GRPO is Ray-only with a weight-syncable vLLM (or SGLang) sampler, and the dev CLI forces
+# mode=ray for --rlhf_type grpo. No --parallel_spec is written: without one the trainer takes every visible
+# card, one data-parallel rank per card, so CUDA_VISIBLE_DEVICES alone sets the width. The sampler is placed
+# by --sampler_mode:
+#   - colocate (below): the sampler SHARES the trainer GPUs (CUDA-IPC weight sync, with a sleep/wake
+#     device hand-over each step). --vllm_gpu_memory_utilization must leave room for training. Left
+#     unwritten, an online run is disaggregated, so the flag is written here.
+#   - disaggregated: the sampler gets its OWN GPUs (NCCL weight sync), and every role then names its
+#     layout. Required for --async_mode (one_step_off / fully_async), which overlaps rollout with
+#     training. See grpo_disaggregated.sh and async/async.sh.
 #
-# DEVICES: pick FREE cards -- this box keeps GPU 0/2 busy, so the default below uses 1,3. Adjust
-# CUDA_VISIBLE_DEVICES and --vllm_gpu_memory_utilization to the cards/memory you actually have.
+# DEVICES: one card, shared by the trainer and the sampler; pick a free one in CUDA_VISIBLE_DEVICES.
+# Adjust --vllm_gpu_memory_utilization to the memory you actually have.
 #
 # This is a real training scaffold (a full pass over a 5000-row slice, --num_train_epochs 1), not a 2-step
 # demo, so it downloads a 7B policy and runs a while. For a fast smoke run, shrink everything at once:
 # a smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#64`), and cap `--max_steps 4`.
 # MEASURED: VRAM not measured — B 重跑 PASS 2步 reward0.28 (fix tw b49f8d89 frozen_tower autocast), 未采B VRAM (2026-11-24)
-CUDA_VISIBLE_DEVICES=1,3 \
+CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. Solve the problem step by step and put your final answer within \boxed{}." \
-    --tuner lora \
-    --lora_rank 8 \
-    --lora_alpha 32 \
-    --target_modules all-linear \
-    --torch_dtype bfloat16 \
     --orm accuracy \
-    --parallel_spec dp2 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
-    --num_generations 8 \
-    --advantage_estimator grpo \
-    --epsilon 0.2 \
-    --num_iterations 1 \
-    --beta 0.04 \
-    --temperature 1.0 \
     --max_completion_length 2048 \
     --max_length 3072 \
     --num_train_epochs 1 \
@@ -92,6 +83,4 @@ swift rl \
     --save_steps 100 \
     --save_total_limit 2 \
     --log_completions true \
-    --gradient_checkpointing true \
-    --output_dir output \
-    --report_to tensorboard
+    --output_dir output

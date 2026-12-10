@@ -966,3 +966,33 @@ def test_sampler_engine_parallel_matches_a_written_replica_count_to_the_visible_
     # an in-process run declares no card count: nothing to match against
     assert _sampler_parallel(DistributedConfig(mode='local'),
                              RolloutConfig(vllm_data_parallel_size=2)) == (1, 1, 2)
+
+
+def test_learning_rate_default_follows_the_family_and_the_tuner():
+    """A learning rate nobody wrote is filled where both entry points meet: 1e-5 for SFT and 1e-6 for RL,
+    ten times that under an adapter. A written rate stands, a default-valued one included. A command that
+    only runs a model (``training=False``) leaves the placeholder TrainConfig alone."""
+    def run(*, tuner=None, rl=None, train=None, training=True):
+        train = train or TrainConfig()
+        process_configs(
+            ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), train, DistributedConfig(), tuner_config=tuner,
+            rl_config=rl, training=training)
+        return train.learning_rate
+
+    assert run() == 1e-5
+    assert run(tuner=TunerConfig(tuner='full')) == 1e-5
+    assert run(tuner=TunerConfig()) == 1e-4
+    assert run(tuner=TunerConfig(tuner='trainable_tokens')) == 1e-4
+    assert run(tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo')) == 1e-6
+    assert run(tuner=TunerConfig(), rl=RLConfig(rl_type='grpo')) == 1e-5
+    assert run(tuner=TunerConfig(), rl=RLConfig(rl_type='dpo')) == 1e-5
+    # a rate the user wrote is never replaced
+    assert run(tuner=TunerConfig(), train=TrainConfig(learning_rate=1e-5)) == 1e-5
+    assert run(tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo'),
+               train=TrainConfig(learning_rate=3e-4)) == 3e-4
+    # idempotent: the second pass derives the same rate
+    train = TrainConfig()
+    assert run(tuner=TunerConfig(), train=train) == run(tuner=TunerConfig(), train=train) == 1e-4
+    # infer / eval / deploy / export / merge train nothing: no rate is derived, not even the adapter's
+    assert run(tuner=TunerConfig(), training=False) == TrainConfig().learning_rate == 1e-5
+    assert run(rl=RLConfig(rl_type='grpo'), training=False) == TrainConfig().learning_rate == 1e-5

@@ -31,7 +31,6 @@ swift infer \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --sampler vllm \
-    --vllm_gpu_memory_utilization 0.9 \
     --dataset examples/v5/infer/data/grounding.jsonl \
     --max_new_tokens 512 \
     --temperature 0 \

@@ -21,8 +21,7 @@ def build_configs() -> dict:
             model='Qwen/Qwen3.5-4B',
             task_type='seq_cls',
             num_labels=2,
-            problem_type='single_label_classification',
-            torch_dtype='bfloat16'),
+            problem_type='single_label_classification'),
         'template_config':
         TemplateConfig(max_length=512),
         'dataset_config':
@@ -31,16 +30,16 @@ def build_configs() -> dict:
         TrainConfig(
             num_train_epochs=3,
             per_device_train_batch_size=2,
-            gradient_accumulation_steps=1,
-            learning_rate=1e-5,
-            lr_scheduler='cosine',
             warmup_ratio=0.05),
+        # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
+        # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
+        # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).
         'distributed_config':
-        DistributedConfig(mode='ray', parallel_spec='dp1'),
+        DistributedConfig(parallel_spec='dp1'),
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=1),
+        LoggingConfig(logging_steps=1),
         'tuner_config':
         TunerConfig(tuner='full'),
         'quantize_config':

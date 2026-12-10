@@ -20,7 +20,7 @@ def build_configs() -> dict:
         # THE CUSTOM NAMES: model_type/template route to the plugin's registered classes.
         'model_config':
         ModelConfig(
-            model='Qwen/Qwen2.5-0.5B-Instruct', model_type='custom_im', task_type='causal_lm', torch_dtype='bfloat16'),
+            model='Qwen/Qwen2.5-0.5B-Instruct', model_type='custom_im'),
         'template_config':
         TemplateConfig(template='custom_im', max_length=2048),
         'dataset_config':
@@ -28,19 +28,19 @@ def build_configs() -> dict:
         'train_config':
         TrainConfig(
             num_train_epochs=1,
-            per_device_train_batch_size=1,
             gradient_accumulation_steps=8,
-            learning_rate=1e-4,
-            lr_scheduler='cosine',
             warmup_ratio=0.05),
+        # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
+        # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
+        # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).
         'distributed_config':
-        DistributedConfig(mode='ray', parallel_spec='dp1'),
+        DistributedConfig(parallel_spec='dp1'),
         'checkpoint_config':
         CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
         'logging_config':
-        LoggingConfig(report_to=['tensorboard'], logging_steps=5),
+        LoggingConfig(),
         'tuner_config':
-        TunerConfig(tuner='lora', lora_rank=8, lora_alpha=32, target_modules=['all-linear']),
+        TunerConfig(),
         'quantize_config':
         QuantizeConfig(),
     }

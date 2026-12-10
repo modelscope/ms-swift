@@ -17,8 +17,8 @@ export USE_SWIFT_V5=1
 # Multimodal inputs are not stored as tensors -- the row keeps the dataset's image columns +
 # messages, so training re-encodes the vision inputs (deterministic for identical images).
 #
-# No reward model => no dedicated DeviceGroup, but a multi-DP sampler still needs Ray to drive the
-# replicas: --mode ray --parallel_spec dp4 gives sampler dp=4 across GPUs [0,1,2,3] (tp=pp=cp=1).
+# No reward model => no dedicated DeviceGroup. No --parallel_spec is written: the sampler then puts one
+# vLLM replica on every visible card, four here (tp=pp=1).
 # --sandbox_num_envs sizes the LocalEnv pool to the concurrency (one env leased per episode); the calculator
 # ignores the leased env, but the pool is still built whenever any tool is named.
 # MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, batch smoke, 1 card(s), 2026-11-24)
@@ -34,7 +34,6 @@ swift infer \
     --sandbox_num_envs 4 \
     --num_samples 8 \
     --output_format all \
-    --mode ray \
     --parallel_spec dp4 \
     --vllm_gpu_memory_utilization 0.85 \
     --max_new_tokens 2048 \
