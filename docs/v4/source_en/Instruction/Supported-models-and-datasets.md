@@ -1251,7 +1251,7 @@ The table below introduces the models integrated with ms-swift:
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|nemotron_h_omni|nemotron_h_omni|nemotron3_5|transformers>=5.16.1, mamba-ssm, causal-conv1d>=1.2.0|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16)|
 |[nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|nemotron_h_omni|nemotron_h_omni|nemotron3_5|transformers>=5.16.1, mamba-ssm, causal-conv1d>=1.2.0|&#x2714;|vision, video|[nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4)|
 |[nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://modelscope.cn/models/nv-community/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|nemo_speechlm|nemo_speechlm|nemotron3_5|transformers>5.21, mamba-ssm, causal-conv1d>=1.2.0|&#x2714;|audio|[nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B](https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B)|
-|[LiquidAI/LFM3-VL-2B](https://modelscope.cn/models/LiquidAI/LFM3-VL-2B)|lfm3_vl|lfm3_vl|lfm3|transformers>=5.23|&#x2718;|vision|[LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B)|
+|[LiquidAI/LFM3-VL-2B](https://modelscope.cn/models/LiquidAI/LFM3-VL-2B)|lfm3_vl|lfm3_vl|lfm3|transformers>=5.23|&#x2718;|vision, video|[LiquidAI/LFM3-VL-2B](https://huggingface.co/LiquidAI/LFM3-VL-2B)|
 
 
 ## Datasets

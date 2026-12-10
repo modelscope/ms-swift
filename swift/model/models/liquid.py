@@ -47,5 +47,5 @@ register_model(
         model_arch=MLLMModelArch.lfm3_vl,
         architectures=['Lfm3VlForConditionalGeneration'],
         requires=['transformers>=5.23'],
-        tags=['vision'],
+        tags=['vision', 'video'],
     ))

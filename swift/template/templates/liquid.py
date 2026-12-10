@@ -1,13 +1,16 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import numpy as np
+import torch
 from dataclasses import dataclass, field
 from typing import List, Literal, Optional
 
+from swift.utils import get_env_args
 from ..base import Template
 from ..constant import LLMTemplateType, MLLMTemplateType
 from ..register import register_template
 from ..template_inputs import StdTemplateInputs
 from ..utils import Context, Word, findall
-from ..vision_utils import load_image
+from ..vision_utils import load_image, load_video_hf
 from .utils import ChatmlTemplateMeta
 
 
@@ -47,26 +50,92 @@ class LFM3Template(Template):
 
 class LFM3VLTemplate(LFM3Template):
 
+    def init_env_args(self):
+        super().init_env_args()
+        # Video frame rate. For a video file it is the sampling rate (unset: the processor's own default).
+        # For a video given as a list of frames it is the rate the frames were taken at, which sets the
+        # `<t seconds>` timestamps the processor writes before every temporal patch.
+        self.fps = get_env_args('fps', float, None)
+
     def replace_tag(self, media_type: Literal['image', 'video', 'audio'], index: int,
                     inputs: StdTemplateInputs) -> List[Context]:
         if media_type == 'image':
             inputs.images[index] = load_image(inputs.images[index])
             return ['<|vision_start|><|image|><|vision_end|>']
-        raise NotImplementedError('LFM3-VL only supports image inputs in swift')
+        if media_type == 'video':
+            if self.mode == 'vllm':
+                raise NotImplementedError('LFM3-VL video inputs are only supported with the transformers backend')
+            video = inputs.videos[index]
+            if isinstance(video, (list, tuple)):
+                # A list of frames: kept as is (no resampling) and timestamped at `fps`.
+                frames = np.stack([np.asarray(load_image(frame)) for frame in video])
+                fps = self.fps or self.processor.video_processor.fps
+                num_frames = len(frames)
+                metadata = {
+                    'fps': fps,
+                    'duration': num_frames / fps,
+                    'total_num_frames': num_frames,
+                    'frames_indices': list(range(num_frames)),
+                }
+                do_sample_frames = False
+            else:
+                # A video file or URL: decoded here (backend: env `VIDEO_LOAD_BACKEND`), then sampled by the
+                # processor from the decoded metadata, as the processor does for a file itself.
+                videos, video_metadata = load_video_hf([video])
+                frames, metadata = videos[0], video_metadata[0]
+                do_sample_frames = True
+            inputs.videos[index] = {
+                'video': torch.from_numpy(frames).permute(0, 3, 1, 2),
+                'video_metadata': metadata,
+                'do_sample_frames': do_sample_frames,
+            }
+            # Same text as the official chat template; `_encode` expands `<|video|>`.
+            return ['<|vision_start|><|video|><|vision_end|>']
+        raise NotImplementedError(f'LFM3-VL does not support {media_type} inputs')
+
+    def _process_videos(self, inputs: StdTemplateInputs):
+        """Run the model's processor on each video and return its tensors and the token ids of each
+        expanded `<|video|>`: per temporal patch `<t seconds><|vision_start|><|video|>*n<|vision_end|>`."""
+        processor = self.processor
+        tokens_list, pixel_values, grid_thw = [], [], []
+        for video in inputs.videos:
+            video_kwargs = {**inputs.mm_processor_kwargs, 'do_sample_frames': video['do_sample_frames']}
+            if video['do_sample_frames'] and self.fps is not None:
+                video_kwargs['fps'] = self.fps
+            media_inputs = processor(
+                text=[processor.video_token],
+                videos=[video['video']],
+                video_metadata=[video['video_metadata']],
+                return_tensors='pt',
+                add_special_tokens=False,
+                **video_kwargs)
+            tokens_list.append(media_inputs['input_ids'][0].tolist())
+            pixel_values.append(media_inputs['pixel_values_videos'])
+            grid_thw.append(media_inputs['video_grid_thw'])
+        video_inputs = {'pixel_values_videos': torch.cat(pixel_values), 'video_grid_thw': torch.cat(grid_thw)}
+        return video_inputs, tokens_list
 
     def _encode(self, inputs: StdTemplateInputs):
         encoded = super()._encode(inputs)
-        if not inputs.images:
-            return encoded
-        media_inputs = self.processor.image_processor(images=inputs.images, return_tensors='pt')
-        image_grid_thw = media_inputs['image_grid_thw']
-        image_token_id = self.processor.image_token_id
-        merge_length = self.processor.image_processor.merge_size**2
-        idx_list = findall(encoded['input_ids'], image_token_id)
-        encoded['input_ids'], encoded['labels'], encoded['loss_scale'] = self._extend_tokens(
-            encoded['input_ids'], encoded['labels'], encoded.get('loss_scale'), idx_list,
-            lambda i: [image_token_id] * int(image_grid_thw[i].prod() // merge_length))
-        encoded.update(media_inputs)
+        processor = self.processor
+        input_ids, labels, loss_scale = encoded['input_ids'], encoded['labels'], encoded.get('loss_scale')
+        if inputs.images:
+            media_inputs = processor.image_processor(images=inputs.images, return_tensors='pt')
+            image_grid_thw = media_inputs['image_grid_thw']
+            image_token_id = processor.image_token_id
+            merge_length = processor.image_processor.merge_size**2
+            idx_list = findall(input_ids, image_token_id)
+            input_ids, labels, loss_scale = self._extend_tokens(
+                input_ids, labels, loss_scale, idx_list,
+                lambda i: [image_token_id] * int(image_grid_thw[i].prod() // merge_length))
+            encoded.update(media_inputs)
+        if inputs.videos:
+            video_inputs, video_tokens = self._process_videos(inputs)
+            idx_list = findall(input_ids, processor.video_token_id)
+            input_ids, labels, loss_scale = self._extend_tokens(input_ids, labels, loss_scale, idx_list,
+                                                                lambda i: video_tokens[i])
+            encoded.update(video_inputs)
+        encoded['input_ids'], encoded['labels'], encoded['loss_scale'] = input_ids, labels, loss_scale
         return encoded
 
 
