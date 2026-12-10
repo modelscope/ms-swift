@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# inkling2_mini LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node).
-# Reference-only. Requires an mcore-bridge build registering inkling2_loop (the current bridge main lacks
-# it; same prerequisite as examples/v4/models/inkling2_mini/megatron_sft.sh). Experts need EP>=2 (12288
-# tensors per optimizer apply at EP=1 exceeds the TE limit). --attn_impl local is Megatron's own attention.
-# Multi-node: join one Ray cluster first. Throughput: --recompute_granularity none (~50 GiB/card).
+# inkling2_mini LoRA SFT: Megatron backend, EP8 on 8 GPUs through Ray (run once on the head node). Needs an
+# mcore-bridge build registering inkling2_loop; --expert_model_parallel_size must be >=2 (EP=1 exceeds the TE
+# tensor limit). --attn_impl local is Megatron's attention; --recompute_granularity trades memory for speed.
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \

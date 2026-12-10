@@ -71,7 +71,7 @@ def build_configs() -> RecipeConfigs:
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate shares GPUs by phase; disaggregated separates them (mode='remote' requires it).
+        # colocate shares GPUs by phase; standalone gives each its own GPUs (mode='remote' requires it).
         # tools/max_turns/max_trajectory_tokens/sandbox_* bound the multi-turn sandbox rollout.
         rollout=RolloutConfig(
             sampler_mode='colocate',

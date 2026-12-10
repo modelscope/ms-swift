@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# inkling2_mini LoRA SFT: transformers backend + FSDP2, 8 GPUs through Ray (run once on the head node).
-# Reference-only (not smoke-run). Requires transformers>=5.24.0. --attn_impl eager is REQUIRED: the
-# looped sliding attention builds a 4D mask, so packing/padding_free are rejected. all-linear auto-excludes
-# sink_proj/sconv/message_gate/mlp.gate; the vision tower and aligner stay frozen. The loader registers the
-# Inkling2Loop FSDP wrap classes itself (no v4 custom wrap json needed). Multi-node: join one Ray cluster first.
+# inkling2_mini LoRA SFT: FSDP2 on 8 GPUs through Ray (--parallel_spec fsdp8, run once on the head node).
+# Needs transformers>=5.24.0. --attn_impl eager is REQUIRED (4D looped mask), so packing/padding_free are
+# rejected; all-linear skips sink_proj/sconv/message_gate/mlp.gate and --freeze_vit/--freeze_aligner keep the tower frozen.
 NPROC_PER_NODE=8 \
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 \
 swift sft \

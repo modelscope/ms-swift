@@ -1,7 +1,7 @@
 """沿用原图的横向分层与蓝绿紫配色，生成 Agentic 数据流动画（zh / en 两版）。
 
 浏览器渲染拓扑底图；Pillow 绘制持续行进的虚线、并发样本和就绪队列。
-以 fully_async + disaggregated 示意训推重叠，不把五个逻辑阶段串行播放。
+以 fully_async + standalone 示意训推重叠，不把五个逻辑阶段串行播放。
 Ray 图区分 recipe driver、control/rollout/env CPU actors 和 GPU actors；
 远端训练服务图保留客户端 CPU 组件，仅把模型与采样引擎标为 server。
 只生成文档资源，不启动训练、模型或环境。
@@ -32,7 +32,7 @@ T = {
         small=14,
         tag_size=13,
         title='Agentic RL · 组件与数据流',
-        subtitle='async_mode = fully_async · sampler_mode = disaggregated · 并发状态示意',
+        subtitle='async_mode = fully_async · sampler_mode = standalone · 并发状态示意',
         pill_ray='Ray · 1 / 2',
         pill_remote='远端训练服务 · 2 / 2',
         recipe='Recipe / 训练循环：driver（CPU）',
@@ -96,7 +96,7 @@ T = {
         small=13,
         tag_size=13,
         title='Agentic RL · Components and data flow',
-        subtitle='async_mode = fully_async · sampler_mode = disaggregated · concurrency is illustrative',
+        subtitle='async_mode = fully_async · sampler_mode = standalone · concurrency is illustrative',
         pill_ray='Ray · 1 / 2',
         pill_remote='Remote training service · 2 / 2',
         recipe='Recipe / training loop: driver (CPU)',

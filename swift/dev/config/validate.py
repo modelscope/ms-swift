@@ -402,7 +402,7 @@ def _check_remote_rl(
             # The colocate dance (sleep/wake, offload, KV release) time-shares ONE process's devices;
             # remotely the sampler is a separate served app that already owns its own.
             raise ValueError("--mode remote does not support sampler_mode='colocate' (the served sampler owns its "
-                             'own devices; there is no borrow-and-return loop). Use the default disaggregated '
+                             'own devices; there is no borrow-and-return loop). Use the default standalone '
                              'placement, or run mode=ray.')
         if rollout_config.resource_mode == 'adaptive':
             raise ValueError("--mode remote does not support resource_mode='adaptive' (the elastic cluster adapter "
@@ -721,7 +721,7 @@ def _check_weight_sync_backend(rollout_config: Optional['RolloutConfig'], rl_con
         raise ValueError(
             '--weight_sync_backend delta_sharded needs disjoint trainer/rollout GPUs: a colocated sampler '
             'time-shares one device group with the trainer, while the delta transport addresses the rollout '
-            'ranks as their own worker set. Set --sampler_mode disaggregated (or server) instead.')
+            'ranks as their own worker set. Set --sampler_mode standalone (or server) instead.')
     if rollout_config.rollout_sampler not in ('vllm', 'sglang'):
         raise ValueError(
             f'--weight_sync_backend delta_sharded currently reaches only vllm and sglang rollout samplers; '
@@ -798,9 +798,9 @@ def _check_resource_mode(rollout_config: Optional['RolloutConfig'], rl_config: O
         raise ValueError('resource_mode="adaptive" borrows the trainer GPUs for shared rollout engines and offloads '
                          'the trainer while those engines exist. Set --offload_model true or --offload_optimizer true; '
                          'both false leaves no room and is refused.')
-    if rollout_config.sampler_mode != 'disaggregated':
+    if rollout_config.sampler_mode != 'standalone':
         raise ValueError('resource_mode="adaptive" keeps dedicated sampler actors and optionally borrows the '
-                         'complete trainer world; set sampler_mode="disaggregated" instead of configuring the '
+                         'complete trainer world; set sampler_mode="standalone" instead of configuring the '
                          'legacy exclusive colocate path.')
     if rl_config.rl_type in DISTILL_RL_TYPES and rl_config.lmbda != 1.0:
         raise ValueError('resource_mode="adaptive" requires lmbda=1 for distillation recipes: off-policy '
@@ -884,10 +884,10 @@ def _check_async_mode(rollout_config: Optional['RolloutConfig'], rl_config: Opti
         raise ValueError(f'{flag} trains GRPO on a rollout batch that is stale (off-policy), so it requires off-policy '
                          'correction: set --rollout_importance_sampling_mode (e.g. token_truncate or sequence_mask). '
                          'Use --async_mode none if you want a strictly on-policy loop.')
-    if rollout_config.sampler_mode != 'disaggregated':
+    if rollout_config.sampler_mode != 'standalone':
         raise ValueError(
             f'{flag} needs the sampler on its own GPUs to overlap generation with training, but '
-            f"sampler_mode={rollout_config.sampler_mode!r}. Set --sampler_mode disaggregated; 'colocate' time-shares "
+            f"sampler_mode={rollout_config.sampler_mode!r}. Set --sampler_mode standalone; 'colocate' time-shares "
             'one DeviceGroup and cannot overlap.')
     if rl_config.dynamic_sample:
         raise ValueError(

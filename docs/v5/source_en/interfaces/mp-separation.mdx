@@ -148,7 +148,7 @@ Below is a complete LoRA GRPO script. It uses the same arguments as `examples/v5
 # forward_backward + clip_grad_and_step -> weight publication, with the recipe's step metrics and
 # checkpointing attached.
 # Run (online RL runs on Ray):  CUDA_VISIBLE_DEVICES=0,1 python examples/v5/rl/grpo/grpo.py
-# Remote server: mode='remote' + server_base_url (+ server_api_key), and sampler_mode='disaggregated'.
+# Remote server: mode='remote' + server_base_url (+ server_api_key), and sampler_mode='standalone'.
 import math
 
 from twinkle.advantage import GRPOAdvantage
@@ -232,8 +232,8 @@ def build_configs() -> RecipeConfigs:
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate: trainer and sampler share the GPUs and switch by phase; disaggregated: separate
-        # GPUs. mode='remote' requires disaggregated (or leaving this unset).
+        # colocate: trainer and sampler share the GPUs and switch by phase; standalone: the
+        # sampler runs on its own GPUs. mode='remote' requires standalone (or leaving this unset).
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
         generation=GenerationConfig(temperature=1.0),
     )
@@ -407,7 +407,7 @@ DistributedConfig(
 Change list when running directly:
 
 - **local → ray**: change only `mode='ray'`, and set `parallel_spec` and `CUDA_VISIBLE_DEVICES`. After installing the Ray dependencies, start with `python`, not torchrun.
-- **ray → remote**: change `mode='remote'`, set `server_base_url` and `server_api_key`, and drop `parallel_spec`. Online RL has two more: set `RolloutConfig(sampler_mode='disaggregated')` or leave it unset (the server-side sampler owns the devices exclusively, so there is no device release and reclaim flow for shared GPUs); keep `rollout_sampler` at the default `vllm` (the server-side sampling interface currently supports only vLLM). Start the server first following [Training service (twinkle-server)](./server-client.mdx). The client needs `ms-swift`, and the `twinkle` and `twinkle-client` versions on both ends must match.
+- **ray → remote**: change `mode='remote'`, set `server_base_url` and `server_api_key`, and drop `parallel_spec`. Online RL has two more: set `RolloutConfig(sampler_mode='standalone')` or leave it unset (the server-side sampler owns the devices exclusively, so there is no device release and reclaim flow for shared GPUs); keep `rollout_sampler` at the default `vllm` (the server-side sampling interface currently supports only vLLM). Start the server first following [Training service (twinkle-server)](./server-client.mdx). The client needs `ms-swift`, and the `twinkle` and `twinkle-client` versions on both ends must match.
 - **remote / ray → local**: only applies to training without online sampling. Training and inference such as SFT and DPO can use `mode='local'`; online RL such as GRPO and PPO runs only under ray and the training service, and `mode='local'` is rejected during config validation.
 
 The three ends stay consistent because component interfaces are independent of the execution mode: `forward_backward`, `sample` and `sync_weights` have the same signature in all three forms, and the only difference is how the component distributes work internally. Custom components must therefore follow the same rule: component configuration that crosses a process or service boundary should only pass serializable specs, registered names or importable class names, and must not rely on direct client access to objects inside the remote model. Custom plugins must be loadable on the execution side; a monkey patch inside the client process does not constitute a remote component implementation. The remote interface has its own capability boundary: an argument combination that works locally does not mean the server supports it, and invalid combinations are rejected by config validation.

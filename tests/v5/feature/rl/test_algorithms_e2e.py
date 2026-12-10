@@ -166,7 +166,7 @@ def test_rft_best_of_n_e2e(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
 # accel(2): the frozen teacher is a Ray actor on its OWN disjoint DeviceGroup planned after the
 # trainer+sampler ranks -- GKD needs the policy card plus one teacher card.
 @pytest.mark.accel(2)
-def test_gkd_e2e_separate_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained):
+def test_gkd_e2e_standalone_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained):
     """GKD end to end against a SEPARATE frozen teacher actor; a self teacher would give zero
     divergence at init, so the distinct checkpoint's non-zero gap is what makes lora_B move."""
     out_dir = str(tmp_path / 'out_gkd')
@@ -338,7 +338,7 @@ def test_gkd_e2e_real_7b_student_teacher(rl_data, tmp_path, assert_rl_trained):
 
 @pytest.mark.slow
 @pytest.mark.accel(2)
-def test_gkd_e2e_separate_sampler_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained):
+def test_gkd_e2e_standalone_sampler_teacher(tiny_qwen2_5, tiny_qwen2_5_teacher, rl_data, tmp_path, assert_rl_trained):
     """Top-k GKD through a real, independently placed vLLM teacher sampler."""
     out_dir = str(tmp_path / 'out_gkd_sampler_teacher')
     configs = rl_configs(
@@ -491,7 +491,7 @@ def test_ppo_e2e_policy_and_value_atomic(tiny_qwen2_5, rl_data, tmp_path, assert
 
 
 @pytest.mark.slow
-# accel(2): no sampler_mode pin -> the shipped disaggregated default plans the sampler its OWN GPU
+# accel(2): no sampler_mode pin -> the shipped standalone default plans the sampler its OWN GPU
 # on top of the policy; with 1 card ResourceManager refuses ("required nodes: 2, available: 1").
 @pytest.mark.accel(2)
 def test_grpo_reference_kl_in_reward_engages_reference(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
@@ -629,7 +629,7 @@ def test_grpo_dynamic_sample_regenerates_zero_variance_groups(tiny_qwen2_5, rl_d
 
 
 @pytest.mark.slow
-# accel(2): no sampler_mode pin -> the shipped disaggregated default plans the sampler its OWN GPU
+# accel(2): no sampler_mode pin -> the shipped standalone default plans the sampler its OWN GPU
 # on top of the policy; with 1 card ResourceManager refuses ("required nodes: 2, available: 1").
 @pytest.mark.accel(2)
 def test_grpo_prm_channel_fuses_process_rewards(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
@@ -975,7 +975,7 @@ def test_grpo_tools_multiturn_rl_trains_agent_trajectory(tiny_qwen2_5, rl_data, 
             'tools': ['sandbox'],
             'sandbox_num_envs': 1,
             'sandbox_workspace_root': str(tmp_path / 'sandbox'),
-            # Pin colocate: the disaggregated default plans a disjoint sampler GPU (2 ranks) and fails
+            # Pin colocate: the standalone default plans a disjoint sampler GPU (2 ranks) and fails
             # the resource plan on the 1-card box this test is marked for.
             'sampler_mode': 'colocate',
         },

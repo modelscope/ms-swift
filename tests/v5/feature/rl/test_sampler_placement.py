@@ -19,7 +19,7 @@ def check_replica(colocate, tp, pp, dp):
     with patch.object(builders, 'build_sampler', capture):
         build_rl_sampler(
             model_config=ModelConfig(model='unused'), rollout_config=config, template=None, colocate=colocate)
-    groups, _ = plan_device_groups(8, 'colocate' if colocate else 'disaggregated', tp * pp * dp, [])
+    groups, _ = plan_device_groups(8, 'colocate' if colocate else 'standalone', tp * pp * dp, [])
     ranks = dict(groups)[captured['remote_group']]
     assert captured['remote_group'] == 'sampler'
     assert len(ranks) // (tp * pp) == dp

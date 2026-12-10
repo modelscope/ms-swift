@@ -329,7 +329,7 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
     # An explicit sleep level, 0 included, is the caller's decision.
     assert run(_explicit(RolloutConfig(sampler_mode='colocate'), 'sleep_level')).sleep_level == 0
     # A sampler that does not time-share the trainer's GPUs keeps the engine resident.
-    assert run(RolloutConfig(sampler_mode='disaggregated')).sleep_level == 0
+    assert run(RolloutConfig(sampler_mode='standalone')).sleep_level == 0
 
 
 def test_rm_task_type_derivation():

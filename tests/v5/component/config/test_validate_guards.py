@@ -203,9 +203,9 @@ def test_weight_sync_backend_refuses_shapes_it_cannot_serve(rollout, rl, needle)
 
 
 def test_weight_sync_backend_passes_the_disjoint_online_shape():
-    """An online recipe with a disaggregated sampler on manual resources is the legal shape."""
+    """An online recipe with a standalone sampler on manual resources is the legal shape."""
     _check_weight_sync_backend(
-        RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='disaggregated'), RLConfig(rl_type='grpo'))
+        RolloutConfig(weight_sync_backend='delta_sharded', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
 
 
 @pytest.mark.parametrize(
@@ -243,7 +243,7 @@ def test_resource_mode_manual_refuses_dead_knobs_and_adaptive_requires_lmbda_one
     with pytest.raises(ValueError, match='does not read'):
         _check_resource_mode(_explicit(RolloutConfig(), 'resource_window_steps'), RLConfig(rl_type='grpo'))
     _check_resource_mode(_explicit(RolloutConfig(), 'sampler_mode'), RLConfig(rl_type='grpo'))
-    adaptive = dict(resource_mode='adaptive', offload_model=True, sampler_mode='disaggregated')
+    adaptive = dict(resource_mode='adaptive', offload_model=True, sampler_mode='standalone')
     _check_resource_mode(RolloutConfig(**adaptive), RLConfig(rl_type='grpo'))
     with pytest.raises(ValueError, match='requires lmbda=1'):
         _check_resource_mode(RolloutConfig(**adaptive), RLConfig(rl_type='gkd'))
@@ -273,7 +273,7 @@ def test_streaming_publication_refuses_unreachable_staleness(rollout, mode, need
 def test_offload_knobs_and_rollout_sampler_are_range_gated():
     """sleep_level must be 0..2 (colocate only); a sampler that cannot take a weight sync is
     refused."""
-    _check_offload_knobs(RolloutConfig(sampler_mode='disaggregated'))
+    _check_offload_knobs(RolloutConfig(sampler_mode='standalone'))
     with pytest.raises(ValueError, match='sleep_level must be 0, 1, or 2'):
         _check_offload_knobs(_force(RolloutConfig(sampler_mode='colocate'), 'sleep_level', 3))
     with pytest.raises(ValueError, match='cannot back an online-RL rollout'):

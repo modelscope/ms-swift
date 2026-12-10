@@ -1,22 +1,12 @@
-# v5 thinking-mode control (--enable_thinking): train a hybrid-reasoning model (Qwen3) in think or non-think mode.
+# v5 thinking-mode control: train a hybrid-reasoning model in think or non-think mode.
 export USE_SWIFT_V5=1
 
+# --enable_thinking is a template switch on the same weights: true trains the reasoning span as part of the
+# target, false trains direct answers, unset follows the checkpoint default (Qwen3 defaults to thinking on).
 #
-# Qwen3 is a hybrid thinking model: the same weights can answer directly, or first emit a <think>...</think>
-# rationale. Which behaviour a training run teaches is controlled at the TEMPLATE layer, not by a different
-# model. `--enable_thinking` (TemplateConfig.enable_thinking) is the switch:
-#   true  -> the template runs in thinking mode; the reasoning span is part of the trained target.
-#   false -> non-thinking mode; the model is trained to answer without a visible rationale.
-#   unset -> follow the checkpoint's default (Qwen3-0.6B defaults to thinking on).
-# Related knobs: `--preserve_thinking` keeps think blocks already present in the data verbatim instead of
-# re-deriving them; `--add_non_thinking_prefix` (default true) prepends the empty-think prefix so a
-# non-thinking turn is explicit; `--loss_scale ignore_empty_think` (see swift/loss_scale/mapping.py) drops an
-# empty <think> from the loss.
-#
-# self-cognition is used only because it is small and cached so the smoke is quick; it demonstrates that the
-# flag is accepted and the run converges. For a real reasoning run point --dataset at data whose responses
-# actually contain rationales, and pair --enable_thinking true with --preserve_thinking.
-# MEASURED: peak VRAM ~2 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# --preserve_thinking keeps think blocks already in the data verbatim instead of re-deriving them;
+# --add_non_thinking_prefix (default true) prepends an empty think block to make a non-thinking turn explicit.
+# For a real reasoning run use data whose responses contain rationales, with --preserve_thinking true.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3-0.6B \

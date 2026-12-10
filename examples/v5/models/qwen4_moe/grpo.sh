@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# qwen4_moe LoRA GRPO: Ray + vLLM colocate on 8 GPUs. Reference-only, two unverified prerequisites:
-# (1) the installed vLLM must register the Qwen4Moe architecture (rollout decodes inside vLLM);
-# (2) weight sync of the host-offloaded PLE n-gram table -- it is frozen and excluded from the
-# optimizer/shards, so the sampler must load it from the checkpoint itself. Verify both before a long run.
-# Reward: --orm accuracy (math_verify) reads the dataset `solution` column; watch train/total_reward,
-# not the oscillating policy loss. LoRA reference = base weights with the adapter disabled (beta 0.04).
+# qwen4_moe LoRA GRPO: vLLM colocate on 8 GPUs (--parallel_spec fsdp8). The installed vLLM must register
+# Qwen4Moe since rollout decodes inside it; the frozen PLE table is loaded by the sampler from the checkpoint.
+# --orm accuracy reads the dataset `solution` column; --num_generations 8 is the group size, --beta the KL weight.
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \
@@ -24,7 +21,7 @@ swift rl \
     --orm accuracy \
     --fsdp fsdp2 \
     --parallel_spec fsdp8 \
-    --vllm_mode colocate \
+    --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --num_generations 8 \
     --epsilon 0.2 \

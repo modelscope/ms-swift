@@ -426,14 +426,14 @@ def test_rl_mode_remote_survives_parse_for_every_family():
         assert configs['rollout_config'].sampler_mode is None, rl_type
 
 
-def test_rl_mode_defaults_to_ray_with_a_disaggregated_sampler():
-    """Without --mode remote the online family forces mode='ray' + the disaggregated sampler
+def test_rl_mode_defaults_to_ray_with_a_standalone_sampler():
+    """Without --mode remote the online family forces mode='ray' + the standalone sampler
     default; the offline preference family forces the mode only (it rolls out nothing)."""
     from swift.dev.cli.rl import parse_rl_configs
 
     online = parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', 'grpo'])
     assert online['distributed_config'].mode == 'ray'
-    assert online['rollout_config'].sampler_mode == 'disaggregated'
+    assert online['rollout_config'].sampler_mode == 'standalone'
     offline = parse_rl_configs(['--model', 'm', '--load_args', 'false', '--dataset', 'd', '--rl_type', 'dpo'])
     assert offline['distributed_config'].mode == 'ray'
     assert offline['rollout_config'].sampler_mode is None

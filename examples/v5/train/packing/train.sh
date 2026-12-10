@@ -1,23 +1,11 @@
-# v5 sequence packing (--packing true): concatenate many short samples into few dense fixed-length rows.
+# v5 sequence packing: concatenate short samples into few dense fixed-length rows.
 export USE_SWIFT_V5=1
 
+# --packing true fills rows of --packing_length tokens (keep it <= --max_length); --packing_strategy binpack
+# fills greedily for the fewest rows, 'sequential' concatenates in dataset order. Padding-free is turned on
+# automatically and --attn_impl flash_attention_2 is required for the block-diagonal attention it needs.
 #
-# With USE_SWIFT_V5=1, the CLI routes `swift sft` to the dev CLI. `--packing true` (DatasetConfig.packing) groups encoded
-# samples with a bin-packer into rows of `--packing_length` tokens, so one forward/backward covers several
-# logical samples instead of one sample + padding. Packing AUTO-ENABLES padding_free (see
-# swift/dev/config/process.py: `Setting padding_free=True because packing is enabled`): the packed row is a
-# single [1, total] sequence whose per-sample position_ids restart at 0, and attention is block-diagonal so
-# samples cannot see each other. That varlen/block-diagonal attention is why `--attn_impl flash_attention_2`
-# is pinned here -- it is the backend that honours the packed layout on this stack.
-#
-# PACKING IS causal_lm ONLY. Pooled tasks (embedding/reranker/seq_cls) have no legal packed layout -- they
-# pool per sequence and cannot recover sub-sequence boundaries after concatenation -- so dev rejects packing
-# for them; do not copy this flag into an embedding/reranker/seq_cls script.
-#
-# --packing_length caps each packed row (keep it <= --max_length). --packing_strategy binpack fills rows
-# greedily (fewest rows); 'sequential' concatenates in dataset order. self-cognition rows are short, so
-# packing shows its value clearly: ~2000 tiny samples collapse into a few hundred dense rows.
-# MEASURED: peak VRAM ~19 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# causal_lm only: embedding / reranker / seq_cls pool per sequence and are rejected with packing.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \

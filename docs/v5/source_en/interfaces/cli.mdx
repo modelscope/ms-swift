@@ -96,7 +96,7 @@ There are 11 axes; `sp` is a flag without a number:
 How the other components get their layout, by sampler placement:
 
 - **The sampler shares the trainer's GPUs** (`--sampler_mode colocate`): a component without a layout of its own takes the trainer's, and the sampler defaults to one replica per card.
-- **The components use different GPUs** (`--sampler_mode disaggregated`, also the default when `--sampler_mode` is not given): every component that holds GPUs must name its own layout; a missing one is an error that lists what is missing.
+- **The components use different GPUs** (`--sampler_mode standalone`, also the default when `--sampler_mode` is not given): every component that holds GPUs must name its own layout; a missing one is an error that lists what is missing.
 
 Without `--parallel_spec` the trainer uses every visible device, data parallel only. That covers colocate, where every component shares those cards; without colocation the sampler owns other cards, so the trainer's layout has to be written.
 
@@ -791,13 +791,13 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 
 ### Scheduling and resource arguments
 
-- sampler_mode: GPU placement of the training process and the sampling process. 'colocate' shares the same set of GPUs, and 'disaggregated' uses disjoint GPUs. Default: None, that is, disaggregated.
+- sampler_mode: GPU placement of the training process and the sampling process. 'colocate' shares the same set of GPUs, and 'standalone' uses disjoint GPUs. Default: None, that is, 'standalone'.
 - rollout_sampler: [v5] inference engine used by the standalone sampling process. Options are 'vllm', 'sglang'. Default: 'vllm'.
 - sampler_parallel_spec: [v5] parallel layout of the sampler, in the same grammar as parallel_spec, for example `tp2pp1dp2`; only tp/pp/dp are accepted (the sampler engine has no cp/ep axis). It is split into the engine selected by rollout_sampler (`vllm_tensor_parallel_size` / `vllm_pipeline_parallel_size` / `vllm_data_parallel_size`, or `sglang_tp_size` / `sglang_pp_size` / `sglang_dp_size`), so every GPU role can be laid out in one grammar. An engine knob explicitly set to a different value is an error. Default: None, which gives one replica per card under colocate and must be written without it (or the engine's own width knobs must be).
 - async_mode: [v5] degree of asynchrony of rollout relative to training. 'none' samples synchronously. 'one_step_off' samples with the model after the previous round's update, which speeds up training and does not support multi-turn scenarios. 'fully_async' samples fully asynchronously with training, and max_staleness limits the number of policy versions it lags behind. Default: 'none'.
 - async_generate: equivalent to `--async_mode one_step_off`. When set together with async_mode, the two must be consistent. Default: False.
 - max_staleness: [v5] under fully_async mode, the maximum number of versions that in-progress trajectories lag behind the training policy. Fixed at 1 for one_step_off. Default: 1.
-- weight_sync_backend: [v5] transport of weight sync. 'full' transfers the full weights. 'delta_sharded' transfers only the changed elements, and the first sync still transfers the full weights. delta_sharded requires disaggregated placement and the vllm sampler. Default: 'full'.
+- weight_sync_backend: [v5] transport of weight sync. 'full' transfers the full weights. 'delta_sharded' transfers only the changed elements, and the first sync still transfers the full weights. delta_sharded requires standalone placement and the vllm sampler. Default: 'full'.
 - weight_sync_timeout: [v5] time limit in seconds of each weight sync call (sync weights, warm up, close). When the peer GPU is inside a communication collective, the call times out with an error instead of blocking the driver forever. None takes the default of each backend (one hour for full, 300 seconds for delta_sharded). It can be raised for very large models or slow links. Default: None.
 - parameter_sync_step: [v5] interval in steps at which weights are published. 1 syncs every step. Default: 1.
 - sleep_level: release vLLM GPU memory during training in colocate mode. 0 releases nothing, 1 unloads the weights and drops the KV cache, and 2 drops both. Only 0 and 1 are accepted when resource_mode is adaptive. Default: 0.

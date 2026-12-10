@@ -1,17 +1,11 @@
 # v5 plugins: load a custom training callback with --external_plugins and select it with --callbacks.
 export USE_SWIFT_V5=1
 
+# --external_plugins imports my_plugin.py before anything is built, so its registered name
+# 'progress_printer' resolves when --callbacks installs it. Watch `[progress_printer] ...` lines in the log.
+# The eval split below (eval_strategy/eval_steps + split_dataset_ratio) makes its on_evaluate hook fire.
 #
-# --external_plugins imports my_plugin.py before anything is built, running its
-# @PluginRegistry.register('callback', 'progress_printer') so the name resolves. --callbacks then names
-# the callbacks to install (dev's build_callbacks resolves the names and appends the built-ins their own
-# knobs warrant). The plugin logs a heartbeat every 10 steps and an eval/train-end summary; watch for
-# `[progress_printer] ...` lines interleaved with the normal training log.
-#
-# `callback` is the training-side extension point. The other dev plugin kinds -- reward / tool / sampler
-# (RL and inference) -- load through the same --external_plugins flag; see examples/rl and examples/infer.
-# An eval is configured (eval_strategy/eval_steps + a val split) so the callback's on_evaluate fires.
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# reward / tool / sampler plugins load through the same --external_plugins flag; see examples/v5/rl and infer.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \

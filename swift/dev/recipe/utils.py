@@ -1131,7 +1131,7 @@ class RolloutStepState(StepState):
                     publications = delta
                 self._stream_previous[name] = stats[name]
 
-        # The disaggregated branch has no 'gen' span on the driver; fall back to iteration-start ->
+        # The standalone branch has no 'gen' span on the driver; fall back to iteration-start ->
         # samples-received.
         received_ns = batch.get('received_ns')
         if 'gen' not in timings and received_ns is not None:
@@ -1269,7 +1269,7 @@ def stream_batch_size(
 ) -> int:
     """Rows of one streaming-driver batch: whole groups and whole optimizer updates.
 
-    Disaggregated hands out the smallest such batch, ``lcm(train_batch_size * GA, num_generations)``.
+    With separate GPUs the driver hands out the smallest such batch, ``lcm(train_batch_size * GA, num_generations)``.
     Colocate pays a sleep / wake / weight sync per batch, so its batch is the generation batch
     (``generation_batch_size`` prompts) rounded up to that quantum, amortizing the hand-over.
     """
@@ -1455,7 +1455,7 @@ def plan_device_groups(trainer_world: int, sampler_mode: Optional[str], sampler_
     if sampler_mode == 'colocate':
         if sampler_world_size > trainer_world:
             raise ValueError(f'colocate needs the sampler ({sampler_world_size} GPUs) to fit within the trainer '
-                             f'GPUs ({trainer_world}). Use sampler_mode="disaggregated" for its own GPUs.')
+                             f'GPUs ({trainer_world}). Use sampler_mode="standalone" for its own GPUs.')
         # The overlay has its own worker-rank space; reusing MODEL_GROUP would inherit the trainer's
         # worker count and DeviceMesh, wrong as soon as sampler TP/PP is wider than one GPU.
         groups = [(MODEL_GROUP, list(range(trainer_world))), (SAMPLER_GROUP, list(range(sampler_world_size)))]

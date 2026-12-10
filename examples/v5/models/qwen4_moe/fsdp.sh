@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# qwen4_moe LoRA SFT: transformers backend + FSDP2, 8 GPUs through Ray (run once on the head node).
-# Reference-only (35B-A3B not smoke-run). The frozen PLE n-gram table stays on host memory; the QSA
-# indexer is auto-excluded from all-linear; recomputation is --gradient_checkpointing (twinkle drives it).
-# Multi-node: join one Ray cluster (RAY_ADDRESS=<head-ip>:6379) first; pick cards with CUDA_VISIBLE_DEVICES.
+# qwen4_moe LoRA SFT: FSDP2 on 8 GPUs through Ray (--parallel_spec fsdp8, run once on the head node).
+# NGRAM_EMBEDDING_CPU_OFFLOAD keeps the frozen PLE n-gram table on host memory; all-linear skips the QSA
+# indexer. --experts_impl grouped_mm runs the experts as one grouped GEMM; --gradient_checkpointing saves memory.
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \

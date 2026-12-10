@@ -1,28 +1,17 @@
 # v5 SFT launched through Ray on the transformers backend (mode=ray, 2 data-parallel workers).
 export USE_SWIFT_V5=1
 
+# ray is the training default: the driver holds no GPU and the workers take the visible cards, so pure dp
+# needs no --parallel_spec. --per_device_train_batch_size is per rank: the global batch is
+# per_device x dp x --gradient_accumulation_steps.
 #
-# Unlike the torchrun path there is no torch.distributed.run: ray is the training default, and
-# initialize_twinkle builds a 'model' DeviceGroup that 2 Ray workers join while the driver process only
-# orchestrates (it holds no GPU itself). No --parallel_spec is written: the trainer width defaults to the
-# visible device count. Batch semantics
-# match torchrun: per_device_train_batch_size is PER DP RANK. The driver's DataLoader builds the GLOBAL
-# batch (per_device x dp = 2 x 2 = 4 here) and forward_backward(dispatch='slice_dp') scatters it to
-# per_device rows on each worker, so the global batch is per_device x dp x gradient_accumulation_steps --
-# the same as under torchrun. The transformers backend has no TP/PP weight sharding, so the Ray mesh is
-# pure data parallelism.
-#
-# --attn_impl flash_attention_2 is pinned: on the validation box (torch 2.11 + cuDNN 9.19) the default
-# SDPA path picks a cuDNN attention kernel whose bf16 backward returns NaN on longer rows -- clean
-# through ~step 25, then grad_norm goes non-finite and loss becomes nan. FA2 avoids it (and is standard
-# for multi-GPU long-sequence training); `--attn_impl eager` is the fallback where flash-attn is absent.
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 2 card(s), 2026-11-24)
+# --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel whose bf16 backward returns NaN on long rows;
+# --attn_impl eager is the fallback where flash-attn is absent.
 CUDA_VISIBLE_DEVICES=0,1 \
 swift sft \
     --model Qwen/Qwen3.5-4B \
     --attn_impl flash_attention_2 \
     --dataset 'AI-ModelScope/alpaca-gpt4-data-zh#500' \
-    --parallel_spec dp2 \
     --num_train_epochs 1 \
     --per_device_train_batch_size 2 \
     --gradient_accumulation_steps 4 \

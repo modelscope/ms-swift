@@ -96,7 +96,7 @@ ENV:
 其他组件的布局按 sampler 的放置方式填写：
 
 - **sampler 与训练器共用 GPU**（`--sampler_mode colocate`）：没有写布局的组件继承训练器的布局，sampler 默认每张卡一个副本。
-- **各自使用不同的 GPU**（`--sampler_mode disaggregated`，不写 `--sampler_mode` 时也是这种）：每个占用 GPU 的组件都必须写明自己的布局，缺少时会报错并列出缺的是哪些。
+- **各自使用不同的 GPU**（`--sampler_mode standalone`，不写 `--sampler_mode` 时也是这种）：每个占用 GPU 的组件都必须写明自己的布局，缺少时会报错并列出缺的是哪些。
 
 训练器不写 `--parallel_spec` 时，使用全部可见设备并只做数据并行，colocate 下的组件都共用这些卡；不共用时 sampler 另占其他卡，此时必须写明训练器的布局。
 
@@ -791,13 +791,13 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 
 ### 调度与资源参数
 
-- sampler_mode: 训练进程与采样进程的 GPU 放置方式：'colocate'共用同一组 GPU，'disaggregated'使用不相交的 GPU。默认为 None，即 disaggregated。
+- sampler_mode: 训练进程与采样进程的 GPU 放置方式：'colocate'共用同一组 GPU，'standalone'使用不相交的 GPU。默认为 None，即 'standalone'。
 - rollout_sampler: [v5] 独立采样进程使用的推理引擎，可选为'vllm'，'sglang'。默认为'vllm'。
 - sampler_parallel_spec: [v5] 采样器的并行布局，语法与 parallel_spec 相同，例如 `tp2pp1dp2`，仅支持 tp/pp/dp（采样引擎没有 cp/ep 轴）。设置后会按 rollout_sampler 选择的引擎拆解为对应参数（vllm 为 `vllm_tensor_parallel_size`/`vllm_pipeline_parallel_size`/`vllm_data_parallel_size`，sglang 为 `sglang_tp_size`/`sglang_pp_size`/`sglang_dp_size`），使所有 GPU 角色都可以用同一套语法声明布局。若同时显式设置了取值不同的引擎参数则会报错。默认为 None：与训练器共用 GPU 时每张卡一个副本，不共用时必须写明（或显式写引擎的并行参数）。
 - async_mode: [v5] rollout 相对训练的异步程度：'none'同步采样；'one_step_off'采样使用上一轮更新后的模型，提升训练速度，不支持多轮场景；'fully_async'采样与训练完全异步，由 max_staleness 限制落后的策略版本数。默认为'none'。
 - async_generate: 等价于 `--async_mode one_step_off`，与 async_mode 同时设置时二者需一致。默认为 False。
 - max_staleness: [v5] fully_async 模式下，进行中的轨迹最多落后训练策略多少个版本；one_step_off 固定为 1。默认为 1。
-- weight_sync_backend: [v5] 权重同步的传输方式：'full'传输完整权重；'delta_sharded'只传输变化的元素，首次同步仍传输完整权重。delta_sharded 需要 disaggregated 放置与 vllm 采样器。默认为'full'。
+- weight_sync_backend: [v5] 权重同步的传输方式：'full'传输完整权重；'delta_sharded'只传输变化的元素，首次同步仍传输完整权重。delta_sharded 需要 standalone 放置与 vllm 采样器。默认为'full'。
 - weight_sync_timeout: [v5] 每次权重同步调用（同步权重、预热、关闭）的时间上限（秒），对端卡在通信集合中时调用会超时报错，而不是一直阻塞 driver。None 取各后端默认值（full 一小时，delta_sharded 300 秒）；超大模型或慢链路可调大。默认为 None。
 - parameter_sync_step: [v5] 每隔多少步发布一次权重，1 为每步同步。默认为 1。
 - sleep_level: colocate 模式下训练时释放 vLLM 显存：0 不释放，1 卸载权重并丢弃 KV 缓存，2 二者都丢弃。resource_mode 为 adaptive 时只接受 0 和 1。默认为 0。

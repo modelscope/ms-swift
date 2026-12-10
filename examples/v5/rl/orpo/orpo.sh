@@ -1,53 +1,16 @@
-# v5 Odds Ratio Preference Optimization (ORPO) with LoRA, on one GPU through Ray.
+# v5 ORPO with LoRA: SFT and preference alignment in one stage, no reference model.
 export USE_SWIFT_V5=1
 
+# --rlhf_type orpo trains loss = NLL(chosen) + lambda_orpo * odds_ratio_penalty: the SFT term anchors the policy
+# to the preferred answer while the odds-ratio term separates chosen from rejected. --beta carries lambda_orpo
+# (default 0.1); a larger value leans harder on preference separation relative to the SFT term.
 #
-# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type orpo` dispatches to
-# swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
+# No reference is loaded, so --ref_model and --reference_free are rejected, and there are no rewards/margins or
+# rewards/accuracies. Read the widening gap between logps/chosen and logps/rejected for the preference signal;
+# the loss itself mixes the SFT fit with the odds-ratio separation.
 #
-# What ORPO does: it fuses supervised fine-tuning and preference alignment into a SINGLE stage with NO
-# reference model. The loss is the plain NLL (cross-entropy) on the CHOSEN completion -- the SFT term -- plus
-# an ODDS-RATIO penalty that pushes the odds of the chosen completion above the odds of the rejected one. The
-# odds ratio (not the log-prob ratio DPO uses) is what makes the reference unnecessary: the SFT term already
-# anchors the policy to the preferred answer, and the odds-ratio term separates chosen from rejected. The two
-# are combined as  loss = NLL(chosen) + lambda_orpo * odds_ratio_penalty.
-#
-# The beta slot carries lambda_orpo: ORPO has no reference and no KL, so it has no beta of its own. Its single
-# weight is lambda_orpo, which legacy/TRL carry in the beta slot -- so `--beta 0.1` below IS lambda_orpo (the
-# odds-ratio penalty weight), mapped onto twinkle's lambda_orpo by the loss configurator. The default is 0.1;
-# a larger value leans harder on preference separation relative to the SFT term.
-#
-# Reference-free: no second model, no adapter-disabled forward. Do NOT pass --ref_model (rejected for orpo) or
-# --reference_free (a DPO knob; ORPO has no reference to free).
-#
-# HOW TO READ THIS RUN: ORPO is reference-free, so like CPO it has NO rewards/margins and NO rewards/accuracies
-# (those need reference logps, which ORPO never computes -- DPOMetric emits them only when a reference exists).
-# The record holds just logps/chosen|rejected (scalar tags carry NO `train/` prefix):
-#   - console head signal:  `step N  loss=...  grad_norm=...` (no margins/accuracies);
-#   - tensorboard scalars:  `logps/chosen` (should RISE), `logps/rejected` (should FALL or rise less), so the
-#                           GAP logps/chosen - logps/rejected WIDENS -- the preference being learned -- plus
-#                           `loss` (falls) and `grad_norm`. No `rewards/*`, no `logps/ref_*`.
-# The loss here includes the SFT NLL term on chosen, so it starts higher than pure-DPO and its fall mixes the
-# behaviour-cloning fit with the odds-ratio separation; read the logps GAP for the preference signal itself.
-#
-# Data / NO periodic eval / placement: identical to DPO. --dataset is a chosen/rejected preference set fed
-# INTERLEAVED; --per_device_train_batch_size counts preference ROWS (pairs). No eval loop, so no
-# --split_dataset_ratio / --eval_steps. mode='ray' forced, no vLLM sampler. No --parallel_spec is written, so
-# the trainer takes every visible card, one data-parallel rank per card.
-# `#10000` takes a 10000-row slice. --padding_free true is wired for orpo.
-#
-# Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
-# select a cuDNN attention kernel whose BACKWARD returns NaN on some torch/cuDNN builds (reproduced on torch
-# 2.11 / cuDNN 9.19: loss goes NaN a few steps in, during warmup, while the lr is still ~0 -- a kernel NaN, not
-# divergence). flash-attn needs the flash-attn package and an Ampere+ GPU; drop the flag only if your stack does
-# not hit the SDPA NaN.
-#
-# DEVICES: one card; pick a free one in CUDA_VISIBLE_DEVICES. The global batch is
-# per_device * dp * grad_accum, so raise --gradient_accumulation_steps when fewer cards are visible.
-#
-# This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
-# smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# There is no eval loop (--eval_steps / --split_dataset_ratio raise). --padding_free true is supported;
+# --attn_impl flash_attention_2 avoids a cuDNN SDPA kernel whose bf16 backward returns NaN.
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type orpo \

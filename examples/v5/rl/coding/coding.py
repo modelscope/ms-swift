@@ -79,7 +79,7 @@ def build_configs() -> RecipeConfigs:
         # the sandbox over its endpoint; the driver then scores nothing itself. Its score is an env
         # reward (weighted by env_reward_weight), so it gets no orm weight.
         reward=RewardConfig(orm=[RM_MODEL], orm_adapters=[RM_ADAPTER], orm_task_type=['seq_cls']),
-        # colocate shares GPUs by phase; disaggregated separates them (mode='remote' requires it).
+        # colocate shares GPUs by phase; standalone gives each its own GPUs (mode='remote' requires it).
         # tools/max_turns/max_trajectory_tokens/sandbox_* bound the multi-turn sandbox rollout. When an
         # episode ends, the 'score_page' plugin (score_page.py: a screenshot of the page, scored by the
         # reward model through the rollout's endpoint) runs in the sandbox. Chromium needs more address

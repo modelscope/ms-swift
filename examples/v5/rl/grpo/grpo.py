@@ -67,8 +67,8 @@ def build_configs() -> RecipeConfigs:
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
         reward=RewardConfig(orm=['accuracy']),
-        # colocate: trainer and sampler share the GPUs and switch by phase; disaggregated: separate
-        # GPUs. mode='remote' requires disaggregated (or leaving this unset).
+        # colocate: trainer and sampler share the GPUs and switch by phase; standalone: the
+        # sampler runs on its own GPUs. mode='remote' requires standalone (or leaving this unset).
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
         generation=GenerationConfig(),
     )

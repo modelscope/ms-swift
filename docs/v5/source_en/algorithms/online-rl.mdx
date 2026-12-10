@@ -183,7 +183,7 @@ def build_configs() -> RecipeConfigs:
         rl=RLConfig(rl_type='grpo', num_generations=8, advantage_estimator='grpo',
                    epsilon=0.2, beta=0.04, max_completion_length=2048),
         reward=RewardConfig(orm=['accuracy']),  # a registered rule name, a RewardRule subclass, or a reward model id
-        # colocate: training and sampling share GPUs and switch by stage; disaggregated: separate GPUs
+        # colocate: training and sampling share GPUs and switch by stage; standalone: the sampler on its own GPUs
         rollout=RolloutConfig(sampler_mode='colocate', vllm_gpu_memory_utilization=0.5),
         generation=GenerationConfig(temperature=1.0),
     )

@@ -15,7 +15,7 @@ This page covers streaming GRPO, PPO, and the on-policy (`lmbda>0`) GKD/OPSD/MOP
 Let `B = train_batch_size * gradient_accumulation_steps` be the trajectories of one update and `G = num_generations`:
 
 ```text
-disaggregated: batch_size = lcm(B, G)
+standalone: batch_size = lcm(B, G)
 colocate:      batch_size = ceil(generation_batch_size * G / lcm(B, G)) * lcm(B, G)
 ```
 

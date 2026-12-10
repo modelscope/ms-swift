@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# Privileged GKD: teacher_prompt changes only the teacher view; response token ids stay pinned.
+# Privileged GKD: a row's `teacher_prompt` column gives the teacher extra context (here a reference solution)
+# while the student keeps the plain `messages` prompt. Only the teacher view is re-encoded; the response token
+# ids stay pinned, so both sides score the same tokens. Rows without the column pass through unchanged.
+#
+# --teacher_backend model is what makes a separate teacher view possible; --lmbda 1.0 trains purely on-policy.
+# --sampler_mode colocate shares the sampler with training on these cards.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \

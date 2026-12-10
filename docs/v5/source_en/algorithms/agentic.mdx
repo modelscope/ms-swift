@@ -9,7 +9,7 @@ Agentic training is a kind of online RL: the current policy executes tasks in an
 
 ![Components and data flow of agentic training: Ray and the training service](../../assets/agentic-rollout-flow.en.gif)
 
-Labels 1-5 above mark five logical stages: admission, multi-turn interaction, scoring and readiness, policy update, and weight sync. They do not imply serial execution. The animation illustrates asynchrony with `async_mode=fully_async` and `sampler_mode=disaggregated`: many samples advance independently, complete groups enter the ready queue, training on the previous batch overlaps with sampling new ones. The moving dashed lines show the data flow. Weights are published periodically, and the policy version gap is bounded by `max_staleness`.
+Labels 1-5 above mark five logical stages: admission, multi-turn interaction, scoring and readiness, policy update, and weight sync. They do not imply serial execution. The animation illustrates asynchrony with `async_mode=fully_async` and `sampler_mode=standalone`: many samples advance independently, complete groups enter the ready queue, training on the previous batch overlaps with sampling new ones. The moving dashed lines show the data flow. Weights are published periodically, and the policy version gap is bounded by `max_staleness`.
 
 The animation shows Ray first, then the remote training service (`--mode remote`). Node labels indicate where each part executes. Under Ray, `StreamingDriver` runs in a `control` CPU actor. Under the training service, scheduling, rollout, tools, and advantage estimation run in the local driver, while the model and the sampling engine run on the remote twinkle-server. The purple dashed box marks the server-side nodes. Replica adjustment and GPU lending by `ClusterAdapter` are optional features of Ray adaptive mode, not required steps of the asynchronous execution shown.
 
@@ -96,12 +96,12 @@ On top of that there are two placement modes:
 
 | `sampler_mode` | GPU | Weight sync | Stage switch | Use case |
 |---|---|---|---|---|
-| `disaggregated` (default) | Trainer and sampler occupy disjoint GPUs | NCCL / sharded patch | None | Enough GPUs. Can be combined with `one_step_off` / `fully_async` |
+| `standalone` (default) | Trainer and sampler occupy disjoint GPUs | NCCL / sharded patch | None | Enough GPUs. Can be combined with `one_step_off` / `fully_async` |
 | `colocate` | Sampler shares the trainer's DeviceGroup | CUDA-IPC | During rollout the sampler stays resident and the trainer is offloaded. During training the sampler sleeps and the trainer is reloaded | Not enough GPUs. Requires `async_mode none` and `parameter_sync_step 1` |
 
 Switching parameters for colocate: `--sleep_level` (0 releases nothing, 1 unloads weights and drops the KV cache, 2 drops both) controls the sampler. `--offload_model` / `--offload_optimizer` control the trainer. The two are independent. `resource_mode estimate|adaptive` overrides the placement request according to the GPU memory budget: when the budget is insufficient, colocate is placed on disjoint GPUs even if requested. In code, read the actual placement through `effective_colocate(rollout_config, resource_plan)` rather than the request.
 
-Whichever placement is used, `weight_sync_backend` decides how weights are synchronized: `full` transfers the full weights, and `delta_sharded` transfers only the changed elements (full on the first time). `delta_sharded` requires disaggregated placement and vLLM.
+Whichever placement is used, `weight_sync_backend` decides how weights are synchronized: `full` transfers the full weights, and `delta_sharded` transfers only the changed elements (full on the first time). `delta_sharded` requires standalone placement and vLLM.
 
 ## Environments: local / agentenv / openenv / openenv_client
 

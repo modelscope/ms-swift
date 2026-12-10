@@ -1,22 +1,12 @@
-# v5 image-text multimodal embedding (task_type=embedding) with the InfoNCE objective on a single GPU.
+# v5 multimodal embedding: pool each conversation into a vector and train it with InfoNCE.
 export USE_SWIFT_V5=1
 
+# --task_type embedding + --loss infonce, same objective as train/embedding. `<image>` may appear in the
+# anchor and in each candidate conversation, with parallel media columns `images` / `positive_images` /
+# `negative_images` (list-of-list: outer = candidate conversation, inner = `<image>` tags in it).
 #
-# The multimodal sibling of embedding.sh: `--task_type embedding` dispatches to run_embedding, which
-# pools each candidate into a sentence vector, and `--loss infonce` contrasts the anchor against its
-# positive/negative. What makes this multimodal is that `<image>` may appear in the anchor `messages`
-# AND in each candidate conversation, with its own parallel media column -- `images` for the anchor,
-# `positive_images` / `negative_images` for the candidates. The positive/negative media columns are
-# list-of-list: the outer list aligns with the candidate conversations (one positive is the documented
-# constraint), the inner list with the `<image>` tags in that conversation. See data/vl_embedding.jsonl
-# for the row shape and docs/v4/source/BestPractices/Embedding.md for the format.
-#
-# The template/model_type are resolved from the checkpoint, so no explicit --template is needed.
-# MAX_PIXELS caps the per-image token budget the vision tower produces. Embedding has no classification
-# head, so LoRA trains cleanly here. For a real run point --dataset at a multimodal retrieval set and
-# use a dedicated multimodal embedding checkpoint (e.g. Qwen/Qwen3-VL-Embedding); the 4B model below
-# is the multimodal Qwen3.5 family and keeps the example self-contained.
-# MEASURED: peak VRAM ~12 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# MAX_PIXELS caps the tokens the vision tower spends per image. Rows: data/vl_embedding.jsonl; for a real
+# run use a multimodal embedding checkpoint (e.g. Qwen/Qwen3-VL-Embedding) and a retrieval dataset.
 CUDA_VISIBLE_DEVICES=0 \
 MAX_PIXELS=1003520 \
 swift sft \

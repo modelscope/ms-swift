@@ -18,7 +18,6 @@ CUDA_VISIBLE_DEVICES=4,5,6,7 USE_SWIFT_V5=1 swift deploy \
     --host 0.0.0.0 --port 8000 \
     --route_prefix /api/v1 \
     --api_key EMPTY \
-    --enable_data_plane true \
     --vllm_gpu_memory_utilization 0.85
 ```
 
@@ -32,12 +31,9 @@ Ray Serve — dev starts an in-process local Ray head when no cluster exists; pa
 - **`--route_prefix /api/v1` matters for the twinkle_client path**: the client's
   `get_base_url()` appends `/api/v1` itself, so the sampler only resolves when the server is
   actually mounted at `/api/v1`. Plain OpenAI clients are unaffected.
-- `--enable_data_plane` turns on token-in-token-out for RL rollouts: it adds a data-plane app
-  and switches the sampler to its async variant (vllm -> vllm_async, sglang -> sglang_async).
-  Drop it for the lightweight path.
 - Generation knobs (temperature/top_p/max_new_tokens) are per-request, NOT deploy flags (a
   server-side default would be silently ignored — dev warns if you set one).
-- A worked client: `examples/deploy/vllm/client.py` and `token_in_token_out_client.py`.
+- A worked client: `examples/v5/deploy/vllm/client.py`.
 
 ## 2. twinkle-server: resident trainable model (multi-LoRA)
 

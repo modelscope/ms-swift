@@ -1,6 +1,6 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """Staleness ladder: colocate is the synchronous 0-rung (version span == 0 on every step); the
-overlapping regimes require a disaggregated sampler and bound the span to ``max_staleness``
+overlapping regimes require a standalone sampler and bound the span to ``max_staleness``
 (``one_step_off`` -> 1, ``fully_async`` -> the configured value). The bound is a CEILING assertion --
 forcing a nonzero skew observation would be timing-flaky."""
 import pytest
@@ -50,8 +50,8 @@ def test_sync_colocate_is_on_policy_zero_skew(tiny_qwen2_5, rl_data, tmp_path, a
 
 @pytest.mark.slow
 @pytest.mark.accel(2)
-def test_one_step_off_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
-    """``one_step_off`` overlaps one window on a disaggregated sampler; ``version_span_mean`` and
+def test_one_step_off_standalone_staleness_bounded(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
+    """``one_step_off`` overlaps one window on a standalone sampler; ``version_span_mean`` and
     ``max_partial_span`` must never exceed 1, and ``policy_version`` must advance (a trained policy
     really reached the separate-GPU sampler). Publish always pauses and resumes in-flight generations."""
     configs = rl_configs(
@@ -69,7 +69,7 @@ def test_one_step_off_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp
         },
         reward_over={'orm': [_varied_content_reward]},
         rollout_over={
-            'sampler_mode': 'disaggregated',
+            'sampler_mode': 'standalone',
             'async_mode': 'one_step_off',
         },
         generation_over={
@@ -92,7 +92,7 @@ def test_one_step_off_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp
 
 @pytest.mark.slow
 @pytest.mark.accel(2)
-def test_fully_async_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
+def test_fully_async_standalone_staleness_bounded(tiny_qwen2_5, rl_data, tmp_path, assert_rl_trained):
     """``fully_async`` at ``max_staleness=2`` admits two versions ahead; the span bound scales with the
     knob (never exceed 2), catching a deep-buffer bound enforced only at depth 1."""
     configs = rl_configs(
@@ -110,7 +110,7 @@ def test_fully_async_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp_
         },
         reward_over={'orm': [_varied_content_reward]},
         rollout_over={
-            'sampler_mode': 'disaggregated',
+            'sampler_mode': 'standalone',
             'async_mode': 'fully_async',
             'max_staleness': 2,
         },
@@ -133,13 +133,13 @@ def test_fully_async_disaggregated_staleness_bounded(tiny_qwen2_5, rl_data, tmp_
 
 
 def _assert_overlapping_regime(configs, history, *, async_mode, max_staleness):
-    """Anti-degeneracy: pin the RESOLVED overlapping regime (async_mode, disaggregated placement,
+    """Anti-degeneracy: pin the RESOLVED overlapping regime (async_mode, standalone placement,
     staleness depth) so the bound cannot pass vacuously on a sync/colocate downgrade (span 0 <= any
     bound), and pin the publication BEHAVIOR: ``policy_version`` advanced and ``max_partial_span`` is
     reported (the unconditional pause/resume of in-flight generations)."""
     rc = configs['rollout_config']
     assert rc.async_mode == async_mode, f'async_mode resolved to {rc.async_mode!r}, expected {async_mode!r}'
-    assert rc.sampler_mode == 'disaggregated', (
+    assert rc.sampler_mode == 'standalone', (
         f'an overlapping regime must place the sampler on its own GPUs, but sampler_mode resolved to '
         f'{rc.sampler_mode!r} (a colocate downgrade would make the staleness bound vacuous)')
     assert rc.max_staleness == max_staleness, (
@@ -147,7 +147,7 @@ def _assert_overlapping_regime(configs, history, *, async_mode, max_staleness):
     versions = [r['policy_version'] for r in history]
     assert versions[-1] > versions[0], (
         f'policy_version never advanced ({versions}): the overlapping run never pushed a trained policy '
-        f'into the disaggregated sampler, so it rolled out on stale disk-loaded weights the whole time')
+        f'into the standalone sampler, so it rolled out on stale disk-loaded weights the whole time')
     assert all('max_partial_span' in r for r in history), (
         'the partial-rollout face (max_partial_span) is absent from some step: a publication must pause and '
         'resume each in-flight generation on the fresh weights, and that abort/resume is what this telemetry '

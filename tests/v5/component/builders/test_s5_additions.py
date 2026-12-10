@@ -602,7 +602,7 @@ def test_build_rl_sampler_placement_and_replay_knob(monkeypatch):
     assert kw['engine_args']['enable_sleep_mode'] is True
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2
 
-    # disaggregated: its own DP-sized mesh in the sampler group
+    # standalone: its own DP-sized mesh in the sampler group
     recipe_utils.build_rl_sampler(model_config=model_config, rollout_config=rollout, template=template)
     kw = calls[-1]
     assert kw['remote_group'] == 'sampler' and kw['device_mesh'].data_world_size == 2

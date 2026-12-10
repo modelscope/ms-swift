@@ -156,7 +156,7 @@ USE_SWIFT_V5=1 swift infer --model LLM-Research/Meta-Llama-3.1-8B-Instruct --sam
 
 ### 默认值变化
 
-- `--sampler_mode` 可省略，默认 `disaggregated`；v4 的 `--vllm_mode` 在 `--use_vllm` 下是必填项。
+- `--sampler_mode` 可省略，默认 `standalone`；v4 的 `--vllm_mode` 在 `--use_vllm` 下是必填项。
 - `--packing_strategy` 默认 `binpack`，`--packing_length` 默认取 `--max_length`，与 v4 一致；动态批处理默认关闭。
 
 ### 移除的参数
@@ -333,5 +333,5 @@ save_final_checkpoint(model, save, enabled=True)
 
 - v5 仍然支持 torchrun 模式，但处于代码可读性的建议，除单卡训练外，我们推荐默认使用 ray 模式进行训练。
 - 本机在线 RL 的训练器，采样器及辅助模型由 Ray 管理。`--parallel_spec` 决定训练组宽度，不是训练组与采样组 GPU 数的总和。
-- `--sampler_mode disaggregated` 为采样器分配独立 GPU；`colocate` 使用共享 GPU 的阶段调度。
+- `--sampler_mode standalone` 为采样器分配独立 GPU；`colocate` 使用共享 GPU 的阶段调度。
 - `--mode remote` 可以将本地训练直接切换为训练服务（twinkle-server），模型与计算留在服务端。

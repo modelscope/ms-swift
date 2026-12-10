@@ -1,28 +1,12 @@
-# v5 streaming (--streaming true): train from a dataset read as a lazy stream, not fully downloaded/materialised.
+# v5 streaming: read the dataset as a lazy stream instead of loading it up front.
 export USE_SWIFT_V5=1
 
+# --streaming true pulls, encodes and batches rows on the fly, so memory stays flat; lazy_tokenize is implied
+# and --shuffle_buffer_size sets the rolling buffer shuffled in place. A stream has no length, so bound the run
+# with --max_steps rather than --num_train_epochs, and use --val_dataset instead of --split_dataset_ratio.
 #
-# By default dev loads and encodes the whole dataset up front (fine for small sets, impossible for a 100M-row
-# corpus). `--streaming true` (DatasetConfig.streaming) switches the source to an IterableDataset: rows are
-# pulled, tokenised, and batched on the fly, so memory stays flat and training starts after the first shard is
-# fetched rather than after the whole download. `--lazy_tokenize` is implied by streaming (encode per row as it
-# arrives); `--shuffle_buffer_size` holds a rolling buffer that is shuffled in place, since a stream cannot be
-# globally shuffled without one.
-#
-# TWO CONSEQUENCES OF STREAMING, both reflected below:
-#   1. A stream has no known length, so `--num_train_epochs` cannot size the run -- bound it with `--max_steps`
-#      instead. (An epoch over an unbounded stream never ends.)
-#   2. Holdout splitting a stream is awkward, so this trains only (`--split_dataset_ratio 0`); use a separate
-#      `--val_dataset` if you need eval while streaming.
-# The 110k distill set is used to make the point -- streaming pulls only the ~few hundred rows max_steps needs,
-# never the full file. Swap in any large hub dataset id.
-#
-# OVER-LENGTH ROWS: this reasoning-distill corpus has rows longer than max_length, and the default
-# truncation_strategy=None FAILS LOUDLY (MaxLengthError) the moment one is reached -- you cannot know up front
-# which streamed row is too long. So `--truncation_strategy delete` drops any row exceeding `--max_length`
-# instead of crashing (alternatives: 'left'/'right' truncate, 'split' chunks it). max_length is set to 4096 to
-# keep most rows and delete only the rare longer one.
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
+# --truncation_strategy delete drops rows over --max_length; the default rejects them with an error, which a
+# stream cannot avoid up front. Other values: left / right truncate, split chunks the row.
 CUDA_VISIBLE_DEVICES=0 \
 swift sft \
     --model Qwen/Qwen3.5-4B \

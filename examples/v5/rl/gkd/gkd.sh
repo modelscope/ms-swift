@@ -1,9 +1,14 @@
 #!/usr/bin/env bash
+# v5 full-vocab GKD: distil the teacher's distribution into the student.
 export USE_SWIFT_V5=1
-# Full-vocab GKD: the model teacher is mandatory when gkd_logits_topk is unset.
-# Student sampler colocates with training; the frozen teacher uses two additional GPUs.
 set -euo pipefail
 
+# --teacher_backend model scores with a frozen forward pass, which is required when --gkd_logits_topk is unset
+# (a sampler cannot return full-vocab logits). --lmbda is the probability a block trains on the student's own
+# generations: 1.0 is purely on-policy, below 1 mixes in the dataset's own completions.
+#
+# --sampler_mode colocate shares the student sampler with training (--vllm_gpu_memory_utilization leaves room
+# for it); the frozen teacher takes two further cards. --sft_alpha adds an SFT term on the target response.
 CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --rlhf_type gkd \
     --model Qwen/Qwen3.5-4B \

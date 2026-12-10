@@ -155,7 +155,7 @@ The left column is folded into the right column at parse time. Use the right col
 
 ### Changed defaults
 
-- `--sampler_mode` can be omitted and defaults to `disaggregated`. The `--vllm_mode` of v4 was required under `--use_vllm`.
+- `--sampler_mode` can be omitted and defaults to `standalone`. The `--vllm_mode` of v4 was required under `--use_vllm`.
 - `--packing_strategy` defaults to `binpack` and `--packing_length` defaults to `--max_length`, the same as v4. Dynamic batching is off by default.
 
 ### Removed arguments
@@ -332,5 +332,5 @@ For the distributed and plugin-based design see [Components and MP separation](.
 
 - v5 still supports torchrun mode. For code readability, we recommend the default ray mode for training except for single-GPU training.
 - The trainer, sampler, and auxiliary models of local online RL are managed by Ray. `--parallel_spec` sizes the training group, not the sum of the GPU counts of the training group and the sampling group.
-- `--sampler_mode disaggregated` assigns separate GPUs to the sampler. `colocate` uses stage scheduling on shared GPUs.
+- `--sampler_mode standalone` assigns separate GPUs to the sampler. `colocate` uses stage scheduling on shared GPUs.
 - `--mode remote` switches local training directly to the training service (twinkle-server), with the model and computation staying on the server.

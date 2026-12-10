@@ -262,10 +262,10 @@ def _run_dev(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0, samp
         generation_over = {'temperature': 1.0, 'max_new_tokens': 64}
         train_over.update(per_device_train_batch_size=4)
         rollout_over['generation_batch_size'] = 4
-        # 'colocate' rides the driver-less plain loop; 'disaggregated' rides the StreamingDriver
+        # 'colocate' rides the driver-less plain loop; 'standalone' rides the StreamingDriver
         # (separate sampler actor; async_mode='none' keeps both actors on one GPU feasible).
         rollout_over['sampler_mode'] = sampler_mode
-        if sampler_mode == 'disaggregated':
+        if sampler_mode == 'standalone':
             rollout_over['sampler_parallel_spec'] = 'dp1'
     configs = rl_configs(
         rl_type=rl_type,
@@ -305,7 +305,7 @@ def _run_dev(data, out_dir, tuner, rl_type, steps, lr, seed=42, warmup=0.0, samp
         key = f'train/{REWARD_FUNC_NAME}_reward'
         rewards = [h[key] for h in history if key in h]
         # StreamingDriver-only bookkeeping: publish count proves the trained policy reached the
-        # disaggregated sampler; version-span lag proves the run stayed on-policy.
+        # standalone sampler; version-span lag proves the run stayed on-policy.
         extra = {
             'publishes': [h['stream_publishes'] for h in history if 'stream_publishes' in h],
             'spans': [h['version_span_mean'] for h in history if 'version_span_mean' in h],
@@ -336,7 +336,7 @@ def main():
     parser.add_argument('--lr', type=float, default=1e-4)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--warmup', type=float, default=0.0)
-    parser.add_argument('--sampler_mode', choices=['colocate', 'disaggregated'], default='colocate')
+    parser.add_argument('--sampler_mode', choices=['colocate', 'standalone'], default='colocate')
     args = parser.parse_args()
 
     if args.backend == 'legacy':

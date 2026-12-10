@@ -340,7 +340,7 @@ swift sft \
 
 ### Reinforcement Learning
 
-GRPO with a disaggregated vLLM sampler (GPU 0 trains, GPU 1 samples):
+GRPO with a standalone vLLM sampler (GPU 0 trains, GPU 1 samples):
 ```shell
 # pip install vllm math-verify
 USE_SWIFT_V5=1 \

@@ -1,16 +1,8 @@
 # v5 export: push a model / adapter / export result to the hub.
 export USE_SWIFT_V5=1
 
-#
-# push_to_hub is a CHAINED step: it uploads whatever the preceding export step produced (merge_lora,
-# quantize, ...). With no other step -- just --adapters here -- it uploads the adapter itself.
-# The flag surface is split by ownership: the repo target (--hub_model_id / --hub_private_repo /
-# --hub_revision) and --push_to_hub are CheckpointConfig; --commit_message is ConvertConfig; the hub
-# credential (--hub_token) is DatasetConfig, the same place training reads it, so export and
-# training push identically.
-#
-# Replace <model-id> / <sdk-token> before running.
-# MEASURED: not run — no hub token (2026-11-24)
+# --push_to_hub uploads what the preceding export step produced (merge_lora, quantize, ...); with no other
+# step, as here, it uploads the adapter itself. Replace <model-id> and <sdk-token> before running.
 swift export \
     --adapters output/vx-xxx/checkpoint-xxx \
     --push_to_hub true \

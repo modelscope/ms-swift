@@ -309,7 +309,7 @@ class DatasetComponent(ResourceComponent):
 
 
 class SamplerComponent(ResourceComponent):
-    """A resident inference engine over an explicit model id, DISAGGREGATED.
+    """A resident inference engine over an explicit model id, on its own GPUs.
 
     The engine owns its planned DeviceGroup (``remote_group``), never a card shared with a
     trainer; tokenizer/template come from the same id. ``parallel_spec`` sets the parallel

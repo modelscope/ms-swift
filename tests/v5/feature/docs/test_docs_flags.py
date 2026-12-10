@@ -139,7 +139,7 @@ def test_documented_replacements_exist_in_the_code():
     assert 'distill_temperature' not in rl_fields and 'sampling_temperature' not in rl_fields
     assert 'temperature' in generation_fields
     assert rollout_fields['rollout_sampler'] == 'vllm'
-    # ray-infra.md says the default placement is disaggregated: the field is unset (None) and the applied
+    # ray-infra.md says the default placement is standalone: the field is unset (None) and the applied
     # placement follows it -- pin both halves of that sentence
     assert rollout_fields['sampler_mode'] is None
     from swift.dev.builder.streaming import effective_colocate
@@ -148,4 +148,4 @@ def test_documented_replacements_exist_in_the_code():
     assert effective_colocate(RolloutConfig(sampler_mode='colocate'), None) is True
 
     ray_infra = (ROOT / 'skills' / 'swift-usage' / 'ray-infra.md').read_text(encoding='utf-8')
-    assert '--rollout_sampler' in ray_infra and '--sampler_mode disaggregated' in ray_infra
+    assert '--rollout_sampler' in ray_infra and '--sampler_mode standalone' in ray_infra

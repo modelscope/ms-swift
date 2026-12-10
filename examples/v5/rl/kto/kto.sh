@@ -1,62 +1,17 @@
-# v5 Kahneman-Tversky Optimization (KTO) with LoRA, on one GPU through Ray.
+# v5 KTO with LoRA: preference learning from unpaired good / bad completions.
 export USE_SWIFT_V5=1
 
+# --rlhf_type kto needs one completion per row plus a boolean `label` (true = desirable), not a chosen/rejected
+# pair. The loss raises the implicit reward beta * (logp_policy - logp_reference) of desirable rows and lowers
+# it for undesirable ones, each measured against a detached KL estimate over a mismatched batch.
 #
-# With USE_SWIFT_V5=1, the CLI routes `swift rl` to the v5 dev CLI. `--rlhf_type kto` dispatches to
-# swift.dev.recipe.preference.run_dpo (the offline-preference family: dpo/kto/cpo/orpo/simpo/rm share one entry point).
+# --desirable_weight / --undesirable_weight (both 1.0) rebalance the two branches on a lopsided dataset.
+# KTO cannot be reference-free (--reference_free is rejected); under LoRA the reference is the base with the
+# adapter disabled, so no extra card, and --ref_model is rejected.
 #
-# What KTO does: it is the UNPAIRED cousin of DPO. Where DPO needs a (chosen, rejected) pair per prompt, KTO
-# needs only a SINGLE completion per row carrying a BINARY label -- desirable (good) or undesirable (bad). The
-# loss is a Kahneman-Tversky value function: it pushes UP the implicit reward of desirable completions and
-# pushes DOWN that of undesirable ones, each measured against a reference point z_KL. The implicit reward is
-# the same as DPO's, beta * (logp_policy - logp_reference), so KTO DOES need a reference. z_KL is a detached
-# KL estimate the loop computes over a MISMATCHED "KL batch" (each prompt paired with an unrelated completion,
-# built by rotating the completions by one within the batch) -- it is the "status quo" anchor from prospect
-# theory. Being unpaired, KTO trains on the far more abundant thumbs-up/thumbs-down data instead of scarce
-# side-by-side preferences.
-#
-# The `label` column: each dataset row is a conversation whose LAST assistant turn is the completion, plus a
-# boolean `label` (true = desirable, false = undesirable). The template runs in mode='kto' and reads exactly
-# that; there is no rejected_response. A batch that is entirely one-sided still trains, but exercises only half
-# the value function -- a real dataset mixes both.
-#
-# Reference (and why KTO cannot be reference-free): KTO's implicit reward IS the policy-vs-reference log-ratio
-# and z_KL is a KL against that same reference, so both terms need reference logps. --reference_free is
-# therefore REJECTED by the validator for kto. Under LoRA the reference is the policy's OWN base weights with
-# the adapter DISABLED (built automatically, no extra GPU); a full-parameter run loads a separate frozen
-# ref_model. Do NOT pass --ref_model to a LoRA run.
-#
-# Class-imbalance weights: --desirable_weight and --undesirable_weight (both default 1.0) rescale the two
-# branches when the dataset is lopsided (e.g. many more undesirable than desirable rows). Set them so the
-# rarer class is not drowned out; the KTO paper suggests weighting toward a roughly balanced desirable:
-# undesirable ratio.
-#
-# HOW TO READ THIS RUN: KTO is unpaired, so there is NO reward margin / accuracy -- those are DPO-family
-# paired metrics. swift registers no KTO-specific metric (only dpo/cpo/orpo/simpo get DPOMetric), so the
-# record holds just the bare loss + grad_norm and you judge by the LOSS falling and grad_norm staying finite:
-#   - console head signal:  `step N  loss=...  grad_norm=...`;
-#   - tensorboard scalars:  `loss` and `grad_norm` (no `train/` prefix; no rewards/*, no kl term). The loss
-#                           starts near 0.5 and drifts down slowly -- with a single label per row there is no
-#                           margin to widen, so a steady finite loss + finite grad_norm IS the healthy signal.
-#
-# Data / NO periodic eval / placement: --dataset is the unpaired kto set. Offline preference training has no
-# eval loop, so there is no --split_dataset_ratio / --eval_steps (an eval split raises NotImplementedError).
-# mode='ray' forced, no vLLM sampler. No --parallel_spec is written, so the trainer takes every visible card,
-# one data-parallel rank per card. `#10000` takes a 10000-row slice of the real
-# hub dataset AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto. --padding_free true is wired for kto.
-#
-# Attention kernel: --attn_impl flash_attention_2 is PINNED because bf16 training on the default SDPA path can
-# select a cuDNN attention kernel whose BACKWARD returns NaN on some torch/cuDNN builds (reproduced on torch
-# 2.11 / cuDNN 9.19: loss goes NaN a few steps in, during warmup, while the lr is still ~0 -- a kernel NaN, not
-# divergence). flash-attn needs the flash-attn package and an Ampere+ GPU; drop the flag only if your stack does
-# not hit the SDPA NaN.
-#
-# DEVICES: one card; pick a free one in CUDA_VISIBLE_DEVICES. The global batch is
-# per_device * dp * grad_accum, so raise --gradient_accumulation_steps when fewer cards are visible.
-#
-# This is a real training scaffold, not a 2-step demo. For a fast smoke run, shrink everything at once: a
-# smaller policy (Qwen/Qwen3.5-4B), a tiny slice (`#512`), and cap `--max_steps 60`.
-# MEASURED: VRAM not measured — B 重跑 PASS 4步 (fix tw 5b67b46b/ms d44ba48bf Future物化), 未采B VRAM (2026-11-24)
+# Unpaired means no reward margin / accuracy: judge by the loss falling with finite grad_norm. There is no eval
+# loop (--eval_steps / --split_dataset_ratio raise). --padding_free true is supported; --attn_impl
+# flash_attention_2 avoids a cuDNN SDPA kernel whose bf16 backward returns NaN.
 CUDA_VISIBLE_DEVICES=0 \
 swift rl \
     --rlhf_type kto \

@@ -15,7 +15,7 @@
 设 `B = train_batch_size * gradient_accumulation_steps` 为一次更新的轨迹数，`G = num_generations`：
 
 ```text
-disaggregated: batch_size = lcm(B, G)
+standalone: batch_size = lcm(B, G)
 colocate:      batch_size = ceil(generation_batch_size * G / lcm(B, G)) * lcm(B, G)
 ```
 

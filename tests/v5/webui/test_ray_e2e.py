@@ -429,7 +429,7 @@ def test_megatron_tier_circle() -> None:
 @pytest.mark.requires_sglang
 def test_sglang_sampler_surface(tmp_path: Any) -> None:
     """engine is a parameter: the sampler node with engine=sglang constructs the same
-    disaggregated shape (its own DeviceGroup, mesh from the card spec; knobs ride engine_args)."""
+    standalone shape (its own DeviceGroup, mesh from the card spec; knobs ride engine_args)."""
     model = TinyModel.build(str(tmp_path / 'tiny_model'), tokenizer_id=_TINY_TOKENIZER)
     declaration = {
         'version':

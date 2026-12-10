@@ -88,9 +88,9 @@ def parse_rl_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     # unported knobs). Must precede the mode='ray' overrides, which would turn remote into local Ray.
     if distributed_config.mode != 'remote':
         # The online family rolls out on a separate vLLM/SGLang sampler over Ray with weight sync;
-        # default DISAGGREGATED (sampler owns its GPUs); --sampler_mode colocate folds it onto the trainer.
+        # default STANDALONE (sampler owns its GPUs); --sampler_mode colocate folds it onto the trainer.
         if rl_config.rl_type in ONLINE_RL_TYPES:
-            rollout_config.sampler_mode = rollout_config.sampler_mode or 'disaggregated'
+            rollout_config.sampler_mode = rollout_config.sampler_mode or 'standalone'
             distributed_config.mode = 'ray'
         # The offline RLHF family runs mode='ray' with the policy and a full-param frozen
         # reference as separate actors; it rolls out nothing, so only the mode is forced.

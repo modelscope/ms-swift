@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from openai import OpenAI
 
-# Same endpoint the token-in-token-out client uses: the gateway root including its --route_prefix. The
+# The gateway root including its --route_prefix. The
 # OpenAI SDK appends /chat/completions itself, so base_url stops at /api/v1 (no /chat/completions here).
 BASE_URL = os.environ.get('TWINKLE_SERVER_URL', 'http://127.0.0.1:8000/api/v1')
 API_KEY = os.environ.get('TWINKLE_SERVER_TOKEN', 'EMPTY')

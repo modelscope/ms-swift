@@ -106,7 +106,7 @@ See server-client.md for the full usage pattern.
 | `harness` | `AgentHarness` lifecycle hooks (tool schemas before generation, post-generation/post-tool append-only token chains), `MsAgentHarness` |
 | `agents` | `CliAgent` ABC and `MsAgent` (ms-agent connector) for external agent programs |
 | `challenger` / `summarizer` | auto task generation (RSI) and run summarization |
-| `async_rl` | the streaming RL control plane: `StreamingDriver` (iterates `list[Trajectory]` batches; batch summaries via `batch_summary`) and `ClusterAdapter` (colocate/disaggregated handover) |
+| `async_rl` | the streaming RL control plane: `StreamingDriver` (iterates `list[Trajectory]` batches; batch summaries via `batch_summary`) and `ClusterAdapter` (colocate/standalone handover) |
 
 ## swift.dev subpackages (orchestration)
 

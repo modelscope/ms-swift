@@ -13,7 +13,7 @@ The 122B test uses PPU devices; the other tests use NVIDIA H20 96GB GPUs. Steady
 
 ## GRPO: Synchronous and Asynchronous Throughput
 
-Qwen3.5-35B-A3B uses disaggregated FSDP2 + vLLM: two GPUs for the TP2 sampler and two for training. The run uses GSM8K and LoRA r8 / α32, generating 16 sequences per step with a limit of 2,048 tokens per generation.
+Qwen3.5-35B-A3B uses FSDP2 + vLLM on separate GPUs: two GPUs for the TP2 sampler and two for training. The run uses GSM8K and LoRA r8 / α32, generating 16 sequences per step with a limit of 2,048 tokens per generation.
 
 | Mode | Steady step time (s/step) | tokens/s | MathAccuracy (training) |
 |---|---|---|---|
@@ -116,7 +116,7 @@ All six runs complete 15 updates with finite gradient norms throughout. JEV-9B d
 ## GRPO Usage Steps
 
 1. Choose an example from [Online Reinforcement Learning](../algorithms/online-rl.mdx) and public [examples/v5](https://github.com/modelscope/ms-swift/tree/main/examples/v5). Prepare the model and JSONL data; `solution` is used for reward computation.
-2. Use disaggregated ray deployment, allocate training and sampling resources according to GPU count, and run synchronous GRPO.
+2. Use ray with the sampler on separate GPUs, allocate training and sampling resources according to GPU count, and run synchronous GRPO.
 3. To enable asynchronous execution, add `--async_mode fully_async --max_staleness 1 --rollout_importance_sampling_mode token_truncate` to the training arguments.
 
 See [CLI](../interfaces/cli.mdx) and [Server and Client](../interfaces/server-client.mdx) for complete parameter and deployment instructions.

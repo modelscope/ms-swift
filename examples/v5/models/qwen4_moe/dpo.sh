@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# qwen4_moe LoRA DPO: offline preference training through Ray (no sampler). Reference-only.
-# Under LoRA the frozen reference is the policy's own base weights with the adapter disabled -- no
-# second model, no extra GPUs. The PLE n-gram table stays frozen on host memory for both passes.
-# Judge convergence by rewards/margins and rewards/accuracies, not the raw loss (see examples/v5/rl/dpo).
+# qwen4_moe LoRA DPO: offline preference training, no sampler (--parallel_spec fsdp8 on 8 GPUs). --beta
+# weights the KL anchor to the reference, which under LoRA is the policy with its adapter disabled.
+# NGRAM_EMBEDDING_CPU_OFFLOAD keeps the frozen PLE n-gram table on host memory.
 NGRAM_EMBEDDING_CPU_OFFLOAD=1 \
 PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True' \
 NPROC_PER_NODE=8 \

@@ -24,7 +24,7 @@ def _force_rl_placement(configs: Dict[str, Any]) -> None:
     """Replicate the CLI's Ray/vLLM placement forcing, which lives in the argv parser and is
     bypassed by programmatic callers of ``run_rl_configs``.
 
-    Online types get a vLLM sampler on their own GPUs (disaggregated by default) and Ray mode; the
+    Online types get a vLLM sampler on their own GPUs (standalone by default) and Ray mode; the
     offline family is Ray with no sampler. Colocate time-sharing must be requested explicitly via
     ``sampler_mode='colocate'`` so the shipped default stays under test.
     """
@@ -33,7 +33,7 @@ def _force_rl_placement(configs: Dict[str, Any]) -> None:
     distributed_config = configs['distributed_config']
     if rl_config.rl_type in ONLINE_TYPES:
         rollout_config.use_vllm = True
-        rollout_config.sampler_mode = rollout_config.sampler_mode or 'disaggregated'
+        rollout_config.sampler_mode = rollout_config.sampler_mode or 'standalone'
         distributed_config.mode = 'ray'
     elif rl_config.rl_type in OFFLINE_TYPES:
         distributed_config.mode = 'ray'

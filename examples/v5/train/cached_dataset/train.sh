@@ -1,23 +1,11 @@
 # v5 cached_dataset: tokenize a dataset ONCE, save it to disk, then train straight from the cache.
 export USE_SWIFT_V5=1
 
-#
-# Two stages. Stage 1 runs `swift export --to_cached_dataset`, which drives the load + encode chain a
-# single time and save_to_disk's the result under <output_dir>/train (plus /val when
-# --split_dataset_ratio > 0). It is a CPU job (only the tokenizer is loaded -- no model, no distributed
-# init). Stage 2 points `--cached_dataset <output_dir>/train` at that SUBDIRECTORY and skips encoding
-# entirely: dev's forward sees the rows already carry input_ids and does not re-encode them.
-#
-# THE CACHE IS TOKENIZER-BOUND: stage 2 must use the SAME --model (tokenizer) as stage 1, or the cached
-# token ids mean something different. --template_mode on the export selects the objective ('train' here;
-# 'rlhf' / 'kto' encode chosen/rejected shapes instead) and must match the training run that reads it.
-# cached_dataset is map-style, so it cannot be combined with --streaming.
-#
-# The write half of this feature also lives at examples/v5/export/cached_dataset; this script keeps both
-# halves together so the consume side is runnable end to end on a small, cached model.
+# Stage 1 (--to_cached_dataset) tokenizes once on CPU and saves <output_dir>/train (+ /val); stage 2 reads it
+# with --cached_dataset / --cached_val_dataset pointing at those SUBDIRECTORIES and skips encoding. The cache is
+# tokenizer-bound (same --model and --template_mode in both stages) and map-style, so not with --streaming.
 
 # --- stage 1: build the cache ---------------------------------------------------------------------
-# MEASURED: peak VRAM ~3 GiB/card (Qwen3.5-0.8B, 4-step smoke, 1 card(s), 2026-11-24)
 CUDA_VISIBLE_DEVICES=0 \
 swift export \
     --model Qwen/Qwen3.5-4B \
