@@ -358,3 +358,102 @@ User:
 Assistant:
 "<think>\nThe image provided shows a color-coded map of the USA indicating different ranges of lot percentages across various states. According to the legend at the bottom, the lowest percentage range (6.0% - 6.5%) is represented by white. In the image, Alabama (AL) is shaded in white, which corresponds to the 6.0% - 6.5% category. Therefore, based on the map, the state that falls into the lowest percentage range of lots is Alabama, with the percentage range of 6.0% - 6.5%.\nTherefore, the answer is 6.0% - 6.5%.\n</think>\n<answer>Alabama</answer>"
 ```
+
+---
+
+## **Grounding Task**
+
+### **Task and Dataset Definition**
+
+Given an image and a referring expression, the model outputs bounding boxes. The reward is built in (`--reward_funcs grounding_iou`), so no plugin is needed. The dataset has to provide a `solution` column holding numeric boxes, not a copy of the expected response text.
+
+A JSONL entry looks like this, with boxes written as `[x1, y1, x2, y2]`:
+
+```json
+{
+    "images": ["/path/to/image.jpg"],
+    "messages": [
+        {
+            "role": "user",
+            "content": "<image>Locate the red car. Answer with a JSON list, each item having a bbox_2d field."
+        }
+    ],
+    "solution": "[[84, 48, 420, 238]]"
+}
+```
+
+Use `"solution": "[]"` when the referred object is absent from the image.
+
+---
+
+### **Reward Function**
+
+`grounding_iou` parses the boxes out of the completion, matches them one-to-one against `solution` by optimal assignment, and returns `sum(matched IoU) / max(#pred, #gt)`. Extra predictions and missed objects both cost reward, so emitting more boxes does not pay. Scoring details and edge cases are in [reward_function.md](../Instruction/GRPO/DeveloperGuide/reward_function.md#6-grounding_iou).
+
+---
+
+### **Box Coordinates**
+
+The reward does not convert units, so `solution` must be written in the coordinate system the model answers in:
+
+| Model | norm_bbox | Coordinates |
+|-------|-----------|-------------|
+| Qwen2.5-VL | none | pixels of the image after the template resizes it |
+| Qwen3-VL / Qwen3.5 | norm1000 | integers in 0-1000 |
+
+For norm1000 the conversion is a plain ratio against the original image size:
+
+```python
+solution = [[round(x1 / width * 1000), round(y1 / height * 1000), round(x2 / width * 1000), round(y2 / height * 1000)]]
+```
+
+For Qwen2.5-VL the model sees a resized image, so original-pixel annotations do not line up. Reproduce the two resize steps the template performs and scale by the resulting ratio:
+
+```python
+from PIL import Image
+from qwen_vl_utils import fetch_image
+from swift.template.vision_utils import rescale_image
+
+max_pixels = 401408  # the value passed to --max_pixels, or None
+original = Image.open(image_path)
+resized = fetch_image({'image': rescale_image(original, max_pixels)})
+scale_x, scale_y = resized.width / original.width, resized.height / original.height
+solution = [[round(x1 * scale_x), round(y1 * scale_y), round(x2 * scale_x), round(y2 * scale_y)]]
+```
+
+Run the conversion in the same environment as training, since `fetch_image` reads the Qwen2.5-VL `MAX_PIXELS` budget from the environment. `smart_resize` rounds both sides to a multiple of the patch factor, which can also enlarge an image slightly: 640x480 becomes 644x476.
+
+---
+
+### **Training Command**
+
+```shell
+NPROC_PER_NODE=8 \
+swift rlhf \
+    --rlhf_type grpo \
+    --model Qwen/Qwen2.5-VL-7B-Instruct \
+    --tuner_type lora \
+    --dataset grounding.jsonl \
+    --reward_funcs grounding_iou \
+    --max_pixels 401408 \
+    --use_vllm true \
+    --vllm_mode colocate \
+    --vllm_gpu_memory_utilization 0.5 \
+    --vllm_tensor_parallel_size 4 \
+    --torch_dtype bfloat16 \
+    --num_train_epochs 1 \
+    --per_device_train_batch_size 1 \
+    --gradient_accumulation_steps 1 \
+    --learning_rate 1e-6 \
+    --max_completion_length 512 \
+    --num_generations 8 \
+    --sleep_level 1 \
+    --temperature 1.0 \
+    --logging_steps 5 \
+    --save_total_limit 2 \
+    --dataloader_num_workers 4 \
+    --log_completions true \
+    --output_dir output/GRPO_GROUNDING
+```
+
+`--max_pixels` must match the value used to build `solution`.
