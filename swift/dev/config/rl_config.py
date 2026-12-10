@@ -43,6 +43,10 @@ class RLConfig(Config):
     # weight for weight, so its sharding has to be the policy's: None then always inherits the
     # policy layout, and a written layout has to equal it.
     ref_parallel_spec: Optional[str] = None
+    # dpo/kto only: move the separately built frozen reference (full tuning, or --ref_adapters) to
+    # the CPU between its logps forwards. It shares the trainer's cards under --sampler_mode
+    # colocate, so one card then holds the trainer plus one set of weights at a time.
+    offload_ref_model: bool = False
     # Parallel layout for the critic's DeviceGroup ('dp2'/'tp2'...). None takes the trainer's layout
     # under colocate and must be written without it. The critic always plans its own group.
     critic_parallel_spec: Optional[str] = None

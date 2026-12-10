@@ -379,6 +379,11 @@ def _check_remote_rl(
         raise ValueError('--mode remote does not support --enable_sampling_replay (the replay engine is a '
                          'local sampler-construction flag; a served sampler is configured server-side). Drop '
                          'it, or run mode=ray.')
+    if rl_config.offload_ref_model:
+        # The frozen reference is moved by the local actor that holds it; a served reference is
+        # placed by the server.
+        raise ValueError('--mode remote does not support --offload_ref_model: the reference is a served model '
+                         'the server places, not a local actor to move. Drop it, or run mode=ray.')
     if (rl_config.advantage_estimator == 'gae' and checkpoint_config is not None
             and checkpoint_config.resume_from_checkpoint):
         # PPO's critic checkpoint lives in its OWN server-side training run remotely; no protocol
@@ -681,7 +686,7 @@ def validate_rollout_config(rollout_config: Optional['RolloutConfig'], rl_config
     """
     _check_rollout_sampler(rollout_config)
     _check_rollout_tools(rollout_config, rl_config)
-    _check_offload_knobs(rollout_config)
+    _check_offload_knobs(rollout_config, rl_config)
     _check_resource_mode(rollout_config, rl_config)
     _check_async_mode(rollout_config, rl_config)
     _check_weight_sync_backend(rollout_config, rl_config)
@@ -952,7 +957,8 @@ def _check_streaming_publication(rollout_config: 'RolloutConfig', mode: str) -> 
             'step wakes it, so every step must sync.')
 
 
-def _check_offload_knobs(rollout_config: Optional['RolloutConfig']) -> None:
+def _check_offload_knobs(rollout_config: Optional['RolloutConfig'],
+                         rl_config: Optional['RLConfig'] = None) -> None:
     """Warn when offload/sleep knobs do not apply to this sampler placement (non-fatal).
 
     Colocate honours ``offload_model`` and ``offload_optimizer`` independently. A sampler on its
@@ -960,6 +966,12 @@ def _check_offload_knobs(rollout_config: Optional['RolloutConfig']) -> None:
     """
     if rollout_config is None:
         return
+    if rl_config is not None and rl_config.offload_ref_model and rollout_config.sampler_mode != 'colocate':
+        # Still applied by the preference encoder; only the point of it (sharing the trainer's
+        # cards) is missing, so the reference just sits on a card of its own.
+        logger.warning('sampler_mode=%r gives the reference model its own card, so --offload_ref_model only '
+                       'moves it between that card and the CPU for no gain: write --sampler_mode colocate to '
+                       'share the trainer\'s cards, or drop --offload_ref_model.', rollout_config.sampler_mode)
     changed = _changed_fields(rollout_config)
     if rollout_config.sampler_mode == 'colocate':
         if rollout_config.sleep_level not in (0, 1, 2):
@@ -3053,6 +3065,17 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Option
     # policy-recipe mechanism (_check_reference_sync), so it makes no reference for a preference recipe.
     uses_ref = rl_type in RL_TYPES_USING_REF_MODEL and (tuner == 'full' or bool(rl_config.ref_adapters) or
                                                         (rl_config.sync_ref_model and rl_type in POLICY_RL_TYPES))
+    if rl_config.offload_ref_model:
+        # Only the offline reference is moved by the preference encoder; the policy recipes manage
+        # their own reference, and the shared-weights LoRA view is the policy itself (no weights to move).
+        preference_ref = (rl_type in RL_TYPES_USING_REF_MODEL - POLICY_RL_TYPES and not rl_config.reference_free
+                          and (tuner == 'full' or bool(rl_config.ref_adapters)))
+        if not preference_ref:
+            raise ValueError(
+                '--offload_ref_model moves the separately built reference of dpo/kto between its logps '
+                f'forwards, but rl_type={rl_type!r} with tuner={tuner!r} builds none: LoRA without '
+                '--ref_adapters reads the reference off the policy itself, and the other algorithms fold the '
+                'reference into their loss. Remove --offload_ref_model.')
     if rl_config.ref_model is None:
         if rl_config.ref_adapters:
             raise ValueError('ref_adapters requires a reference model; call process_configs or set ref_model.')

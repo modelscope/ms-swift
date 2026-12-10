@@ -116,6 +116,13 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2,3 swift infer --model <model> --datase
 USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1 swift deploy --model <model> --sampler vllm --parallel_spec tp2
 ```
 
+The offline preference family (`swift rl --rlhf_type dpo` / `kto` / ...) reads `--sampler_mode colocate` the same way: its full-parameter reference model shares the trainer's cards instead of taking a card of its own. Add `--offload_ref_model true` to move the reference to the CPU while the trainer steps.
+
+```bash
+# One card: full-parameter DPO, the reference swapped with the CPU between its forwards
+USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> --dataset <preference dataset> --sampler_mode colocate --offload_ref_model true
+```
+
 ## Model arguments
 
 - 🔥model: model id or local model path. Default: None. With `--mode remote`, fill in the model name provided by the server.
@@ -548,6 +555,7 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
 - ref_model_type: same as model_type, acting on the reference model. Default: None.
 - ref_model_revision: same as model_revision, acting on the reference model. Default: None.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it. With `--sync_ref_model` the reference has to share the policy's sharding: None then inherits the policy's layout, and a written one must describe the same layout.
+- offload_ref_model: [v5] move the frozen reference model of dpo/kto to the CPU between its logps forwards. With `--sampler_mode colocate` the reference shares the trainer's cards, so one card holds a full-parameter run: `--sampler_mode colocate --offload_ref_model true`. Needs a separately built reference (full-parameter tuning, or `--ref_adapters`); refused otherwise and under `--mode remote`. Default: False.
 - critic_parallel_spec: [v5] parallel spec of the critic (same as parallel_spec). Default: None, which takes the trainer's layout under colocate and must be written without it.
 - 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
 - max_completion_length: maximum number of generated tokens. Default: 512. `--response_length` on the command line is its alias. In multi-turn training, the generation length per turn is controlled by `max_new_tokens`. The two are independent.

@@ -116,6 +116,13 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1,2,3 swift infer --model <model> --datase
 USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1 swift deploy --model <model> --sampler vllm --parallel_spec tp2
 ```
 
+离线偏好训练（`swift rl --rlhf_type dpo`、`kto` 等）同样读取 `--sampler_mode colocate`：全参训练的参考模型与训练器共用同一批卡，不再单独占一张卡。再加 `--offload_ref_model true`，可在训练器更新参数期间把参考模型移到 CPU。
+
+```bash
+# 单卡：全参 DPO，参考模型在两次前向之间与 CPU 之间换入换出
+USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> --dataset <偏好数据集> --sampler_mode colocate --offload_ref_model true
+```
+
 ## 模型参数
 
 - 🔥model: 模型 id 或模型本地路径。默认为 None。`--mode remote` 时填服务端提供的模型名。
@@ -548,6 +555,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0,1 swift deploy --model <model> --sampler v
 - ref_model_type: 同 model_type，作用于参考模型。默认为 None。
 - ref_model_revision: 同 model_revision，作用于参考模型。默认为 None。
 - ref_parallel_spec: [v5] 参考模型的并行规格（同 parallel_spec）。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。开启 `--sync_ref_model` 时参考模型必须与策略模型采用相同的切分：默认继承策略模型的布局，显式写明时必须描述同一个布局。
+- offload_ref_model: [v5] 在计算参考 logps 的间隙把 dpo/kto 的参考模型移到 CPU。配合 `--sampler_mode colocate` 时参考模型与训练器共用同一批卡，单卡即可运行全参训练：`--sampler_mode colocate --offload_ref_model true`。只有单独加载的参考模型（全参训练，或写了 `--ref_adapters`）才能换出，其他情况以及 `--mode remote` 下会报错。默认为 False。
 - critic_parallel_spec: [v5] critic 的并行规格（同 parallel_spec）。默认为 None：与训练器共用 GPU 时继承训练器的布局，不共用时必须写明。
 - 🔥beta: 控制与参考模型偏差程度的参数，值越高表示与参考模型的偏差越小。默认为 None，按算法取默认值：simpo 为 2.0，grpo 为 0.04，gkd 为 0.5，rft 为 0.0，其他算法为 0.1。grpo 下设置为 0 时不加载参考模型。
 - max_completion_length: 生成的最大 token 数，默认为 512。命令行的 `--response_length` 是它的别名。多轮训练时每轮的生成长度由 `max_new_tokens` 控制，二者独立。

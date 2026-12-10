@@ -2058,12 +2058,13 @@ def initialize_supervised_twinkle(
         seed: int,
         full_determinism: bool,
         tf32: Optional[bool],
-        auxiliary_groups: Sequence[Tuple[str, int]] = (),
+        auxiliary_groups: Sequence[Tuple[Any, ...]] = (),
 ) -> None:
     """Initialize twinkle for EVERY offline backend -- required for a DeviceMesh to reach the model.
 
     mode='ray' builds the 'model' DeviceGroup; everything else initializes 'local'.
-    ``auxiliary_groups`` appends one disjoint group per full-parameter frozen auxiliary.
+    ``auxiliary_groups`` appends one disjoint group per full-parameter frozen auxiliary; a
+    ``(name, world_size, True)`` entry instead overlays the trainer's cards (``shared``).
     """
     import twinkle
     from twinkle import DeviceGroup, Platform
@@ -2077,7 +2078,11 @@ def initialize_supervised_twinkle(
         ]
         next_rank = nproc
         planned = ['model']
-        for name, world_size in auxiliary_groups:
+        for auxiliary in auxiliary_groups:
+            name, world_size = auxiliary[:2]
+            # Shared: the trainer's own cards, as a second worker set next to the trainer's.
+            shared = len(auxiliary) > 2 and bool(auxiliary[2])
+            start = 0 if shared else next_rank
             if world_size < 0:
                 raise ValueError(f'auxiliary DeviceGroup {name!r} world_size must be >= 0, got {world_size}.')
             if world_size == 0:
@@ -2088,12 +2093,14 @@ def initialize_supervised_twinkle(
             groups.append(
                 DeviceGroup(
                     name=name,
-                    ranks=list(range(next_rank, next_rank + world_size)),
+                    ranks=list(range(start, start + world_size)),
                     device_type=Platform.get_platform().__name__,
                     gpus_per_worker=1,
+                    shared=shared,
                 ))
             planned.append(name)
-            next_rank += world_size
+            if not shared:
+                next_rank += world_size
         twinkle.initialize(
             mode='ray',
             extra_torch_kwargs=extra_torch_kwargs,

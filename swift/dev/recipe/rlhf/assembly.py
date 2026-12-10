@@ -46,6 +46,7 @@ def _build_reference(
     model: TrainingModel,
     *,
     remote_group: Optional[str],
+    colocate: bool = False,
     template_config: Optional['TemplateConfig'] = None,
     megatron_config: Optional['MegatronConfig'] = None,
     moe_config: Optional['MoEConfig'] = None,
@@ -57,6 +58,8 @@ def _build_reference(
     ``disable_lora`` from that identity (the same shared-weights view the online recipes use). Full
     fine-tuning, or an explicit reference adapter, builds a separate frozen copy on the
     ``remote_group`` DeviceGroup the caller planned via the SAME predicate, so the two cannot drift.
+    Under ``colocate`` that group is the trainer's own cards, and the reference is laid out like the
+    trainer (one worker per trainer rank); otherwise it is a single-rank group of its own.
     """
     if rl_config.rl_type not in _REF_TYPES or rl_config.reference_free:
         # Reference-free dpo/kto: DPOLoss.reference_free anchors on the policy alone; wired in
@@ -74,6 +77,14 @@ def _build_reference(
         raise ValueError('A full-parameter frozen reference must be built on its own DeviceGroup, but '
                          'remote_group is None: _reference_needs_group planned no group for it -- the '
                          'plan and the build have drifted.')
+    device_mesh, parallel_spec = None, None
+    if colocate and distributed_config.mode != 'remote':
+        # The shared group has one worker per trainer rank, so the reference takes the trainer's
+        # layout; a single-rank mesh on a multi-rank group would leave the batch undispatched.
+        from twinkle import DeviceMesh
+
+        parallel_spec = distributed_config.parallel_spec or f'dp{distributed_config.world_size}'
+        device_mesh = DeviceMesh.from_spec(parallel_spec)
     # mode='remote': the reference is another served-model handle (no DeviceGroup to plan).
     return build_ref_model(
         name=remote_group,
@@ -82,6 +93,8 @@ def _build_reference(
         template=template,
         template_config=template_config,
         distributed_config=distributed_config,
+        device_mesh=device_mesh,
+        parallel_spec=parallel_spec,
         adapters=tuple(rl_config.ref_adapters or ()),
         model_type=rl_config.ref_model_type,
         model_revision=rl_config.ref_model_revision,
@@ -111,6 +124,9 @@ def build_preference_objects(
     rl_config, tuner_config = configs.rl, configs.tuner
     assert rl_config is not None
     ref_remote_group = REF_GROUP if _reference_needs_group(rl_config, tuner_config) else None
+    # --sampler_mode colocate shares the trainer's cards with the frozen reference, as it does with
+    # the online recipes' auxiliaries: one card then holds a full-parameter run.
+    colocate = configs.rollout is not None and configs.rollout.sampler_mode == 'colocate'
     cluster = build_offline_objects(
         configs,
         recipe=recipe,
@@ -120,7 +136,8 @@ def build_preference_objects(
         # read time and let MapRetryDataset substitute the over-length row (see builder/dataset.py).
         validate_raw=True,
         template_mode=('kto' if rl_config.rl_type == 'kto' else 'rlhf'),
-        auxiliary_groups=(() if ref_remote_group is None else ((ref_remote_group, 1), )),
+        auxiliary_groups=(() if ref_remote_group is None else (
+            (ref_remote_group, distributed_config.world_size if colocate else 1, colocate), )),
         forward_task='causal_lm',
         configure_loss=lambda model: configure_rl_loss(model, rl_config),
         configure_metric=lambda model: configure_rl_metrics(model, rl_config),
@@ -133,6 +150,7 @@ def build_preference_objects(
         distributed_config,
         cluster.model,
         remote_group=ref_remote_group,
+        colocate=colocate,
         template_config=template_config,
         megatron_config=configs.megatron,
         moe_config=configs.moe,

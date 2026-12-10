@@ -16,6 +16,8 @@ export USE_SWIFT_V5=1
 # forward_only(disable_lora=True)), so it costs no extra GPU. A FULL-parameter run instead loads a separate
 # frozen ref_model (defaulted to the policy's init) on its own 'ref' DeviceGroup -- pass --ref_model only to
 # point at a different checkpoint. Do NOT pass --ref_model to a LoRA run: the validator rejects it.
+# One card: --sampler_mode colocate puts that reference on the trainer's cards instead of a card of
+# its own, and --offload_ref_model true moves it to the CPU while the trainer steps.
 #
 # HOW TO READ THIS RUN: judge convergence by the REWARD MARGIN and ACCURACY, not the raw loss. Every step's
 # record is assembled from twinkle.metric's DPOMetric, so watch (the scalar tags carry NO `train/` prefix):
