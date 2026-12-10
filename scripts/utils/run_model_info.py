@@ -8,13 +8,18 @@ the text between the block's markers; the surrounding prose is preserved. The ``
 
 Run from the repository root (CI does this after every merge to ``main``)::
 
-    python scripts/utils/run_model_info.py
+    MCORE_BRIDGE_SRC=../mcore-bridge/src/mcore_bridge python scripts/utils/run_model_info.py
+
+``MCORE_BRIDGE_SRC`` names the ``mcore_bridge`` package directory of a mcore-bridge checkout; the
+Megatron column is read from its source, so no Megatron stack has to be importable here.
 """
 
 from __future__ import annotations
 
+import ast
+import os
 from doc_common import DOC_PATHS, PROSE, hub_link, read_doc, replace_block, write_doc
-from itertools import chain
+from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from swift.dev.model.loader import MODEL_MAPPING, family_task_types
@@ -83,23 +88,55 @@ def _iter_ids(models) -> Iterator[Tuple[Optional[str], Optional[str]]]:
             yield entry[0], entry[1]
 
 
-def _mcore_supported_types() -> Optional[Set[str]]:
-    """The set of dev ``model_type``s Megatron can serve, or ``None`` when the bridge is unavailable.
+def _model_types_literal(meta: ast.Call, path: Path) -> List[str]:
+    """The ``model_types`` list of one ``ModelMeta(...)`` call, which must be string literals."""
+    node = meta.args[1] if len(meta.args) >= 2 else None
+    for keyword in meta.keywords:
+        if keyword.arg == 'model_types':
+            node = keyword.value
+    if not isinstance(node, (ast.List, ast.Tuple)) or not all(
+            isinstance(item, ast.Constant) and isinstance(item.value, str) for item in node.elts):
+        raise ValueError(f'{path}: ModelMeta.model_types must be a list of string literals to be read from source; '
+                         'a computed list would silently drop families from the Megatron column.')
+    return [item.value for item in node.elts]
+
+
+def _mcore_supported_types() -> Set[str]:
+    """The dev ``model_type``s some Megatron conversion covers, read from the bridge's source tree.
 
     A family supports Megatron when it declares its own ``mcore_model_type`` or when its
-    ``model_type`` is covered by some Megatron conversion. ``None`` signals the bridge is not
-    installed, so the caller marks everything unsupported and says so rather than guessing.
+    ``model_type`` appears in one of the bridge's ``register_model(ModelMeta(...))`` calls. Those
+    lists are read with ``ast`` rather than imported: importing ``mcore_bridge`` applies its
+    Megatron patches, which require Transformer Engine -- a CUDA library this CPU-only generator
+    cannot install. Anything unreadable (no checkout, no registration, a computed list) raises
+    instead of publishing a table that marks every model unsupported.
     """
-    try:
-        from mcore_bridge.model import MODEL_MAPPING as MCORE_MODEL_MAPPING
-    except Exception:  # noqa: BLE001 - the bridge is an optional dependency
-        return None
-    return set(chain.from_iterable(meta.model_types for meta in MCORE_MODEL_MAPPING.values()))
+    src = os.environ.get('MCORE_BRIDGE_SRC')
+    if not src:
+        raise ValueError('MCORE_BRIDGE_SRC must name the mcore_bridge package directory of a mcore-bridge checkout '
+                         '(e.g. ../mcore-bridge/src/mcore_bridge); the Megatron column is read from its source.')
+    root = Path(src)
+    if not root.is_dir():
+        raise ValueError(f'MCORE_BRIDGE_SRC={src!r} is not a directory.')
+    covered: Set[str] = set()
+    registrations = 0
+    for path in sorted(root.rglob('*.py')):
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'), filename=str(path))):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id == 'register_model'):
+                continue
+            meta = node.args[0] if node.args else None
+            if not (isinstance(meta, ast.Call) and isinstance(meta.func, ast.Name) and meta.func.id == 'ModelMeta'):
+                raise ValueError(f'{path}: register_model must be called with a ModelMeta(...) literal.')
+            covered.update(_model_types_literal(meta, path))
+            registrations += 1
+    if not registrations:
+        raise ValueError(f'no register_model(ModelMeta(...)) call under {root}; MCORE_BRIDGE_SRC must name a directory '
+                         'holding the bridge source (its mcore_bridge package directory, or the checkout root).')
+    return covered
 
 
-def _support_megatron(loader_cls, ms_id: Optional[str], supported: Optional[Set[str]]) -> str:
-    if supported is None:
-        return _CROSS
+def _support_megatron(loader_cls, ms_id: Optional[str], supported: Set[str]) -> str:
     ok = loader_cls.mcore_model_type is not None or loader_cls.model_type in supported
     if ok and ms_id and any(word in ms_id.lower() for word in _QUANT_WORDS):
         ok = False
@@ -113,7 +150,7 @@ def _task_type(loader_cls) -> str:
     return ' / '.join(family_task_types(loader_cls))
 
 
-def _build_rows(supported: Optional[Set[str]]) -> Tuple[List[str], List[str], int, int]:
+def _build_rows(supported: Set[str]) -> Tuple[List[str], List[str], int, int]:
     """Return ``(llm_rows, mllm_rows, llm_megatron_count, mllm_megatron_count)``.
 
     Families are visited in sorted ``model_type`` order so every checkpoint of one family lands
@@ -142,18 +179,16 @@ def _build_rows(supported: Optional[Set[str]]) -> Tuple[List[str], List[str], in
     return llm_rows, mllm_rows, llm_mg, mllm_mg
 
 
-def _render_block(lang: str, supported: Optional[Set[str]]) -> str:
+def _render_block(lang: str, supported: Set[str]) -> str:
     """The body of the ``models`` block: a summary, the column legend, then the two family tables."""
     p = PROSE[lang]
     llm_rows, mllm_rows, llm_mg, mllm_mg = _build_rows(supported)
     total = len(llm_rows) + len(mllm_rows)
     if lang == 'zh':
-        summary = (f'共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型，其中 {llm_mg + mllm_mg} 个支持 Megatron 训练。'
-                   if supported is not None else f'共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型。')
+        summary = f'共 {len(MODEL_MAPPING)} 个模型系列、{total} 个模型，其中 {llm_mg + mllm_mg} 个支持 Megatron 训练。'
     else:
         summary = (f'{len(MODEL_MAPPING)} model families and {total} models in total, '
-                   f'{llm_mg + mllm_mg} of which support Megatron training.'
-                   if supported is not None else f'{len(MODEL_MAPPING)} model families and {total} models in total.')
+                   f'{llm_mg + mllm_mg} of which support Megatron training.')
 
     parts = [
         f"### {p['list']}",
@@ -178,8 +213,6 @@ def _render_block(lang: str, supported: Optional[Set[str]]) -> str:
 
 def main() -> None:
     supported = _mcore_supported_types()
-    if supported is None:
-        print('WARNING: mcore_bridge is unavailable; every model is marked as not supporting Megatron.')
     for lang, path in DOC_PATHS:
         write_doc(path, replace_block(read_doc(path), 'models', _render_block(lang, supported)))
         print(f'[{lang}] wrote {path}')
