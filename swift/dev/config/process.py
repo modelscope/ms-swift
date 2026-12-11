@@ -100,6 +100,9 @@ def process_configs(
 
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
+    if distributed_config.mode == 'remote':
+        from swift.dev.builder.remote import detect_remote_backend
+        detect_remote_backend(model_config, distributed_config)
     is_megatron = is_megatron_backend(distributed_config)
     _derive_ray_world_size(distributed_config)
 
