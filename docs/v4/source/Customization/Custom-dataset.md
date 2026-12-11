@@ -8,7 +8,7 @@ v4 的 Qwen3-VL 监督微调支持用 `message_lists` 将同一张图像的多�
 {"images":["chart.png"],"message_lists":[[{"role":"user","content":"<image> 图表标题是什么？"},{"role":"assistant","content":"年度销售额"}],[{"role":"user","content":"<image> 最早是哪一年？"},{"role":"assistant","content":"2020"}]]}
 ```
 
-使用 `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`。该模板使用稠密树形 mask，支持右侧填充的单图 SFT。请关闭 packing 和序列并行，并将合并序列控制在 `--max_length` 内。生成评估使用普通 Qwen3-VL 模板，每条记录保留一组对话。
+使用 `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`。该模板使用稠密树形 mask，支持右侧填充的单图 SFT。请冻结视觉塔和投影层，关闭 packing 和序列并行，并使用 `--truncation_strategy delete`。任一分支或合并序列超过 `--max_length` 时，整组样本会被拒绝。生成评估使用普通 Qwen3-VL 模板，每条记录保留一组对话。
 
 自定义数据集的接入方法有三种，对预处理函数的控制能力逐渐加强，但接入难度逐步增加。例如，方案一最为方便，但对预处理函数的控制能力最弱，需要预先对数据集进行转换，传入特定格式的数据集：
 1. 【推荐】直接使用命令行传参的方式接入，即`--dataset <dataset_path1> <dataset_path2>`。这将使用AutoPreprocessor将数据集转换为标准格式（支持4种数据集格式，具体查看下面对AutoPreprocessor的介绍）。你可以使用`--columns`进行列名转换。支持传入csv、json、jsonl、txt、文件夹（例如git clone开源数据集）。该方案不需要修改dataset_info.json，适合刚接触ms-swift的用户，下面两种方案适合对ms-swift进行拓展的开发者。

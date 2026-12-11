@@ -8,7 +8,7 @@ For v4 Qwen3-VL supervised fine-tuning, `message_lists` groups independent conve
 {"images":["chart.png"],"message_lists":[[{"role":"user","content":"<image> What is the title?"},{"role":"assistant","content":"Annual Sales"}],[{"role":"user","content":"<image> Which year is first?"},{"role":"assistant","content":"2020"}]]}
 ```
 
-Use `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`. This template uses a dense tree mask and supports right-padded image SFT without packing or sequence parallelism. Keep each merged sequence within `--max_length`. For generation evaluation, use the ordinary Qwen3-VL template and one conversation per row.
+Use `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`. This template uses a dense tree mask and supports right-padded image SFT with a frozen vision tower and frozen projectors. Keep packing and sequence parallelism disabled, and use `--truncation_strategy delete`. A group is rejected if a branch or the merged sequence exceeds `--max_length`. For generation evaluation, use the ordinary Qwen3-VL template and one conversation per row.
 
 There are three methods for accessing custom datasets, each offering progressively greater control over preprocessing functions but also increasing in complexity. For example, Solution 1 is the most convenient but offers the least control over preprocessing functions, requiring prior conversion of the dataset into a specific format:
 

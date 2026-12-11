@@ -213,6 +213,8 @@ class SftArguments(SwanlabArguments, TunerArguments, BaseArguments, Seq2SeqTrain
                 else:
                     self.adapters = [self.resume_from_checkpoint]
         BaseArguments.__post_init__(self)
+        if self.template == 'qwen3_vl_message_tree' and (not self.freeze_vit or not self.freeze_aligner):
+            raise ValueError('Qwen3-VL message tree requires --freeze_vit true and --freeze_aligner true.')
         self._init_decision_callbacks()
         self._init_override()
         TunerArguments.__post_init__(self)

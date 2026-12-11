@@ -668,6 +668,8 @@ class Qwen3VLMessageTreeTemplate(Qwen3VLTemplate):
         if (self.mode != 'train' or self.task_type != 'causal_lm' or self.use_megatron or self.padding_free
                 or self.packing or self.sequence_parallel_size != 1 or self.padding_side != 'right'):
             raise ValueError('Message tree requires right-padded Transformers causal SFT without packing.')
+        if self.truncation_strategy != 'raise':
+            raise ValueError('Message tree requires --truncation_strategy delete to avoid truncating branches.')
         if self.model_info.config.model_type != 'qwen3_vl':
             raise ValueError('Message tree currently supports the Qwen3-VL model family.')
         if (len(inputs.get('images') or []) != 1 or inputs.get('videos') or inputs.get('audios')
@@ -721,8 +723,11 @@ class Qwen3VLMessageTreeTemplate(Qwen3VLTemplate):
     def compute_sft_loss(self, model, inputs, num_items_in_batch=None, trainer=None):
         branch_ids = inputs.pop('message_tree_branch_ids', None)
         if branch_ids is not None:
-            if self.get_base_model(model).config.get_text_config()._attn_implementation != 'sdpa':
+            base_model = self.get_base_model(model)
+            if base_model.config.get_text_config()._attn_implementation != 'sdpa':
                 raise ValueError('Qwen3-VL message tree requires --attn_impl sdpa.')
+            if any(parameter.requires_grad for parameter in base_model.model.visual.parameters()):
+                raise ValueError('Qwen3-VL message tree requires the vision tower and its projectors to be frozen.')
             inputs['attention_mask'] = message_tree_attention_mask(branch_ids)
         return super().compute_sft_loss(model, inputs, num_items_in_batch, trainer)
 
