@@ -1098,11 +1098,19 @@ class ModelLoader:
         for module in model.modules():
             if 'inv_freq' not in getattr(module, '_non_persistent_buffers_set', set()):
                 continue
-            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
             buf = getattr(module, 'inv_freq', None)
-            if dim is None or base is None or buf is None or buf.device.type == 'meta':
+            if buf is None or buf.device.type == 'meta':
                 continue
-            inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
+            dim, base = getattr(module, 'dim', None), getattr(module, 'base', None)
+            rope_init_fn = getattr(module, 'rope_init_fn', None)
+            if dim is not None and base is not None:
+                inv_freq = 1.0 / (base**(torch.arange(0, dim, 2, dtype=torch.float, device=buf.device) / dim))
+            elif rope_init_fn is not None and getattr(module, 'config', None) is not None:
+                # 5.x-style remote rotary (e.g. BailingMoeV3) derives inv_freq from rope_init_fn and
+                # keeps no dim/base; use its own callable so the scaling semantics stay exact.
+                inv_freq, _ = rope_init_fn(module.config, buf.device)
+            else:
+                continue
             module.register_buffer('inv_freq', inv_freq.to(buf.dtype), persistent=False)
             # 4.x-style rotary classes cache cos/sin from inv_freq. Rebuild through the module's own
             # setter so the scaling subclass's formula is used, not a re-derivation here.
