@@ -438,7 +438,8 @@ class RolloutComponent(ResourceComponent):
                 env=inputs.get('env'),
                 tool_manager=inputs.get('tools'),
                 sampling_params=sampling_params,
-                remote_group=NUMERIC_GROUP,
+                # Remote samplers are HTTP clients with process-local locks; keep the rollout in the client process.
+                remote_group=None if self.remote_target is not None else NUMERIC_GROUP,
                 instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}',
                 max_turns=int(self.params.get('max_turns', '8') or 8),
                 **cfg,

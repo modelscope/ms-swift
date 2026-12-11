@@ -190,11 +190,13 @@ class StreamingDriverComponent(IteratorComponent):
                 model_kv=dict(self.params.get('model_config') or {}))
             gen_config = _fill(config_pkg.GenerationConfig, gen_kv, self.node_id) if gen_kv else None
             from ..placement import NUMERIC_GROUP
+
+            # Remote samplers are HTTP clients with process-local locks; keep the rollout in the client process.
             rollout = self._owned_rollout = build_rollout(
                 engines[0],
                 template,
                 rollout_config,
-                remote_group=NUMERIC_GROUP,
+                remote_group=None if self.remote_target is not None else NUMERIC_GROUP,
                 # The recipes' expression: the completion budget over the generation knobs (no budget
                 # without an rl_config leaves the key out, which is what to_sampling_params gave).
                 sampling_params=rollout_sampling_params(rl_config.max_completion_length if rl_given else None,
@@ -433,7 +435,8 @@ class GenerateStage(StageComponent):
                 engine,
                 template,
                 max_turns=1,
-                remote_group=NUMERIC_GROUP,
+                # Remote samplers are HTTP clients with process-local locks; keep the rollout in the client process.
+                remote_group=None if self.remote_target is not None else NUMERIC_GROUP,
                 instance_id=f'{self.node_id}-{uuid.uuid4().hex[:8]}')
             rollouts[id(engine)] = rollout
         return rollout
