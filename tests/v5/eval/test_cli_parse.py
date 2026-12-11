@@ -181,6 +181,11 @@ def test_parallel_spec_is_part_of_the_eval_surface():
 def test_eval_main_applies_the_layout_width_and_refuses_replicas(monkeypatch, tmp_path):
     """The layout's tp/pp reach the one local engine; its dp names replicas, which eval cannot
     place, so it is refused instead of being dropped."""
+    # The refusal legs name no layout, so the run's cards are the visible ones: pin them, or a machine
+    # with more cards trips the span guard before the replica refusal this test is about.
+    monkeypatch.setattr('swift.dev.builder.model._visible_device_count', lambda: 2)
+    for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
+        monkeypatch.delenv(name, raising=False)
     captured = {}
     monkeypatch.setattr('swift.dev.config.process_and_validate_configs', lambda *_a, **_k: None)
     monkeypatch.setattr(

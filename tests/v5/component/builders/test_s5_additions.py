@@ -712,7 +712,7 @@ def test_build_engine_args_applies_the_sampler_layout_where_the_sampler_is_the_r
     # the size knobs alone spell the same layout; the engine's data parallelism gives way to the workers
     args = build_engine_args(
         'vllm', None, RolloutConfig(vllm_tensor_parallel_size=4, vllm_data_parallel_size=2),
-        DistributedConfig(parallel_spec='dp8'))
+        DistributedConfig(parallel_spec='dp2tp4'))
     assert (args['tensor_parallel_size'], args['data_parallel_size']) == (4, 1)
     # SGLang keeps its short pipeline name
     args = build_engine_args('sglang', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))

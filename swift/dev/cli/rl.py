@@ -170,7 +170,8 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
     elif rl_type == 'rft':
         from swift.dev.recipe.rft import run_rft as run
     elif rl_type in PREFERENCE_RL_TYPES:
-        # The offline RLHF family takes no rollout/generation configs.
+        # The offline RLHF family takes no generation config, but it does take the rollout one:
+        # --sampler_mode is what lets a full-parameter reference share the trainer's cards.
         from swift.dev.recipe.rlhf import run_dpo as run
 
         return run(
@@ -187,6 +188,7 @@ def run_rl_configs(configs: Dict[str, Any]) -> List[dict]:
             quantize_config=configs['quantize_config'],
             megatron_config=configs['megatron_config'],
             moe_config=configs['moe_config'],
+            rollout_config=configs['rollout_config'],
             output_dir=configs['checkpoint_config'].output_dir,
         )
     else:

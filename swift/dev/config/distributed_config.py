@@ -21,10 +21,16 @@ def bare_card_count(value: Any) -> Optional[int]:
         return value
     if isinstance(value, str):
         text = value.strip()
+        if not text:
+            # Neither a count nor a layout name. Returning None here would hand it to the mesh parser
+            # as "a named layout", and every downstream falsy check then reads it as "unset" -- so an
+            # explicitly empty --parallel_spec would silently size the run from the visible cards.
+            raise ValueError(f'{value!r}: an empty parallel_spec is not a layout. Pass a card count '
+                             '(4 means dp4) or a named layout such as tp2dp2, or omit the flag entirely.')
         if text.isdigit():
             return int(text)
         # A leading digit or minus is meant as a count: never a layout the parser should spell out.
-        if not text or not (text[0].isdigit() or text[0] == '-'):
+        if not (text[0].isdigit() or text[0] == '-'):
             return None
         raise ValueError(f'{value!r}: {CARD_COUNT_RULE}')
     # Another spelling (a mapping) is the DeviceMesh parser's to accept or refuse.

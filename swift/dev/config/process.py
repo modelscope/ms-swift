@@ -554,7 +554,10 @@ def _derive_learning_rate(train_config: 'TrainConfig', tuner_config: Optional['T
     family = 'RL' if rl_config is not None else 'SFT'
     rate = 1e-6 if rl_config is not None else 1e-5
     if has_adapter(tuner_config):
-        rate *= 10
+        # An adapter trains a decade up. Name that rate instead of multiplying: 1e-6 * 10 is
+        # 9.999999999999999e-06 in binary floating point, which is neither the 1e-5 the rule promises
+        # nor a value any caller can compare against.
+        rate = 1e-5 if rl_config is not None else 1e-4
         family = f'{family} with an adapter'
     train_config.learning_rate = rate
     logger.info(f'Setting learning_rate={rate:g}, the default for {family} training. Pass --learning_rate to '

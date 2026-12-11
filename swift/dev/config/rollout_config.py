@@ -12,7 +12,11 @@ class RolloutConfig(Config):
     """Rollout/inference engine configuration, scheduling, and weight synchronization."""
 
     # === vLLM Engine Parameters ===
-    vllm_gpu_memory_utilization: float = 0.9
+    # 0.8 rather than vLLM's own 0.9: under standalone placement with sampler tp>1 the sampler
+    # actor shares its first card with the engine's TP0 worker and needs its own CUDA context
+    # plus NCCL/IPC buffers (~7 GiB measured). vLLM reserves total*utilization without accounting
+    # for a co-resident process, so 0.9 left too little to establish the checkpoint communicator.
+    vllm_gpu_memory_utilization: float = 0.8
     vllm_tensor_parallel_size: int = 1
     vllm_pipeline_parallel_size: int = 1
     vllm_enable_expert_parallel: bool = False

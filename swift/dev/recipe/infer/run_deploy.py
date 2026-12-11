@@ -426,10 +426,12 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
         raise ValueError(f'deploy with tensor_parallel_size={tp} and pipeline_parallel_size={pp} needs a '
                          f'card count that is a multiple of {width} (got {nproc}): each engine worker spans '
                          f'{width} GPUs. Adjust --parallel_spec, or set the parallel sizes so they divide it.')
-    from swift.dev.builder import build_parallel_mesh
-
-    mesh = build_parallel_mesh(distributed_config, none_if_single_rank=True)
-    dp_size = int(getattr(mesh, 'data_world_size', 1)) if mesh is not None else 1
+    # The mesh must span every rank the group declares: twinkle's SamplerArgs validator requires
+    # DeviceMesh.from_sizes(**device_mesh).world_size == ranks. A pure tp/pp layout has
+    # data_world_size == 1 (build_parallel_mesh(none_if_single_rank=True) even returns None there),
+    # so a DP-only mesh drops the engine's tp/pp axes and the validator refuses the deployment.
+    # Spell the axes out: dp replicas x tp x pp == nproc by the divisibility check above.
+    dp_size = nproc // width
     device_group = {
         'name': 'sampler',
         'ranks': nproc,
@@ -437,6 +439,10 @@ def _device_spec(distributed_config: DistributedConfig, engine_args: Optional[Di
         'gpus_per_worker': width,
     }
     device_mesh = {'dp_size': dp_size}
+    if tp > 1:
+        device_mesh['tp_size'] = tp
+    if pp > 1:
+        device_mesh['pp_size'] = pp
     return device_group, device_mesh, nproc
 
 

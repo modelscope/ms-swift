@@ -98,7 +98,13 @@ def _deployment_layout(distributed_config: Any, rollout_config: Any, backend: st
     if replicas is not None:
         return distributed_config
     parts = [f'{axis}{size}' for axis, size in (('tp', tp), ('pp', pp)) if size > 1]
-    return dataclasses.replace(distributed_config, parallel_spec=''.join(parts) or 'dp1')
+    replaced = dataclasses.replace(distributed_config, parallel_spec=''.join(parts) or 'dp1')
+    # dataclasses.replace names EVERY field in the constructor, so Config.__new__ would mark untouched
+    # defaults (e.g. bridge_backend='mcore-bridge') as user-explicit and the backend-specific validation
+    # would refuse them on the transformers backend. Keep the provenance the parser recorded; the
+    # derived parallel_spec is a product derivation, not a flag the user spelled.
+    replaced._explicit_fields = set(getattr(distributed_config, '_explicit_fields', set()))
+    return replaced
 
 
 def deploy_main(argv: Optional[List[str]] = None) -> None:

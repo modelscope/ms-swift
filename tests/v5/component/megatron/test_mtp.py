@@ -274,6 +274,7 @@ def test_the_loss_mask_is_unrolled_into_input_order():
     """The mask must arrive unrolled: completion_mask shares the labels' index and megatron rolls
     it again to align with the derived targets."""
     import torch
+
     from twinkle.model.megatron.mtp.mtp import MtpTrainingState
 
     state = MtpTrainingState()
@@ -341,27 +342,23 @@ class _FakeModel:
 
 
 def _recorder_with(model):
+    from swift.dev.config import TrainConfig
     from swift.dev.recipe.utils import StepState
-    recorder = StepState.__new__(StepState)
-    recorder.model = model
-    recorder.global_step = 0
-    recorder.micro_step = 0
-    recorder.epoch = 0
-    recorder.best_metric = None
-    recorder.history = []
-    recorder.manual_gc = False
-    recorder.manual_gc_steps = 0
-    recorder.empty_cache_steps = None
-    recorder._logging_config = None
-    recorder._extra_metrics_fn = None
-    recorder._extra_metrics_granularity = 'step'
-    recorder._log_formatter = None
-    # record() writes metrics.jsonl into _output_dir on its fallback logging cadence (the helper
-    # bypasses __init__, which is what normally sets it).
-    recorder._output_dir = tempfile.mkdtemp(prefix='test_mtp_')
+
+    # Go through the real __init__ so every construction-time invariant holds (_start_time,
+    # max_steps, the counters, _output_dir, ...); record()'s console line reads them.
+    recorder = StepState(
+        model,
+        TrainConfig(),
+        gradient_accumulation_steps=1,
+        max_steps=10,
+        max_grad_norm=1.0,
+        logging_config=None,
+        output_dir=tempfile.mkdtemp(prefix='test_mtp_'))
+    # This test drives only the metric drain: an identity tracker keeps the record verbatim, and a
+    # bare namespace stands in for the real CallbackHandler (record() publishes loop position onto
+    # handler.state and reads the one-shot should_log flag).
     recorder.tracker = SimpleNamespace(should_log=lambda step: False, log=lambda record, step: record)
-    # record() publishes loop position onto handler.state and reads the one-shot should_log flag; a
-    # bare namespace stands in for the real CallbackHandler (this test drives only the metric drain).
     recorder.handler = SimpleNamespace(
         state=SimpleNamespace(), control=SimpleNamespace(should_log=False), on_log=lambda **kwargs: None)
     return recorder

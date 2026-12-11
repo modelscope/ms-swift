@@ -3,6 +3,7 @@ import ast
 import importlib
 import importlib.util
 import inspect
+import os
 import pytest
 import subprocess
 import sys
@@ -49,15 +50,16 @@ result = None
 {check_code}
 print("RESULT:", result)
 '''
-    proc = subprocess.run([sys.executable, '-c', script],
-                          capture_output=True,
-                          text=True,
-                          timeout=300,
-                          env={
-                              'PATH': '/usr/local/bin:/usr/bin:/bin',
-                              'PYTHONPATH': str(EXAMPLES.parents[1]),
-                              'HOME': '/root'
-                          })
+    # Everything is stripped so a stray env var cannot mask a real import problem -- except the
+    # two library-location vars TransformerEngine needs to find cudnn/nvrtc/curand in the system
+    # nvidia wheels; without them the import dies for reasons unrelated to the example file.
+    env = {
+        'PATH': '/usr/local/bin:/usr/bin:/bin',
+        'PYTHONPATH': str(EXAMPLES.parents[1]),
+        'HOME': '/root',
+    }
+    env.update({k: os.environ[k] for k in ('CUDNN_PATH', 'LD_LIBRARY_PATH') if k in os.environ})
+    proc = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, timeout=300, env=env)
     assert proc.returncode == 0, f'{rel} failed to import in a clean interpreter:\n{proc.stderr[-3000:]}'
     return proc.stdout.strip().splitlines()[-1]
 

@@ -19,10 +19,13 @@ class _StubSeqClsModel:
         self._outputs = outputs
         self.calls = []
 
-    def forward_only(self, *, inputs, return_logits, task):
-        self.calls.append((return_logits, task))
+    def forward_only(self, *, inputs, return_logits, task, compute_loss):
+        # compute_loss has no default: score() must pass it explicitly (scoring rows carry no
+        # labels; megatron's default cross-entropy loss would crash on labels=None).
+        self.calls.append((return_logits, task, compute_loss))
         assert return_logits is True
         assert task == 'seq_cls', f'scalar RM forward_only must be routed as seq_cls, got {task!r}'
+        assert compute_loss is False, f'scoring rows carry no labels, compute_loss must be False, got {compute_loss!r}'
         if self._outputs is not None:
             return self._outputs
         import torch
@@ -56,7 +59,7 @@ def test_reward_model_scores_rows_via_seq_cls_head():
     ]
     scores = rm.score(rows)
     assert scores == [2.0, 1.0]  # len(messages) per row, read back through the head
-    assert model.calls == [(True, 'seq_cls')]  # routed as seq_cls, logits requested
+    assert model.calls == [(True, 'seq_cls', False)]  # routed as seq_cls, logits requested, no loss computed
     assert template.rows[0] is not rows[0]  # deep-copied before encode, never mutated in place
     assert rm.display_name == 'my_rm'
 
@@ -128,8 +131,10 @@ class _StubTokenModel:
     def __init__(self, logits):
         self._logits = logits
 
-    def forward_only(self, *, inputs, return_logits, task):
+    def forward_only(self, *, inputs, return_logits, task, compute_loss):
         assert task == 'seq_cls'
+        # No default: score() must pass compute_loss=False through to the model (no labels on rows).
+        assert compute_loss is False, f'scoring rows carry no labels, compute_loss must be False, got {compute_loss!r}'
         return {'logits': self._logits}
 
 
@@ -146,6 +151,7 @@ def _prm_rows(n):
 def _twinkle_pool(logits, masks):
     """Run the per-token head through twinkle's own seq_cls postprocess, as the model does."""
     import torch
+
     from twinkle.processor.base import InputProcessor
 
     processor = InputProcessor.__new__(InputProcessor)  # the pooling methods read no instance state
@@ -293,10 +299,10 @@ def test_transformers_model_restores_the_head_when_added_from_a_directory(tmp_pa
     from peft import LoraConfig, get_peft_model
     from safetensors.torch import save_file
     from tokenizers import Tokenizer, models
-    from twinkle.model import TransformersModel
 
     from swift.dev.builder.model import _resolve_model_loader
     from swift.dev.config import ModelConfig
+    from twinkle.model import TransformersModel
 
     # A tiny hermetic base (same shape family as tests/v5/component/model/test_model_loading_e2e.py).
     base, adapter = tmp_path / 'base', tmp_path / 'adapter'

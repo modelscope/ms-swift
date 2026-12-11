@@ -20,6 +20,7 @@ CUDA_VISIBLE_DEVICES=0,1,2,3 swift rl \
     --dataset 'AI-ModelScope/alpaca-gpt4-data-zh#5000' \
     --lmbda 0.5 \
     --num_generations 1 \
+    --temperature 1.0 \
     --sampler_mode colocate \
     --vllm_gpu_memory_utilization 0.5 \
     --max_completion_length 2048 \

@@ -7,6 +7,10 @@ export USE_SWIFT_V5=1
 #
 # Layout (--parallel_spec dp4: dp = replica count, each replica owns tp*pp = 1 card):
 #   [0] vLLM replica0 | [1] replica1 | [2] replica2 | [3] replica3
+#
+# Qwen3.5-4B is thinking-first (checkpoint jinja defaults enable_thinking to True): with --max_new_tokens
+# 2048 the whole per-turn budget can go into reasoning, leaving an empty final answer and a dropped row.
+# --enable_thinking false keeps every turn's answer/tool call inside the budget.
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift infer \
     --model Qwen/Qwen3.5-4B \
@@ -22,5 +26,6 @@ swift infer \
     --parallel_spec dp4 \
     --vllm_gpu_memory_utilization 0.85 \
     --max_new_tokens 2048 \
+    --enable_thinking false \
     --temperature 1.0 \
     --result_path ./output/tools_rollout.jsonl

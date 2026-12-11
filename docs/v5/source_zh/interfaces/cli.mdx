@@ -752,7 +752,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 
 ### vLLM参数
 
-- 🔥vllm_gpu_memory_utilization: GPU 内存比例，取值范围为 0 到 1。默认为 0.9。
+- 🔥vllm_gpu_memory_utilization: GPU 内存比例，取值范围为 0 到 1。默认为 0.8：分卡放置且采样器 tp>1 时，sampler actor 与引擎的 TP0 worker 共用同一张卡，需要给它自己的 CUDA 上下文与 NCCL 缓冲留出余量。
 - 🔥vllm_tensor_parallel_size: tp 并行数。默认为 1。
 - vllm_pipeline_parallel_size: pp 并行数。默认为 1。
 - vllm_data_parallel_size: dp 并行数。默认为 1。

@@ -90,7 +90,8 @@ applications:
       # Only allowed for backend: transformers with train_mode: lora and no `hybrid` block.
       max_loras: 4
       max_length: 2048
-      parallel_spec: dp1
+      # dp1 is pinned by device_group.ranks + device_mesh.dp_size below; twinkle-server's args
+      # schema forbids a `parallel_spec` key here (extra_forbidden), so it must not be spelled.
       device_group:
         name: model
         ranks: 1
@@ -123,7 +124,8 @@ applications:
     import_path: sampler
     args:
       model_id: "ms://Qwen/Qwen3.5-4B"
-      parallel_spec: dp1
+      # dp1 is pinned by device_group.ranks + device_mesh.dp_size below; twinkle-server's args
+      # schema forbids a `parallel_spec` key here (extra_forbidden), so it must not be spelled.
       sampler_type: vllm
       engine_args:
         max_model_len: 2048

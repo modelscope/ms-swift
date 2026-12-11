@@ -316,8 +316,8 @@ def test_rollout_derivations_reach_the_recipe_entry_point():
             DatasetConfig(),
             TrainConfig(),
             DistributedConfig(),
-            TunerConfig(tuner='lora'),
-            RLConfig(rl_type='grpo'),
+            tuner_config=TunerConfig(tuner='lora'),
+            rl_config=RLConfig(rl_type='grpo'),
             rollout_config=rollout,
         )
         return rollout
@@ -918,7 +918,8 @@ def test_sampler_engine_parallel_reads_the_layout_axes(monkeypatch):
     assert _sampler_parallel(DistributedConfig(parallel_spec=8)) == (1, 1, 8)
     # no layout: the engine's own size knobs spell the same widths, one size at a time
     assert _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_tensor_parallel_size=4)) == (4, 1, None)
-    assert _sampler_parallel(DistributedConfig(parallel_spec='dp8'),
+    # dp is the replica count, so a layout spelling both axes must agree with both knobs
+    assert _sampler_parallel(DistributedConfig(parallel_spec='dp4tp2'),
                              RolloutConfig(vllm_tensor_parallel_size=2, vllm_data_parallel_size=4)) == (2, 1, 4)
     # a knob left alone is filled from the layout
     assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig()) == (2, 1, None)
@@ -933,6 +934,9 @@ def test_sampler_engine_parallel_refuses_what_it_cannot_honour():
     # the two spellings describe different widths
     with pytest.raises(ValueError, match='different sampler layouts'):
         _sampler_parallel(DistributedConfig(parallel_spec='tp4'), RolloutConfig(vllm_tensor_parallel_size=2))
+    # the dp axis names replicas as well: 8 of them cannot agree with a knob naming 4
+    with pytest.raises(ValueError, match='different sampler layouts'):
+        _sampler_parallel(DistributedConfig(parallel_spec='dp8'), RolloutConfig(vllm_data_parallel_size=4))
     # the same width through both spellings is fine
     assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig(vllm_tensor_parallel_size=2)) == (
         2, 1, None)

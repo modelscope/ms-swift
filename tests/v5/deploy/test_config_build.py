@@ -410,4 +410,8 @@ def test_device_spec_reads_the_slang_pipeline_width():
 
     group, mesh, nproc = _device_spec(DistributedConfig(parallel_spec='dp2tp2pp2'),
                                       {'tensor_parallel_size': 2, 'pp_size': 2})
-    assert (group['gpus_per_worker'], group['ranks'], mesh, nproc) == (4, 8, {'dp_size': 2}, 8)
+    # twinkle's SamplerArgs validator requires DeviceMesh.from_sizes(**mesh).world_size == ranks,
+    # so the mesh must spell the tp/pp axes out, not just the DP replica count.
+    assert (group['gpus_per_worker'], group['ranks'], mesh, nproc) == (4, 8, {
+        'dp_size': 2, 'tp_size': 2, 'pp_size': 2
+    }, 8)

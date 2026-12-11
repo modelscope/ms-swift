@@ -162,12 +162,17 @@ def test_reference_sync_bounds_and_parallel_spec():
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_sync_steps=0))
     with pytest.raises(ValueError, match='ref_model_mixup_alpha'):
         _check_reference_sync(RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_model_mixup_alpha=0.0))
-    distributed = DistributedConfig(backend='megatron', parallel_spec={'tp': 2})
+    distributed = DistributedConfig(backend='megatron', parallel_spec='tp2')
     with pytest.raises(ValueError, match='parallel_spec'):
         _check_reference_sync(
-            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec={'tp': 4}), distributed)
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp4'), distributed)
     _check_reference_sync(
-        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec={'tp': 2}), distributed)
+        RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'), distributed)
+    # an axis one side leaves out counts as 1 there, so 'tp2' does not match the policy's 'tp2dp2'
+    with pytest.raises(ValueError, match='parallel_spec'):
+        _check_reference_sync(
+            RLConfig(rl_type='grpo', sync_ref_model=True, beta=0.04, ref_parallel_spec='tp2'),
+            DistributedConfig(backend='megatron', parallel_spec='tp2dp2'))
 
 
 def test_chord_router_replay_and_sampling_replay():

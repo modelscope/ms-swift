@@ -752,7 +752,7 @@ Used by `swift rl`, `swift infer`, `swift deploy`, and `swift eval`. For the mea
 
 ### vLLM arguments
 
-- 🔥vllm_gpu_memory_utilization: GPU memory ratio, ranging from 0 to 1. Default: 0.9.
+- 🔥vllm_gpu_memory_utilization: GPU memory ratio, ranging from 0 to 1. Default: 0.8, which leaves headroom for the sampler actor's own CUDA context and NCCL buffers when it shares a card with the engine's TP0 worker (standalone placement with sampler tp>1).
 - 🔥vllm_tensor_parallel_size: tp parallel size. Default: 1.
 - vllm_pipeline_parallel_size: pp parallel size. Default: 1.
 - vllm_data_parallel_size: dp parallel size. Default: 1.
