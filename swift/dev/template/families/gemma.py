@@ -439,6 +439,7 @@ class Gemma4TemplateMeta(TemplateMeta):
     response_opener: Prompt = field(default_factory=lambda: ['<|turn>model\n'])
     # tool_call/tool_response/follow-up text share one model turn, so the continuation opens none
     suppress_opener_after_tool: bool = True
+    inline_tool_turn: bool = True
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<turn|>\n'])
     suffix: Prompt = field(default_factory=lambda: ['<turn|>\n'])
     system_prefix: Optional[Prompt] = field(default_factory=lambda: ['<bos><|turn>system\n{{SYSTEM}}<turn|>\n'])

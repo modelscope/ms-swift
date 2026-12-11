@@ -2412,8 +2412,12 @@ class Template(ProcessorMixin, TwinkleTemplate):
             if response is not None and not last_round:
                 # Not the last round: separate this response from the next turn.
                 context_list = ['{{RESPONSE}}']
-                extra_context_list = template_meta.chat_sep
-                extra_context_type = ContextType.OTHER
+                next_queries = rounds[round_idx + 1][0]
+                inline_tool = (template_meta.inline_tool_turn and all(
+                    q['role'] == 'tool' and not q.get('_tool_user_followup') for q in next_queries))
+                if not inline_tool:
+                    extra_context_list = template_meta.chat_sep
+                    extra_context_type = ContextType.OTHER
             elif response is not None:
                 # It is the final round, and the response exists (during training).
                 context_list = ['{{RESPONSE}}']

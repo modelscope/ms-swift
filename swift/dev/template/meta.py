@@ -55,6 +55,9 @@ class TemplateMeta:
     #: An assistant turn continuing right after tool outputs renders without the turn opener
     #: (DeepSeek V3.1-style); default keeps the opener before every response.
     suppress_opener_after_tool: bool = False
+    #: tool_call / tool_response / follow-up text share one assistant turn, so no chat separator
+    #: renders between the tool call and the tool result (gemma4-style); default separates turns.
+    inline_tool_turn: bool = False
     #: Tools block prints AFTER the system block (Mistral 2512), not inside it;
     #: not combinable with a post-system prompt.
     tools_after_system: bool = False
