@@ -140,9 +140,7 @@ class KimiK3AgentTemplate(BaseAgentTemplate):
         # `tool`/`index` attributes are resolved from the preceding assistant tool calls,
         # in call order (aligned with the `tool_index` enumeration in encoding_k3.py).
         names = re.findall(r'<\|open\|>call tool="(.*?)" index="\d+"<\|sep\|>', joined)
-        # the engine emits chat_sep (the same message close) after the assistant response, so
-        # the tool block must not close the message itself or it renders twice.
-        res = []
+        res = ['<|close|>message<|sep|><|end_of_msg|>']
         for index, tool_message in enumerate(tool_messages, start=1):
             if index <= len(names):
                 name = self._unescape_attr(names[index - 1])

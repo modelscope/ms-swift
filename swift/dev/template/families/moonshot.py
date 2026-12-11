@@ -429,11 +429,6 @@ class KimiK3Template(Template):
             # A tool turn is rendered from a context list, so it stays a one-item list of ids.
             message['content'] = [tokens] if role == 'tool' else tokens
 
-    def _non_thinking_prefix_start(self, messages) -> int:
-        # encoding_k3.py: the think channel is structural, so EVERY assistant message carries it
-        # in thinking mode -- including a tool-call turn, not just the final response.
-        return 0
-
     def _add_non_thinking_prefix(self, inputs, thinking_prefix='<think>', non_thinking_prefix=None) -> None:
         if self.enable_thinking:
             return super()._add_non_thinking_prefix(inputs, thinking_prefix=self.think_open)
@@ -591,12 +586,10 @@ class KimiK3Template(Template):
 @dataclass
 class KimiK3TemplateMeta(TemplateMeta):
     prefix: Prompt = field(default_factory=list)
-    prompt: Prompt = field(
-        default_factory=lambda: ['<|open|>message role="user"<|sep|>{{QUERY}}<|close|>message<|sep|><|end_of_msg|>'])
-    # the assistant envelope opens once per response, not after every user message: two
-    # consecutive user turns render two user messages and a single assistant opener.
-    response_opener: Optional[Prompt] = field(default_factory=lambda: ['<|open|>message role="assistant"<|sep|>'])
-    suppress_opener_after_tool: bool = True
+    prompt: Prompt = field(default_factory=lambda: [
+        '<|open|>message role="user"<|sep|>{{QUERY}}<|close|>message<|sep|><|end_of_msg|>'
+        '<|open|>message role="assistant"<|sep|>'
+    ])
     chat_sep: Optional[Prompt] = field(default_factory=lambda: ['<|close|>message<|sep|><|end_of_msg|>'])
     suffix: Prompt = field(default_factory=lambda: ['<|close|>message<|sep|><|end_of_msg|>'])
     system_prefix: Optional[Prompt] = field(
