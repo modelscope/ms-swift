@@ -421,7 +421,7 @@ USE_SWIFT_V5=1 CUDA_VISIBLE_DEVICES=0 swift rl --rlhf_type dpo --model <model> -
 - ray_exp_name: Ray 实验名，作为 cluster 与 worker 名称的前缀。默认为 None，仅 `mode='ray'` 读取。
 - server_base_url: [v5] `mode='remote'` 时 twinkle-server 的网关根地址（必填，不带 `/api/v1`，客户端会自动拼接）。默认为 None。
 - server_api_key: [v5] `mode='remote'` 时网关的 Bearer token。默认为 None，即不鉴权。
-- 🔥backend: [v5] 训练与推理后端，可选为 `hf`（transformers），`megatron`，`unsloth`。默认为 None，即 transformers。
+- 🔥backend: [v5] 训练与推理后端，可选为 `hf`（transformers），`megatron`，`unsloth`。默认为 None，即 transformers。在 `--mode remote` 下未显式指定时，会从网关 capabilities 的 `supported_models[].training_backend` 读取被服务模型实际使用的引擎：`transformers` 映射为 `hf`，`megatron` 映射为 `megatron`。旧服务端、仅采样条目或未映射的引擎名都保持默认值而不猜测；显式指定的值始终优先，并跳过该探测。
 - bridge_backend: Megatron checkpoint 的转换桥，可选为 `mcore-bridge`，`megatron-bridge`。默认为 `mcore-bridge`。
 - 🔥parallel_spec: [v5] 训练器的并行布局，例如 `dp4tp2pp2`，支持 dp/fsdp/tp/pp/cp/ep/etp/epfsdp/vpp/sp，也可以只写卡数（`4` 等价于 `dp4`），写法见[并行布局](#并行布局)，transformers 与 Megatron 共用；`swift infer`、`swift deploy`、`swift eval` 中表示采样器的布局。默认为 None，即使用全部可见设备并只做数据并行（不共用 GPU 的在线 RL 必须写明，此时 sampler 另占其他卡）。
 - 🔥deepspeed: DeepSpeed 配置，可设为 `zero0`，`zero1`，`zero2`，`zero3`，`zero2_offload`，`zero3_offload` 使用内置配置，或传入自定义配置文件路径。默认为 None。
