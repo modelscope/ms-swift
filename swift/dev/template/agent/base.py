@@ -196,10 +196,14 @@ class BaseAgentTemplate(ReactCompatMixin, ABC):
         except NotImplementedError:
             return None
         tool_content = list(tool_content)
-        if not tool_content or not assistant_start:
+        if not tool_content:
             return None
+        if self.template_meta.inline_tool_turn:
+            # tool_call/tool_response/follow-up share one assistant turn, so the tool block carries
+            # no turn opener to trim; _append_user_turns closes the turn with chat_sep itself.
+            return self._append_user_turns(tool_content, user_messages)
         last = tool_content[-1]
-        if not isinstance(last, str) or not last.endswith(assistant_start):
+        if not assistant_start or not isinstance(last, str) or not last.endswith(assistant_start):
             return None
         trimmed = last[:-len(assistant_start)]
         if trimmed:
