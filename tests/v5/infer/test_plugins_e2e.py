@@ -3,8 +3,6 @@ import json
 import os
 import pytest
 from pathlib import Path
-from twinkle.data_format.sampling import SampledSequence, SampleResponse
-from twinkle.template.tools import HermesQwenParser
 from types import SimpleNamespace
 
 from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig, InferConfig, ModelConfig,
@@ -12,6 +10,8 @@ from swift.dev.config import (DatasetConfig, DistributedConfig, GenerationConfig
 from swift.dev.recipe.infer.run_infer import run_infer
 from swift.dev.utils.plugin import PluginRegistry
 from tests.v5.infer.conftest import write_cache_file
+from twinkle.data_format.sampling import SampledSequence, SampleResponse
+from twinkle.template.tools import HermesQwenParser
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _REPO = Path(__file__).resolve().parents[3]
@@ -167,9 +167,8 @@ def test_template_plugin_builds_and_is_tool_capable(example_plugins, tokenizer_p
 def test_sampler_plugin_resolves_from_its_source_file():
     """A custom sampler is selected by pointing ``--sampler`` at its file; ``_resolve_sampler`` loads
     the source and picks the twinkle ``Sampler`` subclass, with no built-in engine attached."""
-    from twinkle.sampler import TransformersSampler
-
     from swift.dev.builder.sampler import _resolve_sampler
+    from twinkle.sampler import TransformersSampler
 
     cls, engine = _resolve_sampler(str(CUSTOM_SAMPLER))
     assert cls.__name__ == 'LoggingTransformersSampler'

@@ -22,11 +22,7 @@ def build_configs() -> dict:
         DatasetConfig(dataset=['swift/self-cognition#600']),
         # global_batch_size = the optimizer-update width; per_device 1 = the micro-batch.
         'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            global_batch_size=8,
-            min_lr=1e-5,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=3, global_batch_size=8, min_lr=1e-5, warmup_ratio=0.05),
         # THE PARALLEL PLAN: TP=2 + sequence parallel + full recompute, on the megatron backend.
         # parallel_spec='tp2' is the card count and the split in one word: two ranks, each holding
         # half of every weight matrix.

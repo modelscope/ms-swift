@@ -15,11 +15,11 @@ from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig
 from swift.dev.config.process import (  # isort: skip
     _derive_async_mode, _derive_best_model_metric, _derive_bnb_compute_dtype, _derive_eval_schedule,
     _derive_grad_accum_dtype, _derive_gradient_accumulation_steps, _derive_grpo_reward_defaults, _derive_lr_decay_style,
-    _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale,
-    _derive_rl_ref_model, _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec,
-    _derive_split_dataset_ratio, _derive_streaming_dataloader_workers, _derive_virtual_pipeline,
-    _derive_vit_gradient_checkpointing, _export_model_kwargs, _login_hub, _normalize_recompute_granularity,
-    _prepare_output_dir, _resolve_adapters, _resolve_model, split_served_name)
+    _derive_packing, _derive_per_token_loss, _derive_rl_beta, _derive_rl_loss_scale, _derive_rl_ref_model,
+    _derive_rl_task_type, _derive_rl_teacher, _derive_sampler_parallel_spec, _derive_split_dataset_ratio,
+    _derive_streaming_dataloader_workers, _derive_virtual_pipeline, _derive_vit_gradient_checkpointing,
+    _export_model_kwargs, _login_hub, _normalize_recompute_granularity, _prepare_output_dir, _resolve_adapters,
+    _resolve_model, split_served_name)
 
 
 def _explicit(config, *names):
@@ -889,8 +889,6 @@ def test_colocate_sampler_spec_waits_for_a_declared_card_count():
     assert rollout.sampler_parallel_spec is None
 
 
-
-
 # --- the sampler's layout where the sampler IS the run (infer / eval / deploy) -----------
 
 
@@ -919,13 +917,14 @@ def test_sampler_engine_parallel_reads_the_layout_axes(monkeypatch):
     # no layout: the engine's own size knobs spell the same widths, one size at a time
     assert _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_tensor_parallel_size=4)) == (4, 1, None)
     # dp is the replica count, so a layout spelling both axes must agree with both knobs
-    assert _sampler_parallel(DistributedConfig(parallel_spec='dp4tp2'),
-                             RolloutConfig(vllm_tensor_parallel_size=2, vllm_data_parallel_size=4)) == (2, 1, 4)
+    assert _sampler_parallel(
+        DistributedConfig(parallel_spec='dp4tp2'),
+        RolloutConfig(vllm_tensor_parallel_size=2, vllm_data_parallel_size=4)) == (2, 1, 4)
     # a knob left alone is filled from the layout
     assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig()) == (2, 1, None)
     # SGLang reads its own knobs
     assert _sampler_parallel(DistributedConfig(), RolloutConfig(sglang_tp_size=2, sglang_pp_size=2),
-                            'sglang') == (2, 2, None)
+                             'sglang') == (2, 2, None)
 
 
 def test_sampler_engine_parallel_refuses_what_it_cannot_honour():
@@ -938,8 +937,8 @@ def test_sampler_engine_parallel_refuses_what_it_cannot_honour():
     with pytest.raises(ValueError, match='different sampler layouts'):
         _sampler_parallel(DistributedConfig(parallel_spec='dp8'), RolloutConfig(vllm_data_parallel_size=4))
     # the same width through both spellings is fine
-    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'), RolloutConfig(vllm_tensor_parallel_size=2)) == (
-        2, 1, None)
+    assert _sampler_parallel(DistributedConfig(parallel_spec='tp2'),
+                             RolloutConfig(vllm_tensor_parallel_size=2)) == (2, 1, None)
     # the sampler engine has no cp / ep / ... axis
     with pytest.raises(ValueError, match=r"no \['cp_size'\] axis"):
         _sampler_parallel(DistributedConfig(parallel_spec='tp2cp2'))
@@ -968,19 +967,25 @@ def test_sampler_engine_parallel_matches_a_written_replica_count_to_the_visible_
     with pytest.raises(ValueError, match=r'--vllm_data_parallel_size=2 .* \(2 cards\), but the run has 8 cards'):
         _sampler_parallel(DistributedConfig(), RolloutConfig(vllm_data_parallel_size=2))
     # an in-process run declares no card count: nothing to match against
-    assert _sampler_parallel(DistributedConfig(mode='local'),
-                             RolloutConfig(vllm_data_parallel_size=2)) == (1, 1, 2)
+    assert _sampler_parallel(DistributedConfig(mode='local'), RolloutConfig(vllm_data_parallel_size=2)) == (1, 1, 2)
 
 
 def test_learning_rate_default_follows_the_family_and_the_tuner():
     """A learning rate nobody wrote is filled where both entry points meet: 1e-5 for SFT and 1e-6 for RL,
     ten times that under an adapter. A written rate stands, a default-valued one included. A command that
     only runs a model (``training=False``) leaves the placeholder TrainConfig alone."""
+
     def run(*, tuner=None, rl=None, train=None, training=True):
         train = train or TrainConfig()
         process_configs(
-            ModelConfig(model='m'), TemplateConfig(), DatasetConfig(), train, DistributedConfig(), tuner_config=tuner,
-            rl_config=rl, training=training)
+            ModelConfig(model='m'),
+            TemplateConfig(),
+            DatasetConfig(),
+            train,
+            DistributedConfig(),
+            tuner_config=tuner,
+            rl_config=rl,
+            training=training)
         return train.learning_rate
 
     assert run() == 1e-5
@@ -992,8 +997,8 @@ def test_learning_rate_default_follows_the_family_and_the_tuner():
     assert run(tuner=TunerConfig(), rl=RLConfig(rl_type='dpo')) == 1e-5
     # a rate the user wrote is never replaced
     assert run(tuner=TunerConfig(), train=TrainConfig(learning_rate=1e-5)) == 1e-5
-    assert run(tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo'),
-               train=TrainConfig(learning_rate=3e-4)) == 3e-4
+    assert run(
+        tuner=TunerConfig(tuner='full'), rl=RLConfig(rl_type='grpo'), train=TrainConfig(learning_rate=3e-4)) == 3e-4
     # idempotent: the second pass derives the same rate
     train = TrainConfig()
     assert run(tuner=TunerConfig(), train=train) == run(tuner=TunerConfig(), train=train) == 1e-4

@@ -6,8 +6,9 @@ masked and summed, with the speaker embedding injected at codec position 6 and t
 codec embeddings added; a sub-talker cross-entropy is added to the talker loss with weight
 ``sub_talker_loss_weight``. Reversible via ``unpatch``.
 """
-from twinkle.patch import Patch
 from types import MethodType
+
+from twinkle.patch import Patch
 
 _MARKER = '_swift_qwen3_tts_patched'
 # Speaker embedding is injected at this fixed codec position; sub-talker uses code-predictor

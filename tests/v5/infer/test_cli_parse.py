@@ -493,5 +493,5 @@ def test_interactive_repl_is_one_driver_on_a_multi_card_box(monkeypatch):
     with pytest.raises(ValueError, match='but the run has 8 cards'):
         _interactive_dp_width(bare, 1, rollout_config=RolloutConfig(vllm_data_parallel_size=2), backend='vllm')
     # --vllm_tensor_parallel_size alone widens the one worker instead
-    assert _interactive_dp_width(bare, 1, rollout_config=RolloutConfig(vllm_tensor_parallel_size=2),
-                                 backend='vllm') == 1
+    assert _interactive_dp_width(
+        bare, 1, rollout_config=RolloutConfig(vllm_tensor_parallel_size=2), backend='vllm') == 1

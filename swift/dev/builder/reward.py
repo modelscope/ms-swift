@@ -46,10 +46,10 @@ def build_reward_model(spec: 'RewardSpec',
 
     if spec.kind != 'scalar':
         import functools
-        from twinkle.reward import GenerativeWorker
 
         from swift.dev.builder import to_sampling_params
         from swift.dev.reward.scorer import DEFAULT_JUDGE_TEMPLATE, judge_trajectory, parse_judge_score
+        from twinkle.reward import GenerativeWorker
 
         judge_sampler = sampler
         if spec.kind != 'generative_reuse':

@@ -6,6 +6,7 @@ registered a forward hook that concatenates them back; the hook is installed onl
 active, so a plain load stays untouched.
 """
 import torch
+
 from twinkle.patch import Patch
 
 

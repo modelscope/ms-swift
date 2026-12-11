@@ -45,7 +45,8 @@ def test_critic_preprocessing_uses_its_own_cp_width(critic_spec, expected_cp, ex
     from twinkle import DeviceMesh
 
     configs = _configs(
-        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, parallel_spec='dp1cp2'), critic_spec)
+        DistributedConfig(backend='megatron', mode='local', context_parallel_size=2, parallel_spec='dp1cp2'),
+        critic_spec)
     mesh = DeviceMesh.from_spec(critic_spec) if critic_spec else None
     value_dist, kwargs = _capture_critic_dist(configs, mesh)
 

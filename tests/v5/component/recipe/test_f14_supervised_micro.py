@@ -53,9 +53,8 @@ def test_20d2_supervised_micro_kwargs_follows_the_task_registry(task, expected):
 
 
 def test_r3_whole_batch_eval_tasks_is_the_registry_union():
-    from twinkle.processor.tasks import TASKS
-
     from swift.dev.recipe.supervised import _WHOLE_BATCH_EVAL_TASKS
+    from twinkle.processor.tasks import TASKS
     non_micro = {task for task, spec in TASKS.items() if not spec.micro_batchable}
     assert _WHOLE_BATCH_EVAL_TASKS == non_micro | {'reranker', 'generative_reranker'}
 

@@ -119,10 +119,9 @@ def test_remote_mode_keeps_a_frozen_reward_model_without_a_layout():
     }, 2),
 ])
 def test_non_world_axes_do_not_reduce_the_data_parallel_world(monkeypatch, distributed, expected_dp):
-    from twinkle import DeviceMesh
-
     from swift.dev.builder.teacher import _model_parallel_spec
     from swift.dev.config.validate import _effective_model_axes
+    from twinkle import DeviceMesh
 
     # The bare Megatron knobs name no card count: the ray driver takes it from NPROC_PER_NODE.
     dist = DistributedConfig(**{name: value for name, value in distributed.items() if name != 'cards'})

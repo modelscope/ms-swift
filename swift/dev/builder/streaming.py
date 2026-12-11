@@ -76,9 +76,9 @@ def build_rollout(sampler: Any,
     is the run's base seed, from which per-(group, sample) request seeds derive; ``None`` leaves
     generation unseeded.
     """
-    from twinkle.data_format import SamplingParams
     from twinkle_agentic.rollout import MultiTurnRollout
 
+    from twinkle.data_format import SamplingParams
     from .sandbox import build_tools
 
     harness = getattr(rollout_config, 'harness', None)

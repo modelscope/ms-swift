@@ -25,11 +25,7 @@ def build_configs() -> dict:
         'dataset_config':
         DatasetConfig(dataset=['AI-ModelScope/ultrafeedback-binarized-preferences-cleaned-kto#10000']),
         'train_config':
-        TrainConfig(
-            num_train_epochs=1,
-            gradient_accumulation_steps=8,
-            learning_rate=1e-4,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=1, gradient_accumulation_steps=8, learning_rate=1e-4, warmup_ratio=0.05),
         # One card: parallel_spec pins the trainer to a single data-parallel rank. Left unset, the
         # trainer takes every visible card, one rank per card (the .sh spells this with
         # CUDA_VISIBLE_DEVICES=0).

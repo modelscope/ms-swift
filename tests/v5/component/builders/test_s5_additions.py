@@ -145,9 +145,8 @@ def test_load_prompt_only_rows_val_wins_and_ratio_slices(tmp_path):
 
 
 def test_build_prompt_dataloader_guards_and_iterates():
-    from twinkle.data_format import user_data_get
-
     from swift.dev.builder.dataset import build_prompt_dataloader
+    from twinkle.data_format import user_data_get
 
     with pytest.raises(ValueError, match='at least one prompt'):
         build_prompt_dataloader([], seed=0)
@@ -346,11 +345,10 @@ def test_build_ref_model_three_branches(monkeypatch):
 
 
 def test_build_reward_model_dispatches_by_kind(monkeypatch):
-    from twinkle.reward import FunctionWorker, GenerativeWorker
-
     from swift.dev.builder import reward as reward_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
     from swift.dev.reward.scorer import ApiJudgeReward, RewardModel, RewardSpec
+    from twinkle.reward import FunctionWorker, GenerativeWorker
 
     common = dict(
         model_config=ModelConfig(model='policy'),
@@ -710,9 +708,8 @@ def test_build_engine_args_applies_the_sampler_layout_where_the_sampler_is_the_r
     args = build_engine_args('vllm', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
     assert (args['tensor_parallel_size'], args['pipeline_parallel_size'], args['data_parallel_size']) == (2, 2, 1)
     # the size knobs alone spell the same layout; the engine's data parallelism gives way to the workers
-    args = build_engine_args(
-        'vllm', None, RolloutConfig(vllm_tensor_parallel_size=4, vllm_data_parallel_size=2),
-        DistributedConfig(parallel_spec='dp2tp4'))
+    args = build_engine_args('vllm', None, RolloutConfig(vllm_tensor_parallel_size=4, vllm_data_parallel_size=2),
+                             DistributedConfig(parallel_spec='dp2tp4'))
     assert (args['tensor_parallel_size'], args['data_parallel_size']) == (4, 1)
     # SGLang keeps its short pipeline name
     args = build_engine_args('sglang', None, RolloutConfig(), DistributedConfig(parallel_spec='tp2pp2'))
@@ -728,4 +725,6 @@ def test_build_engine_args_applies_the_sampler_layout_where_the_sampler_is_the_r
     assert build_engine_args('vllm', None, RolloutConfig())['tensor_parallel_size'] == 1
     # transformers takes no parallel width at all
     assert build_engine_args('transformers', InferConfig(max_batch_size=8), RolloutConfig(),
-                            DistributedConfig(parallel_spec='dp2')) == {'max_batch_size': 8}
+                             DistributedConfig(parallel_spec='dp2')) == {
+                                 'max_batch_size': 8
+                             }

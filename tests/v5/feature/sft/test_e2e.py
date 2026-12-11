@@ -90,7 +90,6 @@ def test_initialize_twinkle_sets_a_device_group_on_every_backend():
     left to the slow tests: asserting it here would boot a Ray cluster.
     """
     import twinkle.infra as infra
-
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -119,7 +118,6 @@ def test_initialize_twinkle_forwards_seed_and_full_determinism(monkeypatch):
     later test in the session.
     """
     import twinkle
-
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -463,9 +461,9 @@ def _run_megatron_sft(bridge_backend: str,
             backend='megatron',
             bridge_backend=bridge_backend,
             # 2 cards: the context/pipeline sizes spend them on CP/PP, the rest is data parallel.
-            parallel_spec=f'dp{2 // (context_parallel_size * pipeline_model_parallel_size)}'
-            + (f'cp{context_parallel_size}' if context_parallel_size > 1 else '')
-            + (f'pp{pipeline_model_parallel_size}' if pipeline_model_parallel_size > 1 else ''),
+            parallel_spec=f'dp{2 // (context_parallel_size * pipeline_model_parallel_size)}' +
+            (f'cp{context_parallel_size}' if context_parallel_size > 1 else '') +
+            (f'pp{pipeline_model_parallel_size}' if pipeline_model_parallel_size > 1 else ''),
             context_parallel_size=context_parallel_size,
             pipeline_model_parallel_size=pipeline_model_parallel_size,
             mode='ray'),

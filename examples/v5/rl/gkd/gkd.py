@@ -11,8 +11,7 @@ OUTPUT_DIR = 'output/gkd'
 def build_configs() -> RecipeConfigs:
     """Full-vocab GKD with a separate frozen model teacher."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(template='qwen3_5', max_length=8192),
         dataset=DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#5000']),
         train=TrainConfig(

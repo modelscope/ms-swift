@@ -15,8 +15,7 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':

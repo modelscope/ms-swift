@@ -25,8 +25,7 @@ logger = get_logger()
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as rft.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
             max_length=3072,

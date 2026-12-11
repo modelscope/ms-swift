@@ -4,9 +4,6 @@ from __future__ import annotations
 import copy
 import os
 from transformers import AutoProcessor, AutoTokenizer
-from twinkle import DeviceMesh
-from twinkle.processor import PrivilegedView
-from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherCluster
 from typing import Any, Dict, List, Optional, Tuple
 
 from swift.dev.builder.model import build_ref_model
@@ -14,6 +11,9 @@ from swift.dev.builder.sampler import build_engine_args, build_sampler
 from swift.dev.config.process import effective_temperature
 from swift.dev.config.validate import _effective_model_axes
 from swift.dev.utils import safe_snapshot_download
+from twinkle import DeviceMesh
+from twinkle.processor import PrivilegedView
+from twinkle.teacher import ModelTeacherScorer, SamplerTeacherScorer, TeacherCluster
 
 
 def _student_vocab_size(template: Any) -> Optional[int]:

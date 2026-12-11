@@ -2,9 +2,9 @@
 """MoE routing-replay e2e: R2 records the training model's own routing; R3 replays the sampler's
 exported routing (needs ``enable_return_routed_experts``). Both feed the same replay path."""
 import pytest
-from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
+from twinkle.data_format import last_assistant_text
 
 
 @pytest.mark.slow

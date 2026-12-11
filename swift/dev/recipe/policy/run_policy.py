@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import os
 import sys
-from twinkle.perf import span as perf_span
 from typing import TYPE_CHECKING, Callable, Optional
 
 from swift.dev.config.adapter_config import has_adapter
@@ -21,14 +20,15 @@ from swift.dev.recipe.utils import (RolloutStepState, _log_line, build_save_knob
                                     snapshot_initial_adapter, write_ckpt_args_json)
 from swift.dev.utils.logger import get_logger
 from swift.dev.utils.storage import local_run_dir
+from twinkle.perf import span as perf_span
 
 if TYPE_CHECKING:
-    from twinkle.processor import RoutingReplay
     from twinkle_agentic.async_rl import StreamingDriver
 
     from swift.dev.config import CheckpointConfig, RLConfig
     from swift.dev.recipe.online import TrainingRows
     from swift.dev.recipe.preparation import TrainingModel
+    from twinkle.processor import RoutingReplay
 
 logger = get_logger()
 
@@ -474,10 +474,9 @@ class PolicyMetrics:
 
 
 def run_policy(configs: RecipeConfigs, *, output_dir: str = 'output', _save_final: bool = True) -> list[dict]:
-    from twinkle.perf import Perf
-
     from swift.dev.builder import build_prompt_dataloader, is_megatron_backend
     from swift.dev.builder.optimizer import resolve_max_grad_norm
+    from twinkle.perf import Perf
 
     if configs.reward is None:
         from swift.dev.config import RewardConfig

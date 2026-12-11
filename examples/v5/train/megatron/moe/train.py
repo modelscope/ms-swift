@@ -22,11 +22,7 @@ def build_configs() -> dict:
         'dataset_config':
         DatasetConfig(dataset=['swift/self-cognition#600']),
         'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            global_batch_size=8,
-            min_lr=1e-5,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=3, global_batch_size=8, min_lr=1e-5, warmup_ratio=0.05),
         # THE MoE PARALLEL PLAN: EP=4 across 4 ranks + full recompute (dp4ep4: 4 ranks, 4-way expert
         # parallel, each rank holding one expert shard). parallel_spec='dp4ep4' names it: 4 ranks.
         'distributed_config':

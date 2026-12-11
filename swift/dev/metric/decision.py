@@ -3,12 +3,12 @@ from __future__ import annotations
 
 import numpy as np
 import torch
-from twinkle.data_format import InputFeature, ModelOutput
-from twinkle.metric import Metric
 from typing import Any, Dict, List, Union
 
 from swift.dev.model.decision_head import masked_argmax, masked_softmax
 from swift.dev.utils.scoring import ece_score
+from twinkle.data_format import InputFeature, ModelOutput
+from twinkle.metric import Metric
 
 __all__ = ['DecisionScoringMetric']
 

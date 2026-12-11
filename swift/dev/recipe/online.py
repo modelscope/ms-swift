@@ -8,9 +8,6 @@ from swift.dev.recipe.utils import RolloutStepState, close_driver_preserving_err
 
 if TYPE_CHECKING:
     from ray import ObjectRef
-    from twinkle.checkpoint_engine import CheckpointEngineManager
-    from twinkle.data_format import InputFeature, Trajectory
-    from twinkle.sampler import Sampler
     from twinkle_agentic.async_rl import ClusterAdapter, StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
     from twinkle_client.rollout import HTTPSampler
@@ -18,6 +15,9 @@ if TYPE_CHECKING:
     from swift.dev.builder.remote import RemoteWeightSync
     from swift.dev.config import DistributedConfig, RolloutConfig
     from swift.dev.recipe.preparation import TrainingModel
+    from twinkle.checkpoint_engine import CheckpointEngineManager
+    from twinkle.data_format import InputFeature, Trajectory
+    from twinkle.sampler import Sampler
 
     WeightSync = CheckpointEngineManager | RemoteWeightSync
     RolloutSampler = Sampler | HTTPSampler

@@ -104,8 +104,7 @@ def process_configs(
     # Plugins must be registered before validation resolves their configured names.
     PluginRegistry.load_configured(plugin_config)
     is_megatron = is_megatron_backend(distributed_config)
-    _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config,
-                              reward_config)
+    _normalize_parallel_specs(train_config, distributed_config, tuner_config, rl_config, rollout_config, reward_config)
     # Resolve the trainer's card count here, on the driver: without a parallel_spec it falls back
     # to the visible devices, and a worker actor only ever sees its own card(s).
     distributed_config.world_size
@@ -540,7 +539,7 @@ def _derive_vit_gradient_checkpointing(train_config: 'TrainConfig', tuner_config
 
 
 def _derive_learning_rate(train_config: 'TrainConfig', tuner_config: Optional['TunerConfig'],
-                         rl_config: Optional['RLConfig']) -> None:
+                          rl_config: Optional['RLConfig']) -> None:
     """Fill the learning rate the user left alone with the one its tuner and family train well at.
 
     Full-parameter training takes 1e-5, an RL run (any ``swift rl`` type) 1e-6; an adapter (LoRA,
@@ -729,7 +728,6 @@ def _derive_sampler_parallel_spec(rollout_config: 'RolloutConfig') -> None:
     if spec is None:
         return
     from twinkle import DeviceMesh
-
     from .validate import _changed_fields
 
     axes = DeviceMesh.parse_spec(spec)
@@ -766,7 +764,6 @@ def sampler_engine_parallel(distributed_config: 'DistributedConfig', rollout_con
     transformers sampler has no tensor parallelism, so only ``dp`` applies.
     """
     from twinkle import DeviceMesh
-
     from .validate import _changed_fields
 
     if backend == 'pt':

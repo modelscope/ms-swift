@@ -7,11 +7,10 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1), pytest.mark.requires_vllm]
 
 
 def _sampler(model_path):
-    from twinkle.sampler.vllm_sampler.vllm_sampler import vLLMSampler
-
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
+    from twinkle.sampler.vllm_sampler.vllm_sampler import vLLMSampler
 
     _, proc = get_model_processor(model_path, model_type='qwen2', load_model=False)
     sampler = vLLMSampler(
@@ -38,6 +37,7 @@ def _rollout_stop_mapping():
 
 def test_excluded_stop_trims_decoded_not_tokens(tiny_qwen2_5):
     from transformers import AutoTokenizer
+
     from twinkle.data_format.sampling import SamplingParams
 
     _rollout_stop_mapping()
@@ -69,6 +69,7 @@ def test_reverse_decoded_dropped_reintroduces_stop(tiny_qwen2_5, monkeypatch):
     """Reverse control: with no trimmed ``decoded`` carried (None), the downstream decode of the
     complete tokens contains the excluded stop again."""
     from transformers import AutoTokenizer
+
     from twinkle.data_format.sampling import SamplingParams
     from twinkle.sampler.vllm_sampler.vllm_engine import VLLMEngine
 

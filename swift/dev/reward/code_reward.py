@@ -7,10 +7,10 @@ import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from twinkle.data_format import ground_truth, last_assistant_text
 from typing import Any, List, Optional, Sequence, Tuple
 
 from swift.dev.utils import get_logger
+from twinkle.data_format import ground_truth, last_assistant_text
 from .reward import RewardRule
 
 logger = get_logger()

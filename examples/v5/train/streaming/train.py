@@ -15,8 +15,7 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
         'template_config':
         TemplateConfig(max_length=4096, truncation_strategy='delete'),
         # THE STREAMING KNOBS: lazy reads + a 1000-row shuffle reservoir; no val split (ratio 0).
@@ -28,10 +27,7 @@ def build_configs() -> dict:
             split_dataset_ratio=0),
         # max_steps bounds a streaming run (no epoch boundary exists).
         'train_config':
-        TrainConfig(
-            max_steps=50,
-            gradient_accumulation_steps=4,
-            warmup_ratio=0.05),
+        TrainConfig(max_steps=50, gradient_accumulation_steps=4, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

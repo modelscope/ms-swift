@@ -3,14 +3,14 @@ import inspect
 import pytest
 import torch
 import torch.nn as nn
-from twinkle.data_format import InputFeature, LossOutput, ModelOutput
-from twinkle.utils import selective_log_softmax
 
 from swift.dev.loss import CrossEntropyLoss, GRPOLoss, Loss
 from swift.dev.model.base import TrainableModel
 from swift.dev.model.transformers_model import TransformersModel
 from swift.dev.processor import InputProcessor
 from swift.dev.utils import to_device
+from twinkle.data_format import InputFeature, LossOutput, ModelOutput
+from twinkle.utils import selective_log_softmax
 
 # Data format (twinkle InputFeature/ModelOutput/LossOutput)
 

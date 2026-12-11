@@ -580,6 +580,7 @@ class ShardedBatchSamplerCase:
     def indices(mesh, *, total, global_batch, shuffle=False, **kw):
         """The indices one rank reads, through the same sampler stack twinkle's DataLoader builds."""
         from torch.utils.data import BatchSampler
+
         from twinkle.dataloader.epoch_sampler import EpochSampler
         from twinkle.dataloader.sharded_batch_sampler import ShardedBatchSampler
         base = BatchSampler(EpochSampler(total, shuffle=shuffle, data_seed=0), batch_size=global_batch, drop_last=False)
@@ -636,6 +637,7 @@ class TestGroupByLength:
         intra-batch length spread must be far below a random-batching baseline (grouping happens
         within mega-batches, so no perfect global sorting is claimed; needs enough samples to bite)."""
         import random as _random
+
         from twinkle.dataloader import DataLoader as TwinkleDataLoader
         _random.seed(0)
         lengths = [_random.randint(10, 1000) for _ in range(200)]
@@ -862,6 +864,7 @@ class TestResumeGuards:
         consumed rows, so a resumed stream continues at the right offset (the epoch count alone
         is unrestorable)."""
         from torch.utils.data import IterableDataset
+
         from twinkle.dataloader import DataLoader as TwinkleDataLoader
 
         class Counting(IterableDataset):

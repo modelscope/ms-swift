@@ -17,18 +17,14 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
         DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0.05),
         'train_config':
         TrainConfig(
-            num_train_epochs=1,
-            gradient_accumulation_steps=8,
-            warmup_ratio=0.05,
-            callbacks=['progress_printer']),
+            num_train_epochs=1, gradient_accumulation_steps=8, warmup_ratio=0.05, callbacks=['progress_printer']),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

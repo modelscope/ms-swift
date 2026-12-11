@@ -32,8 +32,9 @@ def test_megatron_step1_loss_matches_hf_bf16_reference():
 
     # Resolve the short ms id to a local snapshot (env has no HF network access), so both the HF
     # reference and MegatronModel load from the same local dir.
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
@@ -95,8 +96,9 @@ def test_megatron_bridge_step1_loss_matches_hf_bf16_reference():
     except Exception:
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
@@ -161,8 +163,9 @@ def test_megatron_bridge_save_produces_loadable_hf_checkpoint(tmp_path):
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
     import os
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
     model_path = snapshot_download(MODEL)
@@ -289,6 +292,7 @@ def test_strategy_defaults_to_mcore_backend():
     """bridge_backend defaults to the mcore backend by NAME -- a name, not an instance, is what
     rides across the ray worker boundary."""
     import inspect
+
     from twinkle.model.megatron.bridge import MCoreBridgeBackend, resolve_bridge_backend
     from twinkle.model.megatron.strategy.megatron import MegatronStrategy
 
@@ -322,8 +326,9 @@ def test_megatron_bridge_backend_selectable_by_name():
 def test_megatron_bridge_rejects_explicit_provider_option_it_cannot_apply(monkeypatch):
     """Version-skew may drop compatibility defaults, but never a user-requested model option."""
     import sys
-    from twinkle.model.megatron.bridge import MegatronBridgeBackend
     from types import ModuleType, SimpleNamespace
+
+    from twinkle.model.megatron.bridge import MegatronBridgeBackend
 
     class Provider:
 
@@ -354,6 +359,7 @@ def test_megatron_bridge_shim_per_adapter_state_dict_is_isolated():
     adapter name raises."""
     import torch.nn as nn
     from peft import LoraConfig, get_peft_model
+
     from twinkle.model.megatron.bridge.megatron_bridge import _MCoreCompatBridgeShim
 
     class _Tiny(nn.Module):
@@ -405,6 +411,7 @@ def test_megatron_bridge_shim_rejects_sharded_peft_save(monkeypatch):
     so DP-only is fine)."""
     import torch.nn as nn
     from peft import LoraConfig, get_peft_model
+
     from twinkle.model.megatron.bridge.megatron_bridge import _MCoreCompatBridgeShim
 
     class _Tiny(nn.Module):
@@ -498,12 +505,12 @@ def test_megatron_lora_resume_restores_adapter_bit_identical(tmp_path):
     if torch.cuda.device_count() < 2:
         pytest.skip('needs >=2 GPUs (twinkle MegatronModel requires world_size>=2)')
 
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
+    from swift.dev.builder.adapter import apply_tuner
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
-
-    from swift.dev.builder.adapter import apply_tuner
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -600,12 +607,12 @@ def test_megatron_bridge_lora_save_produces_loadable_peft_adapter(tmp_path):
     except Exception:
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
+    from swift.dev.builder.adapter import apply_tuner
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
-
-    from swift.dev.builder.adapter import apply_tuner
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -675,12 +682,12 @@ def test_megatron_bridge_lora_resume_restores_adapter_bit_identical(tmp_path):
     except Exception:
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
+    from swift.dev.builder.adapter import apply_tuner
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
-
-    from swift.dev.builder.adapter import apply_tuner
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))
@@ -768,12 +775,12 @@ def test_megatron_bridge_lora_non_default_adapter_save_isolated(tmp_path):
     except Exception:
         pytest.skip('megatron.bridge (Megatron-Bridge) not importable in this env')
 
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
+    from swift.dev.builder.adapter import _build_adapter_config
     from twinkle import DeviceGroup, DeviceMesh
     from twinkle.model.megatron import MegatronModel
-
-    from swift.dev.builder.adapter import _build_adapter_config
     model_path = snapshot_download(MODEL)
 
     ids = list(range(10, 26))

@@ -29,10 +29,9 @@ def build_offline_objects(
         forward_task: Optional[str] = None,
 ) -> OfflineResources:
     """Resolve data and budget before configuring the trainable model."""
-    from twinkle.perf import Perf
-
     from swift.dev.builder import build_dataset, build_dp_mesh
     from swift.dev.builder.remote import configure_remote_loss, configure_remote_metric, remote_data_world_size
+    from twinkle.perf import Perf
 
     model_config, template_config, train_config = configs.model, configs.template, configs.train
     distributed_config, tuner_config, rl_config = configs.distributed, configs.tuner, configs.rl

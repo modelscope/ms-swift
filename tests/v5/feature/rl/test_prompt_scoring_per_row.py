@@ -6,11 +6,11 @@ pytestmark = [pytest.mark.slow, pytest.mark.accel(1)]
 
 def _engine_and_template(model_path):
     import torch
-    from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     from swift.dev.builder import build_template
     from swift.dev.config import TemplateConfig
     from swift.model import get_model_processor
+    from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     _, proc = get_model_processor(model_path, model_type='qwen2', load_model=False)
     template = build_template(TemplateConfig(template='qwen2_5', max_length=256), proc)
@@ -96,6 +96,7 @@ def test_reverse_old_batched_mask_scores_an_extra_position(tiny_qwen2_5, monkeyp
     """Reverse control: the old left-pad batched mask (``attention[row, 1:]``) scores one extra
     position on every short row and must be detected by the length contract."""
     import torch
+
     from twinkle.data_format.sampling import SamplingParams
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 

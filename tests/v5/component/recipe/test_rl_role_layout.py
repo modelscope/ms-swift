@@ -1,9 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 """The layout every GPU role takes when the user names none, through the recipe entry point
 (initialize_rl_devices: process_configs -> validation -> the placement check)."""
-from unittest import mock
-
 import pytest
+from unittest import mock
 
 from swift.dev.recipe.configs import RecipeConfigs
 
@@ -13,21 +12,27 @@ class _Reached(Exception):
 
 
 _BASE = [
-    '--model', 'm',
-    '--load_args', 'false',
-    '--dataset', 'd',
-    '--rlhf_type', 'grpo',
-    '--max_length', '512',
-    '--orm', 'accuracy',
+    '--model',
+    'm',
+    '--load_args',
+    'false',
+    '--dataset',
+    'd',
+    '--rlhf_type',
+    'grpo',
+    '--max_length',
+    '512',
+    '--orm',
+    'accuracy',
 ]
 
 
 def _drive(monkeypatch, *extra):
     """Run the real CLI parser up to the placement check; returns the configs once it let the run
     through with two visible cards."""
+    import swift.dev.recipe.utils as utils
     from swift.dev.cli.rl import parse_rl_configs
     from swift.dev.recipe.policy.assembly import policy_group_requests
-    import swift.dev.recipe.utils as utils
 
     for name in ('NPROC_PER_NODE', 'WORLD_SIZE'):
         monkeypatch.delenv(name, raising=False)
@@ -103,8 +108,9 @@ def test_synced_reference_takes_the_policy_layout():
     assert ref_parallel_spec(synced, SimpleNamespace(distributed=written)) == 'tp2'
     assert ref_parallel_spec(synced, SimpleNamespace(distributed=knobs)) == 'tp2'
     # a written layout is the reference's own; validate compares it with the policy's
-    assert ref_parallel_spec(RLConfig(rl_type='grpo', sync_ref_model=True, ref_parallel_spec='dp2'),
-                             SimpleNamespace(distributed=written)) == 'dp2'
+    assert ref_parallel_spec(
+        RLConfig(rl_type='grpo', sync_ref_model=True, ref_parallel_spec='dp2'),
+        SimpleNamespace(distributed=written)) == 'dp2'
     assert ref_parallel_spec(frozen, SimpleNamespace(distributed=written)) is None
     assert ref_parallel_spec(RLConfig(rl_type='grpo', ref_parallel_spec='dp2'),
                              SimpleNamespace(distributed=written)) == 'dp2'

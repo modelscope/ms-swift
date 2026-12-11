@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from twinkle.template.contract import (ENGINE, INFER, SCORE, TRAIN, DecodeContext, DecodedResponse, EncodedRow,
                                        EncodeIntent, KTOSample, MediaBundle, PreferenceSample)
-
 from .base import MaxLengthError, Template
 from .constant import TemplateCapability
 from .conventions import NO_SHIFT_TASK_TYPES, is_bookkeeping_key

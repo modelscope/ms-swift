@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import os
-from twinkle.data_format import DECISION_FAMILIES
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
+
+from twinkle.data_format import DECISION_FAMILIES
 
 if TYPE_CHECKING:
     from swift.dev.config import ModelConfig, TemplateConfig

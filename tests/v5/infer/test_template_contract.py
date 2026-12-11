@@ -7,11 +7,12 @@ step with ``labels`` across turns; tool-call markup is built from chr(60)/chr(62
 """
 import json
 import pytest
-from twinkle.data_format.sampling import SampledSequence, SampleResponse, SamplingParams
-from twinkle.template.tools import HermesQwenParser
 from twinkle_agentic.rollout.multi_turn import MultiTurnRollout
 from twinkle_agentic.tools.base import Tool
 from twinkle_agentic.tools.tool_manager import ToolManager
+
+from twinkle.data_format.sampling import SampledSequence, SampleResponse, SamplingParams
+from twinkle.template.tools import HermesQwenParser
 
 MODEL = 'Qwen/Qwen2.5-0.5B-Instruct'
 _PARSER = HermesQwenParser()

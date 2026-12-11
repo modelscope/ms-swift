@@ -27,10 +27,7 @@ def build_configs() -> dict:
         'dataset_config':
         DatasetConfig(dataset=['hc3-zh:finance_cls#2000']),
         'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            per_device_train_batch_size=2,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=3, per_device_train_batch_size=2, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

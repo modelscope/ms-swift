@@ -7,7 +7,6 @@ import pytest
 def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
     """A shared auxiliary group takes the trainer's own ranks; the default stays a disjoint card."""
     import twinkle
-
     from swift.dev.config import DistributedConfig
     from swift.dev.recipe.utils import initialize_supervised_twinkle
 
@@ -16,7 +15,10 @@ def test_colocated_reference_group_overlays_the_trainer_cards(monkeypatch):
 
     def groups_of(*auxiliary):
         initialize_supervised_twinkle(
-            DistributedConfig(mode='ray', parallel_spec='dp2'), seed=1, full_determinism=False, tf32=None,
+            DistributedConfig(mode='ray', parallel_spec='dp2'),
+            seed=1,
+            full_determinism=False,
+            tf32=None,
             auxiliary_groups=auxiliary)
         return [(group.name, group.ranks, group.shared) for group in captured['groups']]
 
@@ -55,6 +57,7 @@ def test_colocated_reference_is_laid_out_like_the_trainer(monkeypatch):
 
 
 class _Reference:
+
     def __init__(self, fail=False):
         self.calls = []
         self.fail = fail

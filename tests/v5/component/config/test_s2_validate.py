@@ -365,8 +365,7 @@ def test_resource_mode_and_async_gates(monkeypatch):
             RLConfig(rl_type='grpo', rollout_importance_sampling_mode='token_truncate', advantage_estimator='remax'))
     # grpo async without an IS correction
     with pytest.raises(ValueError, match='off-policy'):
-        _check_async_mode(
-            RolloutConfig(async_mode='one_step_off', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
+        _check_async_mode(RolloutConfig(async_mode='one_step_off', sampler_mode='standalone'), RLConfig(rl_type='grpo'))
     # fully_async for distillation: single-step only
     with pytest.raises(ValueError, match='GRPO and PPO'):
         _check_async_mode(

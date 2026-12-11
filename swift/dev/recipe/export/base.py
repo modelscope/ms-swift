@@ -114,10 +114,9 @@ class StreamingWeightTransform(BaseWeightTransform):
         once.
         """
         import twinkle
+        from swift.dev.utils.scoring import collect
         from twinkle import DeviceGroup
         from twinkle.utils.safetensors import SafetensorLazyLoader, StreamingSafetensorSaver
-
-        from swift.dev.utils.scoring import collect
         from .partition_worker import PARTITION_GROUP, PartitionWorker
 
         # prepare() on the driver only resolves the source directory; the per-tensor work stays in

@@ -957,8 +957,7 @@ def _check_streaming_publication(rollout_config: 'RolloutConfig', mode: str) -> 
             'step wakes it, so every step must sync.')
 
 
-def _check_offload_knobs(rollout_config: Optional['RolloutConfig'],
-                         rl_config: Optional['RLConfig'] = None) -> None:
+def _check_offload_knobs(rollout_config: Optional['RolloutConfig'], rl_config: Optional['RLConfig'] = None) -> None:
     """Warn when offload/sleep knobs do not apply to this sampler placement (non-fatal).
 
     Colocate honours ``offload_model`` and ``offload_optimizer`` independently. A sampler on its
@@ -969,9 +968,10 @@ def _check_offload_knobs(rollout_config: Optional['RolloutConfig'],
     if rl_config is not None and rl_config.offload_ref_model and rollout_config.sampler_mode != 'colocate':
         # Still applied by the preference encoder; only the point of it (sharing the trainer's
         # cards) is missing, so the reference just sits on a card of its own.
-        logger.warning('sampler_mode=%r gives the reference model its own card, so --offload_ref_model only '
-                       'moves it between that card and the CPU for no gain: write --sampler_mode colocate to '
-                       'share the trainer\'s cards, or drop --offload_ref_model.', rollout_config.sampler_mode)
+        logger.warning(
+            'sampler_mode=%r gives the reference model its own card, so --offload_ref_model only '
+            'moves it between that card and the CPU for no gain: write --sampler_mode colocate to '
+            'share the trainer\'s cards, or drop --offload_ref_model.', rollout_config.sampler_mode)
     changed = _changed_fields(rollout_config)
     if rollout_config.sampler_mode == 'colocate':
         if rollout_config.sleep_level not in (0, 1, 2):
@@ -1314,12 +1314,12 @@ def _check_reference_sync(cfg: 'RLConfig', distributed_config: Optional['Distrib
         ref_axes = DeviceMesh.parse_spec(ref_spec)
         policy_axes = _effective_model_axes(distributed_config)
         # An axis one side leaves out is 1 there: compare both ways over the union of the axes.
-        if any(int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
-               for key in ref_axes.keys() | policy_axes.keys()):
-            raise ValueError(
-                f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
-                f'({distributed_config.parallel_spec or policy_axes!r}), got {ref_spec!r}. Leave '
-                f'ref_parallel_spec unset to inherit it, or describe the same layout.')
+        if any(
+                int(ref_axes.get(key, 1)) != int(policy_axes.get(key, 1))
+                for key in ref_axes.keys() | policy_axes.keys()):
+            raise ValueError(f'sync_ref_model paired EMA requires ref_parallel_spec to match the policy layout '
+                             f'({distributed_config.parallel_spec or policy_axes!r}), got {ref_spec!r}. Leave '
+                             f'ref_parallel_spec unset to inherit it, or describe the same layout.')
 
 
 def _check_chord(cfg: 'RLConfig') -> None:
@@ -1368,6 +1368,7 @@ def _check_score_centering(
     if not cfg.score_centering:
         return
     from inspect import signature
+
     from twinkle.loss import GRPOLoss
 
     loss_type = cfg.loss_type[0] if cfg.loss_type else None
@@ -3068,8 +3069,9 @@ def _check_rl_ref_model(tuner_config: Optional['TunerConfig'], rl_config: Option
     if rl_config.offload_ref_model:
         # Only the offline reference is moved by the preference encoder; the policy recipes manage
         # their own reference, and the shared-weights LoRA view is the policy itself (no weights to move).
-        preference_ref = (rl_type in RL_TYPES_USING_REF_MODEL - POLICY_RL_TYPES and not rl_config.reference_free
-                          and (tuner == 'full' or bool(rl_config.ref_adapters)))
+        preference_ref = (
+            rl_type in RL_TYPES_USING_REF_MODEL - POLICY_RL_TYPES and not rl_config.reference_free
+            and (tuner == 'full' or bool(rl_config.ref_adapters)))
         if not preference_ref:
             raise ValueError(
                 '--offload_ref_model moves the separately built reference of dpo/kto between its logps '

@@ -6,11 +6,11 @@ consults after every step; ``True`` closes the running segment.
 """
 from __future__ import annotations
 
-from twinkle import remote_class, remote_function
-from twinkle.data_format import last_assistant_text
 from typing import Any, Callable, Dict, Optional, Type
 
 from swift.dev.utils.plugin import PluginRegistry, SwiftPlugin
+from twinkle import remote_class, remote_function
+from twinkle.data_format import last_assistant_text
 
 __all__ = [
     'PRMSegmentScorer', 'TurnPRMScorer', 'DelimiterPRMScorer', 'prm_scorers', 'PRM_STEP_SCORER', 'build_prm_segment'

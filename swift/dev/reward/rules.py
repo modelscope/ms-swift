@@ -2,11 +2,11 @@
 
 import json
 import re
-from twinkle.reward import FormatReward, MathReward
-from twinkle.reward.gsm8k import MathVerifyAccuracyReward as _MathVerifyAccuracyReward
 from typing import Any, Dict, List, Optional, Union
 
 from swift.dev.utils.plugin import PluginRegistry
+from twinkle.reward import FormatReward, MathReward
+from twinkle.reward.gsm8k import MathVerifyAccuracyReward as _MathVerifyAccuracyReward
 from .code_reward import CodeExecutionReward
 from .reward import RewardRule
 

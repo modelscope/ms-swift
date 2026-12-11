@@ -7,8 +7,9 @@ that survives the trip back to whichever consumer collects the result.
 """
 from __future__ import annotations
 
-from twinkle import remote_class, remote_function
 from typing import Any, Dict, List, Optional
+
+from twinkle import remote_class, remote_function
 
 #: The forward task each task-specific format encodes for when ``model_config.task_type`` is unset
 #: (the recipes' ``task_type = model_config.task_type or <default>``).

@@ -7,6 +7,7 @@ import math
 import numpy as np
 import pytest
 import torch
+
 from twinkle.loss import CPOLoss, DPOLoss, KTOLoss, ORPOLoss, SimPOLoss
 
 LN2 = math.log(2.0)

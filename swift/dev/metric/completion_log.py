@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
 from twinkle import remote_class, remote_function
 from twinkle.data_format import last_assistant_text
-from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 
 @remote_class(execute='first')

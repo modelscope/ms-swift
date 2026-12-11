@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 from transformers import AutoProcessor
-from twinkle.patch import apply_context
 
 from swift.dev.patch import TransformersIgnoreCheckImportsPatch
+from twinkle.patch import apply_context
 from .base import ModelArch, ModelLoader, register_model
 
 

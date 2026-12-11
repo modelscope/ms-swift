@@ -240,9 +240,8 @@ class RewardModel:
         task='seq_cls' routes both backends through the score head; a row is re-encoded with this
         model's template from its conversation alone.
         """
-        from twinkle.data_format import conversation
-
         from swift.dev.utils.scoring import collect
+        from twinkle.data_format import conversation
 
         features = [self.template.encode(copy.deepcopy(conversation(row))) for row in rows]
         # Scoring rows carry no labels, so no loss is computed: on megatron the adapter group's default

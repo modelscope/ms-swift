@@ -2,9 +2,9 @@
 import numpy as np
 import torch
 from dataclasses import dataclass, field
-from twinkle.utils import to_device
 from typing import Any, Dict, List, Literal
 
+from twinkle.utils import to_device
 from ..base import Template
 from ..constant import MLLMTemplateType
 from ..inputs import StdTemplateInputs

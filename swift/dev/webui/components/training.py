@@ -181,9 +181,8 @@ class TrainStepStage(StageComponent):
         names = [str(name) for name in (self.params.get('metrics') or [])]
         if not names or getattr(self, '_metrics_registered', False):
             return
-        import twinkle.metric as twinkle_metrics
-
         import swift.dev.metric as dev_metrics
+        import twinkle.metric as twinkle_metrics
         for name in names:
             cls = getattr(twinkle_metrics, name, None) or getattr(dev_metrics, name, None)
             if cls is None:
@@ -273,9 +272,8 @@ class TrainStepStage(StageComponent):
             self._loss_registered = True
             self._register_metrics(model)
         self._configure_optimizer(model)
-        from twinkle.processor.tasks import get_task_spec
-
         from swift.dev.recipe.utils import backend_owns_gradient_accumulation, is_grad_sync_boundary
+        from twinkle.processor.tasks import get_task_spec
 
         # The forward task follows the model's task_type; a value loss forces the value task.
         # Tasks marked micro_batchable=False submit the whole batch as one forward.
@@ -424,7 +422,6 @@ class WeightSyncStage(StageComponent):
                 manager = RemoteWeightSync(model, target)
             else:
                 from twinkle.checkpoint_engine import CheckpointEngineManager
-
                 from .resources import _reject_unknown_kwargs
                 _reject_unknown_kwargs(CheckpointEngineManager, sync_config, self.node_id, 'weight_sync sync_config')
                 manager = CheckpointEngineManager(model=model, sampler=target, **sync_config)

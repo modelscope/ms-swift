@@ -701,9 +701,9 @@ def _apply_meta_training(model, model_config, arch, tuner_config, train_config, 
                 trainable_regex=train_config.trainable_parameters_regex)
         return model
     from peft import get_peft_model
-    from twinkle.model.transformers.target_modules import expand_modules_to_save, expand_multimodal_lora_target
 
     from swift.dev.builder.adapter import _build_adapter_config
+    from twinkle.model.transformers.target_modules import expand_modules_to_save, expand_multimodal_lora_target
 
     adapter_config = _build_adapter_config(tuner_config, task_type=model_config.task_type)
     expand_multimodal_lora_target(

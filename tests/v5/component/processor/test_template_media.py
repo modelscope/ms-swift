@@ -3,14 +3,14 @@
 import copy
 import pytest
 import torch
-from twinkle import DeviceMesh, Platform
-from twinkle.processor import InputProcessor as TwinkleInputProcessor
 
 from swift.dev.processor import InputProcessor
 from swift.dev.template.conventions import model_payload_keys
 from swift.dev.template.families.gemma import Gemma3VisionTemplate
 from swift.dev.template.families.minicpm import (MiniCPMO4_5Template, MiniCPMV2_5Template, MiniCPMV2_6Template,
                                                  MiniCPMV4_5Template, MiniCPMVTemplate)
+from twinkle import DeviceMesh, Platform
+from twinkle.processor import InputProcessor as TwinkleInputProcessor
 
 
 @pytest.fixture(autouse=True)

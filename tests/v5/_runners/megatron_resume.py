@@ -27,8 +27,9 @@ _MICRO = [{
 
 
 def _build(seed):
-    import twinkle
     from modelscope import snapshot_download
+
+    import twinkle
     from twinkle import DeviceMesh
     from twinkle.model.megatron import MegatronModel
 

@@ -15,36 +15,23 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         # The checkpoint to fine-tune; swift resolves the model family/template from this id.
-        'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
+        'model_config': ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
         # Encoding contract: max_length caps each encoded row; split_dataset_ratio carves a val split.
-        'template_config':
-        TemplateConfig(max_length=2048),
-        'dataset_config':
-        DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0.01),
+        'template_config': TemplateConfig(max_length=2048),
+        'dataset_config': DatasetConfig(dataset=['swift/self-cognition#600'], split_dataset_ratio=0.01),
         # Optimization knobs: lr/schedule/warmup configure the optimizer inside the assembly;
         # per_device_train_batch_size x gradient_accumulation_steps x dp = one optimizer update.
-        'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            gradient_accumulation_steps=8,
-            warmup_ratio=0.05),
+        'train_config': TrainConfig(num_train_epochs=3, gradient_accumulation_steps=8, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).
-        'distributed_config':
-        DistributedConfig(parallel_spec='dp1'),
-        'checkpoint_config':
-        CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
-        'logging_config':
-        LoggingConfig(),
+        'distributed_config': DistributedConfig(parallel_spec='dp1'),
+        'checkpoint_config': CheckpointConfig(output_dir='output', save_steps=100, save_total_limit=2),
+        'logging_config': LoggingConfig(),
         # LoRA: train a low-rank adapter instead of all weights. tuner='full' switches to
         # full-parameter SFT; lora_rank/lora_alpha/target_modules shape the adapter.
-        'tuner_config':
-        TunerConfig(tuner='lora'),
-        'quantize_config':
-        QuantizeConfig(),
+        'tuner_config': TunerConfig(tuner='lora'),
+        'quantize_config': QuantizeConfig(),
     }
 
 

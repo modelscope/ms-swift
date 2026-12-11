@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from copy import copy
 from inspect import signature
-from twinkle.loss import GRPOLoss
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, Type
 
 from swift.dev.config.process import effective_temperature, policy_clip_range
+from twinkle.loss import GRPOLoss
 
 if TYPE_CHECKING:
     from swift.dev.config import GenerationConfig, RLConfig, TrainConfig
@@ -139,9 +139,8 @@ def configure_decision_loss(model: TrainableModel, *, loss_type: str = 'scoring'
 
 
 def configure_decision_metric(model: TrainableModel) -> None:
-    from twinkle.metric import Accuracy
-
     from swift.dev.metric import DecisionScoringMetric
+    from twinkle.metric import Accuracy
 
     model.add_metric(DecisionScoringMetric, is_training=None)
     # Strip the default token-Accuracy metric worker-side: remove_metric is @remote_function; reading
@@ -230,9 +229,8 @@ def configure_rl_metrics(model: TrainableModel, rl_config: 'RLConfig', temperatu
     kwargs; the name must live in twinkle.metric, or a typo would be routed to the hub-plugin
     loader instead of failing.
     """
-    from twinkle.metric import CISPOMetric, DISMetric, DPOMetric, GRPOMetric, GSPOMetric, PPOMetric
-
     from swift.dev.config.process import policy_clip_range
+    from twinkle.metric import CISPOMetric, DISMetric, DPOMetric, GRPOMetric, GSPOMetric, PPOMetric
 
     rl_type = 'grpo' if rl_config.rl_type == 'real' else rl_config.rl_type
     if rl_type == 'grpo' or (rl_type == 'ppo' and rl_config.loss_type):

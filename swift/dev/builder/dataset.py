@@ -7,9 +7,8 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, 
 from swift.dev.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from twinkle import DeviceMesh
-
     from swift.dev.config import DatasetConfig, DistributedConfig, TemplateConfig, TrainConfig
+    from twinkle import DeviceMesh
 
 logger = get_logger()
 
@@ -511,9 +510,8 @@ def prompt_row(row: Dict[str, Any], system: Optional[str] = None) -> Dict[str, A
     packed ``user_data`` (a preprocessor's own ``user_data`` entries win and are never nested). A
     reward reads the result with ``twinkle.data_format.ground_truth(row, key)``.
     """
-    from twinkle.data_format import pack_user_data
-
     from swift.dev.template.conventions import PROMPT_INPUT_KEYS
+    from twinkle.data_format import pack_user_data
 
     messages = list(row.get('messages') or [])
     if system:
@@ -543,9 +541,8 @@ def build_lazy_dataloader(rows: Any,
     rows are ever held. One row per step by default keeps the resume position exact to the sample
     for consumers that draw whole blocks of their own width (``DataLoader.next_batch``).
     """
-    from twinkle.dataloader import DataLoader
-
     from swift.dev.dataset import LazyLLMDataset
+    from twinkle.dataloader import DataLoader
 
     if batch_size <= 0:
         raise ValueError(f'batch_size must be > 0, got {batch_size}.')

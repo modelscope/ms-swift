@@ -110,9 +110,8 @@ class RFTSelector:
 
         Called before rejection so the logged reward tracks sample quality, not just kept winners.
         """
-        from twinkle.metric import CompletionRewardMetric
-
         from swift.dev.utils.scoring import accumulate_reward_metric
+        from twinkle.metric import CompletionRewardMetric
 
         if self._reward_metric is None:
             self._reward_metric = CompletionRewardMetric()
@@ -464,9 +463,8 @@ def run_rft(
     )
     state.global_step, state.micro_step = progress.global_step, progress.micro_step
     start_round = _resume_round(checkpoint_config, rft_state)
-    from twinkle.perf import Perf
-
     from swift.dev.recipe.utils import filter_perf_actors
+    from twinkle.perf import Perf
 
     if not remote_run and Perf.initialize(filter_perf_actors({'model': cluster.model, 'sampler': cluster.sampler})):
         logger.info('[perf] profiling enabled for the online RFT loop.')

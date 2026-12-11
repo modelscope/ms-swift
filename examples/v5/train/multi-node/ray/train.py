@@ -15,18 +15,14 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
         DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#500']),
         'train_config':
         TrainConfig(
-            num_train_epochs=1,
-            per_device_train_batch_size=8,
-            gradient_accumulation_steps=2,
-            warmup_ratio=0.05),
+            num_train_epochs=1, per_device_train_batch_size=8, gradient_accumulation_steps=2, warmup_ratio=0.05),
         # THE MULTI-NODE KNOBS: total ranks across the cluster + a named ray session. parallel_spec is
         # written because the count spans every node, which the driver's own visible cards do not
         # describe: dp4 is four data-parallel ranks over the whole cluster.

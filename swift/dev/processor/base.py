@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import torch
-from twinkle import Platform
-from twinkle.processor import InputProcessor as TwinkleInputProcessor
 from typing import Any, Callable, Dict, List, Optional
 
 from swift.dev.data_format import VISION_DUMMY_FLAG, InputFeature
 from swift.dev.template.conventions import is_bookkeeping_key, model_payload_keys
 from swift.dev.utils.naming import mixed_precision_for, resolve_megatron_attn_backend
+from twinkle import Platform
+from twinkle.processor import InputProcessor as TwinkleInputProcessor
 
 # Private per-row slot carrying a row's model-specific payload past twinkle's text stages to collate_fn.
 _MEDIA_SLOT = '_media'

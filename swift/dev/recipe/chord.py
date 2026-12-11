@@ -6,11 +6,10 @@ from copy import copy
 from typing import TYPE_CHECKING, Callable
 
 if TYPE_CHECKING:
-    from twinkle.data_format import InputFeature
-
     from swift.dev.config import DatasetConfig, RLConfig
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
+    from twinkle.data_format import InputFeature
 
 
 def build_chord_loader(dataset_config: DatasetConfig, rl_config: RLConfig, template: Template):

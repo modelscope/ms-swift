@@ -61,6 +61,7 @@ def _prompt_ids(model_path):
 def test_adapter_none_samples_base_and_illegal_adapter_raises(tiny_qwen2_5, tmp_path):
     import asyncio
     import torch
+
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     adapter_dir = _make_nonzero_lora_adapter(tiny_qwen2_5, tmp_path / 'adapter')
@@ -95,6 +96,7 @@ def test_reverse_base_context_disabled_rides_adapter(tiny_qwen2_5, tmp_path, mon
     import asyncio
     import contextlib
     import torch
+
     from twinkle.sampler.transformers_sampler.transformers_engine import TransformersEngine
 
     adapter_dir = _make_nonzero_lora_adapter(tiny_qwen2_5, tmp_path / 'adapter')

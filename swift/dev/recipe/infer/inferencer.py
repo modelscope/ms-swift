@@ -94,14 +94,13 @@ class Inferencer(Recipe):
         self.shutdown = shutdown
 
     def __call__(self) -> List[Dict[str, Any]]:  # noqa: C901
-        from twinkle.patch import apply_patch
-
         from swift.dev.builder import (apply_generation_baseline, build_parallel_mesh, build_sampler, build_template,
                                        is_pooling_task, load_model_processor, load_prompt_only_rows, to_sampling_params)
         from swift.dev.dataset.storage import store_output_complete, store_writer_kind
         # transformers>=5.2 pulls kernel repos from the Hub during a kernelized load; route them
         # through ModelScope (USE_HF=1 keeps the original HF source).
         from swift.dev.patch.transformers_hub_kernels import TransformersHubKernelPatch
+        from twinkle.patch import apply_patch
 
         apply_patch(None, TransformersHubKernelPatch())
 
@@ -159,8 +158,9 @@ class Inferencer(Recipe):
         # parallel_spec (else the engine's own size knobs) is the sampler's layout: tp*pp the cards
         # one worker spans, dp the replica count. An in-process run declares no group, so it is not
         # resolved there.
-        layout = (sampler_engine_parallel(distributed_config, self.rollout_config, self.backend)
-                  if distributed_config.mode == 'ray' else (1, 1, None))
+        layout = (
+            sampler_engine_parallel(distributed_config, self.rollout_config, self.backend)
+            if distributed_config.mode == 'ray' else (1, 1, None))
         sampler_world_size = _initialize_for_sampling(
             distributed_config,
             reward_groups,
@@ -850,11 +850,10 @@ def _build_scorers(
     ``names`` is the per-column display name in matrix order; ``_combined``'s refusal needs it to
     name WHICH scorer died. Runs after the sampler is built so a generative judge can reuse it.
     """
-    from twinkle.reward import FunctionWorker
-
     from swift.dev.builder import build_reward_model
     from swift.dev.config import RolloutConfig
     from swift.dev.reward.reward import get_reward_funcs
+    from twinkle.reward import FunctionWorker
 
     ray = distributed_config.mode == 'ray'
     dist = distributed_config
@@ -1479,10 +1478,9 @@ def _decision_via_sampler(
     Rows go in chunks of ``max_batch_size``; the engine scores the checkpoint weights it loaded,
     so an adapter is refused rather than silently ignored.
     """
-    from twinkle.data_format import PoolingParams
-
     from swift.dev.builder import to_trajectory
     from swift.dev.recipe.infer.sglang_decision import row_predictions, validate_sglang_decision_checkpoint
+    from twinkle.data_format import PoolingParams
 
     if adapters:
         raise ValueError(f'sampler=sglang with a decision checkpoint takes no adapter, got {adapters!r}: the engine '

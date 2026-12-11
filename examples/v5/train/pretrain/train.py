@@ -15,18 +15,14 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B-Base'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B-Base'),
         # THE PT CONTRACT: no chat markers + loss on all tokens.
         'template_config':
         TemplateConfig(max_length=1024, use_chat_template=False, loss_scale='all'),
         'dataset_config':
         DatasetConfig(dataset=['examples/v5/train/data/pretrain.jsonl'], split_dataset_ratio=0, dataset_num_proc=4),
         'train_config':
-        TrainConfig(
-            num_train_epochs=5,
-            learning_rate=2e-5,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=5, learning_rate=2e-5, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

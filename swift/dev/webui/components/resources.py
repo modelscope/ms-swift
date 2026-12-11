@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from twinkle.loss import Loss
 from typing import Any, Dict, Optional
 
 from swift.dev.config.adapter_config import has_adapter
 from swift.dev.utils.logger import get_logger
+from twinkle.loss import Loss
 from ..component import ComponentError, ResourceComponent, StageComponent, load_code_component
 
 logger = get_logger()
@@ -590,8 +590,9 @@ class ToolsetComponent(ResourceComponent):
     IMPORTS = ('twinkle.utils', 'twinkle_agentic.tools.tool_manager')
 
     def build(self, inputs: Dict[str, Any]) -> Any:
-        from twinkle.utils import load_module
         from twinkle_agentic.tools.tool_manager import ToolManager
+
+        from twinkle.utils import load_module
 
         tools = []
         for source in self.params.get('plugins') or []:

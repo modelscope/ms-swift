@@ -4,9 +4,9 @@ overlapping regimes require a standalone sampler and bound the span to ``max_sta
 (``one_step_off`` -> 1, ``fully_async`` -> the configured value). The bound is a CEILING assertion --
 forcing a nonzero skew observation would be timing-flaky."""
 import pytest
-from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
+from twinkle.data_format import last_assistant_text
 
 
 @pytest.mark.slow

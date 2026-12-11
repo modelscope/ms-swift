@@ -1,8 +1,8 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
 import pytest
-from twinkle.data_format import last_assistant_text
 
 from tests.v5.feature.rl.conftest import rl_configs, run_rl
+from twinkle.data_format import last_assistant_text
 
 
 @pytest.mark.slow
@@ -27,7 +27,10 @@ def test_standalone_grpo_nccl_sync_disjoint_gpus(tiny_qwen2_5, rl_data, tmp_path
         max_steps=6,
         rlhf_over={'num_generations': 2},
         reward_over={'orm': [_varied_content_reward]},
-        rollout_over={'sampler_mode': 'standalone', 'sampler_parallel_spec': 'dp1'},
+        rollout_over={
+            'sampler_mode': 'standalone',
+            'sampler_parallel_spec': 'dp1'
+        },
         generation_over={
             'temperature': 1.0,
             'top_p': 1.0,

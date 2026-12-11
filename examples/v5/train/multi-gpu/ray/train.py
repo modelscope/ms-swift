@@ -15,18 +15,14 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         'template_config':
         TemplateConfig(max_length=2048),
         'dataset_config':
         DatasetConfig(dataset=['AI-ModelScope/alpaca-gpt4-data-zh#500']),
         'train_config':
         TrainConfig(
-            num_train_epochs=1,
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=4,
-            warmup_ratio=0.05),
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, warmup_ratio=0.05),
         # THE DP KNOB: train.sh exposes two cards (CUDA_VISIBLE_DEVICES=0,1). No parallel_spec is
         # written, so the trainer takes both, one data-parallel rank per card.
         'distributed_config':

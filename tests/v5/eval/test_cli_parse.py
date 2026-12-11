@@ -193,10 +193,12 @@ def test_eval_main_applies_the_layout_width_and_refuses_replicas(monkeypatch, tm
         lambda model_config, template_config, eval_config, **kwargs: captured.update(kwargs) or {'Native': []})
     adapter = tmp_path / 'lora'
     adapter.mkdir()
-    eval_main([*BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', '--parallel_spec', 'tp2',
-               '--adapters', str(adapter)])
-    assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['pipeline_parallel_size']) == (
-        2, 1)
+    eval_main([
+        *BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', '--parallel_spec', 'tp2', '--adapters',
+        str(adapter)
+    ])
+    assert (captured['engine_args']['tensor_parallel_size'], captured['engine_args']['pipeline_parallel_size']) == (2,
+                                                                                                                    1)
     for extra in (['--parallel_spec', 'dp2'], ['--vllm_data_parallel_size', '2']):
         with pytest.raises(ValueError, match='cannot spread sampler replicas'):
             eval_main([*BASE, '--infer_backend', 'vllm', '--eval_dataset', 'gsm8k', *extra])

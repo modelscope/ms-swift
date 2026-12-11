@@ -29,9 +29,8 @@ def test_the_legacy_dict_is_the_registry():
 def test_reward_rule_is_the_reward_kind_base():
     """The reward kind's base is ``RewardRule`` (SwiftPlugin + twinkle's ``Reward`` protocol, one
     trajectory-row shape for rule / scalar-RM / judge alike) -- what ``register_kind('reward')`` binds."""
-    from twinkle.reward.base import Reward
-
     from swift.dev.reward import REWARD, RewardRule
+    from twinkle.reward.base import Reward
 
     assert REWARD.base is RewardRule
     assert issubclass(RewardRule, Reward)

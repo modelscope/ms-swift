@@ -16,8 +16,7 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B'),
         'template_config':
         TemplateConfig(max_length=1024),
         # THE CUSTOM-DATASET KNOBS: declare the local json via dataset_info.json, select by name.
@@ -27,10 +26,7 @@ def build_configs() -> dict:
             dataset=['my_qa'],
             split_dataset_ratio=0.1),
         'train_config':
-        TrainConfig(
-            num_train_epochs=5,
-            gradient_accumulation_steps=2,
-            warmup_ratio=0.05),
+        TrainConfig(num_train_epochs=5, gradient_accumulation_steps=2, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

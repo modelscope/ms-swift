@@ -15,18 +15,13 @@ def build_configs() -> dict:
     """The run as typed Config objects -- the same knob values as train.sh."""
     return {
         'model_config':
-        ModelConfig(
-            attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', task_type='reranker'),
+        ModelConfig(attn_impl='flash_attention_2', model='Qwen/Qwen3.5-4B', task_type='reranker'),
         'template_config':
         TemplateConfig(max_length=512),
         'dataset_config':
         DatasetConfig(dataset=['scidocs-reranking#2000']),
         'train_config':
-        TrainConfig(
-            num_train_epochs=3,
-            per_device_train_batch_size=2,
-            warmup_ratio=0.05,
-            loss='pointwise_reranker'),
+        TrainConfig(num_train_epochs=3, per_device_train_batch_size=2, warmup_ratio=0.05, loss='pointwise_reranker'),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

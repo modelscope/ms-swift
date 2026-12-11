@@ -13,13 +13,13 @@ from swift.dev.recipe.utils import build_rl_sampler
 from swift.dev.template.conventions import PROMPT_INPUT_KEYS
 
 if TYPE_CHECKING:
-    from twinkle import DeviceMesh
-    from twinkle.dataloader import DataLoader
     from twinkle_agentic.async_rl import StreamingDriver
     from twinkle_agentic.async_rl.cluster_adapter import RLResourcePlan
 
     from swift.dev.recipe.preparation import TrainingModel
     from swift.dev.template import Template
+    from twinkle import DeviceMesh
+    from twinkle.dataloader import DataLoader
 
 
 def distill_off_policy_rows(rows: Any) -> Any:
@@ -90,12 +90,11 @@ def initialize_distill_cluster(
     rl_config = configs.rl
     generation_config = configs.generation
     assert rl_config is not None and rollout_config is not None
-    from twinkle.processor import PrivilegedView
-
     from swift.dev.builder import build_dp_mesh
     from swift.dev.builder.streaming import CONTROL_GROUP, build_rollout, effective_colocate, inflight_rows
     from swift.dev.builder.teacher import build_teacher_cluster
     from swift.dev.loss import configure_rl_loss
+    from twinkle.processor import PrivilegedView
 
     sp = template_config.sequence_parallel_size
     remote_run = distributed_config.mode == 'remote'

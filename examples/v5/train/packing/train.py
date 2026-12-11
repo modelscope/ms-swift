@@ -16,8 +16,7 @@ def build_configs() -> dict:
     return {
         # flash_attention_2 is REQUIRED for packing (varlen attention isolates the packed rows).
         'model_config':
-        ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         'template_config':
         TemplateConfig(max_length=2048),
         # THE PACKING KNOBS: binpack fills 1024-token units from the short self-cognition rows.
@@ -30,10 +29,7 @@ def build_configs() -> dict:
             packing_strategy='binpack'),
         'train_config':
         TrainConfig(
-            num_train_epochs=1,
-            per_device_train_batch_size=2,
-            gradient_accumulation_steps=4,
-            warmup_ratio=0.05),
+            num_train_epochs=1, per_device_train_batch_size=2, gradient_accumulation_steps=4, warmup_ratio=0.05),
         # ray mode (the default): training runs on Ray actors, this process is the driver. parallel_spec
         # pins the run to ONE card; left unset, the trainer takes every visible card, one rank per
         # card (train.sh spells the same with CUDA_VISIBLE_DEVICES=0).

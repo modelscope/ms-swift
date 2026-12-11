@@ -14,8 +14,9 @@ the readout to whichever patch ran last.
 """
 import json
 import os
-from twinkle.patch import Patch
 from types import MethodType
+
+from twinkle.patch import Patch
 
 _ARCHITECTURES = ['Qwen3_5ForConditionalGeneration']
 

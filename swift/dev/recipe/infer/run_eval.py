@@ -36,7 +36,6 @@ def run_eval(model_config,
     every request. The report is also appended to ``eval_config.result_jsonl`` when set.
     """
     import twinkle
-
     from swift.dev.builder import build_sampler, build_template, load_model_processor
     from swift.dev.utils import append_to_jsonl
 

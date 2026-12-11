@@ -9,8 +9,8 @@ def parse_eval_configs(argv: Optional[List[str]] = None) -> Dict[str, Any]:
     from swift.dev.cli.legacy_coverage import reject_legacy_only_flags
     from swift.dev.cli.parser import normalize_sampler, parse_configs_strict, resolve_argv, select_tuner
     from swift.dev.config import (CheckpointConfig, DatasetConfig, DistributedConfig, EvalConfig, InferConfig,
-                                  ModelConfig, PluginConfig, QuantizeConfig, RolloutConfig, RuntimeConfig, TemplateConfig,
-                                  TunerConfig)
+                                  ModelConfig, PluginConfig, QuantizeConfig, RolloutConfig, RuntimeConfig,
+                                  TemplateConfig, TunerConfig)
 
     effective_argv = resolve_argv(argv)
     reject_legacy_only_flags('eval', effective_argv)

@@ -74,8 +74,8 @@ def _trainer_spec(cards: int, dist_over: Optional[Dict[str, Any]]) -> str:
     tp, pp, cp = size('tensor_model_parallel_size'), size('pipeline_model_parallel_size'), size('context_parallel_size')
     spec = f'dp{cards // (tp * pp * cp)}'
     for axis, width in (('tp', tp), ('pp', pp), ('cp', cp), ('ep', size('expert_model_parallel_size')),
-                        ('etp', size('expert_tensor_parallel_size')),
-                        ('vpp', size('virtual_pipeline_model_parallel_size'))):
+                        ('etp', size('expert_tensor_parallel_size')), ('vpp',
+                                                                       size('virtual_pipeline_model_parallel_size'))):
         if width > 1:
             spec += f'{axis}{width}'
     if over.get('sequence_parallel'):
@@ -139,8 +139,8 @@ def rl_configs(
     if backend != 'megatron':
         train_base['optim'] = 'adamw'
     train_config = _merge(TrainConfig, train_over, **train_base)
-    distributed_config = _merge(DistributedConfig, dist_over, backend=backend, mode='ray', parallel_spec=_trainer_spec(
-        nproc, dist_over))
+    distributed_config = _merge(
+        DistributedConfig, dist_over, backend=backend, mode='ray', parallel_spec=_trainer_spec(nproc, dist_over))
     checkpoint_config = _merge(
         CheckpointConfig, ckpt_over, output_dir=out_dir, save_strategy='steps', save_steps=max_steps)
     tuner_config = None

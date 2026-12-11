@@ -127,10 +127,9 @@ class ModelQuantizer(BaseWeightTransform):
 
     def _run_calibration(self, quant_method: str, kwargs: Dict[str, Any], output_dir: str) -> str:
         """AWQ / GPTQ: load the model, fit scales on calibration data, pack, save."""
-        from twinkle.quantizer import get_quantizer
-
         from swift.dev.model import save_checkpoint
         from swift.dev.utils import HfConfigFactory
+        from twinkle.quantizer import get_quantizer
 
         if quant_method in ('awq', 'gptq') and self.model_config.torch_dtype is None:
             # AWQ/GPTQ scale search and kernels assume fp16 ranges; loading the checkpoint's bf16
