@@ -21,11 +21,12 @@ swift export \
     --test_convert_precision true \
     --output_dir Qwen3-30B-A3B-Instruct-2507-mcore
 
-# torch_dist -> safetensors
+# torch_dist -> safetensors (--model is still required: the HF config defines the target architecture)
 NPROC_PER_NODE=4 \
 CUDA_VISIBLE_DEVICES=0,1,2,3 \
 swift export \
     --backend megatron \
+    --model Qwen/Qwen3-30B-A3B-Instruct-2507 \
     --mcore_model Qwen3-30B-A3B-Instruct-2507-mcore \
     --to_hf true \
     --tensor_model_parallel_size 2 \
