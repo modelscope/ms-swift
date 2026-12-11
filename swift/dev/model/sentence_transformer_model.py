@@ -277,6 +277,10 @@ class SentenceTransformerModel(TwinkleTransformersModel):
 
     # --- persistence ----------------------------------------------------------
 
+    # The parent's save carries this dispatch decorator; an override without it runs on the
+    # driver-side handle, which in ray mode never executes the component __init__ and so holds no
+    # optimizer_group. Local mode hides the difference because there the handle IS the component.
+    @remote_function(collect='first', lazy_collect=False)
     def save(self, name: Optional[str] = None, output_dir: Optional[str] = None, interval: int = 1, **kwargs):
         """Save in native sentence-transformers format (a directory loadable by ``SentenceTransformer``).
 
