@@ -2,7 +2,6 @@
 
 import math
 import os
-from twinkle.advantage import GRPOAdvantage
 
 from swift.dev.builder import build_prompt_dataloader
 from swift.dev.builder.optimizer import resolve_max_grad_norm
@@ -22,6 +21,7 @@ from swift.dev.recipe.utils import (Checkpointer, RolloutStepState, close_driver
                                     rollout_batch_geometry)
 from swift.dev.utils.naming import register_loss
 from swift.dev.utils.scoring import copy_inputs
+from twinkle.advantage import GRPOAdvantage
 
 OUTPUT_DIR = 'output/agentic'
 
@@ -34,11 +34,11 @@ OUTPUT_DIR = 'output/agentic'
 def build_configs() -> RecipeConfigs:
     """The run as typed Config objects: the same knob values as agentic.sh."""
     return RecipeConfigs(
-        model=ModelConfig(
-            model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
+        model=ModelConfig(model='Qwen/Qwen3.5-4B', attn_impl='flash_attention_2'),
         template=TemplateConfig(
             template='qwen3_5',
-            max_length=4096,
+            max_length=8192,
+            enable_thinking=False,
             system='You are a helpful math assistant. You may run Python in a sandbox to verify '
             'computations. Put your final answer within \\boxed{}.',
         ),
@@ -63,10 +63,12 @@ def build_configs() -> RecipeConfigs:
         tuner=TunerConfig(),
         logging=LoggingConfig(logging_steps=1),
         # Algorithm knobs: max_completion_length caps each generation. num_generations (8), beta (0.04) and
-        # epsilon (0.2) keep their defaults.
+        # epsilon (0.2) keep their defaults. The caps and enable_thinking match agentic.sh: at 1024/3072 with
+        # thinking on, reward stays near 0.05 and most rows get a zero advantage, so steps often report
+        # grad_norm 0; see that file for the measured numbers.
         rl=RLConfig(
             rl_type='grpo',
-            max_completion_length=1024,
+            max_completion_length=4096,
             log_completions=True,
         ),
         # Reward rules by registered name, a RewardRule subclass, or a reward-model id.
@@ -78,7 +80,7 @@ def build_configs() -> RecipeConfigs:
             vllm_gpu_memory_utilization=0.5,
             tools=['sandbox'],
             max_turns=3,
-            max_trajectory_tokens=3072,
+            max_trajectory_tokens=8192,
             sandbox_num_envs=2,
             sandbox_command_timeout=60,
             sandbox_memory_limit_gb=2.0),
