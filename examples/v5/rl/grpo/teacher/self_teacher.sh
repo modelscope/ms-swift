@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# Privileged self-teacher GRPO: --teacher_model naming the student's own checkpoint loads a frozen copy, and
-# each row's `teacher_prompt` gives that copy extra context while the student keeps the plain prompt. No --orm
-# is needed: --teacher_kl_coef weights the logp gap, and --beta 0 drops the KL reference.
+# Privileged self-teacher GRPO: under LoRA, --teacher_model naming the student's own checkpoint is derived into
+# a dynamic self-teacher (the policy's base view via disable_adapter, no separate frozen copy), and each row's
+# `teacher_prompt` gives that base view extra context while the student keeps the plain prompt. No --orm is
+# needed: --teacher_kl_coef weights the logp gap, and --beta 0 drops the KL reference.
 #
-# --teacher_backend model scores by forward pass, so --teacher_model_parallel_spec dp1 must match the trainer
-# layout. Cards in order: trainer [0], policy sampler [1], teacher [2], all under --sampler_mode standalone.
-#
-# Layout (standalone):
-#   [0] trainer dp1 | [1] policy sampler dp1 | [2] teacher model dp1 (forward scoring, layout matches trainer)
+# The dynamic self-teacher reuses the policy topology, so --teacher_model_parallel_spec must be unset.
+# --teacher_backend model scores by forward pass. Cards: trainer [0], policy sampler [1], under
+# --sampler_mode standalone.
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --rlhf_type grpo \
@@ -22,7 +21,6 @@ CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --max_completion_length 1024 \
     --parallel_spec dp1 \
     --sampler_parallel_spec dp1 \
-    --teacher_model_parallel_spec dp1 \
     --sampler_mode standalone \
     --max_steps 2 \
     --per_device_train_batch_size 2 \

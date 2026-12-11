@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 export USE_SWIFT_V5=1
-# Self-teacher GKD: --teacher_model naming the student's own checkpoint loads a FROZEN copy, so the target does
-# not move with every policy update (omitting --teacher_model would reuse the live policy instead).
-# --teacher_backend model scores by forward pass; --lmbda 1.0 trains purely on-policy.
+# Self-teacher GKD: under LoRA, --teacher_model naming the student's own checkpoint is derived into a dynamic
+# self-teacher (the policy's base view via disable_adapter), so the target does not move with every policy
+# update. --teacher_backend model scores by forward pass; --lmbda 1.0 trains purely on-policy.
 #
-# --sampler_mode standalone, cards in order: --parallel_spec dp1 = trainer [0], --sampler_parallel_spec dp1 =
-# sampler [1], --teacher_model_parallel_spec dp1 = teacher [2]; the teacher spec must match the trainer layout.
-#
-# Layout (standalone):
-#   [0] trainer dp1 | [1] student sampler dp1 | [2] frozen teacher model dp1 (matches trainer layout)
+# The dynamic self-teacher reuses the policy topology, so --teacher_model_parallel_spec must be unset.
+# --sampler_mode standalone, cards: --parallel_spec dp1 = trainer [0], --sampler_parallel_spec dp1 = sampler [1].
 set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --rlhf_type gkd \
@@ -20,7 +17,6 @@ CUDA_VISIBLE_DEVICES=0,1,2 swift rl \
     --num_generations 1 \
     --parallel_spec dp1 \
     --sampler_parallel_spec dp1 \
-    --teacher_model_parallel_spec dp1 \
     --sampler_mode standalone \
     --max_completion_length 1024 \
     --max_steps 2 \
