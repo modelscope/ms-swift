@@ -51,8 +51,9 @@ class Step3VLAgentTemplate(BaseAgentTemplate):
             arguments = arguments if isinstance(arguments, str) else json.dumps(arguments, sort_keys=True)
             frames.append(
                 f'<tool_call>\n{{"name": {json.dumps(tool_call["name"])}, "arguments": {arguments}}}\n</tool_call>')
-        # the tool-call turn closes itself: chat_sep is skipped when a tool result follows
-        return '\n<tool_calls>' + ''.join('\n' + frame for frame in frames) + '\n</tool_calls><|im_end|>\n'
+        # the engine emits the turn separator (chat_sep) after the assistant response, so the
+        # tool-call block must not close the turn itself or the separator renders twice.
+        return '\n<tool_calls>' + ''.join('\n' + frame for frame in frames) + '\n</tool_calls>'
 
     def _format_tool_responses(self, assistant_content, tool_messages):
         if isinstance(assistant_content, list):
