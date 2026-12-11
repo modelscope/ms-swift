@@ -1814,6 +1814,13 @@ def initialize_rl_devices(
     )
     logger.info('twinkle initialized with DeviceGroups: %s', [(g.name, g.ranks) for g in device_groups])
     Perf.initialize({})  # the cluster's actors register themselves once built (see the run_*)
+    # A VL model on text-only prompts still runs vLLM's dummy-media warmup, whose profiling can fail
+    # without real images; all-zero limits take vLLM's sanctioned text-only mode (no mm profiling).
+    if (backend == 'vllm' and rollout_config.vllm_limit_mm_per_prompt is None
+            and template.model_meta.is_multimodal and _text_only_prompt_rows(prompt_rows)):
+        rollout_config.vllm_limit_mm_per_prompt = {'image': 0, 'video': 0, 'audio': 0}
+        logger.info('RL prompts carry no media: vllm_limit_mm_per_prompt=%s (text-only engine).',
+                    rollout_config.vllm_limit_mm_per_prompt)
     return template, resource_plan, auxiliary_meshes
 
 
@@ -2009,6 +2016,16 @@ def load_prompt_rows(dataset_config: 'DatasetConfig') -> Any:
     if not len(rows):
         raise ValueError('online RL got an empty dataset. Set DatasetConfig.dataset with prompts to roll out on.')
     return rows
+
+
+def _text_only_prompt_rows(prompt_rows: Any) -> bool:
+    """True when no prompt row carries engine media (the swift-standard images/videos/audios columns
+    that ``to_trajectory`` forwards to the sampler)."""
+    media_keys = ('images', 'videos', 'audios')
+    columns = getattr(prompt_rows, 'column_names', None)
+    if columns is not None:
+        return not any(any(prompt_rows[key]) for key in media_keys if key in columns)
+    return not any(row.get(key) for row in prompt_rows for key in media_keys)
 
 
 def prompt_rows_from_dataset(dataset_config: 'DatasetConfig',
