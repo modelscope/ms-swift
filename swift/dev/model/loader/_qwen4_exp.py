@@ -157,6 +157,8 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
     """
     offload = _parse_qwen4_exp_ple_cpu_offload()
 
+    weight_to_name = {id(p): n for n, p in model.named_parameters()}
+    offloaded_names = set()
     pinned = kept = 0
     for ple, ngram_mod in _iter_qwen4_exp_ple_ngram_modules(model):
         weight = ngram_mod.weight
@@ -170,6 +172,9 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
             # Already flattened by a partitioner (e.g. DeepSpeed zero.Init).
             logger.warning('Skipping PLE host offload: the n-gram table was flattened by the partitioner.')
             continue
+        name = weight_to_name.get(id(weight))
+        if name is not None:
+            offloaded_names.add(name)
         if weight.requires_grad:
             weight.requires_grad_(False)
             logger.warning('NGRAM_EMBEDDING_CPU_OFFLOAD: the PLE n-gram table is offloaded to host CPU '
@@ -179,6 +184,11 @@ def _pin_qwen4_exp_ple_ngram_on_host(model: PreTrainedModel) -> None:
         ple.ple_embedding.ngram_embedding = _HostEmbeddingProxy(ngram_mod)
         pinned += 1
 
+    if offloaded_names:
+        # Record the exact param names removed from the module tree so a later optimizer rebind
+        # (full-param GRPO builds the optimizer before this offload runs) drops them instead of failing.
+        prev = getattr(model, '_swift_host_offloaded_params', set())
+        model._swift_host_offloaded_params = set(prev) | offloaded_names
     if pinned:
         logger.info('Pinned Qwen4Exp PLE n-gram embedding(s) on host CPU and excluded them from the '
                     'optimizer/sharding.')
