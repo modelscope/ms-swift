@@ -32,6 +32,8 @@ def prepare_template(
 
     _, processor = load_model_processor(configs.model)
     template = build_template(configs.template, processor, **({'task_type': task_type} if task_type else {}))
+    # Megatron training needs the 2d-mask/packing collator path; templates gate packing on this flag.
+    template.use_megatron = configs.distributed.backend == 'megatron'
     if mode is not None:
         template.set_mode(mode)
     write_ckpt_args_json(

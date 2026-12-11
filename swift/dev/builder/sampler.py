@@ -244,15 +244,21 @@ def _route_multimodal_seq_cls(model_config: 'ModelConfig', task_type: str, kwarg
     from swift.dev.builder.model import _build_hf_config
     try:
         config = _build_hf_config(model_config)
-    except Exception:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+    except Exception as exc:  # noqa: BLE001 - config probe must never break a build that would otherwise load
+        logger.warning(f'multimodal seq_cls routing: config probe failed ({exc!r}); leaving architecture unchanged.')
         return
     archs = getattr(config, 'architectures', None) or []
     suffix = 'ForSequenceClassification'
     if not archs or not archs[0].endswith(suffix):
         return
-    if getattr(config, 'vision_config', None) is None:
+    # Multimodal families carry vision/audio/thinker sub-configs; gate on any, not vision alone (audio/omni seq_cls).
+    if not any(getattr(config, k, None) is not None for k in ('vision_config', 'audio_config', 'thinker_config')):
         return  # text-only family: the text backbone the suffix normalization picks is correct
     mm_arch = archs[0][:-len(suffix)] + 'ForConditionalGeneration'
+    from vllm.model_executor.models.registry import ModelRegistry
+    if mm_arch not in ModelRegistry.get_supported_archs():
+        logger.warning(f'multimodal seq_cls routing: vLLM has no {mm_arch} implementation; leaving architecture unchanged.')
+        return
     kwargs.setdefault('hf_overrides', {'architectures': [mm_arch]})
     kwargs.setdefault('convert', 'classify')
 

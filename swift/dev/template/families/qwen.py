@@ -1342,7 +1342,14 @@ class Qwen4MoeTemplate(Qwen3_8Template):
             # only know the latter, so fall back to it instead of overriding unconditionally.
             from vllm.model_executor.models.registry import ModelRegistry
             if 'Qwen4MoeForConditionalGeneration' not in ModelRegistry.get_supported_archs():
-                return {'hf_overrides': {'architectures': ['Qwen4ExpForConditionalGeneration']}}
+                # model_type must be overridden alongside architectures: vLLM selects the config
+                # class by model_type, and the qwen4_exp implementation rejects Qwen4MoeConfig.
+                return {
+                    'hf_overrides': {
+                        'architectures': ['Qwen4ExpForConditionalGeneration'],
+                        'model_type': 'qwen4_exp',
+                    }
+                }
         return super().prepare_engine_kwargs()
 
     def decode_generate_ids(self, generate_ids, *, is_finished=True, first_token=True, template_inputs=None, **kwargs):

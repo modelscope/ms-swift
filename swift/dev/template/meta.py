@@ -73,6 +73,9 @@ class TemplateMeta:
     history_thinking_prefix: str = ''  # head of a history turn once its thinking is removed
     #: Content markers to encode as ordinary text, like the official `allow_special=False` path.
     content_text_markers: List[str] = field(default_factory=list)
+    #: Explicit declaration for custom `_swift_encode` templates that render system themselves
+    #: (no `{{SYSTEM}}` placeholder); None derives from the placeholder mechanism.
+    support_system: Optional[bool] = None
 
     def to_generate_template_meta(self) -> 'TemplateMeta':
         """The generation-only variant for ``use_chat_template=False``: bare ``{{QUERY}}`` prompt, bos on."""
@@ -116,10 +119,8 @@ class TemplateMeta:
             self.system_prompt = self.prompt
             self.prompt = [context for context in self.prompt if '{{SYSTEM}}' not in context]
 
-        if self.system_prefix is None and not self.is_post_system:
-            self.support_system = False
-        else:
-            self.support_system = True
+        if self.support_system is None:
+            self.support_system = self.system_prefix is not None or self.is_post_system
         self.check_system(self.default_system)
 
         self.support_multi_round = self.chat_sep is not None

@@ -215,8 +215,10 @@ class Inkling2LoopTemplate(Template):
                 types.append(context_type)
 
         add(self._tool_declare(inputs))
-        if inputs.system is not None:
-            add(f'{SYSTEM_HEADER}<|content_text|>{inputs.system}{END}')
+        # This custom encode bypasses `_get_system`, so apply the CLI --system fallback here.
+        system = inputs.system if inputs.system is not None else self.template_meta.default_system
+        if system is not None:
+            add(f'{SYSTEM_HEADER}<|content_text|>{system}{END}')
         add(f'{SYSTEM_HEADER}<|content_text|>Thinking effort level: {self._effort(inputs)}{END}')
         # One RESPONSE context per assistant turn (dev loss_scale pairs strictly): a rendered
         # frame string, or [header, token block] whose dict expands to per-token weights.
@@ -313,4 +315,6 @@ register_template(
         suffix=[],
         template_cls=Inkling2LoopTemplate,
         agent_template='inkling2_loop',
+        # _swift_encode renders the SYSTEM_HEADER frame itself; there is no {{SYSTEM}} placeholder.
+        support_system=True,
     ))
