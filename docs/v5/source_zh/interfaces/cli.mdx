@@ -620,7 +620,7 @@ teacher 模型参数在 gkd、rft 与 grpo（OPD-RL、RLSD、SDAR）中使用。
 - teacher_model_type: 同 model_type，作用于教师模型。默认为 None。
 - teacher_model_revision: 同 model_revision，作用于教师模型。默认为 None。
 - teacher_deepspeed: 同 deepspeed，仅作用于 model teacher。默认为 None，使用训练模型的 deepspeed 配置。
-- teacher_fsdp: 为 `gkd`、`opsd` 或 `mopd` 中独立加载的冻结 Transformers 教师配置 FSDP2。可设为 `fsdp2` 或传入自定义配置文件路径。必须设置 `teacher_model`，且与 `teacher_deepspeed` 互斥。默认为 `None`。
+- teacher_fsdp: 为 GKD 中独立加载的冻结 Transformers 教师配置 FSDP2。须指定 `--rl_type gkd`、`--teacher_backend model` 和 `--teacher_model`。`--teacher_fsdp` 可设为 `fsdp2` 或自定义配置文件路径，与 `teacher_deepspeed` 互斥。默认为 `None`。
 - offload_teacher_model: 在两次 model teacher 前向之间卸载到 CPU 以节约显存。仅 model teacher 支持。默认为 False。
 - teacher_tags: [v5] 与 teacher_model 位置对应的路由标签列表，例如`'[["math"],["code"]]'`。仅多教师时必填，标签不可重复或重叠。
 - teacher_tag_key: [v5] 逐样本路由使用的数据集列名，默认为'dataset'。

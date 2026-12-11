@@ -620,7 +620,7 @@ The teacher model arguments are used in gkd, rft, and grpo (OPD-RL, RLSD, SDAR).
 - teacher_model_type: same as model_type, acting on the teacher model. Default: None.
 - teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
 - teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which uses the training model's deepspeed configuration.
-- teacher_fsdp: FSDP2 configuration for a separate frozen Transformers teacher in `gkd`, `opsd` or `mopd`. Set to `fsdp2` or pass a custom configuration file path. Requires `teacher_model` and is mutually exclusive with `teacher_deepspeed`. The default is `None`.
+- teacher_fsdp: FSDP2 configuration for a separately loaded, frozen Transformers teacher in GKD. Set `--rl_type gkd`, `--teacher_backend model`, and `--teacher_model`. Pass `fsdp2` or a custom configuration file path to `--teacher_fsdp`. Use either `teacher_fsdp` or `teacher_deepspeed`. The default is `None`.
 - offload_teacher_model: offload the model teacher to CPU between scoring forwards. Model backend only. Default: False.
 - teacher_tags: [v5] route tags positional with teacher_model, for example `'[["math"],["code"]]'`. Required only for multiple teachers; tags must be non-empty, unique, and non-overlapping.
 - teacher_tag_key: [v5] dataset column used for per-sample routing. Default: 'dataset'.

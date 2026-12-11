@@ -238,6 +238,7 @@ class _TeacherBuilder:
             model_revision=rl.teacher_model_revision,
             instance_id=f'teacher{index}',
             deepspeed=rl.teacher_deepspeed,
+            fsdp=rl.teacher_fsdp,
             megatron_config=configs.megatron,
             moe_config=configs.moe,
             train_config=configs.train,

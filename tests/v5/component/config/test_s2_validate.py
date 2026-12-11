@@ -255,35 +255,41 @@ def test_prm_channel_and_scorer_knobs():
 
 
 @pytest.mark.parametrize(
-    "rl_type, teacher_model, teacher_deepspeed, distributed, message",
+    'overrides, distributed, message',
     [
-        ("gkd", ["teacher"], "zero3", None, "mutually exclusive"),
-        ("opsd", [], None, None, "requires a separate frozen teacher_model"),
-        ("grpo", ["teacher"], None, None, "only supported for rl_type gkd, opsd, or mopd"),
-        ("gkd", ["teacher"], None, DistributedConfig(mode="remote"), "requires an in-process Transformers teacher"),
-        (
-            "gkd",
-            ["teacher"],
-            None,
-            DistributedConfig(backend="megatron"),
-            "requires an in-process Transformers teacher",
-        ),
+        ({
+            'teacher_deepspeed': 'zero3'
+        }, None, 'mutually exclusive'),
+        ({
+            'teacher_model': None
+        }, None, 'requires a separate frozen teacher_model'),
+        ({
+            'rl_type': 'grpo'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'rl_type': 'mopd'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'teacher_backend': 'sampler',
+            'gkd_logits_topk': 4
+        }, None, "requires teacher_backend='model'"),
+        ({}, DistributedConfig(mode='remote'), 'requires an in-process Transformers teacher'),
+        ({}, DistributedConfig(backend='megatron'), 'requires an in-process Transformers teacher'),
     ],
 )
-def test_teacher_fsdp_refuses_unsupported_configs(rl_type, teacher_model, teacher_deepspeed, distributed, message):
-    cfg = RLConfig(
-        rl_type=rl_type, teacher_model=teacher_model, teacher_deepspeed=teacher_deepspeed, teacher_fsdp="fsdp2"
-    )
+def test_teacher_fsdp_refuses_unsupported_configs(overrides, distributed, message):
+    options = {'rl_type': 'gkd', 'teacher_model': ['teacher'], 'teacher_backend': 'model', 'teacher_fsdp': 'fsdp2'}
+    options.update(overrides)
+    cfg = RLConfig(**options)
 
     with pytest.raises(ValueError, match=message):
         _check_rl_advanced(TrainConfig(), cfg, distributed_config=distributed)
 
 
-@pytest.mark.parametrize("rl_type", ["gkd", "opsd", "mopd"])
-def test_teacher_fsdp_accepts_separate_distillation_teachers(rl_type):
-    cfg = RLConfig(rl_type=rl_type, teacher_model=["teacher"], teacher_fsdp="fsdp2")
+def test_teacher_fsdp_accepts_a_frozen_gkd_model_teacher():
+    cfg = RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', teacher_fsdp='fsdp2')
 
-    _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend="hf"))
+    _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend='hf'))
 
 
 def test_distillation_family_and_self_distill():
