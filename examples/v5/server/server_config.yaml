@@ -65,6 +65,7 @@ applications:
           runtime_env:
             env_vars:
               TWINKLE_FAIL_FAST: "0"
+              TWINKLE_WORKER_SETUP_HOOK: "swift.dev.builder.server_plugin:register"
 
   # 2. Trainable model, built through swift's family loader. Single GPU (dp_size 1) is
   #    enough for a 0.5B checkpoint; raise device_group.ranks + device_mesh.fsdp_size
@@ -116,6 +117,9 @@ applications:
             env_vars:
               TWINKLE_TRUST_REMOTE_CODE: "1"
               TWINKLE_FAIL_FAST: "0"
+              # Workers rebuild SwiftTemplate/DevInputProcessor by name; without this hook they
+              # only know what twinkle itself registered and remote training fails to resolve them.
+              TWINKLE_WORKER_SETUP_HOOK: "swift.dev.builder.server_plugin:register"
 
   # 3. Sampler service - vLLM engine for generation. enable_lora lets a trained adapter be
   #    sampled by URI (see client.py's sampler.sample(adapter_uri=...)).
@@ -155,6 +159,9 @@ applications:
             env_vars:
               TWINKLE_TRUST_REMOTE_CODE: "1"
               TWINKLE_FAIL_FAST: "0"
+              # Workers rebuild SwiftTemplate/DevInputProcessor by name; without this hook they
+              # only know what twinkle itself registered and remote training fails to resolve them.
+              TWINKLE_WORKER_SETUP_HOOK: "swift.dev.builder.server_plugin:register"
 
   # 4. Processor service - tokenizes/encodes datasets on CPU workers.
   - name: processor
@@ -180,3 +187,4 @@ applications:
           runtime_env:
             env_vars:
               TWINKLE_FAIL_FAST: "0"
+              TWINKLE_WORKER_SETUP_HOOK: "swift.dev.builder.server_plugin:register"
