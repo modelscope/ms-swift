@@ -1,9 +1,42 @@
 # Copyright (c) ModelScope Contributors. All rights reserved.
+import json
 import pytest
 import torch
+from importlib import import_module
 from types import SimpleNamespace
 
 from swift.template.message_tree import merge_message_branches, message_tree_attention_mask
+
+
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('grouped', [False, True])
+def test_message_tree_jsonl_requires_template_opt_in(tmp_path, streaming, grouped):
+    from swift.arguments import SftArguments
+
+    first = [{'role': 'user', 'content': '<image> First question'}, {'role': 'assistant', 'content': 'First answer'}]
+    second = [{'role': 'user', 'content': '<image> Second question'}, {'role': 'assistant', 'content': 'Second answer'}]
+    row = {'images': ['fixture.jpg'], 'message_lists': [first, second]}
+    if not grouped:
+        row['messages'] = first
+    path = tmp_path / 'data.jsonl'
+    path.write_text(json.dumps(row) + '\n', encoding='utf-8')
+
+    args = object.__new__(SftArguments)
+    args.template = 'qwen3_vl_message_tree' if grouped else 'qwen3_vl'
+    args.dataset = [str(path)]
+    args.val_dataset = []
+    args.streaming = streaming
+    args.strict = True
+    train, _ = args.load_dataset()
+
+    rows = list(train)
+    assert len(rows) == 1
+    assert rows[0]['images'][0]['path'] == 'fixture.jpg'
+    if grouped:
+        assert rows[0]['message_lists'] == [first, second]
+    else:
+        assert rows[0]['messages'] == first
+        assert 'message_lists' not in rows[0]
 
 
 def _branch(tokens, labels, pixels=None):
@@ -207,6 +240,7 @@ def test_fp32_native_trainer_logits_loss_and_gradients(accumulate, weighted, kee
     independent = _make_template(Qwen3VLTemplate, model)
     tree = _make_template(Qwen3VLMessageTreeTemplate, model)
     counter = SimpleNamespace(
+        accelerator=SimpleNamespace(parallelism_config=None),
         model_accepts_loss_kwargs=True,
         compute_loss_func=None,
         _loss_shifts_labels=True,
@@ -262,10 +296,26 @@ def test_fp32_native_trainer_logits_loss_and_gradients(accumulate, weighted, kee
     assert actual[3] and not any(name.startswith('model.visual') for name in actual[3])
     for name, grad in actual[3].items():
         torch.testing.assert_close(grad, baseline[3][name], atol=2e-6, rtol=2e-5, msg=name)
-    print(f'FP32 accumulate={accumulate} weighted={weighted} keep={keep} '
-          f'loss_abs={(actual[0] - baseline[0]).abs().item():.3g} '
-          f'logit_max_abs={(actual[1] - baseline[1]).abs().max().item():.3g} '
-          f'grad_max_abs={max((grad - baseline[3][name]).abs().max().item() for name, grad in actual[3].items()):.3g}')
+
+
+def test_message_tree_loss_forwards_through_wrapped_model(monkeypatch):
+    from accelerate.utils import extract_model_from_parallel
+
+    from swift.template.templates.qwen import Qwen3VLMessageTreeTemplate
+
+    model = _tiny_qwen3_vl()
+    template = _make_template(Qwen3VLMessageTreeTemplate, model)
+    inputs = template._data_collator([merge_message_branches(_unequal_groups()[0])])
+    data_parallel = import_module('torch.nn.parallel.data_parallel')
+    with monkeypatch.context() as patch:
+        patch.setattr(data_parallel, '_get_available_device_type', lambda: None)
+        wrapped = torch.nn.DataParallel(model)
+    trainer = SimpleNamespace(accelerator=SimpleNamespace(unwrap_model=extract_model_from_parallel))
+    forwards = []
+    with wrapped.register_forward_hook(lambda module, args, output: forwards.append(module)):
+        result = template.compute_sft_loss(wrapped, inputs, trainer=trainer)
+    assert forwards == [wrapped]
+    assert result.loss.isfinite()
 
 
 def test_trainable_vision_or_deepstack_is_rejected():

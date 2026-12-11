@@ -8,7 +8,9 @@ For v4 Qwen3-VL supervised fine-tuning, `message_lists` groups independent conve
 {"images":["chart.png"],"message_lists":[[{"role":"user","content":"<image> What is the title?"},{"role":"assistant","content":"Annual Sales"}],[{"role":"user","content":"<image> Which year is first?"},{"role":"assistant","content":"2020"}]]}
 ```
 
-Use `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`. This template uses a dense tree mask and supports right-padded image SFT with a frozen vision tower and frozen projectors. Keep packing and sequence parallelism disabled, and use `--truncation_strategy delete`. A group is rejected if a branch or the merged sequence exceeds `--max_length`. For generation evaluation, use the ordinary Qwen3-VL template and one conversation per row.
+Use `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl> --max_length 4096`. This template supports right-padded single-image SFT with a frozen vision tower and projectors. Keep packing and sequence parallelism disabled, and use `--truncation_strategy delete`.
+
+Dense mask memory grows quadratically with the padded sequence length. Set `--max_length` and the batch size to fit the available memory. A group is rejected if any branch or the merged sequence exceeds `--max_length`. Use `message_lists` in `--val_dataset` when evaluating validation loss during SFT. For separate generation evaluation, use the ordinary Qwen3-VL template and one conversation per row.
 
 There are three methods for accessing custom datasets, each offering progressively greater control over preprocessing functions but also increasing in complexity. For example, Solution 1 is the most convenient but offers the least control over preprocessing functions, requiring prior conversion of the dataset into a specific format:
 
@@ -19,7 +21,7 @@ There are three methods for accessing custom datasets, each offering progressive
 
 The following is an introduction to the dataset formats that `AutoPreprocessor` can handle:
 
-The standard dataset format for ms-swift accepts keys such as: 'messages', 'rejected_response', 'label', 'images', 'videos', 'audios', 'tools', and 'objects'. Among these, 'messages' is a required key. 'rejected_response' is used for DPO and other RLHF training, 'label' is used for KTO training and classification model training. The keys 'images', 'videos', and 'audios' are used to store paths or URLs for multimodal data, 'tools' is used for Agent tasks, and 'objects' is used for grounding tasks.
+The standard dataset format for ms-swift accepts keys such as: 'messages', 'rejected_response', 'label', 'images', 'videos', 'audios', 'tools', and 'objects'. Standard conversation rows require 'messages'. Message tree rows use 'message_lists'. 'rejected_response' is used for DPO and other RLHF training, 'label' is used for KTO training and classification model training. The keys 'images', 'videos', and 'audios' are used to store paths or URLs for multimodal data, 'tools' is used for Agent tasks, and 'objects' is used for grounding tasks.
 
 There are three core preprocessors in ms-swift: `MessagesPreprocessor`, `AlpacaPreprocessor`, and `ResponsePreprocessor`. `MessagesPreprocessor` is used to convert datasets in the messages and sharegpt format into the standard format. It also automatically normalizes OpenAI `tool_calls` and Anthropic `tool_use`/`tool_result`/`image` content blocks. The provider-specific `OpenAIMessagesPreprocessor` and `AnthropicMessagesPreprocessor` classes can be used when explicit format selection is preferred. `AlpacaPreprocessor` converts datasets in the alpaca format, while `ResponsePreprocessor` converts datasets in the query/response format. `AutoPreprocessor` automatically selects the appropriate preprocessor for the task.
 

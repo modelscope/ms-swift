@@ -723,7 +723,8 @@ class Qwen3VLMessageTreeTemplate(Qwen3VLTemplate):
     def compute_sft_loss(self, model, inputs, num_items_in_batch=None, trainer=None):
         branch_ids = inputs.pop('message_tree_branch_ids', None)
         if branch_ids is not None:
-            base_model = self.get_base_model(model)
+            unwrapped_model = trainer.accelerator.unwrap_model(model) if trainer is not None else model
+            base_model = self.get_base_model(unwrapped_model)
             if base_model.config.get_text_config()._attn_implementation != 'sdpa':
                 raise ValueError('Qwen3-VL message tree requires --attn_impl sdpa.')
             if any(parameter.requires_grad for parameter in base_model.model.visual.parameters()):
