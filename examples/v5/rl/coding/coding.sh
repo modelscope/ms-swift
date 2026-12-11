@@ -21,9 +21,10 @@
 # Budget: Qwen3.5-4B thinks first, and one episode has to write index.html with file tools AND open it in a
 # browser. At --max_completion_length 1024 every trajectory is cut off mid-page (64/64 truncated, only 1 row
 # ever reached a tool call), so --episode_end score_page never fires and NO row gets a score: advantages are
-# all zero and loss/grad_norm stay 0 for every step. Raising the completion budget alone is not enough either
-# -- --max_trajectory_tokens 6144 then binds first (46/64 scored, still grad_norm 0). All three changes below
-# are needed together: 60/64 rows scored, grad_norm 0.636719.
+# all zero and loss/grad_norm stay 0 for every step. Turning thinking off alone does not help (2/64 scored).
+# 4096 completion tokens with thinking off already yields a gradient (28/64 scored, grad_norm 1.0625), but
+# --max_trajectory_tokens 6144 then caps the episode: at 8192 completion tokens only 46/64 rows get scored.
+# Raising the trajectory cap as well scores 60/64 rows (grad_norm 0.636719), which is why all three are set.
 export USE_SWIFT_V5=1
 CUDA_VISIBLE_DEVICES=0 \
 RM_ADAPTER=output/rm/checkpoint-final \
