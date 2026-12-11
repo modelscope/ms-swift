@@ -999,10 +999,13 @@ class ModelLoader:
         # native transformers modeling, which still subscripts that dict -- put the stashed dict back.
         # An Auto* class is native by module yet dispatches to remote code when trust is on, so the
         # decision has to ride the trust flag, not the resolved class's module.
-        if trust_remote_code:
-            return
         stash = getattr(config, '_swift_rope_parameters_before_null', None)
-        if stash is None or getattr(config, 'rope_parameters', None) is not None:
+        if stash is None:
+            return
+        # Pop either way: the stash rides config.__dict__ and would otherwise be written into the
+        # saved config.json.
+        del config._swift_rope_parameters_before_null
+        if trust_remote_code or getattr(config, 'rope_parameters', None) is not None:
             return
         config.rope_parameters = stash
 
