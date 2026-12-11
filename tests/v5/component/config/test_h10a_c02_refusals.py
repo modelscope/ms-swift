@@ -7,6 +7,7 @@ acceptance are pinned as user rulings, NOT defects.
 import dataclasses
 import os
 import pytest
+from unittest.mock import Mock
 
 from swift.dev.cli.rl import parse_rl_configs
 from swift.dev.cli.sft import parse_sft_configs
@@ -26,6 +27,48 @@ def _sft(extra):
 
 def _rl(extra):
     process_and_validate_configs(parse_rl_configs([*RL, *extra]), resolve_model=False, create_output_dir=False)
+
+
+def test_remote_sft_detects_backend_before_deriving_and_validating_scheduler(monkeypatch):
+    from swift.dev.builder import remote
+
+    model = 'Qwen/Qwen3.5-4B'
+    get = Mock()
+    get.return_value.json.return_value = {
+        'supported_models': [{
+            'model_name': model,
+            'training_backend': 'megatron'
+        }],
+    }
+    monkeypatch.setattr('requests.get', get)
+    monkeypatch.setattr(remote, '_served_training_backends', {})
+    configs = parse_sft_configs([
+        '--model',
+        model,
+        '--dataset',
+        'd',
+        '--load_args',
+        'false',
+        '--tuner',
+        'lora',
+        *REMOTE,
+        '--server_api_key',
+        'test-token',
+        '--lr_scheduler_type',
+        'linear',
+        '--lr_decay_iters',
+        '10',
+    ])
+
+    process_and_validate_configs(configs, resolve_model=False, create_output_dir=False)
+
+    assert configs['distributed_config'].backend == 'megatron'
+    assert configs['train_config'].lr_decay_style == 'linear'
+    assert configs['train_config'].lr_decay_iters == 10
+    get.assert_called_once_with(
+        'http://127.0.0.1:8000/api/v1/twinkle/get_server_capabilities',
+        headers={'Authorization': 'Bearer test-token'},
+        timeout=10)
 
 
 # ── explicit refusals: both knobs named, remedy given ──

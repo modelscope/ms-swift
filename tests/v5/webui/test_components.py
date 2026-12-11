@@ -7,7 +7,7 @@ from swift.dev.webui.component import ComponentError, RemoteTarget
 from swift.dev.webui.components.data import ScoreStage, StreamingDriverComponent
 from swift.dev.webui.components.resources import LossComponent, ModelComponent, ScorerComponent
 from swift.dev.webui.components.training import CheckpointStage, TrainStepStage, WeightSyncStage
-from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, SCHEDULER_OPTIONS
+from swift.dev.webui.registry import LOSS_OPTIONS, OPTIM_OPTIONS, REGISTRY, REGISTRY_VERSION, SCHEDULER_OPTIONS
 from ._fakes import MODEL_ID
 
 
@@ -75,6 +75,56 @@ def test_remote_megatron_train_step_accumulates_inside_one_backward():
     handle.forward_backward.assert_called_once_with(inputs=features, loss_key='train:train', micro_batch_size=1)
     handle.clip_grad_and_step.assert_called_once_with(max_grad_norm=1.0, gradient_accumulation_steps=1)
     assert result['optimizer_steps'] == 1
+
+
+@pytest.mark.parametrize('resource', [
+    {
+        'mode': 'local',
+        'cards': [0]
+    },
+    {
+        'mode': 'cluster',
+        'cluster_address': 'ray://cluster.example:10001',
+        'cluster_gpus': 1
+    },
+])
+def test_native_megatron_workflow_uses_model_optimizer_config(monkeypatch, resource):
+    from swift.dev.webui.session import GraphSession
+
+    handle = Mock(spec=['set_optimizer', 'set_lr_scheduler'])
+    build_model = Mock(return_value=handle)
+    monkeypatch.setattr('swift.dev.builder.model.build_model', build_model)
+    session = GraphSession({
+        'version':
+        REGISTRY_VERSION,
+        'workflow_id':
+        'native-megatron',
+        'resource':
+        resource,
+        'nodes': [{
+            'id': 'model',
+            'type': 'model',
+            'params': {
+                'model': MODEL_ID,
+                'backend': 'megatron',
+                'train_type': 'full',
+                'distributed_config': {
+                    'overlap_param_gather_with_optimizer_step': True
+                },
+            },
+        }],
+        'edges': [],
+    })
+    binding = session._build_binding(session._graph.node('model'))
+    model = binding.build({})
+    TrainStepStage('train', {'num_training_steps': 10})._configure_optimizer(model)
+
+    assert build_model.call_args.kwargs['remote_group']
+    assert handle.set_optimizer.call_args.args == ('MegatronOptimizer', )
+    assert handle.set_optimizer.call_args.kwargs['overlap_param_gather_with_optimizer_step'] is True
+    assert handle.set_lr_scheduler.call_args.args == ('default', )
+    assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_style'] == 'cosine'
+    assert handle.set_lr_scheduler.call_args.kwargs['lr_decay_steps'] == 10
 
 
 class TestLossComponent:
