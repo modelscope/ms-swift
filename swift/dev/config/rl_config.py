@@ -180,6 +180,7 @@ class RLConfig(Config):
     teacher_model_type: Optional[str] = None
     teacher_model_revision: Optional[str] = None
     teacher_deepspeed: Optional[str] = None
+    teacher_fsdp: Optional[str] = None  # FSDP2 preset or config path for a frozen distillation teacher.
     offload_teacher_model: bool = False
     # Per-teacher route tags, positional with teacher_model; required only for multiple teachers.
     teacher_tags: Optional[List[List[str]]] = None

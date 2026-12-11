@@ -254,6 +254,16 @@ def test_frozen_auxiliary_config_inherits_identity_only():
     assert aux.mode == 'ray'
 
 
+def test_frozen_auxiliary_fsdp_is_selected_independently():
+    from swift.dev.builder.model import frozen_auxiliary_distributed_config
+    from swift.dev.config import DistributedConfig
+
+    policy = DistributedConfig(fsdp='policy-fsdp.json')
+
+    assert frozen_auxiliary_distributed_config(policy, 2).fsdp is None
+    assert frozen_auxiliary_distributed_config(policy, 2, fsdp='fsdp2').fsdp == 'fsdp2'
+
+
 def test_build_ref_model_three_branches(monkeypatch):
     from swift.dev.builder import model as model_module
     from swift.dev.config import DistributedConfig, ModelConfig, TemplateConfig
@@ -323,7 +333,7 @@ def test_build_ref_model_three_branches(monkeypatch):
     assert calls['config'].model == 'teacher-id' and calls['config'].model_type == 'qwen2'
     assert calls['dist'].mode == 'ray' and calls['dist'].nproc_per_node == 1
     assert calls['kwargs']['remote_group'] == 'teacher'
-    # an explicit model_type means cross-family: the policy's train_config must NOT ride along
+    # A separate checkpoint has its own training configuration.
     assert calls['train_config'] is None
     # the auxiliary model is frozen whole so mcore DDP skips the fp32 grad buffer
     assert calls['freeze'] == {'freeze_regex': '.*'}
@@ -340,6 +350,66 @@ def test_build_ref_model_three_branches(monkeypatch):
             distributed_config=DistributedConfig(),
             adapters=['a', 'b'],
             template_config=TemplateConfig())
+
+
+@pytest.mark.parametrize('role', ['teacher', 'ref'])
+def test_frozen_moe_checkpoint_resolves_its_own_type(monkeypatch, tmp_path, role):
+    from unittest.mock import Mock
+
+    from swift.dev.builder import model as model_module
+    from swift.dev.config import (
+        DistributedConfig,
+        MegatronConfig,
+        ModelConfig,
+        MoEConfig,
+        RLConfig,
+        TemplateConfig,
+        TrainConfig,
+    )
+    from swift.dev.config.process import _derive_rl_ref_model
+    from swift.dev.utils import hub
+
+    policy = ModelConfig(model=str(tmp_path / 'policy-snapshot'), model_type='qwen3', model_revision='policy-revision')
+    policy._model_id_or_path = 'Qwen/Qwen3-4B'
+    moe_id = 'Qwen/Qwen3-30B-A3B'
+    rl = RLConfig(rl_type='dpo', ref_model=moe_id)
+    _derive_rl_ref_model(policy, None, rl)
+    metadata = {'model_type': rl.ref_model_type, 'model_revision': rl.ref_model_revision} if role == 'ref' else {}
+    download = Mock(return_value=str(tmp_path / 'moe-snapshot'))
+    build_megatron = Mock()
+    monkeypatch.setattr(hub, 'safe_snapshot_download', download)
+    monkeypatch.setattr(model_module, '_build_megatron_model', build_megatron)
+    train_config = TrainConfig()
+    megatron_config = MegatronConfig()
+    moe_config = MoEConfig()
+    kwargs = {
+        "name": role,
+        "model_config": policy,
+        "template": None,
+        "distributed_config": DistributedConfig(backend="megatron"),
+        "template_config": TemplateConfig(),
+        "train_config": train_config,
+        "megatron_config": megatron_config,
+        "moe_config": moe_config,
+    }
+
+    model_module.build_ref_model(model_id=moe_id, **kwargs, **metadata)
+
+    download.assert_called_once_with(moe_id, revision=None)
+    args, options = build_megatron.call_args
+    assert args[0].model_type == 'qwen3_moe'
+    assert args[0]._model_id_or_path == moe_id
+    assert args[2] is options['megatron_config'] is options['moe_config'] is None
+    assert policy.model_type == 'qwen3'
+    assert policy._model_id_or_path == 'Qwen/Qwen3-4B'
+
+    model_module.build_ref_model(model_id=policy._model_id_or_path, model_type='qwen3', **kwargs)
+
+    download.assert_called_with(policy._model_id_or_path, revision='policy-revision')
+    args, options = build_megatron.call_args
+    assert args[2] is train_config
+    assert options['megatron_config'] is megatron_config
+    assert options['moe_config'] is moe_config
 
 
 # ---------------------------------------------------------------- reward model dispatch

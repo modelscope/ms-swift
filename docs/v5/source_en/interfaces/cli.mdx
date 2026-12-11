@@ -497,8 +497,8 @@ Used by `swift rl`. Besides this section, it also accepts training, sampling, an
 - 🔥rl_type: algorithm type. Options are 'dpo', 'orpo', 'simpo', 'kto', 'cpo', 'rm', 'ppo', 'grpo', 'gkd', 'rft'. Default: 'dpo'.
 - ref_model: id or path of the reference model. Needs to be passed when using dpo, kto, ppo, grpo, etc. with full-parameter training. Default: None, set to `--model`.
 - ref_adapters: list of adapter paths of the reference model. When using LoRA weights produced by SFT for DPO/KTO/GRPO, set `--adapters <sft_ckpt> --ref_adapters <sft_ckpt>`. When resuming training in that scenario, set `--resume_from_checkpoint <rl_ckpt> --ref_adapters <sft_ckpt>`. Default: `[]`.
-- ref_model_type: same as model_type, acting on the reference model. Default: None.
-- ref_model_revision: same as model_revision, acting on the reference model. Default: None.
+- ref_model_type: model type override for the reference model. A separate reference checkpoint defaults to automatic type detection.
+- ref_model_revision: revision override for the reference checkpoint. A separate reference checkpoint defaults to its own default revision.
 - ref_parallel_spec: [v5] parallel spec of the reference model (same as parallel_spec). Default: None.
 - 🔥beta: parameter that controls the deviation from the reference model. The higher the value, the smaller the deviation from the reference model. Default: None, taken per algorithm: 2.0 for simpo, 0.04 for grpo, 0.5 for gkd, 0.0 for rft, and 0.1 for the other algorithms. Under grpo, setting it to 0 does not load the reference model.
 - max_completion_length: maximum number of generated tokens. Default: 512. `--response_length` on the command line is its alias. In multi-turn training, the generation length per turn is controlled by `max_new_tokens`. The two are independent.
@@ -620,6 +620,7 @@ The teacher model arguments are used in gkd, rft, and grpo (OPD-RL, RLSD, SDAR).
 - teacher_model_type: same as model_type, acting on the teacher model. Default: None.
 - teacher_model_revision: same as model_revision, acting on the teacher model. Default: None.
 - teacher_deepspeed: same as deepspeed, for model teachers only. Default: None, which uses the training model's deepspeed configuration.
+- teacher_fsdp: FSDP2 configuration for a separately loaded, frozen Transformers teacher in GKD. Set `--rl_type gkd`, `--teacher_backend model`, and `--teacher_model`. Pass `fsdp2` or a custom configuration file path to `--teacher_fsdp`. Use either `teacher_fsdp` or `teacher_deepspeed`. The default is `None`.
 - offload_teacher_model: offload the model teacher to CPU between scoring forwards. Model backend only. Default: False.
 - teacher_tags: [v5] route tags positional with teacher_model, for example `'[["math"],["code"]]'`. Required only for multiple teachers; tags must be non-empty, unique, and non-overlapping.
 - teacher_tag_key: [v5] dataset column used for per-sample routing. Default: 'dataset'.

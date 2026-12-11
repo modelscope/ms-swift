@@ -176,6 +176,49 @@ def test_full_self_teacher_builds_an_independent_frozen_model(monkeypatch):
     assert calls[0]['model_id'] == 'policy'
 
 
+def test_gkd_model_teachers_forward_fsdp(monkeypatch):
+    from swift.dev.builder import teacher as teacher_module
+
+    calls = []
+
+    def build_ref_model(**kwargs):
+        calls.append(kwargs)
+        return object()
+
+    monkeypatch.setattr(teacher_module, 'build_ref_model', build_ref_model)
+    monkeypatch.setattr(teacher_module, '_validate_teacher_tokenizer', lambda *_args: None)
+    configs = SimpleNamespace(
+        rl=RLConfig(
+            rl_type='gkd',
+            teacher_model=['a', 'b'],
+            teacher_tags=[['math'], ['code']],
+            teacher_backend='model',
+            teacher_fsdp='fsdp2',
+        ),
+        model=ModelConfig(model='policy'),
+        template=TemplateConfig(),
+        train=TrainConfig(per_device_train_batch_size=2),
+        distributed=DistributedConfig(mode='ray'),
+        generation=GenerationConfig(),
+        megatron=None,
+        moe=None,
+    )
+    template = SimpleNamespace(config=SimpleNamespace(vocab_size=64), tokenizer=None)
+
+    teacher_module.build_teacher_cluster(
+        configs,
+        template=template,
+        model=None,
+        sampler=None,
+        auxiliary_meshes={
+            'teacher_0': object(),
+            'teacher_1': object()
+        },
+    )
+
+    assert [(call['model_id'], call.get('fsdp')) for call in calls] == [('a', 'fsdp2'), ('b', 'fsdp2')]
+
+
 def test_teacher_config_refuses_sampler_full_vocab_and_cross_backend_specs():
     with pytest.raises(ValueError, match='cannot provide full-vocab'):
         _check(RLConfig(rl_type='gkd', teacher_model=['t'], teacher_backend='sampler'))

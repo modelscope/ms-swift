@@ -78,3 +78,6 @@ class ModelConfig(Config):
     fp8_amax_history_len: int = 1024
     # 'max' is legacy's default; megatron's is 'most_recent' (same rationale as above).
     fp8_amax_compute_algo: Literal['most_recent', 'max'] = 'max'
+
+    def _is_same_checkpoint(self, model_id: Optional[str]) -> bool:
+        return model_id is not None and model_id in (self.model, getattr(self, '_model_id_or_path', None))

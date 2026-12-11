@@ -459,6 +459,7 @@ def _check_rl_advanced(
 
     normalize_advantage_estimator(rl_config)
     cfg = rl_config
+    _check_teacher_fsdp(cfg, distributed_config)
     _check_policy_only_knobs(cfg)
     _check_distill_only_knobs(cfg)
     if reward_config is not None and reward_config.env_reward_weight < 0:
@@ -1503,6 +1504,22 @@ def _check_sdar(cfg: 'RLConfig') -> None:
         raise ValueError('sdar_gate_beta must be > 0.')
     if cfg.advantage_reweight == 'rlsd':
         raise ValueError('SDAR and RLSD cannot be enabled together.')
+
+
+def _check_teacher_fsdp(cfg: 'RLConfig', distributed_config: Optional['DistributedConfig']) -> None:
+    if not cfg.teacher_fsdp:
+        return
+    if cfg.rl_type != 'gkd':
+        raise ValueError('teacher_fsdp is only supported for rl_type=gkd.')
+    if cfg.teacher_backend != 'model':
+        raise ValueError("teacher_fsdp requires teacher_backend='model'.")
+    if cfg.teacher_deepspeed:
+        raise ValueError('teacher_fsdp and teacher_deepspeed are mutually exclusive.')
+    if not cfg.teacher_model or cfg._teacher_use_disable_adapter:
+        raise ValueError('teacher_fsdp requires a separate frozen teacher_model.')
+    if distributed_config is not None and (distributed_config.mode == 'remote'
+                                           or distributed_config.backend == 'megatron'):
+        raise ValueError('teacher_fsdp requires an in-process Transformers teacher.')
 
 
 def _check_distillation(cfg: 'RLConfig', model_config: Optional['ModelConfig'] = None) -> None:

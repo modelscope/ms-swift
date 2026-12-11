@@ -254,6 +254,44 @@ def test_prm_channel_and_scorer_knobs():
     _check_prm(RLConfig(rl_type='dpo'), _explicit(RewardConfig(), 'prm_orm_mix'))  # early-return, no PRM
 
 
+@pytest.mark.parametrize(
+    'overrides, distributed, message',
+    [
+        ({
+            'teacher_deepspeed': 'zero3'
+        }, None, 'mutually exclusive'),
+        ({
+            'teacher_model': None
+        }, None, 'requires a separate frozen teacher_model'),
+        ({
+            'rl_type': 'grpo'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'rl_type': 'mopd'
+        }, None, 'only supported for rl_type=gkd'),
+        ({
+            'teacher_backend': 'sampler',
+            'gkd_logits_topk': 4
+        }, None, "requires teacher_backend='model'"),
+        ({}, DistributedConfig(mode='remote'), 'requires an in-process Transformers teacher'),
+        ({}, DistributedConfig(backend='megatron'), 'requires an in-process Transformers teacher'),
+    ],
+)
+def test_teacher_fsdp_refuses_unsupported_configs(overrides, distributed, message):
+    options = {'rl_type': 'gkd', 'teacher_model': ['teacher'], 'teacher_backend': 'model', 'teacher_fsdp': 'fsdp2'}
+    options.update(overrides)
+    cfg = RLConfig(**options)
+
+    with pytest.raises(ValueError, match=message):
+        _check_rl_advanced(TrainConfig(), cfg, distributed_config=distributed)
+
+
+def test_teacher_fsdp_accepts_a_frozen_gkd_model_teacher():
+    cfg = RLConfig(rl_type='gkd', teacher_model=['teacher'], teacher_backend='model', teacher_fsdp='fsdp2')
+
+    _check_rl_advanced(TrainConfig(), cfg, distributed_config=DistributedConfig(backend='hf'))
+
+
 def test_distillation_family_and_self_distill():
     """GKD's JSD knobs are positive; RLSD/SDAR refuse each other and liger; RLSD needs ORM."""
     with pytest.raises(ValueError, match='lmbda'):
