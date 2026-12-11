@@ -16,7 +16,7 @@ set -euo pipefail
 CUDA_VISIBLE_DEVICES=0,1,2,3,4,5,6,7 swift rl \
     --rlhf_type grpo \
     --model Qwen/Qwen4-35B-A3B \
-    --attn_impl flash_attention_2 \
+    --attn_impl sdpa \
     --dataset 'AI-MO/NuminaMath-TIR#5000' \
     --system "You are a helpful math assistant. Solve the problem step by step and put your final answer within \boxed{}." \
     --orm accuracy \
