@@ -64,7 +64,7 @@ class LFM3VLLoader(LFM3Loader):
     # text family's 5.12 floor does not apply here.
     requires = ['transformers>=5.16']
     is_multimodal = True
-    tags = ['vision']
+    tags = ['vision', 'video']
     models = ['LiquidAI/LFM3-VL-2B']
 
     @property
