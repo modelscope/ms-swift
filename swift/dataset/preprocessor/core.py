@@ -35,6 +35,7 @@ class RowPreprocessor:
                                 'teacher_prompt',
                                 'teacher_images',
                                 'chat_template_kwargs',
+                                'message_lists',
                                 # Qwen3-TTS
                                 'ref_audios',
                                 'audio_codes',
@@ -744,6 +745,8 @@ class AutoPreprocessor:
 
     def _get_preprocessor(self, dataset: DATASET_TYPE) -> RowPreprocessor:
         features = dataset.features
+        if 'message_lists' in features:
+            return MessageTreePreprocessor(**self.kwargs)
         for key in ['conversation', 'conversations', 'messages']:
             if key in features:
                 return MessagesPreprocessor(**self.kwargs)
@@ -762,3 +765,21 @@ class AutoPreprocessor:
         dataset = RowPreprocessor.safe_rename_columns(dataset, self.columns)
         preprocessor = self._get_preprocessor(dataset)
         return preprocessor(dataset, num_proc=num_proc, load_from_cache_file=load_from_cache_file, **kwargs)
+
+
+class MessageTreePreprocessor(RowPreprocessor):
+    cache_format_version = 'v3_message_tree'
+
+    def preprocess(self, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        branches = row.get('message_lists')
+        if branches is None:
+            return MessagesPreprocessor().preprocess(row)
+        if row.get('messages') is not None:
+            raise ValueError('Provide either messages or message_lists for each row.')
+        if not isinstance(branches, list) or not branches:
+            raise ValueError('message_lists must contain at least one conversation.')
+        for messages in branches:
+            if not isinstance(messages, list):
+                raise ValueError('Each message_lists entry must be a list of messages.')
+            self._check_messages({'messages': messages})
+        return row

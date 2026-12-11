@@ -18,8 +18,9 @@ from typing import Any, Dict, List, Literal, Optional
 
 from swift.utils import (get_env_args, get_logger, get_nested_submodule, get_packed_seq_params, is_deepspeed_enabled,
                          to_float_dtype)
-from ..base import Template
+from ..base import MaxLengthError, Template
 from ..constant import LLMTemplateType, MLLMTemplateType
+from ..message_tree import merge_message_branches, message_tree_attention_mask
 from ..register import register_template
 from ..template_inputs import StdTemplateInputs
 from ..template_meta import TemplateMeta
@@ -653,6 +654,85 @@ class Qwen3VLTemplate(Qwen2VLTemplate):
 register_template(
     QwenTemplateMeta(
         MLLMTemplateType.qwen3_vl, template_cls=Qwen3VLTemplate, default_system=None, thinking_prefix='<think>\n'))
+
+
+class Qwen3VLMessageTreeTemplate(Qwen3VLTemplate):
+    """Train independent conversations with one image and one shared prefix."""
+
+    def encode(self, inputs, return_template_inputs=False, return_length=False):
+        branches = inputs.get('message_lists') if isinstance(inputs, dict) else None
+        if branches is None:
+            if self.mode == 'train':
+                raise ValueError('The qwen3_vl_message_tree training template requires message_lists in every row.')
+            return super().encode(inputs, return_template_inputs, return_length)
+        if (self.mode != 'train' or self.task_type != 'causal_lm' or self.use_megatron or self.padding_free
+                or self.packing or self.sequence_parallel_size != 1 or self.padding_side != 'right'):
+            raise ValueError('Message tree requires right-padded Transformers causal SFT without packing.')
+        if self.model_info.config.model_type != 'qwen3_vl':
+            raise ValueError('Message tree currently supports the Qwen3-VL model family.')
+        if (len(inputs.get('images') or []) != 1 or inputs.get('videos') or inputs.get('audios')
+                or inputs.get('objects') or inputs.get('tools') or return_template_inputs):
+            raise ValueError('Message tree supports one image without other media, tools, or object annotations.')
+        if inputs.get('messages') is not None or not branches:
+            raise ValueError('Provide nonempty message_lists without messages.')
+
+        sample = {key: value for key, value in inputs.items() if key != 'message_lists'}
+        encode_branch = super().encode
+        encoded = [encode_branch(dict(sample, messages=messages)) for messages in branches]
+        if any(not isinstance(row, dict) or 'mm_token_type_ids' not in row or 'image_grid_thw' not in row
+               or len(row['image_grid_thw']) != 1 or 'video_grid_thw' in row for row in encoded):
+            raise ValueError('Each branch must encode as one sequence with exactly the shared image.')
+        result = merge_message_branches(encoded)
+        length = len(result['input_ids'])
+        if self.max_length is not None and length > self.max_length:
+            raise MaxLengthError(f'Message tree length {length} exceeds max_length {self.max_length}.')
+        if return_length:
+            result['lengths'] = [length]
+        return result
+
+    def _data_collator(self, batch: List[Dict[str, Any]], *, padding_to: Optional[int] = None) -> Dict[str, Any]:
+        if 'message_tree_lengths' not in batch[0]:
+            return super()._data_collator(batch, padding_to=padding_to)
+        res = Template._data_collator(self, [row.copy() for row in batch], padding_to=padding_to)
+        batch_size, width = res['input_ids'].shape
+        branch_ids = torch.full((batch_size, width), -1, dtype=torch.long)
+        positions = torch.zeros((3, batch_size, width), dtype=torch.long)
+        get_rope_index = self._get_get_rope_index()
+        for index, row in enumerate(batch):
+            shared, *lengths = row['message_tree_lengths']
+            start = shared
+            branch_ids[index, :shared] = 0
+            for branch, length in enumerate(lengths, 1):
+                end = start + length
+                ids = torch.tensor(row['input_ids'][:shared] + row['input_ids'][start:end])[None]
+                types = torch.cat([row['mm_token_type_ids'][:shared], row['mm_token_type_ids'][start:end]])[None]
+                rope, _ = get_rope_index(ids, types, image_grid_thw=row['image_grid_thw'])
+                if branch == 1:
+                    positions[:, index, :shared] = rope[:, 0, :shared]
+                elif not torch.equal(positions[:, index, :shared], rope[:, 0, :shared]):
+                    raise ValueError('Message tree prefix positions differ between branches.')
+                positions[:, index, start:end] = rope[:, 0, shared:]
+                branch_ids[index, start:end] = branch
+                start = end
+        res['position_ids'] = positions
+        res['message_tree_branch_ids'] = branch_ids
+        return res
+
+    def compute_sft_loss(self, model, inputs, num_items_in_batch=None, trainer=None):
+        branch_ids = inputs.pop('message_tree_branch_ids', None)
+        if branch_ids is not None:
+            if self.get_base_model(model).config.get_text_config()._attn_implementation != 'sdpa':
+                raise ValueError('Qwen3-VL message tree requires --attn_impl sdpa.')
+            inputs['attention_mask'] = message_tree_attention_mask(branch_ids)
+        return super().compute_sft_loss(model, inputs, num_items_in_batch, trainer)
+
+
+register_template(
+    QwenTemplateMeta(
+        MLLMTemplateType.qwen3_vl_message_tree,
+        template_cls=Qwen3VLMessageTreeTemplate,
+        default_system=None,
+        thinking_prefix='<think>\n'))
 
 
 class Qwen3_5Template(Qwen3VLTemplate):

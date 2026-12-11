@@ -1,5 +1,15 @@
 # Custom Dataset
 
+## Qwen3-VL message trees
+
+For v4 Qwen3-VL supervised fine-tuning, `message_lists` groups independent conversations around a single image. Each conversation uses the ordinary `messages` format and includes the image placeholder in the shared prefix. The model encodes that prefix once and each branch can attend only to the prefix and earlier tokens in its own branch. Labels and multimodal positions are taken from the independent conversations.
+
+```json
+{"images":["chart.png"],"message_lists":[[{"role":"user","content":"<image> What is the title?"},{"role":"assistant","content":"Annual Sales"}],[{"role":"user","content":"<image> Which year is first?"},{"role":"assistant","content":"2020"}]]}
+```
+
+Use `swift sft --model <qwen3-vl-model> --template qwen3_vl_message_tree --attn_impl sdpa --dataset <data.jsonl>`. This template uses a dense tree mask and supports right-padded image SFT without packing or sequence parallelism. Keep each merged sequence within `--max_length`. For generation evaluation, use the ordinary Qwen3-VL template and one conversation per row.
+
 There are three methods for accessing custom datasets, each offering progressively greater control over preprocessing functions but also increasing in complexity. For example, Solution 1 is the most convenient but offers the least control over preprocessing functions, requiring prior conversion of the dataset into a specific format:
 
 1. **Recommended**: Directly use the command line parameter to access the dataset with `--dataset <dataset_path1> <dataset_path2>`. This will use `AutoPreprocessor` to convert your dataset into a standard format (supporting four dataset formats; see the introduction to AutoPreprocessor below). You can use `--columns` to transform column names. The supported input formats include csv, json, jsonl, txt, and folders (e.g. git clone open-source datasets). This solution does not require modifying `dataset_info.json` and is suitable for users new to ms-swift. The following two solutions are suitable for developers looking to extend ms-swift.
