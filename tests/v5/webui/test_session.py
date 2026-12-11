@@ -133,6 +133,29 @@ class TestUpdateAndRelease:
         reply = session.command({'op': 'update', 'declaration': declaration})
         assert not reply['ok'] and reply['state'] == 'rebuild_required'
 
+    @pytest.mark.parametrize('resource_edit', [
+        {
+            'server_url': 'https://other.example'
+        },
+        {
+            'server_api_key': 'new-key'
+        },
+    ])
+    def test_remote_target_change_demands_a_rebuild(self, resource_edit):
+        declaration = base_declaration()
+        resource = {'mode': 'remote', 'server_url': 'https://gateway.example'}
+        declaration['resource'] = resource
+        session, _, _ = build_session(declaration)
+        assert session.command({'op': 'update', 'declaration': declaration})['ok']
+
+        switched = {**session._declaration, 'resource': {**resource, **resource_edit}}
+        reply = session.command({'op': 'update', 'declaration': switched})
+
+        assert not reply['ok'] and reply['state'] == 'rebuild_required'
+        assert session.revision == 1
+        assert session._graph.resource.server_url == resource['server_url']
+        assert session._graph.resource.server_api_key == ''
+
     def test_release_clears_everything_and_refuses_runs(self, running_session):
         session, fakes, _events, _reply = running_session
         assert session.command({'op': 'release'})['ok']

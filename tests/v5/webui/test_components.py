@@ -61,6 +61,22 @@ def test_remote_workflow_configures_optimizer_for_served_backend(monkeypatch, pa
             timeout=10)
 
 
+def test_remote_megatron_train_step_accumulates_inside_one_backward():
+    from swift.dev.builder.remote import RemoteLossSpec, RemoteModel
+    from swift.dev.config import DistributedConfig
+
+    handle = Mock()
+    model = RemoteModel(handle, distributed_config=DistributedConfig(mode='remote', backend='megatron'))
+    stage = TrainStepStage('train', {'micro_batch_size': 1, 'gradient_accumulation_steps': 2})
+    features = [{'input_ids': [1, 2], 'labels': [1, 2]}, {'input_ids': [3, 4], 'labels': [3, 4]}]
+
+    result = stage.invoke({'model': model, 'loss': RemoteLossSpec('CrossEntropyLoss', {}), 'batch': features}, [])
+
+    handle.forward_backward.assert_called_once_with(inputs=features, loss_key='train:train', micro_batch_size=1)
+    handle.clip_grad_and_step.assert_called_once_with(max_grad_norm=1.0, gradient_accumulation_steps=1)
+    assert result['optimizer_steps'] == 1
+
+
 class TestLossComponent:
     """kind picks the native registry; code wraps the user's formula."""
 

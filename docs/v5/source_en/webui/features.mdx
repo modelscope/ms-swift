@@ -102,6 +102,8 @@ The orchestration page registers components as canvas nodes, and the wires betwe
 
 With a remote training service, the default model-node backend lets TrainBench use the backend reported by the service for the optimizer and learning-rate scheduler. To explicitly select Transformers, set `distributed_config.backend` to `hf` on the model node.
 
+For remote Megatron training, each workflow batch is one optimizer update. Megatron splits the batch using the training node's micro-batch size and accumulates gradients on the server. Start a new workflow session after changing the remote address or API key.
+
 ### Reading the graph
 
 There are three kinds of wires. Purple lines are resource lines (resources such as datasets, models and samplers are shared with downstream nodes along the wire; when upstream has only one resource of that kind, it is resolved automatically even without a wire). Colored lines are data flows (sample batches, feature batches, scorer outputs, model outputs), and the data flows make up the algorithm itself. Dashed lines are ordering (`then` / `after`), used only when no data edge between two nodes expresses their order.

@@ -2396,9 +2396,15 @@ def num_optimizer_steps(num_micro_batches: int, gradient_accumulation_steps: int
 def backend_owns_gradient_accumulation(model) -> bool:
     """True when the backend's ``forward_backward`` internalizes gradient accumulation.
 
-    Most backends leave the micro-batch schedule to the caller; Megatron derives GA from the
-    length of the micro-batch LIST it is handed. The webui train_step component forks on this.
+    The workflow can submit a full update batch to Megatron, which splits and
+    accumulates the micro-batches in one backward call.
     """
+    from swift.dev.builder.model import is_megatron_backend
+    from swift.dev.builder.remote import RemoteModel
+
+    if isinstance(model, RemoteModel):
+        config = model.distributed_config
+        return config is not None and is_megatron_backend(config)
     try:
         from twinkle.model.megatron import MegatronModel
     except Exception:

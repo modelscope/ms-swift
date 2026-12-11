@@ -757,6 +757,16 @@ class Graph:
                 'session = GraphSession(graph.to_dict())\n')
 
     def to_dict(self, *, redact: bool = True) -> Dict[str, Any]:
+        resource = {
+            'mode': self.resource.mode,
+            'cards': list(self.resource.cards),
+            'cluster_address': self.resource.cluster_address,
+            'cluster_gpus': self.resource.cluster_gpus,
+        }
+        if self.resource.mode == 'remote':
+            resource['server_url'] = self.resource.server_url
+            if not redact:
+                resource['server_api_key'] = self.resource.server_api_key
         nodes = []
         for node in self.nodes:
             params = copy.deepcopy(node.params)
@@ -798,12 +808,8 @@ class Graph:
                 'sources': list(frame.sources),
                 'consumers': list(frame.consumers)
             } for frame in self.frames],
-            'resource': {
-                'mode': self.resource.mode,
-                'cards': list(self.resource.cards),
-                'cluster_address': self.resource.cluster_address,
-                'cluster_gpus': self.resource.cluster_gpus
-            }
+            'resource':
+            resource
         }
 
 
