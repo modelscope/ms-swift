@@ -29,6 +29,7 @@ class MiMoV2Loader(ModelLoader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         audio_dir = os.path.join(self.model_info.model_dir, 'audio_tokenizer')
         if (os.path.isfile(os.path.join(audio_dir, 'model.safetensors')) and hasattr(model, 'load_audio_tokenizer')
                 and getattr(model, 'audio_tokenizer', None) is None):

@@ -135,6 +135,7 @@ class Ling3Loader(ModelLoader):
                 namespace.DynamicCache = MtpDynamicCache
 
     def process_model(self, model):
+        model = super().process_model(model)
         from ._ling3_compat import install_ling3_compat, is_ling3_tiny, patch_ling3_packing
 
         if getattr(model.config, 'num_nextn_predict_layers', 0):

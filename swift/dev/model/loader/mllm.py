@@ -151,6 +151,7 @@ class FlorenceLoader(ModelLoader):
             return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.vision_tower.enable_checkpoint = True
         self.delegate_to_submodel(model, 'language_model', ['generate', 'forward'])
         return model
@@ -182,6 +183,7 @@ class MolmoELoader(MolmoLoader):
         return super().build_model(model_dir, config, processor, **kwargs)
 
     def process_model(self, model):
+        model = super().process_model(model)
         from types import MethodType
 
         config = model.config

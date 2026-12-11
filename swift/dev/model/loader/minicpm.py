@@ -242,6 +242,7 @@ class MiniCPMV4_7Loader(MiniCPMV4_6Loader):
         )
 
     def process_model(self, model):
+        model = super().process_model(model)
         from twinkle.patch import apply_patch
 
         from swift.dev.patch.minicpmv4_7 import MiniCPMV47MergerLeafPatch

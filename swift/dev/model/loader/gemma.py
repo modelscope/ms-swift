@@ -273,6 +273,7 @@ class DiffusionGemmaLoader(ModelLoader):
     models = [('google/diffusiongemma-26B-A4B-it', 'google/diffusiongemma-26B-A4B-it')]
 
     def process_model(self, model):
+        model = super().process_model(model)
         model.prepare_inputs_for_generation = None
         model.config.use_cache = True
         return model

@@ -159,6 +159,7 @@ class InternVLChatLoader(ModelLoader):
         return ModelArch(language_model=['language_model'], aligner=['mlp1'], vision_tower=['vision_model'])
 
     def process_model(self, model):
+        model = super().process_model(model)
         self.delegate_to_submodel(model, 'language_model')
         return model
 

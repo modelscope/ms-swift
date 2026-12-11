@@ -19,6 +19,7 @@ class HY4FlashLoader(ModelLoader):
         return config
 
     def process_model(self, model):
+        model = super().process_model(model)
         # Disabled engram layers must not remain in PEFT's FSDP wrapping candidates.
         names = {type(module).__name__ for module in model.modules()}
         for module in model.modules():
