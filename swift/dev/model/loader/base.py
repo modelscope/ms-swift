@@ -728,9 +728,8 @@ class ModelLoader:
         ``torch_dtype`` / ``attn_implementation`` are the caller's resolved choices; ``None`` leaves
         what the checkpoint declares.
         """
-        from twinkle.patch import apply_context
-
         from swift.dev.patch.transformers_dynamic_module import TransformersDynamicModulePatch
+        from twinkle.patch import apply_context
 
         kwargs = {} if trust_remote_code is None else {'trust_remote_code': trust_remote_code}
         with apply_context(None, TransformersDynamicModulePatch()):
@@ -763,9 +762,8 @@ class ModelLoader:
         """Raw-load config fixups the family's ``process_config`` does not cover: inference-ignore
         keys, the resolved dtype (vision sub-configs included), AWQ loading compat, and the
         attention-implementation write."""
-        from twinkle.patch.awq import apply_awq_compat
-
         from swift.dev.utils import HfConfigFactory
+        from twinkle.patch.awq import apply_awq_compat
 
         apply_awq_compat(config)
         ModelLoader._compat_rope_scaling(config)
@@ -907,9 +905,8 @@ class ModelLoader:
             DynamicCache.get_usable_length = get_usable_length
 
     def build_model(self, model_dir: str, config: PretrainedConfig, processor, **kwargs) -> PreTrainedModel:
-        from twinkle.patch.awq import apply_awq_compat
-
         from swift.dev.builder.model import _patch_tp_plan
+        from twinkle.patch.awq import apply_awq_compat
 
         apply_awq_compat(config)
         self._apply_trust_remote_code(kwargs)
